@@ -1597,6 +1597,16 @@ impl WidgetTree {
         });
     }
 
+    /// The editor around `hit` that places its caret from a press there. The
+    /// runtime routes such a press, so the editor is no member of the arena.
+    fn editor_taking_taps(&self, hit: ElementId) -> Option<ElementId> {
+        self.text_field_ancestor(hit).filter(|&editor| {
+            self.can_request_focus(editor)
+                && (!self.text_field_renderer_ignores_pointer(editor)
+                    || self.text_field_has_selection_gesture_builder(editor))
+        })
+    }
+
     fn release_quiet_tap_contenders(&mut self, key: GestureArenaKey, owner: ElementId) {
         let Some(group) = self.input.mounted_tap_contacts.get(&owner) else {
             return;
@@ -1665,15 +1675,20 @@ impl WidgetTree {
             // wins the tap arena. The outer detectors keep their drag, long
             // press and scale recognizers, which still win by moving or
             // holding past their thresholds.
-            let inner_button = self
-                .button_ancestor(hit)
-                .map(|(button, _)| button)
-                .filter(|_| primary)
-                .filter(|button| {
-                    elements
+            // A text editor competes the same way, and on touch it takes the
+            // long press too.
+            let inside_all = |inner: &ElementId| {
+                primary
+                    && elements
                         .iter()
-                        .all(|candidate| self.is_ancestor(*candidate, *button))
-                });
+                        .all(|candidate| self.is_ancestor(*candidate, *inner))
+            };
+            let inner_editor = self.editor_taking_taps(hit).filter(inside_all).is_some();
+            let inner_tap = inner_editor
+                || self
+                    .button_ancestor(hit)
+                    .is_some_and(|(button, _)| inside_all(&button));
+            let editor_takes_long_press = inner_editor && kind == PointerDeviceKind::Touch;
             let element = elements.first().copied().unwrap_or(hit);
             let mut active = ActiveGesture {
                 element,
@@ -1684,7 +1699,7 @@ impl WidgetTree {
                 start: event.position,
                 drag_refused: false,
                 quiet_taps: Vec::new(),
-                yields_taps: inner_button.is_some(),
+                yields_taps: inner_tap,
                 projected_secondary_tap: false,
             };
             if primary && let Some(hit) = paragraph_gesture {
@@ -1859,7 +1874,7 @@ impl WidgetTree {
                 if !primary && !callbacks.has_tap_callbacks() {
                     self.reject_deferred_tap_at(candidate);
                 }
-                let tracks_tap = callbacks.has_tap_callbacks() && inner_button.is_none();
+                let tracks_tap = callbacks.has_tap_callbacks() && !inner_tap;
                 let owns_tap = tracks_tap && self.register_mounted_tap_contact(candidate, key);
                 if tracks_tap && !owns_tap {
                     active.quiet_taps.push(candidate);
@@ -1878,9 +1893,16 @@ impl WidgetTree {
                 {
                     active.projected_secondary_tap = true;
                 }
-                if inner_button.is_some() {
+                if inner_tap {
                     callbacks.on_long_press_down = None;
                     callbacks.on_long_press_cancel = None;
+                }
+                if editor_takes_long_press {
+                    callbacks.on_long_press = None;
+                    callbacks.on_long_press_start = None;
+                    callbacks.on_long_press_move_update = None;
+                    callbacks.on_long_press_up = None;
+                    callbacks.on_long_press_end = None;
                 }
                 if callbacks.has_tap_callbacks() {
                     // A new press on this detector replaces its ordinary
@@ -2420,12 +2442,7 @@ impl WidgetTree {
                 kind == PointerDeviceKind::Touch && self.selectable_text_ancestor(hit).is_some();
             let runtime_tap_competes = scroll_only
                 && primary
-                && (selectable_tap_competes
-                    || self.text_field_ancestor(hit).is_some_and(|editor| {
-                        self.can_request_focus(editor)
-                            && (!self.text_field_renderer_ignores_pointer(editor)
-                                || self.text_field_has_selection_gesture_builder(editor))
-                    }));
+                && (selectable_tap_competes || self.editor_taking_taps(hit).is_some());
             if (runtime_tap_competes || !active.quiet_taps.is_empty())
                 && let Some(bracket) = self.input.scroll_brackets.get_mut(&key)
             {

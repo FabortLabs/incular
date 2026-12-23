@@ -126,3 +126,42 @@ fn shift_click_on_macos_expands_from_the_far_end() {
     shift(&mut runtime, false);
     assert_eq!(controller.selection(), TextSelection::new(9, 0));
 }
+
+/// In Flutter the editor is the innermost member of the arena, so it wins
+/// the tap from a detector around it. An app that hides the keyboard on a
+/// tap outside its fields relies on this.
+#[test]
+fn a_detector_around_a_field_gets_only_the_taps_beside_it() {
+    use incular_widgets::{Align, Alignment, FocusNode, GestureDetector};
+    use std::{cell::Cell, rc::Rc};
+
+    let controller = TextEditingController::with_text("hello big world");
+    let node = FocusNode::new();
+    let field = EditableText::new(controller.clone())
+        .focus_node(node.clone())
+        .text_direction(TextDirection::Ltr)
+        .size(Size::new(200., 32.));
+    let taps = Rc::new(Cell::new(0));
+    let page = GestureDetector::new(Align::new(Alignment::TOP_LEFT, field))
+        .behavior(incular_widgets::HitTestBehavior::Opaque)
+        .on_tap({
+            let (taps, node) = (taps.clone(), node.clone());
+            move || {
+                taps.set(taps.get() + 1);
+                node.unfocus();
+            }
+        });
+    let mut runtime = Runtime::new(page.into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+    runtime.run_frame(bounds()).unwrap();
+
+    click(&mut runtime, Offset::new(12., 10.));
+    assert!(node.has_primary_focus());
+    assert_eq!(taps.get(), 0);
+    click(&mut runtime, Offset::new(12., 10.));
+    assert_eq!(controller.selection(), TextSelection::new(0, 5));
+
+    click(&mut runtime, Offset::new(300., 100.));
+    assert_eq!(taps.get(), 1);
+    assert!(!node.has_primary_focus());
+}
