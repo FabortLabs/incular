@@ -489,7 +489,7 @@ pub use platform_widgets::{
     PlatformMenuBar, PlatformMenuBarController, PlatformMenuBuildError, PlatformMenuDelegate,
     PlatformMenuEntry, PlatformMenuEvent, PlatformMenuItem, PlatformMenuItemGroup,
     PlatformMenuShortcut, PlatformMenuSnapshot, PlatformMenuSnapshotNode, PlatformMenuUpdate,
-    ShortcutModifiers, ShortcutSerialization,
+    PlatformProvidedMenuItemType, ShortcutModifiers, ShortcutSerialization,
 };
 pub use precache_image::precache_image;
 pub use provider_image::{

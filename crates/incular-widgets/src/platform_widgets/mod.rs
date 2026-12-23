@@ -18,7 +18,7 @@ pub use menu::{
     PlatformMenuBar, PlatformMenuBarController, PlatformMenuBuildError, PlatformMenuDelegate,
     PlatformMenuEntry, PlatformMenuEvent, PlatformMenuItem, PlatformMenuItemGroup,
     PlatformMenuShortcut, PlatformMenuSnapshot, PlatformMenuSnapshotNode, PlatformMenuUpdate,
-    ShortcutModifiers,
+    PlatformProvidedMenuItemType, ShortcutModifiers,
 };
 pub(crate) use menu::{PlatformMenuIntentSink, PlatformMenuRetainedMarker};
 pub use shortcut_serialization::ShortcutSerialization;

@@ -123,6 +123,64 @@ enum MenuSelection {
 #[derive(Clone)]
 pub(crate) struct PlatformMenuIntentSink(pub(crate) Rc<dyn Fn(ErasedIntent)>);
 
+/// A menu item the operating system supplies: its title, its shortcut and
+/// what it does.
+///
+/// Only macOS has these. A menu bar on another system leaves them out, so the
+/// same menus work everywhere; [`Self::available_on`] tells an app that wants
+/// to offer something of its own instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PlatformProvidedMenuItemType {
+    /// Opens the standard About panel.
+    About,
+    /// Quits the application, after windows were asked whether they may close.
+    Quit,
+    /// The submenu of services other applications offer.
+    ServicesSubmenu,
+    /// Hides the application.
+    Hide,
+    /// Hides every other application.
+    HideOtherApplications,
+    /// Shows all hidden applications.
+    ShowAllApplications,
+    /// Reads the selected text aloud.
+    StartSpeaking,
+    /// Stops reading aloud.
+    StopSpeaking,
+    /// Enters or leaves fullscreen.
+    ToggleFullScreen,
+    /// Minimizes the active window.
+    MinimizeWindow,
+    /// Zooms the active window.
+    ZoomWindow,
+    /// Brings all of the application's windows to the front.
+    ArrangeWindowsInFront,
+}
+
+impl PlatformProvidedMenuItemType {
+    /// Whether `platform` supplies this item (Flutter's
+    /// `PlatformProvidedMenuItem.hasMenu`).
+    #[must_use]
+    pub const fn available_on(self, platform: incular_config::TargetPlatform) -> bool {
+        matches!(platform, incular_config::TargetPlatform::MacOs)
+    }
+
+    /// Whether the item belongs to the application menu, the first one in a
+    /// macOS menu bar.
+    #[must_use]
+    pub const fn is_application_command(self) -> bool {
+        matches!(
+            self,
+            Self::About
+                | Self::Quit
+                | Self::ServicesSubmenu
+                | Self::Hide
+                | Self::HideOtherApplications
+                | Self::ShowAllApplications
+        )
+    }
+}
+
 /// A selectable platform menu item.
 pub struct PlatformMenuItem {
     id: Option<MenuItemId>,
@@ -131,6 +189,7 @@ pub struct PlatformMenuItem {
     shortcut: Option<PlatformMenuShortcut>,
     enabled: bool,
     selection: Option<MenuSelection>,
+    provided: Option<PlatformProvidedMenuItemType>,
 }
 
 impl Clone for PlatformMenuItem {
@@ -142,6 +201,7 @@ impl Clone for PlatformMenuItem {
             shortcut: self.shortcut.clone(),
             enabled: self.enabled,
             selection: self.selection.clone(),
+            provided: self.provided,
         }
     }
 }
@@ -155,6 +215,7 @@ impl fmt::Debug for PlatformMenuItem {
             .field("tooltip", &self.tooltip)
             .field("shortcut", &self.shortcut)
             .field("enabled", &self.enabled)
+            .field("provided", &self.provided)
             .field(
                 "has_callback",
                 &matches!(self.selection, Some(MenuSelection::Callback(_))),
@@ -180,6 +241,19 @@ impl PlatformMenuItem {
             shortcut: None,
             enabled: true,
             selection: None,
+            provided: None,
+        }
+    }
+
+    /// An item the operating system supplies (Flutter's
+    /// `PlatformProvidedMenuItem`). It needs no label or callback, and a
+    /// label, shortcut or callback given to it is ignored. A menu bar on a
+    /// system without the item leaves it out.
+    #[must_use]
+    pub fn provided(item: PlatformProvidedMenuItemType) -> Self {
+        Self {
+            provided: Some(item),
+            ..Self::new("")
         }
     }
 
@@ -218,7 +292,7 @@ impl PlatformMenuItem {
     }
 
     fn can_dispatch(&self) -> bool {
-        self.enabled && self.selection.is_some()
+        self.enabled && (self.selection.is_some() || self.provided.is_some())
     }
 
     #[must_use]
@@ -274,6 +348,12 @@ impl PlatformMenuItem {
     #[must_use]
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    /// The item the operating system supplies here, if it is one of those.
+    #[must_use]
+    pub fn provided_type(&self) -> Option<PlatformProvidedMenuItemType> {
+        self.provided
     }
 }
 
@@ -486,6 +566,9 @@ pub struct PlatformMenuSnapshotNode {
     pub enabled: bool,
     pub selectable: bool,
     pub separator: bool,
+    /// The item the operating system supplies here. Such a node has no label
+    /// and is not `selectable`: the system handles it.
+    pub provided: Option<PlatformProvidedMenuItemType>,
     pub children: Vec<Self>,
 }
 
@@ -531,6 +614,12 @@ type PlatformMenuEventHandler = Rc<dyn Fn(PlatformMenuEvent)>;
 pub trait PlatformMenuDelegate: 'static {
     /// Acquires exclusive top-level menu ownership.
     fn acquire(&self, owner: MenuOwnerId) -> PlatformMenuUpdate;
+
+    /// Whether this backend can supply `item`. Items it can't are left out of
+    /// the tree it receives.
+    fn provides(&self, _item: PlatformProvidedMenuItemType) -> bool {
+        false
+    }
 
     /// Sends the current callback-free menu tree.
     fn set_menus(&self, owner: MenuOwnerId, snapshot: PlatformMenuSnapshot) -> PlatformMenuUpdate;
@@ -648,6 +737,13 @@ impl DeferredPlatformMenuDelegate {
 }
 
 impl PlatformMenuDelegate for DeferredPlatformMenuDelegate {
+    fn provides(&self, item: PlatformProvidedMenuItemType) -> bool {
+        self.target
+            .borrow()
+            .as_ref()
+            .is_some_and(|delegate| delegate.provides(item))
+    }
+
     fn acquire(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
         self.forward(|delegate| delegate.acquire(owner))
     }
@@ -788,7 +884,8 @@ impl PlatformMenuBarController {
         &self,
         menus: &[PlatformMenu],
     ) -> Result<PlatformMenuUpdate, PlatformMenuBuildError> {
-        let (snapshot, callbacks) = build_snapshot(menus, true)?;
+        let (snapshot, callbacks) =
+            build_snapshot(menus, true, &|item| self.inner.delegate.provides(item))?;
         self.bump_revision();
         let had_installed = self.inner.state.borrow().installed.is_some();
         if self.inner.state.borrow().installed.as_ref() == Some(&snapshot) {
@@ -954,6 +1051,11 @@ pub enum MenuDispatchResult {
 }
 
 /// A top-level retained menu-bar widget.
+///
+/// On macOS the menus follow the application menu the system starts with. If
+/// the first menu holds one of the application commands itself (see
+/// [`PlatformProvidedMenuItemType::is_application_command`]), it takes the
+/// place of that menu.
 #[derive(Clone)]
 pub struct PlatformMenuBar {
     menus: Vec<PlatformMenu>,
@@ -1242,9 +1344,13 @@ impl From<PlatformMenuBar> for Widget {
     }
 }
 
+/// Whether the backend supplies one of the system's own items.
+type ProvidesMenuItem<'a> = dyn Fn(PlatformProvidedMenuItemType) -> bool + 'a;
+
 pub(crate) fn build_snapshot(
     menus: &[PlatformMenu],
     include_focus_intents: bool,
+    provides: &ProvidesMenuItem<'_>,
 ) -> Result<(PlatformMenuSnapshot, MenuCallbackSet), PlatformMenuBuildError> {
     let mut ids = BTreeSet::new();
     let mut callbacks = MenuCallbackSet {
@@ -1257,7 +1363,7 @@ pub(crate) fn build_snapshot(
         nodes.push(with_path(
             &mut path,
             format_args!("menu.{index}"),
-            |path| build_menu_node(menu, path, &mut ids, &mut callbacks),
+            |path| build_menu_node(menu, path, &mut ids, &mut callbacks, provides),
         )?);
     }
     Ok((PlatformMenuSnapshot { menus: nodes }, callbacks))
@@ -1281,7 +1387,9 @@ fn build_menu_node(
     path: &mut String,
     ids: &mut BTreeSet<MenuItemId>,
     callbacks: &mut MenuCallbackSet,
+    provides: &ProvidesMenuItem<'_>,
 ) -> Result<PlatformMenuSnapshotNode, PlatformMenuBuildError> {
+    let shown = |item: &PlatformMenuItem| item.provided.is_none_or(provides);
     let id = menu
         .id
         .clone()
@@ -1303,21 +1411,24 @@ fn build_menu_node(
             PlatformMenuEntry::Menu(child) => {
                 append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
                 children.push(with_path(path, format_args!(".menu.{index}"), |path| {
-                    build_menu_node(child, path, ids, callbacks)
+                    build_menu_node(child, path, ids, callbacks, provides)
                 })?);
             }
-            PlatformMenuEntry::Item(item) => {
+            PlatformMenuEntry::Item(item) if shown(item) => {
                 append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
                 children.push(with_path(path, format_args!(".item.{index}"), |path| {
                     build_item_node(item, path.as_str(), ids, callbacks)
                 })?);
             }
-            PlatformMenuEntry::Group(group) if !group.items.is_empty() => {
+            PlatformMenuEntry::Group(group) if group.items.iter().any(shown) => {
                 if !children.is_empty() {
                     pending_divider.get_or_insert((index, "group-start"));
                 }
                 append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
                 for (group_index, item) in group.items.iter().enumerate() {
+                    if !shown(item) {
+                        continue;
+                    }
                     children.push(with_path(
                         path,
                         format_args!(".group.{index}.item.{group_index}"),
@@ -1329,7 +1440,9 @@ fn build_menu_node(
             PlatformMenuEntry::Divider if !children.is_empty() => {
                 pending_divider.get_or_insert((index, "divider"));
             }
-            PlatformMenuEntry::Group(_) | PlatformMenuEntry::Divider => {}
+            PlatformMenuEntry::Item(_)
+            | PlatformMenuEntry::Group(_)
+            | PlatformMenuEntry::Divider => {}
         }
     }
     Ok(PlatformMenuSnapshotNode {
@@ -1340,6 +1453,7 @@ fn build_menu_node(
         enabled: !menu.entries.is_empty(),
         selectable: false,
         separator: false,
+        provided: None,
         children,
     })
 }
@@ -1365,6 +1479,7 @@ fn append_menu_divider(
         enabled: false,
         selectable: false,
         separator: true,
+        provided: None,
         children: Vec::new(),
     });
     Ok(())
@@ -1381,6 +1496,19 @@ fn build_item_node(
         .clone()
         .unwrap_or_else(|| MenuItemId::generated(path));
     insert_id(ids, id.clone())?;
+    if item.provided.is_some() {
+        return Ok(PlatformMenuSnapshotNode {
+            id,
+            label: String::new(),
+            tooltip: item.tooltip.clone(),
+            shortcut: None,
+            enabled: item.enabled,
+            selectable: false,
+            separator: false,
+            provided: item.provided,
+            children: Vec::new(),
+        });
+    }
     let selection = item.selection.as_ref().filter(|selection| {
         item.enabled
             && (callbacks.include_focus_intents || matches!(selection, MenuSelection::Callback(_)))
@@ -1396,6 +1524,7 @@ fn build_item_node(
         enabled: selection.is_some(),
         selectable: true,
         separator: false,
+        provided: None,
         children: Vec::new(),
     })
 }

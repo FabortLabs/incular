@@ -29,6 +29,14 @@ All return `Result<(), WindowCommandEnqueueError>` unless noted — placement,
 state, chrome, attention, input, drag, and lifecycle verbs with the arities in
 the command table on [`WindowHandle`](/docs/api/application/window).
 
+## Menu bar
+
+`incular::widgets::PlatformMenuBar` fills the system menu bar.
+`PlatformMenuItem::provided(PlatformProvidedMenuItemType::Quit)` adds one of
+the items macOS supplies itself, such as About, Services, Hide, Quit or
+Minimize, with the system's title and shortcut. Other systems have none of
+these, so they are left out there.
+
 ## Services and events
 
 Clipboard, external drag, text input, file dialogs, shortcuts, notifications,

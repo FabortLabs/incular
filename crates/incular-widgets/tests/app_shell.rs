@@ -2190,3 +2190,93 @@ fn platform_menu_bindings_track_in_place_updates_nesting_and_removal() {
     layout(&mut tree);
     assert!(tree.platform_menu_bindings().is_empty());
 }
+
+/// A backend with the operating system's own menu items.
+#[derive(Default)]
+struct ProvidingMenus(PlatformMenuState);
+
+impl incular_widgets::PlatformMenuDelegate for ProvidingMenus {
+    fn acquire(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
+        self.0.acquire(owner)
+    }
+
+    fn provides(&self, item: incular_widgets::PlatformProvidedMenuItemType) -> bool {
+        item != incular_widgets::PlatformProvidedMenuItemType::StartSpeaking
+    }
+
+    fn set_menus(&self, owner: MenuOwnerId, snapshot: PlatformMenuSnapshot) -> PlatformMenuUpdate {
+        self.0.set_menus(owner, snapshot)
+    }
+
+    fn clear_menus(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
+        self.0.clear_menus(owner)
+    }
+
+    fn release(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
+        self.0.release(owner)
+    }
+}
+
+/// An application menu as Flutter's macOS samples write it, with an app
+/// command between the system's items.
+fn application_menu() -> PlatformMenu {
+    use incular_widgets::{PlatformMenuItemGroup, PlatformProvidedMenuItemType as Provided};
+    PlatformMenu::new(
+        "Notes",
+        [
+            PlatformMenuItemGroup::new([PlatformMenuItem::provided(Provided::About)]).into(),
+            PlatformMenuItem::new("Settings")
+                .id("settings")
+                .on_selected(|| {})
+                .into(),
+            PlatformMenuItemGroup::new([
+                PlatformMenuItem::provided(Provided::StartSpeaking),
+                PlatformMenuItem::provided(Provided::Quit).disabled(),
+            ])
+            .into(),
+        ],
+    )
+}
+
+#[test]
+fn a_backend_receives_the_items_it_supplies_without_labels_or_commands() {
+    use incular_widgets::PlatformProvidedMenuItemType as Provided;
+    let controller = PlatformMenuBarController::new(Rc::new(ProvidingMenus::default()));
+    assert_eq!(
+        controller.install(&[application_menu()]),
+        Ok(PlatformMenuUpdate::Applied)
+    );
+    let snapshot = controller.snapshot().unwrap();
+    let nodes: Vec<_> = snapshot.menus[0]
+        .children
+        .iter()
+        .map(|node| (node.provided, node.separator, node.selectable, node.enabled))
+        .collect();
+    assert_eq!(
+        nodes,
+        [
+            (Some(Provided::About), false, false, true),
+            (None, true, false, false),
+            (None, false, true, true),
+            (None, true, false, false),
+            (Some(Provided::Quit), false, false, false),
+        ],
+        "an item the backend lacks is left out"
+    );
+}
+
+#[test]
+fn a_backend_without_system_items_shows_only_the_apps_own() {
+    let controller = PlatformMenuBarController::new(Rc::new(PlatformMenuState::default()));
+    assert_eq!(
+        controller.install(&[application_menu()]),
+        Ok(PlatformMenuUpdate::Applied)
+    );
+    let snapshot = controller.snapshot().unwrap();
+    let labels: Vec<_> = snapshot.menus[0]
+        .children
+        .iter()
+        .map(|node| node.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Settings"], "no divider is left around it");
+}

@@ -239,6 +239,7 @@ pub fn native_menu_structure_equal(
                 left.id == right.id
                     && left.separator == right.separator
                     && left.selectable == right.selectable
+                    && left.provided == right.provided
                     && nodes(&left.children, &right.children)
             })
     }

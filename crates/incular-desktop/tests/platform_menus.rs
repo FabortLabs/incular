@@ -16,6 +16,7 @@ fn leaf(id: &str, label: &str) -> PlatformMenuSnapshotNode {
         enabled: true,
         selectable: true,
         separator: false,
+        provided: None,
         children: Vec::new(),
     }
 }
@@ -109,6 +110,7 @@ fn native_structure_ignores_attribute_only_changes() {
         enabled: true,
         selectable: false,
         separator: false,
+        provided: None,
         children: vec![leaf("open", "Open")],
     }]);
     let mut changed = first.clone();

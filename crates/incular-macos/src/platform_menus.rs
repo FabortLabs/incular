@@ -4,13 +4,13 @@ use incular_desktop::{
 };
 use incular_widgets::{
     MenuItemId, MenuOwnerId, PlatformMenuDelegate, PlatformMenuEvent, PlatformMenuSnapshot,
-    PlatformMenuSnapshotNode, PlatformMenuUpdate, ShortcutModifiers,
+    PlatformMenuSnapshotNode, PlatformMenuUpdate, PlatformProvidedMenuItemType, ShortcutModifiers,
 };
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem};
-use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSProcessInfo, NSString};
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
@@ -101,6 +101,9 @@ struct BaselineMainMenu {
     /// original menu exists this is the exact same NSMenu, preserving all
     /// platform/application items and their native identity.
     root: Retained<NSMenu>,
+    /// Used instead of `root` while the app's first menu is its own
+    /// application menu, so that there aren't two.
+    replacement: Retained<NSMenu>,
     original_item_count: usize,
 }
 
@@ -160,6 +163,10 @@ impl PlatformMenuDelegate for MacosPlatformMenuDelegate {
         }
     }
 
+    fn provides(&self, item: PlatformProvidedMenuItemType) -> bool {
+        item.available_on(incular_config::TargetPlatform::MacOs)
+    }
+
     fn set_menus(&self, owner: MenuOwnerId, snapshot: PlatformMenuSnapshot) -> PlatformMenuUpdate {
         let Some(mtm) = MainThreadMarker::new() else {
             return PlatformMenuUpdate::RejectedByPlatform;
@@ -194,19 +201,11 @@ impl PlatformMenuDelegate for MacosPlatformMenuDelegate {
                 .baseline
                 .as_ref()
                 .expect("AppKit baseline captured before update");
-            if !update_menu_nodes(
-                &baseline.root,
-                baseline.original_item_count,
-                &snapshot.menus,
-                &next_registry,
-            ) {
+            // The same structure has the same application menu.
+            let (root, first) = baseline.target(&snapshot);
+            if !update_menu_nodes(root, first, &snapshot.menus, &next_registry) {
                 if let Some(previous) = state.snapshot.as_ref() {
-                    let _ = update_menu_nodes(
-                        &baseline.root,
-                        baseline.original_item_count,
-                        &previous.menus,
-                        &state.registry,
-                    );
+                    let _ = update_menu_nodes(root, first, &previous.menus, &state.registry);
                 }
                 return PlatformMenuUpdate::RejectedByPlatform;
             }
@@ -223,11 +222,12 @@ impl PlatformMenuDelegate for MacosPlatformMenuDelegate {
                 .baseline
                 .as_ref()
                 .expect("AppKit baseline captured before replacement");
-            remove_owned_top_level_items(&baseline.root, baseline.original_item_count);
+            baseline.remove_owned_items();
+            let (root, _) = baseline.target(&snapshot);
             for item in items {
-                baseline.root.addItem(&item);
+                root.addItem(&item);
             }
-            application.setMainMenu(Some(&baseline.root));
+            application.setMainMenu(Some(root));
             state.menu_ids = menu_ids;
         }
 
@@ -242,7 +242,7 @@ impl PlatformMenuDelegate for MacosPlatformMenuDelegate {
             return PlatformMenuUpdate::RejectedOwnedByOther;
         }
         if let (Some(mtm), Some(baseline)) = (MainThreadMarker::new(), state.baseline.as_ref()) {
-            remove_owned_top_level_items(&baseline.root, baseline.original_item_count);
+            baseline.remove_owned_items();
             NSApplication::sharedApplication(mtm).setMainMenu(baseline.original.as_deref());
         }
         state.menu_ids.clear();
@@ -288,6 +288,156 @@ impl PlatformMenuDelegate for MacosPlatformMenuDelegate {
     }
 }
 
+impl BaselineMainMenu {
+    /// The main menu to show for `snapshot`, and how many of its items were
+    /// there before Incular added any.
+    fn target(&self, snapshot: &PlatformMenuSnapshot) -> (&NSMenu, usize) {
+        if has_application_menu(snapshot) {
+            (&self.replacement, 0)
+        } else {
+            (&self.root, self.original_item_count)
+        }
+    }
+
+    fn remove_owned_items(&self) {
+        remove_owned_top_level_items(&self.root, self.original_item_count);
+        remove_owned_top_level_items(&self.replacement, 0);
+    }
+}
+
+/// Whether the first menu is the application's own application menu.
+fn has_application_menu(snapshot: &PlatformMenuSnapshot) -> bool {
+    snapshot.menus.first().is_some_and(|menu| {
+        menu.children.iter().any(|node| {
+            node.provided
+                .is_some_and(PlatformProvidedMenuItemType::is_application_command)
+        })
+    })
+}
+
+/// What AppKit needs to know about one of its standard menu items. The
+/// actions go to the first responder that handles them, as in a menu loaded
+/// from a nib. `None` is the services submenu, which AppKit fills.
+struct StandardItem {
+    title: String,
+    action: Option<Sel>,
+    key: &'static str,
+    modifiers: ShortcutModifiers,
+}
+
+fn standard_item(item: PlatformProvidedMenuItemType) -> StandardItem {
+    use PlatformProvidedMenuItemType as Item;
+    let application = || NSProcessInfo::processInfo().processName().to_string();
+    let command = ShortcutModifiers::META;
+    let (title, action, key, modifiers) = match item {
+        Item::About => (
+            format!("About {}", application()),
+            sel!(orderFrontStandardAboutPanel:),
+            "",
+            ShortcutModifiers::empty(),
+        ),
+        Item::Quit => (
+            format!("Quit {}", application()),
+            sel!(terminate:),
+            "q",
+            command,
+        ),
+        Item::ServicesSubmenu => {
+            return StandardItem {
+                title: "Services".to_owned(),
+                action: None,
+                key: "",
+                modifiers: ShortcutModifiers::empty(),
+            };
+        }
+        Item::Hide => (format!("Hide {}", application()), sel!(hide:), "h", command),
+        Item::HideOtherApplications => (
+            "Hide Others".to_owned(),
+            sel!(hideOtherApplications:),
+            "h",
+            command | ShortcutModifiers::ALT,
+        ),
+        Item::ShowAllApplications => (
+            "Show All".to_owned(),
+            sel!(unhideAllApplications:),
+            "",
+            ShortcutModifiers::empty(),
+        ),
+        Item::StartSpeaking => (
+            "Start Speaking".to_owned(),
+            sel!(startSpeaking:),
+            "",
+            ShortcutModifiers::empty(),
+        ),
+        Item::StopSpeaking => (
+            "Stop Speaking".to_owned(),
+            sel!(stopSpeaking:),
+            "",
+            ShortcutModifiers::empty(),
+        ),
+        Item::ToggleFullScreen => (
+            "Enter Full Screen".to_owned(),
+            sel!(toggleFullScreen:),
+            "f",
+            command | ShortcutModifiers::CONTROL,
+        ),
+        Item::MinimizeWindow => (
+            "Minimize".to_owned(),
+            sel!(performMiniaturize:),
+            "m",
+            command,
+        ),
+        Item::ZoomWindow => (
+            "Zoom".to_owned(),
+            sel!(performZoom:),
+            "",
+            ShortcutModifiers::empty(),
+        ),
+        Item::ArrangeWindowsInFront => (
+            "Bring All to Front".to_owned(),
+            sel!(arrangeInFront:),
+            "",
+            ShortcutModifiers::empty(),
+        ),
+    };
+    StandardItem {
+        title,
+        action: Some(action),
+        key,
+        modifiers,
+    }
+}
+
+fn build_provided_item(
+    item: PlatformProvidedMenuItemType,
+    node: &PlatformMenuSnapshotNode,
+    mtm: MainThreadMarker,
+) -> Retained<NSMenuItem> {
+    let standard = standard_item(item);
+    let title = NSString::from_str(&standard.title);
+    // SAFETY: every selector is a standard AppKit action taking the sender,
+    // and this runs on the main thread.
+    let native = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &title,
+            standard.action,
+            &NSString::from_str(standard.key),
+        )
+    };
+    native.setKeyEquivalentModifierMask(appkit_modifiers(standard.modifiers));
+    native.setEnabled(node.enabled);
+    if let Some(tooltip) = &node.tooltip {
+        native.setToolTip(Some(&NSString::from_str(tooltip)));
+    }
+    if standard.action.is_none() {
+        let services = NSMenu::initWithTitle(mtm.alloc(), &title);
+        native.setSubmenu(Some(&services));
+        NSApplication::sharedApplication(mtm).setServicesMenu(Some(&services));
+    }
+    native
+}
+
 fn capture_baseline_main_menu(
     application: &NSApplication,
     mtm: MainThreadMarker,
@@ -301,6 +451,7 @@ fn capture_baseline_main_menu(
     BaselineMainMenu {
         original,
         root,
+        replacement: NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str("")),
         original_item_count,
     }
 }
@@ -352,6 +503,9 @@ fn build_menu_item(
 ) -> Retained<NSMenuItem> {
     if node.separator {
         return NSMenuItem::separatorItem(mtm);
+    }
+    if let Some(item) = node.provided {
+        return build_provided_item(item, node, mtm);
     }
 
     let title = NSString::from_str(&node.label);
@@ -425,6 +579,10 @@ fn update_menu_nodes(
             if !item.isSeparatorItem() {
                 return false;
             }
+            continue;
+        }
+        if node.provided.is_some() {
+            item.setEnabled(node.enabled);
             continue;
         }
         item.setTitle(&NSString::from_str(&node.label));

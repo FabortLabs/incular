@@ -58,7 +58,8 @@ pub struct PlatformMenuCommandModel {
 
 impl PlatformMenuCommandModel {
     pub fn compile(menus: &[crate::PlatformMenu]) -> Result<Self, crate::PlatformMenuBuildError> {
-        let (snapshot, callbacks) = crate::platform_widgets::build_snapshot(menus, false)?;
+        let (snapshot, callbacks) =
+            crate::platform_widgets::build_snapshot(menus, false, &|_| false)?;
         Ok(Self {
             snapshot,
             callbacks,
