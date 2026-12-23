@@ -14,19 +14,20 @@ use incular_mobile::{MobileEngine, MobileEnvironment, TouchSample};
 use incular_platform::{AppLifecycleState, PhysicalSize};
 use incular_runtime::{Application, RuntimeWake};
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{
     AnyThread, ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDictionary, NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSet,
-    NSString,
+    MainThreadMarker, NSDictionary, NSPoint, NSProcessInfo, NSRect, NSRunLoop,
+    NSRunLoopCommonModes, NSSet, NSSize, NSString,
 };
 use objc2_quartz_core::{CADisplayLink, CAMetalLayer};
 use objc2_ui_kit::{
     UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIEvent, UIResponder,
-    UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UITouch, UITouchPhase,
-    UITouchType, UIView, UIViewController, UIWindow, UIWindowScene, UIWindowSceneDelegate,
+    UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIScrollView,
+    UIScrollViewDelegate, UITouch, UITouchPhase, UITouchType, UIView, UIViewAutoresizing,
+    UIViewController, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
@@ -208,6 +209,16 @@ define_class!(
             self.forward_touches(touches);
         }
     }
+
+    unsafe impl NSObjectProtocol for IncularView {}
+
+    unsafe impl UIScrollViewDelegate for IncularView {
+        #[unsafe(method(scrollViewShouldScrollToTop:))]
+        fn should_scroll_to_top(&self, _scroll_view: &UIScrollView) -> bool {
+            with_shell(|shell| shell.engine.status_bar_tap());
+            false
+        }
+    }
 );
 
 impl IncularView {
@@ -216,7 +227,26 @@ impl IncularView {
         // SAFETY: `initWithFrame:` is UIView's designated initializer.
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         view.setMultipleTouchEnabled(true);
+        view.listen_for_status_bar_taps(mtm);
         view
+    }
+
+    /// UIKit reports a tap on the status bar only to a scroll view that is
+    /// away from its top, so this adds one of no height that never scrolls.
+    fn listen_for_status_bar_taps(&self, mtm: MainThreadMarker) {
+        const AWAY: f64 = 2.0;
+        let scroll_view = UIScrollView::new(mtm);
+        scroll_view.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth);
+        scroll_view.setFrame(NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(self.bounds().size.width, 0.0),
+        ));
+        scroll_view.setContentSize(NSSize::new(AWAY, AWAY));
+        scroll_view.setContentOffset(NSPoint::new(AWAY, AWAY));
+        // SAFETY: the delegate is a weak reference, and this view owns the
+        // scroll view it answers for.
+        unsafe { scroll_view.setDelegate(Some(ProtocolObject::from_ref(self))) };
+        self.addSubview(&scroll_view);
     }
 
     fn report_size(&self) {

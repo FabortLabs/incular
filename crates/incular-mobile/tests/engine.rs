@@ -56,6 +56,23 @@ fn pressure_without_a_surface_notifies_once_per_warning_and_keeps_the_window() {
 }
 
 #[test]
+fn a_status_bar_tap_reaches_its_observers_until_they_unsubscribe() {
+    let mut engine = engine();
+    let taps = Arc::new(AtomicUsize::new(0));
+    let subscription = engine.application_mut().observe_status_bar_tap({
+        let taps = taps.clone();
+        move || {
+            taps.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    engine.status_bar_tap();
+    assert_eq!(taps.load(Ordering::Relaxed), 1);
+    drop(subscription);
+    engine.status_bar_tap();
+    assert_eq!(taps.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn first_window_binds_to_the_native_view() {
     let mut engine = engine();
     let id = engine

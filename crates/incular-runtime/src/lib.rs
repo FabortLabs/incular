@@ -54,7 +54,7 @@ mod semantics_publication;
 mod simulation;
 mod system_assets;
 mod ui_cache;
-pub use system_assets::MemoryPressureSubscription;
+pub use system_assets::SystemEventSubscription;
 pub use ui_cache::UiCacheUsage;
 mod tasks;
 mod text_shortcuts;

@@ -26,26 +26,45 @@ struct SystemNotice {
     kind: String,
 }
 
-type MemoryPressureListener = dyn Fn();
+type SystemEventListener = dyn Fn();
 
-/// Removes the memory-pressure callback when dropped.
-#[must_use = "retain the subscription to receive memory-pressure events"]
-pub struct MemoryPressureSubscription {
-    _listener: Rc<MemoryPressureListener>,
+/// Removes the callback of a system event when dropped.
+#[must_use = "retain the subscription to receive the event"]
+pub struct SystemEventSubscription {
+    _listener: Rc<SystemEventListener>,
 }
 
-#[derive(Default)]
-pub(crate) struct MemoryPressureObservers {
-    listeners: RefCell<Vec<Weak<MemoryPressureListener>>>,
+/// The application's callbacks for one system event.
+pub(crate) struct SystemEventObservers {
+    listeners: RefCell<Vec<Weak<SystemEventListener>>>,
+    /// What a report about a panicking callback says was going on.
+    activity: &'static str,
 }
 
-impl MemoryPressureObservers {
-    fn add(&self, callback: impl Fn() + 'static) -> MemoryPressureSubscription {
-        let listener: Rc<MemoryPressureListener> = Rc::new(callback);
+impl SystemEventObservers {
+    pub(crate) const fn memory_pressure() -> Self {
+        Self::new(
+            "while dispatching notifications for WidgetsBindingObserver.didHaveMemoryPressure",
+        )
+    }
+
+    pub(crate) const fn status_bar_tap() -> Self {
+        Self::new("handling status bar action")
+    }
+
+    const fn new(activity: &'static str) -> Self {
+        Self {
+            listeners: RefCell::new(Vec::new()),
+            activity,
+        }
+    }
+
+    fn add(&self, callback: impl Fn() + 'static) -> SystemEventSubscription {
+        let listener: Rc<SystemEventListener> = Rc::new(callback);
         let mut listeners = self.listeners.borrow_mut();
         listeners.retain(|listener| listener.strong_count() != 0);
         listeners.push(Rc::downgrade(&listener));
-        MemoryPressureSubscription {
+        SystemEventSubscription {
             _listener: listener,
         }
     }
@@ -66,13 +85,11 @@ impl MemoryPressureObservers {
                     .downcast_ref::<&str>()
                     .copied()
                     .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                    .unwrap_or("memory-pressure observer panicked");
+                    .unwrap_or("system event observer panicked");
                 FlutterError::report_error(
                     &FlutterErrorDetails::new(message)
                         .library("widgets library")
-                        .context(ErrorDescription::new(
-                            "while dispatching notifications for WidgetsBindingObserver.didHaveMemoryPressure",
-                        )),
+                        .context(ErrorDescription::new(self.activity)),
                 );
             }
         }
@@ -84,7 +101,7 @@ impl Application {
     pub fn observe_memory_pressure(
         &self,
         listener: impl Fn() + 'static,
-    ) -> MemoryPressureSubscription {
+    ) -> SystemEventSubscription {
         self.memory_pressure_observers.add(listener)
     }
 
@@ -95,6 +112,18 @@ impl Application {
         root_asset_bundle().clear();
         self.pressure_ui_cache();
         self.memory_pressure_observers.notify();
+    }
+
+    /// Observes taps on the iOS status bar, which should scroll the page to
+    /// its top (Flutter's `WidgetsBindingObserver.handleStatusBarTap`). Only
+    /// one scroll view should answer. No other platform sends this.
+    pub fn observe_status_bar_tap(&self, listener: impl Fn() + 'static) -> SystemEventSubscription {
+        self.status_bar_tap_observers.add(listener)
+    }
+
+    /// Reports a tap on the status bar from the host.
+    pub fn handle_status_bar_tap(&self) {
+        self.status_bar_tap_observers.notify();
     }
 
     /// Evicts a replaced root-bundle asset and clears both retained and

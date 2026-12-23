@@ -271,6 +271,11 @@ impl MobileEngine {
         self.application.handle_memory_pressure();
     }
 
+    /// Reports a tap on the iOS status bar, which asks for the page's top.
+    pub fn status_bar_tap(&mut self) {
+        self.application.handle_status_bar_tap();
+    }
+
     /// Enters the Flutter lifecycle state reported by the shell. Pausing
     /// saves restoration data before this returns.
     pub fn app_lifecycle(&mut self, state: AppLifecycleState) {

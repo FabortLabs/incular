@@ -28,6 +28,7 @@ use crate::request_registry::{CompletionRejection, RequestPhase, RequestRegistry
 use crate::restoration::{self, RestorationConfig, RestorationDiagnostics};
 use crate::scheduler_counters;
 use crate::simulation::{self, Simulation};
+use crate::system_assets::SystemEventObservers;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle};
@@ -227,7 +228,8 @@ pub struct Application {
     /// Closing the last window, waiting for the application to agree.
     pub(crate) pending_exit: Option<crate::flutter_app_exit::PendingExit>,
     pub(crate) wake: Option<Arc<dyn RuntimeWake>>,
-    pub(crate) memory_pressure_observers: crate::system_assets::MemoryPressureObservers,
+    pub(crate) memory_pressure_observers: SystemEventObservers,
+    pub(crate) status_bar_tap_observers: SystemEventObservers,
     pub(crate) restoration: Option<restoration::RestorationManager>,
     restoration_frame_barrier: Option<RestorationFrameBarrier>,
     pub(crate) restoration_window_factories:
@@ -490,7 +492,8 @@ impl Application {
             asleep: false,
             pending_exit: None,
             wake: None,
-            memory_pressure_observers: Default::default(),
+            memory_pressure_observers: SystemEventObservers::memory_pressure(),
+            status_bar_tap_observers: SystemEventObservers::status_bar_tap(),
             restoration,
             restoration_frame_barrier: None,
             restoration_window_factories: HashMap::new(),
