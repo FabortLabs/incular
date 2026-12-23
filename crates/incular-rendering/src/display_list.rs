@@ -608,22 +608,68 @@ fn is_partition_push(command: &PaintCommand) -> bool {
     matches!(command, PaintCommand::PushSurfacePartition { .. })
 }
 
-/// The commands of one list. Most retained pictures hold a single command,
-/// which then needs no buffer apart from the shared list itself.
-type CommandBuffer = smallvec::SmallVec<[PaintCommand; 1]>;
+/// The shared commands of one list. Most retained pictures hold a single
+/// command, which needs one allocation instead of two. A flattened scene is
+/// one long list that every picture is appended to, so it stays a plain `Vec`:
+/// a small vector's appends are measurably slower there.
+#[derive(Clone, Default)]
+enum Commands {
+    #[default]
+    Empty,
+    One(Arc<PaintCommand>),
+    Many(Arc<Vec<PaintCommand>>),
+}
 
-/// A buffer of exactly the size `commands` need.
-fn exact_buffer(commands: &[PaintCommand]) -> CommandBuffer {
-    let mut buffer = CommandBuffer::with_capacity(commands.len());
-    buffer.extend(commands.iter().cloned());
-    buffer
+impl Commands {
+    /// A copy of `commands` in a buffer of exactly their size.
+    fn exact(commands: &[PaintCommand]) -> Self {
+        match commands {
+            [] => Self::Empty,
+            [command] => Self::One(Arc::new(command.clone())),
+            _ => Self::Many(Arc::new(commands.to_vec())),
+        }
+    }
+
+    fn as_slice(&self) -> &[PaintCommand] {
+        match self {
+            Self::Empty => &[],
+            Self::One(command) => std::slice::from_ref(command),
+            Self::Many(commands) => commands,
+        }
+    }
+
+    /// The commands, if there is a buffer and no other list shares it.
+    fn unshared_mut(&mut self) -> Option<&mut [PaintCommand]> {
+        match self {
+            Self::Empty => None,
+            Self::One(command) => Arc::get_mut(command).map(std::slice::from_mut),
+            Self::Many(commands) => Arc::get_mut(commands).map(Vec::as_mut_slice),
+        }
+    }
+
+    /// The commands as a growable buffer of this list alone.
+    fn make_vec(&mut self) -> &mut Vec<PaintCommand> {
+        if !matches!(self, Self::Many(_)) {
+            let mut commands = Vec::new();
+            if let Self::One(command) = std::mem::take(self) {
+                // Whoever asks is about to add another.
+                commands.reserve_exact(2);
+                commands.push(Arc::unwrap_or_clone(command));
+            }
+            *self = Self::Many(Arc::new(commands));
+        }
+        let Self::Many(commands) = self else {
+            unreachable!("made a growable buffer above")
+        };
+        Arc::make_mut(commands)
+    }
 }
 
 /// Recorded paint commands. Cloning is a reference-count bump; the command
 /// buffer is copied only when a shared list is mutated.
 #[derive(Clone, Default)]
 pub struct DisplayList {
-    commands: Option<Arc<CommandBuffer>>,
+    commands: Commands,
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
     command_flags: u8,
     picture_cache_hints: PictureCacheHints,
@@ -797,7 +843,7 @@ impl DisplayList {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            commands: None,
+            commands: Commands::Empty,
             retired_opacity_sources: None,
             command_flags: 0,
             picture_cache_hints: PictureCacheHints::NONE,
@@ -903,9 +949,7 @@ impl DisplayList {
 
     /// Whether no other list shares this one's recorded commands.
     pub(crate) fn is_unshared(&mut self) -> bool {
-        self.commands
-            .as_mut()
-            .is_some_and(|commands| Arc::get_mut(commands).is_some())
+        self.commands.unshared_mut().is_some()
     }
 
     /// Replaces just the references in ordinary flattened picture spans,
@@ -918,7 +962,7 @@ impl DisplayList {
         ranges: &[(std::ops::Range<usize>, crate::LayerId)],
         next: impl Fn(crate::LayerId) -> Option<&'a Arc<Self>>,
     ) -> bool {
-        let Some(commands) = self.commands.as_mut().and_then(Arc::get_mut) else {
+        let Some(commands) = self.commands.unshared_mut() else {
             return false;
         };
         let replaceable = ranges.iter().all(|(range, id)| {
@@ -953,13 +997,10 @@ impl DisplayList {
         true
     }
 
-    fn commands_mut(&mut self) -> &mut CommandBuffer {
+    fn commands_mut(&mut self) -> &mut Vec<PaintCommand> {
         self.revision = None;
         self.slots = None;
-        std::sync::Arc::make_mut(
-            self.commands
-                .get_or_insert_with(|| std::sync::Arc::new(CommandBuffer::new())),
-        )
+        self.commands.make_vec()
     }
     /// Equality of two lists whose first `matched` commands are known to be
     /// the same.
@@ -988,7 +1029,11 @@ impl DisplayList {
     /// nothing and report `false`.
     #[must_use]
     pub fn shares_buffer(&self, other: &Self) -> bool {
-        matches!((&self.commands, &other.commands), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+        match (&self.commands, &other.commands) {
+            (Commands::One(a), Commands::One(b)) => Arc::ptr_eq(a, b),
+            (Commands::Many(a), Commands::Many(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
     /// Makes this list a copy of `other` in its own command buffer when it
     /// shares that buffer with no one and the buffer is at most twice the
@@ -999,18 +1044,28 @@ impl DisplayList {
     /// shared or too large to keep.
     pub(crate) fn reuse_for_copy_of(&mut self, other: &Self) -> bool {
         let commands = other.commands();
-        match self.commands.as_mut() {
-            _ if commands.is_empty() => self.commands = None,
-            None => self.commands = Some(Arc::new(exact_buffer(commands))),
-            Some(buffer) => {
-                let Some(buffer) = Arc::get_mut(buffer) else {
+        match &mut self.commands {
+            kept if commands.is_empty() => *kept = Commands::Empty,
+            kept @ Commands::Empty => *kept = Commands::exact(commands),
+            Commands::One(kept) => {
+                let Some(kept) = Arc::get_mut(kept) else {
                     return false;
                 };
-                if buffer.capacity() > commands.len().saturating_mul(2) {
+                if let [command] = commands {
+                    kept.clone_from(command);
+                } else {
+                    self.commands = Commands::exact(commands);
+                }
+            }
+            Commands::Many(kept) => {
+                let Some(kept) = Arc::get_mut(kept) else {
+                    return false;
+                };
+                if kept.capacity() > commands.len().saturating_mul(2) {
                     return false;
                 }
-                buffer.clear();
-                buffer.extend(commands.iter().cloned());
+                kept.clear();
+                kept.extend_from_slice(commands);
             }
         }
         self.retired_opacity_sources
@@ -1035,7 +1090,7 @@ impl DisplayList {
             prefetch,
             recording_scope_imbalance,
         } = self;
-        commands.is_none()
+        matches!(commands, Commands::Empty)
             && retired_opacity_sources.is_none()
             && *command_flags == 0
             && *picture_cache_hints == PictureCacheHints::default()
@@ -1047,9 +1102,8 @@ impl DisplayList {
     /// A list holding the same commands in a buffer of exactly their size
     /// that it shares with no one.
     pub(crate) fn exact_copy(&self) -> Self {
-        let commands = self.commands();
         Self {
-            commands: (!commands.is_empty()).then(|| Arc::new(exact_buffer(commands))),
+            commands: Commands::exact(self.commands()),
             retired_opacity_sources: self.retired_opacity_sources.clone(),
             command_flags: self.command_flags,
             picture_cache_hints: self.picture_cache_hints,
@@ -1081,11 +1135,17 @@ impl DisplayList {
     }
     pub fn push(&mut self, command: PaintCommand) {
         self.note_command(&command);
+        if matches!(self.commands, Commands::Empty) {
+            self.revision = None;
+            self.slots = None;
+            self.commands = Commands::One(Arc::new(command));
+            return;
+        }
         let commands = self.commands_mut();
         if commands.len() == commands.capacity() {
-            // Retained pictures usually hold one or two commands: double from
-            // the one that is kept in place.
-            commands.reserve_exact(commands.len());
+            // Retained pictures usually hold one or two commands. Doubling
+            // from one slot avoids Vec's four-command (576-byte) minimum.
+            commands.reserve_exact(commands.len().max(1));
         }
         commands.push(command);
     }
@@ -1108,7 +1168,7 @@ impl DisplayList {
             return;
         }
         self.command_flags |= other.command_flags;
-        self.commands_mut().extend(other.commands().iter().cloned());
+        self.commands_mut().extend_from_slice(other.commands());
     }
 
     /// Appends `other`'s commands in `range`, returning false (and
@@ -1131,7 +1191,7 @@ impl DisplayList {
                 self.note_command(command);
             }
         }
-        self.commands_mut().extend(commands.iter().cloned());
+        self.commands_mut().extend_from_slice(commands);
         true
     }
 
@@ -1552,9 +1612,7 @@ impl DisplayList {
     }
     #[must_use]
     pub fn commands(&self) -> &[PaintCommand] {
-        self.commands
-            .as_deref()
-            .map_or(&[], CommandBuffer::as_slice)
+        self.commands.as_slice()
     }
     #[must_use]
     pub fn len(&self) -> usize {
@@ -1564,7 +1622,7 @@ impl DisplayList {
     pub fn is_empty(&self) -> bool {
         self.commands().is_empty()
     }
-    /// Removes every command, keeping the allocation for the next recording.
+    /// Removes every command, keeping a buffer for the next recording.
     pub fn clear(&mut self) {
         self.revision = None;
         self.slots = None;
@@ -1573,11 +1631,12 @@ impl DisplayList {
         self.command_flags = 0;
         self.picture_cache_hints = PictureCacheHints::NONE;
         self.recording_scope_imbalance = 0;
-        if let Some(commands) = self.commands.as_mut() {
-            match std::sync::Arc::get_mut(commands) {
-                Some(unique) => unique.clear(),
-                None => self.commands = None,
-            }
+        if self.is_unshared() {
+            // A list that is cleared is recorded into again and again, so a
+            // single command makes way for a buffer that can be kept.
+            self.commands.make_vec().clear();
+        } else {
+            self.commands = Commands::Empty;
         }
     }
 }
