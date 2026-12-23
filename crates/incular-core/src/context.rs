@@ -1308,6 +1308,16 @@ impl BuildContext {
         self.tracker().clear(self.consumer.id);
     }
 
+    /// Ends the dependencies of a consumer whose owner is going away, even
+    /// if a clone of this context outlives it. The last context for a
+    /// consumer ends them by itself when dropped.
+    #[doc(hidden)]
+    pub fn retire(self) {
+        if Rc::strong_count(&self.consumer) > 1 {
+            self.clear_dependencies();
+        }
+    }
+
     #[must_use]
     pub fn dependency_count(&self) -> usize {
         self.tracker().dependency_count(self.consumer.id)

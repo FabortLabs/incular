@@ -5798,8 +5798,8 @@ impl WidgetTree {
                         }
                     }
                     let build_consumer = element.build_context.consumer_id();
-                    element.build_context.clear_dependencies();
-                    element.render_context.clear_dependencies();
+                    element.build_context.retire();
+                    element.render_context.retire();
                     self.inherited_consumers.remove(&build_consumer);
                     if let Some(effect) = element
                         .auxiliary_state
