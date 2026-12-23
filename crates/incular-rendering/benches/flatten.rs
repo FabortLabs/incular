@@ -282,6 +282,11 @@ fn repaints(c: &mut Criterion) {
                 std::hint::black_box(tree.flatten());
             });
         });
+        // A filter can leave the benchmark above out, so move it here too.
+        for x in [1., 2.] {
+            tree.update_transform(slide, Transform::translation(Offset::new(x, 0.)));
+            let _ = tree.flatten();
+        }
         assert_eq!(tree.flatten().slot_table().unwrap().entries().len(), 2);
     }
     group.finish();
