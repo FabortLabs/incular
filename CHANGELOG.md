@@ -5,6 +5,84 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Windows can belong to other windows, as with Flutter 3.50's window
+  controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
+  open each kind: a dialog with a parent is modal and centered on it (a
+  sheet on macOS), a satellite follows its parent, and popups and tooltips
+  sit at an anchor and close by themselves. `shrink_wrap()` gives a window
+  the size of its content.
+
+- `WindowRegistry::of(context)` opens windows from any widget and returns a
+  `WindowController`. `WindowDelegate` decides whether a window may close and
+  hears when it is gone. `WindowHandle` gained `set_parent`, `set_placement`
+  and `offset_from_parent`, and `WindowScopeData` a `parent`.
+
+- `Fullscreen::BorderlessOn(display)` fills a chosen display.
+
+- `PlatformMenuItem::provided` puts one of the system's own menu items, such
+  as About, Hide, Quit or the Services menu, in a macOS menu bar. Other
+  systems leave these items out.
+
+- `RouteTransition::open_upwards` and `RouteTransition::fade_upwards` are
+  Flutter's two design-neutral page transitions.
+
+- A page no longer plays its secondary animation when a dialog or popup opens
+  over it, as in Flutter. `Route::can_transition_to` and
+  `can_transition_from` choose which routes move together.
+
+- `Application::observe_status_bar_tap` reports taps on the iOS status bar,
+  so a page can scroll to its top.
+
+- A text field inside a `GestureDetector` takes the taps on it, as in Flutter,
+  so a page can dismiss the keyboard on taps outside its fields. The detector
+  used to take them all.
+
+- `OverlayPortal::overlay_child` accepts a `Positioned`, which places itself
+  in the overlay.
+
+- `BuildContext::dispatcher` returns the dispatcher that brings work back to
+  the UI thread.
+
+- `KeyedSubtree::ensure_unique_keys` gives the items of a list keys from their
+  positions.
+
+- `WidgetStateMouseCursor` has the ready-made cursors `clickable`,
+  `adaptive_clickable` and `textable`.
+
+- `request_focus` restores a minimized window first.
+
+- **Breaking (`incular-platform`):** `WindowOptions` has the new fields
+  `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
+  and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
+  variants. Use `..Default::default()` in struct literals. Tooltip, popup and
+  satellite windows now need a parent and a placement; use their
+  constructors.
+
+- **Breaking (`incular-widgets`):** `PlatformMenuSnapshotNode` has the new
+  field `provided`. A `PlatformMenuDelegate` that offers system items
+  implements `provides`; without it they are left out.
+
+- **Breaking (`incular-widgets`):** the `WindowPositioner` types are defined
+  in `incular-platform`. The `incular` paths stay the same.
+
+- **Breaking (`incular-config`):** `WindowSizePolicy` has the new variant
+  `ShrinkWrap`.
+
+- **Breaking (`incular-runtime`):** `WindowError` has the new variants
+  `UnknownParent` and `UnsupportedKind`. `NativeAuxiliaryPlacement` and
+  `Application::native_auxiliary_placement` are replaced by
+  `Application::window_placement`. A native host must apply the operations
+  `SetParent`, `SetPlacement` and `SetEnabled`, and call
+  `Application::settle_window_focus` once it has delivered pending events.
+
+- **Breaking (`incular-runtime`):** `MemoryPressureSubscription` is now
+  `SystemEventSubscription`, which status bar taps share.
+
+- **Breaking (`incular-desktop`):** `plan_auxiliary_window` takes a
+  `WindowPlacement`, and `AuxiliaryWindowGeometry` has `owner_frame`. A
+  `WindowPositioner` offset is in logical pixels and is now scaled; on a
+  display at 150% it was a third too short.
+
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.
   A custom painter whose single command changes updates about 20% faster.
