@@ -1782,11 +1782,31 @@ impl RawTooltip {
         }
 
         let presented = controller.is_presenting();
-        let mut popup = if presented {
-            self.overlay_content()
-        } else {
-            crate::SizedBox::shrink().into()
-        };
+        let dismiss_controller = controller.clone();
+        let mut portal = OverlayPortal::new(anchor)
+            .role(crate::TransientRole::Tooltip)
+            .dismiss_policy(crate::TransientDismissPolicy {
+                escape: true,
+                ..crate::TransientDismissPolicy::tooltip()
+            })
+            .on_dismiss(move |_| dismiss_controller.hide())
+            .tooltip_timer(controller.clone())
+            .show(presented);
+        let placed_in_overlay = self.position_delegate.is_some()
+            || !(self.explicit_layer_link
+                || self.target_anchor.is_some()
+                || self.follower_anchor.is_some()
+                || self.offset.is_some());
+        if placed_in_overlay {
+            portal = portal.presentation(TransientPresentation::Overlay);
+        }
+        // Showing the tooltip renews this builder, so a closed one needs
+        // nothing beyond its anchor.
+        if !presented {
+            return portal.into();
+        }
+
+        let mut popup = self.overlay_content();
         let popup_hover_controller = controller.clone();
         let popup_exit_controller = controller.clone();
         popup = MouseRegion::new(popup)
@@ -1801,7 +1821,7 @@ impl RawTooltip {
         popup = IgnorePointer::new(popup)
             .ignoring(self.ignore_pointer)
             .into();
-        if presented && self.animated_builder.is_some() {
+        if self.animated_builder.is_some() {
             // Keep an unlabeled semantic container for the visible portal
             // even at opacity zero. The fade still controls whether the
             // content contributes its own label. A measured overlay grafts
@@ -1815,28 +1835,11 @@ impl RawTooltip {
             );
         }
 
-        let dismiss_controller = controller.clone();
-        let portal = OverlayPortal::new(anchor)
-            .role(crate::TransientRole::Tooltip)
-            .dismiss_policy(crate::TransientDismissPolicy {
-                escape: true,
-                ..crate::TransientDismissPolicy::tooltip()
-            })
-            .on_dismiss(move |_| dismiss_controller.hide())
-            .tooltip_timer(controller.clone())
-            .show(presented);
-
-        if self.position_delegate.is_some()
-            || !(self.explicit_layer_link
-                || self.target_anchor.is_some()
-                || self.follower_anchor.is_some()
-                || self.offset.is_some())
-        {
+        if placed_in_overlay {
             let custom = self.position_delegate.clone();
             let prefer_below = self.prefer_below;
             let vertical_offset = self.vertical_offset;
             return portal
-                .presentation(TransientPresentation::Overlay)
                 .overlay_child_geometry_builder(move |context, geometry| {
                     let Some(geometry) = geometry.filter(|geometry| geometry.anchor_projectable)
                     else {
