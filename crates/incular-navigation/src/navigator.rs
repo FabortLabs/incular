@@ -30,15 +30,15 @@ pub(super) fn resume_isolated(pending: Option<Box<dyn Any + Send>>) {
 }
 
 use incular_core::{RestorationKey, RestorationScope};
-use incular_widgets::internal::{HeroFlights, RouteHeroes};
+use incular_widgets::internal::HeroFlights;
 use serde_json::Value;
 
 use incular_widgets::{Clip, GlobalKey, TraversalEdgeBehavior, Widget};
 
 use super::{
     LocalHistoryEntry, NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigatorPopResultError,
-    NavigatorSnapshot, Page, PageKey, RestorableRoute, Route, RouteId, RoutePresentation,
-    RouteRestorationId, RouteResult, RouteScopeKey, RouteSettings, RouteTransition,
+    NavigatorSnapshot, Page, PageKey, RestorableRoute, Route, RouteId, RouteRestorationId,
+    RouteResult, RouteScopeKey,
 };
 use crate::pop_error::{RouteResultType, diagnose_type_mismatch};
 use crate::presentation::PagePopPolicy;
@@ -1891,26 +1891,12 @@ impl Navigator {
                 vec![RouteEntry {
                     route: Route {
                         id,
-                        settings: RouteSettings::new(page.name.clone()),
-                        name: page.name,
-                        child: page.child,
-                        transition: RouteTransition::None,
-                        presentation: RoutePresentation::default(),
                         request_focus: page.request_focus,
                         directional_traversal_edge_behavior: page
                             .directional_traversal_edge_behavior,
-                        heroes: RouteHeroes::new(),
-                        announcements: None,
-                        general_dialog: false,
                         diagnostic_kind: "Page",
                         transition_content_key: Some(GlobalKey::new()),
-                        barrier_curve: None,
-                        barrier_builder: None,
-                        page_barrier: None,
-                        page_pop_policy: Default::default(),
-                        restoration_id: None,
-                        page_restoration_key: None,
-                        lifecycle: None,
+                        ..Route::new(page.name, page.child)
                     },
                     restorable: None,
                     key: None,
@@ -2481,26 +2467,17 @@ impl Navigator {
                     next.push(RouteEntry {
                         route: Route {
                             id,
-                            settings: RouteSettings::new(page.name.clone()),
-                            name: page.name,
-                            child: page.child,
                             transition: page.transition,
                             presentation: page.presentation,
                             request_focus: page.request_focus,
                             directional_traversal_edge_behavior: page
                                 .directional_traversal_edge_behavior,
-                            heroes: RouteHeroes::new(),
-                            announcements: None,
-                            general_dialog: false,
                             diagnostic_kind: "Page",
                             transition_content_key: Some(GlobalKey::new()),
-                            barrier_curve: None,
-                            barrier_builder: None,
-                            page_barrier: None,
                             page_pop_policy: page.pop_policy,
                             restoration_id,
                             page_restoration_key: page.restoration_id,
-                            lifecycle: None,
+                            ..Route::new(page.name, page.child)
                         },
                         restorable: None,
                         key: page.key,

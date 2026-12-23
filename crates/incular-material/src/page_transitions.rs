@@ -11,7 +11,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular_config::TargetPlatform;
 use incular_core::{Color, Offset};
-use incular_navigation::{RouteAnimation, RouteTransition};
+use incular_navigation::{RouteAnimation, RouteTransition, fade_upwards};
 use incular_widgets::{
     AnimatedBuilder, AnimationStatus, ColoredBox, Curve, DoubleAnimation, DualTransitionBuilder,
     FractionalTranslation, IgnorePointer, Opacity, ReverseAnimation, Transform, Widget,
@@ -380,21 +380,6 @@ fn fade_forwards(
         )
     })
     .child(below)
-    .into()
-}
-
-/// `_FadeUpwardsPageTransition`.
-fn fade_upwards(animation: &DoubleAnimation, child: Widget) -> Widget {
-    let animation = animation.clone();
-    AnimatedBuilder::new(animation.clone(), move |_, child| {
-        let child = child.expect("the page");
-        let value = animation.value();
-        slide(
-            Offset::new(0.0, lerp(0.25, 0.0, Curve::FastOutSlowIn.apply(value))),
-            faded(Curve::EaseIn.apply(value), child),
-        )
-    })
-    .child(child)
     .into()
 }
 

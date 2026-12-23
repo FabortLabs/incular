@@ -348,7 +348,14 @@ pub struct Route {
     pub(crate) page_restoration_key: Option<RouteScopeKey>,
     #[builder(default, setter(skip))]
     pub(crate) lifecycle: Option<RouteLifecycleBinding>,
+    #[builder(default, setter(skip))]
+    pub(crate) transition_to: Option<RouteFilter>,
+    #[builder(default, setter(skip))]
+    pub(crate) transition_from: Option<RouteFilter>,
 }
+
+/// Which neighbors a route shares a transition with.
+pub(crate) type RouteFilter = Rc<dyn Fn(&Route) -> bool>;
 
 impl Route {
     #[must_use]
@@ -375,6 +382,8 @@ impl Route {
             restoration_id: None,
             page_restoration_key: None,
             lifecycle: None,
+            transition_to: None,
+            transition_from: None,
         }
     }
     pub(crate) fn assign_identity(&mut self, id: RouteId) {
@@ -462,6 +471,51 @@ impl Route {
     pub fn directional_traversal_edge_behavior(mut self, behavior: TraversalEdgeBehavior) -> Self {
         self.directional_traversal_edge_behavior = Some(behavior);
         self
+    }
+
+    /// Chooses the routes this one moves for when they open above it
+    /// (Flutter's `TransitionRoute.canTransitionTo`). For any other route
+    /// its secondary animation stays dismissed. By default a page moves only
+    /// for another page, so it stands still behind a dialog; other routes
+    /// move for all.
+    #[must_use]
+    pub fn can_transition_to(mut self, accepts: impl Fn(&Route) -> bool + 'static) -> Self {
+        self.transition_to = Some(Rc::new(accepts));
+        self
+    }
+
+    /// Chooses the routes that move when this one opens above them
+    /// (Flutter's `TransitionRoute.canTransitionFrom`). The default is that
+    /// of [`Self::can_transition_to`].
+    #[must_use]
+    pub fn can_transition_from(mut self, accepts: impl Fn(&Route) -> bool + 'static) -> Self {
+        self.transition_from = Some(Rc::new(accepts));
+        self
+    }
+
+    fn accepts(&self, filter: Option<&RouteFilter>, neighbor: &Route) -> bool {
+        match filter {
+            Some(accepts) => accepts(neighbor),
+            None => !self.is_page() || neighbor.is_page(),
+        }
+    }
+
+    const fn is_page(&self) -> bool {
+        matches!(self.presentation, RoutePresentation::Page { .. })
+    }
+
+    /// Whether this route uses the transition `next` provides for it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn accepts_transition_to(&self, next: &Route) -> bool {
+        self.accepts(self.transition_to.as_ref(), next)
+    }
+
+    /// Whether this route's secondary animation follows `next`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn moves_for(&self, next: &Route) -> bool {
+        self.accepts_transition_to(next) && next.accepts(next.transition_from.as_ref(), self)
     }
 
     /// Resolved automatic focus policy of this presentation.

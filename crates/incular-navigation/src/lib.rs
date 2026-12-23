@@ -8,6 +8,7 @@ mod hero_controller;
 mod local_history;
 mod navigator;
 mod overlay_lookup;
+mod page_transitions;
 mod pop_error;
 mod predictive_back;
 mod presentation;
@@ -41,6 +42,8 @@ pub use navigator::{
     PopDecision, PopResult, RouteAnnouncement, RouteLifetime, RouteLifetimeSubscription,
     UserGestureEvent, UserGestureObserver,
 };
+#[doc(hidden)]
+pub use page_transitions::fade_upwards;
 pub use pop_error::NavigatorPopResultError;
 pub use presentation::{
     BottomSheet, BottomSheetBuilder, DelegatedTransition, Dialog, DialogBuilder, ModalBarrier,

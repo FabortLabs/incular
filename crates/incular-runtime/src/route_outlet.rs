@@ -1881,20 +1881,27 @@ impl RouteOutlet {
                 .filter(|leaving| leaving.placement == ExitPlacement::Top)
                 .map(|leaving| (&leaving.route, true, leaving.until.is_some())),
         );
-        let mut next = None;
-        let mut next_delegate = None;
+        let mut above: Option<(&Route, bool)> = None;
         for (route, exiting, replaced) in order.into_iter().rev() {
             let animation = route.transition.route_animation();
             if let Some(animation) = animation {
-                animation.update_secondary_animation(next.clone());
-                animation.update_received_transition(next_delegate.clone());
+                animation.update_secondary_animation(above.and_then(|(next, exiting)| {
+                    let next_animation = next.transition.route_animation()?;
+                    route
+                        .moves_for(next)
+                        .then(|| (next_animation.primary_animation(), exiting))
+                }));
+                animation.update_received_transition(above.map(|(next, exiting)| {
+                    let delegate = next
+                        .transition
+                        .route_animation()
+                        .filter(|_| route.accepts_transition_to(next))
+                        .and_then(|animation| animation.delegated_transition());
+                    (delegate, exiting)
+                }));
             }
             if !replaced {
-                next = animation.map(|animation| (animation.primary_animation(), exiting));
-                next_delegate = Some((
-                    animation.and_then(|animation| animation.delegated_transition()),
-                    exiting,
-                ));
+                above = Some((route, exiting));
             }
         }
         drop(state);

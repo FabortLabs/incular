@@ -5389,6 +5389,108 @@ fn page_routes_animate_in_over_the_page_below_and_out_when_popped() {
     assert_eq!(below_secondary.get(), 0.0);
 }
 
+/// The top edges of the rectangles painted in `color`, and of the clips
+/// around them.
+fn painted_tops(list: &DisplayList, color: Color) -> Vec<(f32, Option<f32>)> {
+    let mut offsets = vec![Offset::ZERO];
+    let mut clips = Vec::new();
+    let mut found = Vec::new();
+    for command in list.expanded().commands() {
+        let top = *offsets.last().unwrap();
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                offsets.push(transform.transform_point(Offset::ZERO) + top);
+            }
+            PaintCommand::PopTransform => {
+                offsets.pop();
+            }
+            PaintCommand::PushClip { rect } => clips.push(rect.origin.y + top.y),
+            PaintCommand::PopClip => {
+                clips.pop();
+            }
+            PaintCommand::Rect { rect, color: c } if *c == color => {
+                found.push((rect.origin.y + top.y, clips.last().copied()));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Flutter's `OpenUpwardsPageTransitionsBuilder`: a clip uncovers the page
+/// from the bottom while it rises the last 5% of its height, and the page
+/// below moves up 2.5%.
+#[test]
+fn a_page_opens_upwards_over_the_page_below() {
+    let navigator = Navigator::new();
+    let filled = |name: &str, color| {
+        Route::new(name, Widget::box_(Size::new(200., 200.), color))
+            .transition(RouteTransition::open_upwards())
+    };
+    navigator.push(filled("home", BLUE));
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    navigator.push(filled("top", GREEN));
+    present_at(&mut harness, start);
+    let list = present_at(&mut harness, start + Duration::from_millis(150));
+
+    let t = incular_widgets::Curve::CubicBezier {
+        x1: 0.2,
+        y1: 0.0,
+        x2: 0.0,
+        y2: 1.0,
+    }
+    .apply(0.5);
+    let (top, clip) = painted_tops(&list, GREEN)[0];
+    assert!((top - 10. * (1. - t)).abs() < 0.01, "{top} at {t}");
+    let clip = clip.expect("the page is clipped while it opens");
+    assert!((clip - 200. * (1. - t)).abs() < 0.01, "{clip} at {t}");
+    let (below, _) = painted_tops(&list, BLUE)[0];
+    assert!((below + 5. * t).abs() < 0.01, "{below} at {t}");
+
+    present_at(&mut harness, start + Duration::from_millis(300));
+    let list = present_at(&mut harness, start + Duration::from_millis(316));
+    assert_eq!(painted_tops(&list, GREEN)[0].0, 0.);
+    assert!(!paints(list.expanded().commands(), BLUE));
+}
+
+/// The secondary value of a page halfway through `above` opening over it.
+fn secondary_below(above: Route, page: impl FnOnce(Route) -> Route) -> f32 {
+    let navigator = Navigator::new();
+    let secondary = Rc::new(Cell::new(0.0));
+    let (home, animation) = fading_route("home", BLUE, 100, &secondary);
+    navigator.push(page(home));
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    navigator.push(above);
+    present_at(&mut harness, start);
+    present_at(&mut harness, start + Duration::from_millis(50));
+    incular_widgets::DoubleAnimation::from(animation.secondary_animation()).value()
+}
+
+/// Flutter's `canTransitionTo` and `canTransitionFrom`: a page moves for a
+/// page and stands still behind a dialog, and either route can decline.
+#[test]
+fn a_page_moves_only_for_the_routes_it_shares_a_transition_with() {
+    let above = || fading_route("above", GREEN, 100, &Rc::default()).0;
+    let popup = || above().presentation(RoutePresentation::popup(None));
+
+    assert!((secondary_below(above(), |page| page) - 0.5).abs() < 1e-4);
+    assert_eq!(secondary_below(popup(), |page| page), 0.0);
+    assert_eq!(
+        secondary_below(above(), |page| page.can_transition_to(|_| false)),
+        0.0
+    );
+    assert_eq!(
+        secondary_below(above().can_transition_from(|_| false), |page| page),
+        0.0
+    );
+    let moved = secondary_below(popup().can_transition_from(|_| true), |page| {
+        page.can_transition_to(|_| true)
+    });
+    assert!((moved - 0.5).abs() < 1e-4);
+}
+
 /// Flutter keeps the route below painted while a page fades in over it: an
 /// opaque fade occludes only once its opacity animation has completed.
 #[test]
