@@ -10,8 +10,7 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size};
 use incular_widgets::{
-    Center, ColoredBox, Directionality, GlobalKey, Key, KeyedSubtree, ListView, SizedBox, Stack,
-    Widget,
+    Center, ColoredBox, Directionality, GlobalKey, KeyedSubtree, ListView, SizedBox, Stack, Widget,
     internal::{ElementId, WidgetTree},
 };
 
@@ -537,16 +536,16 @@ fn a_list_gives_keys_only_to_the_items_without_one() {
         Widget::from(SizedBox::shrink()).with_key("named"),
         Widget::from(SizedBox::shrink()),
     ];
-    let keys: Vec<_> = KeyedSubtree::ensure_unique_keys(items, 10)
-        .iter()
-        .map(|item| item.key().cloned())
-        .collect();
-    assert_eq!(
-        keys,
-        [
-            Some(Key::from(10)),
-            Some(Key::from("named")),
-            Some(Key::from(12))
-        ]
+    let keyed = KeyedSubtree::ensure_unique_keys(items, 10);
+    let expected = [
+        Widget::from(SizedBox::shrink()).with_key(10),
+        Widget::from(SizedBox::shrink()).with_key("named"),
+        Widget::from(SizedBox::shrink()).with_key(12),
+    ];
+    assert!(
+        keyed
+            .iter()
+            .map(Widget::key)
+            .eq(expected.iter().map(Widget::key))
     );
 }
