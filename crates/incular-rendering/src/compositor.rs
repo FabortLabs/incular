@@ -2349,8 +2349,15 @@ impl LayerTree {
         else {
             return false;
         };
-        if **current == *display_list && *current_bounds == bounds {
-            return false;
+        if **current == *display_list {
+            let moved = *current_bounds != bounds;
+            if moved {
+                // Most containers paint nothing, so their first paint only
+                // gives the empty picture its size.
+                *current_bounds = bounds;
+                self.picture_replaced(id, true);
+            }
+            return moved;
         }
         // Repeated labels and thumbnails often paint identical short lists.
         // Compare the resource identity first to avoid walking unrelated glyph

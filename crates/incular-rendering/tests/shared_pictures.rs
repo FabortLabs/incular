@@ -164,3 +164,39 @@ fn a_scene_knows_when_a_shared_picture_may_read_the_destination() {
     blended.clear();
     assert!(!blended.may_read_destination());
 }
+
+#[test]
+fn a_picture_that_only_changes_size_keeps_its_recording() {
+    let bounds = |side: f32| Rect::from_origin_size(Offset::ZERO, Size::new(side, side));
+    let held = |tree: &LayerTree, id| match tree.layer(id).unwrap().0 {
+        LayerKind::Picture {
+            display_list,
+            bounds,
+        } => (Arc::clone(display_list), *bounds),
+        _ => unreachable!(),
+    };
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::Rect {
+        rect: bounds(4.),
+        color: incular_core::Color::BLACK,
+    });
+    let mut tree = LayerTree::new();
+    // Containers that paint nothing get their size with the first paint and
+    // go on sharing one empty recording.
+    let empty = [(); 2].map(|()| tree.create_picture(DisplayList::new(), bounds(0.)));
+    let recorded = tree.create_picture(list.clone(), bounds(16.));
+    let (drawn, _) = held(&tree, recorded);
+    for side in [16., 24.] {
+        for id in empty {
+            assert!(tree.update_picture_if_changed(id, &DisplayList::new(), bounds(side)));
+            assert!(!tree.update_picture_if_changed(id, &DisplayList::new(), bounds(side)));
+        }
+        let [(first, size), (second, _)] = empty.map(|id| held(&tree, id));
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(size, bounds(side));
+    }
+    assert!(tree.update_picture_if_changed(recorded, &list, bounds(24.)));
+    let (resized, size) = held(&tree, recorded);
+    assert!(Arc::ptr_eq(&drawn, &resized));
+    assert_eq!(size, bounds(24.));
+}
