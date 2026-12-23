@@ -6,7 +6,6 @@ mod application_activations;
 mod application_shell;
 mod application_types;
 mod auxiliary_view_host;
-pub use auxiliary_view_host::NativeAuxiliaryPlacement;
 mod context;
 mod debug_view_paint;
 #[cfg(feature = "devtools")]
@@ -67,6 +66,7 @@ pub use window_environment_observers::{
     WindowEnvironmentChange, WindowEnvironmentChangeKind, WindowEnvironmentObservers,
     WindowEnvironmentSubscription,
 };
+mod window_relations;
 mod window_state;
 
 pub use app_log::{

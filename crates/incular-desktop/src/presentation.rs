@@ -78,7 +78,7 @@ fn settle_window(
         outcome,
         PresentOutcome::Presented { .. } | PresentOutcome::Unchanged | PresentOutcome::Failed(_)
     ) {
-        state.reveal();
+        state.first_frame_ready = true;
     }
     match outcome {
         PresentOutcome::Presented {

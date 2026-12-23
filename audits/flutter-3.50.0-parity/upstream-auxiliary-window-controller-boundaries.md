@@ -36,9 +36,19 @@ outside a native window fails with an explicit diagnostic; the optional
 lookup returns no snapshot. Flutter's global experimental feature
 switch instead throws an `UnsupportedError` even at the required
 lookup and at the class-specific constructors. That distinction is
-recorded as a mismatch where it was exercised. There is no exact
-native public counterpart for Flutter's standalone WindowingOwner
-factory or its controller-creation methods.
+recorded as a mismatch where it was exercised.
+
+`WindowRegistry` is the counterpart of Flutter's `WindowingOwner`: a
+widget reads it with `WindowRegistry::of` and opens a window of any kind
+with it. Without a native host there is no registry, and on a host that
+cannot place a kind of window `open` returns
+`WindowOpenError::Unsupported`. Flutter's default owner exists even
+while windowing is off and throws `UnsupportedError` from
+`createWindowController` and `createDialogWindowController`, so these
+three registrations (:341/:346/:354) remain mismatches.
+`crates/incular-runtime/tests/flutter350_window_controllers.rs` covers
+these, along with ownership, modality, placement and close vetoes.
+`harness/windows` checks the same behavior on real native windows.
 
 The original native scope tests separately cover regular windows,
 hosted metrics and a confirmed destruction notification in

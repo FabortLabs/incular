@@ -6,6 +6,8 @@ mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
 #[cfg(target_os = "windows")]
+mod owned_windows;
+#[cfg(target_os = "windows")]
 mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
@@ -370,6 +372,55 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
             }
         }
         Ok(())
+    }
+
+    fn configure_owned_attributes(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        parent: Option<&winit::window::Window>,
+        kind: incular_platform::WindowKind,
+        attributes: winit::window::WindowAttributes,
+    ) -> winit::window::WindowAttributes {
+        owned_windows::configure(self, system, parent, kind, attributes)
+    }
+
+    fn attach_owned(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        parent: &winit::window::Window,
+        child: &winit::window::Window,
+        kind: incular_platform::WindowKind,
+    ) -> incular_platform::PlatformOperationResult {
+        owned_windows::attach(self, system, parent, child, kind)
+    }
+
+    fn style_dialog(
+        &self,
+        parent: Option<&winit::window::Window>,
+        dialog: &winit::window::Window,
+    ) -> incular_platform::PlatformOperationResult {
+        owned_windows::style_dialog(parent, dialog)
+    }
+
+    fn set_owned_visible(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        _parent: &winit::window::Window,
+        child: &winit::window::Window,
+        kind: incular_platform::WindowKind,
+        visible: bool,
+    ) -> incular_platform::PlatformOperationResult {
+        owned_windows::set_visible(
+            self,
+            system,
+            child,
+            incular_desktop::transient_role(kind),
+            visible,
+        )
+    }
+
+    fn set_window_enabled(&self, window: &winit::window::Window, enabled: bool) {
+        owned_windows::set_enabled(window, enabled);
     }
 }
 

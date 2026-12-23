@@ -2,7 +2,7 @@ use crate::context::BuildContext;
 use crate::profiling::SchedulerCounters;
 use crate::tasks::TaskFailure;
 use incular_core::RestorationKey;
-use incular_platform::{PlatformLifecycle, WindowOptionsError};
+use incular_platform::{PlatformLifecycle, WindowId, WindowKind, WindowOptionsError};
 use incular_widgets::Widget;
 use incular_widgets::internal::TreeError;
 use std::rc::Rc;
@@ -89,6 +89,12 @@ pub enum WindowError {
     Options(WindowOptionsError),
     #[error("window tree error: {0}")]
     Tree(TreeError),
+    #[error("the parent window {0} is not open")]
+    UnknownParent(WindowId),
+    /// The window system cannot place a window beside its parent, as browsers
+    /// and Wayland cannot.
+    #[error("this window system cannot show a {0:?} window")]
+    UnsupportedKind(WindowKind),
     #[error("invalid restoration window: {0}")]
     Restoration(String),
     #[error("the Incular application has stopped")]

@@ -20,10 +20,10 @@ use incular_accessibility::AccessibilityDiagnostics;
 use incular_config::{Constraints, ContentSensitivity, RuntimeEnvironment, WindowSizePolicy};
 use incular_core::{IdGenerator, RestorationKey, RestorationScope, Size};
 use incular_platform::{
-    PlatformCapabilities, PlatformEvent, PlatformOperationError, WindowId, WindowLifecycle,
-    WindowMetrics, WindowObservedState, WindowOptions, WindowRequestedState,
+    CapabilitySupport, PlatformCapabilities, PlatformEvent, PlatformOperationError, WindowId,
+    WindowLifecycle, WindowMetrics, WindowObservedState, WindowOptions, WindowRequestedState,
 };
-use incular_widgets::{SizedBox, Widget};
+use incular_widgets::{SizedBox, Widget, WindowDelegate, WindowScopeData};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
@@ -113,8 +113,15 @@ pub(crate) struct WindowRecord {
     pub(crate) metrics: WindowMetrics,
     pub(crate) native_focused: bool,
     pub(crate) observed_content_size: Size,
-    pub(crate) auxiliary_parent: Option<WindowId>,
-    pub(crate) auxiliary_placement: Option<crate::NativeAuxiliaryPlacement>,
+    /// The window this one closes with. A side view of a `ViewAnchor` has one
+    /// even when its options name none, so that it stays unowned natively.
+    pub(crate) parent: Option<WindowId>,
+    /// A modal dialog elsewhere in this window's family takes its input.
+    pub(crate) blocked: bool,
+    /// The window this popup belongs to is active.
+    pub(crate) inherits_activation: bool,
+    /// What code outside this window's turn may read of it.
+    pub(crate) shared: WindowShared,
     pub(crate) requested_frames: u64,
     pub(crate) frame_scheduled: bool,
     pub(crate) warm_up_requested: bool,
@@ -197,6 +204,22 @@ impl WindowRecord {
     pub(crate) fn publish_native_activation(&mut self, id: WindowId, focused: bool) {
         self.native_focused = focused;
         self.refresh_window_scope(id);
+        self.publish_environment_focus();
+    }
+
+    /// A popup is as active as the window it belongs to, wherever the window
+    /// system puts the keyboard.
+    pub(crate) fn publish_inherited_activation(&mut self, id: WindowId, active: bool) {
+        if self.inherits_activation == active {
+            return;
+        }
+        self.inherits_activation = active;
+        self.refresh_window_scope(id);
+        self.publish_environment_focus();
+    }
+
+    fn publish_environment_focus(&mut self) {
+        let focused = self.native_focused || self.inherits_activation;
         if !focused {
             self.runtime
                 .dismiss_transients(incular_widgets::TransientDismissReason::ParentDeactivated);
@@ -207,22 +230,29 @@ impl WindowRecord {
     }
 
     pub(crate) fn refresh_window_scope(&mut self, id: WindowId) {
+        let data = self.window_scope(id);
+        self.shared.scope.replace(data.clone());
+        self.runtime.publish_window_scope(data);
+    }
+
+    fn window_scope(&self, id: WindowId) -> WindowScopeData {
         let observed = *self
             .observed_state
             .read()
             .expect("window observed-state snapshot lock");
-        self.runtime
-            .publish_window_scope(incular_widgets::WindowScopeData {
-                id,
-                kind: self.options.kind,
-                title: self.options.title.as_str().into(),
-                content_size: self.observed_content_size,
-                is_activated: self.native_focused && self.options.kind.can_activate(),
-                is_minimized: observed.minimized.unwrap_or(false),
-                is_maximized: observed.maximized.unwrap_or(false),
-                is_fullscreen: observed.fullscreen.unwrap_or(false),
-                is_destroyed: self.lifecycle == WindowLifecycle::Closed,
-            });
+        WindowScopeData {
+            id,
+            kind: self.options.kind,
+            parent: self.parent,
+            title: self.options.title.as_str().into(),
+            content_size: self.observed_content_size,
+            is_activated: (self.native_focused || self.inherits_activation)
+                && self.options.kind.can_activate(),
+            is_minimized: observed.minimized.unwrap_or(false),
+            is_maximized: observed.maximized.unwrap_or(false),
+            is_fullscreen: observed.fullscreen.unwrap_or(false),
+            is_destroyed: self.lifecycle == WindowLifecycle::Closed,
+        }
     }
 }
 
@@ -235,29 +265,63 @@ impl WindowRecord {
 /// up.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ContentSizeCoordinator {
-    pending: Option<Size>,
+    pending: Option<PendingContentSize>,
+    /// A resizable shrink-wrapped window took its content's size once and is
+    /// now the user's to size.
+    released: bool,
+    /// The usable area of the window's display, which bounds a
+    /// shrink-wrapped window.
+    pub(crate) available: Option<Size>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PendingContentSize {
+    target: Size,
+    /// The size the window had when this was requested.
+    from: Size,
 }
 
 impl ContentSizeCoordinator {
+    fn follows_content(&self, options: &WindowOptions) -> bool {
+        match options.size_policy {
+            WindowSizePolicy::Viewport => false,
+            WindowSizePolicy::Content => true,
+            WindowSizePolicy::ShrinkWrap => !self.released,
+        }
+    }
+
     pub(crate) fn layout_constraints(
+        &self,
         options: &WindowOptions,
         viewport_constraints: Constraints,
     ) -> Constraints {
-        if options.size_policy != WindowSizePolicy::Content {
+        if !self.follows_content(options) {
             return viewport_constraints;
         }
         let minimum = content_minimum(options);
-        let (maximum_width, maximum_height) = options
-            .maximum_logical_size
-            .map_or((f32::INFINITY, f32::INFINITY), |maximum| {
-                (maximum.width, maximum.height)
-            });
+        let maximum = self.content_maximum(options);
         Constraints::new(
             minimum.width,
-            maximum_width.max(minimum.width),
+            maximum.width.max(minimum.width),
             minimum.height,
-            maximum_height.max(minimum.height),
+            maximum.height.max(minimum.height),
         )
+    }
+
+    fn content_maximum(&self, options: &WindowOptions) -> Size {
+        let unbounded = Size {
+            width: f32::INFINITY,
+            height: f32::INFINITY,
+        };
+        let declared = options.maximum_logical_size.unwrap_or(unbounded);
+        if options.size_policy != WindowSizePolicy::ShrinkWrap {
+            return declared;
+        }
+        let available = self.available.unwrap_or(unbounded);
+        Size {
+            width: declared.width.min(available.width),
+            height: declared.height.min(available.height),
+        }
     }
 
     pub(crate) fn reconcile(
@@ -266,40 +330,66 @@ impl ContentSizeCoordinator {
         metrics: WindowMetrics,
         root_layout_size: Option<Size>,
     ) -> Option<Size> {
-        if options.size_policy != WindowSizePolicy::Content {
+        if !self.follows_content(options) {
             self.pending = None;
             return None;
         }
 
         let minimum = content_minimum(options);
+        let maximum = self.content_maximum(options);
         let extent = root_layout_size.unwrap_or(Size::ZERO);
-        let mut target = Size::new(
-            minimum.width.max(extent.width),
-            minimum.height.max(extent.height),
-        );
-        if let Some(maximum) = options.maximum_logical_size {
-            target.width = target.width.min(maximum.width);
-            target.height = target.height.min(maximum.height);
-        }
-        target = snap_outward_to_physical_pixels(target, metrics.scale_factor);
-        if let Some(maximum) = options.maximum_logical_size {
-            target.width = target.width.min(maximum.width);
-            target.height = target.height.min(maximum.height);
+        let clamped = |size: Size| {
+            Size::new(
+                size.width.min(maximum.width).max(minimum.width),
+                size.height.min(maximum.height).max(minimum.height),
+            )
+        };
+        let mut target = clamped(snap_outward_to_physical_pixels(
+            clamped(extent),
+            metrics.scale_factor,
+        ));
+        if options.size_policy == WindowSizePolicy::ShrinkWrap {
+            // A window of no size has no surface to draw its next frame on.
+            target = Size::new(target.width.max(1.0), target.height.max(1.0));
         }
 
         let current = metrics.logical_size();
         if equivalent_logical_size(target, current, metrics.scale_factor) {
             self.pending = None;
+            self.release_if_resizable(options);
             return None;
         }
-        if self
-            .pending
-            .is_some_and(|pending| equivalent_logical_size(pending, target, metrics.scale_factor))
+        if let Some(pending) = self.pending
+            && equivalent_logical_size(pending.target, target, metrics.scale_factor)
         {
+            if pending.from != current {
+                // The window system settled on another size.
+                self.release_if_resizable(options);
+            }
             return None;
         }
-        self.pending = Some(target);
+        self.pending = Some(PendingContentSize {
+            target,
+            from: current,
+        });
         Some(target)
+    }
+
+    fn release_if_resizable(&mut self, options: &WindowOptions) {
+        self.released |= options.size_policy == WindowSizePolicy::ShrinkWrap && options.resizable;
+    }
+
+    /// Whether the window still has the size it had before its content asked
+    /// for another. Showing it now would flash the wrong size.
+    pub(crate) fn awaits_resize(&self, metrics: WindowMetrics) -> bool {
+        self.pending
+            .is_some_and(|pending| pending.from == metrics.logical_size())
+    }
+
+    /// The application chose a size itself.
+    pub(crate) fn set_explicit_size(&mut self, options: &WindowOptions) {
+        self.reset();
+        self.release_if_resizable(options);
     }
 
     pub(crate) fn reset(&mut self) {
@@ -309,6 +399,9 @@ impl ContentSizeCoordinator {
 
 fn content_minimum(options: &WindowOptions) -> Size {
     let declared = options.minimum_logical_size.unwrap_or(Size::ZERO);
+    if options.size_policy == WindowSizePolicy::ShrinkWrap {
+        return declared;
+    }
     Size::new(
         options.initial_logical_size.width.max(declared.width),
         options.initial_logical_size.height.max(declared.height),
@@ -348,6 +441,16 @@ pub(crate) struct WindowSlot {
     /// Boxed because every event and frame takes the record out of the
     /// registry and puts it back; inline that moves over 30 KiB each way.
     pub(crate) record: Option<Box<WindowRecord>>,
+    shared: Option<WindowShared>,
+}
+
+/// The parts of a window that code running in its own turn, while its record
+/// is out of the registry, still needs to reach.
+#[derive(Clone)]
+pub(crate) struct WindowShared {
+    pub(crate) scope: Rc<RefCell<WindowScopeData>>,
+    pub(crate) observed_state: Arc<RwLock<WindowObservedState>>,
+    pub(crate) delegate: Rc<RefCell<WindowDelegate>>,
 }
 
 #[derive(Default)]
@@ -380,6 +483,7 @@ impl WindowRegistry {
             generation,
             reserved: true,
             record: None,
+            shared: None,
         });
         WindowId::from_parts(index, generation)
     }
@@ -387,6 +491,7 @@ impl WindowRegistry {
     pub(crate) fn insert(&mut self, id: WindowId, record: WindowRecord) {
         let slot = &mut self.slots[id.index() as usize];
         debug_assert!(slot.reserved && slot.generation == id.generation());
+        slot.shared = Some(record.shared.clone());
         slot.record = Some(Box::new(record));
         self.windows_created += 1;
     }
@@ -413,6 +518,7 @@ impl WindowRegistry {
             .filter(|slot| slot.reserved && slot.generation == id.generation())?;
         let record = slot.record.take()?;
         slot.reserved = false;
+        slot.shared = None;
         self.windows_closed += 1;
         Some(record)
     }
@@ -430,6 +536,36 @@ impl WindowRegistry {
                 )
             })
         })
+    }
+
+    /// Whether this exact window is open, even if its record is in use.
+    pub(crate) fn is_reserved(&self, id: WindowId) -> bool {
+        self.slots
+            .get(id.index() as usize)
+            .is_some_and(|slot| slot.reserved && slot.generation == id.generation())
+    }
+
+    /// Every open window, including one whose record is in use.
+    pub(crate) fn reserved_ids(&self) -> Vec<WindowId> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.shared.is_some())
+            .map(|(index, slot)| {
+                WindowId::from_parts(
+                    u32::try_from(index).expect("window index was validated on insertion"),
+                    slot.generation,
+                )
+            })
+            .collect()
+    }
+
+    pub(crate) fn shared(&self, id: WindowId) -> Option<&WindowShared> {
+        self.slots
+            .get(id.index() as usize)
+            .filter(|slot| slot.reserved && slot.generation == id.generation())?
+            .shared
+            .as_ref()
     }
 
     pub(crate) fn contains(&self, id: WindowId) -> bool {
@@ -481,9 +617,40 @@ pub(crate) struct WindowManager {
     pub(crate) global_semantics: Rc<GlobalSemanticsActivation>,
     pub(crate) pending_platform_menu_intents: crate::frame::PendingPlatformMenuIntents,
     pub(crate) performance_overlay: incular_widgets::internal::HostPerformanceOverlay,
+    /// A window opened, closed, or changed its parent or visibility since the
+    /// application last worked out who blocks whom.
+    pub(crate) relations_changed: Rc<Cell<bool>>,
 }
 
 impl WindowManager {
+    /// The parent may be building the very widget that opens this window, so
+    /// its slot counts even while its record is taken out of it.
+    fn check_relationship(&self, options: &WindowOptions) -> Result<(), WindowError> {
+        if options.kind.needs_parent()
+            && self
+                .application_capabilities
+                .read()
+                .expect("application capability snapshot lock")
+                .display
+                .set_window_position
+                == CapabilitySupport::Unsupported
+        {
+            return Err(WindowError::UnsupportedKind(options.kind));
+        }
+        let Some(parent) = options.parent else {
+            return Ok(());
+        };
+        let registry = self
+            .registry
+            .upgrade()
+            .ok_or(WindowError::ApplicationStopped)?;
+        if registry.borrow().is_reserved(parent) {
+            Ok(())
+        } else {
+            Err(WindowError::UnknownParent(parent))
+        }
+    }
+
     pub(crate) fn open_window(
         &self,
         options: WindowOptions,
@@ -499,6 +666,7 @@ impl WindowManager {
         restoration: Option<RestorableWindowMetadata>,
     ) -> Result<WindowHandle, WindowError> {
         options.validate()?;
+        self.check_relationship(&options)?;
         self.apply_restored_window_options(&mut options, restoration.as_ref());
         let registry = self
             .registry
@@ -548,6 +716,7 @@ impl WindowManager {
         restoration: Option<RestorableWindowMetadata>,
     ) -> Result<WindowHandle, WindowError> {
         options.validate()?;
+        self.check_relationship(&options)?;
         self.apply_restored_window_options(&mut options, restoration.as_ref());
         let registry = self
             .registry
@@ -675,9 +844,10 @@ impl WindowManager {
             WindowLifecycle::Hidden
         };
         runtime.set_host_view_lifecycle(lifecycle);
-        runtime.publish_window_scope(incular_widgets::WindowScopeData {
+        let scope = WindowScopeData {
             id,
             kind: options.kind,
+            parent: options.parent,
             title: options.title.as_str().into(),
             content_size: Size::ZERO,
             is_activated: false,
@@ -685,7 +855,8 @@ impl WindowManager {
             is_maximized: false,
             is_fullscreen: false,
             is_destroyed: false,
-        });
+        };
+        runtime.publish_window_scope(scope.clone());
         let window_scope = runtime.window_scope.clone();
         let metrics = initial_metrics(&options);
         let capabilities = Arc::new(RwLock::new(
@@ -695,6 +866,11 @@ impl WindowManager {
                 .expect("application capability snapshot lock"),
         ));
         let observed_state = Arc::new(RwLock::new(WindowObservedState::default()));
+        let shared = WindowShared {
+            scope: Rc::new(RefCell::new(scope)),
+            observed_state: observed_state.clone(),
+            delegate: Rc::default(),
+        };
         let transient_presentations = Arc::new(RwLock::new(Vec::new()));
         let requested_state = options
             .requested_state()
@@ -712,8 +888,10 @@ impl WindowManager {
                 options: options.clone(),
                 native_focused: false,
                 observed_content_size: Size::ZERO,
-                auxiliary_parent: None,
-                auxiliary_placement: None,
+                parent: options.parent,
+                blocked: false,
+                inherits_activation: false,
+                shared: shared.clone(),
                 requested_frames: 0,
                 frame_scheduled: false,
                 warm_up_requested: false,
@@ -738,6 +916,7 @@ impl WindowManager {
                 transient_presentations: transient_presentations.clone(),
             },
         );
+        self.relations_changed.set(true);
         self.sync_restorable_windows(true);
         self.native_commands
             .borrow_mut()
@@ -900,7 +1079,7 @@ impl WindowManager {
                 // overlays are a separate surface concern and never contribute
                 // to top-level content sizing. Explicit SetLogicalSize updates
                 // the baseline before synchronization reaches this point.
-                let logical = if record.options.size_policy == WindowSizePolicy::Content {
+                let logical = if record.options.size_policy != WindowSizePolicy::Viewport {
                     record.options.initial_logical_size
                 } else {
                     record.metrics.logical_size()

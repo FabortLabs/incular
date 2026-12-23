@@ -272,6 +272,13 @@ impl WidgetTree {
             .set(crate::app_shell::HostAuxiliaryViews(host))
     }
 
+    /// Installs the application windows available to `WindowRegistry`.
+    #[doc(hidden)]
+    pub fn install_window_registry(&self, registry: Option<crate::WindowRegistry>) -> bool {
+        self.dependency_root
+            .set(crate::app_shell::HostWindows(registry))
+    }
+
     /// Publishes whether selection should clear on a focus transfer.
     /// The runtime updates this before focus observers hear a loss.
     #[doc(hidden)]

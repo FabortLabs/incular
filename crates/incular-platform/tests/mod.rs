@@ -100,6 +100,8 @@ mod flutter350_text_input_style;
 mod flutter350_text_input_wire_errors;
 #[path = "flutter350_undo_channel.rs"]
 mod flutter350_undo_channel;
+#[path = "flutter350_window_positioner.rs"]
+mod flutter350_window_positioner;
 #[path = "platform.rs"]
 mod platform;
 #[path = "platform_view.rs"]

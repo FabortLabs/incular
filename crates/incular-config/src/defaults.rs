@@ -42,6 +42,12 @@ pub enum WindowSizePolicy {
     #[default]
     Viewport,
     Content,
+    /// The window takes the size of its content, between its minimum and
+    /// maximum logical sizes. The initial logical size only holds until the
+    /// content is first laid out. A resizable window is sized this way once
+    /// and then belongs to the user; one that is not resizable keeps
+    /// following its content.
+    ShrinkWrap,
 }
 
 /// Defaults used when an application does not provide window/environment

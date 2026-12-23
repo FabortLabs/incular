@@ -1,5 +1,8 @@
 # Flutter parity harnesses
 
+Native windows have a harness of their own, which needs no Flutter: see
+[windows/README.md](windows/README.md).
+
 Two harnesses compare Incular with Flutter 3.41.7 (the SDK the reference
 values were taken from). Both are opt-in: a plain `cargo test` skips them.
 

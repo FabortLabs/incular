@@ -13,6 +13,8 @@ pub struct WindowScopeData {
     pub id: WindowId,
     /// What the window is for: Flutter's window controller class.
     pub kind: WindowKind,
+    /// The window this one belongs to, if any.
+    pub parent: Option<WindowId>,
     pub title: Arc<str>,
     pub content_size: Size,
     pub is_activated: bool,

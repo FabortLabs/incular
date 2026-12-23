@@ -6,23 +6,14 @@ use std::{
     rc::Rc,
 };
 
-use incular_core::{IdGenerator, Rect, Size};
-use incular_platform::{WindowId, WindowOptions};
+use incular_core::{IdGenerator, Size};
+use incular_platform::{WindowId, WindowKind, WindowOptions, WindowPlacement};
 use incular_widgets::{
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewRequest, View,
-    ViewController, ViewEvent, ViewId, ViewSubscription, Widget, WindowPositioner,
+    ViewController, ViewEvent, ViewId, ViewSubscription, Widget,
 };
 
 use crate::{WindowHandle, window_state::WindowManager};
-
-/// A retained placement request consumed at the native window boundary.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NativeAuxiliaryPlacement {
-    pub owner: WindowId,
-    pub anchor: Rect,
-    pub positioner: WindowPositioner,
-}
 
 pub(crate) fn default_auxiliary_view_host(
     manager: Option<&WindowManager>,
@@ -217,6 +208,8 @@ impl ApplicationAuxiliaryViewHost {
         if let Some(title) = request.title.as_ref() {
             options.title.clone_from(title);
         }
+        options.parent = (options.kind != WindowKind::Regular).then_some(self.parent);
+        options.placement = view_placement(&request, options.kind);
 
         let view = controller.cloned().unwrap_or_else(|| {
             ViewController::new(request.view_id, request.metrics, request.environment)
@@ -246,15 +239,7 @@ impl ApplicationAuxiliaryViewHost {
         if let Some(registry) = self.manager.registry.upgrade() {
             let record = registry.borrow_mut().take(native.id());
             if let Some(mut record) = record {
-                record.auxiliary_parent = Some(self.parent);
-                record.auxiliary_placement =
-                    request
-                        .positioner
-                        .map(|positioner| NativeAuxiliaryPlacement {
-                            owner: self.parent,
-                            anchor: request.anchor,
-                            positioner,
-                        });
+                record.parent = Some(self.parent);
                 record.runtime.bind_auxiliary_view(view.clone());
                 record.runtime.set_host_view_lifecycle(record.lifecycle);
                 registry.borrow_mut().restore(native.id(), record);
@@ -314,6 +299,7 @@ impl ApplicationAuxiliaryViewHost {
             }
             window.metrics = request.metrics;
         }
+        let placement = view_placement(&request, self.options.kind);
         if window.title != request.title {
             window
                 .native
@@ -326,13 +312,6 @@ impl ApplicationAuxiliaryViewHost {
                 .map_err(rejected)?;
             window.title = request.title;
         }
-        let placement = request
-            .positioner
-            .map(|positioner| NativeAuxiliaryPlacement {
-                owner: self.parent,
-                anchor: request.anchor,
-                positioner,
-            });
         let placement_changed = self.manager.registry.upgrade().is_some_and(|registry| {
             let mut registry = registry.borrow_mut();
             let Some(slot) = registry.slots.get_mut(window.native.id().index() as usize) else {
@@ -344,10 +323,10 @@ impl ApplicationAuxiliaryViewHost {
             let Some(record) = &mut slot.record else {
                 return false;
             };
-            if record.auxiliary_placement == placement {
+            if record.options.placement == placement {
                 return false;
             }
-            record.auxiliary_placement = placement;
+            record.options.placement = placement;
             true
         });
         let mut child = window.child.borrow_mut();
@@ -429,6 +408,15 @@ impl Drop for ApplicationAuxiliaryViewHost {
             }
         }
     }
+}
+
+/// A tooltip, popup or satellite has to be somewhere beside its parent, so
+/// one without a positioner is centered on its anchor.
+fn view_placement(request: &AuxiliaryViewRequest, kind: WindowKind) -> Option<WindowPlacement> {
+    let positioner = request
+        .positioner
+        .or_else(|| kind.needs_parent().then(Default::default))?;
+    Some(WindowPlacement::at(request.anchor, positioner))
 }
 
 fn usable_size(size: Size) -> bool {

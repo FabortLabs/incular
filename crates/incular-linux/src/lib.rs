@@ -4,6 +4,8 @@
 mod application_shell;
 #[cfg(target_os = "linux")]
 mod environment;
+#[cfg(target_os = "linux")]
+mod owned_windows;
 
 pub use incular_desktop::RunError;
 
@@ -152,6 +154,35 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
         };
         (success != 0)
             .then(|| winit::dpi::PhysicalPosition::new(f64::from(window_x), f64::from(window_y)))
+    }
+
+    fn attach_owned(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        parent: &winit::window::Window,
+        child: &winit::window::Window,
+        kind: incular_platform::WindowKind,
+    ) -> incular_platform::PlatformOperationResult {
+        match self.xlib.as_deref() {
+            Some(xlib) if system == incular_platform::NativeWindowSystem::X11 => {
+                owned_windows::attach(xlib, parent, child, kind)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn detach_owned(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        _parent: &winit::window::Window,
+        child: &winit::window::Window,
+        _kind: incular_platform::WindowKind,
+    ) {
+        if let Some(xlib) = self.xlib.as_deref()
+            && system == incular_platform::NativeWindowSystem::X11
+        {
+            owned_windows::detach(xlib, child);
+        }
     }
 }
 

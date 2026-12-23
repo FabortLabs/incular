@@ -7,6 +7,8 @@ mod application_shell;
 #[cfg(target_os = "macos")]
 mod environment;
 #[cfg(target_os = "macos")]
+mod owned_windows;
+#[cfg(target_os = "macos")]
 mod platform_menus;
 #[cfg(target_os = "macos")]
 mod termination;
@@ -261,6 +263,47 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         {
             parent_window.removeChildWindow(&popup_window);
         }
+    }
+
+    fn configure_owned_attributes(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        parent: Option<&winit::window::Window>,
+        kind: incular_platform::WindowKind,
+        attributes: winit::window::WindowAttributes,
+    ) -> winit::window::WindowAttributes {
+        owned_windows::configure(self, system, parent, kind, attributes)
+    }
+
+    fn attach_owned(
+        &self,
+        system: incular_platform::NativeWindowSystem,
+        parent: &winit::window::Window,
+        child: &winit::window::Window,
+        kind: incular_platform::WindowKind,
+    ) -> incular_platform::PlatformOperationResult {
+        owned_windows::attach(self, system, parent, child, kind)
+    }
+
+    fn set_owned_visible(
+        &self,
+        _system: incular_platform::NativeWindowSystem,
+        parent: &winit::window::Window,
+        child: &winit::window::Window,
+        kind: incular_platform::WindowKind,
+        visible: bool,
+    ) -> incular_platform::PlatformOperationResult {
+        owned_windows::set_visible(parent, child, kind, visible)
+    }
+
+    fn detach_owned(
+        &self,
+        _system: incular_platform::NativeWindowSystem,
+        parent: &winit::window::Window,
+        child: &winit::window::Window,
+        kind: incular_platform::WindowKind,
+    ) {
+        owned_windows::detach(parent, child, kind);
     }
 }
 

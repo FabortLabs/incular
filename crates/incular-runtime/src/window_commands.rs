@@ -10,7 +10,7 @@ use incular_platform::{
     LogicalSizeLimits, LogicalWindowPosition, NativeRequestId, PhysicalScreenPosition,
     PlatformCapabilities, PlatformOperationError, PlatformOperationResult, UserAttentionType,
     WindowCommand, WindowIcon, WindowId, WindowLevel, WindowObservedState, WindowOperation,
-    WindowOptions,
+    WindowOptions, WindowPlacement,
 };
 use incular_widgets::Widget;
 use std::{
@@ -404,6 +404,32 @@ impl WindowHandle {
             .request(self.id, WindowOperation::SetContentSensitivity(sensitivity))
     }
 
+    /// Moves a satellite to another parent. It stays where it is on screen.
+    /// A closed parent, or one that belongs to the satellite itself, is
+    /// refused.
+    pub fn set_parent(&self, parent: WindowId) -> Result<(), WindowCommandEnqueueError> {
+        self.send(WindowOperation::SetParent(parent))
+    }
+
+    /// Moves a tooltip or popup to a new place beside its parent.
+    pub fn set_placement(
+        &self,
+        placement: WindowPlacement,
+    ) -> Result<(), WindowCommandEnqueueError> {
+        self.send(WindowOperation::SetPlacement(placement))
+    }
+
+    /// Where the window's top-left corner is in its parent's client area, in
+    /// logical pixels. `None` without a parent or until the window is placed.
+    #[must_use]
+    pub fn offset_from_parent(&self) -> Option<incular_core::Offset> {
+        self.observed_state().offset_from_parent
+    }
+
+    /// Brings the window to the front and gives it the keyboard, restoring it
+    /// if it is minimized. For a popup this activates the window it belongs
+    /// to, and for a window blocked by a dialog it activates the dialog. A
+    /// tooltip never activates.
     pub fn request_focus(&self) -> Result<(), WindowCommandEnqueueError> {
         self.send(WindowOperation::RequestFocus)
     }
@@ -444,6 +470,16 @@ impl WindowOpener {
         build: impl FnMut(&mut BuildContext) -> Widget + 'static,
     ) -> Result<WindowHandle, WindowError> {
         self.manager.open_window_with(options, build)
+    }
+
+    /// Decides what happens when the user asks to close a window, or when it
+    /// is gone. Returns `false` if it is gone already.
+    pub fn set_window_delegate(
+        &self,
+        window: WindowId,
+        delegate: incular_widgets::WindowDelegate,
+    ) -> bool {
+        self.manager.set_window_delegate(window, delegate)
     }
 
     /// Opens a window whose descriptor is persisted under a stable

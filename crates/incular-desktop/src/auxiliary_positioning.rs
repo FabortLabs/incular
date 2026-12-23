@@ -1,12 +1,12 @@
-//! Native boundary for opt-in ViewAnchor positioning.
+//! Places a window against its parent with Flutter's positioner rules.
 
 use super::DesktopHost;
+use crate::owned_windows::{client_origin, frame};
 use incular_core::{Offset, Rect, Size};
 use incular_platform::{
     CapabilitySupport, NativeWindowSystem, PhysicalScreenPosition, PhysicalScreenRect,
-    PhysicalSize, WindowId,
+    PhysicalSize, WindowId, WindowKind, WindowPlacement,
 };
-use incular_runtime::NativeAuxiliaryPlacement;
 use winit::{dpi::PhysicalPosition, window::Window};
 
 /// Where a native auxiliary window goes: its outer origin on screen and
@@ -26,6 +26,8 @@ pub struct AuxiliaryWindowGeometry {
     pub owner_origin: PhysicalScreenPosition,
     /// The owner's client size in physical pixels.
     pub owner_inner: PhysicalSize,
+    /// The owner's outer frame, which a placement without an anchor uses.
+    pub owner_frame: PhysicalScreenRect,
     /// The owner's device pixel ratio; anchors are in its logical pixels.
     pub owner_scale: f64,
     /// The auxiliary window's outer frame size, including decorations.
@@ -42,12 +44,13 @@ pub struct AuxiliaryWindowGeometry {
 /// a placement outside the host's coordinate range.
 #[must_use]
 pub fn plan_auxiliary_window(
-    placement: NativeAuxiliaryPlacement,
+    placement: WindowPlacement,
     geometry: AuxiliaryWindowGeometry,
 ) -> Option<NativePlacement> {
     let AuxiliaryWindowGeometry {
         owner_origin,
         owner_inner,
+        owner_frame,
         owner_scale,
         child_outer,
         child_inner,
@@ -62,25 +65,34 @@ pub fn plan_auxiliary_window(
     {
         return None;
     }
-    let parent = Rect::from_origin_size(
-        Offset::new(owner_origin.x as f32, owner_origin.y as f32),
-        Size::new(owner_inner.width as f32, owner_inner.height as f32),
+    let (parent, anchor) = match placement.anchor {
+        Some(anchor) => {
+            let origin = |screen: i32, anchor: f32| {
+                (f64::from(screen) + f64::from(anchor) * owner_scale) as f32
+            };
+            let extent = |anchor: f32| (f64::from(anchor) * owner_scale) as f32;
+            let anchor = Rect::from_origin_size(
+                Offset::new(
+                    origin(owner_origin.x, anchor.origin.x),
+                    origin(owner_origin.y, anchor.origin.y),
+                ),
+                Size::maybe_new(extent(anchor.size.width), extent(anchor.size.height))?,
+            );
+            let client = PhysicalScreenRect {
+                origin: owner_origin,
+                size: owner_inner,
+            };
+            (rect(client), anchor)
+        }
+        None => (rect(owner_frame), rect(owner_frame)),
+    };
+    let output = rect(work_area);
+    let mut positioner = placement.positioner;
+    positioner.offset = Offset::new(
+        positioner.offset.x * owner_scale as f32,
+        positioner.offset.y * owner_scale as f32,
     );
-    let anchor = Rect::from_origin_size(
-        Offset::new(
-            (f64::from(owner_origin.x) + f64::from(placement.anchor.origin.x) * owner_scale) as f32,
-            (f64::from(owner_origin.y) + f64::from(placement.anchor.origin.y) * owner_scale) as f32,
-        ),
-        Size::maybe_new(
-            (f64::from(placement.anchor.size.width) * owner_scale) as f32,
-            (f64::from(placement.anchor.size.height) * owner_scale) as f32,
-        )?,
-    );
-    let output = Rect::from_origin_size(
-        Offset::new(work_area.origin.x as f32, work_area.origin.y as f32),
-        Size::new(work_area.size.width as f32, work_area.size.height as f32),
-    );
-    let frame = placement.positioner.try_place_window(
+    let frame = positioner.try_place_window(
         Size::new(child_outer.width as f32, child_outer.height as f32),
         anchor,
         parent,
@@ -114,6 +126,13 @@ pub fn plan_auxiliary_window(
     })
 }
 
+fn rect(screen: PhysicalScreenRect) -> Rect {
+    Rect::from_origin_size(
+        Offset::new(screen.origin.x as f32, screen.origin.y as f32),
+        Size::new(screen.size.width as f32, screen.size.height as f32),
+    )
+}
+
 impl DesktopHost {
     /// The owner coordinates and output come from the actual native window.
     /// Do not fabricate a screen origin on hosts such as Wayland.
@@ -122,20 +141,23 @@ impl DesktopHost {
         id: WindowId,
         child: &Window,
     ) -> Option<PhysicalSize> {
-        let placement = self.application.native_auxiliary_placement(id)?;
+        let (owner_id, placement) = self.application.window_placement(id)?;
         if self.window_system == Some(NativeWindowSystem::Wayland)
             || self
                 .application
-                .window_capabilities(placement.owner)?
+                .window_capabilities(owner_id)?
                 .display
                 .set_window_position
                 != CapabilitySupport::Supported
         {
             return None;
         }
-        let owner_native = self.native_ids.get(&placement.owner)?;
+        let owner_native = self.native_ids.get(&owner_id)?;
         let owner = &self.windows.get(owner_native)?.window;
-        let native_origin = owner.inner_position().ok()?;
+        if owner.is_minimized().unwrap_or(false) {
+            return None;
+        }
+        let owner_origin = client_origin(owner)?;
         let monitor = owner.current_monitor()?;
         let monitor_origin = monitor.position();
         let monitor_size = monitor.size();
@@ -156,8 +178,9 @@ impl DesktopHost {
         let target = plan_auxiliary_window(
             placement,
             AuxiliaryWindowGeometry {
-                owner_origin: PhysicalScreenPosition::new(native_origin.x, native_origin.y),
+                owner_origin,
                 owner_inner: PhysicalSize::new(owner_inner.width, owner_inner.height),
+                owner_frame: frame(owner)?,
                 owner_scale: owner.scale_factor(),
                 child_outer: PhysicalSize::new(child_outer.width, child_outer.height),
                 child_inner: PhysicalSize::new(child_inner.width, child_inner.height),
@@ -182,7 +205,11 @@ impl DesktopHost {
     }
 
     pub(super) fn reposition_native_auxiliary(&mut self, id: WindowId) {
-        if self.application.native_auxiliary_placement(id).is_none() {
+        // A satellite's placement says where it opens. From then on it keeps
+        // the place its user gives it.
+        if self.application.window_placement(id).is_none()
+            || self.application.window_kind(id) == Some(WindowKind::Satellite)
+        {
             return;
         }
         let Some(window) = self
@@ -200,7 +227,11 @@ impl DesktopHost {
 
     pub(super) fn reposition_native_auxiliary_children(&mut self, owner: WindowId) {
         for id in self.application.auxiliary_window_ids(owner) {
-            self.reposition_native_auxiliary(id);
+            if self.application.window_kind(id) == Some(WindowKind::Satellite) {
+                self.follow_parent(id);
+            } else {
+                self.reposition_native_auxiliary(id);
+            }
         }
     }
 }

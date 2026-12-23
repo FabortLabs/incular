@@ -79,4 +79,8 @@ impl DesktopDisplayRegistry {
     pub(crate) fn id_for(&self, monitor: &MonitorHandle) -> Option<DisplayId> {
         self.identities.id_for(monitor)
     }
+
+    pub(crate) fn monitor(&self, id: DisplayId) -> Option<MonitorHandle> {
+        self.identities.key_for(id).cloned()
+    }
 }

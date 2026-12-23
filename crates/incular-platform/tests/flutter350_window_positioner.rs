@@ -1,5 +1,5 @@
 use incular_core::{Offset, Rect, Size};
-use incular_widgets::{
+use incular_platform::{
     WindowPositioner as Positioner, WindowPositionerAnchor as Anchor,
     WindowPositionerConstraintAdjustment as Adjust,
 };

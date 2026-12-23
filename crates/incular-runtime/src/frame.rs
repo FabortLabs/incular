@@ -756,6 +756,9 @@ impl Runtime {
             window_id,
         );
         tree.install_auxiliary_view_host(default_auxiliary_host.clone().map(|host| host as _));
+        tree.install_window_registry(crate::window_relations::window_registry(
+            window_manager.as_ref(),
+        ));
         tree.install_window_scope(None);
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
         let application_locale = incular_platform::ApplicationLocale::default();
@@ -993,11 +996,20 @@ impl Runtime {
         self.tree
             .install_auxiliary_view_host(host.clone().map(|host| host as _));
         self.default_auxiliary_host = host;
+        self.tree
+            .install_window_registry(crate::window_relations::window_registry(
+                self.window_manager.as_ref(),
+            ));
     }
 
     pub(crate) fn bind_auxiliary_view(&mut self, controller: incular_widgets::ViewController) {
         self.auxiliary_view = Some(controller);
         self.publish_auxiliary_environment(&self.environment());
+    }
+
+    /// Whether a `ViewAnchor` owns this window and decides when it closes.
+    pub(crate) fn shows_anchored_view(&self) -> bool {
+        self.auxiliary_view.is_some()
     }
 
     fn publish_auxiliary_environment(&self, environment: &RuntimeEnvironment) {
@@ -5120,9 +5132,9 @@ impl Runtime {
         };
         registry.try_borrow().is_ok_and(|registry| {
             registry.slots.iter().any(|slot| {
-                slot.record.as_ref().is_some_and(|record| {
-                    record.auxiliary_parent == Some(owner) && record.native_focused
-                })
+                slot.record
+                    .as_ref()
+                    .is_some_and(|record| record.parent == Some(owner) && record.native_focused)
             })
         })
     }

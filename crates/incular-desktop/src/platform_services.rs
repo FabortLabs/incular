@@ -2,7 +2,7 @@ use incular_config::TransientRole;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
-    PlatformLifecycle, PlatformOperationResult, SystemEnvironmentPreferences,
+    PlatformLifecycle, PlatformOperationResult, SystemEnvironmentPreferences, WindowKind,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
@@ -393,6 +393,96 @@ pub trait DesktopPlatformServices {
         _popup: &Window,
         _role: TransientRole,
     ) {
+    }
+
+    /// Prepares a dialog, satellite, tooltip or popup before its native
+    /// window exists. Only a dialog can come without a parent.
+    fn configure_owned_attributes(
+        &self,
+        system: NativeWindowSystem,
+        parent: Option<&Window>,
+        kind: WindowKind,
+        attributes: WindowAttributes,
+    ) -> WindowAttributes {
+        if let (Some(role), Some(parent)) = (transient_role(kind), parent) {
+            return self.configure_transient_attributes(system, parent, role, attributes);
+        }
+        #[cfg(target_os = "linux")]
+        if system == NativeWindowSystem::X11 {
+            use winit::platform::x11::{WindowAttributesExtX11, WindowType};
+
+            return match kind {
+                WindowKind::Dialog => attributes.with_x11_window_type(vec![WindowType::Dialog]),
+                WindowKind::Satellite => attributes.with_x11_window_type(vec![WindowType::Utility]),
+                _ => attributes,
+            };
+        }
+        attributes
+    }
+
+    /// Finishes the native look of a dialog, whose parent is optional.
+    fn style_dialog(&self, _parent: Option<&Window>, _dialog: &Window) -> PlatformOperationResult {
+        Ok(())
+    }
+
+    /// Ties an existing window to its parent, so that it stays above it.
+    fn attach_owned(
+        &self,
+        system: NativeWindowSystem,
+        parent: &Window,
+        child: &Window,
+        kind: WindowKind,
+    ) -> PlatformOperationResult {
+        match transient_role(kind) {
+            Some(role) => self.attach_transient(system, parent, child, role),
+            None => Ok(()),
+        }
+    }
+
+    fn set_owned_visible(
+        &self,
+        system: NativeWindowSystem,
+        _parent: &Window,
+        child: &Window,
+        kind: WindowKind,
+        visible: bool,
+    ) -> PlatformOperationResult {
+        match transient_role(kind) {
+            Some(role) if visible => self.show_transient(system, child, role),
+            _ => {
+                child.set_visible(visible);
+                Ok(())
+            }
+        }
+    }
+
+    /// Undoes [`Self::attach_owned`], before the window closes or moves to
+    /// another parent.
+    fn detach_owned(
+        &self,
+        system: NativeWindowSystem,
+        parent: &Window,
+        child: &Window,
+        kind: WindowKind,
+    ) {
+        if let Some(role) = transient_role(kind) {
+            self.detach_transient(system, parent, child, role);
+        }
+    }
+
+    /// Whether the system may activate a window. The runtime already drops
+    /// a blocked window's input; this makes the system agree, with its own
+    /// cue when the user clicks the window.
+    fn set_window_enabled(&self, _window: &Window, _enabled: bool) {}
+}
+
+/// The transient role of a window that never takes the native focus.
+#[must_use]
+pub fn transient_role(kind: WindowKind) -> Option<TransientRole> {
+    match kind {
+        WindowKind::Tooltip => Some(TransientRole::Tooltip),
+        WindowKind::Popup => Some(TransientRole::ContextMenu),
+        WindowKind::Regular | WindowKind::Dialog | WindowKind::Satellite => None,
     }
 }
 

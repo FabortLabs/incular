@@ -71,19 +71,10 @@ pub(crate) struct NativeWindowState {
     /// first frame, as Flutter's Windows and Linux runners do; the deadline
     /// shows it anyway if that frame never comes.
     pub(crate) reveal_deadline: Option<incular_core::time::Instant>,
+    /// A frame reached the surface since the host last tried to show it.
+    pub(crate) first_frame_ready: bool,
+    pub(crate) ownership: crate::owned_windows::Ownership,
     /// Must outlive every field that was created from this window's raw
     /// handles. Struct fields drop in declaration order, so keep it last.
     pub(crate) window: Arc<Window>,
-}
-
-impl NativeWindowState {
-    /// Shows a window held hidden for its first frame. Returns whether it
-    /// was waiting.
-    pub(crate) fn reveal(&mut self) -> bool {
-        if self.reveal_deadline.take().is_none() {
-            return false;
-        }
-        self.window.set_visible(true);
-        true
-    }
 }

@@ -225,9 +225,9 @@ pub use app_shell::{
     ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewCollection, ViewController,
     ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription, WidgetsApp,
     WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions, WindowChromeSink,
-    WindowDragRegion, WindowPositioner, WindowPositionerAnchor,
-    WindowPositionerConstraintAdjustment, WindowResizeRegion, WindowScope, WindowScopeData,
-    normalize_route_location,
+    WindowController, WindowDelegate, WindowDragRegion, WindowHost, WindowOpenError,
+    WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment, WindowRegistry,
+    WindowResizeRegion, WindowScope, WindowScopeData, normalize_route_location,
 };
 pub use asset_bundle::DefaultAssetBundle;
 pub use async_builders::{

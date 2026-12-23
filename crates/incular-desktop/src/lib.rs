@@ -13,6 +13,7 @@ mod global_shortcuts;
 mod host_environment;
 mod input;
 mod native_requests;
+mod owned_windows;
 mod platform_menus;
 mod platform_services;
 mod pointer;
@@ -32,6 +33,7 @@ pub use application_shell::NativeTrays;
 pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_event};
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 pub use external_drag::ExternalFileDragState;
+pub use owned_windows::{centered_origin, satellite_offset, satellite_origin};
 #[doc(hidden)]
 pub use platform_menus::{
     NativeMenuCommandId, NativeMenuCommandRegistry, NativeMenuMessage, NativeMenuRegistryError,
@@ -39,7 +41,7 @@ pub use platform_menus::{
 };
 pub use platform_services::{
     DefaultDesktopPlatformServices, DesktopApplicationShellServices, DesktopPlatformServices,
-    DesktopSemanticsEvent, bind_desktop_system_alert,
+    DesktopSemanticsEvent, bind_desktop_system_alert, transient_role,
 };
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,7 +51,7 @@ pub use single_instance::{
     SingleInstanceError, SingleInstancePrimary, SingleInstanceRole, acquire_single_instance,
 };
 
-use crate::winit_adapter::{apply_text_input_command, native_window_system};
+use crate::winit_adapter::native_window_system;
 use accesskit_winit::{
     Adapter as AccessKitAdapter, Event as AccessKitEvent, WindowEvent as AccessKitWindowEvent,
 };
@@ -62,12 +64,13 @@ use incular_core::WindowResizeDirection;
 use incular_core::time::Instant;
 use incular_platform::{
     ApplicationActivation, CapabilitySupport, ContentSensitivityBackend,
-    ContentSensitivityNoOpReason, ContentSensitivityOutcome, CursorGrabMode,
+    ContentSensitivityNoOpReason, ContentSensitivityOutcome, CursorGrabMode, Fullscreen,
     NativeOperationCompletion, NativeWindowSystem, NoopContentSensitivityBackend,
     PhysicalScreenPosition, PhysicalSize, PlatformCapabilities, PlatformEvent, PlatformLifecycle,
     PlatformOperationError, PlatformOperationErrorKind, UserAttentionType, WindowCommand,
-    WindowEvent as IncularWindowEvent, WindowIcon, WindowId as IncularWindowId, WindowLevel,
-    WindowLifecycle, WindowMetrics, WindowObservedState, WindowOperation, WindowOptions,
+    WindowEvent as IncularWindowEvent, WindowIcon, WindowId as IncularWindowId, WindowKind,
+    WindowLevel, WindowLifecycle, WindowMetrics, WindowObservedState, WindowOperation,
+    WindowOptions,
 };
 use incular_runtime::{
     Application, NativeApplicationShellCompletion, NativeApplicationShellEvent,
@@ -600,7 +603,21 @@ impl DesktopHost {
                 #[cfg(feature = "devtools")]
                 &mut self.devtools_state,
             );
+            self.reveal_window(id, false);
             self.request_frame_if_needed(id);
+        }
+    }
+
+    /// Shows windows whose first frame is ready or took too long.
+    fn show_waiting_windows(&mut self) {
+        let now = Instant::now();
+        let waiting: Vec<_> = self
+            .windows
+            .values()
+            .filter_map(|state| Some((state.surface.id(), state.reveal_deadline? <= now)))
+            .collect();
+        for (id, waited_long_enough) in waiting {
+            self.reveal_window(id, waited_long_enough);
         }
     }
 
@@ -861,10 +878,39 @@ impl DesktopHost {
         if self.native_ids.contains_key(&id) || !self.application.contains_window(id) {
             return;
         }
-        let attributes = match window_attributes(&options) {
-            Ok(attributes) => self
-                .platform_services
-                .configure_window_attributes(attributes.with_visible(false)),
+        // The runtime refuses these once it knows the window system, which it
+        // does not while the application starts.
+        if options.kind.needs_parent()
+            && matches!(
+                self.window_system,
+                Some(NativeWindowSystem::Wayland | NativeWindowSystem::Web)
+            )
+        {
+            let _ = self
+                .application
+                .record_platform_operation_error(id, PlatformOperationError::unsupported());
+            let _ = self.application.close_window(id);
+            return;
+        }
+        let attributes = match window_attributes(&options, &self.displays) {
+            Ok(attributes) => {
+                let attributes = self
+                    .platform_services
+                    .configure_window_attributes(attributes.with_visible(false));
+                match self.window_system {
+                    Some(system) if options.kind != WindowKind::Regular => {
+                        self.platform_services.configure_owned_attributes(
+                            system,
+                            self.native_parent(id)
+                                .and_then(|parent| self.windows.get(&parent))
+                                .map(|parent| &*parent.window),
+                            options.kind,
+                            attributes,
+                        )
+                    }
+                    _ => attributes,
+                }
+            }
             Err(error) => {
                 let _ = self.application.record_platform_operation_error(id, error);
                 let _ = self.application.close_window(id);
@@ -1063,8 +1109,16 @@ impl DesktopHost {
         // first frame is drawn, so it never appears empty. macOS shows it at
         // once, as Flutter's runner does; Wayland maps a window with its
         // first buffer anyway.
+        // A window that belongs to another, or takes its content's size,
+        // waits there too: only its first frame tells where it goes.
+        let settles_first = options.kind != WindowKind::Regular
+            || options.size_policy == incular_config::WindowSizePolicy::ShrinkWrap;
         let reveal_after_first_frame = options.visible
-            && matches!(system, NativeWindowSystem::Win32 | NativeWindowSystem::X11);
+            && match system {
+                NativeWindowSystem::Win32 | NativeWindowSystem::X11 => true,
+                NativeWindowSystem::AppKit => settles_first,
+                _ => false,
+            };
         if !reveal_after_first_frame {
             window.set_visible(options.visible);
         }
@@ -1099,8 +1153,18 @@ impl DesktopHost {
                 pending_frames: std::collections::VecDeque::new(),
                 reveal_deadline: reveal_after_first_frame
                     .then(|| Instant::now() + FIRST_FRAME_REVEAL_TIMEOUT),
+                first_frame_ready: false,
+                ownership: owned_windows::Ownership::default(),
             },
         );
+        if let Err(error) = self.attach_to_parent(id) {
+            let _ = self.application.record_platform_operation_error(id, error);
+        }
+        if self.application.is_window_blocked(id)
+            && let Some(window) = self.native_window(id)
+        {
+            self.platform_services.set_window_enabled(window, false);
+        }
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();
         self.application
@@ -1160,6 +1224,7 @@ impl DesktopHost {
             }
             self.transient_context()
                 .destroy_transient_hosts_for_owner(command.window_id);
+            self.detach_from_parent(command.window_id);
             self.native_ids.remove(&command.window_id);
             if let Some(mut state) = self.windows.remove(&native_id) {
                 if let Some(system) = self.window_system {
@@ -1181,9 +1246,12 @@ impl DesktopHost {
                 | WindowOperation::SetFullscreen(_)
                 | WindowOperation::SetResizable(_)
                 | WindowOperation::SetDecorations(_)
+                | WindowOperation::SetParent(_)
         );
         let mut synchronous_resize = None;
         let mut operation_result = Ok(());
+        // What involves the window's parent, once its own state is free.
+        let mut relation = None;
         {
             let Some(state) = self.windows.get_mut(&native_id) else {
                 if let Some(request_id) = request_id {
@@ -1217,10 +1285,7 @@ impl DesktopHost {
                         state.reveal_deadline = None;
                         state.presentation_visible = visible;
                         state.surface.suspend_animations(true);
-                        state.window.set_visible(visible);
-                        if visible {
-                            state.window.request_redraw();
-                        }
+                        relation = Some(RelationChange::Visible(visible));
                     }
                     WindowOperation::SetLogicalSize(size) => {
                         synchronous_resize = state
@@ -1261,7 +1326,7 @@ impl DesktopHost {
                     }
                     WindowOperation::SetFullscreen(fullscreen) => {
                         state.window.set_fullscreen(
-                            fullscreen.map(|_| winit::window::Fullscreen::Borderless(None)),
+                            fullscreen.map(|target| native_fullscreen(target, &self.displays)),
                         );
                     }
                     WindowOperation::SetResizable(resizable) => {
@@ -1269,6 +1334,7 @@ impl DesktopHost {
                     }
                     WindowOperation::SetDecorations(decorations) => {
                         state.window.set_decorations(decorations);
+                        relation = Some(RelationChange::Decorations);
                     }
                     WindowOperation::SetLogicalSizeLimits(limits) => {
                         state
@@ -1330,11 +1396,45 @@ impl DesktopHost {
                             } => Err(PlatformOperationError::unsupported()),
                         };
                     }
-                    WindowOperation::RequestFocus => state.window.focus_window(),
+                    WindowOperation::SetParent(_) => relation = Some(RelationChange::Parent),
+                    WindowOperation::SetPlacement(_) => relation = Some(RelationChange::Placement),
+                    WindowOperation::SetEnabled(enabled) => {
+                        relation = Some(RelationChange::Enabled(enabled));
+                    }
+                    WindowOperation::RequestFocus => {
+                        // Flutter's `activate` restores the window first.
+                        if state.window.is_minimized().unwrap_or(false) {
+                            state.window.set_minimized(false);
+                        }
+                        state.window.focus_window();
+                    }
                     WindowOperation::RequestRedraw => state.window.request_redraw(),
                     WindowOperation::Close => unreachable!(),
                 }
             }
+        }
+        match relation {
+            Some(RelationChange::Visible(visible)) => {
+                if visible {
+                    self.place_before_first_show(window_id);
+                }
+                self.set_native_visible(window_id, visible);
+                if visible && let Some(window) = self.native_window(window_id) {
+                    window.request_redraw();
+                }
+            }
+            Some(RelationChange::Parent) => operation_result = self.attach_to_parent(window_id),
+            Some(RelationChange::Decorations) => operation_result = self.style_if_dialog(window_id),
+            Some(RelationChange::Placement) => self.reposition_native_auxiliary(window_id),
+            Some(RelationChange::Enabled(enabled)) => {
+                if !enabled {
+                    self.cancel_window_mouse_pointer(native_id, window_id);
+                }
+                if let Some(window) = self.native_window(window_id) {
+                    self.platform_services.set_window_enabled(window, enabled);
+                }
+            }
+            None => {}
         }
         // Some native backends, notably Wayland, can acknowledge a requested
         // inner size synchronously and are then not required to emit a later
@@ -1375,6 +1475,7 @@ impl DesktopHost {
             return;
         };
         let mut observed = observed_window_state(&state.window, &self.displays, system);
+        observed.offset_from_parent = self.offset_from_parent(id, &state.window);
         if state.reveal_deadline.is_some() {
             // Hidden only until its first frame: report what it will be.
             observed.visible = Some(true);
@@ -1385,7 +1486,7 @@ impl DesktopHost {
     }
 
     fn request_frame_if_needed(&mut self, id: IncularWindowId) {
-        self.apply_text_input_commands(id);
+        self.apply_editing_commands(id);
         // Ordinary demand funnels through the same retry gate as paced
         // retries: demand during backoff waits for the armed deadline
         // instead of bypassing it, and dormant windows wait for recovery
@@ -1735,27 +1836,20 @@ impl DesktopHost {
         {
             state.window.set_cursor(native);
         }
-        self.apply_text_input_commands(id);
+        self.apply_editing_commands(id);
+        self.reveal_window(id, false);
         #[cfg(feature = "devtools")]
         self.devtools_state.stream_tree_updates(&self.application);
     }
 
-    fn apply_text_input_commands(&mut self, id: IncularWindowId) {
+    fn apply_editing_commands(&mut self, id: IncularWindowId) {
         let Some(native_id) = self.native_ids.get(&id).copied() else {
             return;
         };
-        let commands = self.application.take_window_text_input_commands(id);
+        self.apply_text_input_commands(id);
         let Some(state) = self.windows.get(&native_id) else {
             return;
         };
-        for command in commands {
-            if !self
-                .platform_services
-                .apply_text_input_command(&state.window, &command)
-            {
-                apply_text_input_command(&state.window, &command);
-            }
-        }
         for command in self.application.take_window_undo_manager_commands(id) {
             self.platform_services
                 .apply_undo_manager_command(&state.window, &command);
@@ -2314,6 +2408,10 @@ fn operation_support(
         WindowOperation::SetCursorVisible(_) => capabilities.advanced_input.cursor_visibility,
         WindowOperation::SetCursorPosition(_) => capabilities.advanced_input.cursor_position,
         WindowOperation::SetContentSensitivity(_) => capabilities.window.content_sensitivity,
+        WindowOperation::SetParent(_) | WindowOperation::SetPlacement(_) => {
+            capabilities.display.set_window_position
+        }
+        WindowOperation::SetEnabled(_) => CapabilitySupport::Supported,
         WindowOperation::RequestFocus => capabilities.window.request_focus,
         WindowOperation::RequestRedraw => capabilities.window.request_redraw,
         WindowOperation::Close => capabilities.window.close,
@@ -2381,6 +2479,7 @@ fn observed_window_state(
         decorations: Some(decorations),
         outer_position,
         outer_size: Some(PhysicalSize::new(outer_size.width, outer_size.height)),
+        offset_from_parent: None,
         current_display: window
             .current_monitor()
             .as_ref()
@@ -2579,6 +2678,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     );
                 }
                 self.refresh_displays(target);
+                self.note_satellite_moved(id);
                 self.publish_window_state(id);
                 self.reposition_native_auxiliary_children(id);
                 self.transient_context().reposition_transient_hosts(id);
@@ -2736,6 +2836,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         self.drain_platform_semantics();
         self.drain_single_instance_activations();
         self.flush_external_file_drops();
+        // The focus has settled: every event of its move is in.
+        self.application.settle_window_focus();
+        self.show_waiting_windows();
         self.apply_window_commands(target);
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();
@@ -2763,13 +2866,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         for state in self.windows.values_mut() {
             let minimized = state.window.is_minimized().unwrap_or(false);
             state.environment.set_minimized(minimized);
-            if let Some(deadline) = state.reveal_deadline {
-                if now >= deadline {
-                    state.reveal();
-                } else {
-                    take_wake(Some(deadline));
-                }
-            }
+            // One past its deadline was shown when this turn began.
+            take_wake(state.reveal_deadline.filter(|deadline| *deadline > now));
             let runnable = !state.environment.is_occluded() && !minimized;
             if !runnable {
                 state.surface.suspend_animations(true);
@@ -2954,7 +3052,29 @@ fn platform_menu_modifiers(modifiers: winit::keyboard::ModifiersState) -> Shortc
     result
 }
 
-fn window_attributes(options: &WindowOptions) -> Result<WindowAttributes, PlatformOperationError> {
+/// A change that needs the window's parent or the whole host.
+enum RelationChange {
+    Decorations,
+    Visible(bool),
+    Parent,
+    Placement,
+    Enabled(bool),
+}
+
+fn native_fullscreen(
+    fullscreen: Fullscreen,
+    displays: &DesktopDisplayRegistry,
+) -> winit::window::Fullscreen {
+    winit::window::Fullscreen::Borderless(match fullscreen {
+        Fullscreen::Borderless => None,
+        Fullscreen::BorderlessOn(display) => displays.monitor(display),
+    })
+}
+
+fn window_attributes(
+    options: &WindowOptions,
+    displays: &DesktopDisplayRegistry,
+) -> Result<WindowAttributes, PlatformOperationError> {
     let initial = winit::dpi::LogicalSize::new(
         f64::from(options.initial_logical_size.width),
         f64::from(options.initial_logical_size.height),
@@ -2983,7 +3103,7 @@ fn window_attributes(options: &WindowOptions) -> Result<WindowAttributes, Platfo
         .with_fullscreen(
             options
                 .fullscreen
-                .map(|_| winit::window::Fullscreen::Borderless(None)),
+                .map(|fullscreen| native_fullscreen(fullscreen, displays)),
         );
     attributes.min_inner_size = minimum.map(Into::into);
     attributes.max_inner_size = maximum.map(Into::into);
@@ -2993,11 +3113,7 @@ fn window_attributes(options: &WindowOptions) -> Result<WindowAttributes, Platfo
 /// Native styling for what a window is for. Popups and tooltips are
 /// borderless and fixed-size; a tooltip also floats above its owner and
 /// opens without taking focus.
-fn styled_for_kind(
-    attributes: WindowAttributes,
-    kind: incular_platform::WindowKind,
-) -> WindowAttributes {
-    use incular_platform::WindowKind;
+fn styled_for_kind(attributes: WindowAttributes, kind: WindowKind) -> WindowAttributes {
     match kind {
         WindowKind::Regular | WindowKind::Dialog | WindowKind::Satellite => attributes,
         WindowKind::Popup => attributes.with_decorations(false).with_resizable(false),

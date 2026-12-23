@@ -5,7 +5,7 @@ use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Color, Size, time::Instant};
 use incular_platform::{
     PhysicalSize, PlatformEvent, WindowEvent, WindowFocusDirection, WindowFocusEvent, WindowId,
-    WindowLifecycle, WindowMetrics, WindowOperation, WindowOptions,
+    WindowLifecycle, WindowMetrics, WindowOperation, WindowOptions, WindowPlacement,
 };
 use incular_runtime::{Application, NativeWindowCommand, Signal};
 use incular_widgets::{
@@ -412,19 +412,18 @@ fn changing_an_opted_in_anchor_repositions_the_same_native_window() {
     let _ = app.take_native_window_commands();
     frame(&mut app, parent, parent_size);
     let [child] = app.auxiliary_window_ids(parent).try_into().unwrap();
-    let record = app.native_auxiliary_placement(child).unwrap();
     assert_eq!(
-        (record.owner, record.anchor, record.positioner),
-        (parent, initial, policy)
+        app.window_placement(child),
+        Some((parent, WindowPlacement::at(initial, policy)))
     );
-    assert!(app.native_auxiliary_placement(parent).is_none());
+    assert!(app.window_placement(parent).is_none());
     let _ = app.take_native_window_commands();
     frame(&mut app, child, child_size);
 
     assert!(anchor.set(moved));
     frame(&mut app, parent, parent_size);
     assert_eq!(app.auxiliary_window_ids(parent), [child]);
-    assert_eq!(app.native_auxiliary_placement(child).unwrap().anchor, moved);
+    assert_eq!(app.window_placement(child).unwrap().1.anchor, Some(moved));
     let commands = app.take_native_window_commands();
     assert!(
         !commands
@@ -439,9 +438,9 @@ fn changing_an_opted_in_anchor_repositions_the_same_native_window() {
     assert!(enable.set(false));
     frame(&mut app, parent, parent_size);
     assert_eq!(app.auxiliary_window_ids(parent), [child]);
-    assert!(app.native_auxiliary_placement(child).is_none());
+    assert!(app.window_placement(child).is_none());
     assert!(app.close_window(child));
-    assert!(app.native_auxiliary_placement(child).is_none());
+    assert!(app.window_placement(child).is_none());
 }
 
 #[test]

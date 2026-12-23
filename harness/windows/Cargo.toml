@@ -1,0 +1,23 @@
+[package]
+name = "incular-window-harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Opens real native windows of every kind and checks where they go and how they behave"
+publish = false
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "window-harness"
+path = "src/main.rs"
+doc = false
+test = false
+bench = false
+
+[dependencies]
+incular = { workspace = true, features = ["desktop-minimal", "vulkan"] }

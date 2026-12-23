@@ -19,6 +19,8 @@ fn removed_display_slot_advances_generation_before_reuse() {
     assert_eq!(replacement.index(), left.index());
     assert_eq!(replacement.generation(), left.generation() + 1);
     assert_ne!(replacement, left);
+    assert_eq!(registry.key_for(replacement), Some(&"replacement"));
+    assert_eq!(registry.key_for(left), None);
 }
 
 #[test]

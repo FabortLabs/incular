@@ -40,8 +40,8 @@ use crate::window_commands::{
     QueuedWindowCommand, WindowCommandBridge, WindowHandle,
 };
 use crate::window_state::{
-    ApplicationDiagnostics, ContentSizeCoordinator, PendingContentSensitivity, WindowDiagnostics,
-    WindowManager, WindowRecord, WindowRegistry,
+    ApplicationDiagnostics, PendingContentSensitivity, WindowDiagnostics, WindowManager,
+    WindowRecord, WindowRegistry,
 };
 use incular_accessibility::{
     AccessKitProjection, AccessibilityDiagnostics, MobileAccessibilityProjection,
@@ -217,6 +217,7 @@ pub struct Application {
     pub(crate) should_exit: bool,
     pub(crate) close_request: Option<Box<dyn FnMut(WindowId) -> bool>>,
     window_focus_observers: WindowFocusObservers,
+    pub(crate) dismissals: crate::window_relations::PendingDismissals,
     pub(crate) window_environment_observers:
         crate::window_environment_observers::WindowEnvironmentObservers,
     pub(crate) flutter_route_observers: crate::flutter_navigation::FlutterRouteObservers,
@@ -270,6 +271,8 @@ impl Application {
             WindowError::Tree(error) => error,
             WindowError::Options(_)
             | WindowError::Restoration(_)
+            | WindowError::UnknownParent(_)
+            | WindowError::UnsupportedKind(_)
             | WindowError::ApplicationStopped => {
                 unreachable!("default application options are valid while constructing")
             }
@@ -437,6 +440,7 @@ impl Application {
             global_semantics: Rc::default(),
             pending_platform_menu_intents: Rc::default(),
             performance_overlay,
+            relations_changed: Rc::default(),
         };
         incular_assets::register_root_license_notices(|error| {
             // Applications that do not ship a bundled notice still expose
@@ -485,6 +489,7 @@ impl Application {
             should_exit: false,
             close_request: None,
             window_focus_observers: WindowFocusObservers::default(),
+            dismissals: Default::default(),
             window_environment_observers: Default::default(),
             flutter_route_observers: Default::default(),
             app_lifecycle,
@@ -632,21 +637,7 @@ impl Application {
     /// Enumerates the retained side windows attached directly to this owner.
     #[must_use]
     pub fn auxiliary_window_ids(&self, owner: WindowId) -> Vec<WindowId> {
-        let registry = self.registry.borrow();
-        registry
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                let record = slot.record.as_ref()?;
-                (record.auxiliary_parent == Some(owner)).then(|| {
-                    WindowId::from_parts(
-                        u32::try_from(index).expect("window index was validated on insertion"),
-                        slot.generation,
-                    )
-                })
-            })
-            .collect()
+        self.registry.borrow().children(owner).collect()
     }
 
     /// Queries retained pointer geometry in one window's logical coordinates.
@@ -669,16 +660,6 @@ impl Application {
             return None;
         }
         Some(record.runtime.tree().pointer_hit_test(point))
-    }
-
-    /// The host placement policy for this exact live auxiliary window.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn native_auxiliary_placement(
-        &self,
-        id: WindowId,
-    ) -> Option<crate::NativeAuxiliaryPlacement> {
-        self.registry.borrow().get(id)?.auxiliary_placement
     }
 
     /// Returns a thread-safe command handle for one live Incular window.
@@ -1887,6 +1868,7 @@ impl Application {
         {
             return;
         }
+        self.note_window_focus(event.window_id, event.focused);
         for observer in self.window_focus_observers.snapshot() {
             if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 observer(event);
@@ -1924,9 +1906,11 @@ impl Application {
             }
             WindowEventKind::Platform(PlatformEvent::Metrics(metrics)) => {
                 let observe = self.window_environment_observers.has_live_observers();
+                let mut resized = false;
                 let publication = self
                     .with_window_mut(window_id, |record| {
                         let size = metrics.logical_size();
+                        resized = record.metrics.physical_size != metrics.physical_size;
                         if record.observed_content_size != size {
                             record.observed_content_size = size;
                             record.refresh_window_scope(window_id);
@@ -1943,6 +1927,9 @@ impl Application {
                         observe.then(|| record.runtime.environment())
                     })
                     .flatten();
+                if resized {
+                    self.note_window_resized(window_id);
+                }
                 if let Some(environment) = publication {
                     self.window_environment_observers.notify(
                         window_id,
@@ -1962,6 +1949,16 @@ impl Application {
                 | PlatformEvent::KeyboardInput { .. }
                 | PlatformEvent::HoverDevice(_)),
             ) => {
+                if self.is_window_blocked(window_id)
+                    && !crate::window_relations::ends_interaction(&event)
+                {
+                    return false;
+                }
+                let window_id = if crate::window_relations::is_keyboard_packet(&event) {
+                    self.keyboard_target(window_id)
+                } else {
+                    window_id
+                };
                 let _ = self.with_window_mut(window_id, |record| {
                     record.input_events = record.input_events.wrapping_add(1);
                     if (record.warm_up_requested || !record.warm_up_pointer_events.is_empty())
@@ -2615,9 +2612,11 @@ impl Application {
         let mut content_size_request = None;
         let mut ran_frame = false;
         let bridge = self.manager.bridge.clone();
+        let available = self.shrink_wrap_limit(window_id);
         let outcome = self
             .with_window_mut(window_id, |record| {
                 record.frame_scheduled = false;
+                record.content_sizing.available = available;
                 record.update_content_sensitivity_delivery();
                 if record.metrics.physical_size.is_zero() {
                     record.skipped_frames = record.skipped_frames.wrapping_add(1);
@@ -2631,8 +2630,9 @@ impl Application {
                     if record.warm_up_requested {
                         record.warm_up_requested = !record.runtime.schedule_warm_up_frame();
                     }
-                    let frame_constraints =
-                        ContentSizeCoordinator::layout_constraints(&record.options, constraints);
+                    let frame_constraints = record
+                        .content_sizing
+                        .layout_constraints(&record.options, constraints);
                     record
                         .runtime
                         .run_frame_at(frame_constraints, now)
@@ -3248,7 +3248,28 @@ impl Application {
         if self.closing_exits(window_id) && !self.may_exit(window_id) {
             return false;
         }
+        if !self.delegate_accepts_close(window_id) {
+            return false;
+        }
         self.close_window(window_id)
+    }
+
+    fn delegate_accepts_close(&self, window_id: WindowId) -> bool {
+        let slot = self
+            .registry
+            .borrow()
+            .shared(window_id)
+            .map(|shared| shared.delegate.clone());
+        let Some(slot) = slot else {
+            return true;
+        };
+        // The callback may replace the delegate, so it runs outside the slot.
+        let mut delegate = slot.take();
+        let accepted = delegate.close_requested();
+        if slot.borrow().is_empty() {
+            slot.replace(delegate);
+        }
+        accepted
     }
 
     /// Whether closing this window ends the application.
@@ -3260,7 +3281,7 @@ impl Application {
         registry.visible_ids().all(|mut id| {
             // Side windows close with their owner.
             while id != window_id {
-                match registry.get(id).and_then(|record| record.auxiliary_parent) {
+                match registry.get(id).and_then(|record| record.parent) {
                     Some(owner) => id = owner,
                     None => return false,
                 }
@@ -3283,6 +3304,10 @@ impl Application {
         for child in self.auxiliary_window_ids(window_id) {
             self.close_window(child);
         }
+        // Whoever this window blocked takes input again before it goes, so
+        // that the window system activates a window of this application next.
+        self.manager.relations_changed.set(true);
+        self.settle_window_relations();
         record
             .transient_presentations
             .write()
@@ -3290,7 +3315,9 @@ impl Application {
             .clear();
         record.scope.cancel();
         record.lifecycle = WindowLifecycle::Closed;
+        let was_active = record.native_focused;
         record.native_focused = false;
+        record.inherits_activation = false;
         record.refresh_window_scope(window_id);
         record
             .runtime
@@ -3302,6 +3329,12 @@ impl Application {
                 window_id,
                 WindowOperation::Close,
             )));
+        if was_active
+            && record.options.kind == incular_platform::WindowKind::Dialog
+            && let Some(parent) = record.parent.filter(|&parent| self.contains_window(parent))
+        {
+            self.push_window_operation(parent, WindowOperation::RequestFocus);
+        }
         // Explicit user close removes the auxiliary descriptor and its
         // window-scoped values; shutdown bypasses this method and therefore
         // preserves active descriptors. Not-yet-restored descriptors for other
@@ -3321,13 +3354,31 @@ impl Application {
         {
             self.should_exit = true;
         }
+        record.shared.delegate.take().destroyed();
         true
     }
 
     fn drain_window_commands(&mut self) {
         while let Ok(queued) = self.command_receiver.try_recv() {
-            let QueuedWindowCommand { command, request } = queued;
-            let window_id = command.window_id;
+            let QueuedWindowCommand {
+                mut command,
+                request,
+            } = queued;
+            let Some(window_id) =
+                self.resolve_window_operation(command.window_id, &command.operation)
+            else {
+                if let Some(request) = request {
+                    Self::resolve_queued_request(
+                        request,
+                        Err(PlatformOperationError::with_context(
+                            PlatformOperationErrorKind::InvalidState,
+                            "this kind of window does not have the operation",
+                        )),
+                    );
+                }
+                continue;
+            };
+            command.window_id = window_id;
             match &command.operation {
                 WindowOperation::Close => {
                     if let Some(request) = request {
@@ -3343,6 +3394,7 @@ impl Application {
                 }
                 operation => {
                     let mut tracks_content_sensitivity = false;
+                    let relations_changed = self.manager.relations_changed.clone();
                     let applied = self.with_window_mut(window_id, |record| {
                         match operation {
                             WindowOperation::SetTitle(title) => {
@@ -3352,6 +3404,7 @@ impl Application {
                             WindowOperation::SetVisible(visible) => {
                                 record.options.visible = *visible;
                                 record.requested_state.visible = *visible;
+                                relations_changed.set(true);
                                 record.lifecycle = if *visible {
                                     WindowLifecycle::Visible
                                 } else {
@@ -3364,7 +3417,7 @@ impl Application {
                                     && size.width > 0.0
                                     && size.height > 0.0
                                 {
-                                    record.content_sizing.reset();
+                                    record.content_sizing.set_explicit_size(&record.options);
                                     record.options.initial_logical_size = *size;
                                 } else {
                                     return false;
@@ -3436,6 +3489,18 @@ impl Application {
                                 }
                                 record.requested_content_sensitivity = Some(*sensitivity);
                             }
+                            WindowOperation::SetParent(parent) => {
+                                record.parent = Some(*parent);
+                                record.options.parent = Some(*parent);
+                                record.refresh_window_scope(window_id);
+                                relations_changed.set(true);
+                            }
+                            WindowOperation::SetPlacement(placement) => {
+                                record.options.placement = Some(*placement);
+                            }
+                            // Only the runtime blocks windows, and it does
+                            // so past this queue.
+                            WindowOperation::SetEnabled(_) => return false,
                             WindowOperation::RequestFocus => {}
                             WindowOperation::RequestRedraw => record.runtime.request_frame(),
                             WindowOperation::Close => unreachable!(),
@@ -3950,6 +4015,7 @@ impl Application {
     /// Winit 0.30's active-loop restriction.
     pub fn take_native_window_commands(&mut self) -> Vec<NativeWindowCommand> {
         self.drain_window_commands();
+        self.settle_window_relations();
         self.drain_native_request_cancellations();
         let commands: Vec<_> = self.native_commands.borrow_mut().drain(..).collect();
         for command in &commands {

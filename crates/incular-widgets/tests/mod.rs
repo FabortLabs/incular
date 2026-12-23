@@ -1048,8 +1048,6 @@ mod flutter350_widget_span_scaling;
 mod flutter350_widget_state_property;
 #[path = "flutter350_widget_states_controller.rs"]
 mod flutter350_widget_states_controller;
-#[path = "flutter350_window_positioner.rs"]
-mod flutter350_window_positioner;
 #[path = "flutter350_wrap_clip.rs"]
 mod flutter350_wrap_clip;
 #[path = "flutter350_wrap_constraints_parity.rs"]

@@ -114,6 +114,7 @@ plans and audits are input, not authority.
 - `incular-cli`: Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`.
 - `incular-*-example`: Example applications over the public facade, each its own `cargo incular` app.
 - `incular-parity-harness`: Frame-by-frame and pixel parity harnesses comparing Incular with Flutter.
+- `incular-window-harness`: Opens native windows of every kind and checks where they go and how they behave.
 - `incular-tests`: The workspace test binary: every crate's integration tests and the examples' tests, linked once.
 
 ## Repository layout
@@ -123,7 +124,8 @@ plans and audits are input, not authority.
   `src/lib.rs`.
 - The Flutter parity harnesses live under `harness/`: the Flutter reference
   project in `harness/flutter` and the `incular-parity-harness` package in
-  `harness/incular`.
+  `harness/incular`. `harness/windows` holds `incular-window-harness`, which
+  checks real native windows: `cargo run -p incular-window-harness`.
 - Each example is its own `cargo incular` app under `examples/<example>/`: a
   package named `incular-<example>-example` (with `-` for `_`) whose binary is
   `<example>`, with `main.rs`, `Cargo.toml` and `Incular.toml`. Run one with

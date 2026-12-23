@@ -804,6 +804,17 @@
       ]
     },
     {
+      "name": "incular-window-harness",
+      "path": "harness/windows",
+      "evidence": "harness/windows/README.md",
+      "default_api_class": "application",
+      "owner": "Opens native windows of every kind and checks where they go and how they behave.",
+      "support": "Development tool; needs a desktop session. CI runs it on Windows, macOS and Linux (X11).",
+      "allowed_dependencies": [
+        "incular"
+      ]
+    },
+    {
       "name": "incular-cli",
       "path": "tools/incular-cli",
       "evidence": "tools/incular-cli/README.md",

@@ -2,6 +2,44 @@
 
 use incular_core::{Offset, Rect, Size};
 
+/// Where a window goes relative to its parent when it is first shown or
+/// when the parent moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WindowPlacement {
+    /// The rectangle the window attaches to, in the parent's logical client
+    /// coordinates. `None` is the parent's whole frame, decorations
+    /// included.
+    pub anchor: Option<Rect>,
+    pub positioner: WindowPositioner,
+}
+
+impl WindowPlacement {
+    /// Attaches a window to `anchor` in the parent's logical coordinates.
+    #[must_use]
+    pub const fn at(anchor: Rect, positioner: WindowPositioner) -> Self {
+        Self {
+            anchor: Some(anchor),
+            positioner,
+        }
+    }
+
+    /// Attaches a window to the parent's whole frame.
+    #[must_use]
+    pub const fn beside_parent(positioner: WindowPositioner) -> Self {
+        Self {
+            anchor: None,
+            positioner,
+        }
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        let offset = self.positioner.offset;
+        offset.x.is_finite()
+            && offset.y.is_finite()
+            && self.anchor.is_none_or(|anchor| axes(anchor).is_some())
+    }
+}
+
 /// A corner, edge midpoint, or center of a window or anchor rectangle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowPositionerAnchor {

@@ -1584,6 +1584,8 @@ mod flutter350_widgets_app_router_restoration;
 mod flutter350_widgets_app_unknown_routes;
 #[path = "flutter350_widgets_localizations.rs"]
 mod flutter350_widgets_localizations;
+#[path = "flutter350_window_controllers.rs"]
+mod flutter350_window_controllers;
 #[path = "flutter350_window_environment_observers.rs"]
 mod flutter350_window_environment_observers;
 #[path = "flutter350_window_kinds.rs"]

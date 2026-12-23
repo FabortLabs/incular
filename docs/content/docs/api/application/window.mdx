@@ -1,6 +1,6 @@
 ---
 title: WindowHandle & WindowOpener
-description: Every native window command with parameters and error cases.
+description: Windows, dialogs, satellites, popups and tooltips, and every native window command.
 icon: AppWindow
 ---
 
@@ -11,6 +11,7 @@ icon: AppWindow
 | Group | Commands |
 | --- | --- |
 | Identity | `id`, `capabilities`, `observed_state` |
+| Family | `set_parent`, `set_placement`, `offset_from_parent` |
 | Placement | `set_title`, `set_visible`, `request_logical_size`, `set_outer_position`, `center_on_display`, `move_relative_to_display` |
 | State | `set_minimized`, `set_maximized`, `set_fullscreen`, `set_resizable`, `set_decorations` |
 | Chrome | `set_window_level`, `set_window_icon`, `set_logical_size_limits` |
@@ -40,6 +41,71 @@ fn main() {
 `open_window_with` / `open_restorable_window_with` take builder closures
 instead of roots; `cx.window_opener()` hands a retainable opener to
 callbacks.
+
+## Dialogs, satellites, popups and tooltips
+
+`WindowOptions::kind` says what a window is for, `parent` which window it
+belongs to, and `placement` where it goes beside that window. A window
+closes together with its parent.
+
+| Constructor | What it does |
+| --- | --- |
+| `WindowOptions::dialog(title)` | With `with_parent(id)` it is modal: the parent and the parent's other windows take no input until it closes, and it opens centered on the parent (as a sheet on macOS). Without a parent it is an ordinary window that cannot be maximized. |
+| `WindowOptions::satellite(title, parent, positioner)` | A tool window. It is placed once, when it first shows, and then follows its parent at whatever offset the user leaves it. `set_parent` moves it to another window. |
+| `WindowOptions::popup(parent, anchor, positioner)` | A borderless, content-sized window such as a menu. It never takes the native focus: keys go to the focused widget inside it while its parent is active. It closes when another window becomes active. |
+| `WindowOptions::tooltip(parent, anchor, positioner)` | Like a popup, but never active. It closes when its parent is resized or deactivated. |
+
+`shrink_wrap()` makes any window take the size of its content, between its
+size limits and the usable area of the display. A resizable one does so once;
+after that its size is the user's.
+
+Open them from any widget with `WindowRegistry`. The controller it returns
+reads and changes the window from then on:
+
+```rust
+use incular::prelude::*;
+
+fn delete_button() -> Widget {
+    Builder::new(|context| {
+        let windows = WindowRegistry::of(context);
+        let this = WindowScope::of(context).id;
+        GestureDetector::new(Text::new("Delete"))
+            .on_tap(move || {
+                let dialog = windows.open(
+                    WindowOptions::dialog("Delete file?")
+                        .with_parent(this)
+                        .shrink_wrap(),
+                    Text::new("This cannot be undone."),
+                    WindowDelegate::new()
+                        .on_close_requested(|| true)
+                        .on_destroyed(|| println!("dialog closed")),
+                );
+                if let Err(error) = dialog {
+                    eprintln!("{error}");
+                }
+            })
+            .into()
+    })
+    .into()
+}
+
+fn main() {
+    let app = Application::new(|_cx| {
+        Directionality::new(TextDirection::Ltr, delete_button()).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+`WindowScope` tells a widget about its own window: kind, parent, title, size
+and whether it is active, minimized, maximized or fullscreen.
+
+Satellites, popups and tooltips need a window system that lets a window place
+itself. Browsers and Wayland do not, so opening one there returns
+`WindowOpenError::Unsupported`; show the content in an overlay instead.
+Dialogs open everywhere. `Fullscreen::BorderlessOn(display)` fills a chosen
+display.
 
 ## Queries
 

@@ -1,4 +1,6 @@
-use incular_core::{Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, Size};
+use incular_core::{
+    Code, Color, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, Rect, Size,
+};
 use incular_platform::*;
 
 #[test]
@@ -95,6 +97,80 @@ fn initial_size_must_respect_declared_bounds() {
         options.validate(),
         Err(WindowOptionsError::InitialSizeAboveMaximum)
     );
+}
+
+#[test]
+fn a_window_beside_its_parent_needs_the_parent_and_a_place() {
+    let parent = WindowId::from_parts(1, 1);
+    let anchor = Rect::from_origin_size(Offset::new(10.0, 10.0), Size::new(20.0, 20.0));
+    let positioner = WindowPositioner::default();
+    for (kind, options) in [
+        (
+            WindowKind::Tooltip,
+            WindowOptions::tooltip(parent, anchor, positioner),
+        ),
+        (
+            WindowKind::Popup,
+            WindowOptions::popup(parent, anchor, positioner),
+        ),
+        (
+            WindowKind::Satellite,
+            WindowOptions::satellite("Tools", parent, positioner),
+        ),
+    ] {
+        assert_eq!(options.kind, kind);
+        assert_eq!(options.validate(), Ok(()));
+        let orphan = WindowOptions {
+            parent: None,
+            ..options.clone()
+        };
+        assert_eq!(
+            orphan.validate(),
+            Err(WindowOptionsError::MissingParent(kind))
+        );
+        let unplaced = WindowOptions {
+            placement: None,
+            ..options
+        };
+        assert_eq!(
+            unplaced.validate(),
+            Err(WindowOptionsError::MissingPlacement(kind))
+        );
+    }
+}
+
+#[test]
+fn a_dialog_may_have_a_parent_and_a_regular_window_may_not() {
+    let parent = WindowId::from_parts(1, 1);
+    assert_eq!(WindowOptions::dialog("Save").validate(), Ok(()));
+    assert_eq!(
+        WindowOptions::dialog("Save").with_parent(parent).validate(),
+        Ok(())
+    );
+    assert_eq!(
+        WindowOptions::new("Main").with_parent(parent).validate(),
+        Err(WindowOptionsError::UnexpectedParent)
+    );
+}
+
+#[test]
+fn a_placement_must_be_finite() {
+    let parent = WindowId::from_parts(1, 1);
+    let anchor = Rect::from_origin_size(Offset::new(f32::NAN, 0.0), Size::new(20.0, 20.0));
+    assert_eq!(
+        WindowOptions::popup(parent, anchor, WindowPositioner::default()).validate(),
+        Err(WindowOptionsError::InvalidPlacement)
+    );
+}
+
+#[test]
+fn a_shrink_wrapped_window_may_start_outside_its_limits() {
+    let options = WindowOptions {
+        initial_logical_size: Size::new(300.0, 300.0),
+        maximum_logical_size: Some(Size::new(200.0, 400.0)),
+        ..WindowOptions::default()
+    };
+    assert_eq!(options.shrink_wrap().validate(), Ok(()));
 }
 
 #[test]

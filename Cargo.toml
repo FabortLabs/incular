@@ -1,7 +1,7 @@
 [workspace]
 # Every example is its own `cargo incular` app; `examples/tests` holds the
 # support code their scenarios share.
-members = ["crates/*", "tools/*", "examples/*", "harness/incular"]
+members = ["crates/*", "tools/*", "examples/*", "harness/incular", "harness/windows"]
 exclude = ["examples/tests"]
 resolver = "3"
 
@@ -206,7 +206,7 @@ objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFLocale", "CFString", "CFStringTokenizer"] }
 block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSNotification", "NSOperation", "NSString", "block2"] }
-objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSScreen", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
 objc2-quartz-core = "0.3.2"
 objc2-ui-kit = "0.3.2"
 

@@ -74,6 +74,11 @@ impl<K: Clone + Eq> GenerationalDisplayRegistry<K> {
         })
     }
 
+    pub(crate) fn key_for(&self, id: DisplayId) -> Option<&K> {
+        self.connected()
+            .find_map(|(connected, key)| (connected == id).then_some(key))
+    }
+
     pub(crate) fn connected(&self) -> impl Iterator<Item = (DisplayId, &K)> {
         self.slots.iter().enumerate().filter_map(|(index, slot)| {
             slot.key.as_ref().map(|key| {

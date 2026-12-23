@@ -3242,6 +3242,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-window-harness"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-windows"
 version = "0.1.6"
 dependencies = [

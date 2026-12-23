@@ -85,6 +85,7 @@ mod system_sound;
 mod system_ui_overlay_style;
 mod undo_manager;
 mod window_control;
+mod window_placement;
 
 pub use android_view_motion::{
     AndroidMotionPointer, AndroidPointerCoords, AndroidPointerProperties, AndroidViewMotionEvent,
@@ -256,6 +257,9 @@ pub use window_control::{
     LogicalSizeLimits, LogicalSizeLimitsError, UserAttentionType, WindowIcon, WindowIconError,
     WindowKind, WindowLevel, WindowObservedState, WindowRequestedState,
 };
+pub use window_placement::{
+    WindowPlacement, WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment,
+};
 
 /// Resolves the persistent, local application-data directory through the
 /// operating system's standard project-directory conventions.
@@ -341,10 +345,14 @@ impl fmt::Display for WindowId {
 /// The portable subset of fullscreen behaviour supported by Incular.
 ///
 /// Borderless fullscreen intentionally avoids exposing platform monitor/video
-/// mode handles. Native adapters may use the monitor containing the window.
+/// mode handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fullscreen {
+    /// Fills the display the window is on.
     Borderless,
+    /// Fills this display. A display that is gone falls back to the one the
+    /// window is on.
+    BorderlessOn(DisplayId),
 }
 
 /// Configuration used when creating an Incular desktop window.
@@ -381,6 +389,12 @@ pub struct WindowOptions {
     /// What the window is for. The host styles and focuses each kind
     /// natively; a [`WindowKind::Tooltip`] never activates.
     pub kind: WindowKind,
+    /// The window this one belongs to. It stays above its parent and closes
+    /// with it.
+    pub parent: Option<WindowId>,
+    /// Where the window goes relative to its parent. Tooltips, popups and
+    /// satellites need one.
+    pub placement: Option<WindowPlacement>,
 }
 
 impl Default for WindowOptions {
@@ -402,6 +416,8 @@ impl Default for WindowOptions {
             window_level: WindowLevel::Normal,
             window_icon: None,
             kind: WindowKind::Regular,
+            parent: None,
+            placement: None,
         }
     }
 }
@@ -414,6 +430,77 @@ impl WindowOptions {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    /// A dialog. Give it a parent to make it modal.
+    #[must_use]
+    pub fn dialog(title: impl Into<String>) -> Self {
+        Self::new(title).with_kind(WindowKind::Dialog)
+    }
+
+    /// A tooltip window the size of its content.
+    #[must_use]
+    pub fn tooltip(parent: WindowId, anchor: Rect, positioner: WindowPositioner) -> Self {
+        Self::transient(WindowKind::Tooltip, parent, anchor, positioner)
+    }
+
+    /// A popup window, such as a menu, the size of its content.
+    #[must_use]
+    pub fn popup(parent: WindowId, anchor: Rect, positioner: WindowPositioner) -> Self {
+        Self::transient(WindowKind::Popup, parent, anchor, positioner)
+    }
+
+    fn transient(
+        kind: WindowKind,
+        parent: WindowId,
+        anchor: Rect,
+        positioner: WindowPositioner,
+    ) -> Self {
+        Self {
+            size_policy: WindowSizePolicy::ShrinkWrap,
+            resizable: false,
+            decorations: false,
+            ..Self::new("")
+        }
+        .with_kind(kind)
+        .with_parent(parent)
+        .with_placement(WindowPlacement::at(anchor, positioner))
+    }
+
+    /// A tool window placed against its parent's whole frame. Use
+    /// [`Self::with_placement`] to attach it to part of the parent instead.
+    #[must_use]
+    pub fn satellite(
+        title: impl Into<String>,
+        parent: WindowId,
+        positioner: WindowPositioner,
+    ) -> Self {
+        Self::new(title)
+            .with_kind(WindowKind::Satellite)
+            .with_parent(parent)
+            .with_placement(WindowPlacement::beside_parent(positioner))
+    }
+
+    /// Sets the window this one belongs to.
+    #[must_use]
+    pub const fn with_parent(mut self, parent: WindowId) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+
+    /// Sets where the window goes relative to its parent.
+    #[must_use]
+    pub const fn with_placement(mut self, placement: WindowPlacement) -> Self {
+        self.placement = Some(placement);
+        self
+    }
+
+    /// Makes the window take the size of its content, as Flutter's
+    /// `shrinkWrap` controllers do. See [`WindowSizePolicy::ShrinkWrap`].
+    #[must_use]
+    pub const fn shrink_wrap(mut self) -> Self {
+        self.size_policy = WindowSizePolicy::ShrinkWrap;
+        self
     }
 
     /// Sets what the window is for.
@@ -446,6 +533,12 @@ impl WindowOptions {
         {
             return Err(WindowOptionsError::MinimumExceedsMaximum);
         }
+        self.validate_relationship()?;
+        // A window that takes its content's size only starts at the initial
+        // one, so that need not fit the limits.
+        if self.size_policy == WindowSizePolicy::ShrinkWrap {
+            return Ok(());
+        }
         if self
             .minimum_logical_size
             .is_some_and(|minimum| !size_is_at_least(self.initial_logical_size, minimum))
@@ -457,6 +550,27 @@ impl WindowOptions {
             .is_some_and(|maximum| !size_is_at_least(maximum, self.initial_logical_size))
         {
             return Err(WindowOptionsError::InitialSizeAboveMaximum);
+        }
+        Ok(())
+    }
+
+    fn validate_relationship(&self) -> Result<(), WindowOptionsError> {
+        if self.kind == WindowKind::Regular && self.parent.is_some() {
+            return Err(WindowOptionsError::UnexpectedParent);
+        }
+        if self.kind.needs_parent() {
+            if self.parent.is_none() {
+                return Err(WindowOptionsError::MissingParent(self.kind));
+            }
+            if self.placement.is_none() {
+                return Err(WindowOptionsError::MissingPlacement(self.kind));
+            }
+        }
+        if self
+            .placement
+            .is_some_and(|placement| !placement.is_valid())
+        {
+            return Err(WindowOptionsError::InvalidPlacement);
         }
         Ok(())
     }
@@ -500,6 +614,14 @@ pub enum WindowOptionsError {
     InitialSizeBelowMinimum,
     #[error("initial logical size cannot be larger than the maximum logical size")]
     InitialSizeAboveMaximum,
+    #[error("a {0:?} window needs a parent window")]
+    MissingParent(WindowKind),
+    #[error("a {0:?} window needs a placement relative to its parent")]
+    MissingPlacement(WindowKind),
+    #[error("a regular window cannot have a parent window")]
+    UnexpectedParent,
+    #[error("a window placement must be finite and its anchor non-negative in size")]
+    InvalidPlacement,
 }
 
 /// A UI-thread operation requested for one Incular window.
@@ -565,6 +687,13 @@ pub enum WindowOperation {
     SetCursorPosition(LogicalWindowPosition),
     /// Applies the retained tree's effective capture-protection policy.
     SetContentSensitivity(incular_config::ContentSensitivity),
+    /// Moves the window to another parent without moving it on screen.
+    SetParent(WindowId),
+    /// Places the window against its parent again.
+    SetPlacement(WindowPlacement),
+    /// Whether the window takes input. The runtime issues this for the
+    /// windows a modal dialog blocks; applications do not send it.
+    SetEnabled(bool),
     RequestFocus,
     RequestRedraw,
     Close,

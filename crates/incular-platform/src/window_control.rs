@@ -21,14 +21,21 @@ pub enum WindowKind {
     /// An ordinary application window.
     #[default]
     Regular,
-    /// A dialog owned by another window.
+    /// A dialog. With a parent it is modal: the parent and the parent's
+    /// other windows take no input until it closes. Without one it is an
+    /// ordinary window that cannot be maximized.
     Dialog,
-    /// A borderless, non-activating window that floats above its owner.
-    /// It never takes keyboard focus, so it never reports activation.
+    /// A borderless, non-activating window that floats above its parent.
+    /// It never takes keyboard focus, so it never reports activation. It
+    /// closes when its parent is resized or deactivated.
     Tooltip,
-    /// A borderless transient window such as a menu, which takes focus.
+    /// A borderless transient window such as a menu. The keyboard reaches it
+    /// while the window it belongs to is active and something inside it has
+    /// focus. It closes when another window becomes active.
     Popup,
-    /// A tool window that accompanies its owner, such as a palette.
+    /// A tool window such as a palette. Its placement applies once, when it
+    /// is first shown; it then follows its parent, at whatever offset the
+    /// user leaves it.
     Satellite,
 }
 
@@ -37,6 +44,19 @@ impl WindowKind {
     #[must_use]
     pub const fn can_activate(self) -> bool {
         !matches!(self, Self::Tooltip)
+    }
+
+    /// Whether a window of this kind only exists beside a parent window.
+    #[must_use]
+    pub const fn needs_parent(self) -> bool {
+        matches!(self, Self::Tooltip | Self::Popup | Self::Satellite)
+    }
+
+    /// Whether the window belongs to its parent's activation instead of
+    /// having its own, as tooltips and popups do.
+    #[must_use]
+    pub const fn is_transient(self) -> bool {
+        matches!(self, Self::Tooltip | Self::Popup)
     }
 }
 
@@ -207,6 +227,10 @@ pub struct WindowObservedState {
     pub decorations: Option<bool>,
     pub outer_position: Option<PhysicalScreenPosition>,
     pub outer_size: Option<PhysicalSize>,
+    /// The window's top-left corner in its parent's client area, in logical
+    /// pixels. `None` without a parent or where the window system does not
+    /// tell positions.
+    pub offset_from_parent: Option<incular_core::Offset>,
     pub current_display: Option<DisplayId>,
 }
 

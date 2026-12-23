@@ -253,9 +253,9 @@ pub mod prelude {
         TransferOperation, TransferOperations, TransferReadRequest, TransferRepresentation,
         TransientSurfaceCapabilities, TrayItemId, TrayItemPresentation, UrlActivation,
         UserAttentionType, WindowCommand, WindowControlCapabilities, WindowEvent, WindowEventKind,
-        WindowFocusDirection, WindowFocusEvent, WindowIcon, WindowIconError, WindowId, WindowLevel,
-        WindowLifecycle, WindowObservedState, WindowOperation, WindowOptions, WindowOptionsError,
-        WindowRequestedState,
+        WindowFocusDirection, WindowFocusEvent, WindowIcon, WindowIconError, WindowId, WindowKind,
+        WindowLevel, WindowLifecycle, WindowObservedState, WindowOperation, WindowOptions,
+        WindowOptionsError, WindowPlacement, WindowRequestedState,
     };
     pub use incular_rendering::{
         ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush,
@@ -518,8 +518,11 @@ pub mod prelude {
         ViewLifecycle, ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction,
         VoidCallbackIntent, WheelChildDelegate, WheelChildLayout, WheelLayout, WheelMatrix,
         WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp, WidgetsAppController,
-        WidgetsAppData, WidgetsAppRouterOptions, WillPopScope, WindowChromeSink, WindowDragRegion,
-        WindowResizeRegion, Wrap, lerp_outlined_border, normalize_route_location,
+        WidgetsAppData, WidgetsAppRouterOptions, WillPopScope, WindowChromeSink, WindowController,
+        WindowDelegate, WindowDragRegion, WindowOpenError, WindowPositioner,
+        WindowPositionerAnchor, WindowPositionerConstraintAdjustment, WindowRegistry,
+        WindowResizeRegion, WindowScope, WindowScopeData, Wrap, lerp_outlined_border,
+        normalize_route_location,
     };
     pub use incular_widgets::{
         AnimatedBuilder, Listenable, ListenableBuilder, OpacityController, RelativeRect,

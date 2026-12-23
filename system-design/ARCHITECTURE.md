@@ -47,6 +47,8 @@ Re-exporting a type never transfers ownership.
 - **controls**: Incular-styled controls over widget behavior.
 - **material**: Material presentation/composition over widgets and controls.
 - **runtime**: scheduling, application/window state, tasks and service lifetimes.
+  It also decides what windows mean to each other: parents, modal dialogs,
+  shared activation, and which popups close. Hosts only carry that out.
 - **platform**: portable native IDs, capabilities, operations and errors.
 - **host**: the shell-independent core every shell drives: per-window
   presentation, retry pacing, renderer creation and GPU diagnostics.

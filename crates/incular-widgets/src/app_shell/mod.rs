@@ -12,8 +12,9 @@ mod title;
 mod view;
 pub(crate) use view::{HostAuxiliaryViews, HostViewScope};
 mod window_chrome;
-mod window_positioner;
 pub(crate) mod window_scope;
+mod windows;
+pub(crate) use windows::HostWindows;
 
 pub use app::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
@@ -45,7 +46,8 @@ pub use view::{
 pub use window_chrome::{WindowDragRegion, WindowResizeRegion};
 
 pub use window_scope::{WindowScope, WindowScopeData};
+pub use windows::{WindowController, WindowDelegate, WindowHost, WindowOpenError, WindowRegistry};
 
-pub use window_positioner::{
+pub use incular_platform::{
     WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment,
 };
