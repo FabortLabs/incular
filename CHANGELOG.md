@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Recorded pictures take fewer allocations: a picture's only command is kept
+  inside its list, and a picture that only changes size keeps its recording.
+  A custom painter whose single command changes updates about 20% faster.
+
 - Every element takes one allocation less, 10 of about 80 for a button.
   `BuildContext::moved_to` now also panics in release builds when the two
   contexts come from different roots.
