@@ -73,6 +73,9 @@ pub(crate) struct NativeWindowState {
     pub(crate) reveal_deadline: Option<incular_core::time::Instant>,
     /// A frame reached the surface since the host last tried to show it.
     pub(crate) first_frame_ready: bool,
+    /// The window system reported a change that the window itself only
+    /// answers for once the event is over.
+    pub(crate) state_outdated: bool,
     pub(crate) ownership: crate::owned_windows::Ownership,
     /// Must outlive every field that was created from this window's raw
     /// handles. Struct fields drop in declaration order, so keep it last.

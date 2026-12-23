@@ -608,6 +608,16 @@ impl DesktopHost {
         }
     }
 
+    fn publish_outdated_states(&mut self) {
+        while let Some(id) = self
+            .windows
+            .values_mut()
+            .find_map(|state| std::mem::take(&mut state.state_outdated).then(|| state.surface.id()))
+        {
+            self.publish_window_state(id);
+        }
+    }
+
     /// Shows windows whose first frame is ready or took too long.
     fn show_waiting_windows(&mut self) {
         let now = Instant::now();
@@ -1154,6 +1164,7 @@ impl DesktopHost {
                 reveal_deadline: reveal_after_first_frame
                     .then(|| Instant::now() + FIRST_FRAME_REVEAL_TIMEOUT),
                 first_frame_ready: false,
+                state_outdated: false,
                 ownership: owned_windows::Ownership::default(),
             },
         );
@@ -2738,6 +2749,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
             WindowEvent::Occluded(occluded) => {
+                // On X11 this also confirms that a window is on screen.
+                if let Some(state) = self.windows.get_mut(&native_id) {
+                    state.state_outdated = true;
+                }
                 if occluded && let Some(state) = self.windows.get_mut(&native_id) {
                     state.surface.suspend_animations(true);
                 }
@@ -2839,6 +2854,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         // The focus has settled: every event of its move is in.
         self.application.settle_window_focus();
         self.show_waiting_windows();
+        self.publish_outdated_states();
         self.apply_window_commands(target);
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();

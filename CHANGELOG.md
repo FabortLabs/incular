@@ -51,6 +51,9 @@ a version and date when publishing.
 
 - `request_focus` restores a minimized window first.
 
+- On X11, `WindowObservedState::visible` becomes true once the window is on
+  screen. It stayed false until the window was next moved or resized.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

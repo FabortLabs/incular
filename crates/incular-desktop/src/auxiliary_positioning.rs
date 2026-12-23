@@ -223,6 +223,8 @@ impl DesktopHost {
         if let Some(size) = self.place_native_auxiliary(id, &window) {
             self.resize_window(id, size, window.scale_factor());
         }
+        // X11 does not report the moves of a window without a window manager.
+        self.publish_window_state(id);
     }
 
     pub(super) fn reposition_native_auxiliary_children(&mut self, owner: WindowId) {
