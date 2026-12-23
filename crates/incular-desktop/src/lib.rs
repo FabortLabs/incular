@@ -1403,6 +1403,11 @@ impl DesktopHost {
                 .is_minimized()
                 .is_none_or(|minimized| !minimized)
             && state.surface.retry().attempt_due(incular_core::time::Instant::now())
+            // An animation wants its next frame while earlier ones still
+            // wait for the display. Asking now would only be turned away and
+            // asked again, turning the loop without rest; settling a frame
+            // asks for this one.
+            && state.surface.ready_for_frame()
         {
             state.window.request_redraw();
             self.application.note_frame_requested(id);
