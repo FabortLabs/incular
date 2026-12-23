@@ -1038,6 +1038,8 @@ pub struct LayerTree {
     /// Inside a rotated filter, recording uses its raster axes. Published
     /// leader links stay in world space, independently of that paint pass.
     raster_to_world: Option<Transform>,
+    /// What a picture holds until its first recording, which many never get.
+    empty_picture: Arc<DisplayList>,
     recent_pictures: [Option<LayerId>; 4],
     /// Layers whose translation or opacity moves through the scene's
     /// slot table instead of a new recording.
@@ -1111,6 +1113,7 @@ impl LayerTree {
             matrix_stages: FastHashMap::default(),
             clip_paths: FastHashMap::default(),
             raster_to_world: None,
+            empty_picture: Arc::new(DisplayList::new()),
             recent_pictures: [None; 4],
             slots: slots::Slots::default(),
             reuse: reuse::FlattenReuse::default(),
@@ -1493,8 +1496,13 @@ impl LayerTree {
             .and_then(|root| self.visual_subtree_bounds(root, Transform::IDENTITY, None))
     }
     pub fn create_picture(&mut self, display_list: DisplayList, bounds: Rect) -> LayerId {
+        let display_list = if display_list.is_untouched() {
+            Arc::clone(&self.empty_picture)
+        } else {
+            Arc::new(display_list)
+        };
         self.insert(LayerKind::Picture {
-            display_list: Arc::new(display_list),
+            display_list,
             bounds,
         })
     }

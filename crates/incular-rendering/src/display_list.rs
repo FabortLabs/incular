@@ -994,6 +994,27 @@ impl DisplayList {
         self.recording_scope_imbalance = other.recording_scope_imbalance;
         true
     }
+    /// Whether nothing was ever recorded or set, as in [`Self::new`].
+    pub(crate) fn is_untouched(&self) -> bool {
+        let Self {
+            commands,
+            retired_opacity_sources,
+            command_flags,
+            picture_cache_hints,
+            revision,
+            slots,
+            prefetch,
+            recording_scope_imbalance,
+        } = self;
+        commands.is_none()
+            && retired_opacity_sources.is_none()
+            && *command_flags == 0
+            && *picture_cache_hints == PictureCacheHints::default()
+            && revision.is_none()
+            && slots.is_none()
+            && prefetch.is_none()
+            && *recording_scope_imbalance == 0
+    }
     /// A list holding the same commands in a buffer of exactly their size
     /// that it shares with no one.
     pub(crate) fn exact_copy(&self) -> Self {
