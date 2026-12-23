@@ -3,6 +3,12 @@ use std::mem::size_of;
 use incular_widgets::internal::{Element, WidgetTree};
 use incular_widgets::{Column, Text, Widget};
 
+/// The size of the element field that `_field` reads.
+#[cfg(feature = "devtools")]
+fn size_of_field<T>(_field: fn(&Element) -> &T) -> usize {
+    size_of::<T>()
+}
+
 #[test]
 fn ordinary_elements_keep_cold_state_out_of_common_record() {
     let children = (0..1_000)
@@ -19,7 +25,11 @@ fn ordinary_elements_keep_cold_state_out_of_common_record() {
 
     assert_eq!(tree.element_count(), 1_001);
     let size = size_of::<Element>();
-    #[cfg(all(target_pointer_width = "64", not(feature = "devtools")))]
+    // The workspace suite builds with DevTools, whose counters add to the
+    // record; the limit is for what every application pays.
+    #[cfg(feature = "devtools")]
+    let size = size - size_of_field(|element| &element.dev);
+    #[cfg(target_pointer_width = "64")]
     assert!(size <= 120, "common Element record is {size} bytes");
     eprintln!(
         "element_size={size} common_element_bytes={}",

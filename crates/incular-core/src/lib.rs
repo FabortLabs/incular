@@ -19,6 +19,7 @@ pub mod diagnostic_property;
 pub mod diagnostic_tree;
 mod documentation_annotations;
 pub mod fast_hash;
+mod flagged_rc;
 mod float_color;
 mod flutter_version;
 mod framework_errors;

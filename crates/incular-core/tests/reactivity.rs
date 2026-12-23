@@ -356,6 +356,25 @@ fn paired_consumers_observe_apart_and_end_with_the_last_context() {
 }
 
 #[test]
+fn a_context_of_a_pair_is_no_larger_than_two_pointers() {
+    // Every element holds two of them.
+    assert_eq!(size_of::<BuildContext>(), 2 * size_of::<usize>());
+
+    let (build, render, sources) = observing_pair();
+    let clones = (build.clone(), render.clone());
+    assert_eq!(clones.0.consumer_id(), build.consumer_id());
+    assert_eq!(clones.1.consumer_id(), render.consumer_id());
+    drop((build, render));
+    for source in &sources {
+        assert_eq!(source.subscriber_count(), 1, "a clone keeps the pair");
+    }
+    drop(clones);
+    for source in &sources {
+        assert_eq!(source.subscriber_count(), 0);
+    }
+}
+
+#[test]
 fn retiring_a_pair_ends_both_consumers_despite_a_surviving_clone() {
     let (build, render, [build_input, render_input]) = observing_pair();
     let survivor = render.clone();

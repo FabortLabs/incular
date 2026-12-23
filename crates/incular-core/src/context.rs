@@ -15,6 +15,7 @@ use std::{
 static NEXT_CONSUMER: IdGenerator = IdGenerator::new();
 static NEXT_ENVIRONMENT: IdGenerator = IdGenerator::new();
 use crate::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet};
+use crate::flagged_rc::FlaggedRc;
 use crate::reactivity::{
     DependencySource, SourceRegistration, SubscriptionObserver, TrackingGuard,
 };
@@ -172,12 +173,13 @@ impl TrackerInner {
     const SPARE_SOURCES: usize = 4;
 
     /// Creates a consumer that lives as long as a context for it.
-    fn new_consumer(self: &Rc<Self>) -> Rc<ConsumerOwner> {
-        Rc::new(ConsumerOwner {
+    fn new_consumer(self: &Rc<Self>) -> FlaggedRc<ConsumerOwner> {
+        let owner = ConsumerOwner {
             tracker: Rc::downgrade(self),
             first: ConsumerId::new(),
             paired: Cell::new(false),
-        })
+        };
+        FlaggedRc::new(Rc::new(owner), false)
     }
 
     fn environment_source(&self, dependency: DependencyKey) -> DependencySource {
@@ -731,10 +733,10 @@ thread_local! {
 /// [`BuildContext::for_related_consumer`] creates a distinct one.
 #[derive(Clone)]
 pub struct BuildContext {
-    consumer: Rc<ConsumerOwner>,
+    /// Flagged when this context is for the second consumer of a pair. Every
+    /// element holds two contexts, so they carry no field for it.
+    consumer: FlaggedRc<ConsumerOwner>,
     environment: Rc<Environment>,
-    /// Whether this context is for the second consumer of a pair.
-    second: bool,
 }
 
 impl fmt::Debug for BuildContext {
@@ -765,7 +767,6 @@ impl BuildContext {
         Self {
             consumer: tracker.new_consumer(),
             environment: Environment::root(tracker),
-            second: false,
         }
     }
 
@@ -776,7 +777,6 @@ impl BuildContext {
         Self {
             consumer: self.tracker().new_consumer(),
             environment: self.environment.clone(),
-            second: false,
         }
     }
 
@@ -787,7 +787,7 @@ impl BuildContext {
     #[doc(hidden)]
     #[must_use]
     pub fn for_paired_consumer(&self, first: &Self) -> Self {
-        debug_assert!(!first.second, "pairs do not nest");
+        debug_assert!(!first.consumer.flag(), "pairs do not nest");
         debug_assert!(
             Rc::ptr_eq(self.tracker(), first.tracker()),
             "a pair shares its dependency tracker"
@@ -795,9 +795,8 @@ impl BuildContext {
         let already_paired = first.consumer.paired.replace(true);
         debug_assert!(!already_paired, "a consumer is paired at most once");
         Self {
-            consumer: first.consumer.clone(),
+            consumer: first.consumer.with_flag(true),
             environment: self.environment.clone(),
-            second: true,
         }
     }
 
@@ -813,7 +812,6 @@ impl BuildContext {
         Self {
             consumer: self.consumer.clone(),
             environment: place.environment.clone(),
-            second: self.second,
         }
     }
 
@@ -832,14 +830,13 @@ impl BuildContext {
         Self {
             consumer: self.tracker().new_consumer(),
             environment: Environment::root(self.tracker().clone()),
-            second: false,
         }
     }
 
     /// Returns the identity used for dependency invalidation.
     #[must_use]
     pub fn consumer_id(&self) -> ConsumerId {
-        if self.second {
+        if self.consumer.flag() {
             self.consumer.first.second_of_pair()
         } else {
             self.consumer.first
@@ -853,7 +850,6 @@ impl BuildContext {
         Self {
             consumer: self.consumer.clone(),
             environment: Environment::child(&self.environment),
-            second: self.second,
         }
     }
 
@@ -1342,8 +1338,8 @@ impl BuildContext {
     /// context for a pair ends them by itself when dropped.
     #[doc(hidden)]
     pub fn retire_pair(first: Self, second: Self) {
-        debug_assert!(Rc::ptr_eq(&first.consumer, &second.consumer));
-        if Rc::strong_count(&first.consumer) > 2 {
+        debug_assert!(first.consumer.ptr_eq(&second.consumer));
+        if first.consumer.strong_count() > 2 {
             first.consumer.clear(first.tracker());
         }
     }
@@ -1417,7 +1413,7 @@ impl BuildContext {
 /// Restores the previous active build scope when dropped.
 pub struct ContextGuard {
     active: bool,
-    _consumer: Rc<ConsumerOwner>,
+    _consumer: FlaggedRc<ConsumerOwner>,
     _tracking: TrackingGuard,
     _read_only: crate::reactivity::ReadOnlyGuard,
 }
