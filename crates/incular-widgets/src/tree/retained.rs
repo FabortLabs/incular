@@ -668,9 +668,16 @@ impl WidgetTree {
                 std::cmp::Reverse(id),
             )
         };
+        // Closed portals place nothing. Every tooltip, menu and text field
+        // keeps some mounted, so leave them out of the depth walks and sort.
         for &id in &self.tracked.transient_portals {
-            queued.insert(id);
-            pending.push(key(self, id));
+            if self
+                .transient_portal_marker(id)
+                .is_some_and(|marker| marker.show)
+            {
+                queued.insert(id);
+                pending.push(key(self, id));
+            }
         }
         pending.sort_unstable();
         let mut changed = false;
@@ -687,9 +694,13 @@ impl WidgetTree {
                 changed = true;
                 let count = pending.len();
                 // A popup's LayoutBuilder can mount another portal in this
-                // very pass. Do not measure its ancestor again.
+                // very pass, or open one. Do not measure its ancestor again.
                 for &id in &self.tracked.transient_portals {
-                    if queued.insert(id) {
+                    if self
+                        .transient_portal_marker(id)
+                        .is_some_and(|marker| marker.show)
+                        && queued.insert(id)
+                    {
                         pending.push(key(self, id));
                     }
                 }
@@ -1744,17 +1755,20 @@ impl WidgetTree {
             .collect()
     }
 
-    fn transient_portal_entry(&self, id: ElementId) -> Option<TransientPortalEntry> {
-        let element = self.elements.get(id.0)?;
-        let marker = element
+    fn transient_portal_marker(&self, id: ElementId) -> Option<&TransientPortalMarker> {
+        self.elements
+            .get(id.0)?
             .environment_override
             .as_deref()?
             .value
-            .downcast_ref::<TransientPortalMarker>()?
-            .clone();
-        if !marker.show {
-            return None;
-        }
+            .downcast_ref()
+    }
+
+    fn transient_portal_entry(&self, id: ElementId) -> Option<TransientPortalEntry> {
+        let marker = self
+            .transient_portal_marker(id)
+            .filter(|marker| marker.show)?;
+        let element = self.elements.get(id.0)?;
         let mut parent = element.parent;
         let mut transient_parent = None;
         while let Some(ancestor) = parent {
@@ -1788,7 +1802,7 @@ impl WidgetTree {
         let popup = *stack_element.children.get(marker.popup_child_index)?;
         Some((
             TransientSurfaceId::from_parts(id.0.index(), id.0.generation()),
-            marker,
+            marker.clone(),
             transient_parent,
             stack,
             anchor,
