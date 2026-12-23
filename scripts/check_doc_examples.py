@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -40,8 +41,8 @@ def main() -> int:
         return 1
     print(f"docs examples ok ({len(list(DOCS.rglob('*.mdx')))} files)")
     if args.compile:
-        output = ROOT / "target"
-        output.mkdir(exist_ok=True)
+        output = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        output.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix="docscheck-", dir=output) as directory:
             harness = Path(directory)
             (harness / "examples").mkdir()

@@ -272,10 +272,12 @@ preview host; the builder does not change the application's environment.
 use incular::prelude::*;
 use incular::widget_previews::PreviewBuilder;
 
-let mut preview = PreviewBuilder::new();
-preview.name = Some("Heading".to_owned());
-preview.add_wrapper(|child| Padding::all(16.0, child).into());
-let card = preview.build().wrap(Text::new("A preview"));
+fn main() {
+    let mut preview = PreviewBuilder::new();
+    preview.name = Some("Heading".to_owned());
+    preview.add_wrapper(|child| Padding::all(16.0, child).into());
+    let _card = preview.build().wrap(Text::new("A preview"));
+}
 ```
 
 This API composes a supplied widget. It does not discover source annotations

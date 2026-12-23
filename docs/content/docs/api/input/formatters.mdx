@@ -82,8 +82,10 @@ use incular::prelude::*;
 static SHORT: LengthLimitingTextInputFormatter =
     LengthLimitingTextInputFormatter::with_enforcement(2, MaxLengthEnforcement::Enforced);
 
-let left = EditableText::new(TextEditingController::new()).input_formatter(&SHORT);
-let right = EditableText::new(TextEditingController::new()).input_formatter(&SHORT);
+fn main() {
+    let _left = EditableText::new(TextEditingController::new()).input_formatter(&SHORT);
+    let _right = EditableText::new(TextEditingController::new()).input_formatter(&SHORT);
+}
 ```
 
 The fields still own separate controllers, selections, and editing state.

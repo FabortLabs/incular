@@ -18,6 +18,14 @@ fn bar(progress: f32) -> Widget {
         .color(Color::rgba(0, 120, 255, 255))
         .transition(Spring::smooth())
 }
+
+fn main() {
+    let app = Application::new(|_cx| {
+        Directionality::new(TextDirection::Ltr, bar(0.5)).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
 ```
 
 The transitionable widgets are `Container`, `Padding`, `Align`, `Positioned`,

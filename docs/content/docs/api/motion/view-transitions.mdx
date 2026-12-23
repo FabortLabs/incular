@@ -19,6 +19,19 @@ fn toggle_theme(dark: Signal<bool>, pointer: Offset) {
         .reveal(Reveal::circle_from(pointer))
         .duration(ms(450));
 }
+
+fn main() {
+    let dark = Signal::new(false);
+    let app = Application::new(move |_cx| {
+        let color = if dark.get() { Color::BLACK } else { Color::WHITE };
+        let dark = dark.clone();
+        GestureDetector::new(Container::new().color(color))
+            .on_tap(move || toggle_theme(dark.clone(), Offset::ZERO))
+            .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
 ```
 
 - The default is a 300 ms crossfade. `Reveal::circle_from(point)` grows the

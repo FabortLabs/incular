@@ -83,10 +83,12 @@ corners. For example:
 ```rust
 use incular::prelude::*;
 
-let physical = BorderRadius::circular(6.0);
-let leading = BorderRadiusDirectional::horizontal(Radius::circular(4.0), Radius::ZERO);
-let decoration = BoxDecoration::new()
-    .border_radius_geometry(BorderRadiusGeometry::from(physical) + leading.into());
+fn main() {
+    let physical = BorderRadius::circular(6.0);
+    let leading = BorderRadiusDirectional::horizontal(Radius::circular(4.0), Radius::ZERO);
+    let _decoration = BoxDecoration::new()
+        .border_radius_geometry(BorderRadiusGeometry::from(physical) + leading.into());
+}
 ```
 
 Related: [`Container`](/docs/api/layout-widgets/container),

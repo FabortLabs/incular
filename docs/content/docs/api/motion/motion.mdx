@@ -54,8 +54,24 @@ takes a pose builder. A pose builder is a plain function, so presets are `fn`s.
 rebuilding:
 
 ```rust
-m.when(selected, |p| p.scale(1.05))
-    .when(hovered() & !pressed(), |p| p.brightness(1.05))
+use incular::motion::{hovered, pressed};
+use incular::prelude::*;
+
+fn tile(selected: Signal<bool>) -> Widget {
+    Container::new().width(80.).height(80.).color(Color::WHITE).motion(|m| {
+        m.when(selected, |p| p.scale(1.05))
+            .when(hovered() & !pressed(), |p| p.brightness(1.05))
+    })
+}
+
+fn main() {
+    let selected = Signal::new(false);
+    let app = Application::new(move |_cx| {
+        Directionality::new(TextDirection::Ltr, tile(selected.clone())).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
 ```
 
 When several states set the same property, **the state declared later wins,
@@ -125,8 +141,13 @@ causes. That covers `.transition()`, layout, enter and exit, and shared
 elements. `without_transition(|| ..)` makes the update jump:
 
 ```rust
-with_transition(Spring::bouncy(), || sort_by.set(SortBy::Date));
-without_transition(|| restore_scroll_state());
+use incular::prelude::*;
+
+fn main() {
+    let wide = Signal::new(false);
+    with_transition(Spring::bouncy(), || wide.set(true));
+    without_transition(|| wide.set(false));
+}
 ```
 
 ## Tooling

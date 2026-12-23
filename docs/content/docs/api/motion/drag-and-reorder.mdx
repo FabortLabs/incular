@@ -36,6 +36,15 @@ fn files(dnd: &DragDrop<FileId>) -> Widget {
         });
     Row::new([file, folder]).into()
 }
+
+fn main() {
+    let dnd = DragDrop::new();
+    let app = Application::new(move |_cx| {
+        Directionality::new(TextDirection::Ltr, files(&dnd)).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
 ```
 
 `dnd.active()` holds on targets that accept the payload being dragged.
@@ -69,6 +78,15 @@ fn list(items: Signal<Vec<&'static str>>) -> Widget {
     }))
     .reorderable(move |mv: Move<&'static str>| items.update(|v| mv.apply(v, |item| *item)))
     .into()
+}
+
+fn main() {
+    let items = Signal::new(vec!["Inbox", "Today", "Later"]);
+    let app = Application::new(move |_cx| {
+        Directionality::new(TextDirection::Ltr, list(items.clone())).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
 }
 ```
 

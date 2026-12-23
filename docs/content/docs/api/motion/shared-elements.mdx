@@ -25,6 +25,14 @@ fn tab(label: &str, selected: bool) -> Widget {
     };
     Column::new([Text::new(label.to_owned()).into(), indicator]).into()
 }
+
+fn main() {
+    let app = Application::new(|_cx| {
+        Directionality::new(TextDirection::Ltr, tab("Inbox", true)).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
 ```
 
 - The newest member of an id holds the element, and the others hide. When it
