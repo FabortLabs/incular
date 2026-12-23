@@ -1434,7 +1434,7 @@ impl WidgetTree {
         self.paint_marks += 1;
         let render = self.renders.insert(RenderNode {
             parent: None,
-            children: Vec::new(),
+            children: ChildIds::new(),
             geometry: RenderGeometry {
                 size: Size::ZERO,
                 offset: Offset::ZERO,
@@ -1474,7 +1474,7 @@ impl WidgetTree {
         };
         let id = ElementId(self.elements.insert(Element {
             parent,
-            children: Vec::new(),
+            children: ChildIds::new(),
             widget: widget.clone(),
             render: RenderObjectId(render),
             dirty: DirtyFlags::NONE,
@@ -2663,25 +2663,18 @@ impl WidgetTree {
                 explicit_row_keys: Some(_),
                 ..
             }
-        ) && reconciled
+        ) && reconciled.as_slice()
             != self
                 .element_live(id, "retained table remains live")
-                .children;
+                .children
+                .as_slice();
         let changed = reconciled != previous || missing_table_graft;
-        // Whichever list is no longer needed returns to the pool: the
-        // replaced children, or a reconciliation that changed nothing.
-        let spare = if changed {
-            std::mem::replace(
-                &mut self
-                    .element_live_mut(id, "retained element must remain live")
-                    .children,
-                reconciled,
-            )
-        } else {
-            reconciled
-        };
+        if changed {
+            let element = self.element_live_mut(id, "retained element must remain live");
+            assign_child_ids(&mut element.children, &reconciled);
+        }
         self.recycle_element_id_list(previous);
-        self.recycle_element_id_list(spare);
+        self.recycle_element_id_list(reconciled);
         if changed {
             self.refresh_indexed_visibility(id);
             self.sync_render_children(id);
@@ -3293,7 +3286,7 @@ impl WidgetTree {
         }
 
         let element = self.element_live_mut(element_id, "sliver viewport element must remain live");
-        element.children = reconciled.children;
+        assign_child_ids(&mut element.children, &reconciled.children);
         let scrolling = element.scrolling_state_mut();
         scrolling.set_sliver_child_ids(reconciled.keys);
         if !packed_grids.is_empty() || scrolling.packed_grids.is_some() {
@@ -3405,7 +3398,8 @@ impl WidgetTree {
                         self.element_live(id, "rebuilt grid descendant")
                             .children
                             .iter()
-                            .rev(),
+                            .rev()
+                            .copied(),
                     );
                 }
             }
@@ -3541,7 +3535,7 @@ impl WidgetTree {
             self.retire_element(cell, row);
             self.element_live_mut(row, "displaced grid cell's row")
                 .children
-                .retain(|&child| child != cell);
+                .retain(|child| *child != cell);
             self.sync_render_children(row);
         }
         self.grid_tile_reflow = Some(Box::new(reflow));
@@ -3691,7 +3685,7 @@ impl WidgetTree {
         }
         let element =
             self.element_live_mut(element_id, "advanced scrolling element must remain live");
-        element.children = reconciled.children;
+        assign_child_ids(&mut element.children, &reconciled.children);
         let scrolling = element.scrolling_state_mut();
         scrolling.advanced_child_keys = reconciled.keys;
         scrolling.clear_sliver_child_ids();
@@ -4357,7 +4351,7 @@ impl WidgetTree {
                 .element_live_mut(owner, "layout-builder element must remain live")
                 .children;
             if previous.as_slice() != [next] || children.as_slice() != [next] {
-                *children = vec![next];
+                *children = ChildIds::from_slice(&[next]);
                 tree.sync_render_children(owner);
             }
             Ok(())
@@ -6239,12 +6233,11 @@ impl WidgetTree {
         };
         let children_changed = {
             let node = self.render_live_mut(render, "mounted render must remain live");
-            let changed = node.children != render_children;
+            let changed = node.children.as_slice() != render_children.as_slice();
             if changed {
-                previous_children.clone_from(&node.children);
-                node.children.clear();
-                node.children.reserve_exact(render_children.len());
-                node.children.extend_from_slice(&render_children);
+                previous_children.clear();
+                previous_children.extend_from_slice(&node.children);
+                assign_child_ids(&mut node.children, &render_children);
                 if let crate::render_object::RenderFeatureState::Flow(order) =
                     &mut node.object.feature
                 {
@@ -6300,7 +6293,7 @@ impl WidgetTree {
             }
             self.mark_child_list_semantics(render, &previous_children, &render_children);
         }
-        // Reused between calls: the compositor hands back a spare list.
+        // Reused between calls.
         let mut child_layers = std::mem::take(&mut self.spare_child_layers);
         let layer_for_child = |index: usize| {
             let child = self.render_live(
@@ -6372,7 +6365,8 @@ impl WidgetTree {
             .and_then(RenderNode::wheel_state)
             .and_then(|wheel| wheel.band_group)
         {
-            child_layers = self.compositor.set_children(group, child_layers);
+            self.compositor.set_children(group, &child_layers);
+            child_layers.clear();
             child_layers.push(group);
         }
         let scoped = self.sliver_layer_scopes_present(id);
@@ -6405,24 +6399,20 @@ impl WidgetTree {
             _ => {}
         }
         if !measuring_sliver || !scoped {
-            self.spare_child_layers = if let Some(picture) = self.snapshot_output_picture(render) {
-                child_layers.clear();
-                child_layers.push(picture);
-                self.compositor
-                    .set_children(object.layers.root, child_layers)
+            if let Some(picture) = self.snapshot_output_picture(render) {
+                self.compositor.set_children(object.layers.root, [picture]);
             } else {
                 let overlay = editable_overlay_child_layer(&self.renders, node);
                 object.layers.set_render_children(
                     &mut self.compositor,
                     object.kind(),
-                    child_layers,
+                    &mut child_layers,
                     overlay,
-                )
-            };
-        } else {
-            child_layers.clear();
-            self.spare_child_layers = child_layers;
+                );
+            }
         }
+        child_layers.clear();
+        self.spare_child_layers = child_layers;
         // Do not move pictures out of retained clip/opacity scopes for
         // intermediate measurements. The final layout assigns their layers;
         // temporary reparenting would invalidate a reused scope's back links.

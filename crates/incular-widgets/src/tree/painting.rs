@@ -981,7 +981,7 @@ impl WidgetTree {
             false
         });
         if detached.is_empty() {
-            self.compositor.set_children(host.root, Vec::new());
+            self.compositor.set_children(host.root, []);
             if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
                 self.compositor
                     .set_root(self.render_live(root, "live view root").object.layers.root);
@@ -1026,7 +1026,7 @@ impl WidgetTree {
                 )
             });
             self.compositor.update_transform(parent, entry.parent_world);
-            self.compositor.set_children(parent, vec![layer]);
+            self.compositor.set_children(parent, [layer]);
             children.push(parent);
         }
         self.compositor.set_children(host.root, children);
@@ -1084,7 +1084,7 @@ impl WidgetTree {
             node.object.layers.set_render_children(
                 &mut self.compositor,
                 node.object.kind(),
-                layers,
+                &mut layers,
                 overlay,
             );
         }
@@ -2215,7 +2215,7 @@ impl WidgetTree {
         if let Some(retired) = layer {
             // Detach its children, not their retained pictures. The next
             // frame releases the renderer's cached source for this layer.
-            self.compositor.set_children(retired, Vec::new());
+            self.compositor.set_children(retired, []);
             self.compositor.remove(retired);
         }
         if next.is_some() {

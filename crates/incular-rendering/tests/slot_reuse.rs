@@ -124,7 +124,7 @@ impl List {
             }
             Op::Append(shade) => self.append(shade),
             Op::Detach(row) => {
-                let children = self
+                let children: Vec<_> = self
                     .children()
                     .into_iter()
                     .filter(|child| *child != self.rows[row])

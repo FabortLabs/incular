@@ -30,7 +30,7 @@ const FRAMES: usize = 1_000;
 
 fn main() {
     let mut tree = LayerTree::new();
-    let rows = (0..40)
+    let rows: Vec<_> = (0..40)
         .map(|index| {
             let bounds =
                 Rect::from_origin_size(Offset::new(0., index as f32 * 20.), Size::new(100., 20.));

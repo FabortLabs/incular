@@ -39,7 +39,7 @@ fn main() {
     let mut text = TextEngine::new();
     let mut tree = LayerTree::new();
     let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH, ROW));
-    let rows = (0..ROWS)
+    let rows: Vec<_> = (0..ROWS)
         .map(|index| {
             let style = TextStyle {
                 size: 11. + (index % 13) as f32,

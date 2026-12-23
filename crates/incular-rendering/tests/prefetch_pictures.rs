@@ -439,7 +439,7 @@ fn separate_viewports_predict_independently_and_resize_resets_direction() {
 fn an_approaching_edge_can_use_the_entire_picture_budget() {
     let mut tree = LayerTree::new();
     let scroll = tree.create_transform(Transform::translation(Offset::new(0., -303.)));
-    let rows = (0..220_u8)
+    let rows: Vec<_> = (0..220_u8)
         .map(|i| {
             let rect =
                 Rect::from_origin_size(Offset::new(1., 3. * f32::from(i) + 1.), Size::new(10., 1.));
@@ -471,7 +471,7 @@ fn an_approaching_edge_can_use_the_entire_picture_budget() {
 fn clip_touching_row_has_priority_even_when_the_margin_fills_the_cap() {
     let mut tree = LayerTree::new();
     let scroll = tree.create_transform(Transform::translation(Offset::new(0., -200.)));
-    let rows = (0..240_u8)
+    let rows: Vec<_> = (0..240_u8)
         .map(|i| {
             let rect =
                 Rect::from_origin_size(Offset::new(0., 2. * f32::from(i)), Size::new(8., 2.));

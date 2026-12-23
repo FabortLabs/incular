@@ -123,7 +123,7 @@ mod renderer {
     fn list(text: &mut TextEngine) -> (LayerTree, LayerId) {
         let mut tree = LayerTree::new();
         let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(200., ROW));
-        let rows = LETTERS
+        let rows: Vec<_> = LETTERS
             .chars()
             .enumerate()
             .map(|(index, letter)| {
@@ -355,7 +355,7 @@ mod renderer {
         let distinct = layout(&mut text, "Z", 14.);
         let approaching = layout(&mut text, "BCDEFGHIJK", 14.);
         let busy = layout(&mut text, &"A".repeat(2048), 14.);
-        let rows = (0..80)
+        let rows: Vec<_> = (0..80)
             .map(|i| {
                 let layout = match i {
                     39 => &approaching,
@@ -417,7 +417,7 @@ mod images {
         let mut tree = LayerTree::new();
         let mut images = Vec::new();
         let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 19.));
-        let rows = (0..80)
+        let rows: Vec<_> = (0..80)
             .map(|i| {
                 let side = if i == 2 { 384 } else { 32 };
                 let image = ImageHandle::from_rgba8(
@@ -577,7 +577,7 @@ mod images {
         let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 19.));
         let image =
             ImageHandle::from_rgba8(256, 192, [16, 179, 37, 255].repeat(256 * 192)).unwrap();
-        let rows = (0..40)
+        let rows: Vec<_> = (0..40)
             .map(|i| {
                 let mut list = DisplayList::new();
                 list.push(PaintCommand::Rect {

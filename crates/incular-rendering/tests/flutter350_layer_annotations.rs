@@ -27,7 +27,7 @@ fn flat_stack(opaque_middle: bool) -> LayerTree {
         annotated(&mut tree, 2, opaque_middle),
         annotated(&mut tree, 3, false),
     ];
-    tree.set_children(root, children.to_vec());
+    tree.set_children(root, children);
     tree.set_root(root);
     let _ = tree.flatten();
     tree

@@ -37,7 +37,7 @@ impl Scene {
         tree.set_children(placed[0], vec![pictures[0]]);
         tree.set_children(placed[1], vec![pictures[1]]);
         let opacity = tree.create_opacity(0.5);
-        tree.set_children(opacity, placed.to_vec());
+        tree.set_children(opacity, placed);
         let root = tree.create_transform(Transform::IDENTITY);
         tree.set_children(root, vec![opacity]);
         tree.set_root(root);
@@ -535,7 +535,7 @@ fn sparse_spans_keep_their_placements_across_page_removal_and_slot_reuse() {
 fn viewport_jumps_and_repaints_match_full_walks_across_span_pages() {
     let mut tree = LayerTree::new();
     let mut leaves = Vec::new();
-    let rows = (0..257)
+    let rows: Vec<_> = (0..257)
         .map(|index| {
             let leaf = tree.create_picture(picture(Color::rgba(index as u8, 0, 0, 255)), row());
             leaves.push(leaf);
@@ -594,7 +594,7 @@ fn picture_rows(
     let mut clip_ids = Vec::new();
     for (index, (chunk, &rect)) in pictures.chunks(3).zip(clips).enumerate() {
         let clip = tree.create_clip_rect(rect);
-        tree.set_children(clip, chunk.to_vec());
+        tree.set_children(clip, chunk);
         let place = Transform::translation(Offset::new(0., index as f32 * 20.));
         let placed = tree.create_transform(place);
         tree.set_children(placed, vec![clip]);

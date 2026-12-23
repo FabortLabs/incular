@@ -99,11 +99,11 @@ impl Scene {
             tree.create_transform(Transform::IDENTITY),
             tree.create_transform(Transform::translation(Offset::new(120., 0.))),
         ];
-        tree.set_children(groups[0], placed[..ROWS / 2].to_vec());
-        tree.set_children(groups[1], placed[ROWS / 2..].to_vec());
+        tree.set_children(groups[0], &placed[..ROWS / 2]);
+        tree.set_children(groups[1], &placed[ROWS / 2..]);
         let viewport =
             tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(400., 200.)));
-        tree.set_children(viewport, groups.to_vec());
+        tree.set_children(viewport, groups);
         let root = tree.create_transform(Transform::IDENTITY);
         tree.set_children(root, vec![viewport]);
         tree.set_root(root);
@@ -224,7 +224,7 @@ impl Scene {
                     tree.layer(self.groups[1])
                         .is_some_and(|(_, children)| children.contains(&self.placed[row])),
                 );
-                let children = tree
+                let children: Vec<_> = tree
                     .layer(self.groups[group])
                     .map(|(_, children)| {
                         children

@@ -286,7 +286,7 @@ impl WidgetTree {
         if !visibility_changed && !reconnect {
             return;
         }
-        let layers = visible
+        let mut layers = visible
             .as_deref()
             .unwrap_or(children)
             .iter()
@@ -324,7 +324,7 @@ impl WidgetTree {
         }
         self.render_live_mut(id, "inline paragraph remains live")
             .set_inline_visible_children(visible);
-        surface.set_render_children(&mut self.compositor, &kind, layers, overlay);
+        surface.set_render_children(&mut self.compositor, &kind, &mut layers, overlay);
         if visibility_changed {
             self.mark_render_semantics(id, SemanticsDirty::Subtree);
         }

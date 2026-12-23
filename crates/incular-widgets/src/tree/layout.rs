@@ -1714,12 +1714,12 @@ impl WidgetTree {
                     .layer(prior.layer)
                     .is_some_and(|(_, children)| children != [child_layer])
                 {
-                    self.compositor.set_children(prior.layer, vec![child_layer]);
+                    self.compositor.set_children(prior.layer, [child_layer]);
                 }
                 prior.layer
             } else {
                 let layer = self.compositor.create_projective_transform(paint);
-                self.compositor.set_children(layer, vec![child_layer]);
+                self.compositor.set_children(layer, [child_layer]);
                 layer
             };
             self.compositor.update_projective_pieces(layer, pieces);

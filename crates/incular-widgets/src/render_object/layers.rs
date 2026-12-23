@@ -22,6 +22,9 @@ pub(crate) use grid_stretch::GridStretchPaint;
 use grid_stretch::{ScrollStretchLayers, attach_without_displacing};
 use image_chain::ImageFilterLayers;
 
+/// Child layers gathered for one call.
+type LayerList = smallvec::SmallVec<[LayerId; 4]>;
+
 enum BoxPaintClip<'a> {
     LayoutBounds,
     Custom(&'a ClipDelegate),
@@ -273,10 +276,10 @@ impl RasterEffectLayers {
     fn attach(&self, compositor: &mut LayerTree, root: LayerId, picture: Option<LayerId>) {
         let mut child = picture;
         for stage in self.ids().into_iter().flatten() {
-            compositor.set_children(stage, child.into_iter().collect());
+            compositor.set_children(stage, child.as_slice());
             child = Some(stage);
         }
-        compositor.set_children(root, child.into_iter().collect());
+        compositor.set_children(root, child.as_slice());
     }
 
     fn reconcile(&mut self, compositor: &mut LayerTree, source: RasterPaintSources) {
@@ -374,13 +377,13 @@ impl BannerShadowLayers {
         );
         let blur = blurred.then(|| {
             let layer = compositor.create_blur_with_profile(GaussianBlur::new(0., 0.), profile);
-            compositor.set_children(layer, vec![mask]);
+            compositor.set_children(layer, [mask]);
             layer
         });
         let painted_mask = blur.unwrap_or(mask);
         let composition = match style {
             crate::BlurStyle::Normal => {
-                compositor.set_children(transform, vec![painted_mask]);
+                compositor.set_children(transform, [painted_mask]);
                 None
             }
             _ => {
@@ -400,10 +403,10 @@ impl BannerShadowLayers {
                 } else {
                     (painted_mask, hard)
                 };
-                compositor.set_children(operation, vec![top]);
-                compositor.set_children(group, vec![base, operation]);
-                compositor.set_children(opacity, vec![group]);
-                compositor.set_children(transform, vec![opacity]);
+                compositor.set_children(operation, [top]);
+                compositor.set_children(group, [base, operation]);
+                compositor.set_children(opacity, [group]);
+                compositor.set_children(transform, [opacity]);
                 Some(BannerShadowComposition {
                     hard,
                     operation,
@@ -633,8 +636,11 @@ impl RenderLayers {
                 let clip =
                     compositor.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::ZERO));
                 let content = compositor.create_transform(CoreTransform::translation(Offset::ZERO));
-                compositor.set_children(root, std::iter::once(clip).chain(picture).collect());
-                compositor.set_children(clip, vec![content]);
+                compositor.set_children(
+                    root,
+                    std::iter::once(clip).chain(picture).collect::<LayerList>(),
+                );
+                compositor.set_children(clip, [content]);
                 LayerAttachment::Clip {
                     clip,
                     content,
@@ -645,7 +651,10 @@ impl RenderLayers {
             // but paints past the viewport bounds.
             WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
                 let layer = compositor.create_transform(CoreTransform::translation(Offset::ZERO));
-                compositor.set_children(root, std::iter::once(layer).chain(picture).collect());
+                compositor.set_children(
+                    root,
+                    std::iter::once(layer).chain(picture).collect::<LayerList>(),
+                );
                 LayerAttachment::Transform { layer }
             }
             WidgetKind::ListWheelScrollView { config }
@@ -727,12 +736,12 @@ impl RenderLayers {
                 ..
             } => {
                 let layer = compositor.create_transform(CoreTransform::IDENTITY);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Transform { layer }
             }
             WidgetKind::PersistentHeader { .. } | WidgetKind::Translate { .. } => {
                 let layer = compositor.create_transform(CoreTransform::translation(Offset::ZERO));
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Transform { layer }
             }
             WidgetKind::Transform {
@@ -740,7 +749,7 @@ impl RenderLayers {
                 ..
             } if crate::tree::has_planar_perspective(matrix) => {
                 let layer = compositor.create_projective_transform(**matrix);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Projection { layer }
             }
             WidgetKind::Transform { .. }
@@ -756,7 +765,7 @@ impl RenderLayers {
                         filter_quality.map(incular_rendering::FilterQuality::matrix_sampling),
                     );
                 }
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Transform { layer }
             }
             WidgetKind::Opacity {
@@ -768,7 +777,7 @@ impl RenderLayers {
                 let alpha = incular_rendering::flutter_layer_opacity(alpha);
                 let layer = (alpha > 0.).then(|| {
                     let layer = compositor.create_opacity(alpha);
-                    compositor.set_children(root, vec![layer]);
+                    compositor.set_children(root, [layer]);
                     layer
                 });
                 LayerAttachment::Opacity { layer }
@@ -786,12 +795,12 @@ impl RenderLayers {
                     .create_blur_with_profile(GaussianBlur::new(*sigma_x, *sigma_y), *profile);
                 compositor.update_blur_tile_mode(layer, *tile_mode);
                 compositor.update_blur_sample_bounds(layer, *sample_bounds);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Blur { layer }
             }
             WidgetKind::ViewportStretch { axis, strength, .. } => {
                 let layer = compositor.create_viewport_stretch(*axis, *strength);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::ViewportStretch { layer }
             }
             WidgetKind::DropShadow {
@@ -806,7 +815,7 @@ impl RenderLayers {
                     DropShadowEffect::asymmetric(*offset, *sigma_x, *sigma_y, *color)
                         .shadow_only(*shadow_only),
                 );
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::DropShadow { layer }
             }
             WidgetKind::Banner { .. } => match spec.attachment {
@@ -828,7 +837,7 @@ impl RenderLayers {
                 handle_leaders: None,
             },
             WidgetKind::TextField(_) => {
-                compositor.set_children(root, picture.into_iter().collect());
+                compositor.set_children(root, picture.as_slice());
                 LayerAttachment::Editable {
                     handles: [None; 2],
                     inline: None,
@@ -849,7 +858,7 @@ impl RenderLayers {
                 ..
             } => {
                 let layer = compositor.create_color_filter_with_bounds(**filter, *source_bounded);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::ColorFilter { layer }
             }
             WidgetKind::Image {
@@ -872,7 +881,7 @@ impl RenderLayers {
             }
             WidgetKind::Blend { mode, .. } => {
                 let layer = compositor.create_blend(*mode);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Blend { layer }
             }
             WidgetKind::ShaderMask {
@@ -886,7 +895,7 @@ impl RenderLayers {
                     Size::ZERO,
                     CoreTransform::IDENTITY,
                 );
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::ShaderMask { layer }
             }
             WidgetKind::BackdropFilter {
@@ -901,7 +910,7 @@ impl RenderLayers {
                 let layer = compositor.create_backdrop_filter(*blur, *blend_mode, *enabled);
                 compositor.update_backdrop_matrix(layer, *matrix);
                 compositor.update_backdrop_key(layer, *backdrop_key);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::BackdropFilter { layer }
             }
             WidgetKind::AnnotatedRegion {
@@ -909,12 +918,12 @@ impl RenderLayers {
             } => {
                 let layer =
                     compositor.create_annotated_region(annotation.clone(), *sized, Size::ZERO);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Annotation { layer }
             }
             WidgetKind::CompositedTransformTarget { link, .. } => {
                 let layer = compositor.create_leader(link.clone(), Size::ZERO);
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Leader { layer }
             }
             WidgetKind::CompositedTransformFollower {
@@ -933,13 +942,16 @@ impl RenderLayers {
                     follower_anchor: *follower_anchor,
                     size: Size::ZERO,
                 });
-                compositor.set_children(root, vec![layer]);
+                compositor.set_children(root, [layer]);
                 LayerAttachment::Follower { layer }
             }
             _ => {
                 compositor.set_children(
                     root,
-                    picture.into_iter().chain(foreground_picture).collect(),
+                    picture
+                        .into_iter()
+                        .chain(foreground_picture)
+                        .collect::<LayerList>(),
                 );
                 LayerAttachment::Direct
             }
@@ -969,8 +981,11 @@ impl RenderLayers {
         clip: LayerId,
     ) -> LayerAttachment {
         let content = compositor.create_transform(CoreTransform::translation(Offset::ZERO));
-        compositor.set_children(root, std::iter::once(clip).chain(picture).collect());
-        compositor.set_children(clip, vec![content]);
+        compositor.set_children(
+            root,
+            std::iter::once(clip).chain(picture).collect::<LayerList>(),
+        );
+        compositor.set_children(clip, [content]);
         LayerAttachment::Clip {
             clip,
             content,
@@ -1152,7 +1167,9 @@ impl RenderLayers {
             // to the retained root here as well.
             compositor.set_children(
                 self.root,
-                std::iter::once(clip).chain(self.picture).collect(),
+                std::iter::once(clip)
+                    .chain(self.picture)
+                    .collect::<LayerList>(),
             );
         }
         true
@@ -1294,7 +1311,7 @@ impl RenderLayers {
         // composition callbacks must not see the content detach on a pull.
         siblings.insert(index, stretch);
         compositor.set_children(parent, siblings);
-        compositor.set_children(stretch, vec![content]);
+        compositor.set_children(stretch, [content]);
         compositor.update_viewport_stretch(stretch, axis, strength, size);
         self.scroll_stretch = Some(Rc::new(ScrollStretchLayers::Single(stretch)));
         true
@@ -1329,7 +1346,7 @@ impl RenderLayers {
                 );
                 let transform =
                     compositor.create_transform(CoreTransform::translation(paint.rect.origin));
-                compositor.set_children(transform, vec![picture]);
+                compositor.set_children(transform, [picture]);
                 // Above the view's picture, below diagnostics painted over it.
                 let mut children = compositor
                     .layer(self.root)
@@ -1904,16 +1921,16 @@ impl RenderLayers {
         }
     }
 
-    /// Attaches `child_layers` under this node's layers. Returns an empty
-    /// list for the next call to reuse when the compositor gave one back.
+    /// Attaches `child_layers` under this node's layers. Leaves in the
+    /// list whatever it was used for; the caller only reuses its storage.
     pub(crate) fn set_render_children(
         &self,
         compositor: &mut LayerTree,
         kind: &RenderKind,
-        child_layers: Vec<LayerId>,
+        child_layers: &mut Vec<LayerId>,
         editable_overlay: Option<LayerId>,
-    ) -> Vec<LayerId> {
-        let spare = self.set_render_contents(compositor, kind, child_layers, editable_overlay);
+    ) {
+        self.set_render_contents(compositor, kind, child_layers, editable_overlay);
         // These diagnostics paint after the render object's own content,
         // including special paragraph clip/fade and effect attachments.
         // Do not put their geometry inside that object's effect layer.
@@ -1927,45 +1944,46 @@ impl RenderLayers {
             children.push(debug);
             compositor.set_children(self.root, children);
         }
-        spare
     }
 
     fn set_render_contents(
         &self,
         compositor: &mut LayerTree,
         kind: &RenderKind,
-        mut child_layers: Vec<LayerId>,
+        child_layers: &mut Vec<LayerId>,
         editable_overlay: Option<LayerId>,
-    ) -> Vec<LayerId> {
+    ) {
         #[cfg(debug_assertions)]
         if let Some(filter) = self.debug_image_filter {
             debug_assert!(matches!(kind, RenderKind::Image { .. }) && child_layers.is_empty());
             if let LayerAttachment::RasterEffects(layers) = &self.attachment {
                 layers.attach(compositor, filter, self.picture);
             } else {
-                compositor.set_children(filter, self.picture.into_iter().collect());
+                compositor.set_children(filter, self.picture.as_slice());
             }
-            compositor.set_children(self.root, vec![filter]);
-            return Vec::new();
+            compositor.set_children(self.root, [filter]);
+            return;
         }
         if matches!(kind, RenderKind::Visibility { visible: false, .. }) {
             // Disconnect cached child pictures as well as skipping new paint.
             // The retained layers remain owned and reconnect when shown.
             child_layers.clear();
-            return compositor.set_children(self.root, child_layers);
+            compositor.set_children(self.root, child_layers);
+            return;
         }
         if matches!(kind, RenderKind::Banner { .. }) {
             if let LayerAttachment::BannerShadow(layers) = &self.attachment {
                 child_layers.push(layers.transform);
             }
             child_layers.extend(self.picture);
-            return compositor.set_children(self.root, child_layers);
+            compositor.set_children(self.root, child_layers);
+            return;
         }
         if matches!(kind, RenderKind::Text { .. }) {
-            let mut layers = child_layers;
+            let layers = child_layers;
             let picture = self.picture.map(|picture| {
                 if let Some(shadow) = self.shadow() {
-                    compositor.set_children(shadow, vec![picture]);
+                    compositor.set_children(shadow, [picture]);
                     shadow
                 } else {
                     picture
@@ -1976,36 +1994,35 @@ impl RenderLayers {
                 // separately retained inline children.
                 layers.insert(0, picture);
             }
-            return if let LayerAttachment::Paragraph {
+            if let LayerAttachment::Paragraph {
                 fade: Some(fade), ..
             } = &self.attachment
             {
-                let spare = compositor.set_children(fade.clip, layers);
-                compositor.set_children(fade.mask, vec![fade.clip]);
+                compositor.set_children(fade.clip, layers);
+                compositor.set_children(fade.mask, [fade.clip]);
                 compositor.set_children(
                     self.root,
                     [fade.selection, fade.mask]
                         .into_iter()
                         .chain(self.paragraph_handle_layer_ids())
-                        .collect(),
+                        .collect::<LayerList>(),
                 );
-                spare
             } else if let LayerAttachment::Paragraph {
                 clip: Some(clip), ..
             } = &self.attachment
             {
-                let spare = compositor.set_children(*clip, layers);
+                compositor.set_children(*clip, layers);
                 compositor.set_children(
                     self.root,
                     std::iter::once(*clip)
                         .chain(self.paragraph_handle_layer_ids())
-                        .collect(),
+                        .collect::<LayerList>(),
                 );
-                spare
             } else {
                 layers.extend(self.paragraph_handle_layer_ids());
-                compositor.set_children(self.root, layers)
-            };
+                compositor.set_children(self.root, layers);
+            }
+            return;
         }
         if let Some(grid) = self.grid_stretch() {
             let grid = grid.borrow();
@@ -2013,13 +2030,14 @@ impl RenderLayers {
                 .content()
                 .or(grid.direct_content)
                 .expect("live grid content");
-            return compositor.set_children(content, child_layers);
+            compositor.set_children(content, child_layers);
+            return;
         }
         match self.attachment {
             LayerAttachment::Opacity { layer: None } => {
                 // The render child stays live for layout and hit testing.
                 child_layers.clear();
-                return compositor.set_children(self.root, child_layers);
+                compositor.set_children(self.root, child_layers);
             }
             LayerAttachment::Direct | LayerAttachment::Editable { .. } => {
                 let (handles, inline) = match self.attachment {
@@ -2033,9 +2051,10 @@ impl RenderLayers {
                         let slot = child_layers.iter().position(|child| *child == layer)?;
                         Some(child_layers.remove(slot))
                     });
-                    compositor.set_children(inline.transform, std::mem::take(&mut child_layers));
+                    compositor.set_children(inline.transform, &*child_layers);
+                    child_layers.clear();
                     if let Some(clip) = inline.clip {
-                        compositor.set_children(clip, vec![inline.transform]);
+                        compositor.set_children(clip, [inline.transform]);
                         child_layers.push(clip);
                     } else {
                         child_layers.push(inline.transform);
@@ -2051,7 +2070,7 @@ impl RenderLayers {
                 );
                 // Built in the children's own list, so an unchanged node
                 // allocates nothing.
-                let mut layers = child_layers;
+                let layers = child_layers;
                 if let Some(picture) = self.picture {
                     if paint_after_children {
                         layers.push(picture);
@@ -2063,11 +2082,11 @@ impl RenderLayers {
                 layers.extend(self.debug_foreground_picture());
                 // Handle leaders remain outside the editor picture's clip.
                 layers.extend(handles.into_iter().flatten());
-                return compositor.set_children(self.root, layers);
+                compositor.set_children(self.root, layers);
             }
             LayerAttachment::Clip { content, .. }
             | LayerAttachment::Transform { layer: content } => {
-                return compositor.set_children(content, child_layers);
+                compositor.set_children(content, child_layers);
             }
             LayerAttachment::ImageFilterChain(ref layers) => {
                 layers.borrow().attach(compositor, self.root, child_layers);
@@ -2081,12 +2100,10 @@ impl RenderLayers {
                     .attachment
                     .primary_layer()
                     .expect("non-direct attachment has a layer");
-                let mut spare = compositor.set_children(layer, child_layers);
-                spare.push(layer);
-                return compositor.set_children(self.root, spare);
+                compositor.set_children(layer, child_layers);
+                compositor.set_children(self.root, [layer]);
             }
         }
-        Vec::new()
     }
 
     #[cfg(debug_assertions)]
@@ -2172,7 +2189,7 @@ impl RenderLayers {
                 std::iter::once(stage)
                     .chain(self.picture)
                     .chain(self.debug_foreground_picture())
-                    .collect(),
+                    .collect::<LayerList>(),
             );
             false
         } else {
@@ -2227,7 +2244,7 @@ impl RenderLayers {
                     .chain(self.picture)
                     .chain(self.scrollbar_thumb.as_ref().map(|thumb| thumb.transform))
                     .chain(self.debug_foreground_picture)
-                    .collect(),
+                    .collect::<LayerList>(),
             );
             false
         } else {
@@ -2612,7 +2629,7 @@ impl RenderLayers {
                 };
                 if enabled {
                     attach_without_displacing(compositor, self.root, *clip);
-                    compositor.set_children(parent, vec![child]);
+                    compositor.set_children(parent, [child]);
                 } else {
                     attach_without_displacing(compositor, parent, child);
                 }
@@ -2627,9 +2644,9 @@ impl RenderLayers {
         if overflow_active.get() != Some(enabled) {
             let content = self.single_scroll_stretch().unwrap_or(*content);
             if enabled {
-                compositor.set_children(*clip, vec![content]);
+                compositor.set_children(*clip, [content]);
             } else {
-                compositor.set_children(*clip, Vec::new());
+                compositor.set_children(*clip, []);
             }
             let stage = if enabled { *clip } else { content };
             compositor.set_children(
@@ -2638,7 +2655,7 @@ impl RenderLayers {
                     .chain(self.picture)
                     .chain(self.scrollbar_thumb.as_ref().map(|thumb| thumb.transform))
                     .chain(self.debug_foreground_picture())
-                    .collect(),
+                    .collect::<LayerList>(),
             );
             overflow_active.set(Some(enabled));
         }

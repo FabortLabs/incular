@@ -133,7 +133,7 @@ fn filter_generations_follow_repaint_and_reused_slots_across_pages() {
     assert_eq!(before[16..], painted[16..]);
 
     let old = filters[31];
-    tree.set_children(root, filters[..31].to_vec());
+    tree.set_children(root, &filters[..31]);
     tree.set_children(old, Vec::new());
     tree.remove(old);
     filters[31] = filter(&mut tree, pictures[31]);

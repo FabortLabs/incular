@@ -476,9 +476,24 @@ enum AdvancedChildKey {
     Sheet,
 }
 
+/// The children of an element or render node. Most have one or two, which
+/// need no allocation of their own.
+pub(crate) type ChildIds<T> = smallvec::SmallVec<[T; 2]>;
+
+/// Makes `children` hold just `ids`, with no places to spare.
+fn assign_child_ids<T: Copy>(children: &mut ChildIds<T>, ids: &[T]) {
+    if ids.len() <= children.inline_size() {
+        *children = ChildIds::from_slice(ids);
+    } else {
+        children.clear();
+        children.reserve_exact(ids.len());
+        children.extend_from_slice(ids);
+    }
+}
+
 pub struct Element {
     pub parent: Option<ElementId>,
-    pub children: Vec<ElementId>,
+    pub(crate) children: ChildIds<ElementId>,
     pub widget: Widget,
     pub render: RenderObjectId,
     pub dirty: DirtyFlags,

@@ -36,7 +36,7 @@ struct List {
 impl List {
     fn new() -> Self {
         let mut tree = LayerTree::new();
-        let rows = (0..40).map(|index| row_picture(&mut tree, index)).collect();
+        let rows: Vec<_> = (0..40).map(|index| row_picture(&mut tree, index)).collect();
         let scroll = tree.create_transform(scrolled(0.));
         tree.set_children(scroll, rows);
         let clip = tree.create_clip_rect(rect(0., 0., 100., 100.));
@@ -418,7 +418,7 @@ fn replay_deadlines_preserve_staggered_endpoints_gaps_and_delayed_jumps() {
         assert!(tree.animate_transform(row, scrolled(1.), timing(at(delay), duration)));
         row
     });
-    tree.set_children(root, rows.to_vec());
+    tree.set_children(root, rows);
     tree.set_root(root);
     let scene = tree.flatten();
     let table = scene.slot_table().unwrap();

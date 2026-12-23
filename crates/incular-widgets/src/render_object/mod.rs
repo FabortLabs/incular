@@ -836,7 +836,7 @@ impl RenderObjectPayload {
 /// specific fields.
 pub(crate) struct RenderNode {
     pub(crate) parent: Option<RenderObjectId>,
-    pub(crate) children: Vec<RenderObjectId>,
+    pub(crate) children: crate::tree::ChildIds<RenderObjectId>,
     pub(crate) geometry: RenderGeometry,
     pub(crate) dirty: DirtyFlags,
     /// Retained for state while excluded from presentation by its parent.

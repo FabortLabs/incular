@@ -119,7 +119,7 @@ impl WgpuRenderer {
             let root = tree.create_transform(Transform::IDENTITY);
             let picture = tree.create_picture(drawing, bounds);
             tree.set_root(root);
-            tree.set_children(root, vec![picture]);
+            tree.set_children(root, [picture]);
             tree.record_offset_layer_for_image(root, bounds, 1.)
                 .ok_or_else(|| {
                     ShaderWarmUpError::Capture("could not record the offscreen scene".into())

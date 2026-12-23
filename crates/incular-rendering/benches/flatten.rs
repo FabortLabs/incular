@@ -23,7 +23,7 @@ fn picture(shade: u8) -> DisplayList {
 /// A viewport clip over one scrolled transform holding `rows` placed rows.
 fn scrolled_list(rows: usize, faded: bool) -> (LayerTree, LayerId) {
     let mut tree = LayerTree::new();
-    let children = (0..rows)
+    let children: Vec<_> = (0..rows)
         .map(|index| {
             let picture = tree.create_picture(picture(index as u8), row_rect());
             let placed =
@@ -54,7 +54,7 @@ fn scrolled_list(rows: usize, faded: bool) -> (LayerTree, LayerId) {
 fn effect_cards(cards: usize, depth: usize) -> (LayerTree, LayerId) {
     let mut tree = LayerTree::new();
     let mut first = None;
-    let children = (0..cards)
+    let children: Vec<_> = (0..cards)
         .map(|index| {
             let picture = tree.create_picture(picture(index as u8), row_rect());
             first.get_or_insert(picture);
@@ -95,7 +95,7 @@ fn effect_cards(cards: usize, depth: usize) -> (LayerTree, LayerId) {
 fn rich_pictures(count: usize, commands: usize) -> (LayerTree, LayerId) {
     let mut tree = LayerTree::new();
     let mut first = None;
-    let children = (0..count)
+    let children: Vec<_> = (0..count)
         .map(|index| {
             let mut list = DisplayList::new();
             for command in 0..commands {
@@ -243,7 +243,7 @@ fn repaints(c: &mut Criterion) {
             tree.set_children(row, vec![label]);
             row
         });
-        let rows = rows.collect();
+        let rows: Vec<_> = rows.collect();
         let root = tree.create_transform(Transform::IDENTITY);
         tree.set_children(root, rows);
         tree.set_root(root);
@@ -378,7 +378,7 @@ fn leaders(c: &mut Criterion) {
     for (count, linked) in [(1, 1), (1000, 1), (1000, 200)] {
         let mut tree = LayerTree::new();
         let root = tree.create_transform(Transform::IDENTITY);
-        let rows = (0..count)
+        let rows: Vec<_> = (0..count)
             .map(|i| {
                 let row =
                     tree.create_transform(Transform::translation(Offset::new(0., i as f32 * 40.)));

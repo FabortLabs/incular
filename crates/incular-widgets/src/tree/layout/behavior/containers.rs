@@ -1228,7 +1228,7 @@ impl WidgetTree {
         if node.flow_paint_order() == Some(next.as_slice()) {
             return;
         }
-        let layers = next
+        let mut layers = next
             .iter()
             .map(|child| {
                 self.render_live(*child, "flow child must remain live")
@@ -1246,7 +1246,7 @@ impl WidgetTree {
         {
             order.children = next;
         }
-        surface.set_render_children(&mut self.compositor, &kind, layers, None);
+        surface.set_render_children(&mut self.compositor, &kind, &mut layers, None);
         self.mark_render_semantics(id, SemanticsDirty::Subtree);
     }
 

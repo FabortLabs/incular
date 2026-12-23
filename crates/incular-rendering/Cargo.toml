@@ -30,6 +30,7 @@ incular-config = { workspace = true }
 incular-assets = { workspace = true }
 incular-image = { workspace = true }
 kurbo = { workspace = true }
+smallvec = { workspace = true }
 i_curve = { workspace = true }
 
 [dev-dependencies]

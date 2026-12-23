@@ -71,18 +71,19 @@ impl ImageFilterLayers {
             self.stages
                 .push((StageKind::of(filter), create(tree, filter)));
         }
-        self.attach(tree, root, content);
+        self.attach(tree, root, &content);
         for (_, layer) in retired {
             tree.remove(layer);
         }
     }
 
-    pub(super) fn attach(&self, tree: &mut LayerTree, root: LayerId, mut content: Vec<LayerId>) {
-        for (_, stage) in &self.stages {
-            tree.set_children(*stage, content);
-            content = vec![*stage];
+    pub(super) fn attach(&self, tree: &mut LayerTree, root: LayerId, content: &[LayerId]) {
+        let mut parent = root;
+        for (_, stage) in self.stages.iter().rev() {
+            tree.set_children(parent, [*stage]);
+            parent = *stage;
         }
-        tree.set_children(root, content);
+        tree.set_children(parent, content);
     }
 }
 

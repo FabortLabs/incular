@@ -646,10 +646,13 @@ pub struct FollowerLayer {
     pub size: Size,
 }
 
+/// Most layers have one or two children, which need no allocation here.
+type LayerChildren = smallvec::SmallVec<[LayerId; 2]>;
+
 #[derive(Debug)]
 struct Layer {
     kind: LayerKind,
-    children: Vec<LayerId>,
+    children: LayerChildren,
     /// Whether [`LayerTree::partitioned`] holds a surface partition for
     /// this layer. Few layers of a scene ever carry one.
     partitioned: bool,
@@ -964,6 +967,8 @@ pub struct LayerTree {
     annotation_layers: usize,
     /// Only scenes with linked targets need publication scratch.
     leader_layers: usize,
+    /// The list a layer had before the current change, kept for its storage.
+    previous_children: Vec<LayerId>,
     leader_pass: Option<Box<LeaderPass>>,
     /// Live follower layers. Where one lands depends on its leader, so
     /// every structural flatten walks the path to each again.
@@ -1077,6 +1082,7 @@ impl LayerTree {
             memo_passes: 0,
             annotation_layers: 0,
             leader_layers: 0,
+            previous_children: Vec::new(),
             leader_pass: None,
             followers: FastHashSet::default(),
             #[cfg(debug_assertions)]
@@ -2018,7 +2024,7 @@ impl LayerTree {
         let generation = next_generation(&mut self.next_generation);
         let id = LayerId(self.layers.insert(Layer {
             kind,
-            children: Vec::new(),
+            children: LayerChildren::new(),
             partitioned: false,
             generation,
             color_filter_source_bounded: false,
@@ -2122,26 +2128,38 @@ impl LayerTree {
             // widget unmounting; stale entries are ignored by flattening.
         }
     }
-    /// Makes `children` the child list of `id`, in painter order. Returns
-    /// an empty list with capacity to spare, for a caller that rebuilds
-    /// child lists often: `children` itself when nothing changed, else the
-    /// list it replaced.
-    pub fn set_children(&mut self, id: LayerId, mut children: Vec<LayerId>) -> Vec<LayerId> {
+    /// Makes `children` the child list of `id`, in painter order.
+    pub fn set_children(&mut self, id: LayerId, children: impl AsRef<[LayerId]>) {
+        self.replace_children(id, children.as_ref());
+    }
+
+    fn replace_children(&mut self, id: LayerId, children: &[LayerId]) {
         if self
             .layers
             .get(id.0)
-            .is_none_or(|layer| layer.children == children)
+            .is_none_or(|layer| layer.children.as_slice() == children)
         {
-            children.clear();
-            return children;
+            return;
         }
         let track_detachment = self.leader_layers != 0 || !self.composition_observers.is_empty();
         let parent_was_attached = track_detachment && self.actually_attached(id);
         let Some(layer) = self.layers.get_mut(id.0) else {
-            children.clear();
-            return children;
+            return;
         };
-        let mut previous = std::mem::replace(&mut layer.children, children);
+        let mut previous = std::mem::take(&mut self.previous_children);
+        previous.clear();
+        previous.extend_from_slice(&layer.children);
+        if children.len() <= layer.children.inline_size() {
+            layer.children = LayerChildren::from_slice(children);
+        } else {
+            layer.children.clear();
+            // Not `extend` alone: it rounds the capacity up.
+            layer.children.reserve_exact(children.len());
+            layer.children.extend_from_slice(children);
+            if layer.children.capacity() > children.len() * 2 {
+                layer.children.shrink_to_fit();
+            }
+        }
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
         self.forget_leader_order();
@@ -2210,22 +2228,7 @@ impl LayerTree {
                 self.notify_composition_subtree(child, true);
             }
         }
-        // Hand the caller's buffer back when it is the larger one, so a
-        // caller that rebuilds many child lists through one buffer keeps
-        // its capacity. The layer keeps a list that just fits.
-        if let Some(layer) = self.layers.get_mut(id.0)
-            && previous.capacity() < layer.children.capacity()
-        {
-            if previous.capacity() >= layer.children.len() {
-                previous.clear();
-                previous.extend_from_slice(&layer.children);
-            } else {
-                previous = layer.children.clone();
-            }
-            std::mem::swap(&mut layer.children, &mut previous);
-        }
-        previous.clear();
-        previous
+        self.previous_children = previous;
     }
 
     /// Marks one retained layer subtree as detachable presentation content.

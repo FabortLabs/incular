@@ -112,7 +112,7 @@ fn clip_bounds_describe_each_local_shape_not_the_parent_transform() {
         .close();
     let path = tree.create_clip_path(Arc::new(square.build()), FillRule::NonZero);
     let clips = [rect, rounded, superellipse, path];
-    tree.set_children(parent, clips.to_vec());
+    tree.set_children(parent, clips);
     for layer in clips {
         assert_eq!(tree.describe_clip_bounds(layer), Some(box_bounds));
     }

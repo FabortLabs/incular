@@ -211,7 +211,7 @@ impl WidgetTree {
         {
             self.release_frozen_snapshot(id);
             self.release_live_snapshot_picture(id);
-            self.compositor.set_children(root, Vec::new());
+            self.compositor.set_children(root, []);
             self.finish_retained_snapshot_paint(id);
             return SnapshotPaint::Retained;
         }
@@ -292,7 +292,7 @@ impl WidgetTree {
         };
         let (display, bounds) = image_picture(&image, size, config.painter.as_ref());
         let picture = self.compositor.create_picture(display, bounds);
-        self.compositor.set_children(root, vec![picture]);
+        self.compositor.set_children(root, [picture]);
         self.frozen_snapshots.insert(
             id,
             FrozenSnapshot {
@@ -322,7 +322,7 @@ impl WidgetTree {
             || !size.height.is_finite()
         {
             self.release_live_snapshot_picture(id);
-            self.compositor.set_children(root, Vec::new());
+            self.compositor.set_children(root, []);
             self.finish_retained_snapshot_paint(id);
             return;
         }
@@ -356,7 +356,7 @@ impl WidgetTree {
         } else {
             self.compositor.create_picture(result, bounds)
         };
-        self.compositor.set_children(root, vec![picture]);
+        self.compositor.set_children(root, [picture]);
         self.snapshot_live_pictures.insert(id, picture);
         self.finish_retained_snapshot_paint(id);
     }

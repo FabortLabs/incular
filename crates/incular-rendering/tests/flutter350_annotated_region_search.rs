@@ -39,7 +39,7 @@ fn make_stack(
 ) -> LayerTree {
     let mut tree = LayerTree::new();
     let root = tree.create_transform(root_transform);
-    let children = (0..3)
+    let children: Vec<_> = (0..3)
         .map(|index| {
             let (layer, size) = child(&mut tree, index as f32 * 100.);
             let annotation = region(&mut tree, index, size);

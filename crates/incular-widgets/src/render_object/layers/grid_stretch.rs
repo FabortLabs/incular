@@ -137,13 +137,18 @@ impl RenderLayers {
             }
         }
         if parent != self.root {
-            compositor.set_children(parent, std::iter::once(stage).chain(inner_glow).collect());
+            compositor.set_children(
+                parent,
+                std::iter::once(stage)
+                    .chain(inner_glow)
+                    .collect::<super::LayerList>(),
+            );
         } else {
             attach_without_displacing(compositor, self.root, stage);
         }
         for &(parent, stage) in parents.iter().rev() {
             if parent != self.root {
-                compositor.set_children(parent, vec![stage]);
+                compositor.set_children(parent, [stage]);
             }
         }
         let top = parents.first().map_or(stage, |&(_, top)| top);
@@ -152,7 +157,7 @@ impl RenderLayers {
             std::iter::once(top)
                 .chain(self.picture.filter(|picture| Some(*picture) != inner_glow))
                 .chain(self.debug_foreground_picture())
-                .collect(),
+                .collect::<super::LayerList>(),
         );
     }
 
@@ -170,7 +175,7 @@ impl RenderLayers {
             }
             let direct_content = matches!(self.attachment, LayerAttachment::Direct).then(|| {
                 let children = compositor.layer(self.root).expect("live grid root").1;
-                let content = children
+                let content: Vec<_> = children
                     .iter()
                     .copied()
                     .filter(|child| {
