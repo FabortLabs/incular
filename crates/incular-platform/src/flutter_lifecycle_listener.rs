@@ -7,7 +7,8 @@ use incular_core::memory::allocations::ObjectLifetime;
 
 use crate::{
     AppExitResponse, AppExitSubscription, AppLifecycleBinding, AppLifecycleCallback,
-    AppLifecycleState, AppLifecycleStateChange, flutter_lifecycle::LifecycleRegistration,
+    AppLifecycleObservers, AppLifecycleState, AppLifecycleStateChange,
+    flutter_lifecycle::LifecycleRegistration,
 };
 
 /// Asynchronous decision for a cancelable host exit request.
@@ -76,8 +77,12 @@ pub struct AppLifecycleListener {
 
 impl AppLifecycleListener {
     /// Registers callbacks without replaying the binding's current state.
-    pub fn new(
-        binding: &mut AppLifecycleBinding,
+    pub fn new(binding: &mut AppLifecycleBinding, options: AppLifecycleListenerOptions) -> Self {
+        Self::attach(&binding.observers(), options)
+    }
+
+    pub(crate) fn attach(
+        application: &AppLifecycleObservers,
         mut options: AppLifecycleListenerOptions,
     ) -> Self {
         let configured = options.configured();
@@ -86,21 +91,22 @@ impl AppLifecycleListener {
         let exit = options
             .on_exit_requested
             .take()
-            .map(|callback| binding.exit_observers().add_observer(callback));
-        let mut previous = binding.state();
+            .map(|callback| application.exit_observers().add_observer(callback));
+        let mut previous = application.state();
         let lifecycle = options
             .configured()
             .into_iter()
             .any(|configured| configured)
             .then(|| {
-                binding.register(move |event| {
+                application.register(move |event| {
                     let current = event.current;
                     if previous != Some(current) {
                         let previous = previous.replace(current);
                         options.dispatch(AppLifecycleStateChange { previous, current });
                     }
                 })
-            });
+            })
+            .flatten();
         Self {
             lifecycle,
             exit,

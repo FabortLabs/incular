@@ -93,6 +93,8 @@ impl MacosEnvironmentState {
         }
     }
 
+    /// Flutter's macOS host goes by the application, not by its windows'
+    /// keyboard focus.
     pub(crate) fn application_active(&self) -> Option<bool> {
         let mtm = MainThreadMarker::new()?;
         let application = NSApplication::sharedApplication(mtm);
@@ -173,24 +175,18 @@ impl MacosEnvironmentState {
         }
 
         // SAFETY: same immutable framework-global lifetime invariant as above.
-        let lifecycle_notifications = unsafe {
+        let activation_notifications = unsafe {
             [
-                (
-                    NSApplicationDidBecomeActiveNotification,
-                    PlatformLifecycle::Active,
-                ),
-                (
-                    NSApplicationDidResignActiveNotification,
-                    PlatformLifecycle::Inactive,
-                ),
+                NSApplicationDidBecomeActiveNotification,
+                NSApplicationDidResignActiveNotification,
             ]
         };
-        for (name, lifecycle) in lifecycle_notifications {
+        for name in activation_notifications {
             let state = Rc::downgrade(&self.state);
             let wake = wake.clone();
             let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
-                if let Some(state) = active_state(&state) {
-                    state.lifecycle.borrow_mut().push_back(lifecycle);
+                if active_state(&state).is_some() {
+                    // The event loop asks again on its next turn.
                     wake();
                 }
             });

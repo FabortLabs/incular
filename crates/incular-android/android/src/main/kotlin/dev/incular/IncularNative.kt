@@ -94,6 +94,9 @@ internal object IncularNative {
     /** 0 resumed, 1 paused, 2 stopped, 3 detached. */
     @JvmStatic external fun nativeLifecycle(state: Int)
 
+    /** Whether the activity's window has the input focus. */
+    @JvmStatic external fun nativeWindowFocus(focused: Boolean)
+
     /** The keyboard's mirror after an edit; a composing start of -1 means none. */
     @JvmStatic external fun nativeEditingState(client: Long, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int)
 

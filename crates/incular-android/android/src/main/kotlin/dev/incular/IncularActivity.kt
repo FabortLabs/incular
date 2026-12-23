@@ -442,6 +442,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (started && IncularNative.activity === this) IncularNative.nativeWindowFocus(hasFocus)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (started) sendSettings(newConfig)

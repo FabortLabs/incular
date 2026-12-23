@@ -2,10 +2,10 @@
 //!
 //! Winit already reports the color scheme per window. This module reads the
 //! application-scoped preferences a page exposes (languages, reduced motion,
-//! contrast) and maps document visibility to application activity.
+//! contrast) and maps document visibility and focus to application activity.
 
 use incular_platform::{
-    PlatformLifecycle, SystemEnvironmentPreferences, canonicalize_system_locales,
+    AppLifecycleState, PlatformLifecycle, SystemEnvironmentPreferences, canonicalize_system_locales,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 use wasm_bindgen::{JsCast as _, closure::Closure};
@@ -17,6 +17,19 @@ const HIGH_CONTRAST: &str = "(prefers-contrast: more), (forced-colors: active)";
 struct WatchState {
     changed: bool,
     lifecycle: Vec<PlatformLifecycle>,
+    app_lifecycle: Option<AppLifecycleState>,
+}
+
+impl WatchState {
+    fn page_visibility(&mut self, visibility: web_sys::VisibilityState) {
+        let (lifecycle, app_lifecycle) = if visibility == web_sys::VisibilityState::Visible {
+            (PlatformLifecycle::Resumed, AppLifecycleState::Resumed)
+        } else {
+            (PlatformLifecycle::Suspended, AppLifecycleState::Hidden)
+        };
+        self.lifecycle.push(lifecycle);
+        self.app_lifecycle = Some(app_lifecycle);
+    }
 }
 
 #[derive(Default)]
@@ -44,9 +57,8 @@ impl WebEnvironment {
         }
     }
 
-    pub(crate) fn page_visible(&self) -> Option<bool> {
-        let document = web_sys::window()?.document()?;
-        Some(document.visibility_state() == web_sys::VisibilityState::Visible)
+    pub(crate) fn app_lifecycle_state(&self) -> Option<AppLifecycleState> {
+        self.state.borrow().app_lifecycle
     }
 
     /// Installs page listeners for the application's lifetime. The page
@@ -65,6 +77,17 @@ impl WebEnvironment {
         listen(&window, "languagechange", &self.state, &wake, |state| {
             state.changed = true;
         });
+        // Flutter's rule for pages: resumed until the page is hidden or its
+        // browser window loses the focus.
+        self.state.borrow_mut().app_lifecycle = Some(AppLifecycleState::Resumed);
+        for (event, app_lifecycle) in [
+            ("focus", AppLifecycleState::Resumed),
+            ("blur", AppLifecycleState::Inactive),
+        ] {
+            listen(&window, event, &self.state, &wake, move |state| {
+                state.app_lifecycle = Some(app_lifecycle);
+            });
+        }
         if let Some(document) = window.document() {
             let observed = document.clone();
             listen(
@@ -75,15 +98,7 @@ impl WebEnvironment {
                 // A hidden page may be discarded or closed without another
                 // event, so it is suspended (which flushes restoration), not
                 // merely inactive.
-                move |state| {
-                    state.lifecycle.push(
-                        if observed.visibility_state() == web_sys::VisibilityState::Visible {
-                            PlatformLifecycle::Resumed
-                        } else {
-                            PlatformLifecycle::Suspended
-                        },
-                    );
-                },
+                move |state| state.page_visibility(observed.visibility_state()),
             );
         }
     }

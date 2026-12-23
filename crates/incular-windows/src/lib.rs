@@ -89,10 +89,6 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         self.environment.preferences()
     }
 
-    fn application_active(&self) -> Option<bool> {
-        Some(self.environment.application_active())
-    }
-
     fn take_system_environment_change(&self) -> bool {
         self.environment.take_settings_change()
     }

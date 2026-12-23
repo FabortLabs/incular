@@ -139,8 +139,52 @@ fn main() {
 `last_window_policy()` reads back; `on_close_request(|id| true)` vetoes
 closes by returning `false` — exercised in the windows program above.
 
-[`ApplicationLifecycle`](/docs/api/application/application): `Starting` (default), `Active`, `Inactive`,
-`Suspended`, `Stopping`, `Terminated`.
+`on_app_lifecycle(options)` tells when the user leaves the application or
+returns, like Flutter's `AppLifecycleListener`, on every platform:
+
+```rust
+use incular::platform::{AppExitResponse, AppLifecycleListenerOptions};
+use incular::prelude::*;
+
+fn main() {
+    let mut app = Application::new(|_| Text::new("Lifecycle").into()).expect("create application");
+    app.on_app_lifecycle(AppLifecycleListenerOptions {
+        on_resume: Some(Box::new(|| println!("the user is back"))),
+        on_hide: Some(Box::new(|| println!("no window can be seen: save drafts"))),
+        on_exit_requested: Some(Box::new(|| Box::pin(async { AppExitResponse::Exit }))),
+        ..AppLifecycleListenerOptions::default()
+    });
+    incular::run(app).expect("run application");
+}
+```
+
+`app_lifecycle()`, on the application and on `BuildContext`, returns a handle
+for the rest of the code. Its `state()` reads the current state, which is
+`None` until the system reports one, and its `listen(options)` returns a
+listener to keep in a widget's state: its callbacks end when it is dropped.
+
+| State | Desktop | Web | Android and iOS |
+| --- | --- | --- | --- |
+| `Resumed` | a window has the focus (macOS: the app is active) | page focused | in front and focused |
+| `Inactive` | visible, but not in use | page unfocused | a system dialog or the app switcher is in front |
+| `Hidden` | every window is hidden or minimized (macOS: or covered) | page hidden | passed through on the way to `Paused` |
+| `Paused` | — | — | in the background |
+| `Detached` | — | — | the view is gone |
+
+No frames are drawn from `Hidden` on. Leaving a desktop or web application
+also takes the keyboard focus from its focused widget, and `Resumed` returns
+it.
+
+`on_exit_requested` is asked before the last window closes, if that exits the
+application, and before macOS quits it. It may take its time, for example to
+ask the user about unsaved work; `AppExitResponse::Cancel` keeps the
+application open. `Application::request_exit()` asks the same question.
+`on_close_request` is asked first, and about every window.
+
+[`ApplicationLifecycle`](/docs/api/application/application) in the window diagnostics is the runtime's own
+state: `Starting` (default), `Active`, `Inactive`, `Suspended` (also while
+the computer sleeps, which Flutter does not report), `Stopping`,
+`Terminated`.
 [`WindowError`](/docs/api/application/application): `Options` / `Tree` / `Restoration(String)` /
 `ApplicationStopped`.
 

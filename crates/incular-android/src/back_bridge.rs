@@ -1,11 +1,43 @@
-//! Android Back stage decoding and edge-triggered Activity registration.
+//! Android lifecycle and Back stage decoding and edge-triggered Activity
+//! registration.
 //!
 //! `IncularActivity` reports lifecycle states and predictive Back stages as
 //! the integer codes decoded here, and registers its Back callback only when
 //! [`BackOwnership::update`] reports a change. The decoding is
 //! platform-independent so it is checked on every host.
 
-use incular_platform::{BackGestureEvent, PlatformLifecycle, PredictiveBackEvent};
+use incular_platform::{AppLifecycleState, BackGestureEvent, PredictiveBackEvent};
+
+/// Flutter's `LifecycleChannel`: an Activity in the foreground is resumed
+/// only while its window has the focus, which it loses to the notification
+/// shade and to system dialogs.
+#[derive(Debug, Default)]
+pub struct ActivityLifecycle {
+    activity: Option<AppLifecycleState>,
+    unfocused: bool,
+}
+
+impl ActivityLifecycle {
+    /// The Activity changed state. Returns the application's state.
+    pub fn on_activity(&mut self, state: AppLifecycleState) -> AppLifecycleState {
+        self.activity = Some(state);
+        self.state().unwrap_or(state)
+    }
+
+    /// The Activity's window gained or lost the focus. Returns the
+    /// application's state once the Activity has reported one.
+    pub fn on_window_focus(&mut self, focused: bool) -> Option<AppLifecycleState> {
+        self.unfocused = !focused;
+        self.state()
+    }
+
+    fn state(&self) -> Option<AppLifecycleState> {
+        match self.activity {
+            Some(AppLifecycleState::Resumed) if self.unfocused => Some(AppLifecycleState::Inactive),
+            state => state,
+        }
+    }
+}
 
 /// Whether the Activity can receive Back registration updates, and
 /// whether its callback is currently registered.
@@ -26,14 +58,14 @@ impl BackOwnership {
     /// is still attached. Detaching only resets the native Back bridge;
     /// the application's retained runtime can outlive this Activity.
     #[must_use = "a decoded lifecycle must reach the runtime"]
-    pub fn on_activity_lifecycle(&mut self, state: i32) -> Option<PlatformLifecycle> {
+    pub fn on_activity_lifecycle(&mut self, state: i32) -> Option<AppLifecycleState> {
         let lifecycle = match state {
-            0 => PlatformLifecycle::Active,
-            1 => PlatformLifecycle::Inactive,
-            2 => PlatformLifecycle::Suspended,
+            0 => AppLifecycleState::Resumed,
+            1 => AppLifecycleState::Inactive,
+            2 => AppLifecycleState::Paused,
             3 => {
                 self.await_activity_lifecycle();
-                return None;
+                return Some(AppLifecycleState::Detached);
             }
             _ => return None,
         };

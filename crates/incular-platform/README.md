@@ -87,8 +87,10 @@ association where Winit can provide them. A missing work area is represented as
 `WindowEvent` associates existing `PlatformEvent` input/metrics/close data
 with a normalized `WindowId`; `WindowLifecycle`, `RedrawRequested`, and
 `StateChanged` provide the extra per-window state native adapters need without
-extending the legacy single-window event stream. Application lifecycle remains
-separate from window visibility and focus lifecycle.
+extending the legacy single-window event stream. `AppLifecycleState` describes
+the application as a whole, as in Flutter; desktop hosts derive it from their
+windows with `AppLifecycleState::for_windows`. `AppLifecycleObservers` is the
+handle that reads it, listens to it and asks before an exit.
 
 Keyboard navigation, printable text and IME composition are normalized into
 separate `InputEvent` variants. `TextInputConfiguration`, `TextInputState`, and

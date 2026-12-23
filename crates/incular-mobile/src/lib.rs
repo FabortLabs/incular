@@ -34,8 +34,8 @@ use incular_core::{
 };
 use incular_host::HostSurface;
 use incular_platform::{
-    CapabilitySupport, Clipboard, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
-    PlatformEvent, PlatformLifecycle, PlatformOperationError, SystemUiOverlayStyle,
+    AppLifecycleState, CapabilitySupport, Clipboard, NativeOperationCompletion, PhysicalSize,
+    PlatformCapabilities, PlatformEvent, PlatformOperationError, SystemUiOverlayStyle,
     TextInputClientId, TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle,
     WindowMetrics, WindowOptions,
 };
@@ -271,9 +271,10 @@ impl MobileEngine {
         self.application.handle_memory_pressure();
     }
 
-    /// Applies an application lifecycle transition reported by the shell.
-    pub fn lifecycle(&mut self, lifecycle: PlatformLifecycle) {
-        self.application.handle_application_lifecycle(lifecycle);
+    /// Enters the Flutter lifecycle state reported by the shell. Pausing
+    /// saves restoration data before this returns.
+    pub fn app_lifecycle(&mut self, state: AppLifecycleState) {
+        self.application.handle_app_lifecycle(state);
     }
 
     /// Replaces the system-provided environment (insets, text scale,

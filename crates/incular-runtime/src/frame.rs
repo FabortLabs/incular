@@ -705,8 +705,17 @@ impl Runtime {
             .map_or(ApplicationLifecycle::Starting, |manager| {
                 manager.application_lifecycle.get()
             });
+        let mut flutter_lifecycle = AppLifecycleBinding::default();
+        if let Some(state) = window_manager
+            .as_ref()
+            .and_then(|manager| manager.app_lifecycle.state())
+        {
+            flutter_lifecycle.transition_to(state);
+        }
         let mut frame_availability = incular_animation::scheduler::FrameAvailability::default();
-        frame_availability.set_enabled(lifecycle.allows_frames());
+        frame_availability.set_enabled(
+            lifecycle.allows_frames() && flutter_lifecycle_allows_frames(flutter_lifecycle.state()),
+        );
 
         #[cfg(not(target_arch = "wasm32"))]
         let highlight_platform = TargetPlatform::current();
@@ -946,7 +955,7 @@ impl Runtime {
             environment: Rc::new(RefCell::new(initial_environment)),
             application_locale,
             lifecycle,
-            flutter_lifecycle: AppLifecycleBinding::default(),
+            flutter_lifecycle,
             frame_availability,
             lifecycle_observers: Vec::new(),
             error_observers: Vec::new(),
@@ -1975,25 +1984,35 @@ impl Runtime {
         &mut self,
         payload: &[u8],
     ) -> Result<(), AppLifecycleError> {
-        use incular_animation::scheduler::schedule_frame;
+        self.handle_app_lifecycle(AppLifecycleState::from_message(payload)?);
+        Ok(())
+    }
 
-        let native_lifecycle = self.lifecycle;
-        let native_enabled = native_lifecycle.allows_frames();
-        let tree = &self.tree;
-        let availability = &mut self.frame_availability;
-        self.flutter_lifecycle
-            .handle_platform_message_with(payload, |state| {
-                tree.set_selection_focus_active(selection_focus_is_active(
-                    native_lifecycle,
-                    Some(state),
-                ));
-                let was_enabled = availability.is_enabled();
-                let enabled = native_enabled && flutter_lifecycle_allows_frames(Some(state));
-                availability.set_enabled(enabled);
-                if enabled && !was_enabled {
-                    schedule_frame();
-                }
-            })
+    /// Enters a Flutter lifecycle state, through those Flutter puts before it.
+    pub fn handle_app_lifecycle(&mut self, state: AppLifecycleState) {
+        for step in state.path_from(self.flutter_lifecycle.state()) {
+            self.enter_app_lifecycle(step);
+        }
+    }
+
+    /// Enters one state and then tells the observers.
+    pub(crate) fn enter_app_lifecycle(&mut self, state: AppLifecycleState) {
+        let in_use = selection_focus_is_active(self.lifecycle, Some(state));
+        self.tree.set_selection_focus_active(in_use);
+        let was_enabled = self.frame_availability.is_enabled();
+        let enabled =
+            self.lifecycle.allows_frames() && flutter_lifecycle_allows_frames(Some(state));
+        self.frame_availability.set_enabled(enabled);
+        if enabled && !was_enabled {
+            incular_animation::scheduler::schedule_frame();
+        }
+        if in_use {
+            self.update_focus_for_lifecycle(ApplicationLifecycle::Active);
+            self.invalidate_semantic_clipboard();
+        } else if state != AppLifecycleState::Resumed {
+            self.update_focus_for_lifecycle(ApplicationLifecycle::Inactive);
+        }
+        self.flutter_lifecycle.transition_to(state);
     }
 
     /// The last known state of the Flutter lifecycle channel, if any.

@@ -202,18 +202,19 @@ answers), and is the model Flutter moved to on mobile.
 
 ### 4.3 Lifecycle
 
-Native events map to `PlatformLifecycle` (and from there to the runtime's
-`ApplicationLifecycle`). Surface lifetime is tracked separately because on
+Native events map to Flutter's `AppLifecycleState`, which
+`Application::handle_app_lifecycle` hands to every window and to the
+application's own listeners. Surface lifetime is tracked separately because on
 Android the surface can be destroyed while the activity lives.
 
-| Android | iOS (`UIScene`) | `PlatformLifecycle` | Engine action |
+| Android | iOS (`UIScene`) | `AppLifecycleState` | Engine action |
 | --- | --- | --- | --- |
-| `onCreate` | `scene(_:willConnectTo:)` | (engine `Starting`) | Create or attach engine, restore state |
-| `onStart` | `sceneWillEnterForeground` | `Resumed` → `Inactive` | — |
-| `onResume` / window focus gained | `sceneDidBecomeActive` | `Active` | Resume animations, tickers |
-| `onPause` / focus lost | `sceneWillResignActive` | `Inactive` | Keep rendering (split screen, system dialogs) |
-| `onStop` | `sceneDidEnterBackground` | `Suspended` | Stop the frame pump, flush restoration, release transient GPU caches |
-| `onDestroy` (finishing) | `sceneDidDisconnect` | `Stopping` | Detach view; dispose engine unless cached |
+| `onCreate` | `scene(_:willConnectTo:)` | none yet | Create or attach engine, restore state |
+| — | `sceneWillEnterForeground` | `Inactive` | Start the frame pump |
+| resumed and its window focused | `sceneDidBecomeActive` | `Resumed` | Resume animations, tickers |
+| `onPause`, or resumed without window focus | `sceneWillResignActive` | `Inactive` | Keep rendering (split screen, system dialogs) |
+| `onStop` | `sceneDidEnterBackground` | `Paused` | Stop the frame pump, flush restoration, release transient GPU caches |
+| `onDestroy` | `sceneDidDisconnect`, `applicationWillTerminate` | `Detached` | Detach view; keep the engine for a new one |
 | `surfaceCreated` / `surfaceChanged` | layer attached / `layoutSubviews` size or scale change | — | Create or reconfigure the WGPU surface |
 | `surfaceDestroyed` | view removed from window | — | Drop the WGPU surface *before returning* (Android requires it); keep the device |
 | `onTrimMemory`, `onLowMemory` | `didReceiveMemoryWarning` | — | New `MemoryPressure { level }` event routed to image, glyph and GPU cache owners (hard rule 7) |

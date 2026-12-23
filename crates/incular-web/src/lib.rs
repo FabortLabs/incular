@@ -390,8 +390,12 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         self.environment.preferences()
     }
 
-    fn application_active(&self) -> Option<bool> {
-        self.environment.page_visible()
+    fn app_lifecycle_state(
+        &self,
+        _visible: bool,
+        _focused: bool,
+    ) -> Option<incular_platform::AppLifecycleState> {
+        self.environment.app_lifecycle_state()
     }
 
     fn start_system_environment_watch(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {

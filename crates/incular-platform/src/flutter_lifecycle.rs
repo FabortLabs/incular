@@ -14,6 +14,7 @@ use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
 use crate::flutter_app_exit::{
     AppExitObserverFailure, AppExitObservers, AppExitResponse, FlutterAppExit,
 };
+use crate::flutter_lifecycle_listener::{AppLifecycleListener, AppLifecycleListenerOptions};
 use crate::flutter_platform_channel::{
     FlutterJsonMethodResult, FlutterPlatformChannelError, FlutterPlatformMessenger,
     invoke_optional_json,
@@ -49,6 +50,43 @@ impl AppLifecycleState {
             Self::Hidden => "AppLifecycleState.hidden",
             Self::Paused => "AppLifecycleState.paused",
         }
+    }
+
+    /// The state of a desktop application, by Flutter's rule: resumed while
+    /// one of its windows has the keyboard focus, inactive while one can be
+    /// seen, hidden otherwise.
+    #[must_use]
+    pub const fn for_windows(visible: bool, focused: bool) -> Self {
+        match (visible, focused) {
+            (false, _) => Self::Hidden,
+            (true, false) => Self::Inactive,
+            (true, true) => Self::Resumed,
+        }
+    }
+
+    /// The states an application enters on its way here, this one last.
+    /// Flutter fills in the ones a host skips, except before the first.
+    pub fn path_from(self, previous: Option<Self>) -> impl Iterator<Item = Self> {
+        let (to, from) = (self as usize, previous.map(|state| state as usize));
+        let (up, down, last) = match from {
+            None => (0..0, 0..0, Some(self)),
+            Some(from) if from == to => (0..0, 0..0, None),
+            Some(from) if self == Self::Detached => {
+                (from + 1..Self::VALUES.len(), 0..0, Some(self))
+            }
+            Some(from) if from > to => (0..0, to..from, None),
+            Some(from) => (from + 1..to + 1, 0..0, None),
+        };
+        up.chain(down.rev())
+            .map(|index| Self::VALUES[index])
+            .chain(last)
+    }
+
+    /// Decodes a message of the embedder's `flutter/lifecycle` channel.
+    pub fn from_message(payload: &[u8]) -> Result<Self, AppLifecycleError> {
+        crate::message_codecs::StringCodec::decode_message(Some(payload))?
+            .unwrap_or_default()
+            .parse()
     }
 }
 
@@ -120,6 +158,8 @@ type LifecycleObserver = Rc<RefCell<dyn FnMut(AppLifecycleStateChange)>>;
 struct LifecycleObservers {
     callbacks: BTreeMap<u64, LifecycleObserver>,
     next_id: u64,
+    /// The binding's state, for handles that cannot reach the binding.
+    state: Option<AppLifecycleState>,
 }
 
 impl LifecycleObservers {
@@ -133,9 +173,13 @@ impl LifecycleObservers {
     }
 }
 
-/// Registration access independent of the mutable lifecycle binding.
+/// Access to an application's lifecycle that does not borrow or keep alive
+/// its mutable binding, so callbacks and widgets can hold it.
 #[derive(Clone)]
-pub struct AppLifecycleObservers(Weak<RefCell<LifecycleObservers>>);
+pub struct AppLifecycleObservers {
+    observers: Weak<RefCell<LifecycleObservers>>,
+    exit: AppExitObservers,
+}
 
 /// A lifecycle listener that unregisters when dropped.
 #[must_use = "retain the subscription to receive lifecycle events"]
@@ -144,6 +188,36 @@ pub struct AppLifecycleSubscription {
 }
 
 impl AppLifecycleObservers {
+    /// The current state. `None` until the host reports one, and after the
+    /// binding has been dropped.
+    #[must_use]
+    pub fn state(&self) -> Option<AppLifecycleState> {
+        self.observers.upgrade()?.borrow().state
+    }
+
+    /// Calls the given callbacks until the listener is dropped. The current
+    /// state is not replayed; read it with [`Self::state`].
+    pub fn listen(&self, options: AppLifecycleListenerOptions) -> AppLifecycleListener {
+        AppLifecycleListener::attach(self, options)
+    }
+
+    /// The observers asked before the application exits.
+    #[must_use]
+    pub fn exit_observers(&self) -> &AppExitObservers {
+        &self.exit
+    }
+
+    pub(crate) fn register(
+        &self,
+        callback: impl FnMut(AppLifecycleStateChange) + 'static,
+    ) -> Option<LifecycleRegistration> {
+        let id = self.observers.upgrade()?.borrow_mut().insert(callback);
+        Some(LifecycleRegistration {
+            observers: self.observers.clone(),
+            id,
+        })
+    }
+
     /// Adds a listener for later events. Returns None after the binding
     /// has been dropped; this handle does not keep it alive.
     #[must_use]
@@ -151,14 +225,10 @@ impl AppLifecycleObservers {
         &self,
         callback: impl FnMut(AppLifecycleStateChange) + 'static,
     ) -> Option<AppLifecycleSubscription> {
-        let observers = self.0.upgrade()?;
-        let id = observers.borrow_mut().insert(callback);
-        Some(AppLifecycleSubscription {
-            _registration: LifecycleRegistration {
-                observers: self.0.clone(),
-                id,
-            },
-        })
+        self.register(callback)
+            .map(|registration| AppLifecycleSubscription {
+                _registration: registration,
+            })
     }
 }
 
@@ -223,14 +293,23 @@ impl AppLifecycleBinding {
     /// Returns an observer handle that can be used from another callback.
     #[must_use]
     pub fn observers(&self) -> AppLifecycleObservers {
-        AppLifecycleObservers(Rc::downgrade(self.observers.get_or_init(Rc::default)))
+        AppLifecycleObservers {
+            observers: Rc::downgrade(self.registry()),
+            exit: self.exit_observers(),
+        }
+    }
+
+    fn registry(&self) -> &Rc<RefCell<LifecycleObservers>> {
+        self.observers.get_or_init(|| {
+            Rc::new(RefCell::new(LifecycleObservers {
+                state: self.state,
+                ..LifecycleObservers::default()
+            }))
+        })
     }
 
     pub fn add_observer(&mut self, callback: impl FnMut(AppLifecycleStateChange) + 'static) -> u64 {
-        self.observers
-            .get_or_init(Rc::default)
-            .borrow_mut()
-            .insert(callback)
+        self.registry().borrow_mut().insert(callback)
     }
 
     pub fn remove_observer(&mut self, id: u64) -> bool {
@@ -239,17 +318,6 @@ impl AppLifecycleBinding {
             .get()
             .and_then(|observers| observers.borrow_mut().callbacks.remove(&id));
         removed.is_some()
-    }
-
-    pub(crate) fn register(
-        &mut self,
-        callback: impl FnMut(AppLifecycleStateChange) + 'static,
-    ) -> LifecycleRegistration {
-        let id = self.add_observer(callback);
-        LifecycleRegistration {
-            observers: Rc::downgrade(self.observers.get().expect("observer registry initialized")),
-            id,
-        }
     }
 
     /// Exit observers attached to this binding, separate from lifecycle-state
@@ -279,70 +347,32 @@ impl AppLifecycleBinding {
 
     /// Applies the StringCodec payload of a native lifecycle notification.
     pub fn handle_platform_message(&mut self, payload: &[u8]) -> Result<(), AppLifecycleError> {
-        self.handle_platform_message_with(payload, |_| {})
-    }
-
-    /// Lets a retained scheduler apply each state before observers are called.
-    #[doc(hidden)]
-    pub fn handle_platform_message_with(
-        &mut self,
-        payload: &[u8],
-        before_observers: impl FnMut(AppLifecycleState),
-    ) -> Result<(), AppLifecycleError> {
-        let state = crate::message_codecs::StringCodec::decode_message(Some(payload))?;
-        self.transition_to_with(state.unwrap_or_default().parse()?, before_observers);
+        self.transition_to(AppLifecycleState::from_message(payload)?);
         Ok(())
     }
 
     /// Clears the last state without delivering a lifecycle notification.
     pub fn reset_state(&mut self) {
-        self.state = None;
+        self.set_state(None);
+    }
+
+    fn set_state(&mut self, state: Option<AppLifecycleState>) {
+        self.state = state;
+        if let Some(observers) = self.observers.get() {
+            observers.borrow_mut().state = state;
+        }
     }
 
     /// Supplies the same ordered intermediate edges when the host omits them.
     pub fn transition_to(&mut self, state: AppLifecycleState) {
-        self.transition_to_with(state, |_| {});
+        for step in state.path_from(self.state) {
+            self.publish(step);
+        }
     }
 
-    fn transition_to_with(
-        &mut self,
-        state: AppLifecycleState,
-        mut before_observers: impl FnMut(AppLifecycleState),
-    ) {
+    fn publish(&mut self, current: AppLifecycleState) {
         let previous = self.state;
-        let mut publish = |current| self.publish(current, &mut before_observers);
-        let Some(previous) = previous else {
-            publish(state);
-            return;
-        };
-        if previous == state {
-            return;
-        }
-        let from = previous as usize;
-        let to = state as usize;
-        if state == AppLifecycleState::Detached {
-            for &step in &AppLifecycleState::VALUES[from + 1..] {
-                publish(step);
-            }
-            publish(state);
-        } else if from > to {
-            for &step in AppLifecycleState::VALUES[to..from].iter().rev() {
-                publish(step);
-            }
-        } else {
-            for &step in &AppLifecycleState::VALUES[from + 1..=to] {
-                publish(step);
-            }
-        }
-    }
-
-    fn publish(
-        &mut self,
-        current: AppLifecycleState,
-        before_observers: &mut impl FnMut(AppLifecycleState),
-    ) {
-        let previous = self.state.replace(current);
-        before_observers(current);
+        self.set_state(Some(current));
         let event = AppLifecycleStateChange { previous, current };
         let Some(observers) = self.observers.get() else {
             return;

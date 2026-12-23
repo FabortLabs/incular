@@ -1,8 +1,8 @@
 use incular_config::TransientRole;
 use incular_platform::{
-    ApplicationActivation, ApplicationShellError, CapabilitySupport, NativePointerSample,
-    NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities, PlatformLifecycle,
-    PlatformOperationResult, SystemEnvironmentPreferences,
+    AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
+    NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
+    PlatformLifecycle, PlatformOperationResult, SystemEnvironmentPreferences,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
@@ -41,10 +41,12 @@ pub trait DesktopPlatformServices {
         SystemEnvironmentPreferences::default()
     }
 
-    /// Native foreground/application-active state when the OS exposes one.
-    /// `None` means unsupported and must not be replaced by a focus heuristic.
-    fn application_active(&self) -> Option<bool> {
-        None
+    /// The application's Flutter lifecycle state, asked once per turn of the
+    /// event loop. `visible` and `focused` say whether any window is. The
+    /// default is Flutter's rule for desktop windows; platforms that know
+    /// better answer for themselves. `None` reports nothing.
+    fn app_lifecycle_state(&self, visible: bool, focused: bool) -> Option<AppLifecycleState> {
+        Some(AppLifecycleState::for_windows(visible, focused))
     }
 
     /// Starts event-driven observation for preferences whose OS API is not
@@ -83,8 +85,17 @@ pub trait DesktopPlatformServices {
         true
     }
 
-    /// Drains genuine application lifecycle/activity transitions captured by
-    /// the OS facade. Per-window focus is intentionally not accepted here.
+    /// Whether the system wants to end the application, asked once per turn of
+    /// the event loop. `ask` says that the application has a say in it, and
+    /// must be asked before the system goes ahead.
+    fn take_exit_request(&self, ask: bool) -> bool {
+        let _ = ask;
+        false
+    }
+
+    /// Drains transitions Flutter has no state for, such as the computer going
+    /// to sleep. Whether the application is in use comes from
+    /// [`Self::app_lifecycle_state`].
     fn take_application_lifecycle_events(&self) -> Vec<PlatformLifecycle> {
         Vec::new()
     }

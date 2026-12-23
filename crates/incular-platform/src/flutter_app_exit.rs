@@ -104,6 +104,12 @@ pub struct AppExitObserverFailure {
 }
 
 impl AppExitObservers {
+    /// Whether nobody needs to be asked.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().listeners.is_empty()
+    }
+
     /// Registers an asynchronous decision in notification order.
     #[must_use]
     pub fn add_observer<F>(&self, callback: impl Fn() -> F + 'static) -> AppExitSubscription

@@ -12,9 +12,9 @@ use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings, cor
 use windows_sys::Win32::UI::{
     Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
     WindowsAndMessaging::{
-        GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, NID_EXTERNAL_PEN,
-        NID_EXTERNAL_TOUCH, NID_INTEGRATED_PEN, NID_INTEGRATED_TOUCH, SM_DIGITIZER,
-        SM_MOUSEPRESENT, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+        GetSystemMetrics, NID_EXTERNAL_PEN, NID_EXTERNAL_TOUCH, NID_INTEGRATED_PEN,
+        NID_INTEGRATED_TOUCH, SM_DIGITIZER, SM_MOUSEPRESENT, SPI_GETCLIENTAREAANIMATION,
+        SPI_GETHIGHCONTRAST, SystemParametersInfoW,
     },
 };
 
@@ -26,7 +26,6 @@ pub(crate) struct WindowsEnvironmentState {
 struct Inner {
     settings_dirty: AtomicBool,
     displays_dirty: AtomicBool,
-    active: AtomicBool,
     suspended: AtomicBool,
     lifecycle: Mutex<VecDeque<PlatformLifecycle>>,
     text_scale_watch: Mutex<Option<TextScaleWatch>>,
@@ -57,40 +56,16 @@ impl Inner {
                 self.displays_dirty.store(true, Ordering::Release);
                 self.settings_dirty.store(true, Ordering::Release);
             }
-            SystemChange::Activated(active) => {
-                let changed = self.active.swap(active, Ordering::AcqRel) != active;
-                if !self.suspended.load(Ordering::Acquire) {
-                    if changed {
-                        self.report(if active {
-                            PlatformLifecycle::Active
-                        } else {
-                            PlatformLifecycle::Inactive
-                        });
-                    }
-                } else if active {
-                    // Someone is using the application, so the computer is
-                    // awake whether or not Windows said so.
-                    self.wake_up();
-                }
-            }
             SystemChange::Suspending => {
                 if !self.suspended.swap(true, Ordering::AcqRel) {
                     self.report(PlatformLifecycle::Suspended);
                 }
             }
-            SystemChange::Resumed => self.wake_up(),
-        }
-    }
-
-    /// Leaves the suspended state for the one the application is in now: the
-    /// user may have switched away as the computer went to sleep.
-    fn wake_up(&self) {
-        if self.suspended.swap(false, Ordering::AcqRel) {
-            self.report(if self.active.load(Ordering::Acquire) {
-                PlatformLifecycle::Resumed
-            } else {
-                PlatformLifecycle::Inactive
-            });
+            SystemChange::Resumed => {
+                if self.suspended.swap(false, Ordering::AcqRel) {
+                    self.report(PlatformLifecycle::Resumed);
+                }
+            }
         }
     }
 
@@ -104,12 +79,10 @@ impl Inner {
 
 impl Default for WindowsEnvironmentState {
     fn default() -> Self {
-        let active = query_application_active();
         Self {
             inner: Arc::new(Inner {
                 settings_dirty: AtomicBool::new(false),
                 displays_dirty: AtomicBool::new(true),
-                active: AtomicBool::new(active),
                 suspended: AtomicBool::new(false),
                 lifecycle: Mutex::new(VecDeque::new()),
                 text_scale_watch: Mutex::new(None),
@@ -130,10 +103,6 @@ impl WindowsEnvironmentState {
             input: Some(query_input_capabilities()),
             ..SystemEnvironmentPreferences::default()
         }
-    }
-
-    pub(crate) fn application_active(&self) -> bool {
-        self.inner.active.load(Ordering::Acquire)
     }
 
     pub(crate) fn take_settings_change(&self) -> bool {
@@ -209,24 +178,7 @@ impl WindowsEnvironmentState {
                 wake();
             }
         });
-        // Nothing listened between the first query and now.
-        self.inner
-            .active
-            .store(query_application_active(), Ordering::Release);
     }
-}
-
-fn query_application_active() -> bool {
-    // SAFETY: both Win32 functions are process-global, synchronous queries.
-    let foreground = unsafe { GetForegroundWindow() };
-    if foreground == 0 {
-        return false;
-    }
-    let mut process_id = 0;
-    // SAFETY: `process_id` is writable for the duration of the query and the
-    // foreground HWND is borrowed only by value.
-    unsafe { GetWindowThreadProcessId(foreground, &mut process_id) };
-    process_id == std::process::id()
 }
 
 fn query_client_area_animation() -> Option<bool> {

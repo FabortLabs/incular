@@ -413,7 +413,6 @@ pub fn run_application_with_services(
                     .send_event(RuntimeWakeEvent::ApplicationShellCompletion(completion));
             }),
         );
-    let initial_application_active = platform_services.application_active();
     #[cfg(feature = "devtools")]
     let devtools_mode = devtools_launch_mode();
     #[cfg(feature = "devtools")]
@@ -463,6 +462,7 @@ pub fn run_application_with_services(
         });
     }
     let mut app = DesktopHost {
+        first_windows: None,
         suspended: false,
         application,
         windows: HashMap::new(),
@@ -497,13 +497,6 @@ pub fn run_application_with_services(
         devtools_state: crate::devtools_runner::DevToolsState::new(devtools_agent),
     };
     app.application.set_wake_handler(wake);
-    if let Some(active) = initial_application_active {
-        app.application.handle_application_lifecycle(if active {
-            PlatformLifecycle::Active
-        } else {
-            PlatformLifecycle::Inactive
-        });
-    }
     #[cfg(not(target_arch = "wasm32"))]
     return event_loop.run_app(&mut app).map_err(RunError::EventLoop);
     // The page owns the event loop. Spawning returns immediately and the
@@ -519,6 +512,8 @@ pub fn run_application_with_services(
 /// IDs stay in these two maps and are never exposed through Incular APIs.
 struct DesktopHost {
     suspended: bool,
+    /// Whether windows were visible and focused when first looked at.
+    first_windows: Option<(bool, bool)>,
     application: Application,
     windows: HashMap<NativeWindowId, NativeWindowState>,
     native_ids: HashMap<IncularWindowId, NativeWindowId>,
@@ -652,6 +647,43 @@ impl DesktopHost {
     fn drain_application_lifecycle(&mut self) {
         for lifecycle in self.platform_services.take_application_lifecycle_events() {
             self.application.handle_application_lifecycle(lifecycle);
+        }
+    }
+
+    /// Reports whether the application is in use, once per turn of the event
+    /// loop: moving the focus between two of its windows is not leaving it.
+    fn update_app_lifecycle(&mut self) {
+        let ask = !self.application.app_lifecycle().exit_observers().is_empty();
+        if self.platform_services.take_exit_request(ask) {
+            self.application.request_exit();
+        }
+        let occlusion_hides = self.window_system == Some(NativeWindowSystem::AppKit);
+        let (mut visible, mut focused, mut shown) = (false, false, false);
+        for state in self.windows.values() {
+            let environment = &state.environment;
+            visible |= state.presentation_visible
+                && !environment.is_minimized()
+                && !(occlusion_hides && environment.is_occluded());
+            focused |= environment.is_focused();
+            shown |= state.presentation_visible && state.reveal_deadline.is_none();
+        }
+        if self.application.app_lifecycle().state().is_none() {
+            // An application that has shown nothing yet has not been left.
+            if !shown {
+                return;
+            }
+            // Flutter's Linux host reports changes only. A window manager
+            // that never focuses windows must not make one look left.
+            if matches!(
+                self.window_system,
+                Some(NativeWindowSystem::X11 | NativeWindowSystem::Wayland)
+            ) && *self.first_windows.get_or_insert((visible, focused)) == (visible, focused)
+            {
+                return;
+            }
+        }
+        if let Some(state) = self.platform_services.app_lifecycle_state(visible, focused) {
+            self.application.handle_app_lifecycle(state);
         }
     }
 
@@ -2713,6 +2745,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 .flush_deferred_tree_updates(&self.application, now),
         );
         for state in self.windows.values_mut() {
+            let minimized = state.window.is_minimized().unwrap_or(false);
+            state.environment.set_minimized(minimized);
             if let Some(deadline) = state.reveal_deadline {
                 if now >= deadline {
                     state.reveal();
@@ -2720,11 +2754,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     take_wake(Some(deadline));
                 }
             }
-            let runnable = !state.environment.is_occluded()
-                && state
-                    .window
-                    .is_minimized()
-                    .is_none_or(|minimized| !minimized);
+            let runnable = !state.environment.is_occluded() && !minimized;
             if !runnable {
                 state.surface.suspend_animations(true);
             }
@@ -2754,6 +2784,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 state.request_retry_redraw();
             }
         }
+        // Decides which windows may still ask for frames below.
+        self.update_app_lifecycle();
         let mut ids = std::mem::take(&mut self.window_id_scratch);
         self.application.active_window_ids_into(&mut ids);
         for &id in &ids {

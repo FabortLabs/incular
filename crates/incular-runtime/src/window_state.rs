@@ -454,12 +454,13 @@ impl WindowRegistry {
             .as_deref_mut()
     }
 
+    pub(crate) fn visible_ids(&self) -> impl Iterator<Item = WindowId> + '_ {
+        self.iter_ids()
+            .filter(|&id| self.get(id).is_some_and(|record| record.options.visible))
+    }
+
     pub(crate) fn visible_count(&self) -> usize {
-        self.slots
-            .iter()
-            .filter_map(|slot| slot.record.as_ref())
-            .filter(|record| record.options.visible)
-            .count()
+        self.visible_ids().count()
     }
 }
 
@@ -476,6 +477,7 @@ pub(crate) struct WindowManager {
     pub(crate) application_capabilities: Arc<RwLock<PlatformCapabilities>>,
     pub(crate) displays: Arc<RwLock<DisplayCatalog>>,
     pub(crate) application_lifecycle: Rc<Cell<ApplicationLifecycle>>,
+    pub(crate) app_lifecycle: incular_platform::AppLifecycleObservers,
     pub(crate) global_semantics: Rc<GlobalSemanticsActivation>,
     pub(crate) pending_platform_menu_intents: crate::frame::PendingPlatformMenuIntents,
     pub(crate) performance_overlay: incular_widgets::internal::HostPerformanceOverlay,

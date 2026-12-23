@@ -1,4 +1,4 @@
-//! Hearing about display, preference, activation and power changes.
+//! Hearing about display, preference and power changes.
 //!
 //! Windows sends these messages straight to the window procedures of
 //! top-level windows. They never pass through the message queue, so an event
@@ -14,9 +14,9 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{
         CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
         GetWindowLongPtrW, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
-        RegisterClassExW, SetWindowLongPtrW, WM_ACTIVATEAPP, WM_DEVICECHANGE, WM_DISPLAYCHANGE,
-        WM_DPICHANGED, WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_POPUP,
+        RegisterClassExW, SetWindowLongPtrW, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+        WM_POWERBROADCAST, WM_SETTINGCHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_POPUP,
     },
 };
 
@@ -26,8 +26,6 @@ pub(crate) enum SystemChange {
     Displays,
     /// A system preference, the work area or an input device changed.
     Preferences,
-    /// The user switched to (`true`) or away from this application.
-    Activated(bool),
     /// The computer is about to sleep.
     Suspending,
     /// The computer woke up.
@@ -144,7 +142,6 @@ unsafe extern "system" fn window_procedure(
     let change = match message {
         WM_DISPLAYCHANGE | WM_DPICHANGED => Some(SystemChange::Displays),
         WM_SETTINGCHANGE | WM_DEVICECHANGE => Some(SystemChange::Preferences),
-        WM_ACTIVATEAPP => Some(SystemChange::Activated(wparam != 0)),
         WM_POWERBROADCAST => match u32::try_from(wparam) {
             Ok(PBT_APMSUSPEND) => Some(SystemChange::Suspending),
             Ok(PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => Some(SystemChange::Resumed),

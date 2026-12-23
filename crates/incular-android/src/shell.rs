@@ -33,7 +33,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::back_bridge::{self, BackOwnership};
+use crate::back_bridge::{self, ActivityLifecycle, BackOwnership};
 
 mod feedback;
 mod java;
@@ -58,6 +58,7 @@ struct AndroidShell {
     physical_insets: [jint; 5],
     environment: MobileEnvironment,
     back_ownership: BackOwnership,
+    lifecycle: ActivityLifecycle,
 }
 
 impl AndroidShell {
@@ -456,6 +457,7 @@ extern "system" fn native_create(
             physical_insets: [0; 5],
             environment: MobileEnvironment::default(),
             back_ownership: BackOwnership::default(),
+            lifecycle: ActivityLifecycle::default(),
         });
     });
     1
@@ -661,15 +663,20 @@ extern "system" fn native_memory_warning(_env: *mut JNIEnv, _class: jclass) {
 /// inactive Activity can still claim Back. Detachment resets only native
 /// Back ownership so a retained engine can be attached to a new Activity.
 extern "system" fn native_lifecycle(_env: *mut JNIEnv, _class: jclass, state: jint) {
-    let lifecycle = SHELL.with(|shell| {
-        shell
-            .borrow_mut()
-            .as_mut()
-            .and_then(|shell| shell.back_ownership.on_activity_lifecycle(state))
+    with_shell(|shell| {
+        if let Some(state) = shell.back_ownership.on_activity_lifecycle(state) {
+            let state = shell.lifecycle.on_activity(state);
+            shell.engine.app_lifecycle(state);
+        }
     });
-    if let Some(lifecycle) = lifecycle {
-        with_shell(|shell| shell.engine.lifecycle(lifecycle));
-    }
+}
+
+extern "system" fn native_window_focus(_env: *mut JNIEnv, _class: jclass, focused: jboolean) {
+    with_shell(|shell| {
+        if let Some(state) = shell.lifecycle.on_window_focus(focused != 0) {
+            shell.engine.app_lifecycle(state);
+        }
+    });
 }
 
 /// Registers the natives of `dev.incular.IncularNative` when the activity
@@ -733,6 +740,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             native_memory_warning as *mut c_void,
         ),
         method(c"nativeLifecycle", c"(I)V", native_lifecycle as *mut c_void),
+        method(
+            c"nativeWindowFocus",
+            c"(Z)V",
+            native_window_focus as *mut c_void,
+        ),
         method(
             c"nativeEditingState",
             c"(JLjava/lang/String;IIII)V",

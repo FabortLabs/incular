@@ -8,6 +8,8 @@ mod accessibility_forest;
 mod adaptive_cache;
 #[path = "advanced_input.rs"]
 mod advanced_input;
+#[path = "app_lifecycle.rs"]
+mod app_lifecycle;
 #[path = "app_log.rs"]
 mod app_log;
 #[path = "application_activation.rs"]

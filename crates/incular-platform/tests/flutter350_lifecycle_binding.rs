@@ -161,3 +161,40 @@ fn repeated_stale_and_invalid_startup_reports_do_not_replay_a_transition() {
     assert_eq!(binding.state(), Some(State::Resumed));
     assert!(log.borrow().is_empty());
 }
+
+#[test]
+fn desktop_windows_decide_the_state_as_in_flutter() {
+    for (visible, focused, expected) in [
+        (true, true, State::Resumed),
+        (true, false, State::Inactive),
+        (false, false, State::Hidden),
+        // Windows may report the focus before it reports being minimized.
+        (false, true, State::Hidden),
+    ] {
+        assert_eq!(State::for_windows(visible, focused), expected);
+    }
+}
+
+#[test]
+fn a_transition_passes_through_the_states_between() {
+    use State::{Detached, Hidden, Inactive, Paused, Resumed};
+    for (from, to, path) in [
+        (None, Paused, &[Paused][..]),
+        (Some(Hidden), Hidden, &[]),
+        (Some(Resumed), Paused, &[Inactive, Hidden, Paused]),
+        (Some(Paused), Resumed, &[Hidden, Inactive, Resumed]),
+        (Some(Detached), Inactive, &[Resumed, Inactive]),
+        (
+            Some(Resumed),
+            Detached,
+            &[Inactive, Hidden, Paused, Detached],
+        ),
+        (Some(Paused), Detached, &[Detached]),
+    ] {
+        assert_eq!(
+            Vec::from_iter(to.path_from(from)),
+            path,
+            "{from:?} to {to:?}"
+        );
+    }
+}

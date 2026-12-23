@@ -8,6 +8,8 @@ mod application_shell;
 mod environment;
 #[cfg(target_os = "macos")]
 mod platform_menus;
+#[cfg(target_os = "macos")]
+mod termination;
 
 pub use incular_desktop::RunError;
 
@@ -53,8 +55,15 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         self.environment.preferences()
     }
 
-    fn application_active(&self) -> Option<bool> {
-        self.environment.application_active()
+    fn app_lifecycle_state(
+        &self,
+        visible: bool,
+        focused: bool,
+    ) -> Option<incular_platform::AppLifecycleState> {
+        let active = self.environment.application_active().unwrap_or(focused);
+        Some(incular_platform::AppLifecycleState::for_windows(
+            visible, active,
+        ))
     }
 
     fn start_system_environment_watch(
@@ -62,7 +71,12 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         _tokio: &dyn Fn() -> incular_runtime::TokioHandle,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) {
+        termination::install(wake.clone());
         self.environment.start_watch(wake);
+    }
+
+    fn take_exit_request(&self, ask: bool) -> bool {
+        termination::take_request(ask)
     }
 
     fn take_system_environment_change(&self) -> bool {

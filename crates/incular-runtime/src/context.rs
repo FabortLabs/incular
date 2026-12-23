@@ -263,6 +263,17 @@ impl BuildContext {
             .map(|manager| manager.application_shell.clone())
     }
 
+    /// The application's Flutter lifecycle: its state, and callbacks for when
+    /// the user leaves or returns, its windows are hidden or shown, and
+    /// before it exits. Keep the listener for as long as the callbacks should
+    /// run. Standalone runtimes without an application return None.
+    #[must_use]
+    pub fn app_lifecycle(&self) -> Option<incular_platform::AppLifecycleObservers> {
+        self.window_manager
+            .as_ref()
+            .map(|manager| manager.app_lifecycle.clone())
+    }
+
     /// Returns the Tokio handle for advanced integrations. Tasks spawned
     /// directly through it are not owner-scoped; prefer [`Self::spawn`] or
     /// [`Self::spawn_into`] for UI work.

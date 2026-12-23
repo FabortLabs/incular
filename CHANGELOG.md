@@ -21,13 +21,35 @@ a version and date when publishing.
 - **Breaking (`incular-core`):** `Invalidation` (`DirtyFlags`) is stored in a
   `u8` instead of a `u16`. Only code that uses its raw `bits` changes.
 
-- **`incular-windows`:** the application lifecycle follows the system, as on
-  macOS: `Active` and `Inactive` when the user switches to or away from the
-  app, `Suspended` and `Resumed` when the computer sleeps and wakes. Before,
-  an app kept the state it was launched in, often `Inactive`, which also took
-  the focus from an autofocused widget at launch. As in Flutter,
-  switching away takes the keyboard focus from the focused widget and
-  switching back returns it. Restoration data is saved before sleep.
+- Applications can follow their lifecycle as with Flutter's
+  `AppLifecycleListener`: `Application::on_app_lifecycle` takes callbacks for
+  when the user leaves or returns, when all windows are hidden or shown, and
+  before the application exits. `app_lifecycle()` on `Application` and
+  `BuildContext` gives the current state and callbacks for part of the
+  application's life. Every platform reports the states Flutter
+  reports there; before, no host reported any.
+  - `on_exit_requested` is asked before the last window closes, if that exits
+    the application, and before macOS quits it. It may answer later, for
+    example after asking the user about unsaved work.
+    `Application::request_exit()` asks the same question.
+  - An application none of whose windows can be seen stops drawing frames.
+  - Leaving a Linux application now takes the keyboard focus from its focused
+    widget until the user returns, as on Windows and macOS. A Windows
+    application no longer loses an autofocused widget's focus at launch.
+
+- **`incular-windows`:** sleep suspends the application and saves its
+  restoration data, as on macOS.
+
+- **Breaking (`incular-desktop`):** `DesktopPlatformServices::application_active`
+  is replaced by `app_lifecycle_state`, which returns Flutter's state and is
+  asked once per turn of the event loop. The default suits platforms where
+  the focused window decides.
+
+- **Breaking (`incular-mobile`):** `MobileEngine::lifecycle` is replaced by
+  `app_lifecycle`, which takes an `AppLifecycleState`: `Active` becomes
+  `Resumed`, `Suspended` becomes `Paused`, and entering the foreground is
+  `Inactive`. `BackOwnership::on_activity_lifecycle` in `incular-android`
+  returns the same type.
 
 - **Breaking (`incular-text`):** `TextClusterSpan` takes 16 bytes instead of
   20, which every character of a document or code editor saves. Build one

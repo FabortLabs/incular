@@ -1,16 +1,16 @@
 //! Android Back ownership and predictive Back stage decoding, as
 //! `IncularActivity` reports them through JNI.
 
-use incular_android::back_bridge::{self, BackOwnership};
+use incular_android::back_bridge::{self, ActivityLifecycle, BackOwnership};
 use incular_core::Offset;
-use incular_platform::{BackGestureEvent, PlatformLifecycle, PredictiveBackEvent, SwipeEdge};
+use incular_platform::{AppLifecycleState, BackGestureEvent, PredictiveBackEvent, SwipeEdge};
 
 #[test]
 fn root_releases_android_back_again_after_the_in_app_stack_empties() {
     let mut state = BackOwnership::default();
     assert_eq!(
         state.on_activity_lifecycle(0),
-        Some(PlatformLifecycle::Active)
+        Some(AppLifecycleState::Resumed)
     );
     assert_eq!(
         [false, false, true, true, false, false].map(|value| state.update(value)),
@@ -23,14 +23,14 @@ fn recreated_activity_receives_the_unchanged_child_ownership_once() {
     let mut state = BackOwnership::default();
     assert_eq!(
         state.on_activity_lifecycle(0),
-        Some(PlatformLifecycle::Active)
+        Some(AppLifecycleState::Resumed)
     );
     assert_eq!(state.update(true), Some(true));
     state.await_activity_lifecycle();
     assert_eq!(state.update(true), None);
     assert_eq!(
         state.on_activity_lifecycle(0),
-        Some(PlatformLifecycle::Active)
+        Some(AppLifecycleState::Resumed)
     );
     assert_eq!(state.update(true), Some(true));
     assert_eq!(state.update(true), None);
@@ -47,7 +47,7 @@ fn lifecycle_readiness_suppresses_startup_and_detached_updates() {
     // Resume accepts both transitions with no speculative initial release.
     assert_eq!(
         state.on_activity_lifecycle(0),
-        Some(PlatformLifecycle::Active)
+        Some(AppLifecycleState::Resumed)
     );
     assert_eq!(state.update(false), None);
     assert_eq!(state.update(true), Some(true));
@@ -55,8 +55,8 @@ fn lifecycle_readiness_suppresses_startup_and_detached_updates() {
 
     // Inactive and stopped states do not detach the platform callback.
     for (raw, lifecycle) in [
-        (1, PlatformLifecycle::Inactive),
-        (2, PlatformLifecycle::Suspended),
+        (1, AppLifecycleState::Inactive),
+        (2, AppLifecycleState::Paused),
     ] {
         assert_eq!(state.on_activity_lifecycle(raw), Some(lifecycle));
         assert_eq!(state.update(true), Some(true));
@@ -64,12 +64,15 @@ fn lifecycle_readiness_suppresses_startup_and_detached_updates() {
     }
 
     // Destruction resets readiness before a queued frame can sample it.
-    assert_eq!(state.on_activity_lifecycle(3), None);
+    assert_eq!(
+        state.on_activity_lifecycle(3),
+        Some(AppLifecycleState::Detached)
+    );
     assert_eq!(state.update(true), None);
     assert_eq!(state.update(false), None);
     assert_eq!(
         state.on_activity_lifecycle(0),
-        Some(PlatformLifecycle::Active)
+        Some(AppLifecycleState::Resumed)
     );
     assert_eq!(state.update(false), None, "do not replay detached choices");
 }
@@ -78,7 +81,6 @@ fn lifecycle_readiness_suppresses_startup_and_detached_updates() {
 fn back_registration_follows_committed_route_ownership_only_while_attached() {
     use incular_config::Constraints;
     use incular_core::Size;
-    use incular_platform::PlatformEvent;
     use incular_runtime::Runtime;
     use incular_widgets::{PopScope, SizedBox, WidgetsApp};
 
@@ -95,7 +97,7 @@ fn back_registration_follows_committed_route_ownership_only_while_attached() {
     };
     let change_lifecycle = |runtime: &mut Runtime, bridge: &mut BackOwnership, state| {
         if let Some(event) = bridge.on_activity_lifecycle(state) {
-            let _ = runtime.handle_platform_event(PlatformEvent::Lifecycle(event));
+            runtime.handle_app_lifecycle(event);
         }
     };
 
@@ -147,4 +149,21 @@ fn native_phases_preserve_progress_edge_and_logical_coordinates() {
         Some(BackGestureEvent::Cancel)
     );
     assert_eq!(back_bridge::gesture(4, 0., 0., 0., 0, 1.), None);
+}
+
+/// The table in Flutter's `LifecycleChannel.sendState`.
+#[test]
+fn only_a_resumed_activity_depends_on_its_windows_focus() {
+    use AppLifecycleState::{Detached, Inactive, Paused, Resumed};
+
+    let mut lifecycle = ActivityLifecycle::default();
+    assert_eq!(lifecycle.on_window_focus(false), None, "no activity yet");
+    assert_eq!(lifecycle.on_activity(Resumed), Inactive);
+    assert_eq!(lifecycle.on_window_focus(true), Some(Resumed));
+    assert_eq!(lifecycle.on_window_focus(false), Some(Inactive));
+    for state in [Inactive, Paused, Detached] {
+        assert_eq!(lifecycle.on_activity(state), state);
+        assert_eq!(lifecycle.on_window_focus(true), Some(state));
+        assert_eq!(lifecycle.on_window_focus(false), Some(state));
+    }
 }

@@ -11,7 +11,7 @@ use incular_core::{
     time::{Duration, Instant},
 };
 use incular_mobile::{MobileEngine, MobileEnvironment, TouchSample};
-use incular_platform::{PhysicalSize, PlatformLifecycle};
+use incular_platform::{AppLifecycleState, PhysicalSize};
 use incular_runtime::{Application, RuntimeWake};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
@@ -306,6 +306,11 @@ define_class!(
             with_shell(|shell| shell.engine.memory_warning());
         }
 
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _application: &UIApplication) {
+            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Detached));
+        }
+
         #[unsafe(method(application:didFinishLaunchingWithOptions:))]
         fn did_finish_launching(
             &self,
@@ -365,22 +370,27 @@ define_class!(
 
         #[unsafe(method(sceneDidBecomeActive:))]
         fn did_become_active(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Active));
+            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Resumed));
         }
 
         #[unsafe(method(sceneWillResignActive:))]
         fn will_resign_active(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Inactive));
+            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Inactive));
         }
 
         #[unsafe(method(sceneWillEnterForeground:))]
         fn will_enter_foreground(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Resumed));
+            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Inactive));
         }
 
         #[unsafe(method(sceneDidEnterBackground:))]
         fn did_enter_background(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Suspended));
+            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Paused));
+        }
+
+        #[unsafe(method(sceneDidDisconnect:))]
+        fn did_disconnect(&self, _scene: &UIScene) {
+            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Detached));
         }
     }
 

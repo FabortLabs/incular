@@ -53,8 +53,8 @@ use incular_core::{
     RestorationKey,
 };
 use incular_platform::{
-    ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot, ExternalDragEvent,
-    ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
+    AppLifecycleState, ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot,
+    ExternalDragEvent, ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
     FileDialogRequestId, LaunchActivation, NativeOperationCompletion, NativeRequestId,
     PlatformCapabilities, PlatformEvent, PlatformLifecycle, PlatformOperationError,
     PlatformOperationErrorKind, PlatformOperationResult, SingleInstancePolicy, TextInputClientId,
@@ -219,7 +219,14 @@ pub struct Application {
     pub(crate) window_environment_observers:
         crate::window_environment_observers::WindowEnvironmentObservers,
     pub(crate) flutter_route_observers: crate::flutter_navigation::FlutterRouteObservers,
-    pub(crate) flutter_app_exit_observers: incular_platform::AppExitObservers,
+    /// The state the host reports, which every window's runtime follows.
+    pub(crate) app_lifecycle: incular_platform::AppLifecycleBinding,
+    app_lifecycle_listeners: Vec<incular_platform::AppLifecycleListener>,
+    /// The computer is asleep, which Flutter has no state for.
+    asleep: bool,
+    /// Closing the last window, waiting for the application to agree.
+    pub(crate) pending_exit: Option<crate::flutter_app_exit::PendingExit>,
+    pub(crate) wake: Option<Arc<dyn RuntimeWake>>,
     pub(crate) memory_pressure_observers: crate::system_assets::MemoryPressureObservers,
     pub(crate) restoration: Option<restoration::RestorationManager>,
     restoration_frame_barrier: Option<RestorationFrameBarrier>,
@@ -396,6 +403,7 @@ impl Application {
         let application_lifecycle = Rc::new(std::cell::Cell::new(
             crate::application_types::ApplicationLifecycle::Starting,
         ));
+        let app_lifecycle = incular_platform::AppLifecycleBinding::default();
         let bridge = Arc::new(WindowCommandBridge::new(sender, cancellation_sender));
         let hub = PerformanceHub::new();
         let overlay_hub = hub.clone();
@@ -423,6 +431,7 @@ impl Application {
             application_capabilities: platform_capabilities.clone(),
             displays: display_catalog.clone(),
             application_lifecycle,
+            app_lifecycle: app_lifecycle.observers(),
             global_semantics: Rc::default(),
             pending_platform_menu_intents: Rc::default(),
             performance_overlay,
@@ -476,7 +485,11 @@ impl Application {
             window_focus_observers: WindowFocusObservers::default(),
             window_environment_observers: Default::default(),
             flutter_route_observers: Default::default(),
-            flutter_app_exit_observers: Default::default(),
+            app_lifecycle,
+            app_lifecycle_listeners: Vec::new(),
+            asleep: false,
+            pending_exit: None,
+            wake: None,
             memory_pressure_observers: Default::default(),
             restoration,
             restoration_frame_barrier: None,
@@ -1656,6 +1669,7 @@ impl Application {
 
     pub fn set_wake_handler(&mut self, wake: Arc<dyn RuntimeWake>) {
         crate::tasks::install_scheduled_task_wake(&wake);
+        self.wake = Some(wake.clone());
         self.scheduler.borrow_mut().set_wake(wake.clone());
         self.manager.bridge.set_wake(wake.clone());
         self.file_dialog_bridge.set_wake(wake.clone());
@@ -1799,6 +1813,7 @@ impl Application {
         self.drain_global_shortcut_requests();
         self.dispatch_pending_platform_menu_intents();
         self.process_simulation_requests();
+        self.settle_pending_exit();
         self.settle_restoration_frames(None);
     }
 
@@ -2072,10 +2087,67 @@ impl Application {
         release_tab
     }
 
-    /// Applies one genuine application-level lifecycle transition to every
-    /// retained window root. Window focus remains a separate per-window
-    /// lifecycle channel and never synthesizes these application states.
+    /// Calls these for as long as the application runs: when the user leaves
+    /// or returns, when its windows are hidden or shown, and before it exits.
+    ///
+    /// ```
+    /// use incular_platform::AppLifecycleListenerOptions;
+    /// # use incular_runtime::Application;
+    /// # use incular_widgets::SizedBox;
+    /// # let mut app = Application::new(|_| SizedBox::shrink().into()).unwrap();
+    /// app.on_app_lifecycle(AppLifecycleListenerOptions {
+    ///     on_hide: Some(Box::new(|| println!("nobody can see the application"))),
+    ///     ..AppLifecycleListenerOptions::default()
+    /// });
+    /// ```
+    pub fn on_app_lifecycle(&mut self, options: incular_platform::AppLifecycleListenerOptions) {
+        let listener = self.app_lifecycle().listen(options);
+        self.app_lifecycle_listeners.push(listener);
+    }
+
+    /// The application's Flutter lifecycle: its state, and callbacks that end
+    /// with the listener they return. In a page `run` returns at once, so a
+    /// listener that `main` holds would end there: use
+    /// [`Self::on_app_lifecycle`] instead.
+    #[must_use]
+    pub fn app_lifecycle(&self) -> incular_platform::AppLifecycleObservers {
+        self.app_lifecycle.observers()
+    }
+
+    /// Enters the Flutter lifecycle state a host reports, through those
+    /// Flutter puts before it. Every window follows before the application's
+    /// own listeners hear of a state.
+    pub fn handle_app_lifecycle(&mut self, state: AppLifecycleState) {
+        // Someone using the application proves that the computer is awake.
+        self.asleep &= state != AppLifecycleState::Resumed;
+        for step in state.path_from(self.app_lifecycle.state()) {
+            if !self.asleep
+                && let Some(lifecycle) = platform_lifecycle(step)
+            {
+                self.enter_platform_lifecycle(lifecycle);
+            }
+            for id in self.active_window_ids() {
+                let _ = self.with_window_mut(id, |record| {
+                    record.runtime.enter_app_lifecycle(step);
+                });
+            }
+            self.app_lifecycle.transition_to(step);
+        }
+    }
+
+    /// Applies a transition Flutter has no state for, such as the computer
+    /// going to sleep, to every window. Hosts report whether the application
+    /// is in use with [`Self::handle_app_lifecycle`]; waking returns to that.
     pub fn handle_application_lifecycle(&mut self, lifecycle: PlatformLifecycle) {
+        self.asleep = lifecycle == PlatformLifecycle::Suspended;
+        let current = self.app_lifecycle.state().and_then(platform_lifecycle);
+        self.enter_platform_lifecycle(match (lifecycle, current) {
+            (PlatformLifecycle::Resumed, Some(current)) => current,
+            _ => lifecycle,
+        });
+    }
+
+    fn enter_platform_lifecycle(&mut self, lifecycle: PlatformLifecycle) {
         self.manager.application_lifecycle.set(lifecycle.into());
         if matches!(lifecycle, PlatformLifecycle::Stopping) {
             self.shutdown();
@@ -3170,7 +3242,28 @@ impl Application {
         {
             return false;
         }
+        if self.closing_exits(window_id) && !self.may_exit(window_id) {
+            return false;
+        }
         self.close_window(window_id)
+    }
+
+    /// Whether closing this window ends the application.
+    fn closing_exits(&self, window_id: WindowId) -> bool {
+        if self.last_window_policy != LastWindowPolicy::ExitOnLastWindow {
+            return false;
+        }
+        let registry = self.registry.borrow();
+        registry.visible_ids().all(|mut id| {
+            // Side windows close with their owner.
+            while id != window_id {
+                match registry.get(id).and_then(|record| record.auxiliary_parent) {
+                    Some(owner) => id = owner,
+                    None => return false,
+                }
+            }
+            true
+        })
     }
 
     pub fn close_window(&mut self, window_id: WindowId) -> bool {
@@ -4171,4 +4264,17 @@ fn overlay_widget(snapshot: &PerformanceSnapshot) -> incular_widgets::Widget {
         )))
         .ignoring(true),
     )
+}
+
+/// What a Flutter state means to the parts of the runtime that predate it.
+/// A detached application keeps the last one.
+fn platform_lifecycle(state: AppLifecycleState) -> Option<PlatformLifecycle> {
+    match state {
+        AppLifecycleState::Detached => None,
+        AppLifecycleState::Resumed => Some(PlatformLifecycle::Active),
+        AppLifecycleState::Inactive | AppLifecycleState::Hidden => {
+            Some(PlatformLifecycle::Inactive)
+        }
+        AppLifecycleState::Paused => Some(PlatformLifecycle::Suspended),
+    }
 }

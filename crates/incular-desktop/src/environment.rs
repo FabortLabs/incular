@@ -13,6 +13,8 @@ pub(crate) struct DesktopEnvironmentProvider {
     preferences: SystemEnvironmentPreferences,
     brightness: Option<Brightness>,
     focused: bool,
+    /// As of the last turn of the event loop.
+    minimized: bool,
     occluded: bool,
     observed_input: InputCapabilities,
 }
@@ -29,6 +31,7 @@ impl DesktopEnvironmentProvider {
             // instead of pretending Light was observed from the OS.
             brightness: window.theme().map(brightness_from_theme),
             focused: window.has_focus(),
+            minimized: false,
             occluded: false,
             observed_input: InputCapabilities::default(),
         }
@@ -113,6 +116,20 @@ impl DesktopEnvironmentProvider {
     #[must_use]
     pub(crate) fn is_occluded(&self) -> bool {
         self.occluded
+    }
+
+    #[must_use]
+    pub(crate) fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub(crate) fn set_minimized(&mut self, minimized: bool) {
+        self.minimized = minimized;
+    }
+
+    #[must_use]
+    pub(crate) fn is_minimized(&self) -> bool {
+        self.minimized
     }
 
     #[must_use]

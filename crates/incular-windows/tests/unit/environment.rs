@@ -1,4 +1,4 @@
-//! Display, preference, activation and power changes reach the state through a
+//! Display, preference and power changes reach the state through a
 //! window Windows sends them to. The messages here go to that window alone.
 
 use super::*;
@@ -9,8 +9,8 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{
         FindWindowExW, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
         PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
-        SendMessageW, WM_ACTIVATEAPP, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_NULL,
-        WM_POWERBROADCAST, WM_SETTINGCHANGE,
+        SendMessageW, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_NULL, WM_POWERBROADCAST,
+        WM_SETTINGCHANGE,
     },
 };
 
@@ -80,9 +80,7 @@ fn display_and_preference_changes_are_heard_without_polling() {
 }
 
 #[test]
-fn activation_and_sleep_are_reported_once_and_in_order() {
-    use PlatformLifecycle::{Active, Inactive, Resumed, Suspended};
-
+fn sleep_is_reported_once_and_in_order() {
     let state = WindowsEnvironmentState::default();
     let wakes = Arc::new(AtomicUsize::new(0));
     let counted = wakes.clone();
@@ -90,43 +88,22 @@ fn activation_and_sleep_are_reported_once_and_in_order() {
         counted.fetch_add(1, Ordering::Relaxed);
     }));
     let window = listener().expect("a top-level listener window");
-    // Whatever has the foreground while the tests run, start from here.
-    send_with(window, WM_ACTIVATEAPP, 0);
-    let _ = state.take_lifecycle_events();
     wakes.store(0, Ordering::Relaxed);
 
-    let activate = |active: bool| (WM_ACTIVATEAPP, u32::from(active));
-    let power = |event: u32| (WM_POWERBROADCAST, event);
-    for (step, ((message, detail), expected)) in [
-        (activate(true), Some(Active)),
-        (activate(true), None),
-        (power(PBT_APMPOWERSTATUSCHANGE), None),
-        (power(PBT_APMSUSPEND), Some(Suspended)),
-        (power(PBT_APMSUSPEND), None),
-        (power(PBT_APMRESUMEAUTOMATIC), Some(Resumed)),
-        (power(PBT_APMRESUMESUSPEND), None),
-        // The lock screen takes over as the computer goes to sleep, and is
-        // still there when it wakes.
-        (power(PBT_APMSUSPEND), Some(Suspended)),
-        (activate(false), None),
-        (power(PBT_APMRESUMEAUTOMATIC), Some(Inactive)),
-        (activate(true), Some(Active)),
-        // Use of the application ends a sleep Windows never said was over.
-        (power(PBT_APMSUSPEND), Some(Suspended)),
-        (activate(true), Some(Resumed)),
-        (activate(false), Some(Inactive)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        send_with(window, message, detail);
+    for (event, expected) in [
+        (PBT_APMPOWERSTATUSCHANGE, None),
+        (PBT_APMSUSPEND, Some(PlatformLifecycle::Suspended)),
+        (PBT_APMSUSPEND, None),
+        (PBT_APMRESUMEAUTOMATIC, Some(PlatformLifecycle::Resumed)),
+        (PBT_APMRESUMESUSPEND, None),
+    ] {
+        send_with(window, WM_POWERBROADCAST, event);
         assert_eq!(
             state.take_lifecycle_events(),
             Vec::from_iter(expected),
-            "step {step}"
+            "{event:#x}"
         );
     }
-    assert!(!state.application_active());
     assert!(wakes.load(Ordering::Relaxed) > 0, "the event loop wakes");
     assert!(!state.take_settings_change());
 }
