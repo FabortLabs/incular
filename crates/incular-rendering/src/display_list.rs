@@ -608,11 +608,22 @@ fn is_partition_push(command: &PaintCommand) -> bool {
     matches!(command, PaintCommand::PushSurfacePartition { .. })
 }
 
+/// The commands of one list. Most retained pictures hold a single command,
+/// which then needs no buffer apart from the shared list itself.
+type CommandBuffer = smallvec::SmallVec<[PaintCommand; 1]>;
+
+/// A buffer of exactly the size `commands` need.
+fn exact_buffer(commands: &[PaintCommand]) -> CommandBuffer {
+    let mut buffer = CommandBuffer::with_capacity(commands.len());
+    buffer.extend(commands.iter().cloned());
+    buffer
+}
+
 /// Recorded paint commands. Cloning is a reference-count bump; the command
 /// buffer is copied only when a shared list is mutated.
 #[derive(Clone, Default)]
 pub struct DisplayList {
-    commands: Option<Arc<Vec<PaintCommand>>>,
+    commands: Option<Arc<CommandBuffer>>,
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
     command_flags: u8,
     picture_cache_hints: PictureCacheHints,
@@ -942,12 +953,12 @@ impl DisplayList {
         true
     }
 
-    fn commands_mut(&mut self) -> &mut Vec<PaintCommand> {
+    fn commands_mut(&mut self) -> &mut CommandBuffer {
         self.revision = None;
         self.slots = None;
         std::sync::Arc::make_mut(
             self.commands
-                .get_or_insert_with(|| std::sync::Arc::new(Vec::new())),
+                .get_or_insert_with(|| std::sync::Arc::new(CommandBuffer::new())),
         )
     }
     /// Equality of two lists whose first `matched` commands are known to be
@@ -990,7 +1001,7 @@ impl DisplayList {
         let commands = other.commands();
         match self.commands.as_mut() {
             _ if commands.is_empty() => self.commands = None,
-            None => self.commands = Some(Arc::new(commands.to_vec())),
+            None => self.commands = Some(Arc::new(exact_buffer(commands))),
             Some(buffer) => {
                 let Some(buffer) = Arc::get_mut(buffer) else {
                     return false;
@@ -999,7 +1010,7 @@ impl DisplayList {
                     return false;
                 }
                 buffer.clear();
-                buffer.extend_from_slice(commands);
+                buffer.extend(commands.iter().cloned());
             }
         }
         self.retired_opacity_sources
@@ -1038,7 +1049,7 @@ impl DisplayList {
     pub(crate) fn exact_copy(&self) -> Self {
         let commands = self.commands();
         Self {
-            commands: (!commands.is_empty()).then(|| Arc::new(commands.to_vec())),
+            commands: (!commands.is_empty()).then(|| Arc::new(exact_buffer(commands))),
             retired_opacity_sources: self.retired_opacity_sources.clone(),
             command_flags: self.command_flags,
             picture_cache_hints: self.picture_cache_hints,
@@ -1072,9 +1083,9 @@ impl DisplayList {
         self.note_command(&command);
         let commands = self.commands_mut();
         if commands.len() == commands.capacity() {
-            // Retained pictures usually hold one or two commands. Doubling
-            // from one slot avoids Vec's four-command (576-byte) minimum.
-            commands.reserve_exact(commands.len().max(1));
+            // Retained pictures usually hold one or two commands: double from
+            // the one that is kept in place.
+            commands.reserve_exact(commands.len());
         }
         commands.push(command);
     }
@@ -1120,7 +1131,7 @@ impl DisplayList {
                 self.note_command(command);
             }
         }
-        self.commands_mut().extend_from_slice(commands);
+        self.commands_mut().extend(commands.iter().cloned());
         true
     }
 
@@ -1541,7 +1552,9 @@ impl DisplayList {
     }
     #[must_use]
     pub fn commands(&self) -> &[PaintCommand] {
-        self.commands.as_deref().map_or(&[], Vec::as_slice)
+        self.commands
+            .as_deref()
+            .map_or(&[], CommandBuffer::as_slice)
     }
     #[must_use]
     pub fn len(&self) -> usize {
