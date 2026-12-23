@@ -277,7 +277,9 @@ fn steps() -> Vec<Step> {
             "a satellite follows its parent",
             |w| move_by(&w.main, -40, 30),
             |w| {
-                let before = w.seen.outer_position.expect("the last step saw it");
+                let Some(before) = w.seen.outer_position else {
+                    return Err("the satellite never opened".into());
+                };
                 let (now, _) = frame(get(&w.tools))?;
                 near(
                     "the satellite's corner",

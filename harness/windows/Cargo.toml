@@ -20,4 +20,4 @@ test = false
 bench = false
 
 [dependencies]
-incular = { workspace = true, features = ["desktop-minimal", "vulkan"] }
+incular = { workspace = true, features = ["desktop-minimal"] }
