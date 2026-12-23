@@ -40,6 +40,7 @@ mod merged_listenable;
 mod observer_list;
 mod persistent_hash_map;
 pub mod reactivity;
+pub mod recursion;
 mod restoration;
 pub mod serialization;
 mod stack_diagnostics;

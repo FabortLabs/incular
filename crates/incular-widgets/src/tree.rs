@@ -4,6 +4,7 @@
 //! mutable layout/paint state. Reconciliation only examines direct children of
 //! the element being updated.
 
+use incular_core::recursion::with_recursive_tree_stack;
 use incular_core::time::Instant;
 use std::{
     any::{Any, TypeId},
@@ -191,9 +192,6 @@ pub use text::FloatingCaretGeometry;
 pub use text::{TextEditingCallback, TextEditingCallbackError};
 mod values;
 mod widget;
-
-mod stack;
-pub(super) use stack::with_recursive_tree_stack;
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;

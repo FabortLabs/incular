@@ -11,7 +11,8 @@
 use std::cell::{Cell, RefCell};
 
 use super::{Widget, WidgetKind};
-use crate::tree::{Key, stack::with_recursive_tree_stack};
+use crate::tree::Key;
+use incular_core::recursion::with_recursive_tree_stack;
 
 /// How deep one comparison looks. Below this a subtree counts as changed, and
 /// the update compares it afresh once it gets there.

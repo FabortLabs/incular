@@ -102,6 +102,54 @@ fn four_thousand_level_retained_lifecycle_is_stack_safe_and_leak_free() {
     );
 }
 
+/// Runs `test` on a thread with a stack of `bytes`, however large the
+/// calling thread's is.
+fn on_stack_of(bytes: usize, test: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(bytes)
+        .spawn(test)
+        .expect("test thread must start")
+        .join()
+        .expect("test must pass");
+}
+
+/// Every decorated container adds layers to the scene, unlike the paddings
+/// above, so the compositor walks as deep as the widget passes do. A debug
+/// build used to overflow between 120 and 150 levels.
+#[test]
+fn a_deep_chain_of_decorated_containers_paints() {
+    const DEPTH: usize = 600;
+
+    on_stack_of(2 * 1024 * 1024, || {
+        let mut chain: Widget = incular_widgets::Text::new("leaf")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into();
+        for _ in 0..DEPTH {
+            let decoration = incular_widgets::BoxDecoration::new().color(Color::WHITE);
+            chain = incular_widgets::Container::new()
+                .decoration(decoration)
+                .child(chain)
+                .into();
+        }
+        // A clip makes the compositor measure the whole chain before it
+        // walks it.
+        for root in [chain.clone(), incular_widgets::ClipRect::new(chain).into()] {
+            let mut tree = WidgetTree::new();
+            tree.mount(root).expect("deep chain must mount");
+            tree.layout(Constraints::tight(Size::new(32.0, 32.0)))
+                .expect("deep chain must lay out");
+            let boxes = tree
+                .paint()
+                .expanded()
+                .commands()
+                .iter()
+                .filter(|command| matches!(command, incular_rendering::PaintCommand::RRect { .. }))
+                .count();
+            assert_eq!(boxes, DEPTH);
+        }
+    });
+}
+
 #[test]
 fn deep_environment_propagation_and_generated_child_replacement_are_stack_safe() {
     const DEPTH: usize = 2_048;

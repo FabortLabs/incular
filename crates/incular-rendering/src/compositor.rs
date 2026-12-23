@@ -17,11 +17,12 @@ use crate::paths::{Path, fallback_tolerance, rect_as_path, rrect_as_path};
 use incular_config::Axis;
 use incular_core::fast_hash::{FastHashMap, FastHashSet};
 use incular_core::finite_or_zero;
+use incular_core::recursion::{stack_is_short, with_new_stack_segment, with_recursive_tree_stack};
 use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
 use std::fmt::Write as _;
 use std::{
     any::{Any, TypeId},
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::{Rc, Weak},
     sync::Arc,
 };
@@ -1039,7 +1040,16 @@ pub struct LayerTree {
     /// Where the last flatten put each layer, so the next copies the
     /// unchanged ones.
     reuse: reuse::FlattenReuse,
+    /// How many levels deep the recursive walks in progress are, all of them
+    /// together: a flatten asks for cull bounds, generations and effect
+    /// bounds from inside its own walk.
+    walk_depth: Cell<u32>,
 }
+/// Levels of recursive walks between two looks at the stack. Reading the
+/// limit at every level would show up in a flatten. Four levels take about
+/// 70 KiB in a debug build and a few in release, out of the 128 KiB that
+/// [`stack_is_short`] keeps free.
+const STACK_CHECK_LEVELS: u32 = 4;
 impl Default for LayerTree {
     fn default() -> Self {
         Self::new()
@@ -1098,7 +1108,51 @@ impl LayerTree {
             recent_pictures: [None; 4],
             slots: slots::Slots::default(),
             reuse: reuse::FlattenReuse::default(),
+            walk_depth: Cell::new(0),
         }
+    }
+    /// Whether a recursive walk must continue on a new stack segment before
+    /// it goes deeper. Every function here that calls itself for a layer's
+    /// children asks this first, starting over through [`Self::regrow`] or
+    /// [`Self::regrow_mut`] if so, and counts its level with
+    /// [`Self::descend`] around those calls; no depth of layers then
+    /// overflows the stack. Starting over keeps the walk itself compiled
+    /// once, with nothing but this test in its way. Walks of a whole scene
+    /// also check at their root: see [`incular_core::recursion`].
+    #[inline(always)]
+    fn stack_is_due(&self) -> bool {
+        self.walk_depth.get() % STACK_CHECK_LEVELS == STACK_CHECK_LEVELS - 1 && stack_is_short()
+    }
+    /// Counts one more level and returns the count to [`Self::ascend`] to.
+    #[inline(always)]
+    fn descend(&self) -> u32 {
+        let depth = self.walk_depth.get();
+        self.walk_depth.set(depth + 1);
+        depth
+    }
+    #[inline(always)]
+    fn ascend(&self, depth: u32) {
+        self.walk_depth.set(depth);
+    }
+    /// Starts a level over on a new stack segment. The segment counts as a
+    /// level, so the level does not ask again even where a segment's limit
+    /// stays unknown.
+    #[cold]
+    #[inline(never)]
+    fn regrow<R>(&self, walk: impl FnOnce() -> R) -> R {
+        let depth = self.descend();
+        let result = with_new_stack_segment(walk);
+        self.ascend(depth);
+        result
+    }
+    /// [`Self::regrow`] for walks that change the tree.
+    #[cold]
+    #[inline(never)]
+    fn regrow_mut<R>(&mut self, walk: impl FnOnce(&mut Self) -> R) -> R {
+        let depth = self.descend();
+        let result = with_new_stack_segment(|| walk(self));
+        self.ascend(depth);
+        result
     }
     /// Whether diagnostic scene publication bypasses fractional opacity.
     /// Release builds always return false.
@@ -3253,8 +3307,10 @@ impl LayerTree {
         }
         self.recording_layer_image = true;
         self.begin_memo_pass();
-        self.visit_children(id, false, |tree, child| {
-            tree.flatten_layer(child, translation, Some(image_bounds), &mut display_list);
+        with_recursive_tree_stack(|| {
+            self.visit_children(id, false, |tree, child| {
+                tree.flatten_layer(child, translation, Some(image_bounds), &mut display_list);
+            });
         });
         self.memo_pass = 0;
         self.recording_layer_image = false;
@@ -3358,7 +3414,9 @@ impl LayerTree {
             if !self.slots.is_empty() {
                 self.begin_slot_flatten();
             }
-            self.flatten_layer(root, Transform::IDENTITY, None, &mut out);
+            with_recursive_tree_stack(|| {
+                self.flatten_layer(root, Transform::IDENTITY, None, &mut out);
+            });
             if !self.slots.is_empty() {
                 self.finish_slot_pictures();
                 self.reuse.slotted = true;
@@ -3684,6 +3742,9 @@ impl LayerTree {
             });
             return;
         };
+        if self.stack_is_due() {
+            return self.regrow_mut(|tree| tree.flatten_children(id, world, clip, out));
+        }
         let total = self
             .layers
             .get(id.0)
@@ -3697,6 +3758,7 @@ impl LayerTree {
         if let Some(layer) = self.layers.get(id.0) {
             self.child_stack.extend_from_slice(&layer.children[range]);
         }
+        let depth = self.descend();
         for index in start..self.child_stack.len() {
             let child = self.child_stack[index];
             if edge == Some(index - start) {
@@ -3705,6 +3767,7 @@ impl LayerTree {
                 self.flatten_layer(child, world, clip, out);
             }
         }
+        self.ascend(depth);
         self.child_stack.truncate(start);
     }
 
@@ -3753,7 +3816,12 @@ impl LayerTree {
         let mut bounds = own_bounds;
         let mut cullable = own_cullable;
         if !layer.children.is_empty() {
+            if self.stack_is_due() {
+                return self.regrow_mut(|tree| tree.cull_bounds(id));
+            }
+            let depth = self.descend();
             let content = self.content_cull_bounds(id);
+            self.ascend(depth);
             cullable &= content.cullable;
             fixed_affine |= content.fixed_affine;
             if let Some(content_bounds) = content.bounds() {
@@ -3834,7 +3902,9 @@ impl LayerTree {
     }
 
     /// Flattens `id` itself, after [`Self::flatten_layer`] found it could
-    /// not copy what the last flatten recorded for it.
+    /// not copy what the last flatten recorded for it. Kept out of line so
+    /// that copying, the common case, does not set up a frame for walking.
+    #[inline(never)]
     fn walk_layer(
         &mut self,
         id: LayerId,
@@ -3887,11 +3957,17 @@ impl LayerTree {
         reverse: bool,
         mut visit: impl FnMut(&mut Self, LayerId),
     ) {
+        if self.stack_is_due() {
+            // One copy of the walk serves every caller that starts over.
+            let visit: &mut dyn FnMut(&mut Self, LayerId) = &mut visit;
+            return self.regrow_mut(|tree| tree.visit_children(id, reverse, visit));
+        }
         let start = self.child_stack.len();
         if let Some(layer) = self.layers.get(id.0) {
             self.child_stack.extend_from_slice(&layer.children);
         }
         let end = self.child_stack.len();
+        let depth = self.descend();
         for index in start..end {
             let child = self.child_stack[if reverse {
                 start + end - 1 - index
@@ -3900,6 +3976,7 @@ impl LayerTree {
             }];
             visit(self, child);
         }
+        self.ascend(depth);
         self.child_stack.truncate(start);
     }
 
@@ -4681,20 +4758,21 @@ impl LayerTree {
     /// publisher that happens to share a link. A replacement root may be
     /// inside the old branch; its still-attached subtree is not detached.
     fn clear_detached_leader_links(&self, id: LayerId) {
-        if self.root == Some(id) {
-            return;
-        }
-        let Some(layer) = self.layers.get(id.0) else {
-            return;
-        };
-        if let LayerKind::Leader {
-            link, publisher, ..
-        } = &layer.kind
-        {
-            link.clear_if_owned_by(publisher);
-        }
-        for child in &layer.children {
-            self.clear_detached_leader_links(*child);
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            if self.root == Some(id) {
+                continue;
+            }
+            let Some(layer) = self.layers.get(id.0) else {
+                continue;
+            };
+            if let LayerKind::Leader {
+                link, publisher, ..
+            } = &layer.kind
+            {
+                link.clear_if_owned_by(publisher);
+            }
+            pending.extend_from_slice(&layer.children);
         }
     }
 
@@ -4766,8 +4844,7 @@ impl LayerTree {
         self.diagnostics.leader_publish_passes += 1;
         let mut pass = self.leader_pass.take().unwrap_or_default();
         if !pass.collected {
-            pass.leaders.clear();
-            self.collect_leaders(root, &mut pass.leaders);
+            self.collect_leaders(root, &mut pass);
             pass.collected = true;
         }
         for (_, link) in &pass.leaders {
@@ -4816,15 +4893,22 @@ impl LayerTree {
         }
     }
 
-    fn collect_leaders(&self, id: LayerId, leaders: &mut Vec<(LayerId, LayerLink)>) {
-        let Some(layer) = self.layers.get(id.0) else {
-            return;
-        };
-        if let LayerKind::Leader { link, .. } = &layer.kind {
-            leaders.push((id, link.clone()));
-        }
-        for &child in &layer.children {
-            self.collect_leaders(child, leaders);
+    /// Fills [`LeaderPass::leaders`] with the leaders below `root`, in paint
+    /// order.
+    fn collect_leaders(&self, root: LayerId, pass: &mut LeaderPass) {
+        pass.leaders.clear();
+        // Free until publication starts, so its capacity holds the walk.
+        let pending = &mut pass.chain;
+        pending.clear();
+        pending.push(root);
+        while let Some(id) = pending.pop() {
+            let Some(layer) = self.layers.get(id.0) else {
+                continue;
+            };
+            if let LayerKind::Leader { link, .. } = &layer.kind {
+                pass.leaders.push((id, link.clone()));
+            }
+            pending.extend(layer.children.iter().rev());
         }
     }
 
@@ -4928,7 +5012,14 @@ impl LayerTree {
                         // candidates in paint order until one publishes.
                         for dependency in 0..pass.leaders.len() {
                             if pass.leaders[dependency].1 == *link {
-                                self.ensure_published(pass.leaders[dependency].0, pass);
+                                let leader = pass.leaders[dependency].0;
+                                let depth = self.descend();
+                                if self.stack_is_due() {
+                                    self.regrow(|| self.ensure_published(leader, pass));
+                                } else {
+                                    self.ensure_published(leader, pass);
+                                }
+                                self.ascend(depth);
                                 if self.leader_placement(link).is_some() {
                                     break;
                                 }
@@ -5040,7 +5131,12 @@ impl LayerTree {
         {
             return generation;
         }
+        if self.stack_is_due() {
+            return self.regrow(|| self.subtree_generation(id));
+        }
+        let depth = self.descend();
         let generation = self.children_generation(id, seed);
+        self.ascend(depth);
         if pass != 0 {
             self.generation_memos
                 .set(id, (self.memo_stamp(), generation));
@@ -5226,14 +5322,20 @@ impl LayerTree {
         value
     }
     fn subtree_bounds(&self, id: LayerId, world_transform: Transform) -> Option<Rect> {
+        if self.stack_is_due() {
+            return self.regrow(|| self.subtree_bounds(id, world_transform));
+        }
         let layer = self.layers.get(id.0)?;
         let children_at = |world: Transform| {
-            join_bounds(
+            let depth = self.descend();
+            let bounds = join_bounds(
                 layer
                     .children
                     .iter()
                     .filter_map(|child| self.subtree_bounds(*child, world)),
-            )
+            );
+            self.ascend(depth);
+            bounds
         };
         match &layer.kind {
             LayerKind::Picture { bounds, .. } => world_transform.try_transform_rect_bbox(*bounds),
@@ -5297,13 +5399,19 @@ impl LayerTree {
         world_transform: Transform,
         clip: Option<Rect>,
     ) -> Option<Rect> {
+        if self.stack_is_due() {
+            return self.regrow(|| self.effect_source_bounds_with_clip(id, world_transform, clip));
+        }
         let layer = self.layers.get(id.0)?;
-        join_bounds(
+        let depth = self.descend();
+        let bounds = join_bounds(
             layer
                 .children
                 .iter()
                 .filter_map(|child| self.visual_subtree_bounds(*child, world_transform, clip)),
-        )
+        );
+        self.ascend(depth);
+        bounds
     }
 
     fn visual_subtree_bounds(
@@ -5459,7 +5567,9 @@ impl LayerTree {
         out
     }
     fn write_debug(&self, id: LayerId, depth: usize, out: &mut String) {
-        self.write_debug_at(id, None, depth, Transform::IDENTITY, None, out);
+        with_recursive_tree_stack(|| {
+            self.write_debug_at(id, None, depth, Transform::IDENTITY, None, out);
+        });
     }
     fn write_debug_at(
         &self,
@@ -5470,6 +5580,10 @@ impl LayerTree {
         clip: Option<Rect>,
         out: &mut String,
     ) {
+        if self.stack_is_due() {
+            return self
+                .regrow(|| self.write_debug_at(id, parent, depth, world_transform, clip, out));
+        }
         let Some(layer) = self.layers.get(id.0) else {
             return;
         };
@@ -5697,6 +5811,7 @@ impl LayerTree {
                 clip,
             ),
         };
+        let level = self.descend();
         for child in &layer.children {
             self.write_debug_at(
                 *child,
@@ -5707,6 +5822,7 @@ impl LayerTree {
                 out,
             );
         }
+        self.ascend(level);
     }
 }
 

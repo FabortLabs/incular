@@ -57,6 +57,15 @@ a version and date when publishing.
   list or a moving layer now updates only that picture instead of walking the
   scene. With 10,000 sibling layers it takes 0.5 µs instead of 1.8 ms.
 
+- `incular-rendering`: painting very deeply nested widgets no longer
+  overflows the stack. Layout and paint already moved to a new stack segment
+  when the thread's ran short, but the compositor walked the recorded layers
+  without looking: 120 to 150 nested decorated `Container`s crashed a debug
+  build on a 2 MiB stack, and 400 to 800 a release build on 1 MiB. Every
+  compositor walk now checks: flattening, culling, effect bounds, linked
+  leaders, annotations, image capture and the debug dump. The helper behind
+  it is now `incular_core::recursion`, for framework crates.
+
 - Scrolling while assistive technology listens takes about half the CPU time
   per frame: rows that only moved keep their reading order, and plain layout
   widgets skip the semantic pass. The desktop, mobile and web accessibility

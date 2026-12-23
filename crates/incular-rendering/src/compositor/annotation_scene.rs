@@ -1,5 +1,6 @@
 //! Shared annotation geometry and hit order for live and published layer queries.
 
+use incular_core::recursion::with_recursive_tree_stack;
 use std::{any::Any, sync::Arc};
 
 use incular_core::{Matrix4, Offset, Point64, Rect, Transform};
@@ -285,13 +286,8 @@ impl AnnotationScene {
     }
 
     pub(super) fn collect(&mut self, tree: &LayerTree, id: LayerId, world_transform: Transform) {
-        self.collect_transformed(
-            tree,
-            id,
-            &AnnotationTransform::affine(world_transform),
-            None,
-            None,
-        );
+        let world = AnnotationTransform::affine(world_transform);
+        with_recursive_tree_stack(|| self.collect_transformed(tree, id, &world, None, None));
     }
 
     fn collect_transformed(
@@ -302,13 +298,19 @@ impl AnnotationScene {
         clip: Option<(Option<Rect>, usize)>,
         parent_site: Option<usize>,
     ) {
+        if tree.stack_is_due() {
+            return tree
+                .regrow(|| self.collect_transformed(tree, id, world_transform, clip, parent_site));
+        }
         let Some((kind, children)) = tree.layer(id) else {
             return;
         };
         let visit_children = |scene: &mut Self, world: &AnnotationTransform, clip, site| {
+            let depth = tree.descend();
             for &child in children.iter().rev() {
                 scene.collect_transformed(tree, child, world, clip, site);
             }
+            tree.ascend(depth);
         };
         match kind {
             LayerKind::Transform { transform, .. } => {

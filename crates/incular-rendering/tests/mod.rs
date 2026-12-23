@@ -14,6 +14,8 @@ mod canvas_vertices;
 mod color_filter_mode;
 #[path = "compositor_culling.rs"]
 mod compositor_culling;
+#[path = "deep_layers.rs"]
+mod deep_layers;
 #[path = "effect_transform_reuse.rs"]
 mod effect_transform_reuse;
 #[path = "flatten_reuse.rs"]

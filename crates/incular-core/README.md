@@ -61,6 +61,15 @@ Use `MergedListenable` to track or subscribe to several dependency sources.
 Construction attaches no listener. Dropping an owned `MergedSubscription`
 detaches it from every source.
 
+## Recursive tree walks
+
+`recursion::with_recursive_tree_stack` runs one level of a framework tree walk
+and moves to a new stack segment first when the current one is nearly used up.
+Widget passes and the compositor call it so that no depth of nesting overflows
+the stack. A walk too hot to check at every level asks `stack_is_short` every
+few levels instead. Traversals that only collect or mark nodes use an explicit
+work stack.
+
 ## Synchronous diagnostic timing
 
 Create a `DebugTimeline` for a diagnostic scope, enable its collection,

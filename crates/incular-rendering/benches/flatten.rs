@@ -123,8 +123,46 @@ fn rich_pictures(count: usize, commands: usize) -> (LayerTree, LayerId) {
     (tree, first.expect("at least one picture"))
 }
 
+/// `depth` moved transforms inside each other around one picture, under a
+/// clip, as deeply composed widgets record them. Returns the picture.
+fn nested_layers(depth: usize) -> (LayerTree, LayerId) {
+    let mut tree = LayerTree::new();
+    let content = tree.create_picture(picture(0), row_rect());
+    let innermost = tree.create_transform(Transform::translation(Offset::new(1., 0.)));
+    tree.set_children(innermost, vec![content]);
+    let mut root = innermost;
+    for _ in 1..depth {
+        let outer = tree.create_transform(Transform::translation(Offset::new(0., 1.)));
+        tree.set_children(outer, vec![root]);
+        root = outer;
+    }
+    let viewport =
+        tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(400., 600.)));
+    tree.set_children(viewport, vec![root]);
+    tree.set_root(viewport);
+    (tree, content)
+}
+
 fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("flatten");
+    for depth in [8_usize, 64] {
+        let (mut tree, content) = nested_layers(depth);
+        let mut wide = false;
+        group.bench_with_input(BenchmarkId::new("nested", depth), &depth, |b, _| {
+            b.iter(|| {
+                // New bounds make the next flatten walk every layer above
+                // the picture and work out where each one is again.
+                wide = !wide;
+                let size = Size::new(if wide { 300. } else { 200. }, 40.);
+                tree.update_picture(
+                    content,
+                    picture(0),
+                    Rect::from_origin_size(Offset::ZERO, size),
+                );
+                std::hint::black_box(tree.flatten())
+            });
+        });
+    }
     for (count, commands) in [(1_000_usize, 1_usize), (1_000, 30)] {
         let (mut tree, first) = rich_pictures(count, commands);
         let mut shade = 0_u8;

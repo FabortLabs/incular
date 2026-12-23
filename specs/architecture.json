@@ -30,6 +30,10 @@
       "api_class": "bridge"
     },
     {
+      "path": "incular_core::recursion",
+      "api_class": "bridge"
+    },
+    {
       "path": "incular_core::hot_reload",
       "api_class": "bridge"
     },
