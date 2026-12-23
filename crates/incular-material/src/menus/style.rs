@@ -39,6 +39,12 @@ pub struct MenuStyle {
     pub mouse_cursor: Option<MouseCursor>,
     #[builder(default, setter(strip_option))]
     pub alignment: Option<Alignment>,
+    /// The width a dropdown gives its menu, whatever the sizes above say.
+    #[builder(default, setter(skip))]
+    pub(super) menu_width: Option<f32>,
+    /// A limit a dropdown puts on the height of its menu.
+    #[builder(default, setter(skip))]
+    pub(super) menu_max_height: Option<f32>,
 }
 
 impl MenuStyle {
@@ -141,6 +147,8 @@ impl MenuStyle {
         fill!(shape);
         fill!(mouse_cursor);
         fill!(alignment);
+        fill!(menu_width);
+        fill!(menu_max_height);
         self
     }
 
@@ -189,29 +197,27 @@ impl MenuStyle {
 
     #[must_use]
     pub(super) fn constrained(&self, widget: Widget) -> Widget {
-        if let Some(fixed) = self.fixed_size {
-            return Container::with_child(widget)
-                .constraints(Constraints::tight(fixed))
-                .into();
-        }
-        let min = self.minimum_size.unwrap_or(Size::ZERO);
-        let max_width = self
-            .maximum_size
-            .map_or(f32::INFINITY, |size| size.width)
-            .max(min.width);
-        let max_height = self
-            .maximum_size
+        let min = self.fixed_size.or(self.minimum_size).unwrap_or(Size::ZERO);
+        let max = self.fixed_size.or(self.maximum_size);
+        let max_width = max.map_or(f32::INFINITY, |size| size.width).max(min.width);
+        let max_height = max
             .map_or(f32::INFINITY, |size| size.height)
             .max(min.height);
-        if min == Size::ZERO && !max_width.is_finite() && !max_height.is_finite() {
+        let (min_width, max_width) = self
+            .menu_width
+            .map_or((min.width, max_width), |width| (width, width));
+        let max_height = max_height.min(self.menu_max_height.unwrap_or(f32::INFINITY));
+        let min_height = min.height.min(max_height);
+        if min_width == 0.0
+            && min_height == 0.0
+            && !max_width.is_finite()
+            && !max_height.is_finite()
+        {
             widget
         } else {
             Container::with_child(widget)
                 .constraints(Constraints::new(
-                    min.width.max(0.0),
-                    max_width,
-                    min.height.max(0.0),
-                    max_height,
+                    min_width, max_width, min_height, max_height,
                 ))
                 .into()
         }

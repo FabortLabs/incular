@@ -315,15 +315,8 @@ impl<T: Clone + PartialEq + 'static> From<DropdownButton<T>> for Widget {
                 popup = popup.color(color);
             }
             let mut menu_style = value.menu_style.clone().unwrap_or_default();
-            if let Some(width) = value.menu_width {
-                menu_style = menu_style.fixed_size(Size::new(width, f32::INFINITY));
-            }
-            if let Some(max_height) = value.menu_max_height {
-                let current = menu_style
-                    .maximum_size
-                    .unwrap_or(Size::new(f32::INFINITY, f32::INFINITY));
-                menu_style = menu_style.maximum_size(Size::new(current.width, max_height));
-            }
+            menu_style.menu_width = value.menu_width;
+            menu_style.menu_max_height = value.menu_max_height;
             if let Some(height) = value.item_height {
                 let mut item_style = ButtonStyle::new().height(height);
                 if value.is_dense {
@@ -837,12 +830,8 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         if let Some(generic) = menus.and_then(|menus| menus.menu_theme.style.as_ref()) {
             style = style.merge(generic);
         }
-        if let Some(width) = self.width {
-            style = style.fixed_size(Size::new(width, f32::INFINITY));
-        }
-        if let Some(height) = self.menu_height {
-            style = style.maximum_size(Size::new(f32::INFINITY, height));
-        }
+        style.menu_width = self.width;
+        style.menu_max_height = self.menu_height;
         let (panel, panel_height) = menu_panel(item_widgets, &style, theme);
         SizedBox::new().height(panel_height).child(panel).into()
     }
@@ -920,38 +909,45 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         if let Some(width) = self.width {
             field = field.size(Size::new(width, 0.0));
         }
-        let field: Widget = field.into();
-        let controller = open.clone();
-        let revision = self.revision.clone();
+        let toggle = {
+            let open = open.clone();
+            let revision = self.revision.clone();
+            move || {
+                open.set(!open.get());
+                revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+            }
+        };
+        // The editor takes the taps that land on it, so it opens the menu
+        // too. A field that accepts no text leaves them to the surface.
+        let field: Widget = field.on_tap(toggle.clone()).into();
         let anchor = ActionSurface::with_child(field)
             .color(Color::TRANSPARENT)
             .enabled(self.enabled)
-            .on_click(move || {
-                controller.set(!controller.get());
-                revision.set(revision.get().checked_add(1).expect("revision exhausted"));
-            });
-        if open.get() {
-            let dismiss_open = self.open.clone();
-            let dismiss_revision = self.revision.clone();
-            incular_widgets::OverlayPortal::new(anchor)
-                .overlay_child(self.panel(&theme, menus.as_deref(), &dropdown_theme))
-                .role(incular_widgets::TransientRole::ComboBox)
-                .placement(TransientPlacement::default())
-                .on_dismiss(move |_| {
-                    if dismiss_open.replace(false) {
-                        dismiss_revision.set(
-                            dismiss_revision
-                                .get()
-                                .checked_add(1)
-                                .expect("revision exhausted"),
-                        );
-                    }
-                })
-                .show(true)
-                .into()
-        } else {
-            anchor.into()
+            .on_click(toggle);
+        // The same portal while closed keeps the field, and with it the
+        // focus to type into, when the menu opens.
+        let portal = incular_widgets::OverlayPortal::new(anchor);
+        if !open.get() {
+            return portal.show(false).into();
         }
+        let dismiss_open = self.open.clone();
+        let dismiss_revision = self.revision.clone();
+        portal
+            .overlay_child(self.panel(&theme, menus.as_deref(), &dropdown_theme))
+            .role(incular_widgets::TransientRole::ComboBox)
+            .placement(TransientPlacement::default())
+            .on_dismiss(move |_| {
+                if dismiss_open.replace(false) {
+                    dismiss_revision.set(
+                        dismiss_revision
+                            .get()
+                            .checked_add(1)
+                            .expect("revision exhausted"),
+                    );
+                }
+            })
+            .show(true)
+            .into()
     }
 }
 

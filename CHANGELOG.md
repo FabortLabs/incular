@@ -78,6 +78,12 @@ a version and date when publishing.
   let something else follow a tooltip's anchor, create the `LayerLink`
   yourself and pass it to `RawTooltip::layer_link`.
 
+- A `DropdownMenu` opens when you click it, and typing filters its entries.
+  Giving it or a `DropdownButton` a menu width or height no longer panics.
+
+- A Material `TextField` with an `on_tap` callback takes focus and text when
+  clicked. The callback used to take the click away from the editor.
+
 - **Breaking (`incular-accessibility`):** `MobileAccessibilityNode::semantic`
   is an `Arc<SemanticNode>`, shared with the adapter's own copy of the tree.
   Reading its fields works as before; clone the node with

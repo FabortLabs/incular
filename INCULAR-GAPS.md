@@ -47,6 +47,14 @@ the workaround DevTools uses today.
   re-requests its root focus node on every view switch and when dialogs
   close.
 
+- **A `GestureDetector` around a text editor takes its clicks.** The detector
+  joins the press, `Runtime` returns before the editor's own handling
+  (`incular-runtime/src/frame.rs`, after
+  `dispatch_pointer_gesture_raw_with_selection_drag`), and the editor gets no
+  focus or caret. In Flutter the editor's recognizers win the arena as the
+  innermost ones. Workaround: watch the tap with
+  `incular_widgets::internal::observe_taps`, as Material's `TextField` does.
+
 ## Performance
 
 - **`BoxShadow` blurs through an offscreen layer per shadow.** Shadows on

@@ -6,7 +6,7 @@
 //! same lifecycle boundary as every other retained element.
 
 use crate::util::same_rc;
-use std::{any::Any, fmt, rc::Rc};
+use std::{any::Any, cell::Cell, fmt, rc::Rc};
 
 pub use incular_core::TrackpadGesture;
 pub use incular_gestures::{
@@ -1744,3 +1744,50 @@ editable_outside_intent!(
     /// Register with `Default`; invocation carries the original editor and event.
     EditableTextTapUpOutsideIntent
 );
+
+/// The press [`observe_taps`] is following.
+#[derive(Default)]
+struct ObservedPress(Rc<Cell<Option<RawPointerEvent>>>);
+
+impl crate::tree::RetainedState for ObservedPress {
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+}
+
+/// Reports taps of the primary button on `child` and leaves them to it.
+///
+/// A [`crate::GestureDetector`] around a text editor competes for the press
+/// and takes it, so the editor gets neither focus nor caret. This one only
+/// watches, as the `onTap` of Flutter's `TextField` does: a press that moves
+/// away, is held for a long press or gets canceled is no tap.
+#[must_use]
+pub fn observe_taps(child: impl Into<Widget>, on_tap: Rc<dyn Fn()>) -> Widget {
+    use incular_gestures::constants::{LONG_PRESS_TIMEOUT, TOUCH_SLOP};
+    let child = child.into();
+    Widget::retained_builder(
+        |_| ObservedPress::default(),
+        move |state, _, _| {
+            let (down, up, cancel) = (state.0.clone(), state.0.clone(), state.0.clone());
+            let on_tap = on_tap.clone();
+            Listener::new(child.clone())
+                .on_pointer_down(move |event| {
+                    let primary = event
+                        .button
+                        .is_none_or(|button| button == incular_core::PRIMARY_POINTER_BUTTON);
+                    down.set(primary.then_some(event));
+                })
+                .on_pointer_up(move |event| {
+                    let Some(press) = up.take() else { return };
+                    let moved = event.position - press.position;
+                    if press.pointer == event.pointer
+                        && moved.x.hypot(moved.y) <= TOUCH_SLOP
+                        && event.time.saturating_duration_since(press.time) < LONG_PRESS_TIMEOUT
+                    {
+                        on_tap();
+                    }
+                })
+                .on_pointer_cancel(move |_| cancel.set(None))
+                .into()
+        },
+        false,
+    )
+}

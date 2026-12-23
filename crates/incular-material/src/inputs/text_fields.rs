@@ -7,12 +7,11 @@ use incular_controls::{ControlTheme, TextFieldStyle};
 use incular_core::{Color, Size};
 use incular_semantics::Role as SemanticRole;
 use incular_text::{TextAlign, TextEditingValue, TextSelection, TextStyle};
-use incular_widgets::internal::{SelectionAreaController, TextEditingController};
+use incular_widgets::internal::{SelectionAreaController, TextEditingController, observe_taps};
 use incular_widgets::{
     AbsorbPointer, AutovalidateMode, Border, BorderRadius, BoxDecoration, Container,
     DefaultSelectionStyle, Directionality, EditableText as RawEditableText, FocusNode, Form,
-    FormField, GestureDetector, HitTestBehavior, Semantics, Text, TextInputActionHint,
-    TextInputFormatter, TextInputTypeHint, Widget,
+    FormField, Semantics, Text, TextInputActionHint, TextInputFormatter, TextInputTypeHint, Widget,
 };
 use std::rc::Rc;
 use typed_builder::TypedBuilder;
@@ -757,10 +756,7 @@ impl TextField {
             raw.edit_callbacks(transform, self.on_changed.clone()),
         ));
         if let Some(callback) = self.on_tap.clone() {
-            editor = GestureDetector::new(editor)
-                .behavior(HitTestBehavior::DeferToChild)
-                .on_tap(move || callback())
-                .into();
+            editor = observe_taps(editor, callback);
         }
         // A disabled or read-only Material field must not mutate its retained
         // controller from pointer input.  Keyboard/IME policy remains in the

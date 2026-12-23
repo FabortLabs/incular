@@ -858,12 +858,13 @@ pub(super) fn menu_panel(
         .unwrap_or_else(|| EdgeInsets::symmetric(0.0, 8.0));
     let natural_height = item_count * DEFAULT_MENU_ITEM_HEIGHT + padding.top + padding.bottom;
     let minimum_height = style.minimum_size.map_or(0.0, |size| size.height);
-    let maximum_height = style.maximum_size.map_or(f32::INFINITY, |size| size.height);
+    let maximum_height = style
+        .maximum_size
+        .map_or(f32::INFINITY, |size| size.height)
+        .min(style.menu_max_height.unwrap_or(f32::INFINITY));
     let panel_height = style
         .fixed_size
-        .map(|size| size.height)
-        .filter(|height| height.is_finite())
-        .unwrap_or(natural_height)
+        .map_or(natural_height, |size| size.height)
         .max(minimum_height)
         .min(maximum_height)
         .max(1.0);

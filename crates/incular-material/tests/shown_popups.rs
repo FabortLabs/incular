@@ -6,9 +6,11 @@ use std::{cell::Cell, rc::Rc};
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, InputEvent, Offset, PointerPhase, Size};
 use incular_material::{
-    Dialog, DropdownMenu, DropdownMenuEntry, Tooltip, TooltipController, show_dialog,
+    Dialog, DropdownButton, DropdownMenu, DropdownMenuEntry, DropdownMenuItem, TextField, Tooltip,
+    TooltipController, show_dialog,
 };
 use incular_runtime::Runtime;
+use incular_text::TextEditingController;
 use incular_widgets::{Column, Directionality, Text, Widget};
 
 fn mount(child: impl Into<Widget>) -> Runtime {
@@ -47,6 +49,7 @@ fn a_dropdown_menu_opens_with_its_entries_and_closes_on_a_choice() {
         DropdownMenuEntry::new(2, "Two"),
     ])
     .width(200.)
+    .menu_height(100.)
     .on_selected({
         let chosen = chosen.clone();
         move |value| chosen.set(value)
@@ -67,6 +70,75 @@ fn a_dropdown_menu_opens_with_its_entries_and_closes_on_a_choice() {
     frame(&mut runtime);
     assert_eq!(chosen.get(), Some(2));
     assert!(!shows(&runtime, "One"), "a choice closes the menu");
+}
+
+#[test]
+fn opening_a_dropdown_menu_keeps_the_focus_to_filter_by_typing() {
+    let text = TextEditingController::new();
+    let menu = DropdownMenu::new([
+        DropdownMenuEntry::new(1, "One"),
+        DropdownMenuEntry::new(2, "Two"),
+    ])
+    .controller(text.clone())
+    .enable_filter(true);
+    let mut runtime = mount(menu);
+    click(&mut runtime, Offset::new(60., 15.));
+    assert!(shows(&runtime, "One") && shows(&runtime, "Two"));
+
+    let _ = runtime.handle_input(InputEvent::Text("tw".into()));
+    frame(&mut runtime);
+    assert_eq!(text.text(), "tw");
+    assert!(!shows(&runtime, "One") && shows(&runtime, "Two"));
+
+    click(&mut runtime, Offset::new(60., 15.));
+    assert!(!shows(&runtime, "Two"), "a second click closes the menu");
+}
+
+#[test]
+fn a_dropdown_button_opens_with_limits_on_its_menu() {
+    let button = DropdownButton::new([
+        DropdownMenuItem::label("One").value(1),
+        DropdownMenuItem::label("Two").value(2),
+    ])
+    .hint(Text::new("Choose"))
+    .menu_width(150.)
+    .menu_max_height(60.)
+    .on_changed(|_| {});
+    let mut runtime = mount(button);
+    click(&mut runtime, Offset::new(20., 15.));
+    let menu = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find_map(|(_, node)| {
+            (node.role == incular_semantics::Role::Menu).then_some(node.bounds.size)
+        })
+        .expect("open menu");
+    assert_eq!(menu, Size::new(150., 60.));
+}
+
+#[test]
+fn a_text_field_with_a_tap_callback_still_takes_focus_and_text() {
+    let text = TextEditingController::new();
+    let taps = Rc::new(Cell::new(0));
+    let mut runtime = mount(TextField::new(text.clone()).on_tap({
+        let taps = taps.clone();
+        move || taps.set(taps.get() + 1)
+    }));
+    click(&mut runtime, Offset::new(60., 15.));
+    let _ = runtime.handle_input(InputEvent::Text("a".into()));
+    assert_eq!((taps.get(), text.text().as_str()), (1, "a"));
+
+    // Dragging a selection is no tap.
+    for (phase, x) in [
+        (PointerPhase::Down, 20.),
+        (PointerPhase::Move, 90.),
+        (PointerPhase::Up, 90.),
+    ] {
+        let position = Offset::new(x, 15.);
+        let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
+    }
+    assert_eq!(taps.get(), 1);
 }
 
 #[test]
