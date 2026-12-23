@@ -1086,6 +1086,7 @@ impl DesktopHost {
             NativeWindowState {
                 presentation_visible: options.visible,
                 transient_bounds_published: false,
+                scene_beside_popups: incular_rendering::DisplayList::default(),
                 surface,
                 window,
                 input: WindowInputState::default(),
@@ -1670,10 +1671,20 @@ impl DesktopHost {
                 } else {
                     list.detach_surface_partitions(&ready).0
                 };
+                let shows_popups = !ready.is_empty();
                 self.ready_transient_partitions = ready;
 
                 let Some(state) = self.windows.get_mut(&native_id) else {
                     return;
+                };
+                // Nor is an unchanged owner drawn again with its popups.
+                let parent_list = if shows_popups {
+                    let scene = parent_list.published_after(&state.scene_beside_popups);
+                    state.scene_beside_popups = scene.clone();
+                    scene
+                } else {
+                    state.scene_beside_popups = incular_rendering::DisplayList::default();
+                    parent_list
                 };
                 let render_settled = presentation::present_window(
                     &mut self.application,

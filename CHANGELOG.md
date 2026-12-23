@@ -5,6 +5,16 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A desktop window with a running animation no longer keeps a processor core
+  busy between frames: a page with only a progress indicator took about 16 ms
+  of CPU time per frame and takes 1 to 1.5 ms now.
+
+- An open menu or other popup costs much less while something beside it
+  animates. It is measured only when it changes, and a popup in a window of
+  its own, or the window it belongs to, is drawn only when its content
+  changes. With an open dropdown an animation ran at 30 frames per second and
+  keeps 60 now.
+
 - Popups in windows of their own (menus, dropdowns, dialogs with a shadow)
   draw their content in place. It was shifted by the popup's position in its
   owner, so a dropdown lost its first entries. A window that shows part of a

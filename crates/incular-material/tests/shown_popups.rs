@@ -172,3 +172,48 @@ fn a_tooltip_opens_again_after_it_closed() {
         assert_eq!(runtime.tree().element_count(), elements);
     }
 }
+
+/// A popup in a window of its own is drawn again only when its part of the
+/// scene differs from the last one, so an animation beside it must not
+/// touch that part.
+#[test]
+fn an_animation_beside_an_open_menu_leaves_the_menu_unchanged() {
+    use incular_rendering::{DisplayList, PaintCommand};
+    // More entries than fit, so that the menu scrolls.
+    let menu = DropdownButton::new(
+        (0..30).map(|i| DropdownMenuItem::label(format!("Entry {i}")).value(i)),
+    )
+    .on_changed(|_| {});
+    let page = Column::new([
+        Widget::from(menu),
+        incular_material::CircularProgressIndicator::new().into(),
+    ]);
+    let mut runtime = mount(page);
+    click(&mut runtime, Offset::new(20., 15.));
+    assert!(shows(&runtime, "Entry 1"));
+    let mut now = std::time::Instant::now();
+    let mut split = |runtime: &mut Runtime| -> (DisplayList, DisplayList) {
+        now += std::time::Duration::from_millis(40);
+        let (list, _) = runtime
+            .run_frame_at(Constraints::tight(Size::new(400., 600.)), now)
+            .expect("frame");
+        let open = list
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::PushSurfacePartition { id } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let (page, popups) = list.detach_surface_partitions(&open);
+        (page, popups.into_values().next().expect("an open menu"))
+    };
+    // The press on the button fades out first.
+    for _ in 0..30 {
+        split(&mut runtime);
+    }
+    let (page, menu) = split(&mut runtime);
+    let (next_page, next_menu) = split(&mut runtime);
+    assert_ne!(page, next_page, "the indicator turns");
+    assert_eq!(menu, next_menu);
+}

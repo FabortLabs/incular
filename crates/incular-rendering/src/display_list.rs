@@ -807,6 +807,24 @@ impl DisplayList {
         self.revision
     }
 
+    /// Publishes this list as the scene that follows `previous` on a surface:
+    /// it gets a [`Self::revision`], the one of `previous` when both record
+    /// the same commands, so a renderer can leave an unchanged surface alone.
+    ///
+    /// This is for a scene put together from the commands of others, such as
+    /// a part [`Self::detach_surface_partitions`] split off. A list that
+    /// already has a revision keeps it.
+    #[must_use]
+    pub fn published_after(mut self, previous: &Self) -> Self {
+        if self.revision.is_none() {
+            self.revision = previous
+                .revision
+                .filter(|_| self.slots.is_none() && previous.slots.is_none() && self == *previous)
+                .or_else(|| Some(SceneRevision::next()));
+        }
+        self
+    }
+
     pub(crate) fn set_revision(&mut self, revision: SceneRevision) {
         self.revision = Some(revision);
     }

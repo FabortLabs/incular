@@ -54,6 +54,9 @@ pub(crate) struct NativeWindowState {
     /// a move, a resize or a change of the displays asks again.
     pub(crate) transient_bounds_published: bool,
     pub(crate) surface: HostSurface,
+    /// What this window last showed beside popups in windows of their own;
+    /// empty while it has none.
+    pub(crate) scene_beside_popups: incular_rendering::DisplayList,
     pub(crate) input: WindowInputState,
     pub(crate) native_cursor: NativeCursorCoordinator,
     pub(crate) environment: DesktopEnvironmentProvider,

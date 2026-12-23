@@ -87,3 +87,24 @@ fn recording_into_a_published_scene_clears_its_revision() {
     // The published list itself is untouched by its clones' edits.
     assert!(published.revision().is_some());
 }
+
+#[test]
+fn a_scene_put_together_again_keeps_its_revision_while_it_is_equal() {
+    let first = picture(Color::WHITE).published_after(&DisplayList::new());
+    assert!(first.revision().is_some());
+    let same = picture(Color::WHITE).published_after(&first);
+    assert_eq!(same.revision(), first.revision());
+    let changed = picture(Color::BLACK).published_after(&same);
+    assert!(changed.revision().is_some());
+    assert_ne!(changed.revision(), first.revision());
+    // Not equal to a list that was never published, and a flattened scene
+    // keeps the revision of its tree.
+    let fresh = picture(Color::BLACK).published_after(&picture(Color::BLACK));
+    assert_ne!(fresh.revision(), changed.revision());
+    let (mut tree, _, _) = tree();
+    let scene = tree.flatten();
+    assert_eq!(
+        scene.clone().published_after(&first).revision(),
+        scene.revision()
+    );
+}

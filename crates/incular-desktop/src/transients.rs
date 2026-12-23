@@ -592,7 +592,8 @@ impl TransientContext<'_> {
         };
         // The partition keeps its scene coordinates; the window shows the
         // scene from the popup's corner on.
-        state.display_list = list.clone();
+        // An unchanged popup is not drawn again with its owner.
+        state.display_list = list.clone().published_after(&state.display_list);
         state
             .renderer
             .set_scene_origin(state.snapshot.content_offset());
