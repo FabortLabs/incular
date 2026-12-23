@@ -9,13 +9,12 @@ use std::{
     any::{Any, TypeId},
     cell::{Cell, OnceCell, RefCell},
     fmt,
-    rc::{Rc, Weak},
+    rc::Rc,
 };
 
 static NEXT_CONSUMER: IdGenerator = IdGenerator::new();
 static NEXT_ENVIRONMENT: IdGenerator = IdGenerator::new();
 use crate::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet};
-use crate::flagged_rc::FlaggedRc;
 use crate::reactivity::{
     DependencySource, SourceRegistration, SubscriptionObserver, TrackingGuard,
 };
@@ -152,6 +151,7 @@ impl Drop for CollectionGuard<'_> {
 
 #[derive(Default)]
 pub(crate) struct TrackerInner {
+    consumers: RefCell<ConsumerSlots>,
     /// Builds in progress, innermost last.
     collections: RefCell<Vec<Collection>>,
     dependencies: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
@@ -172,14 +172,52 @@ impl TrackerInner {
     /// Free places in a consumer's list worth a reallocation to give back.
     const SPARE_SOURCES: usize = 4;
 
-    /// Creates a consumer that lives as long as a context for it.
-    fn new_consumer(self: &Rc<Self>) -> FlaggedRc<ConsumerOwner> {
-        let owner = ConsumerOwner {
-            tracker: Rc::downgrade(self),
-            first: ConsumerId::new(),
-            paired: Cell::new(false),
+    /// Creates a consumer that lives as long as a context for it. The
+    /// returned place counts as held by one.
+    fn new_consumer(&self) -> ConsumerPlace {
+        ConsumerPlace {
+            slot: self.consumers.borrow_mut().insert(ConsumerId::new()),
+            second: false,
+        }
+    }
+
+    /// Counts another context for the consumer at `place`.
+    fn retain_consumer(&self, place: ConsumerPlace) {
+        let mut consumers = self.consumers.borrow_mut();
+        let entry = consumers.live_mut(place.slot);
+        entry.contexts = entry
+            .contexts
+            .checked_add(1)
+            .expect("fewer than 2^32 contexts for one consumer");
+    }
+
+    /// Ends the subscriptions at `place` with the last context for it.
+    fn release_consumer(&self, place: ConsumerPlace) {
+        let ended = {
+            let mut consumers = self.consumers.borrow_mut();
+            let entry = consumers.live_mut(place.slot);
+            entry.contexts -= 1;
+            (entry.contexts == 0).then(|| consumers.remove(place.slot))
         };
-        FlaggedRc::new(Rc::new(owner), false)
+        if let Some(entry) = ended {
+            self.clear_pair(entry);
+        }
+    }
+
+    fn consumer_id(&self, place: ConsumerPlace) -> ConsumerId {
+        let first = self.consumers.borrow().live(place.slot).first;
+        if place.second {
+            first.second_of_pair()
+        } else {
+            first
+        }
+    }
+
+    fn clear_pair(&self, entry: ConsumerEntry) {
+        self.clear(entry.first);
+        if entry.paired {
+            self.clear(entry.first.second_of_pair());
+        }
     }
 
     fn environment_source(&self, dependency: DependencyKey) -> DependencySource {
@@ -519,25 +557,74 @@ impl TrackerInner {
 }
 
 /// One consumer or a pair of them, shared by every context for them.
-/// Dropping the last of these contexts ends the subscriptions.
-struct ConsumerOwner {
-    tracker: Weak<TrackerInner>,
+#[derive(Clone, Copy)]
+struct ConsumerEntry {
     first: ConsumerId,
+    contexts: u32,
     /// Whether the second consumer of the pair is in use too.
-    paired: Cell<bool>,
+    paired: bool,
 }
-impl ConsumerOwner {
-    fn clear(&self, tracker: &TrackerInner) {
-        tracker.clear(self.first);
-        if self.paired.get() {
-            tracker.clear(self.first.second_of_pair());
+
+/// Where a tracker keeps a consumer, and which one of its pair is meant.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ConsumerPlace {
+    slot: u32,
+    second: bool,
+}
+
+enum ConsumerSlot {
+    Live(ConsumerEntry),
+    Free { next: Option<u32> },
+}
+
+/// The consumers of one tracker. Every element has a pair, so they share a
+/// list instead of an allocation each.
+#[derive(Default)]
+struct ConsumerSlots {
+    slots: Vec<ConsumerSlot>,
+    first_free: Option<u32>,
+}
+
+impl ConsumerSlots {
+    /// Adds a consumer held by one context.
+    fn insert(&mut self, first: ConsumerId) -> u32 {
+        let entry = ConsumerSlot::Live(ConsumerEntry {
+            first,
+            contexts: 1,
+            paired: false,
+        });
+        let Some(slot) = self.first_free else {
+            let slot = u32::try_from(self.slots.len()).expect("fewer than 2^32 consumers");
+            self.slots.push(entry);
+            return slot;
+        };
+        let ConsumerSlot::Free { next } = std::mem::replace(&mut self.slots[slot as usize], entry)
+        else {
+            unreachable!("the free list holds free places only");
+        };
+        self.first_free = next;
+        slot
+    }
+
+    fn remove(&mut self, slot: u32) -> ConsumerEntry {
+        let next = self.first_free.replace(slot);
+        match std::mem::replace(&mut self.slots[slot as usize], ConsumerSlot::Free { next }) {
+            ConsumerSlot::Live(entry) => entry,
+            ConsumerSlot::Free { .. } => unreachable!("a consumer ends once"),
         }
     }
-}
-impl Drop for ConsumerOwner {
-    fn drop(&mut self) {
-        if let Some(tracker) = self.tracker.upgrade() {
-            self.clear(&tracker);
+
+    fn live(&self, slot: u32) -> &ConsumerEntry {
+        match &self.slots[slot as usize] {
+            ConsumerSlot::Live(entry) => entry,
+            ConsumerSlot::Free { .. } => unreachable!("a context keeps its consumer"),
+        }
+    }
+
+    fn live_mut(&mut self, slot: u32) -> &mut ConsumerEntry {
+        match &mut self.slots[slot as usize] {
+            ConsumerSlot::Live(entry) => entry,
+            ConsumerSlot::Free { .. } => unreachable!("a context keeps its consumer"),
         }
     }
 }
@@ -731,12 +818,22 @@ thread_local! {
 
 /// A scoped build context. Cloning a context keeps the same consumer identity;
 /// [`BuildContext::for_related_consumer`] creates a distinct one.
-#[derive(Clone)]
 pub struct BuildContext {
-    /// Flagged when this context is for the second consumer of a pair. Every
-    /// element holds two contexts, so they carry no field for it.
-    consumer: FlaggedRc<ConsumerOwner>,
+    /// Counted by the tracker, once for every context that holds it.
+    consumer: ConsumerPlace,
     environment: Rc<Environment>,
+}
+
+impl Clone for BuildContext {
+    fn clone(&self) -> Self {
+        self.in_environment(self.environment.clone())
+    }
+}
+
+impl Drop for BuildContext {
+    fn drop(&mut self) {
+        self.tracker().release_consumer(self.consumer);
+    }
 }
 
 impl fmt::Debug for BuildContext {
@@ -758,6 +855,16 @@ impl Default for BuildContext {
 impl BuildContext {
     fn tracker(&self) -> &Rc<TrackerInner> {
         &self.environment.tracker
+    }
+
+    /// Another context for this one's consumer. `environment` must belong to
+    /// the same tracker.
+    fn in_environment(&self, environment: Rc<Environment>) -> Self {
+        self.tracker().retain_consumer(self.consumer);
+        Self {
+            consumer: self.consumer,
+            environment,
+        }
     }
 
     /// Creates an empty root context with a fresh dependency consumer.
@@ -787,32 +894,36 @@ impl BuildContext {
     #[doc(hidden)]
     #[must_use]
     pub fn for_paired_consumer(&self, first: &Self) -> Self {
-        debug_assert!(!first.consumer.flag(), "pairs do not nest");
-        debug_assert!(
+        debug_assert!(!first.consumer.second, "pairs do not nest");
+        assert!(
             Rc::ptr_eq(self.tracker(), first.tracker()),
             "a pair shares its dependency tracker"
         );
-        let already_paired = first.consumer.paired.replace(true);
+        let mut paired = first.in_environment(self.environment.clone());
+        paired.consumer.second = true;
+        let already_paired = {
+            let mut consumers = self.tracker().consumers.borrow_mut();
+            let entry = consumers.live_mut(first.consumer.slot);
+            std::mem::replace(&mut entry.paired, true)
+        };
         debug_assert!(!already_paired, "a consumer is paired at most once");
-        Self {
-            consumer: first.consumer.with_flag(true),
-            environment: self.environment.clone(),
-        }
+        paired
     }
 
     /// Keeps this context's consumer and its subscriptions, but looks up
     /// inherited values where `place` does. Both contexts must come from the
     /// same root.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the contexts come from different roots.
     #[must_use]
     pub fn moved_to(&self, place: &Self) -> Self {
-        debug_assert!(
+        assert!(
             Rc::ptr_eq(self.tracker(), place.tracker()),
             "a consumer stays with its dependency tracker"
         );
-        Self {
-            consumer: self.consumer.clone(),
-            environment: place.environment.clone(),
-        }
+        self.in_environment(place.environment.clone())
     }
 
     /// Whether both consumers resolve inherited values from the same scope.
@@ -836,21 +947,14 @@ impl BuildContext {
     /// Returns the identity used for dependency invalidation.
     #[must_use]
     pub fn consumer_id(&self) -> ConsumerId {
-        if self.consumer.flag() {
-            self.consumer.first.second_of_pair()
-        } else {
-            self.consumer.first
-        }
+        self.tracker().consumer_id(self.consumer)
     }
 
     /// Creates a child environment. Values in the child shadow values in its
     /// parent while keeping the same dependency tracker and consumer.
     #[must_use]
     pub fn child(&self) -> Self {
-        Self {
-            consumer: self.consumer.clone(),
-            environment: Environment::child(&self.environment),
-        }
+        self.in_environment(Environment::child(&self.environment))
     }
 
     /// Creates a child context with one inherited value.
@@ -1288,17 +1392,24 @@ impl BuildContext {
     /// the guard is alive are associated with this context's consumer.
     #[must_use]
     pub fn enter(&self) -> ContextGuard {
+        let mut guard = self.enter_as(self.consumer_id());
+        guard.context = Some(self.clone());
+        guard
+    }
+
+    /// Enters the scope of `consumer`, this context's own, without holding
+    /// it: the caller keeps the context for as long as the guard.
+    fn enter_as(&self, consumer: ConsumerId) -> ContextGuard {
         ACTIVE_SCOPES.with(|scopes| {
             scopes.borrow_mut().push(ActiveScope {
                 tracker: self.tracker().clone(),
-                consumer: self.consumer_id(),
+                consumer,
             });
         });
         ContextGuard {
-            active: true,
-            _consumer: self.consumer.clone(),
+            context: None,
             _read_only: crate::reactivity::ReadOnlyGuard::enter(),
-            _tracking: TrackingGuard::enter_context(self.tracker().clone(), self.consumer_id()),
+            _tracking: TrackingGuard::enter_context(self.tracker().clone(), consumer),
         }
     }
 
@@ -1311,16 +1422,18 @@ impl BuildContext {
     /// Clears old dependencies, enters the build scope, and invokes the
     /// callback. This is the normal runtime integration point.
     pub fn build<R>(&self, callback: impl FnOnce(&BuildContext) -> R) -> R {
-        let _collection = self.tracker().recollect(self.consumer_id());
-        let _guard = self.enter();
+        let consumer = self.consumer_id();
+        let _collection = self.tracker().recollect(consumer);
+        let _guard = self.enter_as(consumer);
         callback(self)
     }
 
     /// Runs a closure in a fresh dependency collection. Use [`BuildContext::build`]
     /// when the callback needs the context as an argument.
     pub fn run<R>(&self, callback: impl FnOnce() -> R) -> R {
-        let _collection = self.tracker().recollect(self.consumer_id());
-        let _guard = self.enter();
+        let consumer = self.consumer_id();
+        let _collection = self.tracker().recollect(consumer);
+        let _guard = self.enter_as(consumer);
         callback()
     }
 
@@ -1338,9 +1451,10 @@ impl BuildContext {
     /// context for a pair ends them by itself when dropped.
     #[doc(hidden)]
     pub fn retire_pair(first: Self, second: Self) {
-        debug_assert!(first.consumer.ptr_eq(&second.consumer));
-        if first.consumer.strong_count() > 2 {
-            first.consumer.clear(first.tracker());
+        debug_assert_eq!(first.consumer.slot, second.consumer.slot);
+        let entry = *first.tracker().consumers.borrow().live(first.consumer.slot);
+        if entry.contexts > 2 {
+            first.tracker().clear_pair(entry);
         }
     }
 
@@ -1412,20 +1526,20 @@ impl BuildContext {
 
 /// Restores the previous active build scope when dropped.
 pub struct ContextGuard {
-    active: bool,
-    _consumer: FlaggedRc<ConsumerOwner>,
+    /// Keeps the consumer of a scope that may outlive its context.
+    context: Option<BuildContext>,
     _tracking: TrackingGuard,
     _read_only: crate::reactivity::ReadOnlyGuard,
 }
 
 impl Drop for ContextGuard {
     fn drop(&mut self) {
-        if self.active {
-            ACTIVE_SCOPES.with(|scopes| {
-                let _ = scopes.borrow_mut().pop();
-            });
-            self.active = false;
-        }
+        ACTIVE_SCOPES.with(|scopes| {
+            let _ = scopes.borrow_mut().pop();
+        });
+        // Its last context may end subscriptions, so only once the scopes
+        // are no longer borrowed.
+        drop(self.context.take());
     }
 }
 

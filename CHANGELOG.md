@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Every element takes one allocation less, 10 of about 80 for a button.
+  `BuildContext::moved_to` now also panics in release builds when the two
+  contexts come from different roots.
+
 - A desktop window with a running animation no longer keeps a processor core
   busy between frames: a page with only a progress indicator took about 16 ms
   of CPU time per frame and takes 1 to 1.5 ms now.

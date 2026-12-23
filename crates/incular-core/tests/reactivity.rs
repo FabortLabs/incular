@@ -552,3 +552,30 @@ fn a_rebuild_that_unwinds_or_nests_keeps_only_its_own_reads() {
     });
     assert_eq!(observed(), (7..40).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_consumer_starts_without_the_subscriptions_of_one_that_ended() {
+    let root = BuildContext::new();
+    let source = DependencySource::default();
+    let mut seen = vec![root.consumer_id()];
+    for _ in 0..3 {
+        let (first, second) = (root.for_related_consumer(), root.for_related_consumer());
+        let paired = root.for_paired_consumer(&second);
+        for context in [&first, &second, &paired] {
+            assert!(!seen.contains(&context.consumer_id()), "identities are new");
+            assert_eq!(context.dependency_count(), 0);
+            assert!(!context.is_dirty());
+            context.retain_inherited_source(&source);
+            seen.push(context.consumer_id());
+        }
+        source.notify();
+        assert!(first.is_dirty() && second.is_dirty() && paired.is_dirty());
+        assert!(!root.is_dirty());
+        // The places come back in another order than they were given out.
+        drop(first);
+        assert_eq!(source.subscriber_count(), 2);
+        drop((second, paired));
+        assert_eq!(source.subscriber_count(), 0);
+    }
+    assert!(!root.has_dirty_consumers());
+}
