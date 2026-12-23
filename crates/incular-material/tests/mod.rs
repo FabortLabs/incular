@@ -56,6 +56,8 @@ mod scaffold_insets;
 mod scaffold_safe_area;
 #[path = "selection_metrics.rs"]
 mod selection_metrics;
+#[path = "shown_popups.rs"]
+mod shown_popups;
 #[path = "sliver_app_bar.rs"]
 mod sliver_app_bar;
 #[path = "sliver_app_bar_collapse.rs"]
