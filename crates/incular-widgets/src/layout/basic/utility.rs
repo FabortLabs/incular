@@ -23,6 +23,23 @@ impl KeyedSubtree {
             child: child.into(),
         }
     }
+
+    /// Gives each item without a key one from its position, counted from
+    /// `base_index`, so that no two items share a key.
+    #[must_use]
+    pub fn ensure_unique_keys(
+        items: impl IntoIterator<Item = Widget>,
+        base_index: u64,
+    ) -> Vec<Widget> {
+        items
+            .into_iter()
+            .zip(base_index..)
+            .map(|(item, index)| match item.key() {
+                Some(_) => item,
+                None => item.with_key(index),
+            })
+            .collect()
+    }
 }
 
 impl From<KeyedSubtree> for Widget {

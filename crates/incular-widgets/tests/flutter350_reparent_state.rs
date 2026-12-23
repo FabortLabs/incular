@@ -10,7 +10,8 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size};
 use incular_widgets::{
-    Center, ColoredBox, Directionality, GlobalKey, ListView, SizedBox, Stack, Widget,
+    Center, ColoredBox, Directionality, GlobalKey, Key, KeyedSubtree, ListView, SizedBox, Stack,
+    Widget,
     internal::{ElementId, WidgetTree},
 };
 
@@ -527,4 +528,25 @@ fn keyed_state_survives_reparenting_between_build_and_a_late_layout_builder() {
     let unkeyed = tree.element_with_key(&"unkeyed leaf".into()).unwrap();
     assert!(beneath(&tree, unkeyed, ids[0]));
     assert!(tree.element_with_key(&"D leaf".into()).is_none());
+}
+
+#[test]
+fn a_list_gives_keys_only_to_the_items_without_one() {
+    let items = [
+        Widget::from(SizedBox::shrink()),
+        Widget::from(SizedBox::shrink()).with_key("named"),
+        Widget::from(SizedBox::shrink()),
+    ];
+    let keys: Vec<_> = KeyedSubtree::ensure_unique_keys(items, 10)
+        .iter()
+        .map(|item| item.key().cloned())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            Some(Key::from(10)),
+            Some(Key::from("named")),
+            Some(Key::from(12))
+        ]
+    );
 }
