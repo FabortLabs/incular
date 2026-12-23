@@ -228,12 +228,9 @@ impl DesktopHost {
     }
 
     pub(super) fn reposition_native_auxiliary_children(&mut self, owner: WindowId) {
+        self.settle_satellites(owner);
         for id in self.application.auxiliary_window_ids(owner) {
-            if self.application.window_kind(id) == Some(WindowKind::Satellite) {
-                self.follow_parent(id);
-            } else {
-                self.reposition_native_auxiliary(id);
-            }
+            self.reposition_native_auxiliary(id);
         }
     }
 }

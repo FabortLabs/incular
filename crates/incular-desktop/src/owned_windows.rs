@@ -28,6 +28,14 @@ pub(crate) struct Ownership {
     /// Where a satellite sits relative to its parent, once it was placed.
     offset: Option<Offset>,
     followed_at: Option<Instant>,
+    /// The client origin this window's satellites were last placed against.
+    /// `None` until the window shows: before that, its window manager has
+    /// yet to give it a place.
+    ///
+    /// A satellite's own place is measured against this instead of asking
+    /// where its parent is now. The parent may have moved on before the host
+    /// hears about either move.
+    settled_origin: Option<PhysicalScreenPosition>,
 }
 
 /// A satellite's outer origin, given its logical offset from its parent's
@@ -326,14 +334,56 @@ impl DesktopHost {
         let Some(&native_id) = self.native_ids.get(&id) else {
             return;
         };
-        let offset = self
-            .windows
-            .get(&native_id)
-            // Until it shows, its placement decides where it goes.
-            .filter(|state| state.reveal_deadline.is_none())
-            .and_then(|state| self.offset_from_parent(id, &state.window));
-        if let (Some(offset), Some(state)) = (offset, self.windows.get_mut(&native_id)) {
-            state.ownership.offset = Some(offset);
+        let parent = self
+            .application
+            .window_parent(id)
+            .and_then(|parent| self.windows.get(self.native_ids.get(&parent)?))
+            .and_then(|parent| {
+                Some((
+                    parent.ownership.settled_origin?,
+                    parent.window.scale_factor(),
+                ))
+            });
+        let Some(state) = self.windows.get_mut(&native_id) else {
+            return;
+        };
+        // Until it shows, its placement decides where it goes.
+        if state.reveal_deadline.is_none() {
+            state.ownership.offset = parent.and_then(|(origin, scale)| {
+                satellite_offset(origin, frame_origin(&state.window)?, scale)
+            });
+        }
+    }
+
+    /// Notes where a window is now, and moves its satellites along.
+    pub(crate) fn settle_satellites(&mut self, owner: WindowId) {
+        let Some(state) = self
+            .native_ids
+            .get(&owner)
+            .and_then(|native| self.windows.get_mut(native))
+        else {
+            return;
+        };
+        if state.window.is_visible() == Some(false) || is_minimized(&state.window) {
+            return;
+        }
+        state.ownership.settled_origin = client_origin(&state.window);
+        for id in self.application.auxiliary_window_ids(owner) {
+            if self.is_satellite(id) {
+                self.follow_parent(id);
+            }
+        }
+    }
+
+    /// Settles a window that has just been given its first place.
+    pub(crate) fn settle_if_new(&mut self, owner: WindowId) {
+        let new = self
+            .native_ids
+            .get(&owner)
+            .and_then(|native| self.windows.get(native))
+            .is_some_and(|state| state.ownership.settled_origin.is_none());
+        if new {
+            self.settle_satellites(owner);
         }
     }
 
@@ -350,8 +400,9 @@ impl DesktopHost {
         }
     }
 
-    /// Moves a satellite back to its place beside a parent that moved.
-    pub(crate) fn follow_parent(&mut self, id: WindowId) {
+    /// Moves a satellite back to its place beside a parent that moved. One
+    /// that waited for its parent to show stays where it is.
+    fn follow_parent(&mut self, id: WindowId) {
         let Some(&native_id) = self.native_ids.get(&id) else {
             return;
         };
@@ -359,19 +410,16 @@ impl DesktopHost {
             .application
             .window_parent(id)
             .and_then(|parent| self.native_window(parent))
-            .filter(|parent| !is_minimized(parent))
             .and_then(|parent| Some((client_origin(parent)?, parent.scale_factor())));
-        let Some((origin, scale)) = target else {
-            return;
-        };
-        let Some(state) = self.windows.get_mut(&native_id) else {
-            return;
-        };
-        let Some(target) = state
-            .ownership
-            .offset
-            .and_then(|offset| satellite_origin(origin, offset, scale))
+        let (Some((origin, scale)), Some(state)) = (target, self.windows.get_mut(&native_id))
         else {
+            return;
+        };
+        let Some(offset) = state.ownership.offset else {
+            self.remember_satellite_offset(id);
+            return;
+        };
+        let Some(target) = satellite_origin(origin, offset, scale) else {
             return;
         };
         // AppKit moves child windows along by itself.

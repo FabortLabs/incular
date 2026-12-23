@@ -1476,6 +1476,7 @@ impl DesktopHost {
     }
 
     fn publish_window_state(&mut self, id: IncularWindowId) {
+        self.settle_if_new(id);
         let Some(native_id) = self.native_ids.get(&id).copied() else {
             return;
         };
