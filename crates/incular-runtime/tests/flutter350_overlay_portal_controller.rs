@@ -490,6 +490,33 @@ fn positioned_popup_keeps_its_origin_while_its_explicit_size_changes() {
     assert_eq!(geometry.size, Size::new(50., 50.));
 }
 
+/// Flutter's overlay is a `Stack`, so a `Positioned` overlay child needs no
+/// placement of its own.
+#[test]
+fn a_positioned_overlay_child_places_itself_in_the_overlay() {
+    use incular_widgets::{Align, Alignment, Positioned};
+
+    let controller = OverlayPortalController::new();
+    controller.show();
+    let portal = OverlayPortal::new(SizedBox::square(20.))
+        .controller(controller.clone())
+        .overlay_child(
+            Positioned::new(Widget::box_(Size::new(30., 40.), FIRST).with_key("popup"))
+                .right(10.)
+                .top(25.),
+        );
+    let scene = Align::new(Alignment::BOTTOM_LEFT, portal);
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    frame(&mut runtime, Size::new(800., 600.));
+    let popup = runtime
+        .tree()
+        .element_with_key(&Key::from("popup"))
+        .unwrap();
+    let bounds = runtime.tree().element_bounds(popup).unwrap();
+    assert_eq!(bounds.origin, Offset::new(760., 25.));
+    assert_eq!(bounds.size, Size::new(30., 40.));
+}
+
 #[test]
 fn moving_positioned_one_pixel_popup_updates_hits_without_leaving_a_stale_region() {
     use incular_widgets::{Positioned, Stack};

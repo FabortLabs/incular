@@ -6,12 +6,6 @@ the workaround DevTools uses today.
 
 ## Widgets and controls
 
-- **`OverlayPortal` overlay children can't be `Positioned`.** Flutter's
-  overlay theatre is a Stack, so a `Positioned` overlay child places itself.
-  Incular wraps every popup in its own `Positioned` for role-based transient
-  placement, so a user `Positioned` reports competing parent data. Location:
-  `incular-widgets/src/navigation_scopes.rs` (`OverlayPortal::build`).
-  Workaround: size the popup and let `placement` position it.
 - **`ActionSurface` ignores `padding` when `content` is set.** The padding
   only applies to the label path, and an `Align` in `content` fills the whole
   available width. Every custom-content button therefore has to pad and size
@@ -32,28 +26,8 @@ the workaround DevTools uses today.
 - **Small built-in icon set.** `widgets::internal::icons` has only chevrons,
   check, close, plus and minus. Workaround: `views::icons`, stroked Lucide-style
   paths drawn on a `Canvas`.
-- **No clipboard access from widget callbacks.** `Runtime::set_clipboard_text`
-  needs `&mut Runtime`, which button callbacks do not get. Workaround: a
-  channel drained by a UI-thread task (`views::clipboard`).
 - **Prelude name clash.** `incular::prelude::Key` is the widget-key trait, so
   the keyboard key must be spelled `incular::core::KeyboardKey`.
-
-## Focus
-
-- **Focus is lost when the focused element unmounts.** After the focused
-  widget (a tree list, a search field) leaves the tree, nothing is focused
-  and no `KeyboardListener` receives keys, so application shortcuts stop
-  working. Flutter moves focus to the enclosing scope. Workaround: DevTools
-  re-requests its root focus node on every view switch and when dialogs
-  close.
-
-- **A `GestureDetector` around a text editor takes its clicks.** The detector
-  joins the press, `Runtime` returns before the editor's own handling
-  (`incular-runtime/src/frame.rs`, after
-  `dispatch_pointer_gesture_raw_with_selection_drag`), and the editor gets no
-  focus or caret. In Flutter the editor's recognizers win the arena as the
-  innermost ones. Workaround: watch the tap with
-  `incular_widgets::internal::observe_taps`, as Material's `TextField` does.
 
 ## Performance
 

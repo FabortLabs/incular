@@ -343,6 +343,8 @@ impl OverlayPortal {
 
     /// Builds overlay content only while visible, in the declaration's
     /// inherited context with insets from its target [`OverlayHost`].
+    /// Content that returns a [`Positioned`] to place itself needs
+    /// [`Self::overlay_child_layout_builder`].
     #[must_use]
     pub fn overlay_child_builder(
         self,
@@ -420,9 +422,15 @@ impl OverlayPortal {
         self
     }
 
+    /// Sets the overlay content. A [`Positioned`] places itself in the
+    /// overlay, as in Flutter; anything else goes where the placement puts it.
     #[must_use]
     pub fn overlay_child(mut self, overlay: impl Into<Widget>) -> Self {
-        self.overlay_child = Some(overlay.into());
+        let overlay = overlay.into();
+        if matches!(overlay.kind(), crate::WidgetKind::Positioned { .. }) {
+            return self.overlay_child_layout_builder(move |_, _| overlay.clone());
+        }
+        self.overlay_child = Some(overlay);
         self
     }
 

@@ -408,3 +408,57 @@ fn a_previously_skipped_autofocus_is_reconsidered_only_after_a_keyed_move() {
         }
     }
 }
+
+/// Flutter's `FocusAttachment.detach` hands the focus of a removed node to
+/// the one focused before it in the scope, or else to the scope, so what
+/// listens above the scope still hears the keyboard.
+#[test]
+fn the_enclosing_scope_takes_the_focus_of_a_removed_child() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey};
+    use incular_widgets::KeyboardListener;
+    use std::{cell::Cell, rc::Rc};
+
+    let scope = FocusScopeNode::new();
+    let [first, second] = std::array::from_fn(|_| FocusNode::new());
+    let keys = Rc::new(Cell::new(0));
+    let scene = |count: usize| {
+        let children: Vec<Widget> = [&first, &second][..count]
+            .iter()
+            .map(|node| leaf(node, false).into())
+            .collect();
+        let keys = keys.clone();
+        Widget::from(
+            KeyboardListener::new(FocusScope::new(Column::new(children)).node(scope.clone()))
+                .on_key_event(move |_| {
+                    keys.set(keys.get() + 1);
+                    true
+                }),
+        )
+    };
+    let mut runtime = Runtime::new(scene(2)).unwrap();
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    first.request_focus();
+    frame(&mut runtime);
+    second.request_focus();
+    frame(&mut runtime);
+    assert!(second.has_primary_focus());
+
+    let press = |runtime: &mut Runtime| {
+        let key = KeyboardKey::Character("k".to_owned());
+        runtime.dispatch_keyboard_event(KeyboardEvent::key_down(key.clone(), Code::KeyK));
+        runtime.dispatch_keyboard_event(KeyboardEvent::key_up(key, Code::KeyK));
+        keys.take()
+    };
+    assert_eq!(press(&mut runtime), 2);
+
+    runtime.schedule_update(root, scene(1)).unwrap();
+    frame(&mut runtime);
+    assert!(first.has_primary_focus());
+    assert_eq!(press(&mut runtime), 2);
+
+    runtime.schedule_update(root, scene(0)).unwrap();
+    frame(&mut runtime);
+    assert!(scope.has_primary_focus());
+    assert_eq!(press(&mut runtime), 2);
+}
