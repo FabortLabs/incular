@@ -407,10 +407,7 @@ impl Button {
             Duration::from_millis(50)
         };
         let highlight_color = ink.follow(overlay, fade);
-        let mut border_decoration = BoxDecoration::new().border_radius(radius);
-        if has_visible_border(&border) {
-            border_decoration = border_decoration.border(border);
-        }
+        let has_border = has_visible_border(&border);
         // Ink splashes (Flutter `InkWell` with `ButtonStyle.splashFactory`) in
         // the overlay's pressed color, clipped to the shape and painted under
         // the content, as `Material` paints its ink features before its child.
@@ -420,10 +417,19 @@ impl Button {
                 .resolve_overlay_color(state | ControlState::PRESSED, theme);
             splashes.handle(events, splash, color);
         }
-        let mut content_layer = Container::new()
-            .padding(padding)
-            .decoration(border_decoration)
-            .child(content);
+        let mut content_layer = Container::new().padding(padding).child(content);
+        // A box that may draw a border later keeps the element of what it
+        // holds. A plain label has no state to lose, and without a border
+        // per state the box would stay empty.
+        let plain_label =
+            self.child.is_none() && self.icon.is_none() && self.style.foreground_builder.is_none();
+        if has_border || self.style.side.is_some() || !plain_label {
+            let mut decoration = BoxDecoration::new().border_radius(radius);
+            if has_border {
+                decoration = decoration.border(border);
+            }
+            content_layer = content_layer.decoration(decoration);
+        }
         if !shrink_wrap {
             content_layer =
                 content_layer.alignment(self.style.alignment.unwrap_or(Alignment::CENTER));
