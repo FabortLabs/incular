@@ -10,7 +10,7 @@ mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
-mod settings_listener;
+mod system_listener;
 
 pub use incular_desktop::RunError;
 
@@ -116,15 +116,7 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
     fn windows_message_hook(
         &self,
     ) -> Option<Box<dyn FnMut(*const std::ffi::c_void) -> bool + 'static>> {
-        let mut environment = self.environment.message_hook();
-        let mut pointer = self.pointer.message_hook();
-        Some(Box::new(move |message| {
-            // Both hooks are observation-only. Evaluate both even if one ever
-            // grows a consuming case so input/settings capture cannot starve.
-            let pointer_handled = pointer(message);
-            let environment_handled = environment(message);
-            pointer_handled || environment_handled
-        }))
+        Some(self.pointer.message_hook())
     }
 
     fn take_native_pointer_sample(

@@ -21,6 +21,14 @@ a version and date when publishing.
 - **Breaking (`incular-core`):** `Invalidation` (`DirtyFlags`) is stored in a
   `u8` instead of a `u16`. Only code that uses its raw `bits` changes.
 
+- **`incular-windows`:** the application lifecycle follows the system, as on
+  macOS: `Active` and `Inactive` when the user switches to or away from the
+  app, `Suspended` and `Resumed` when the computer sleeps and wakes. Before,
+  an app kept the state it was launched in, often `Inactive`, which also took
+  the focus from an autofocused widget at launch. As in Flutter,
+  switching away takes the keyboard focus from the focused widget and
+  switching back returns it. Restoration data is saved before sleep.
+
 - **Breaking (`incular-text`):** `TextClusterSpan` takes 16 bytes instead of
   20, which every character of a document or code editor saves. Build one
   with `TextClusterSpan::new(start..end, left, right, rtl)`, change its bytes

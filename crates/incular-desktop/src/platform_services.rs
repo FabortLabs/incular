@@ -106,9 +106,10 @@ pub trait DesktopPlatformServices {
         &DefaultDesktopPlatformServices
     }
 
-    /// Win32 exposes several relevant preference/lifecycle notifications only
-    /// on the application message queue. The facade may install a Winit message
-    /// hook that records those events into its own thread-safe provider state.
+    /// Win32 posts some native input details only to the application message
+    /// queue. The facade may install a Winit message hook that records them
+    /// into its own thread-safe provider state. Messages Windows sends rather
+    /// than posts, such as activation and power changes, never reach the hook.
     /// The shared shell still owns the event loop and never interprets Win32
     /// payloads itself.
     #[cfg(target_os = "windows")]

@@ -1,4 +1,4 @@
-use crate::settings_listener::{SettingsChange, SettingsListener};
+use crate::system_listener::{SystemChange, SystemListener};
 use incular_config::InputCapabilities;
 use incular_platform::{
     PlatformLifecycle, SystemEnvironmentPreferences, canonicalize_system_locales,
@@ -12,11 +12,9 @@ use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings, cor
 use windows_sys::Win32::UI::{
     Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
     WindowsAndMessaging::{
-        GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, MSG, NID_EXTERNAL_PEN,
-        NID_EXTERNAL_TOUCH, NID_INTEGRATED_PEN, NID_INTEGRATED_TOUCH, PBT_APMRESUMEAUTOMATIC,
-        PBT_APMRESUMECRITICAL, PBT_APMRESUMESTANDBY, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
-        SM_DIGITIZER, SM_MOUSEPRESENT, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-        SystemParametersInfoW, WM_ACTIVATEAPP, WM_POWERBROADCAST,
+        GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, NID_EXTERNAL_PEN,
+        NID_EXTERNAL_TOUCH, NID_INTEGRATED_PEN, NID_INTEGRATED_TOUCH, SM_DIGITIZER,
+        SM_MOUSEPRESENT, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
     },
 };
 
@@ -32,7 +30,7 @@ struct Inner {
     suspended: AtomicBool,
     lifecycle: Mutex<VecDeque<PlatformLifecycle>>,
     text_scale_watch: Mutex<Option<TextScaleWatch>>,
-    settings_listener: Mutex<Option<SettingsListener>>,
+    system_listener: Mutex<Option<SystemListener>>,
 }
 
 struct TextScaleWatch {
@@ -49,6 +47,61 @@ impl Drop for TextScaleWatch {
     }
 }
 
+impl Inner {
+    fn note(&self, change: SystemChange) {
+        match change {
+            SystemChange::Displays => self.displays_dirty.store(true, Ordering::Release),
+            SystemChange::Preferences => {
+                // The work area is a setting, so a settings change may move
+                // a taskbar as well.
+                self.displays_dirty.store(true, Ordering::Release);
+                self.settings_dirty.store(true, Ordering::Release);
+            }
+            SystemChange::Activated(active) => {
+                let changed = self.active.swap(active, Ordering::AcqRel) != active;
+                if !self.suspended.load(Ordering::Acquire) {
+                    if changed {
+                        self.report(if active {
+                            PlatformLifecycle::Active
+                        } else {
+                            PlatformLifecycle::Inactive
+                        });
+                    }
+                } else if active {
+                    // Someone is using the application, so the computer is
+                    // awake whether or not Windows said so.
+                    self.wake_up();
+                }
+            }
+            SystemChange::Suspending => {
+                if !self.suspended.swap(true, Ordering::AcqRel) {
+                    self.report(PlatformLifecycle::Suspended);
+                }
+            }
+            SystemChange::Resumed => self.wake_up(),
+        }
+    }
+
+    /// Leaves the suspended state for the one the application is in now: the
+    /// user may have switched away as the computer went to sleep.
+    fn wake_up(&self) {
+        if self.suspended.swap(false, Ordering::AcqRel) {
+            self.report(if self.active.load(Ordering::Acquire) {
+                PlatformLifecycle::Resumed
+            } else {
+                PlatformLifecycle::Inactive
+            });
+        }
+    }
+
+    fn report(&self, lifecycle: PlatformLifecycle) {
+        self.lifecycle
+            .lock()
+            .expect("Windows lifecycle queue")
+            .push_back(lifecycle);
+    }
+}
+
 impl Default for WindowsEnvironmentState {
     fn default() -> Self {
         let active = query_application_active();
@@ -60,7 +113,7 @@ impl Default for WindowsEnvironmentState {
                 suspended: AtomicBool::new(false),
                 lifecycle: Mutex::new(VecDeque::new()),
                 text_scale_watch: Mutex::new(None),
-                settings_listener: Mutex::new(None),
+                system_listener: Mutex::new(None),
             }),
         }
     }
@@ -94,9 +147,9 @@ impl WindowsEnvironmentState {
         changed
             || self
                 .inner
-                .settings_listener
+                .system_listener
                 .lock()
-                .expect("Windows settings listener mutex")
+                .expect("Windows system listener mutex")
                 .is_none()
     }
 
@@ -111,7 +164,7 @@ impl WindowsEnvironmentState {
 
     /// Must be called on the thread running the event loop.
     pub(crate) fn start_watch(&self, wake: Arc<dyn Fn() + Send + Sync>) {
-        self.listen_for_settings(wake.clone());
+        self.listen_to_system(wake.clone());
         let mut installed = self
             .inner
             .text_scale_watch
@@ -140,82 +193,26 @@ impl WindowsEnvironmentState {
         *installed = Some(TextScaleWatch { settings, token });
     }
 
-    fn listen_for_settings(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+    fn listen_to_system(&self, wake: Arc<dyn Fn() + Send + Sync>) {
         let mut installed = self
             .inner
-            .settings_listener
+            .system_listener
             .lock()
-            .expect("Windows settings listener mutex");
+            .expect("Windows system listener mutex");
         if installed.is_some() {
             return;
         }
         let weak = Arc::downgrade(&self.inner);
-        *installed = SettingsListener::new(move |change| {
+        *installed = SystemListener::new(move |change| {
             if let Some(inner) = weak.upgrade() {
-                // The work area is a setting, so a settings change may move
-                // a taskbar as well.
-                inner.displays_dirty.store(true, Ordering::Release);
-                if change == SettingsChange::Preferences {
-                    inner.settings_dirty.store(true, Ordering::Release);
-                }
+                inner.note(change);
                 wake();
             }
         });
-    }
-
-    pub(crate) fn message_hook(&self) -> Box<dyn FnMut(*const std::ffi::c_void) -> bool + 'static> {
-        let inner = self.inner.clone();
-        Box::new(move |message| {
-            if message.is_null() {
-                return false;
-            }
-            // SAFETY: Winit documents `with_msg_hook` as passing a valid
-            // borrowed Win32 `MSG` pointer for the duration of this callback.
-            let message = unsafe { &*message.cast::<MSG>() };
-            match message.message {
-                WM_ACTIVATEAPP => {
-                    let active = message.wParam != 0;
-                    if inner.active.swap(active, Ordering::AcqRel) != active {
-                        inner
-                            .lifecycle
-                            .lock()
-                            .expect("Windows lifecycle queue")
-                            .push_back(if active {
-                                PlatformLifecycle::Active
-                            } else {
-                                PlatformLifecycle::Inactive
-                            });
-                    }
-                }
-                WM_POWERBROADCAST => match u32::try_from(message.wParam).unwrap_or_default() {
-                    PBT_APMSUSPEND => {
-                        if !inner.suspended.swap(true, Ordering::AcqRel) {
-                            inner
-                                .lifecycle
-                                .lock()
-                                .expect("Windows lifecycle queue")
-                                .push_back(PlatformLifecycle::Suspended);
-                        }
-                    }
-                    PBT_APMRESUMEAUTOMATIC
-                    | PBT_APMRESUMESUSPEND
-                    | PBT_APMRESUMECRITICAL
-                    | PBT_APMRESUMESTANDBY
-                        if inner.suspended.swap(false, Ordering::AcqRel) =>
-                    {
-                        inner
-                            .lifecycle
-                            .lock()
-                            .expect("Windows lifecycle queue")
-                            .push_back(PlatformLifecycle::Resumed);
-                    }
-                    _ => {}
-                },
-                _ => {}
-            }
-            // Observation only. Winit must continue its normal dispatch.
-            false
-        })
+        // Nothing listened between the first query and now.
+        self.inner
+            .active
+            .store(query_application_active(), Ordering::Release);
     }
 }
 
