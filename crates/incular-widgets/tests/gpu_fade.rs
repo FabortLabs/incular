@@ -5,11 +5,14 @@ mod common;
 
 use common::*;
 use incular_animation::Curve;
-use incular_config::Constraints;
+use incular_config::{Constraints, TextDirection};
 use incular_core::time::{Duration, Instant};
 use incular_core::{Color, Size};
 use incular_rendering::{PaintCommand, SlotCurve, SlotKind};
 use incular_widgets::internal::*;
+use incular_widgets::{
+    Column, Directionality, RawTooltip, RawTooltipController, TooltipTriggerMode,
+};
 
 fn fading(controller: &OpacityController) -> WidgetTree {
     let mut tree = WidgetTree::new();
@@ -127,4 +130,47 @@ fn a_fade_inside_an_isolated_group_runs_on_the_cpu() {
         "{}",
         controller.opacity()
     );
+}
+
+#[test]
+fn a_fade_beside_a_tooltip_is_handed_to_the_compositor() {
+    // A tooltip nothing follows by link must not mark the scene as linked:
+    // that would take the in-place fades and moves of the whole page away.
+    let controller = OpacityController::new();
+    controller.set_opacity(0.25);
+    let tooltip = RawTooltipController::new();
+    let page = Column::new([
+        Widget::from(FadeTransition::new(
+            controller.clone(),
+            action(Size::new(40., 40.), Color::WHITE, ActionId(1)),
+        )),
+        RawTooltip::new(
+            "Hint",
+            action(Size::new(40., 40.), Color::WHITE, ActionId(2)),
+        )
+        .controller(tooltip.clone())
+        .trigger_mode(TooltipTriggerMode::Manual)
+        .into(),
+    ]);
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, page).into())
+        .unwrap();
+    let view = Constraints::tight(Size::new(200., 200.));
+    tree.layout(view).expect("layout");
+    let _ = tree.paint();
+    let now = Instant::now();
+    tree.update_compositor(now).expect("compositor");
+    let _ = tree.paint();
+
+    controller.fade_on_gpu(0.75, Duration::from_millis(200), Curve::Linear, now);
+    tree.update_compositor(now).expect("compositor");
+    assert!(!controller.animation().is_active());
+    let _ = tree.paint();
+    assert!(tree.has_running_slot_animations(now));
+
+    // The popup still opens at its anchor.
+    let closed = tree.element_count();
+    tooltip.show();
+    tree.layout(view).expect("layout");
+    assert!(tree.element_count() > closed);
 }

@@ -1584,16 +1584,13 @@ impl RawTooltip {
         self
     }
 
+    /// Marks the anchor with `link`, so the popup and any other
+    /// [`CompositedTransformFollower`] can follow it.
     #[must_use]
     pub fn layer_link(mut self, link: LayerLink) -> Self {
         self.layer_link = link;
         self.explicit_layer_link = true;
         self
-    }
-
-    #[must_use]
-    pub fn layer_link_ref(&self) -> LayerLink {
-        self.layer_link.clone()
     }
 
     fn has_overlay_content(&self) -> bool {
@@ -1664,12 +1661,22 @@ impl RawTooltip {
         }
 
         let controller = self.controller.clone();
+        let placed_in_overlay = self.position_delegate.is_some()
+            || !(self.explicit_layer_link
+                || self.target_anchor.is_some()
+                || self.follower_anchor.is_some()
+                || self.offset.is_some());
         let anchor_child = self.semantic_value().map_or_else(
             || self.child.clone(),
             |tooltip| Semantics::new(self.child.clone()).tooltip(tooltip).into(),
         );
-        let mut anchor: Widget =
-            CompositedTransformTarget::new(self.layer_link.clone(), anchor_child).into();
+        // The overlay places its popup from the anchor's geometry. A leader
+        // layer nothing follows would only cost the scene its shortcuts.
+        let mut anchor: Widget = if placed_in_overlay && !self.explicit_layer_link {
+            anchor_child
+        } else {
+            CompositedTransformTarget::new(self.layer_link.clone(), anchor_child).into()
+        };
 
         // RawTooltip listens for hover on every trigger mode. The same device
         // set is used by the overlay region below so moving into the popup
@@ -1792,11 +1799,6 @@ impl RawTooltip {
             .on_dismiss(move |_| dismiss_controller.hide())
             .tooltip_timer(controller.clone())
             .show(presented);
-        let placed_in_overlay = self.position_delegate.is_some()
-            || !(self.explicit_layer_link
-                || self.target_anchor.is_some()
-                || self.follower_anchor.is_some()
-                || self.offset.is_some());
         if placed_in_overlay {
             portal = portal.presentation(TransientPresentation::Overlay);
         }
