@@ -31,10 +31,12 @@ pub struct MaterialApp {
     // fluent builder chains do not repeatedly move a large value on the
     // stack (and so a MaterialApp remains cheap to clone).
     #[builder(
-        default = ThemeData::light_shared(),
-        setter(transform = |theme: ThemeData| Rc::new(theme))
+        default,
+        setter(transform = |theme: ThemeData| Some(Rc::new(theme)))
     )]
-    theme: Rc<ThemeData>,
+    // `None` until set: most applications bring their own, and the default
+    // one is not built for them.
+    theme: Option<Rc<ThemeData>>,
     #[builder(
         default,
         setter(transform = |theme: ThemeData| Some(Rc::new(theme)))
@@ -80,7 +82,7 @@ impl MaterialApp {
             routes: BTreeMap::new(),
             initial_route: None,
             title: None,
-            theme: ThemeData::light_shared(),
+            theme: None,
             dark_theme: None,
             theme_mode: ThemeMode::System,
             locale: None,
@@ -133,7 +135,7 @@ impl MaterialApp {
 
     #[must_use]
     pub fn theme(mut self, theme: ThemeData) -> Self {
-        self.theme = Rc::new(theme);
+        self.theme = Some(Rc::new(theme));
         self
     }
 
@@ -141,7 +143,7 @@ impl MaterialApp {
     /// large descriptor through the native UI stack.
     #[must_use]
     pub fn theme_shared(mut self, theme: Rc<ThemeData>) -> Self {
-        self.theme = theme;
+        self.theme = Some(theme);
         self
     }
 
@@ -248,21 +250,17 @@ impl MaterialApp {
             .cloned()
             .or_else(|| self.home.clone())
             .unwrap_or_else(|| SizedBox::shrink().into());
-        let theme = match self.theme_mode {
-            ThemeMode::Dark => self
-                .dark_theme
+        let dark = match self.theme_mode {
+            ThemeMode::Dark => true,
+            ThemeMode::Light => false,
+            ThemeMode::System => context.brightness() == Brightness::Dark,
+        };
+        let theme = if dark {
+            self.dark_theme
                 .clone()
-                .unwrap_or_else(ThemeData::dark_shared),
-            ThemeMode::Light => self.theme.clone(),
-            ThemeMode::System => {
-                if context.brightness() == Brightness::Dark {
-                    self.dark_theme
-                        .clone()
-                        .unwrap_or_else(ThemeData::dark_shared)
-                } else {
-                    self.theme.clone()
-                }
-            }
+                .unwrap_or_else(ThemeData::dark_shared)
+        } else {
+            self.theme.clone().unwrap_or_else(ThemeData::light_shared)
         };
         let reduced_motion = context.reduced_motion();
         let theme = if reduced_motion && !theme.core().page_transitions_theme.reduced_motion {

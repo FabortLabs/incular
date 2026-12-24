@@ -77,3 +77,22 @@ fn shared_and_value_constructors_use_identical_defaults() {
         );
     }
 }
+
+/// Component defaults do not depend on the color scheme, so themes share one
+/// copy until one of them changes a group.
+#[test]
+fn themes_share_component_defaults_until_one_changes_them() {
+    let light = ThemeData::light();
+    let seeded = ThemeData::from_seed(Color::rgba(0x00, 0x78, 0xD4, 0xFF));
+    assert!(std::ptr::eq(light.buttons(), seeded.buttons()));
+    assert!(std::ptr::eq(light.navigation(), seeded.navigation()));
+    assert!(std::ptr::eq(light.surfaces(), seeded.surfaces()));
+
+    let changed = seeded
+        .clone()
+        .with_button_bar_theme(Some(Default::default()));
+    assert!(changed.buttons().button_bar_theme.is_some());
+    assert!(seeded.buttons().button_bar_theme.is_none());
+    assert!(light.buttons().button_bar_theme.is_none());
+    assert!(ThemeData::light().buttons().button_bar_theme.is_none());
+}

@@ -693,6 +693,14 @@ a version and date when publishing.
   Switching between two pages of the Material gallery runs 11% fewer
   instructions than before.
 
+- **Breaking (`incular-material`):** `CoreThemeData::typography` is an
+  `Rc<Typography>`. Reading it works as before; to replace it, wrap the value
+  in `Rc::new`. Themes now share the component defaults they do not change,
+  which saves about 85 KB for every theme after the first.
+
+- `MaterialApp` builds the default light theme only when it has no theme of
+  its own.
+
 - Removing a row from a list copies the rows that remain into the next
   frame's scene. Any wrapper that draws nothing used to make the scene start
   over: replacing one of 200 rows took 53 µs and now takes 39 µs.

@@ -68,7 +68,8 @@ pub struct CoreThemeData {
     pub color_scheme: ColorScheme,
     pub text_theme: TextTheme,
     pub primary_text_theme: TextTheme,
-    pub typography: Typography,
+    /// Shared by the themes that keep Material's own typography.
+    pub typography: Rc<Typography>,
     pub use_material3: bool,
     pub visual_density: VisualDensity,
     pub material_tap_target_size: MaterialTapTargetSize,
@@ -801,27 +802,69 @@ fn refresh_control_theme(inner: &mut ThemeDataInner) {
     inner.control_theme = Rc::new(build_control_theme(&inner.core, &inner.colors));
 }
 
-fn defaults_from_color_scheme(color_scheme: ColorScheme) -> ThemeDataInner {
-    let core = default_core_theme(color_scheme);
-    let colors = default_legacy_colors(color_scheme);
-    let control_theme = Rc::new(build_control_theme(&core, &colors));
-    ThemeDataInner {
-        core,
-        colors,
-        control_theme,
-        extensions: Rc::new(ThemeExtensions::default()),
-        icons_and_input: default_icons_and_input(),
-        buttons: default_button_themes(),
-        navigation: default_navigation_themes(),
-        selection_controls: default_selection_control_themes(),
-        surfaces: default_surface_themes(),
-        content: default_content_themes(),
-        menus: default_menu_themes(),
-        feedback: default_feedback_themes(),
+/// The parts of a new theme that its color scheme does not decide. They
+/// take some 85 KB, and most themes keep nearly all of them, so every theme
+/// of a thread starts from the same ones. Changing a group copies it first.
+struct SharedDefaults {
+    typography: Rc<Typography>,
+    icons_and_input: Rc<IconAndInputThemes>,
+    buttons: Rc<ButtonComponentThemes>,
+    navigation: Rc<NavigationComponentThemes>,
+    selection_controls: Rc<SelectionControlThemes>,
+    surfaces: Rc<SurfaceComponentThemes>,
+    content: Rc<ContentComponentThemes>,
+    menus: Rc<MenuComponentThemes>,
+    feedback: Rc<FeedbackComponentThemes>,
+}
+
+impl SharedDefaults {
+    fn new() -> Self {
+        let popup_elevation = ControlTheme::default().elevation.popup;
+        let mut buttons = ButtonComponentThemes::default();
+        buttons.elevated_button_theme.elevation = Some(popup_elevation.min(6.0));
+        let mut surfaces = SurfaceComponentThemes::default();
+        surfaces.card_theme.elevation = Some(popup_elevation.min(1.0));
+        Self {
+            typography: Rc::default(),
+            icons_and_input: Rc::default(),
+            buttons: Rc::new(buttons),
+            navigation: Rc::default(),
+            selection_controls: Rc::default(),
+            surfaces: Rc::new(surfaces),
+            content: Rc::default(),
+            menus: Rc::default(),
+            feedback: Rc::default(),
+        }
     }
 }
 
-fn default_core_theme(color_scheme: ColorScheme) -> Rc<CoreThemeData> {
+thread_local! {
+    static SHARED_DEFAULTS: SharedDefaults = SharedDefaults::new();
+}
+
+fn defaults_from_color_scheme(color_scheme: ColorScheme) -> ThemeDataInner {
+    SHARED_DEFAULTS.with(|shared| {
+        let core = default_core_theme(color_scheme, shared.typography.clone());
+        let colors = default_legacy_colors(color_scheme);
+        let control_theme = Rc::new(build_control_theme(&core, &colors));
+        ThemeDataInner {
+            core,
+            colors,
+            control_theme,
+            extensions: Rc::default(),
+            icons_and_input: shared.icons_and_input.clone(),
+            buttons: shared.buttons.clone(),
+            navigation: shared.navigation.clone(),
+            selection_controls: shared.selection_controls.clone(),
+            surfaces: shared.surfaces.clone(),
+            content: shared.content.clone(),
+            menus: shared.menus.clone(),
+            feedback: shared.feedback.clone(),
+        }
+    })
+}
+
+fn default_core_theme(color_scheme: ColorScheme, typography: Rc<Typography>) -> Rc<CoreThemeData> {
     let brightness = color_scheme.brightness;
     let text_theme = match brightness {
         Brightness::Light => TextTheme::light(),
@@ -832,7 +875,7 @@ fn default_core_theme(color_scheme: ColorScheme) -> Rc<CoreThemeData> {
         color_scheme,
         primary_text_theme: text_theme.clone(),
         text_theme,
-        typography: Typography::default(),
+        typography,
         use_material3: true,
         visual_density: VisualDensity::default(),
         material_tap_target_size: MaterialTapTargetSize::default(),
@@ -864,42 +907,6 @@ fn default_legacy_colors(color_scheme: ColorScheme) -> Rc<LegacyThemeColors> {
         dialog_background_color: color_scheme.surface_container_high,
         indicator_color: color_scheme.primary,
     })
-}
-
-fn default_icons_and_input() -> Rc<IconAndInputThemes> {
-    Rc::new(IconAndInputThemes::default())
-}
-
-fn default_button_themes() -> Rc<ButtonComponentThemes> {
-    let mut themes = ButtonComponentThemes::default();
-    themes.elevated_button_theme.elevation = Some(ControlTheme::default().elevation.popup.min(6.0));
-    Rc::new(themes)
-}
-
-fn default_navigation_themes() -> Rc<NavigationComponentThemes> {
-    Rc::new(NavigationComponentThemes::default())
-}
-
-fn default_selection_control_themes() -> Rc<SelectionControlThemes> {
-    Rc::new(SelectionControlThemes::default())
-}
-
-fn default_surface_themes() -> Rc<SurfaceComponentThemes> {
-    let mut themes = SurfaceComponentThemes::default();
-    themes.card_theme.elevation = Some(ControlTheme::default().elevation.popup.min(1.0));
-    Rc::new(themes)
-}
-
-fn default_content_themes() -> Rc<ContentComponentThemes> {
-    Rc::new(ContentComponentThemes::default())
-}
-
-fn default_menu_themes() -> Rc<MenuComponentThemes> {
-    Rc::new(MenuComponentThemes::default())
-}
-
-fn default_feedback_themes() -> Rc<FeedbackComponentThemes> {
-    Rc::new(FeedbackComponentThemes::default())
 }
 
 fn set_if_some<T>(slot: &mut T, value: Option<T>) {
