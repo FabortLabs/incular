@@ -43,7 +43,10 @@ struct Page {
 impl Page {
     fn new(children: impl IntoIterator<Item = SemanticNode>) -> (Self, Vec<SemanticNodeId>) {
         let mut tree = SemanticsTree::new();
-        let ids: Vec<_> = children.into_iter().map(|child| tree.insert(child)).collect();
+        let ids: Vec<_> = children
+            .into_iter()
+            .map(|child| tree.insert(child))
+            .collect();
         let root = tree.insert(SemanticNode {
             children: ids.clone(),
             bounds: Rect::from_origin_size(Offset::ZERO, Size::new(200., 400.)),
@@ -223,7 +226,11 @@ fn states_become_android_properties() {
     title.state.live_region = true;
     title.state.identifier = Some("title".into());
     let title = describe(title);
-    assert!(title.flags.contains(NodeFlags::HEADING | NodeFlags::LIVE_REGION));
+    assert!(
+        title
+            .flags
+            .contains(NodeFlags::HEADING | NodeFlags::LIVE_REGION)
+    );
     assert_eq!(title.identifier.as_deref(), Some("title"));
 
     let mut section = text("More");
@@ -562,7 +569,10 @@ fn the_reader_focus_is_told_to_the_app_and_leaves_with_its_view() {
     let one = page.id(ids[0]);
     let performed = page.act(one, action::ACCESSIBILITY_FOCUS);
     assert!(performed.handled);
-    assert_eq!(performed.events[0].kind, VirtualEventKind::AccessibilityFocused);
+    assert_eq!(
+        performed.events[0].kind,
+        VirtualEventKind::AccessibilityFocused
+    );
     assert_eq!(page.bridge.find_focus(false), Some(one));
     let described = page.described(one);
     assert!(described.flags.contains(NodeFlags::ACCESSIBILITY_FOCUSED));
@@ -644,7 +654,10 @@ fn a_list_reports_where_it_is() {
     page.sync();
     let native = page.id(id);
     let second = page.id(rows[1]);
-    assert_eq!(page.described(native).class_name, "android.widget.ScrollView");
+    assert_eq!(
+        page.described(native).class_name,
+        "android.widget.ScrollView"
+    );
     assert_eq!(
         page.described(native).collection,
         Some(Collection {

@@ -44,7 +44,9 @@ fn requests_reach_the_shell_in_order() {
         label: Some("Notes".into()),
         primary_color: None,
     };
-    let _ = window.set_switcher_description(description.clone()).unwrap();
+    let _ = window
+        .set_switcher_description(description.clone())
+        .unwrap();
     engine.process_runtime_work();
     assert_eq!(
         engine.take_system_chrome_commands(),

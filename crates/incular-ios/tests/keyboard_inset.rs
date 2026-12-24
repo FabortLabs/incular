@@ -16,7 +16,10 @@ fn change(notice: KeyboardNotice, keyboard: Frame) -> KeyboardChange {
 
 #[test]
 fn a_docked_keyboard_covers_its_height() {
-    assert_eq!(change(KeyboardNotice::WillShow, DOCKED).inset(), Some(336.0));
+    assert_eq!(
+        change(KeyboardNotice::WillShow, DOCKED).inset(),
+        Some(336.0)
+    );
 }
 
 #[test]

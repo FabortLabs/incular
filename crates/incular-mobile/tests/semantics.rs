@@ -9,7 +9,9 @@ use incular_runtime::{Application, RuntimeWake};
 use incular_widgets::{Builder, Feedback, GestureDetector, Semantics, SizedBox};
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc, sync::Arc};
+    rc::Rc,
+    sync::Arc,
+};
 
 struct Asleep;
 

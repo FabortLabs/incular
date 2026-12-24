@@ -13,11 +13,7 @@ use incular_widgets::{
     ContentInsertionConfiguration, Directionality, EditableText, MouseRegion, SensitiveContent,
     SpellCheckConfiguration, Widget,
 };
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 const PAGE: Size = Size {
     width: 200.,

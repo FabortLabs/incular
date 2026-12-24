@@ -42,7 +42,10 @@ struct Page {
 impl Page {
     fn new(children: impl IntoIterator<Item = SemanticNode>) -> (Self, Vec<i32>) {
         let mut tree = SemanticsTree::new();
-        let nodes: Vec<_> = children.into_iter().map(|child| tree.insert(child)).collect();
+        let nodes: Vec<_> = children
+            .into_iter()
+            .map(|child| tree.insert(child))
+            .collect();
         let root = tree.insert(SemanticNode {
             children: nodes.clone(),
             ..node(Role::GenericContainer)
@@ -171,7 +174,10 @@ fn a_node_is_the_uikit_object_it_works_like() {
 fn traits_say_what_an_element_is() {
     assert_eq!(traits(text("Hello")), ElementTraits::STATIC_TEXT);
     assert_eq!(traits(node(Role::Text)), ElementTraits::default());
-    assert_eq!(traits(text("Go").with_role(Role::Button)), ElementTraits::BUTTON);
+    assert_eq!(
+        traits(text("Go").with_role(Role::Button)),
+        ElementTraits::BUTTON
+    );
     assert_eq!(traits(node(Role::Image)), ElementTraits::IMAGE);
     assert_eq!(traits(node(Role::Link)), ElementTraits::LINK);
     assert_eq!(

@@ -12,7 +12,7 @@ use incular_platform::{DeviceOrientation, SystemUiMode};
 #[test]
 fn a_viewport_is_reported_in_logical_pixels() {
     let report = ViewportReport::from_values(&[
-        0, 48, 0, 96, // bars
+        0, 48, 0, 96,  // bars
         600, // keyboard
         20, 48, 20, 64, // gestures
         80, 80, 0, 0, // corners
@@ -102,7 +102,10 @@ fn text_actions_and_misspellings_are_read_from_records() {
 
     // The emoji takes two UTF-16 units and four bytes.
     let text = "🙂 helo wrld";
-    let words = misspellings(text, "3\u{1f}7\u{1f}hello\u{1f}help\u{1e}8\u{1f}12\u{1f}world");
+    let words = misspellings(
+        text,
+        "3\u{1f}7\u{1f}hello\u{1f}help\u{1e}8\u{1f}12\u{1f}world",
+    );
     assert_eq!(&text[words[0].range.clone()], "helo");
     assert_eq!(words[0].suggestions, ["hello", "help"]);
     assert_eq!(&text[words[1].range.clone()], "wrld");

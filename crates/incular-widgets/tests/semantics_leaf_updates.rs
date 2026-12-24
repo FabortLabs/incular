@@ -146,10 +146,8 @@ fn the_node_under_a_point_is_the_topmost_one_that_is_wanted() {
         .into(),
     )
     .unwrap();
-    tree.layout(Constraints::tight(Size::new(
-        400., 400.,
-    )))
-    .unwrap();
+    tree.layout(Constraints::tight(Size::new(400., 400.)))
+        .unwrap();
     tree.update_semantics();
     let at = |x, wanted: &dyn Fn(&str) -> bool| {
         let node = tree.semantic_node_at(Offset::new(x, 50.), |node| {

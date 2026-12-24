@@ -42,8 +42,14 @@ fn a_shortcut_names_the_key_rather_than_what_it_would_type() {
 
 #[test]
 fn digits_start_at_one_and_end_with_zero() {
-    assert_eq!(keyboard_event(key(0x1E, "1", "1")).unwrap().code, Code::Digit1);
-    assert_eq!(keyboard_event(key(0x27, "0", "0")).unwrap().code, Code::Digit0);
+    assert_eq!(
+        keyboard_event(key(0x1E, "1", "1")).unwrap().code,
+        Code::Digit1
+    );
+    assert_eq!(
+        keyboard_event(key(0x27, "0", "0")).unwrap().code,
+        Code::Digit0
+    );
     let numpad = keyboard_event(key(0x62, "0", "0")).unwrap();
     assert_eq!(numpad.code, Code::Numpad0);
     assert_eq!(numpad.location, Location::Numpad);
