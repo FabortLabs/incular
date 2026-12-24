@@ -382,6 +382,8 @@ pub struct Runtime {
     /// The time stamped on input events, when a test drives the clock
     /// (Flutter's `TestPointer` time stamps); the wall clock otherwise.
     input_clock: Option<Instant>,
+    /// The host's number for the pointer sample being handled.
+    input_embedder_id: u64,
     /// The focused cursor can arm a timer without keeping the frame loop hot.
     cursor_blink_deadline: Option<Instant>,
     scrollbar_fade_deadline: Option<Instant>,
@@ -812,6 +814,7 @@ impl Runtime {
         let mut runtime = Self {
             pending_event_processing_us: 0,
             input_clock: None,
+            input_embedder_id: 0,
             cursor_blink_deadline: None,
             scrollbar_fade_deadline: None,
             floating_caret: None,
@@ -3044,7 +3047,16 @@ impl Runtime {
                 self.dispatch_keyboard_event_from(event, source);
                 None
             }
-            PlatformEvent::InputAt { input, time } => self.handle_input_at(input, time),
+            PlatformEvent::InputAt {
+                input,
+                time,
+                embedder_id,
+            } => {
+                self.input_embedder_id = embedder_id;
+                let target = self.handle_input_at(input, time);
+                self.input_embedder_id = 0;
+                target
+            }
             PlatformEvent::HoverDevice(event) => {
                 self.handle_hover_device_event(event);
                 None
@@ -3829,6 +3841,7 @@ impl Runtime {
             self.input_now(),
         )
         .with_button(button)
+        .with_embedder_id(self.input_embedder_id)
         .with_sample(sample);
         if self.enqueue_touch_sample(raw_event) {
             return None;

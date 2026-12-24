@@ -195,6 +195,7 @@ fn a_cursor_is_reported_once_per_change() {
             button: None,
             stylus: None,
             age: Duration::ZERO,
+            embedder_id: 0,
         });
     }
     frame(&mut engine);

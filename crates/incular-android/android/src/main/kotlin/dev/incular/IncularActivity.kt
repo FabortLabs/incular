@@ -13,6 +13,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.ViewConfiguration
+import android.widget.FrameLayout
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
@@ -28,6 +29,7 @@ import android.window.OnBackInvokedDispatcher
  */
 open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: IncularInputView
+    private lateinit var nativeViews: PlatformViewHost.Layer
     private var surfaceAttached = false
     private var started = false
     internal lateinit var systemBars: SystemBars
@@ -87,7 +89,14 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             if (started) viewport.update(insets)
             view.onApplyWindowInsets(insets)
         }
-        setContentView(surfaceView)
+        nativeViews = PlatformViewHost.Layer(this, ::forwardTouch)
+        setContentView(
+            FrameLayout(this).apply {
+                addView(surfaceView)
+                addView(nativeViews)
+            },
+        )
+        PlatformViewHost.attach(nativeViews)
         started = IncularNative.create(applicationContext, filesDir.absolutePath)
         if (!started) {
             finish()
@@ -189,6 +198,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             viewport.stopObserving()
             surfaceView.accessibility.stopObserving()
         }
+        PlatformViewHost.detach(nativeViews)
         textServices.close()
         if (IncularNative.activity === this) {
             if (started) IncularNative.nativeLifecycle(LIFECYCLE_DETACHED)
@@ -225,31 +235,31 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         IncularNative.nativeSurfaceDestroyed()
     }
 
-    /** Touch contacts, stylus contacts and mouse drags. */
-    private fun forwardTouch(event: MotionEvent): Boolean {
+    /** Touch contacts, stylus contacts and mouse drags; [id] names [event] to [PlatformViewHost]. */
+    private fun forwardTouch(event: MotionEvent, id: Long = 0): Boolean {
         if (!started) return false
         val index = event.actionIndex
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN,
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (event.getToolType(index) == MotionEvent.TOOL_TYPE_MOUSE) {
-                    forwardMouseButtons(event, index)
+                    forwardMouseButtons(event, index, id)
                 } else {
                     val down = event.actionMasked == MotionEvent.ACTION_DOWN ||
                         event.actionMasked == MotionEvent.ACTION_POINTER_DOWN
-                    send(event, index, if (down) PHASE_DOWN else PHASE_UP, changed = BUTTON_PRIMARY)
+                    send(event, index, if (down) PHASE_DOWN else PHASE_UP, changed = BUTTON_PRIMARY, id = id)
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 // Historical samples come first, each stamped with the time it was recorded.
                 for (h in 0 until event.historySize) {
-                    for (i in 0 until event.pointerCount) send(event, i, PHASE_MOVE, h)
+                    for (i in 0 until event.pointerCount) send(event, i, PHASE_MOVE, h, id = id)
                 }
-                for (i in 0 until event.pointerCount) send(event, i, PHASE_MOVE)
+                for (i in 0 until event.pointerCount) send(event, i, PHASE_MOVE, id = id)
             }
             MotionEvent.ACTION_CANCEL -> {
                 mouseButtons.delete(event.deviceId)
-                for (i in 0 until event.pointerCount) send(event, i, PHASE_CANCEL)
+                for (i in 0 until event.pointerCount) send(event, i, PHASE_CANCEL, id = id)
             }
             else -> return false
         }
@@ -300,7 +310,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /** Android sends both touch and generic events for the first press and last release. */
-    private fun forwardMouseButtons(event: MotionEvent, index: Int) {
+    private fun forwardMouseButtons(event: MotionEvent, index: Int, id: Long = 0) {
         val device = event.deviceId
         val previous = mouseButtons.get(device)
         val buttons = buttonMask(event.buttonState)
@@ -309,7 +319,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         while (changed != 0) {
             val button = Integer.lowestOneBit(changed)
             val phase = if (buttons and button != 0) PHASE_DOWN else PHASE_UP
-            send(event, index, phase, changed = button)
+            send(event, index, phase, changed = button, id = id)
             changed = changed xor button
         }
     }
@@ -318,7 +328,9 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
      * Sends pointer [index] of [event] as sample [history] (or the current sample for
      * [CURRENT_SAMPLE]) with a `PHASE_*` action.
      */
-    private fun send(event: MotionEvent, index: Int, action: Int, history: Int = CURRENT_SAMPLE, changed: Int = 0) {
+    private fun send(
+        event: MotionEvent, index: Int, action: Int, history: Int = CURRENT_SAMPLE, changed: Int = 0, id: Long = 0,
+    ) {
         val current = history == CURRENT_SAMPLE
         val tool = event.getToolType(index)
         val stylus = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
@@ -341,6 +353,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             ageNanos(eventTimeNanos(event, history)),
             if (stylus) axis(event, MotionEvent.AXIS_TILT, index, history) else Float.NaN,
             if (stylus) axis(event, MotionEvent.AXIS_ORIENTATION, index, history) else Float.NaN,
+            id,
         )
     }
 

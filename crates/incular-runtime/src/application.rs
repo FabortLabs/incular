@@ -1970,6 +1970,7 @@ impl Application {
                             PlatformEvent::Input(input) => PlatformEvent::InputAt {
                                 input,
                                 time: Instant::now(),
+                                embedder_id: 0,
                             },
                             packet => packet,
                         };
@@ -2983,6 +2984,16 @@ impl Application {
         let registry = self.registry.borrow();
         let window = registry.get(window_id)?;
         window.runtime.tree().semantic_node_at(position, accept)
+    }
+
+    /// Whether a native view is what a touch at a logical point of a window
+    /// lands on, for hosts that decide so before the touch is sent.
+    #[must_use]
+    pub fn platform_view_at(&self, window_id: WindowId, position: incular_core::Offset) -> bool {
+        self.registry
+            .borrow()
+            .get(window_id)
+            .is_some_and(|window| window.runtime.hit_test_contains_platform_view(position))
     }
 
     /// Reads the current semantic node rectangle in the view's logical

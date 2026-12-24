@@ -150,6 +150,7 @@ internal class AccessibilityBridge(private val view: View) : AccessibilityNodePr
             info.setBoundsInParent(Rect(bounds).apply { offset(-parentBounds.left, -parentBounds.top) })
             info.isVisibleToUser = true
             repeat(int()) { info.addChild(view, int()) }
+            PlatformViewHost.accessibleView(buffer.long, view, id)?.let(info::addChild)
             info.className = text()
             readFlags(info, int())
             readStates(info, checked = int(), expanded = int())

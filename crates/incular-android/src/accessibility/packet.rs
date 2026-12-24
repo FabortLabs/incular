@@ -9,6 +9,10 @@ impl Packet {
         self.0.extend_from_slice(&value.to_le_bytes());
     }
 
+    pub(super) fn long(&mut self, value: i64) {
+        self.0.extend_from_slice(&value.to_le_bytes());
+    }
+
     pub(super) fn float(&mut self, value: f32) {
         self.0.extend_from_slice(&value.to_le_bytes());
     }

@@ -3,6 +3,7 @@ package dev.incular
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -57,7 +58,7 @@ internal object IncularNative {
      * [buttons] is the pressed-button mask and [changedButton] the button that went down or up
      * (0 when none), both in Incular's pointer-button bits. [ageNanos] is how long ago the
      * platform recorded the sample. [tilt] and [orientation] are stylus axes in radians, NaN
-     * when the tool is not a stylus.
+     * when the tool is not a stylus. [event] comes back with [touchPlatformView], 0 for none.
      */
     @JvmStatic external fun nativeTouch(
         pointer: Int,
@@ -72,6 +73,7 @@ internal object IncularNative {
         ageNanos: Long,
         tilt: Float,
         orientation: Float,
+        event: Long,
     )
 
     /** A wheel or trackpad scroll at ([x], [y]); [dx] and [dy] are physical pixels, positive down and right. */
@@ -124,6 +126,35 @@ internal object IncularNative {
     @JvmStatic fun sendAccessibilityEvents(events: ByteArray) {
         input?.accessibility?.send(events)
     }
+
+    /** Returns why the view could not be made, or null; see [PlatformViewHost] for the rest too. */
+    @JvmStatic fun createPlatformView(id: Long, viewType: String, params: ByteArray, direction: Int): String? =
+        PlatformViewHost.create(id, viewType, params, direction)
+
+    @JvmStatic fun placePlatformView(
+        id: Long, left: Int, top: Int, right: Int, bottom: Int,
+        visibleLeft: Int, visibleTop: Int, visibleRight: Int, visibleBottom: Int,
+    ) {
+        PlatformViewHost.place(
+            id, Rect(left, top, right, bottom), Rect(visibleLeft, visibleTop, visibleRight, visibleBottom),
+        )
+    }
+
+    @JvmStatic fun setPlatformViewDirection(id: Long, direction: Int) = PlatformViewHost.setDirection(id, direction)
+
+    @JvmStatic fun touchPlatformView(id: Long, event: Long, cancelled: Boolean) =
+        PlatformViewHost.touch(id, event, cancelled)
+
+    @JvmStatic fun rejectPlatformViewGesture(id: Long) = PlatformViewHost.rejectGesture(id)
+
+    @JvmStatic fun clearPlatformViewFocus(id: Long) = PlatformViewHost.clearFocus(id)
+
+    @JvmStatic fun closePlatformViewToReaders(id: Long) = PlatformViewHost.closeToReaders(id)
+
+    @JvmStatic fun disposePlatformView(id: Long) = PlatformViewHost.dispose(id)
+
+    /** A native view, or something in it, took the input focus. */
+    @JvmStatic external fun nativePlatformViewFocused(id: Long)
 
     @JvmStatic external fun nativeMemoryWarning()
 

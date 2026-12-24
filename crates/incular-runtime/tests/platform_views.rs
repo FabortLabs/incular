@@ -62,6 +62,7 @@ fn mounted_views_are_created_placed_moved_hidden_and_disposed() {
         phase: PointerPhase::Down,
         local_position: Offset::new(3., 4.),
         buttons: 1,
+        embedder_id: 0,
     });
     assert!(matches!(
         runtime.take_platform_view_commands()[..],
@@ -164,8 +165,57 @@ fn platform_view_hover_dispatches_through_the_mounted_controller() {
                 phase: PointerPhase::Move,
                 local_position: hover,
                 buttons: 0,
+                embedder_id: 0,
             }
         }]
+    );
+}
+
+#[test]
+fn a_view_that_wins_a_touch_gets_the_hosts_number_for_every_event() {
+    use incular_core::{InputEvent, PointerSampleMetadata, time::Instant};
+    use incular_platform::PlatformEvent;
+    let view = native_view();
+    let mut runtime = mount_view(&view);
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let _ = runtime.take_platform_view_commands();
+    for (phase, embedder_id) in [
+        (PointerPhase::Down, 41),
+        (PointerPhase::Move, 42),
+        (PointerPhase::Up, 43),
+    ] {
+        let _ = runtime.handle_platform_event(PlatformEvent::InputAt {
+            input: InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 0,
+                kind: PointerDeviceKind::Touch,
+                buttons: u32::from(phase != PointerPhase::Up),
+                button: None,
+                sample: PointerSampleMetadata::default(),
+                phase,
+                position: Offset::new(10., 10.),
+            },
+            time: Instant::now(),
+            embedder_id,
+        });
+    }
+    let numbers: Vec<_> = runtime
+        .take_platform_view_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            PlatformViewCommand::Pointer { event, .. } => Some((event.phase, event.embedder_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            (PointerPhase::Down, 41),
+            (PointerPhase::Move, 42),
+            (PointerPhase::Up, 43),
+        ]
     );
 }
 
@@ -2265,6 +2315,7 @@ fn a_factory_rejection_is_terminal_without_breaking_a_registered_sibling() {
         phase: PointerPhase::Down,
         local_position: Offset::new(3., 4.),
         buttons: 1,
+        embedder_id: 0,
     });
     rejected.clear_focus();
     rejected.set_layout_direction(TextDirection::Rtl);

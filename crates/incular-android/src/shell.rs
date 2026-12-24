@@ -45,6 +45,7 @@ use crate::{
 mod accessibility;
 mod feedback;
 mod java;
+mod platform_views;
 mod system_chrome;
 mod text_input;
 mod text_services;
@@ -124,6 +125,7 @@ struct PlatformRequests {
     cursor: Option<MouseCursor>,
     back_ownership: Option<bool>,
     deferred_host_back: bool,
+    platform_views: platform_views::Commands,
     accessibility: Vec<VirtualEvent>,
 }
 
@@ -141,6 +143,8 @@ impl PlatformRequests {
             back_ownership: None,
             deferred_host_back: shell.engine.take_deferred_host_back(),
             accessibility: accessibility::take_events(shell),
+            // The events name the views a reader has to leave.
+            platform_views: platform_views::Commands::take(shell),
         }
     }
 
@@ -176,6 +180,8 @@ impl PlatformRequests {
         if self.deferred_host_back {
             java::call_void(c"finishAfterDeferredBack", c"()V", &[]);
         }
+        // Before the events: a reader may look at the views at once.
+        self.platform_views.apply();
         accessibility::send(&self.accessibility);
     }
 }
@@ -550,6 +556,7 @@ extern "system" fn native_surface_destroyed(_env: *mut JNIEnv, _class: jclass) {
 /// `changed_button` the button that went down or up (0 when none).
 /// `age_nanos` is how long ago the platform recorded the sample. `tilt` and
 /// `orientation` are stylus axes in radians, NaN when the tool is not a stylus.
+/// `event` is Kotlin's number for the event, for a native view that gets it.
 #[allow(
     clippy::too_many_arguments,
     reason = "mirrors the JNI signature of IncularNative.nativeTouch"
@@ -569,6 +576,7 @@ extern "system" fn native_touch(
     age_nanos: jlong,
     tilt: jfloat,
     orientation: jfloat,
+    event: jlong,
 ) {
     let phase = match action {
         0 => PointerPhase::Down,
@@ -599,6 +607,7 @@ extern "system" fn native_touch(
             .filter(|button| *button != 0),
         stylus,
         age: duration_from_nanos(age_nanos),
+        embedder_id: event.cast_unsigned(),
     };
     with_shell(|shell| shell.engine.touch(sample));
 }
@@ -754,7 +763,7 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         ),
         method(
             c"nativeTouch",
-            c"(IIIFFFIIIJFF)V",
+            c"(IIIFFFIIIJFFJ)V",
             native_touch as *mut c_void,
         ),
         method(c"nativeScroll", c"(FFFFJ)V", native_scroll as *mut c_void),
@@ -818,6 +827,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeAccessibilityHover",
             c"(FFZ)V",
             accessibility::native_hover as *mut c_void,
+        ),
+        method(
+            c"nativePlatformViewFocused",
+            c"(J)V",
+            platform_views::native_focused as *mut c_void,
         ),
         method(c"nativeWakeFrame", c"()V", native_wake_frame as *mut c_void),
         method(

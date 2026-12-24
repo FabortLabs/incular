@@ -25,7 +25,7 @@ impl AndroidViewPointerSample {
             time_ms,
             contact: PointerContactMetadata::DEFAULT,
             platform_data: 0,
-            motion_event_id: 0,
+            motion_event_id: event.embedder_id,
         }
     }
 }

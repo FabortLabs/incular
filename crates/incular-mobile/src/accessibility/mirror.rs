@@ -21,6 +21,8 @@ pub struct MirrorChanges {
     /// New and changed nodes, with what they were before.
     pub changed: Vec<(i32, Option<Arc<SemanticNode>>)>,
     pub removed: Vec<i32>,
+    /// The native views of removed nodes, which a reader may no longer enter.
+    pub removed_platform_views: Vec<u64>,
     /// The page that came up, which a reader announces.
     pub shown_route: Option<i32>,
 }
@@ -116,12 +118,14 @@ impl SemanticMirror {
         for root in self.roots.clone() {
             self.set_parent(root, ROOT);
         }
-        for id in &removed {
-            self.nodes.remove(id);
-        }
+        let removed_platform_views = removed
+            .iter()
+            .filter_map(|id| self.nodes.remove(id)?.semantic.state.platform_view_id)
+            .collect();
         MirrorChanges {
             changed,
             removed,
+            removed_platform_views,
             shown_route: routes_changed.then(|| self.follow_routes()).flatten(),
         }
     }

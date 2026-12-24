@@ -1352,6 +1352,9 @@ pub enum PlatformEvent {
     InputAt {
         input: InputEvent,
         time: incular_core::time::Instant,
+        /// The host's own number for a pointer sample, which comes back with
+        /// samples forwarded to a native view. Zero when it has none.
+        embedder_id: u64,
     },
     /// A hover-capable device is added or removed at a known position.
     /// Does not synthesize an ordinary move or a pointer press.

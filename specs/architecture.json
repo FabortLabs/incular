@@ -323,7 +323,7 @@
       "name": "incular-android",
       "default_api_class": "backend",
       "owner": "Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.",
-      "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, and TalkBack run on Android 8.0+ (API 26). Embedded native views and permissions follow the mobile spec phases.",
+      "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Permissions follow the mobile spec phases.",
       "allowed_dependencies": [
         "incular-accessibility",
         "incular-config",

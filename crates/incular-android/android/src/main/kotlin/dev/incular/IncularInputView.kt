@@ -129,7 +129,8 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
 
     /** Hides the keyboard; [detach] also ends the field's input session (`TextInput.clearClient`). */
     fun hide(detach: Boolean) {
-        imm.hideSoftInputFromWindow(windowToken, 0)
+        // A native view that took the focus over has the keyboard now.
+        if (!PlatformViewHost.hasFocus) imm.hideSoftInputFromWindow(windowToken, 0)
         if (detach && client != null) {
             client = null
             languageTags = null

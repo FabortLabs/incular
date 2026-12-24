@@ -276,6 +276,7 @@ fn android_pen_request_reaches_the_mobile_host_once_after_configuring_the_editor
         button: Some(PRIMARY_POINTER_BUTTON),
         stylus: None,
         age: Duration::ZERO,
+        embedder_id: 0,
     };
     mobile.touch(pointer);
     let input = mobile.take_text_input_commands();

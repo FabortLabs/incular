@@ -224,6 +224,7 @@ fn identical_pointer_positions_hit_only_the_view_identified_in_the_input_packet(
                         position: Offset::new(20., 25.),
                     },
                     time: now + Duration::from_millis(100 * n as u64 + offset as u64),
+                    embedder_id: 0,
                 },
             ));
         }

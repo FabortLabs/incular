@@ -67,6 +67,7 @@ fn sample(
         button,
         stylus: None,
         age,
+        embedder_id: 0,
     }
 }
 

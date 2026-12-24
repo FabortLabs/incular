@@ -179,6 +179,7 @@ impl Pointers {
                 age: Duration::try_from_secs_f64(uptime - touch.timestamp()).unwrap_or_default(),
             };
             samples.push(sample);
+                embedder_id: 0,
             // The mouse is told by its hover again once the press is over.
             if mouse && matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
                 samples.push(TouchSample {
@@ -252,6 +253,7 @@ impl Pointers {
             age: Duration::ZERO,
         };
         let stops_page = rests
+            embedder_id: 0,
             && uptime() > self.rest_from.get()
             && !NSProcessInfo::processInfo().isiOSAppOnMac();
         with_shell(|shell| {
@@ -356,6 +358,7 @@ impl Pointers {
             time,
         };
         with_shell(|shell| shell.engine.platform_event(event));
+            embedder_id: 0,
     }
 
     /// Stops a coasting page when the fingers touch the trackpad again.

@@ -43,9 +43,9 @@ use incular_host::HostSurface;
 use incular_platform::{
     AppLifecycleState, CapabilitySupport, Clipboard, FlutterFloatingCursorPoint,
     KeyboardInputSource, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
-    PlatformEvent, PlatformOperationError, SystemUiOverlayStyle, TextInputClientId,
-    TextInputCommand, UndoManagerCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle,
-    WindowMetrics, WindowOptions,
+    PlatformEvent, PlatformOperationError, PlatformViewCommand, SystemUiOverlayStyle,
+    TextInputClientId, TextInputCommand, UndoManagerCommand, WindowCommand, WindowEvent, WindowId,
+    WindowLifecycle, WindowMetrics, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand, RuntimeWake};
 use incular_wgpu::{SharedGpuContext, WindowSurfaceTarget};
@@ -93,6 +93,9 @@ pub struct TouchSample {
     /// batched into one delivery keep their own age, so velocity tracking
     /// sees their real spacing. Zero means "now".
     pub age: Duration,
+    /// The shell's number for the native event, which comes back with samples
+    /// forwarded to a native view, or zero when it needs none.
+    pub embedder_id: u64,
 }
 
 /// A pointer-wheel or trackpad scroll as the native shell reports it.
@@ -332,6 +335,7 @@ impl MobileEngine {
         self.platform_event(PlatformEvent::InputAt {
             input: event,
             time: sample_time(sample.age),
+            embedder_id: sample.embedder_id,
         });
     }
 
@@ -345,6 +349,7 @@ impl MobileEngine {
         self.platform_event(PlatformEvent::InputAt {
             input,
             time: sample_time(sample.age),
+            embedder_id: 0,
         });
     }
 
@@ -430,6 +435,29 @@ impl MobileEngine {
             self.application
                 .set_window_live_text_input_handler(id, move |client| start(client));
         }
+    }
+
+    /// Takes what the runtime asks of native views in the layout: create,
+    /// place and dispose them, and give them their touches. The shell answers
+    /// with [`PlatformEvent::PlatformView`].
+    pub fn take_platform_view_commands(&mut self) -> Vec<PlatformViewCommand> {
+        self.window.as_ref().map_or_else(Vec::new, |window| {
+            self.application
+                .take_window_platform_view_commands(window.id)
+        })
+    }
+
+    /// Whether a touch at a place in physical pixels lands on a native view
+    /// rather than on a widget in front of it.
+    #[must_use]
+    pub fn platform_view_at(&self, x: f64, y: f64) -> bool {
+        self.window.as_ref().is_some_and(|window| {
+            let scale = self.metrics.scale_factor;
+            self.application.platform_view_at(
+                window.id,
+                Offset::new((x / scale) as f32, (y / scale) as f32),
+            )
+        })
     }
 
     /// Takes what the focused field can undo and redo, for the system's undo

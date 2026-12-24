@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, and TalkBack run on Android 8.0+ (API 26). Embedded native views and permissions follow the mobile spec phases. |
+| Support | Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Permissions follow the mobile spec phases. |
 
 Android platform integration for Incular.
 
@@ -64,5 +64,12 @@ Android platform integration for Incular.
   classes. A view is described when Android asks for it, and the semantic
   tree is only built while an accessibility service runs. `uiautomator` and
   Espresso find a view by its `Semantics::identifier`.
+
+- An `AndroidView` widget shows a view that a Kotlin `PlatformViewFactory`
+  makes, or that its type names by class. `PlatformViewHost` keeps the views
+  in a layer above the surface, clipped to their slots, and gives them the
+  original `MotionEvent`s of the touches that Incular lets them have.
+  TalkBack walks into a view at its widget's place, and the views outlive an
+  activity that Android recreates.
 
 See `system-design/MOBILE.md` for the full design.

@@ -14,6 +14,7 @@ fn sample(pointer: u64, phase: incular_core::PointerPhase, x: f32, ms: u64) -> S
             kind: PointerDeviceKind::Touch,
             local_position: Offset::new(x, x),
             buttons: u32::from(matches!(phase, Down | Move)),
+            embedder_id: 0,
         },
         ms,
     )

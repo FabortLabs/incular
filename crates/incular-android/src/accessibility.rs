@@ -76,6 +76,7 @@ pub struct AccessibilityBridge {
     input_focus: Option<i32>,
     announced_input_focus: Option<i32>,
     hovered: Option<i32>,
+    closed_platform_views: Vec<u64>,
     /// The language of nodes that name none.
     locale: Option<String>,
     in_use: bool,
@@ -145,8 +146,10 @@ impl AccessibilityBridge {
         let MirrorChanges {
             changed,
             removed,
+            removed_platform_views,
             shown_route,
         } = self.tree.apply(update);
+        self.closed_platform_views.extend(removed_platform_views);
         for (id, _) in &changed {
             let Some(node) = self.tree.node(*id).filter(|node| !node.state.hidden) else {
                 continue;
@@ -181,6 +184,12 @@ impl AccessibilityBridge {
             self.announced_input_focus = None;
         }
         events
+    }
+
+    /// Takes the native views that lost their node: the widget is gone, or a
+    /// dialog covers it.
+    pub fn take_closed_platform_views(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.closed_platform_views)
     }
 
     /// Words an event a widget sent for the screen reader.
@@ -386,6 +395,7 @@ impl AccessibilityBridge {
         described.traversal_after = index
             .and_then(|index| index.checked_sub(1))
             .map(|index| siblings[index]);
+        described.platform_view = entry.semantic.state.platform_view_id;
         described.describe(&entry.semantic, self.locale.as_deref());
 
         let read = self.accessibility_focus == Some(id);

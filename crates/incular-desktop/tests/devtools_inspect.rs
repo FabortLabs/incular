@@ -524,6 +524,7 @@ fn a_long_press_used_to_inspect_does_not_reach_the_application_gesture() {
                     position,
                 },
                 time: start + Duration::from_millis(elapsed),
+                embedder_id: 0,
             };
             // A touchscreen contact need not be near the last mouse cursor.
             let captured = picker.inspect_platform_input(
@@ -1552,6 +1553,7 @@ fn dispatch_inspected_touch_id(
             position,
         },
         time,
+        embedder_id: 0,
     };
     let captured =
         picker.inspect_platform_input(app, window, position, phase == PointerPhase::Move, [&event]);

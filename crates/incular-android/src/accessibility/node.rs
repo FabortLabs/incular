@@ -107,6 +107,8 @@ pub struct VirtualNode {
     pub bounds: [i32; 4],
     pub parent_bounds: [i32; 4],
     pub children: Vec<i32>,
+    /// The native view that fills this one, and is its child.
+    pub platform_view: Option<u64>,
     pub class_name: &'static str,
     pub flags: NodeFlags,
     pub checked: Option<Checked>,
@@ -138,6 +140,7 @@ impl VirtualNode {
             bounds,
             parent_bounds: [0; 4],
             children,
+            platform_view: None,
             class_name: "android.view.View",
             flags: NodeFlags::ENABLED,
             checked: None,
@@ -357,6 +360,7 @@ impl VirtualNode {
         for &child in &self.children {
             packet.int(child);
         }
+        packet.long(self.platform_view.map_or(-1, u64::cast_signed));
         packet.text(Some(self.class_name));
         packet.int(self.flags.0);
         packet.int(match self.checked {

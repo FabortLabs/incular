@@ -574,6 +574,7 @@ fn local_sample(event: RawPointerEvent) -> PlatformViewPointerEvent {
         phase: event.phase,
         local_position: event.local_position,
         buttons: event.buttons,
+        embedder_id: event.embedder_id,
     }
 }
 

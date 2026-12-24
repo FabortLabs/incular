@@ -442,6 +442,7 @@ fn a_scheduled_warm_up_delivers_pointer_packets_after_the_frame_in_order() {
                     position: Offset::new(50., 50.),
                 },
                 time,
+                embedder_id: 0,
             },
         ));
     }

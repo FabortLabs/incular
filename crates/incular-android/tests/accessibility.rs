@@ -780,3 +780,20 @@ fn kotlin_reads_numbers_and_utf16_text() {
     assert_eq!(String::from_utf16(&units).unwrap(), "é😀");
     assert_eq!(&bytes[62..], (-1_i32).to_le_bytes());
 }
+
+#[test]
+fn a_native_view_is_reached_through_its_widget() {
+    let mut embedded = node(Role::GenericContainer);
+    embedded.state.platform_view_id = Some(7);
+    let (mut page, ids) = Page::new([embedded, text("Below")]);
+    let [map, below] = [ids[0], ids[1]].map(|id| page.id(id));
+    assert_eq!(page.described(map).platform_view, Some(7));
+    assert_eq!(page.described(below).platform_view, None);
+
+    // A dialog leaves the page behind it out of the tree.
+    page.change(page.root, |root| root.children = vec![ids[1]]);
+    page.tree.remove(ids[0]);
+    page.sync();
+    assert_eq!(page.bridge.take_closed_platform_views(), [7]);
+    assert!(page.bridge.take_closed_platform_views().is_empty());
+}

@@ -166,6 +166,11 @@ a version and date when publishing.
   bridge; a host of its own can use the `AccessibilityBridge` in either
   crate's `accessibility` module.
 
+- **Breaking (`incular-platform`, `incular-mobile`):** `PlatformEvent::InputAt`,
+  `PlatformViewPointerEvent` and `TouchSample` have the new field `embedder_id`,
+  the host's own number for the native event. Pass 0 if the host does not number
+  its events.
+
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.
   A custom painter whose single command changes updates about 20% faster.
