@@ -597,7 +597,7 @@ fn apply_node(
         semantic.description.as_deref(),
     );
     let interactive = state.focusable
-        || semantic.actions.contains(&SemanticActionKind::Focus)
+        || semantic.supports_action(SemanticActionKind::Focus)
         || semantic.actions.contains(&SemanticActionKind::Activate);
     set_flag(
         &element,
@@ -710,6 +710,10 @@ fn apply_node(
     } else {
         semantics.embedded_views.remove(&node.native_id);
     }
+    let mut actions = semantic.actions.clone();
+    if state.implicit_focus {
+        actions.push(SemanticActionKind::Focus);
+    }
     semantics.nodes.insert(
         node.native_id,
         NodeElement {
@@ -717,7 +721,7 @@ fn apply_node(
             tag,
             bounds,
             accepts_pointer_events,
-            actions: semantic.actions.clone(),
+            actions,
             focus_target: state.focused && !state.editable,
             traversal_links: state.traversal_links.clone(),
             platform_view_id: state.platform_view_id,
