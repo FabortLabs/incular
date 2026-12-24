@@ -310,6 +310,27 @@ impl FlattenReuse {
     }
 }
 
+/// Whether the commands `kind` records around its children depend on what
+/// those children paint, not only on where they are: the generation that
+/// keys the texture of an isolated effect does.
+fn describes_content(kind: &LayerKind) -> bool {
+    match kind {
+        LayerKind::Transform { sampling, .. } => sampling.is_some(),
+        LayerKind::ClipRect { coverage, .. }
+        | LayerKind::ClipRRect { coverage, .. }
+        | LayerKind::ClipOval { coverage, .. }
+        | LayerKind::ClipRSuperellipse { coverage, .. }
+        | LayerKind::ClipPath { coverage, .. } => *coverage == ClipCoverage::AntiAliasWithSaveLayer,
+        // Links are published for a patched scene too, and place a follower
+        // whatever it shows.
+        LayerKind::ImageOpacity { .. }
+        | LayerKind::AnnotatedRegion { .. }
+        | LayerKind::Leader { .. }
+        | LayerKind::Follower(_) => false,
+        _ => true,
+    }
+}
+
 impl LayerTree {
     /// Records that `id` changed: the next flatten walks it and every
     /// ancestor again instead of copying them.
@@ -444,9 +465,7 @@ impl LayerTree {
     }
 
     /// Where the published scene holds picture `id`, when nothing else in it
-    /// depends on the picture's content. Only passes through ancestors whose
-    /// own commands cannot (in particular, no generation keys for isolated
-    /// effects).
+    /// depends on the picture's content.
     fn patchable_commands(&self, id: LayerId) -> Option<std::ops::Range<usize>> {
         let range = self.published_commands(id)?;
         let mut current = id;
@@ -454,19 +473,9 @@ impl LayerTree {
             let child = self.layers.get(current.0)?;
             let parent = child.parent?;
             if child.repeated_in_parent
-                || !matches!(
-                    self.layer(parent),
-                    Some((
-                        LayerKind::Transform { sampling: None, .. }
-                            | LayerKind::ClipRect {
-                                coverage: ClipCoverage::HardEdge,
-                                ..
-                            }
-                            | LayerKind::AnnotatedRegion { .. }
-                            | LayerKind::Leader { .. },
-                        _
-                    ))
-                )
+                || self
+                    .layer(parent)
+                    .is_none_or(|(kind, _)| describes_content(kind))
             {
                 return None;
             }

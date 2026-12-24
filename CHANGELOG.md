@@ -687,6 +687,12 @@ a version and date when publishing.
 - An unchanged frame showing a retained layer image, as a snapshot widget
   draws, is no longer rendered and presented again.
 
+- Repainting content inside an open anchored popup, or inside a rounded,
+  oval or path clip with smooth edges, now updates just that content in the
+  retained scene. It used to record the scene again: with 200 rows behind the
+  popup that took about 17 µs and now takes 0.25 µs, whatever the scene's
+  size.
+
 - Frames in which several labels or other pictures repaint in place, up to
   256 of them, now update just those in the retained scene. Two repaints
   among 10,000 siblings took 1.4 ms and now take under 1 µs.

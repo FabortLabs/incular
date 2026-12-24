@@ -3,8 +3,8 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_core::time::{Duration, Instant};
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{
-    DisplayList, DropShadowEffect, FollowerLayer, LayerAnchor, LayerId, LayerLink, LayerTree,
-    PaintCommand, RRect, SlotTiming,
+    CornerRadii, DisplayList, DropShadowEffect, FollowerLayer, LayerAnchor, LayerId, LayerLink,
+    LayerTree, PaintCommand, RRect, SlotTiming,
 };
 
 fn row_rect() -> Rect {
@@ -481,5 +481,41 @@ fn anchored(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench, repaints, slots, leaders, anchored);
+/// Repaints of one card among many, each in the smooth rounded clip that
+/// widgets clip to by default.
+fn cards(c: &mut Criterion) {
+    let mut group = c.benchmark_group("cards");
+    for count in [10, 200] {
+        let mut tree = LayerTree::new();
+        let mut last = None;
+        let cards: Vec<_> = (0..count)
+            .map(|index| {
+                let content = tree.create_picture(picture(index as u8), row_rect());
+                last = Some(content);
+                let clip = tree.create_clip_rrect(RRect::new(row_rect(), CornerRadii::uniform(4.)));
+                tree.set_children(clip, vec![content]);
+                let at = Offset::new(0., index as f32 * 40.);
+                let card = tree.create_transform(Transform::translation(at));
+                tree.set_children(card, vec![clip]);
+                card
+            })
+            .collect();
+        let root = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(root, cards);
+        tree.set_root(root);
+        let _ = tree.flatten();
+        let content = last.expect("a card");
+        let mut shade = 0_u8;
+        group.bench_function(format!("repaint_{count}"), |b| {
+            b.iter(|| {
+                shade = shade.wrapping_add(1);
+                tree.update_picture(content, picture(shade), row_rect());
+                tree.flatten()
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, repaints, slots, leaders, anchored, cards);
 criterion_main!(benches);

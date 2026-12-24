@@ -3,6 +3,7 @@
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::*;
+use std::sync::Arc;
 
 fn row() -> Rect {
     Rect::from_origin_size(Offset::ZERO, Size::new(100., 20.))
@@ -674,5 +675,87 @@ fn several_repaints_replace_only_their_pictures_or_fall_back_together() {
                 fresh.flattened_pictures().len()
             );
         }
+    }
+}
+
+#[test]
+fn a_repaint_inside_a_popup_or_a_clip_replaces_only_its_picture() {
+    use ClipCoverage::{AntiAlias, AntiAliasWithSaveLayer, HardEdge};
+    let rrect = RRect::new(row(), CornerRadii::uniform(4.));
+    let oval = || {
+        let mut path = Path::builder();
+        path.add_oval(row());
+        Arc::new(path.build())
+    };
+    type Wrap<'a> = &'a dyn Fn(&mut LayerTree, &LayerLink) -> LayerId;
+    let follower: Wrap = &|tree, link| {
+        tree.create_follower(FollowerLayer {
+            link: link.clone(),
+            show_when_unlinked: false,
+            offset: Offset::ZERO,
+            target_anchor: LayerAnchor::new(0., 1.),
+            follower_anchor: LayerAnchor::TOP_LEFT,
+            size: row().size,
+        })
+    };
+    // Whether the layer leaves the picture replaceable: a clip that isolates
+    // its content into a texture keys that texture by the content.
+    let wraps: [(&str, bool, Wrap); 9] = [
+        ("follower", true, follower),
+        ("image opacity", true, &|tree, _| {
+            tree.create_image_opacity(0.5)
+        }),
+        ("hard rrect", true, &|tree, _| {
+            tree.create_clip_rrect_with_coverage(rrect, HardEdge)
+        }),
+        ("smooth rect", true, &|tree, _| {
+            tree.create_clip_rect_with_coverage(row(), AntiAlias)
+        }),
+        ("smooth rrect", true, &|tree, _| {
+            tree.create_clip_rrect_with_coverage(rrect, AntiAlias)
+        }),
+        ("smooth oval", true, &|tree, _| {
+            tree.create_clip_oval_with_coverage(row(), AntiAlias)
+        }),
+        ("smooth path", true, &|tree, _| {
+            tree.create_clip_path_with_coverage(oval(), FillRule::NonZero, AntiAlias)
+        }),
+        ("isolated rrect", false, &|tree, _| {
+            tree.create_clip_rrect_with_coverage(rrect, AntiAliasWithSaveLayer)
+        }),
+        ("opacity", false, &|tree, _| tree.create_opacity(1.)),
+    ];
+    for (name, replaced, wrap) in wraps {
+        let mut tree = LayerTree::new();
+        let link = LayerLink::new();
+        let leader = tree.create_leader(link.clone(), row().size);
+        let anchor = tree.create_picture(picture(Color::WHITE), row());
+        tree.set_children(leader, vec![anchor]);
+        let placed = tree.create_transform(Transform::translation(Offset::new(7., 30.)));
+        tree.set_children(placed, vec![leader]);
+        let shown = tree.create_picture(picture(Color::WHITE), row());
+        let wrapped = wrap(&mut tree, &link);
+        tree.set_children(wrapped, vec![shown]);
+        let root = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(root, vec![placed, wrapped]);
+        tree.set_root(root);
+        // Lists are dropped at once: one a reader holds is never edited.
+        let mut revision = tree.flatten().revision();
+        let reused = tree.diagnostics().layers_reused;
+        for shade in 1..4 {
+            tree.update_picture(shown, picture(Color::rgba(shade, 2, 3, 255)), row());
+            let repainted = tree.flatten().revision();
+            assert_ne!(repainted, revision, "{name}");
+            revision = repainted;
+        }
+        assert!(link.is_linked(), "{name}");
+        // A walk copies the untouched sibling.
+        let copied = tree.diagnostics().layers_reused - reused;
+        assert_eq!(copied == 0, replaced, "{name}: {copied} spans copied");
+        let placements = tree.flattened_pictures().to_vec();
+        let last = tree.flatten();
+        tree.forget_flatten_reuse();
+        assert_eq!(last, tree.flatten(), "{name}");
+        assert_eq!(placements, tree.flattened_pictures(), "{name}");
     }
 }
