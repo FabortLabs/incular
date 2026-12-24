@@ -267,7 +267,7 @@ pub(crate) struct CachedEffect {
 /// full-size stencil texture.
 #[derive(Default)]
 pub(crate) struct StencilAttachments {
-    entries: HashMap<(u32, u32), StencilAttachment>,
+    entries: FastHashMap<(u32, u32), StencilAttachment>,
 }
 struct StencilAttachment {
     _texture: wgpu::Texture,

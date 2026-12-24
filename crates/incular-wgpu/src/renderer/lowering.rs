@@ -83,7 +83,7 @@ fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transfor
 const AXIS_AA_RECT_SHADER_KIND: u32 = 2;
 
 #[cfg(not(incular_d3d11))]
-type DestinationClipScopes = std::collections::HashSet<*const PaintCommand>;
+type DestinationClipScopes = incular_core::fast_hash::FastHashSet<*const PaintCommand>;
 
 /// Mark clips enclosing a destination replacement that cannot use a soft
 /// mask. Propagate once at each clip close rather than rescanning ranges.
@@ -91,7 +91,7 @@ type DestinationClipScopes = std::collections::HashSet<*const PaintCommand>;
 /// named by its push command, which stays in place while the scene is lowered.
 #[cfg(not(incular_d3d11))]
 fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> DestinationClipScopes {
-    let mut affected = DestinationClipScopes::new();
+    let mut affected = DestinationClipScopes::default();
     let mut clips = Vec::<(*const PaintCommand, bool)>::new();
     for command in incular_rendering::expand_pictures(commands) {
         match command {
@@ -3018,11 +3018,11 @@ impl WgpuRenderer {
                             &mut outer_clips
                         };
                         if run.should_scan(command_index, commands.len())
-                            && !self.cpu_path_cache.contains_key(&key)
+                            && !self.gpu_path_cache.contains_key(&key)
                         {
                             run.scan(self, commands, command_index, transforms, parent, scale);
                         }
-                        self.ensure_mesh_with(key, || run.mesh(key, path))
+                        self.ensure_mesh_with(key, path, || run.mesh(key, path))
                     };
                     #[cfg(target_arch = "wasm32")]
                     let ready = scissor != ClipState::Empty && self.ensure_path_mesh(key, path);

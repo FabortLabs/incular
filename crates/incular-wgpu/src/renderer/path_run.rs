@@ -70,7 +70,7 @@ impl WgpuRenderer {
         }
         let first = candidate(&commands[0], placement, clip)?;
         // Avoid allocating or repeating visibility/placement on the warm path.
-        if self.cpu_path_cache.contains_key(&first.key)
+        if self.gpu_path_cache.contains_key(&first.key)
             || !commands[1..MIN_MISSES].iter().all(|command| {
                 matches!(
                     command,
@@ -94,7 +94,7 @@ impl WgpuRenderer {
 
         let mut draws = Vec::new();
         let mut jobs = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = incular_core::fast_hash::FastHashSet::default();
         let mut elements = 0;
         for draw in std::iter::once(first)
             .chain(
@@ -104,7 +104,7 @@ impl WgpuRenderer {
             )
             .take(MAX_DRAWS)
         {
-            if !self.cpu_path_cache.contains_key(&draw.key) && seen.insert(draw.key) {
+            if !self.gpu_path_cache.contains_key(&draw.key) && seen.insert(draw.key) {
                 elements += draw.path.bez_path().elements().len();
                 jobs.push(Job {
                     path: draw.path,
@@ -124,7 +124,9 @@ impl WgpuRenderer {
         let mut ready = jobs.into_iter().peekable();
         for Draw { path, brush, key } in draws {
             let mesh = ready.next_if(|job| job.key == key).and_then(|job| job.mesh);
-            if self.ensure_mesh_with(key, || mesh.unwrap_or_else(|| build_mesh(key.kind, path))) {
+            if self.ensure_mesh_with(key, path, || {
+                mesh.unwrap_or_else(|| build_mesh(key.kind, path))
+            }) {
                 self.push_mesh_path(batches, clip, path, key, brush, placement, true);
             }
         }
@@ -172,7 +174,7 @@ impl ClipRun {
         self.reset();
         self.scanned_to = start;
         let mut jobs = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = incular_core::fast_hash::FastHashSet::default();
         let mut elements = 0;
         let mut local = Vec::new();
         let mut inherited = transforms;
@@ -243,7 +245,7 @@ impl ClipRun {
                         path: path.id(),
                         kind: PathMeshKind::Fill(*fill_rule),
                     };
-                    if renderer.cpu_path_cache.contains_key(&key) || !seen.insert(key) {
+                    if renderer.gpu_path_cache.contains_key(&key) || !seen.insert(key) {
                         continue;
                     }
                     elements += path.bez_path().elements().len();

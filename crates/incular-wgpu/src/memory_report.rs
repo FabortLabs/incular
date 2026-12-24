@@ -48,7 +48,7 @@ impl GpuAllocatorSummary {
     /// Groups a backend allocator report by resource label.
     #[must_use]
     pub fn from_report(report: &wgpu::AllocatorReport) -> Self {
-        let mut groups: HashMap<&str, (u64, u64)> = HashMap::new();
+        let mut groups: FastHashMap<&str, (u64, u64)> = FastHashMap::default();
         for allocation in &report.allocations {
             let name = if allocation.name.is_empty() {
                 "(unlabeled)"

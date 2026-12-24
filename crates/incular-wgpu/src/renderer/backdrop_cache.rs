@@ -20,7 +20,7 @@
 
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
-use std::collections::HashMap;
+use incular_core::fast_hash::FastHashMap;
 use std::hash::{Hash, Hasher};
 
 use super::*;
@@ -94,8 +94,8 @@ impl WgpuRenderer {
         let soft_clips = 0;
         // Signatures of the stages planned so far: a later stage reading
         // an earlier one's composite depends on what that stage shows.
-        let mut signatures = HashMap::new();
-        let mut captures = HashMap::new();
+        let mut signatures = FastHashMap::default();
+        let mut captures = FastHashMap::default();
         let mut plans = Vec::new();
         // One buffer for every stage: most stages keep their result and need
         // no footprint of their own.
@@ -202,8 +202,8 @@ impl WgpuRenderer {
 
     /// The atlas generation of every glyph page `batches` draw from. A page
     /// keeps its texels until it is retired, which advances its generation.
-    fn glyph_page_generations(&self, batches: &[DrawBatch]) -> HashMap<u16, Option<u64>> {
-        let mut pages: HashMap<u16, Option<u64>> = batches
+    fn glyph_page_generations(&self, batches: &[DrawBatch]) -> FastHashMap<u16, Option<u64>> {
+        let mut pages: FastHashMap<u16, Option<u64>> = batches
             .iter()
             .filter_map(|batch| match batch {
                 DrawBatch::Glyphs { page, .. } => Some((*page, None)),
@@ -263,7 +263,7 @@ impl WgpuRenderer {
             },
             #[cfg(incular_d3d11)]
             soft_clips: 0,
-            signatures: &HashMap::new(),
+            signatures: &FastHashMap::default(),
             glyph_generations: &self.glyph_page_generations(batches),
         };
         let mut draws = Vec::new();
@@ -664,8 +664,8 @@ struct BackdropSource<'a> {
     width: u32,
     height: u32,
     soft_clips: u64,
-    signatures: &'a HashMap<incular_painting::LayerId, u64>,
-    glyph_generations: &'a HashMap<u16, Option<u64>>,
+    signatures: &'a FastHashMap<incular_painting::LayerId, u64>,
+    glyph_generations: &'a FastHashMap<u16, Option<u64>>,
 }
 
 /// A batch's kind and clip, written ahead of its first contributing draw so

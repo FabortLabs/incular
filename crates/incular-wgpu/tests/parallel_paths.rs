@@ -136,3 +136,22 @@ fn seven_unique_misses_with_a_duplicate_stay_serial() {
     assert_eq!(cold.path_tessellation_requests, 8);
     assert_eq!(cold.path_worker_tessellations, 0);
 }
+
+/// A page that is built again records new paths with the geometry of the old
+/// ones. Their meshes are still there.
+#[test]
+fn a_rebuilt_path_finds_its_mesh_after_the_old_path_is_gone() {
+    let Some(mut gpu) = renderer() else { return };
+    let first = gpu.capture_layer_image(&stars(8, false)).unwrap().rgba8;
+    let cold = gpu.counters();
+    assert_eq!(cold.path_gpu_uploads, 8);
+    // No path of the first scene is left here, only what the renderer keeps.
+    let again = gpu.capture_layer_image(&stars(8, false)).unwrap().rgba8;
+    let warm = gpu.counters();
+    assert!(first == again);
+    assert_eq!(warm.path_gpu_uploads, cold.path_gpu_uploads);
+    assert_eq!(
+        warm.path_tessellation_cache_misses,
+        cold.path_tessellation_cache_misses
+    );
+}

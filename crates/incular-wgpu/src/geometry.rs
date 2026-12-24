@@ -1,6 +1,7 @@
 use super::prelude::*;
+use incular_core::fast_hash::FastHashMap;
 use kurbo::{BezPath, Circle, Point, Shape};
-use std::{borrow::Cow, cell::Cell, collections::HashMap};
+use std::{borrow::Cow, cell::Cell};
 
 /// Flattening tolerance for path outlines, in path units.
 const FLATTEN_TOLERANCE: f64 = 0.05;
@@ -406,7 +407,7 @@ fn tessellated_boundary_mesh(
         let [x, y] = interior.vertices[i as usize].0;
         Point::new(f64::from(x), f64::from(y))
     };
-    let mut exposed = HashMap::<(u32, u32), (u32, u32)>::new();
+    let mut exposed = FastHashMap::<(u32, u32), (u32, u32)>::default();
     for triangle in interior.indices.as_chunks::<3>().0 {
         let [a, mut b, mut c] = [triangle[0], triangle[1], triangle[2]];
         let signed = (point_at(b) - point_at(a)).cross(point_at(c) - point_at(a));

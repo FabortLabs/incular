@@ -124,11 +124,6 @@ impl WgpuRenderer {
             self.mesh_arena.buffers(),
         );
         push(
-            "Path meshes (CPU)",
-            self.mesh_arena.cpu_bytes,
-            self.cpu_path_cache.len() as u64,
-        );
-        push(
             "Instance buffers",
             (0..self.instance_gpu_last.len())
                 .map(|index| self.stream_buffer(index).size())
@@ -382,7 +377,6 @@ impl WgpuRenderer {
         self.atlas_pages = Default::default();
         self.counters.path_gpu_evictions += self.gpu_path_cache.len() as u64;
         self.gpu_path_cache = Default::default();
-        self.cpu_path_cache = Default::default();
         self.shape_paths = Default::default();
         self.mesh_arena.clear();
 
@@ -458,7 +452,6 @@ impl WgpuRenderer {
             .values()
             .map(|(target, _)| target.bytes() as u64)
             .sum::<u64>();
-        let meshes = self.mesh_arena.cpu_bytes;
         // GPU instance streams are draw working storage, not an evictable
         // cache grant. They are reported separately and trimmed on host idle.
         let buffers = self
@@ -479,7 +472,6 @@ impl WgpuRenderer {
         let (_, texels) = self.offscreen_stencils.usage();
         layers
             + backdrop
-            + meshes
             + buffers
             + bypass
             + self.image_cache.charged_bytes(image_charge)

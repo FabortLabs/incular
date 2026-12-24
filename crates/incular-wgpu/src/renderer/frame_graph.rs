@@ -13,7 +13,7 @@
 use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
-use std::collections::HashMap;
+use incular_core::fast_hash::FastHashMap;
 
 #[derive(Default)]
 struct Frontier {
@@ -23,7 +23,7 @@ struct Frontier {
 
 #[derive(Default)]
 pub(super) struct FrameGraph {
-    resources: HashMap<wgpu::Texture, Frontier>,
+    resources: FastHashMap<wgpu::Texture, Frontier>,
     node: usize,
     predecessor: usize,
     since: Option<incular_core::time::Instant>,

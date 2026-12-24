@@ -22,7 +22,7 @@ pub(super) struct Pipeline {
 /// Compiled vertex and pixel shaders by module label and vertex entry point.
 #[cfg(incular_runtime_fxc)]
 pub(super) type ShaderCache =
-    std::collections::HashMap<(&'static str, &'static str), (Vec<u8>, Vec<u8>)>;
+    incular_core::fast_hash::FastHashMap<(&'static str, &'static str), (Vec<u8>, Vec<u8>)>;
 
 fn factor(f: BlendFactor) -> D3D11_BLEND {
     match f {

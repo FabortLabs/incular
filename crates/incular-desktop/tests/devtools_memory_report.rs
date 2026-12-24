@@ -40,7 +40,7 @@ fn renderer_memory() -> RendererMemory {
             entry("Retained effect results", 2 * MIB, 4),
             entry("Retained layer groups", 20 * MIB, 2),
             entry("Path meshes", MIB / 2, 12),
-            entry("Path meshes (CPU)", MIB / 8, 12),
+            entry("Instance staging (CPU)", MIB / 8, 12),
         ],
         layers: vec![entry(
             "Layer group LayerId(7) 1536x768, idle 0 frames",
@@ -113,7 +113,7 @@ fn snapshot_reports_process_totals_inventories_and_owners() {
         group(memory_groups::CPU),
         [
             ("Decoded image pixels (CPU)", 56 * MIB),
-            ("Path meshes (CPU)", MIB / 8),
+            ("Instance staging (CPU)", MIB / 8),
         ]
     );
 }

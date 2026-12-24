@@ -31,7 +31,7 @@ impl SharedGpuResourceId {
 #[derive(Debug, Default)]
 pub struct SharedGpuResourceRegistry {
     next_identity: u64,
-    images: HashMap<ImageId, SharedGpuResourceId>,
+    images: FastHashMap<ImageId, SharedGpuResourceId>,
     glyphs: GlyphInstanceMap<SharedGpuResourceId>,
 }
 impl SharedGpuResourceRegistry {
@@ -1141,7 +1141,7 @@ pub(crate) struct SharedGpuContextInner {
     /// Pipeline memory is driver-opaque: diagnostics report entry counts
     /// (`pipeline_variants`, `pipeline_count`) and tracked ownership,
     /// never invented GPU-byte estimates.
-    pub(crate) pipelines: Mutex<HashMap<wgpu::TextureFormat, Arc<SharedPipelineResources>>>,
+    pub(crate) pipelines: Mutex<FastHashMap<wgpu::TextureFormat, Arc<SharedPipelineResources>>>,
     pub(crate) resources: Mutex<SharedGpuResources>,
     /// Bytes written for retained device-level textures (images, gradient
     /// LUTs). These uploads happen once per resource rather than per frame.
@@ -1156,7 +1156,7 @@ impl Drop for SharedGpuContextInner {
 pub(crate) struct SharedGpuResources {
     governor: governor::Governor,
     pub(crate) registry: SharedGpuResourceRegistry,
-    pub(crate) images: HashMap<ImageId, Arc<SharedGpuImage>>,
+    pub(crate) images: FastHashMap<ImageId, Arc<SharedGpuImage>>,
     pub(crate) image_pages: Vec<crate::image_pages::ImagePage>,
     /// Device-owned admission/eviction/accounting for `images`. The map
     /// keys always equal the policy entries: every admission and eviction
@@ -1165,8 +1165,8 @@ pub(crate) struct SharedGpuResources {
     /// Who can still draw each admitted image. Every decode has its own
     /// [`ImageId`], so once all handles are gone the texture can never be
     /// requested again and is released instead of waiting for LRU pressure.
-    pub(crate) image_owners: HashMap<ImageId, incular_image::WeakImageHandle>,
-    pub(crate) gradients: HashMap<GradientResourceKey, Arc<SharedGpuGradient>>,
+    pub(crate) image_owners: FastHashMap<ImageId, incular_image::WeakImageHandle>,
+    pub(crate) gradients: FastHashMap<GradientResourceKey, Arc<SharedGpuGradient>>,
     /// Device-owned admission/eviction/accounting for `gradients`, under
     /// the same map-keys-equal-policy-entries invariant.
     pub(crate) gradient_textures: SharedTextureCache<GradientResourceKey>,
@@ -1628,15 +1628,15 @@ impl SharedGpuContext {
                 device,
                 queue,
                 device_generation: 1,
-                pipelines: Mutex::new(HashMap::new()),
+                pipelines: Mutex::new(FastHashMap::default()),
                 resources: Mutex::new(SharedGpuResources {
                     governor: Default::default(),
                     registry: SharedGpuResourceRegistry::default(),
-                    images: HashMap::new(),
-                    image_owners: HashMap::new(),
+                    images: FastHashMap::default(),
+                    image_owners: FastHashMap::default(),
                     image_pages: Vec::new(),
                     image_textures: SharedTextureCache::new(),
-                    gradients: HashMap::new(),
+                    gradients: FastHashMap::default(),
                     gradient_textures: SharedTextureCache::new(),
                     gradient_generation: 0,
                     glyph_atlas: GlyphAtlas::for_shared_renderer(),
@@ -2400,11 +2400,11 @@ impl SharedGpuResources {
     pub(crate) fn trim_for_pressure(&mut self) {
         self.image_textures.trim_for_pressure();
         self.gradient_textures.trim_for_pressure();
-        self.images = HashMap::new();
-        self.image_owners = HashMap::new();
+        self.images = FastHashMap::default();
+        self.image_owners = FastHashMap::default();
         self.image_pages = Vec::new();
-        self.gradients = HashMap::new();
-        self.registry.images = HashMap::new();
+        self.gradients = FastHashMap::default();
+        self.registry.images = FastHashMap::default();
         self.registry.glyphs = GlyphInstanceMap::default();
         self.glyph_atlas.trim_for_pressure();
         self.glyph_pages = Vec::new();

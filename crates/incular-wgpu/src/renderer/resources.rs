@@ -1,14 +1,6 @@
 use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
-
-fn mesh_bytes(mesh: &PathMesh) -> u64 {
-    (mesh.vertices.capacity() * 8
-        + mesh.extrusions.capacity() * 8
-        + mesh.coverage.capacity() * 4
-        + mesh.indices.capacity() * 4) as u64
-}
-
 fn paint_path_instance(
     path: &Path,
     brush: &Brush,
@@ -645,49 +637,41 @@ impl WgpuRenderer {
         entry.path.clone()
     }
     pub(super) fn ensure_path_mesh(&mut self, key: PathMeshKey, path: &Path) -> bool {
-        self.ensure_mesh_with(key, || build_mesh(key.kind, path))
+        self.ensure_mesh_with(key, path, || build_mesh(key.kind, path))
     }
 
     pub(super) fn ensure_mesh_with(
         &mut self,
         key: PathMeshKey,
+        path: &Path,
         build: impl FnOnce() -> Option<PreparedMesh>,
     ) -> bool {
         self.counters.path_tessellation_requests += 1;
-        let mut packed = None;
-        let mesh = match self.cpu_path_cache.entry(key) {
-            Entry::Occupied(entry) => {
-                self.counters.path_tessellation_cache_hits += 1;
-                entry.into_mut()
-            }
-            Entry::Vacant(entry) => {
-                self.counters.path_tessellation_cache_misses += 1;
-                match key.kind {
-                    PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) => {
-                        self.counters.path_fill_tessellations += 1
-                    }
-                    PathMeshKind::Stroke { .. } => self.counters.path_stroke_tessellations += 1,
-                    _ => {}
-                }
-                let Some(PreparedMesh { mesh, upload }) = build() else {
-                    return false;
-                };
-                packed = upload;
-                self.counters.path_cpu_vertices += mesh.vertices.len() as u64;
-                self.counters.path_cpu_indices += mesh.indices.len() as u64;
-                if mesh.vertices.is_empty() || mesh.indices.is_empty() {
-                    return false;
-                }
-                entry.insert(mesh)
-            }
-        };
         if let Some(gpu) = self.gpu_path_cache.get_mut(&key) {
             gpu.last_used_frame = self.mesh_arena.epoch;
+            self.counters.path_tessellation_cache_hits += 1;
             self.counters.path_gpu_cache_hits += 1;
             return true;
         }
-        let upload = packed.unwrap_or_else(|| MeshUpload::new(mesh));
-        let Some(gpu) = self.mesh_arena.upload(
+        self.counters.path_tessellation_cache_misses += 1;
+        match key.kind {
+            PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) => {
+                self.counters.path_fill_tessellations += 1
+            }
+            PathMeshKind::Stroke { .. } => self.counters.path_stroke_tessellations += 1,
+            _ => {}
+        }
+        let Some(PreparedMesh { mesh, upload }) = build() else {
+            return false;
+        };
+        self.counters.path_cpu_vertices += mesh.vertices.len() as u64;
+        self.counters.path_cpu_indices += mesh.indices.len() as u64;
+        if mesh.vertices.is_empty() || mesh.indices.is_empty() {
+            return false;
+        }
+        let upload = upload.unwrap_or_else(|| MeshUpload::new(&mesh));
+        // A request beyond the device limit gets no entry.
+        let Some(mut gpu) = self.mesh_arena.upload(
             &self.device,
             &self.queue,
             &mut self.uploads,
@@ -695,12 +679,9 @@ impl WgpuRenderer {
             &mesh.indices,
             upload.bounds,
         ) else {
-            // A request beyond the device limit has no GPU cache entry
-            // to retire its CPU copy later.
-            self.cpu_path_cache.remove(&key);
             return false;
         };
-        self.mesh_arena.cpu_bytes += mesh_bytes(mesh);
+        gpu.path = Some(path.clone());
         self.gpu_path_cache.insert(key, gpu);
         self.counters.path_gpu_cache_misses += 1;
         self.counters.path_gpu_uploads += 1;
@@ -881,7 +862,7 @@ impl WgpuRenderer {
             GpuImage {
                 resource,
                 mips: None,
-                bind_groups: HashMap::new(),
+                bind_groups: FastHashMap::default(),
             },
             retention,
             self.counters.frames,
@@ -1000,16 +981,10 @@ impl WgpuRenderer {
         }
         let frame = self.mesh_arena.epoch;
         let before = self.gpu_path_cache.len();
-        // A mesh leaves both caches together: the CPU copy only ever backs
-        // its GPU buffers, and a path that returns is tessellated again.
-        let cpu = &mut self.cpu_path_cache;
-        self.gpu_path_cache.retain(|key, mesh| {
+        self.gpu_path_cache.retain(|_, mesh| {
             let keep = frame.saturating_sub(mesh.last_used_frame) <= age;
             if !keep {
                 self.mesh_arena.release(mesh);
-                if let Some(old) = cpu.remove(key) {
-                    self.mesh_arena.cpu_bytes -= mesh_bytes(&old);
-                }
             }
             keep
         });

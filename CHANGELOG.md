@@ -723,6 +723,12 @@ a version and date when publishing.
   to its scroll view for every builder either: toggling a checkbox there
   takes 1.6% fewer.
 
+- Icons, checks and other shapes of a page that is opened again within ten
+  seconds reuse the GPU mesh of the last visit. The renderer's share of
+  switching between two pages of the Material gallery takes 25% fewer
+  instructions. The renderer also no longer keeps a second, CPU copy of every
+  mesh, so memory reports have no "Path meshes (CPU)" entry any more.
+
 - Removing a row from a list copies the rows that remain into the next
   frame's scene. Any wrapper that draws nothing used to make the scene start
   over: replacing one of 200 rows took 53 µs and now takes 39 µs.

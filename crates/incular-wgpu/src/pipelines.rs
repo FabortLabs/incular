@@ -586,7 +586,7 @@ impl GpuImageMips {
 pub(crate) struct GpuImage {
     pub(crate) resource: Arc<SharedGpuImage>,
     pub(crate) mips: Option<Arc<GpuImageMips>>,
-    pub(crate) bind_groups: HashMap<ImageSampling, wgpu::BindGroup>,
+    pub(crate) bind_groups: FastHashMap<ImageSampling, wgpu::BindGroup>,
 }
 /// Resources that are immutable for a target format and can therefore be
 /// cloned by every surface using that format. A clone is another handle to the
@@ -637,7 +637,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) atlas_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) atlas_sampler: wgpu::Sampler,
     pub(crate) image_bind_group_layout: wgpu::BindGroupLayout,
-    pub(crate) image_samplers: HashMap<ImageSampling, wgpu::Sampler>,
+    pub(crate) image_samplers: FastHashMap<ImageSampling, wgpu::Sampler>,
     pub(crate) composite_bind_group_layout: wgpu::BindGroupLayout,
     #[cfg(not(incular_d3d11))]
     pub(crate) soft_clip_layout: wgpu::BindGroupLayout,
@@ -1714,7 +1714,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         &[[255, 255, 255, 255]; 1],
         [1, 1],
     );
-    let mut image_samplers = HashMap::new();
+    let mut image_samplers = FastHashMap::default();
     for (sampling, filter) in [
         (ImageSampling::Linear, wgpu::FilterMode::Linear),
         (ImageSampling::LinearMipmap, wgpu::FilterMode::Linear),
@@ -1741,7 +1741,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     #[cfg(incular_d3d11)]
     let table_pipeline = None;
     let layouts = Arc::new(owned_bind_group_layouts);
-    let mut created_pipelines: HashMap<_, _> = pipeline_contracts()
+    let mut created_pipelines: FastHashMap<_, _> = pipeline_contracts()
         .into_iter()
         .map(|contract| {
             let class = contract.class;

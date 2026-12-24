@@ -103,7 +103,6 @@ pub struct WgpuRenderer {
     pub(super) path_instance_capacity: usize,
     pub(super) composite_instances: wgpu::Buffer,
     pub(super) composite_instance_capacity: usize,
-    pub(super) cpu_path_cache: incular_core::fast_hash::FastHashMap<PathMeshKey, PathMesh>,
     pub(super) gpu_path_cache:
         incular_core::fast_hash::FastHashMap<PathMeshKey, super::mesh_arena::GpuPathMesh>,
     pub(super) mesh_arena: super::mesh_arena::MeshArena,
@@ -120,7 +119,7 @@ pub struct WgpuRenderer {
     pub(super) atlas_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) atlas_sampler: wgpu::Sampler,
     pub(super) image_bind_group_layout: wgpu::BindGroupLayout,
-    pub(super) image_samplers: HashMap<ImageSampling, wgpu::Sampler>,
+    pub(super) image_samplers: FastHashMap<ImageSampling, wgpu::Sampler>,
     /// This window's image retention, coordinated with the shared owner
     /// through [`RendererImageCache`]: frame use is recorded locally
     /// without shared locks and flushed in one batch per frame.
@@ -148,7 +147,7 @@ pub struct WgpuRenderer {
     /// The next free slot of `blur_params`. Slots are not reused until the
     /// passes that read them are submitted.
     pub(super) effect_param_slot: u64,
-    pub(super) blur_kernel_cache: HashMap<BlurKernelKey, BlurKernel>,
+    pub(super) blur_kernel_cache: FastHashMap<BlurKernelKey, BlurKernel>,
     pub(super) color_matrix_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) color_matrix_sampler: wgpu::Sampler,
     pub(super) blend_bind_group_layout: wgpu::BindGroupLayout,
@@ -581,7 +580,6 @@ impl WgpuRenderer {
             path_instance_capacity: 1,
             composite_instances,
             composite_instance_capacity: 1,
-            cpu_path_cache: Default::default(),
             gpu_path_cache: Default::default(),
             shape_paths: Default::default(),
             gradient_bind_group_layout: pipelines.gradient_bind_group_layout.clone(),
@@ -620,7 +618,7 @@ impl WgpuRenderer {
             effect_param_stride,
             effect_param_slots: EFFECT_PARAM_SLOTS,
             effect_param_slot: 0,
-            blur_kernel_cache: HashMap::new(),
+            blur_kernel_cache: FastHashMap::default(),
             color_matrix_bind_group_layout: pipelines.color_matrix_bind_group_layout.clone(),
             color_matrix_sampler: pipelines.color_matrix_sampler.clone(),
             blend_bind_group_layout: pipelines.blend_bind_group_layout.clone(),

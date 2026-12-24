@@ -380,9 +380,11 @@ are straight-alpha and use normal source-alpha blending, consistent with text
 and solid colors. Logical destinations and clips are transformed/scaled by the
 same compositor/DPI path as other paint commands.
 
-Paths use a retained two-stage cache owned by this crate. An immutable
-`PathId` plus fill rule, or stroke width/cap/join/miter-limit, keys local Lyon
-tessellation. Paths and stencil masks share pages of interleaved vertices;
+Paths use a retained GPU cache owned by this crate. An immutable `PathId`
+plus fill rule, or stroke width/cap/join/miter-limit, keys local Lyon
+tessellation, which is dropped once uploaded. A cached mesh keeps its path
+alive, so building the same geometry again, as a page that returns does,
+yields the same `PathId` and finds the mesh. Paths and stencil masks share pages of interleaved vertices;
 Canvas triangle lists have their own vertex stride and share the same u32
 index pages. A vertex page holds up to 64 KiB, an index page 32 KiB, each
 rounded down to a whole stride and capped by the device. Larger legal ranges
@@ -392,9 +394,9 @@ slice on adapters without base-vertex support. Quads and pass boundaries
 reset vertex bindings. Draw and clip order do not change.
 
 Translation and paint are per-instance. Meshes age after lowered frames
-and submitted layer captures, not slot-only redraws. The cache retires both
-CPU and GPU entries after 600 unused epochs, or at idle trim if not used
-in the last epoch. Only a fully submitted encoder set can release ranges:
+and submitted layer captures, not slot-only redraws. The cache retires
+entries after 600 unused epochs, or at idle trim if not used in the last
+epoch. Only a fully submitted encoder set can release ranges:
 subsequent writes are ordered after previous readers on the same queue.
 Adjacent holes coalesce and empty pages are dropped. `GpuCounters` separates
 logical uploads and `path_mesh_bytes` from physical `path_buffer_allocations`,

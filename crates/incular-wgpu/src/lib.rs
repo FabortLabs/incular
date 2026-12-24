@@ -25,6 +25,7 @@ mod prelude {
     pub(crate) use bytemuck::{Pod, Zeroable};
     pub(crate) use incular_assets::FontId;
     pub(crate) use incular_config::TransparencyMode;
+    pub(crate) use incular_core::fast_hash::FastHashMap;
     pub(crate) use incular_core::time::Instant;
     pub(crate) use incular_core::{Color, Offset, Rect, Size, Transform};
     pub(crate) use incular_image::{ImageHandle, ImageId};
@@ -41,7 +42,7 @@ mod prelude {
         FillOptions, FillRule as LyonFillRule, FillTessellator, VertexBuffers, math::point,
         path::Path as LyonPath,
     };
-    pub(crate) use std::collections::{HashMap, hash_map::Entry};
+    pub(crate) use std::collections::hash_map::Entry;
     pub(crate) use std::fmt::Write;
     pub(crate) use std::ops::{Deref, DerefMut};
     pub(crate) use std::sync::{Arc, Mutex};
