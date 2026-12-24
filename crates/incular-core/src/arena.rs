@@ -190,7 +190,10 @@ impl<T> Arena<T> {
         if slot.generation != id.generation {
             return None;
         }
-        let value = slot.value.take()?;
+        // Returned as it was stored: unwrapping a large value would copy it
+        // once more.
+        let taken = slot.value.take();
+        taken.as_ref()?;
         let next_generation = slot.generation.saturating_add(1);
         if next_generation != NonZeroU32::MAX {
             slot.generation = next_generation;
@@ -207,7 +210,7 @@ impl<T> Arena<T> {
         {
             self.pages[previous].park();
         }
-        Some(value)
+        taken
     }
 
     #[must_use]
