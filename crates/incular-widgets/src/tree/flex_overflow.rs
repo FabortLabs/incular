@@ -3,6 +3,10 @@
 use std::fmt;
 
 use incular_config::Axis;
+#[cfg(debug_assertions)]
+use incular_core::{
+    DiagnosticLevel, ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorDetails, Size,
+};
 
 use super::{RenderObjectId, WidgetTree};
 
@@ -118,6 +122,66 @@ pub(super) fn overflow_pixels_text(pixels: f64) -> String {
     }
 }
 
+/// Reports an overflow as Flutter's `_reportOverflow` does: through
+/// `FlutterError`, so it reaches the console and any error handler.
+#[cfg(debug_assertions)]
+fn report_overflow(message: String, render_type: &'static str, axis: Option<Axis>, size: Size) {
+    FlutterError::report_error(
+        &FlutterErrorDetails::from_flutter_error(FlutterError::new(message))
+            .library("rendering library")
+            .context(ErrorDescription::new("during layout"))
+            .information_collector(move || {
+                let mut information = Vec::new();
+                if let Some(axis) = axis {
+                    let direction = if axis.is_horizontal() {
+                        "horizontal"
+                    } else {
+                        "vertical"
+                    };
+                    information.push(
+                        ErrorDescription::new(format!(
+                            "The overflowing {render_type} has an orientation of Axis.{direction}."
+                        ))
+                        .into(),
+                    );
+                }
+                information.push(
+                    ErrorDescription::new(format!(
+                        "The edge of the {render_type} that is overflowing has been marked in the \
+                         rendering with a yellow and black striped pattern. This is usually caused \
+                         by the contents being too big for the {render_type}."
+                    ))
+                    .into(),
+                );
+                let hint = |text: String| ErrorDiagnostic::new(text, DiagnosticLevel::Hint);
+                let (container, scrollable) = if axis.is_some() {
+                    information.push(hint(format!(
+                        "Consider applying a flex factor (e.g. using an Expanded widget) to force \
+                         the children of the {render_type} to fit within the available space \
+                         instead of being sized to their natural size."
+                    )));
+                    ("flex", "a scrollable container rather than a Flex")
+                } else {
+                    (render_type, "a scrollable container")
+                };
+                information.push(hint(format!(
+                    "This is considered an error condition because it indicates that there is \
+                     content that cannot be seen. If the content is legitimately bigger than the \
+                     available space, consider clipping it with a ClipRect widget before putting \
+                     it in the {container}, or using {scrollable}, like a ListView."
+                )));
+                information.push(
+                    ErrorDescription::new(format!(
+                        "The specific {render_type} in question is {} x {} logical pixels.",
+                        size.width, size.height
+                    ))
+                    .into(),
+                );
+                information
+            }),
+    );
+}
+
 #[cfg(debug_assertions)]
 enum ReportState {
     Pending(FlexOverflowDiagnostic),
@@ -137,7 +201,9 @@ pub(super) struct FlexOverflowDiagnostics {
 
 impl WidgetTree {
     /// Drains recent nonfatal Flex overflow reports in paint order. Release
-    /// builds produce no reports. Debug builds retain up to 256 undrained
+    /// builds produce no reports. Each report also goes to
+    /// [`FlutterError::report_error`](incular_core::FlutterError::report_error),
+    /// which prints it unless a handler is installed. Debug builds retain up to 256 undrained
     /// reports and report a mounted render object only on its first overflow.
     pub fn take_flex_overflow_diagnostics(&mut self) -> Vec<FlexOverflowDiagnostic> {
         #[cfg(debug_assertions)]
@@ -199,7 +265,7 @@ impl WidgetTree {
     }
 
     #[cfg(debug_assertions)]
-    pub(super) fn publish_flex_overflow_on_paint(&mut self, render: RenderObjectId) {
+    pub(super) fn publish_flex_overflow_on_paint(&mut self, render: RenderObjectId, size: Size) {
         let Some(diagnostics) = &mut self.flex_overflow_diagnostics else {
             return;
         };
@@ -212,6 +278,7 @@ impl WidgetTree {
                 diagnostics.reports.pop_front();
             }
             diagnostics.reports.push_back(report);
+            report_overflow(report.to_string(), "RenderFlex", Some(report.axis), size);
         }
     }
 
@@ -235,7 +302,11 @@ impl WidgetTree {
     }
 
     #[cfg(debug_assertions)]
-    pub(super) fn publish_constraint_overflow(&mut self, report: ConstraintOverflowDiagnostic) {
+    pub(super) fn publish_constraint_overflow(
+        &mut self,
+        report: ConstraintOverflowDiagnostic,
+        size: Size,
+    ) {
         let diagnostics = self
             .flex_overflow_diagnostics
             .get_or_insert_with(Default::default);
@@ -244,6 +315,12 @@ impl WidgetTree {
                 diagnostics.constraint_reports.pop_front();
             }
             diagnostics.constraint_reports.push_back(report);
+            report_overflow(
+                report.to_string(),
+                "RenderConstraintsTransformBox",
+                None,
+                size,
+            );
         }
     }
 }

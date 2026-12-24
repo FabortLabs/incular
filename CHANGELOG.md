@@ -221,6 +221,10 @@ a version and date when publishing.
 - `Text::color` wins over the color of the nearest `DefaultTextStyle`, which
   used to replace it.
 
+- Debug builds report overflowing children through `FlutterError`, as Flutter
+  does, so the console and error handlers get them. They only showed as a
+  striped pattern before.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

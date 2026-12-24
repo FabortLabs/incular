@@ -1,9 +1,10 @@
 #![cfg(debug_assertions)]
 
 use incular_config::{Clip, Constraints};
-use incular_core::{Color, Offset, Rect, Size};
+use incular_core::{Color, DiagnosticLevel, FlutterError, Offset, Rect, Size};
 use incular_rendering::{Brush, DisplayList, PaintCommand, TileMode};
 use incular_widgets::{Center, Column, SizedBox, UnconstrainedBox, Widget, internal::WidgetTree};
+use std::{cell::RefCell, rc::Rc};
 
 const VIEW: Size = Size {
     width: 800.,
@@ -136,6 +137,44 @@ fn constraint_overflow_paints_both_edges_but_reports_only_once() {
     host.update(view());
     assert_eq!(markers(&host.paint()), expected);
     assert!(host.tree.take_constraint_overflow_diagnostics().is_empty());
+}
+
+/// Flutter's `_reportOverflow`: every first overflow also goes through
+/// `FlutterError.reportError`, which prints it.
+#[test]
+fn overflows_are_reported_as_framework_errors_once() {
+    for (flex, summary) in [
+        (true, "A RenderFlex overflowed by 100 pixels on the bottom."),
+        (
+            false,
+            "A RenderConstraintsTransformBox overflowed by 50 pixels on the top and 50 pixels on the bottom.",
+        ),
+    ] {
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let sink = reports.clone();
+        FlutterError::with_error_handler(
+            move |details| {
+                sink.borrow_mut().push((
+                    details.summary().to_string(),
+                    details
+                        .to_diagnostics_node()
+                        .to_string_deep(DiagnosticLevel::Info),
+                ));
+            },
+            || {
+                let view = || scene(flex, Some(100.), Clip::None, false);
+                let mut host = Host::new(view());
+                host.paint();
+                host.update(view());
+                host.paint();
+            },
+        );
+        let reports = reports.borrow();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0].0, summary);
+        assert!(reports[0].1.contains("during layout"), "{}", reports[0].1);
+        assert_eq!(reports[0].1.contains("Axis.vertical"), flex);
+    }
 }
 
 #[test]
