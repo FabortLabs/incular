@@ -52,6 +52,8 @@ def run(directory: Path, names=()):
     command = [
         "cargo", "test-all", "--locked", "--no-fail-fast", "--status-level", "fail",
         "--profile", PROFILE, "--config-file", str(ROOT / ".config/nextest.toml"),
+        # The pixel tests of the facade, which Mesa's software driver renders.
+        "--features", "incular-tests/vulkan",
     ]
     if names:
         command.extend(["--", "--exact", *sorted(names)])
