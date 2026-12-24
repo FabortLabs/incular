@@ -1573,7 +1573,8 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
     // comparison for unordered floating-point coordinates.
     let ordered_tops = unplaced.iter().all(|item| rect(item).origin.y.is_finite());
     if ordered_tops {
-        unplaced.compact_sort_by(by_top);
+        // Every control of a scope: too long for a compact sort.
+        unplaced.sort_by(by_top);
     }
     if ordered_tops && has_disjoint_rows(&unplaced, &rect) {
         // Every remaining member of a row overlaps its topmost member.
