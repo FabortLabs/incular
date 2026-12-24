@@ -59,6 +59,10 @@ a version and date when publishing.
   Hidden hides the cursor only over its region. Android tablets with a mouse
   and iPads with a trackpad show them too.
 
+- The buttons of a text field's toolbar work where the toolbar covers the
+  field. A tap there moved the caret instead. Toolbars on touch screens
+  scroll sideways when their buttons do not fit.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

@@ -6,15 +6,16 @@
 
 use crate::{ButtonStyleConfig, Material, MaterialType, TextButton, Theme, ThemeData};
 use incular_config::EdgeInsets;
-use incular_config::{Brightness, Clip, TargetPlatform};
+use incular_config::{Axis, Brightness, Clip, TargetPlatform};
 use incular_controls::{ControlState, StateValue};
 use incular_core::{Color, Offset, Size};
 use incular_widgets::{
     Alignment, BackdropFilter, BorderRadius, BorderSide, BoxShadow, BuildContext, Builder,
     ClipRRect, Column, ContextMenuButtonItem, CustomSingleChildLayout, DecoratedShapeBox,
     DesktopTextSelectionToolbarLayoutDelegate, MainAxisSize, MouseCursor, Padding,
-    RoundedSuperellipseBorder, Row, ShapeDecoration, SizedBox, Text, TextContextMenu,
-    TextSelectionToolbarAnchors, TextSelectionToolbarLayoutDelegate, TextStyle, Widget,
+    RoundedSuperellipseBorder, Row, ShapeDecoration, SingleChildScrollView, SizedBox, Text,
+    TextContextMenu, TextSelectionToolbarAnchors, TextSelectionToolbarLayoutDelegate, TextStyle,
+    Widget,
 };
 use std::rc::Rc;
 
@@ -351,7 +352,7 @@ fn touch_toolbar_color(theme: &ThemeData) -> Color {
 /// `anchor_below`.
 ///
 /// Flutter folds buttons that do not fit the width into an overflow menu;
-/// this toolbar keeps them in one row.
+/// this toolbar scrolls them sideways.
 #[derive(Clone)]
 pub struct TextSelectionToolbar {
     anchor_above: Offset,
@@ -383,7 +384,11 @@ impl From<TextSelectionToolbar> for Widget {
             let fits_above = TOUCH_TOOLBAR_HEIGHT <= available_height;
             let local_adjustment = Offset::new(TOOLBAR_SCREEN_PADDING, padding_above);
             let theme = toolbar_theme(context);
-            let row = Row::new(value.children.clone()).main_axis_size(MainAxisSize::Min);
+            // Other apps' text actions can need more than the screen's width.
+            let row = SingleChildScrollView::new(
+                Row::new(value.children.clone()).main_axis_size(MainAxisSize::Min),
+            )
+            .scroll_direction(Axis::Horizontal);
             let material = Material::new(SizedBox::from_dimensions(
                 None,
                 Some(TOUCH_TOOLBAR_HEIGHT),

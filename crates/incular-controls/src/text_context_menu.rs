@@ -6,13 +6,13 @@
 use crate::button::Button;
 use crate::styles::ButtonVariant;
 use crate::theme::{ControlTheme, current_control_theme};
-use incular_config::{EdgeInsets, TargetPlatform};
+use incular_config::{Axis, EdgeInsets, TargetPlatform};
 use incular_core::Offset;
 use incular_widgets::{
     Border, BorderRadius, BoxDecoration, BuildContext, Column, Container, CrossAxisAlignment,
     CustomSingleChildLayout, DesktopTextSelectionToolbarLayoutDelegate,
-    EditableTextContextMenuBuilder, MainAxisSize, Padding, Row, SizedBox, TextContextMenu,
-    TextSelectionToolbarLayoutDelegate, Widget,
+    EditableTextContextMenuBuilder, MainAxisSize, Padding, Row, SingleChildScrollView, SizedBox,
+    TextContextMenu, TextSelectionToolbarLayoutDelegate, Widget,
 };
 use std::rc::Rc;
 
@@ -68,7 +68,8 @@ fn panel_decoration(theme: &ControlTheme) -> BoxDecoration {
 }
 
 /// Flutter's `TextSelectionToolbar`: above the selection when there is
-/// room under the top padding, otherwise below it.
+/// room under the top padding, otherwise below it. Buttons that do not fit
+/// the width scroll sideways, since other apps can add their text actions.
 fn touch_toolbar(
     context: &BuildContext<'_>,
     menu: &TextContextMenu,
@@ -84,7 +85,10 @@ fn touch_toolbar(
     let toolbar = Container::new()
         .padding(EdgeInsets::all(theme.menu.popup_padding))
         .decoration(panel_decoration(theme))
-        .child(Row::new(items).main_axis_size(MainAxisSize::Min));
+        .child(
+            SingleChildScrollView::new(Row::new(items).main_axis_size(MainAxisSize::Min))
+                .scroll_direction(Axis::Horizontal),
+        );
     Padding::new(
         EdgeInsets::from_ltrb(
             SCREEN_PADDING,

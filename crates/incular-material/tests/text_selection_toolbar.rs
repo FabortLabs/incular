@@ -4,12 +4,17 @@
 //! toolbar must paint its surface even when no `Theme` is above it, as in an
 //! app without a Material theme scope.
 
-use incular_config::{Constraints, TextDirection};
-use incular_core::{Color, Offset, Rect, Size, Transform};
-use incular_material::TextSelectionToolbar;
+use incular_config::{Constraints, EdgeInsets, TargetPlatform, TextDirection};
+use incular_core::{
+    Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+    PointerSampleMetadata, Rect, Size, Transform,
+};
+use incular_material::{TextField, TextSelectionToolbar, Theme, ThemeData};
 use incular_rendering::{Brush, PaintCommand};
-use incular_runtime::Runtime;
-use incular_widgets::{Directionality, SizedBox, Widget};
+use incular_runtime::{Runtime, TextShortcutPlatform};
+use incular_text::{TextEditingController, TextSelection};
+use incular_widgets::{Align, Alignment, Directionality, Padding, SizedBox, Widget};
+use std::time::{Duration, Instant};
 
 const SCREEN: Size = Size {
     width: 400.,
@@ -93,4 +98,145 @@ fn toolbar_flips_below_the_anchor_without_room_above() {
     let (rect, _) = rects[0];
     // The top sits kToolbarContentDistanceBelow (20) below the anchor.
     assert_eq!(rect.origin.y, 80.);
+}
+
+/// An Android text field whose word was long-pressed, with its toolbar up.
+struct SelectedWord {
+    runtime: Runtime,
+    text: TextEditingController,
+    started: Instant,
+    elapsed: u64,
+}
+
+impl SelectedWord {
+    fn new() -> Self {
+        Self::with_actions(&[])
+    }
+
+    /// Other apps offer `actions` for the selected text.
+    fn with_actions(actions: &[&str]) -> Self {
+        let text = TextEditingController::with_text("translate this word");
+        let field = TextField::new(text.clone()).size(Size::new(320., 50.));
+        let page = Theme::new(
+            ThemeData::light().with_platform(TargetPlatform::Android),
+            Align::new(
+                Alignment::TOP_LEFT,
+                Padding::new(EdgeInsets::only(16., 100., 0., 0.), field),
+            ),
+        );
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, page).into()).expect("runtime");
+        runtime.set_text_target_platform(TargetPlatform::Android);
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+        runtime.set_process_text_actions(
+            actions
+                .iter()
+                .map(|label| incular_platform::ProcessTextAction {
+                    id: (*label).to_owned(),
+                    label: (*label).to_owned(),
+                })
+                .collect(),
+        );
+        let mut this = Self {
+            runtime,
+            text,
+            started: Instant::now(),
+            elapsed: 0,
+        };
+        this.frames(1);
+        let word = Offset::new(60., 125.);
+        this.touch(PointerPhase::Down, word);
+        this.frames(40);
+        this.touch(PointerPhase::Up, word);
+        this.frames(20);
+        assert_eq!(this.text.selection(), this.word());
+        this
+    }
+
+    fn word(&self) -> TextSelection {
+        TextSelection { base: 0, extent: 9 }
+    }
+
+    fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            self.elapsed += 16;
+            let now = self.started + Duration::from_millis(self.elapsed);
+            self.runtime
+                .run_frame_at(Constraints::tight(SCREEN), now)
+                .expect("frame");
+        }
+    }
+
+    fn touch(&mut self, phase: PointerPhase, position: Offset) {
+        let released = matches!(phase, PointerPhase::Up);
+        let _ = self.runtime.handle_input_at(
+            InputEvent::PointerWithMetadata {
+                pointer: 1,
+                device: 1,
+                kind: PointerDeviceKind::Touch,
+                buttons: if released { 0 } else { PRIMARY_POINTER_BUTTON },
+                button: Some(PRIMARY_POINTER_BUTTON),
+                sample: PointerSampleMetadata::default(),
+                phase,
+                position,
+            },
+            self.started + Duration::from_millis(self.elapsed),
+        );
+    }
+
+    /// The middle of the toolbar button with this label, while one is up.
+    fn button(&self, label: &str) -> Option<Offset> {
+        let semantics = self.runtime.tree().semantics();
+        let node = semantics
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.label.as_deref() == Some(label))?;
+        let Rect { origin, size } = node.bounds;
+        Some(origin + Offset::new(size.width / 2., size.height / 2.))
+    }
+}
+
+/// The toolbar mounts below its field, whose own tap must not see the press.
+#[test]
+fn a_toolbar_button_over_its_field_takes_the_tap() {
+    let mut page = SelectedWord::new();
+    let share = page.button("Share").expect("the toolbar is up");
+    page.touch(PointerPhase::Down, share);
+    page.frames(2);
+    page.touch(PointerPhase::Up, share);
+    page.frames(2);
+    let requests = page.runtime.take_text_selection_actions();
+    let [request] = &requests[..] else {
+        panic!("one share request: {requests:?}")
+    };
+    assert_eq!(request.text, "translate");
+    assert_eq!(page.text.selection(), page.word());
+
+    let all = page.button("Select all").expect("the toolbar stays");
+    page.touch(PointerPhase::Down, all);
+    page.frames(2);
+    page.touch(PointerPhase::Up, all);
+    page.frames(2);
+    assert_eq!(page.text.selection().extent, "translate this word".len());
+}
+
+/// More buttons than fit scroll sideways, and a swipe presses none of them.
+#[test]
+fn a_toolbar_wider_than_the_screen_scrolls() {
+    let mut page = SelectedWord::with_actions(&["Translate", "Read aloud", "Ask somebody"]);
+    let before = page.button("Select all").expect("the toolbar is up");
+    page.touch(PointerPhase::Down, before);
+    for step in 1..=8 {
+        page.frames(1);
+        page.touch(
+            PointerPhase::Move,
+            before - Offset::new(step as f32 * 12., 0.),
+        );
+    }
+    page.frames(1);
+    page.touch(PointerPhase::Up, before - Offset::new(96., 0.));
+    page.frames(4);
+    let after = page.button("Select all").expect("the toolbar stays");
+    assert!(after.x < before.x - 40., "{before:?} -> {after:?}");
+    assert_eq!(page.text.selection(), page.word());
 }

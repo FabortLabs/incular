@@ -3660,10 +3660,14 @@ impl WidgetTree {
             .is_some_and(|area| self.static_selections.contains_key(&area))
     }
 
+    /// The selectable text around `id`, but not from inside its toolbar.
     pub(super) fn selectable_text_ancestor(&self, mut id: ElementId) -> Option<ElementId> {
         loop {
             if self.is_selection_label(id) {
                 return Some(id);
+            }
+            if self.is_text_toolbar_surface(id) {
+                return None;
             }
             id = self.parent(id)?;
         }
@@ -6080,10 +6084,16 @@ impl WidgetTree {
         })
     }
 
+    /// The text field whose own surface holds `id`. The field's toolbar mounts
+    /// below the field but floats over the view, so a press on one of its
+    /// buttons is not a press on the text.
     pub(super) fn text_field_ancestor(&self, mut id: ElementId) -> Option<ElementId> {
         loop {
             if self.is_text_field(id) {
                 return Some(id);
+            }
+            if self.is_text_toolbar_surface(id) {
+                return None;
             }
             id = self.parent(id)?;
         }
