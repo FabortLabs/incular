@@ -2,7 +2,7 @@
 # Every example is its own `cargo incular` app; `examples/tests` holds the
 # support code their scenarios share.
 members = ["crates/*", "tools/*", "examples/*", "harness/incular", "harness/phone", "harness/windows"]
-exclude = ["examples/tests"]
+exclude = ["examples/tests", "vendor"]
 resolver = "3"
 
 [profile.dev]

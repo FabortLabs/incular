@@ -206,6 +206,9 @@ a version and date when publishing.
   `android:taskAffinity`, as Flutter's do, so another app cannot place its
   activities in their task.
 
+- Text on Windows finds symbols such as `⚙` and `✎`, which showed as boxes, in
+  Segoe UI Symbol.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
