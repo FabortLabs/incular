@@ -1837,22 +1837,25 @@ impl RenderLayers {
         }
     }
 
+    /// Returns whether the content moved.
     pub(crate) fn update_layout_geometry(
         &self,
         compositor: &mut LayerTree,
         kind: &RenderKind,
         size: Size,
         content_transform: Option<CoreTransform>,
-    ) {
+    ) -> bool {
         // Clip geometry follows the measured size here; option changes
         // take the same path through `update_from_kind`, so neither needs
         // layout beyond measuring.
         self.apply_clip(compositor, kind, size);
-        if let Some(content) = self.content()
+        let moved = if let Some(content) = self.content()
             && let Some(transform) = content_transform
         {
-            compositor.update_transform(content, kind.paint_affine_content(transform));
-        }
+            compositor.update_transform(content, kind.paint_affine_content(transform))
+        } else {
+            false
+        };
         match (&self.attachment, kind) {
             (LayerAttachment::Projection { layer }, _) => {
                 if let Some(matrix) = kind.paint_projective_content(size) {
@@ -1919,6 +1922,7 @@ impl RenderLayers {
             }
             _ => {}
         }
+        moved
     }
 
     /// Attaches `child_layers` under this node's layers. Leaves in the

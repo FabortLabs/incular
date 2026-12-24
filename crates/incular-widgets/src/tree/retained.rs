@@ -127,6 +127,7 @@ impl WidgetTree {
             dry_shape_refreshed_fonts: Cell::new(false),
             render_measurements: RefCell::default(),
             pending_layout_boundaries: FastHashSet::default(),
+            flushing_layout_boundary: None,
             layout_checks: FastHashMap::default(),
             compositor: LayerTree::new(),
             compositor_initialized: false,

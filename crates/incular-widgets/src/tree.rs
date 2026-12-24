@@ -2361,6 +2361,9 @@ pub struct WidgetTree {
     render_measurements: RefCell<FastHashMap<RenderObjectId, RenderMeasurementMemo>>,
     /// Layout dirtiness stopped at a retained, size-independent boundary.
     pending_layout_boundaries: FastHashSet<RenderObjectId>,
+    /// The pending boundary being laid out apart from its parent. Layout
+    /// marks from below stop here.
+    flushing_layout_boundary: Option<RenderObjectId>,
     layout_checks: FastHashMap<RenderObjectId, layout::dependencies::Checks>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,

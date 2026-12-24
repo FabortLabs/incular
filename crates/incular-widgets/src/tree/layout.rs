@@ -794,7 +794,10 @@ impl WidgetTree {
             else {
                 continue;
             };
-            if let Err(error) = self.layout_render(id, constraints) {
+            self.flushing_layout_boundary = Some(id);
+            let laid_out = self.layout_render(id, constraints);
+            self.flushing_layout_boundary = None;
+            if let Err(error) = laid_out {
                 self.pending_layout_boundaries.insert(id);
                 return Err(error);
             }
@@ -2078,6 +2081,16 @@ impl WidgetTree {
             .is_some()
     }
 
+    /// Whether the compositor holds the child's layer. A change of the child's
+    /// size alone already changes [`Self::fitted_content_is_visible`].
+    fn fitted_content_is_attached(&self, id: RenderObjectId) -> bool {
+        self.renders
+            .get(id.0)
+            .and_then(|node| node.object.layers.content())
+            .and_then(|content| self.compositor.layer(content))
+            .is_some_and(|(_, children)| !children.is_empty())
+    }
+
     pub(super) fn sync_fitted_clip(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "fitted clip render must remain live");
         let RenderKind::FittedBox {
@@ -3330,6 +3343,12 @@ impl WidgetTree {
                 self.pending_layout_boundaries.insert(render);
                 break;
             }
+            // This boundary is being laid out by itself. It finishes with its
+            // mark cleared, and what changed for its parent is compared then;
+            // nothing would clear a mark set above it.
+            if needs_layout && propagate_layout && self.flushing_layout_boundary == Some(render) {
+                break;
+            }
             if bounded && self.is_relayout_boundary(render) {
                 self.pending_layout_boundaries.insert(render);
                 break;
@@ -3789,7 +3808,7 @@ impl WidgetTree {
             // when their own layout size and offset remain unchanged.
             self.mark_render_semantics(id, SemanticsDirty::Subtree);
         } else if matches!(kind.as_ref(), RenderKind::FittedBox { .. })
-            && geometry_before.1.and_then(CoreTransform::inverse).is_some()
+            && self.fitted_content_is_attached(id)
                 != transform.and_then(CoreTransform::inverse).is_some()
         {
             // Becoming singular removes semantic descendants, not just
@@ -3825,9 +3844,12 @@ impl WidgetTree {
             .get(id.0)
             .expect("render verified live above")
             .object;
-        object
-            .layers
-            .update_layout_geometry(&mut self.compositor, object.kind(), size, transform);
+        let content_moved = object.layers.update_layout_geometry(
+            &mut self.compositor,
+            object.kind(),
+            size,
+            transform,
+        );
         let sliver_scroll_moved = if let RenderKind::SliverViewport { config } = object.kind()
             && let Some(content) = object.layers.content()
         {
@@ -3857,6 +3879,12 @@ impl WidgetTree {
         {
             let translation = scroll_translation(controller, *axis, *reverse);
             self.sync_single_child_scroll_clip(id, translation);
+        }
+        if content_moved {
+            // A child laid out before this node (as its own boundary, or
+            // while checking this node's inputs) already changed the
+            // transform that was read above.
+            self.mark_render_semantics(id, SemanticsDirty::Bounds);
         }
         if sliver_scroll_moved {
             // Updating placement in layout can leave the compositor tick

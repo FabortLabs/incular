@@ -648,3 +648,58 @@ fn pending_loose_resize_does_not_mask_a_positioned_parent_data_change() {
     assert_eq!(leaf.origin.x, 125.);
     assert_eq!(leaf.size.width, 70.);
 }
+
+#[test]
+fn a_child_replaced_below_a_boundary_leaves_no_ancestor_waiting_for_layout() {
+    use incular_widgets::{BoxDecoration, DecoratedBox, RepaintBoundary};
+    let scene = |rounded| -> Widget {
+        let blue = BoxDecoration::new().color(incular_core::Color::rgba(0, 0, 255, 255));
+        let decoration = if rounded {
+            blue.border_radius(incular_widgets::BorderRadius::all(
+                incular_widgets::Radius::circular(8.),
+            ))
+        } else {
+            blue
+        };
+        RepaintBoundary::new(ltr(DecoratedBox::empty().decoration(decoration))).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false)).unwrap();
+    for rounded in [false, true, false, true] {
+        tree.update(root, scene(rounded)).unwrap();
+        tree.layout(bounds()).unwrap();
+        let render = tree.render_id(root).unwrap();
+        assert_eq!(
+            tree.render_needs_layout(render),
+            Some(false),
+            "rounded {rounded}"
+        );
+        let layouts = tree.diagnostics().layouts;
+        tree.layout_for_frame(bounds()).unwrap();
+        assert_eq!(tree.diagnostics().layouts, layouts, "an idle frame");
+        tree.update_compositor(incular_core::time::Instant::now())
+            .unwrap();
+        let _ = tree.paint();
+        assert!(tree.record_repaint_boundary_for_image(root, 1.).is_some());
+    }
+}
+
+#[test]
+fn a_fitted_child_appears_as_soon_as_it_has_an_area() {
+    use incular_widgets::FittedBox;
+    let scene = |width| {
+        ltr(Center::new(
+            SizedBox::square(20.).child(FittedBox::new(swatch(width))),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(0.)).unwrap();
+    for width in [0., 20., 0., 40.] {
+        tree.update(root, scene(width)).unwrap();
+        tree.layout(bounds()).unwrap();
+        tree.update_compositor(incular_core::time::Instant::now())
+            .unwrap();
+        let drawn = painted_rects(&tree.paint());
+        assert_eq!(drawn.len(), usize::from(width > 0.), "width {width}");
+    }
+}
