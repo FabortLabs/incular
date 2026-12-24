@@ -272,7 +272,7 @@ fn dumps_and_first_frame_flags_describe_the_mounted_application() {
     let sent = |on: &str| json!({ "enabled": on });
     assert_eq!(call(&mut app, "didSendFirstFrameEvent", &[]), sent("false"));
     frame(&mut app, window);
-    app.note_render_metrics(window, incular_runtime::RenderFrameMetrics::default(), None);
+    app.note_presented(window, true);
     assert_eq!(call(&mut app, "didSendFirstFrameEvent", &[]), sent("true"));
     assert_eq!(
         call(&mut app, "didSendFirstFrameRasterizedEvent", &[]),

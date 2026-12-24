@@ -8,15 +8,15 @@ use std::{
     time::Instant,
 };
 
-use incular_config::{Constraints, CrossAxisAlignment, TextDirection};
+use incular_config::{Constraints, CrossAxisAlignment, EdgeInsets, TextDirection};
 use incular_core::{Color, FlutterError, FlutterErrorDetails, Size};
 use incular_platform::WindowId;
 use incular_runtime::{
     Application, InspectorObject, ServiceEventStream, ServiceExtensionError, ServiceExtensionResult,
 };
 use incular_widgets::{
-    Center, ColoredBox, Directionality, Flexible, Row, SizedBox, Stack, Text, Widget,
-    internal::ElementId,
+    Center, ColoredBox, Column, Directionality, Flexible, Padding, Row, SizedBox, Stack, Text,
+    Widget, internal::ElementId,
 };
 use serde_json::{Value, json};
 
@@ -522,4 +522,128 @@ fn source_directory() -> String {
         .unwrap()
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+#[test]
+fn only_a_matching_project_root_marks_the_selected_widget() {
+    let (mut app, window) = mount(abc);
+    let b = InspectorObject::Element(window, element(&app, window, "b"));
+    assert!(app.set_inspector_selection(&b));
+    let directory = source_directory();
+    let different = format!("{directory}/different");
+    let prefixed = format!("invalid/{directory}");
+    // `file!()` is relative here, so the URI spelling is checked on the roots.
+    call(
+        &mut app,
+        "addPubRootDirectories",
+        &[("arg0", "file:///project/app")],
+    );
+    assert_eq!(
+        app.widget_inspector_service().project_roots().directories(),
+        ["/project/app"]
+    );
+    for (roots, local) in [
+        (vec![directory.as_str()], true),
+        (vec![prefixed.as_str()], false),
+        (vec![different.as_str()], false),
+        (vec!["/invalid", directory.as_str()], true),
+    ] {
+        app.widget_inspector_service().project_roots_mut().reset();
+        // One call at a time: a later call keeps the earlier roots.
+        for root in &roots {
+            call(&mut app, "addPubRootDirectories", &[("arg0", root)]);
+        }
+        let group = [("objectGroup", "group")];
+        let node = call(&mut app, "getSelectedWidget", &group);
+        assert_eq!(
+            node.get("createdByLocalProject").is_some(),
+            local,
+            "{roots:?}"
+        );
+        let summary = call(&mut app, "getSelectedSummaryWidget", &group);
+        let expected = if local {
+            node["valueId"].clone()
+        } else {
+            Value::Null
+        };
+        assert_eq!(summary["valueId"], expected, "{roots:?}");
+    }
+
+    let texts = |app: &mut Application, parameters: &[(&str, &str)]| {
+        let mut pending = vec![call(app, "getRootWidgetTree", parameters)];
+        let mut found = Vec::new();
+        while let Some(mut node) = pending.pop() {
+            if let Some(Value::Array(children)) = node.get_mut("children").map(Value::take) {
+                pending.extend(children);
+            }
+            if node["description"] == "Text" {
+                found.push(node);
+            }
+        }
+        found
+    };
+    for (previews, details) in [
+        ("true", "true"),
+        ("true", "false"),
+        ("false", "true"),
+        ("false", "false"),
+    ] {
+        let request = [
+            ("groupName", "group"),
+            ("withPreviews", previews),
+            ("fullDetails", details),
+        ];
+        let found = texts(&mut app, &request);
+        assert_eq!(found.len(), 3);
+        for text in found {
+            assert_eq!(text["createdByLocalProject"], json!(true));
+            assert_eq!(text.get("textPreview").is_some(), previews == "true");
+            assert_eq!(text.get("type").is_some(), details == "true");
+        }
+    }
+}
+
+#[test]
+fn details_of_a_summary_node_end_at_the_text_the_summary_shows() {
+    let (mut app, _) = mount(|| {
+        let text = |value: &'static str| Widget::from(Text::new(value)).track_inspector_source();
+        let row = Widget::from(Row::new([text("Hello, World")])).track_inspector_source();
+        let column = Column::new([
+            Widget::from(Padding::new(EdgeInsets::all(8.), row)).track_inspector_source(),
+            Widget::from(Center::new(text("Hello, World!"))).track_inspector_source(),
+        ]);
+        let column = Widget::from(column).track_inspector_source();
+        Widget::from(Directionality::new(TextDirection::Ltr, column)).track_inspector_source()
+    });
+    call(
+        &mut app,
+        "addPubRootDirectories",
+        &[("arg0", &source_directory())],
+    );
+    let request = [
+        ("groupName", "one"),
+        ("isSummaryTree", "true"),
+        ("withPreviews", "false"),
+    ];
+    let summary = call(&mut app, "getRootWidgetTree", &request);
+    assert_eq!(
+        descriptions(&summary),
+        [
+            "[root]",
+            "Directionality",
+            "Column",
+            "Padding",
+            "Row",
+            "Text",
+            "Center",
+            "Text"
+        ]
+    );
+    let padding = &summary["children"][0]["children"][0]["children"][0];
+    let padding = padding["valueId"].as_str().unwrap();
+    let request = [("arg", padding), ("objectGroup", "two")];
+    let details = call(&mut app, "getDetailsSubtree", &request);
+    let text = &details["children"][0]["children"][0];
+    assert_eq!(text["description"], "Text");
+    assert!(text.get("children").is_none(), "{text}");
 }

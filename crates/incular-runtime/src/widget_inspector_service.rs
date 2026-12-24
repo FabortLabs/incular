@@ -555,6 +555,18 @@ impl WidgetInspectorService {
                 return;
             }
         };
+        let layout = view.tree.devtools_layout_inspection(element);
+        // Flutter's flex slots have no render object of their own: what they
+        // show is their child's.
+        let slot = layout
+            .as_ref()
+            .filter(|layout| layout.parent_flex.is_some() && render_name(diagnostics).is_none())
+            .and_then(|_| view.children(target, None).first().copied())
+            .and_then(|child| match child {
+                Target::Element(_, child) => view.tree.element_diagnostics_shallow(child),
+                _ => None,
+            });
+        let diagnostics = slot.as_ref().unwrap_or(diagnostics);
         if let Some(name) = render_name(diagnostics) {
             let inner = Shape {
                 properties: true,
@@ -583,7 +595,7 @@ impl WidgetInspectorService {
             let parent = self.entry(view, parent, inner);
             json.insert("parentRenderElement".into(), Value::Object(parent));
         }
-        let Some(layout) = view.tree.devtools_layout_inspection(element) else {
+        let Some(layout) = layout else {
             return;
         };
         if let Some(DebugValue::Constraints {
