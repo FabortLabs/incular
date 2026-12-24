@@ -2055,7 +2055,10 @@ impl WidgetTree {
 
     #[doc(hidden)]
     pub fn content_transform(&self, id: RenderObjectId) -> Option<CoreTransform> {
-        let node = self.renders.get(id.0)?;
+        self.node_content_transform(self.renders.get(id.0)?)
+    }
+
+    fn node_content_transform(&self, node: &RenderNode) -> Option<CoreTransform> {
         match node.object.kind() {
             RenderKind::Transform {
                 transform,
@@ -3853,12 +3856,20 @@ impl WidgetTree {
             let render = self.render_live(id, "retained render must remain live");
             (render.constraints, render.size)
         });
-        let builder = matches!(
-            self.render_live(id, "retained render must remain live")
-                .object
-                .kind(),
-            RenderKind::LayoutBuilder
-        );
+        // A render object keeps its variant for as long as it lives.
+        let (builder, advanced) = match self
+            .render_live(id, "retained render must remain live")
+            .object
+            .kind()
+        {
+            RenderKind::LayoutBuilder => (true, false),
+            RenderKind::ListWheelScrollView { .. }
+            | RenderKind::ListWheelViewport { .. }
+            | RenderKind::DraggableScrollableSheet { .. }
+            | RenderKind::TwoDimensionalScrollView { .. }
+            | RenderKind::TwoDimensionalViewport { .. } => (false, true),
+            _ => (false, false),
+        };
         // Ends this builder's entry on every way out of its layout.
         let outer_builders = self.builder_layouts.len();
         if builder {
@@ -3872,16 +3883,7 @@ impl WidgetTree {
                 return prepared;
             }
         }
-        if self.renders.get(id.0).is_some_and(|render| {
-            matches!(
-                render.object.kind(),
-                RenderKind::ListWheelScrollView { .. }
-                    | RenderKind::ListWheelViewport { .. }
-                    | RenderKind::DraggableScrollableSheet { .. }
-                    | RenderKind::TwoDimensionalScrollView { .. }
-                    | RenderKind::TwoDimensionalViewport { .. }
-            )
-        }) {
+        if advanced {
             self.prepare_advanced_children(id, constraints)?;
         }
         // Layout behaviors take `&mut self`, so the child list is copied out
@@ -3891,29 +3893,26 @@ impl WidgetTree {
         let single;
         let pair;
         let mut many = self.layout_child_lists.pop().unwrap_or_default();
-        let (kind, children): (_, &[RenderObjectId]) = {
-            let n = self.render_live(id, "retained render must remain live");
-            let children = match n.children.as_slice() {
-                [] => &[][..],
-                [child] => {
-                    single = [*child];
-                    &single[..]
-                }
-                [first, second] => {
-                    pair = [*first, *second];
-                    &pair[..]
-                }
-                children => {
-                    many.extend_from_slice(children);
-                    &many[..]
-                }
-            };
-            (n.object.shared_kind(), children)
-        };
         let previous = self.render_live(id, "retained render must remain live");
+        let children = match previous.children.as_slice() {
+            [] => &[][..],
+            [child] => {
+                single = [*child];
+                &single[..]
+            }
+            [first, second] => {
+                pair = [*first, *second];
+                &pair[..]
+            }
+            children => {
+                many.extend_from_slice(children);
+                &many[..]
+            }
+        };
+        let kind = previous.object.shared_kind();
         let geometry_before = (
             previous.size,
-            self.content_transform(id),
+            self.node_content_transform(previous),
             previous.object.layers.has_box_semantic_clip(&kind),
             super::painting::children_hidden_by_empty_extent(previous),
         );
@@ -3936,49 +3935,47 @@ impl WidgetTree {
                 // Every semantic bound below the child moved with it.
                 self.mark_render_semantics(child, SemanticsDirty::Bounds);
             }
-            let paint_offset = self.retained_paint_offset(child, offset);
+            // Only a wheel, one of the advanced kinds, paints a row elsewhere.
+            let paint_offset = if advanced {
+                self.retained_paint_offset(child, offset)
+            } else {
+                offset
+            };
             self.compositor
                 .update_transform(layer, CoreTransform::translation(paint_offset));
         }
         many.clear();
         self.layout_child_lists.push(many);
+        let node = self.render_live_mut(id, "retained render must remain live");
+        node.size = size;
+        node.constraints = Some(constraints);
+        node.dirty.remove(DirtyFlags::LAYOUT);
+        node.dirty.insert(DirtyFlags::PAINT);
+        let (parent, layer, node_offset, marked_path) = (
+            node.parent,
+            node.object.layers.root,
+            node.offset,
+            node.marked_path,
+        );
+        let semantic_clip_active = node.object.layers.has_box_semantic_clip(&kind);
+        let viewport_paint_visibility_changed =
+            geometry_before.3 != super::painting::children_hidden_by_empty_extent(node);
+        self.end_marked_paths(marked_path);
         if size != geometry_before.0 {
-            let parent = self
-                .render_live(id, "retained render must remain live")
-                .parent;
             self.invalidate_child_hit_index(parent);
         }
-        let (layer, node_offset, semantic_clip_active) = {
-            let node = self.render_live_mut(id, "retained render must remain live");
-            node.size = size;
-            node.constraints = Some(constraints);
-            node.dirty.remove(DirtyFlags::LAYOUT);
-            let marked_path = node.marked_path;
-            let placement = (
-                node.object.layers.root,
-                node.offset,
-                node.object.layers.has_box_semantic_clip(&kind),
-            );
-            self.end_marked_paths(marked_path);
-            placement
-        };
         if !self.layout_checks.is_empty() {
             self.layout_checks.remove(&id);
         }
         if !self.pending_layout_boundaries.is_empty() {
             self.pending_layout_boundaries.remove(&id);
         }
-        self.render_live_mut(id, "retained render must remain live")
-            .dirty
-            .insert(DirtyFlags::PAINT);
         self.propagate_subtree_paint(id);
         // A new size changes the node's bounds, which the geometry marks
         // below cover. Its role, text, state and actions do not read layout,
         // except a scroll view's reported extent.
         if matches!(
-            self.render_live(id, "retained render must remain live")
-                .object
-                .kind(),
+            kind.as_ref(),
             RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }
         ) {
             self.mark_render_semantics(id, SemanticsDirty::Node);
@@ -3998,11 +3995,12 @@ impl WidgetTree {
                 }
             }
         }
-        let placement = self
-            .precise_sliver_placement(id, self.render_live(id, "retained render must remain live"))
-            .unwrap_or_else(|| {
-                CoreTransform::translation(self.retained_paint_offset(id, node_offset))
-            });
+        let precise = (!self.precise_sliver_placements.is_empty())
+            .then(|| self.render_live(id, "retained render must remain live"))
+            .and_then(|node| self.precise_sliver_placement(id, node));
+        let placement = precise.unwrap_or_else(|| {
+            CoreTransform::translation(self.retained_paint_offset(id, node_offset))
+        });
         self.compositor.update_transform(layer, placement);
         // Static affine wrappers, clips, and geometry-sensitive effect layers
         // receive their initial retained geometry during layout. Later
@@ -4013,10 +4011,6 @@ impl WidgetTree {
         // above, and whoever places this node marks it. A new size changes
         // this node's bounds alone; a new content transform moves everything
         // below it.
-        let viewport_paint_visibility_changed = geometry_before.3
-            != super::painting::children_hidden_by_empty_extent(
-                self.render_live(id, "retained render must remain live"),
-            );
         if viewport_paint_visibility_changed && let Some(element) = self.element_for_render(id) {
             self.sync_render_children(element);
         }
