@@ -78,7 +78,7 @@ impl SelectableText {
 
     #[must_use]
     pub fn color(mut self, color: incular_core::Color) -> Self {
-        self.style.color = color;
+        self.style = self.style.color(color);
         self
     }
 
@@ -349,7 +349,7 @@ impl TextField {
             // gives the Material decorator a real focus source for focused
             // borders and keeps ordinary fields keyboard-addressable without
             // requiring an explicit FocusNode in every application.
-            focus_node: Some(FocusNode::new()),
+            focus_node: None,
             can_request_focus: true,
             semantic_label: None,
             helper_text: None,
@@ -661,7 +661,12 @@ impl TextField {
         self
     }
 
-    fn build(&self, context: &incular_widgets::BuildContext<'_>, theme: &ControlTheme) -> Widget {
+    fn build(
+        &self,
+        context: &incular_widgets::BuildContext<'_>,
+        theme: &ControlTheme,
+        focus_node: &FocusNode,
+    ) -> Widget {
         let background = self.decoration.background.unwrap_or(theme.colors.surface);
         let foreground = self.decoration.foreground.unwrap_or({
             if self.style.has_explicit_color {
@@ -709,8 +714,12 @@ impl TextField {
             .style(self.style.clone().color(foreground))
             .input_type(text_input_type_hint(self.keyboard_type))
             .input_action(text_input_action_hint(self.text_input_action, multiline))
+            .autofocus(self.autofocus)
             .context_menu_builder_rc(self.context_menu_builder.clone())
             .selection_handles_builder_rc(self.selection_handles_builder.clone());
+        // The editor is the field's one focus target; a `Focus` around it would
+        // be a second Tab stop.
+        raw = raw.focus_node(focus_node.clone());
         if self.on_submit.is_some() || self.on_editing_complete.is_some() {
             let on_submit = self.on_submit.clone();
             let on_editing_complete = self.on_editing_complete.clone();
@@ -779,7 +788,7 @@ impl TextField {
                 decoration.error_text = self.error_text.clone();
             }
             InputDecorator::new(decoration, editor)
-                .focused(self.focus_node.as_ref().is_some_and(FocusNode::has_focus))
+                .focused(focus_node.has_focus())
                 .empty(self.controller.with_value(|value| value.text.is_empty()))
                 .enabled(self.enabled)
                 .into()
@@ -826,20 +835,11 @@ impl TextField {
             }
             content = selection.into();
         }
-        if let Some(node) = self.focus_node.as_ref() {
-            node.set_can_request_focus(self.can_request_focus);
-        }
+        focus_node.set_can_request_focus(self.can_request_focus);
         // The editor itself says what it is, holds and can do.
         let label = self.semantic_label.as_ref().unwrap_or(&self.placeholder);
         if !label.is_empty() {
             content = Semantics::new(content).label(label.clone()).into();
-        }
-        if let Some(node) = self.focus_node.clone() {
-            content = incular_widgets::Focus::new(content)
-                .node(node)
-                .autofocus(self.autofocus)
-                .include_semantics(false)
-                .into();
         }
         content
     }
@@ -858,10 +858,13 @@ impl Default for TextField {
 impl From<TextField> for Widget {
     fn from(value: TextField) -> Self {
         let value = Rc::new(value);
-        Widget::from(incular_widgets::Builder::new(move |context| {
+        // A field without a node of the application keeps its own for as long as
+        // it is mounted, so a parent that rebuilds it does not take its focus.
+        Widget::with_mounted_value(FocusNode::new, move |own_node, context| {
             let theme = context.depend_on::<ControlTheme>().unwrap_or_default();
-            value.build(context, &theme)
-        }))
+            let node = value.focus_node.as_ref().unwrap_or(own_node);
+            value.build(context, &theme, node)
+        })
     }
 }
 

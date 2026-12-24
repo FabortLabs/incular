@@ -194,6 +194,9 @@ a version and date when publishing.
   behind it, as in Flutter: a vertical drag there scrolls the editor and a tap
   places the caret. Only the visible part of the handle takes the whole press.
 
+- Material's `TextField` is one Tab stop. It took two: one for the field and one
+  for the editor inside it.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

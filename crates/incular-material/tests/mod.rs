@@ -68,6 +68,8 @@ mod sliver_app_bar_snap;
 mod system_environment;
 #[path = "text_magnifier.rs"]
 mod text_magnifier;
+#[path = "text_field_focus.rs"]
+mod text_field_focus;
 #[path = "text_selection_handles.rs"]
 mod text_selection_handles;
 #[path = "text_selection_toolbar.rs"]
