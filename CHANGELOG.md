@@ -258,6 +258,9 @@ a version and date when publishing.
   screen, and filters, shadows and clips treat content in a shared picture
   like any other content.
 
+- Long gradients no longer come out up to a color step off on graphics cards
+  that blend between table entries in coarse steps.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

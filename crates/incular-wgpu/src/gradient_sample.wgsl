@@ -47,9 +47,14 @@ fn lookup(sample_t: f32) -> vec4<f32> {
         // long enough to distinguish the exact endpoint from its outside.
         return sample_exact_gradient(sample_t, dimensions.x);
     }
-    let t = clamp(sample_t, 0., 1.);
-    // The smooth table bakes samples at i / (width - 1); use centers.
-    let width = f32(dimensions.x);
-    let u = (t * (width - 1.) + .5) / width;
-    return textureSampleLevel(gradient_lut, gradient_sampler, vec2(u, .5), 0.);
+    // The smooth table holds samples at i / (width - 1). Blend them here: a
+    // GPU filters textures in steps of 1/256, which shows as wrong bytes.
+    let last = dimensions.x - 1u;
+    let position = clamp(sample_t, 0., 1.) * f32(last);
+    let left = min(u32(position), last - min(last, 1u));
+    return mix(
+        gradient_table_texel(left, dimensions.x),
+        gradient_table_texel(min(left + 1u, last), dimensions.x),
+        position - f32(left),
+    );
 }
