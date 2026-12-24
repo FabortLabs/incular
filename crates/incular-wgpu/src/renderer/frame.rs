@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
+use crate::surface::configure_surface;
 
 /// Per-frame counts over one lowered batch list, gathered in a single pass.
 /// Clip-gated counts skip batches clipped to `ClipState::Empty`.
@@ -152,7 +153,7 @@ impl WgpuRenderer {
                     // SurfaceTexture is outstanding would panic, but none
                     // exists on this path.
                     SurfaceAcquisitionStatus::Outdated => {
-                        native.surface.configure(&self.device, &self.config);
+                        configure_surface(&native.surface, &self.device, &self.config);
                         self.presented_scene = None;
                     }
                     SurfaceAcquisitionStatus::Lost => {
@@ -167,12 +168,12 @@ impl WgpuRenderer {
                             .expect("native after acquisition")
                             .surface = surface;
                         self.refresh_surface_alpha_plan()?;
-                        self.window_gpu
-                            .native
-                            .as_ref()
-                            .expect("native after recovery")
-                            .surface
-                            .configure(&self.device, &self.config);
+                        let native = self.window_gpu.native.as_ref();
+                        configure_surface(
+                            &native.expect("native after recovery").surface,
+                            &self.device,
+                            &self.config,
+                        );
                         self.window_gpu.presentation.surface_lost();
                         self.presented_scene = None;
                     }
@@ -1185,7 +1186,7 @@ impl WgpuRenderer {
         let present_us = us_since(present_started);
         if reconfigure_after_present {
             if let Some(native) = &self.window_gpu.native {
-                native.surface.configure(&self.device, &self.config);
+                configure_surface(&native.surface, &self.device, &self.config);
             }
         } else {
             // A frame of a running slot animation is not the scene at rest.

@@ -2,6 +2,7 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::resources::NativeGpuSurface;
+use crate::surface::configure_surface;
 use incular_core::fast_hash::FastHashMap;
 use std::collections::HashSet;
 #[cfg(feature = "gpu-profiling")]
@@ -341,7 +342,7 @@ impl WgpuRenderer {
             background_color,
         );
         if !size.is_zero() {
-            surface.configure(&device, &config);
+            configure_surface(&surface, &device, &config);
             #[cfg(incular_d3d11)]
             surface.check_configuration()?;
         }
@@ -974,7 +975,7 @@ impl WgpuRenderer {
         self.config.height = size.height;
         self.presented_scene = None;
         if let Some(native) = &self.window_gpu.native {
-            native.surface.configure(&self.device, &self.config);
+            configure_surface(&native.surface, &self.device, &self.config);
         } else {
             self.window_gpu.headless_frame =
                 Some(self.device.create_texture(&wgpu::TextureDescriptor {

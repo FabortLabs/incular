@@ -36,7 +36,7 @@ pub(crate) async fn bootstrap_presentation(
         .map_err(RendererError::SurfaceAlpha)?
         .composite_mode();
     // Use the adapter's default presentation mode, as in the reproducer.
-    surface.configure(device, &config);
+    crate::surface::configure_surface(surface, device, &config);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     // Precompiled stages need an explicit layout; this one binds nothing.
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

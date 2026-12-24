@@ -209,3 +209,28 @@ impl WindowSurfaceTarget {
         instance.create_surface(self.owner.clone())
     }
 }
+
+/// Configures `surface`, which waits for the GPU to finish earlier work.
+///
+/// wgpu counts it as a failure when another thread submits meanwhile, as the
+/// compositor of another window's animation does, and its error would end the
+/// process. The next attempt succeeds unless that happens again.
+pub(crate) fn configure_surface(
+    surface: &wgpu::Surface<'_>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) {
+    // Direct3D 11 waits for nothing, and a browser's page thread cannot wait
+    // for the outcome.
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    for _ in 0..8 {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        surface.configure(device, config);
+        // Native error scopes resolve at once.
+        if pollster::block_on(scope.pop()).is_none() {
+            return;
+        }
+    }
+    // By now it is another error, which goes the usual way.
+    surface.configure(device, config);
+}

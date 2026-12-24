@@ -4,6 +4,7 @@
 //! frame may show an untranslated or full-opacity source.
 
 use super::*;
+use crate::surface::configure_surface;
 use windows::{
     Win32::{
         Foundation::HWND, Graphics::DirectComposition::*,
@@ -126,7 +127,7 @@ impl Composition {
         config: &wgpu::SurfaceConfiguration,
     ) -> Option<(Visual, wgpu::SurfaceTexture)> {
         let visual = Visual::new(&self.device, shared, config)?;
-        visual.surface.configure(&shared.inner.device, config);
+        configure_surface(&visual.surface, &shared.inner.device, config);
         let wgpu::CurrentSurfaceTexture::Success(frame) = visual.surface.get_current_texture()
         else {
             return None;
@@ -272,12 +273,12 @@ impl WgpuRenderer {
             native.composition = None;
             native.surface = self.shared.create_surface(native.target.clone())?;
             self.refresh_surface_alpha_plan()?;
-            self.window_gpu
-                .native
-                .as_ref()
-                .expect("replacement surface")
-                .surface
-                .configure(&self.device, &self.config);
+            let native = self.window_gpu.native.as_ref();
+            configure_surface(
+                &native.expect("replacement surface").surface,
+                &self.device,
+                &self.config,
+            );
             self.window_gpu.presentation.surface_lost();
             return self.render_composited(list, scale_factor, None);
         }

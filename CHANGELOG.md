@@ -142,6 +142,10 @@ a version and date when publishing.
   with the keyboard. `Runtime::autofill_fields` and `Runtime::autofill` are
   what an embedder needs for it.
 
+- Resizing a window while another one animates no longer ends the app on Linux,
+  macOS, Android and iOS. WGPU took the other window's frame for a GPU that
+  does not finish.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
