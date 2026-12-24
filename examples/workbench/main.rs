@@ -316,7 +316,7 @@ fn main() {
                     }))
                     .into(),
             ]))),
-            card(Widget::from(Row::new(Vec::<Widget>::from([
+            card(Widget::from(Wrap::new(Vec::<Widget>::from([
                 Image::new(app_image.clone()).width(96.).height(96.).fit(BoxFit::Fill).into(),
                 text(
                     format!("IconData glyph: {}", icon.glyph_text().unwrap_or_default()),
