@@ -130,11 +130,14 @@ fn shaped_mixed_line_tiles_contiguously() {
     // gaps, so single ranges merge to one segment here. Disjoint
     // visuals are absent from shaped output, not lost in extraction.
     let mut engine = TextEngine::new();
-    // Flutter 3.41.7 painting/text_painter.dart:41 kDefaultFontSize = 14.0; the
-    // geometry pinned below was measured at 16.0, so the size is explicit.
+    // Every glyph is a square, here 16 wide.
+    let font = incular_tests::fonts::flutter_test_with("שלום");
+    assert!(engine.register_font_bytes_as("FlutterTest", font));
     let layout = engine.layout_with_options(
         "hi שלום bye",
-        &TextStyle::default().font_size(16.0),
+        &TextStyle::default()
+            .font_family("FlutterTest")
+            .font_size(16.0),
         TextLayoutOptions::new(Some(300.), TextAlign::Start).soft_wrap(false),
     );
     let line = &layout.lines[0];
@@ -150,19 +153,12 @@ fn shaped_mixed_line_tiles_contiguously() {
     }
     assert!((previous - (line.offset + line.width)).abs() < 0.01);
     // A cross-run range projects to the exact covered union, one segment.
-    let projected = line.selection_spans(2, 12);
-    assert_eq!(projected.len(), 1);
-    assert!((projected[0].0 - 12.9296875).abs() < 1.5);
-    assert!((projected[0].1 - 58.453125).abs() < 1.5);
+    assert_eq!(line.selection_spans(2, 12), [(32., 128.)]);
 
     // A logical prefix ending inside the Hebrew run (bytes 0..5: the
     // LTR head plus ש) covers two separated visual intervals with
     // unselected ink between them.
-    let separated = line.selection_spans(0, 5);
-    assert_eq!(separated.len(), 2);
-    assert!(separated[0].1 < separated[1].0);
-    assert!((separated[0].0 - 0.0).abs() < 1.5);
-    assert!((separated[1].1 - 54.070313).abs() < 1.5);
+    assert_eq!(line.selection_spans(0, 5), [(0., 48.), (96., 112.)]);
 }
 
 #[test]

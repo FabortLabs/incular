@@ -1770,6 +1770,7 @@ fn controller_driven_text_change_revalidates_same_delegate() {
             SliverNaturalHeader::new(Widget::from(
                 EditableText::new(edit.clone())
                     .text_direction(incular_widgets::TextDirection::Ltr)
+                    .style(incular_text::TextStyle::new().font_size(14.).font_family("Inter"))
                     .multiline(true),
             ))
             .scroll_behavior(SliverHeaderScrollBehavior::Pinned)
@@ -1780,7 +1781,10 @@ fn controller_driven_text_change_revalidates_same_delegate() {
             Color::BLACK,
         ))),
     ];
-    let mut tree = WidgetTree::new();
+    // The texts wrap at 200, so their line counts need a known font.
+    let mut engine = incular_text::TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("Inter", incular_tests::fonts::inter()));
+    let mut tree = WidgetTree::with_text_engine(engine);
     let root = tree
         .mount(
             CustomScrollView::new(slivers)
@@ -1805,7 +1809,7 @@ fn controller_driven_text_change_revalidates_same_delegate() {
     );
     assert_eq!(controller.content_extent(), 800. + grown);
     // The second text must add more than the 40px stretch: Flutter's
-    // EditableText is exactly its lines tall (19px each here, no inner
+    // EditableText is exactly its lines tall (17px each here, no inner
     // padding), so it adds several lines rather than relying on padding.
     // Growth during overscroll, beyond the old stretched total: the next
     // completed layout carries the authoritative extent with no manual

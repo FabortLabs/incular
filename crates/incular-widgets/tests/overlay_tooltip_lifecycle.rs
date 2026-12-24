@@ -1102,6 +1102,7 @@ fn tooltip_builder_content_agrees_across_paint_hit_semantics() {
     let popup_hit = tree
         .hit_test(Offset::new(10., 75.))
         .and_then(|render| tree.element_for_render(render));
+    eprintln!("DEBUG {:?} {:?}", tooltip_glyphs(&mut tree), (0..120).filter(|y| tree.hit_test(Offset::new(10., *y as f32)).is_some()).collect::<Vec<_>>());
     assert_ne!(popup_hit, background);
     assert!(popup_hit.is_some());
     tree.update_semantics();

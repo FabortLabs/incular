@@ -86,6 +86,7 @@ fn a_short_touch_scroll_hides_then_restores_the_toolbar_without_semantics() {
         let moved = middle - Offset::new(0., 30.);
         pointer(&mut runtime, PointerPhase::Move, moved, time(1030));
         frame(&mut runtime, time(1030));
+        eprintln!("DEBUG {platform:?} {previous_offset:?} {:?} {selection:?} {:?}", runtime.tree().text_field_scroll_offset(field), runtime.tree().text_field_selection_handle_geometry(field));
         assert!(
             runtime.tree().text_field_scroll_offset(field).unwrap().y > previous_offset.y,
             "the editor's viewport must consume the short drag ({platform:?})"

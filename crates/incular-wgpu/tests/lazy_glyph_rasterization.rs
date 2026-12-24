@@ -5,12 +5,20 @@ use incular_text::{TextAlign, TextEngine, TextStyle};
 use incular_wgpu::GlyphAtlas;
 use std::collections::HashSet;
 
+/// Inter has TrueType hints, like the system's fonts, but the same outlines
+/// on every machine.
+fn inter() -> TextEngine {
+    let mut text = TextEngine::with_system_fonts(false);
+    assert!(text.register_font_bytes_as("Inter", incular_tests::fonts::inter()));
+    text
+}
+
 #[test]
 fn fractional_dpi_size_does_not_alias_the_next_whole_pixel_size() {
-    let mut text = TextEngine::new();
+    let mut text = inter();
     let layout = text.layout(
         "H",
-        &TextStyle::new().font_family("Arial").font_size(13.),
+        &TextStyle::new().font_family("Inter").font_size(13.),
         None,
         TextAlign::Start,
     );
@@ -56,10 +64,10 @@ fn fractional_dpi_size_does_not_alias_the_next_whole_pixel_size() {
 
 #[test]
 fn fractional_origins_move_ink_without_changing_area_and_warm_the_bounded_cache() {
-    let mut text = TextEngine::new();
+    let mut text = inter();
     let layout = text.layout(
         "Ag",
-        &TextStyle::new().font_family("Arial").font_size(19.5),
+        &TextStyle::new().font_family("Inter").font_size(19.5),
         None,
         TextAlign::Start,
     );
@@ -116,10 +124,10 @@ fn fractional_origins_move_ink_without_changing_area_and_warm_the_bounded_cache(
 
 #[test]
 fn on_demand_masks_preserve_em_scale_baseline_and_antialiased_coverage() {
-    let mut text = TextEngine::new();
+    let mut text = inter();
     let layout = text.layout(
         "AgjQÉÅ",
-        &TextStyle::new().font_family("Arial").font_size(24.0),
+        &TextStyle::new().font_family("Inter").font_size(24.0),
         None,
         TextAlign::Start,
     );
