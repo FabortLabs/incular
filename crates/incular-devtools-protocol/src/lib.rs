@@ -20,7 +20,8 @@ pub const MIN_SUPPORTED_PROTOCOL_VERSION: u32 = 1;
 /// totals and per-owner buckets without a version change: they are optional
 /// fields an older peer omits or ignores. Protocol 5 adds on-demand widget
 /// ancestry and immediate-child inspection, without a tree subscription.
-pub const PROTOCOL_VERSION: u32 = 5;
+/// Protocol 6 adds named service extensions and their events.
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// DevTools implementation version carried in the handshake for diagnostics.
 pub const DEVTOOLS_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -874,6 +875,14 @@ pub struct CacheReport {
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum RequestMethod {
     GetTargetInfo,
+    /// Calls a named extension, such as `ext.flutter.debugPaint`, with string
+    /// parameters. One that rebuilds the application answers with the frame
+    /// that shows the result.
+    CallServiceExtension {
+        name: String,
+        #[serde(default)]
+        parameters: std::collections::BTreeMap<String, String>,
+    },
     GetWidgetTree {
         window: DevWindowId,
     },
@@ -1100,6 +1109,10 @@ pub struct WorkCountEntry {
 #[serde(rename_all = "snake_case", tag = "result")]
 pub enum ResponsePayload {
     Ok,
+    /// The JSON object a service extension answered with, as text.
+    ServiceExtension {
+        json: String,
+    },
     TargetInfo(Box<TargetInfo>),
     WidgetTree {
         deltas: Vec<TreeDelta>,
@@ -1181,6 +1194,12 @@ pub enum TargetEvent {
     },
     InspectModeEnded {
         window: DevWindowId,
+    },
+    /// Something a service extension announced, such as a changed value.
+    ServiceEvent {
+        kind: String,
+        /// The event's JSON object, as text.
+        json: String,
     },
 }
 

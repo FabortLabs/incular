@@ -23,3 +23,8 @@ live window and a widget ID from that window. They return compact summaries
 of retained elements without subscribing to whole-tree deltas. The path
 preserves actual ancestry, while the child query respects debug visibility
 scopes. Existing requests are unchanged for earlier clients.
+
+Protocol 6 adds `CallServiceExtension`, which calls one of Flutter's named
+service extensions (`ext.flutter.debugPaint`, `ext.flutter.inspector.*`) with
+string parameters. The reply and every `ServiceEvent` carry a JSON object as
+text, so this crate still needs no JSON library.

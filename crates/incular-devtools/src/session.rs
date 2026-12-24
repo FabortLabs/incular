@@ -558,6 +558,7 @@ fn request_kind(request: &incular_devtools_protocol::RequestMethod) -> &'static 
     use incular_devtools_protocol::RequestMethod;
     match request {
         RequestMethod::GetTargetInfo => "GetTargetInfo",
+        RequestMethod::CallServiceExtension { .. } => "CallServiceExtension",
         RequestMethod::GetWidgetTree { .. } => "GetWidgetTree",
         RequestMethod::GetParentChain { .. } => "GetParentChain",
         RequestMethod::GetChildren { .. } => "GetChildren",

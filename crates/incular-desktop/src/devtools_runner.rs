@@ -94,6 +94,15 @@ struct InspectionPress {
 #[derive(Default)]
 pub struct DevToolsState {
     agent: Option<AgentHandle>,
+    /// Extension calls that answer with a later frame.
+    pending_extensions: Vec<(
+        incular_runtime::ServiceExtensionReply,
+        incular_devtools::commands::CommandCompletion,
+    )>,
+    /// Present while a session listens to service events.
+    service_events: Option<incular_runtime::ServiceEventSubscription>,
+    /// The application's `inspector.show`, as last applied to the picker.
+    extension_show: bool,
     /// Stable per-session mapping protocol id -> platform window.
     window_map: std::collections::HashMap<DevWindowId, incular_platform::WindowId>,
     /// Window id currently in Select Widget mode.
@@ -329,6 +338,14 @@ impl DevToolsState {
                     | RequestMethod::SetDebugOption { .. }
             );
             let reply = match body {
+                RequestMethod::CallServiceExtension { name, parameters } => {
+                    self.listen_to_service_events(application);
+                    let reply = application
+                        .call_service_extension(&name, &parameters.into_iter().collect());
+                    self.pending_extensions.push((reply, completion));
+                    repaint_overlays = true;
+                    continue;
+                }
                 RequestMethod::StartInspectMode { window } => {
                     if let Some(platform_window) = self.resolve_window(application, window) {
                         self.begin_inspection(platform_window);
@@ -521,6 +538,8 @@ impl DevToolsState {
             };
             completion.complete(reply);
         }
+        self.follow_service_extensions(application);
+        self.settle_service_extensions();
         self.refresh_layout_bounds(application);
         self.refresh_auxiliary_overlays(application);
         if repaint_overlays {
@@ -533,7 +552,63 @@ impl DevToolsState {
         agent.acknowledge_wake()
     }
 
+    fn listen_to_service_events(&mut self, application: &mut incular_runtime::Application) {
+        if self.service_events.is_some() {
+            return;
+        }
+        let Some(telemetry) = self.agent.as_ref().map(|agent| agent.telemetry.clone()) else {
+            return;
+        };
+        self.service_events = Some(application.on_service_event(move |event| {
+            let _ = telemetry.try_push(TargetEvent::ServiceEvent {
+                kind: event.kind.clone(),
+                json: serde_json::Value::Object(event.data.clone()).to_string(),
+            });
+        }));
+    }
+
+    /// Answers the extension calls whose frame has been drawn.
+    fn settle_service_extensions(&mut self) {
+        let mut index = 0;
+        while let Some((reply, _)) = self.pending_extensions.get(index) {
+            let Some(result) = reply.result() else {
+                index += 1;
+                continue;
+            };
+            let (_, completion) = self.pending_extensions.swap_remove(index);
+            completion.complete(Ok(match result {
+                Ok(json) => ResponsePayload::ServiceExtension {
+                    json: serde_json::Value::Object(json).to_string(),
+                },
+                Err(error) => ResponsePayload::Error {
+                    code: match error {
+                        incular_runtime::ServiceExtensionError::NotRegistered(_) => {
+                            ErrorCode::Unsupported
+                        }
+                        _ => ErrorCode::InvalidRequest,
+                    },
+                    message: error.to_string(),
+                },
+            }));
+        }
+    }
+
+    /// Starts or ends Select Widget mode when `inspector.show` changed.
+    fn follow_service_extensions(&mut self, application: &incular_runtime::Application) {
+        let show = application.debug_show_widget_inspector();
+        if show == std::mem::replace(&mut self.extension_show, show) {
+            return;
+        }
+        if show {
+            self.begin_inspection(application.primary_window());
+        } else if let Some(window) = self.select_window {
+            self.cancel_inspection(window);
+        }
+    }
+
     fn reset_session(&mut self, application: &mut incular_runtime::Application) {
+        self.service_events = None;
+        self.pending_extensions.clear();
         self.select_window = None;
         self.hover = None;
         self.hover_content = None;
@@ -736,6 +811,7 @@ impl DevToolsState {
                 self.inspection_candidate_window = None;
             }
         }
+        self.settle_service_extensions();
         self.refresh_highlight(application, window);
         self.refresh_layout_bounds(application);
         self.refresh_auxiliary_overlays(application);
@@ -748,7 +824,9 @@ impl DevToolsState {
         window: incular_platform::WindowId,
     ) {
         let flash_on = self.flashes_enabled();
-        if !flash_on && !self.options.contains(&DebugOption::RepaintRainbow) {
+        let rainbow_on = self.options.contains(&DebugOption::RepaintRainbow)
+            || application.debug_repaint_rainbow_enabled();
+        if !flash_on && !rainbow_on {
             self.phase_flashes.remove(&window);
             self.phase_counters.remove(&window);
             self.repaint_rainbow.remove(&window);
@@ -756,7 +834,6 @@ impl DevToolsState {
         }
         const LIMIT: usize = incular_widgets::devtools::MAX_OVERLAY_NODES;
         let now = Instant::now();
-        let rainbow_on = self.options.contains(&DebugOption::RepaintRainbow);
         let previous = self.phase_counters.entry(window).or_default();
         let flashes = self.phase_flashes.entry(window).or_default();
         let rainbow = self.repaint_rainbow.entry(window).or_default();
@@ -959,9 +1036,8 @@ impl DevToolsState {
             );
         }
         self.paint_flashes(window, list);
-        if self.options.contains(&DebugOption::RepaintRainbow)
-            && let Some(entries) = self.repaint_rainbow.get(&window)
-        {
+        // Entries exist only while the rainbow is on.
+        if let Some(entries) = self.repaint_rainbow.get(&window) {
             for entry in entries.values() {
                 if entry.generation == u8::MAX {
                     continue;

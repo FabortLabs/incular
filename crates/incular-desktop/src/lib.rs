@@ -2104,6 +2104,9 @@ impl DesktopHost {
                 matches!(event, PlatformEvent::Input(InputEvent::Key(key)) if key.code == incular_core::Code::Escape && key.state.is_down())
             });
             if cancel_inspection && self.devtools_state.cancel_inspection(id) {
+                if self.application.debug_show_widget_inspector() {
+                    self.application.set_debug_show_widget_inspector(false);
+                }
                 if let Some(state) = self.windows.get(&native_id) {
                     state.window.request_redraw();
                 }

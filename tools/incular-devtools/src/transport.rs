@@ -1354,6 +1354,8 @@ async fn apply_message<S>(
                 state.tree_resync_pending = false;
             }
         }
+        // This UI reads typed state instead; other tools use the events.
+        Message::Event(TargetEvent::ServiceEvent { .. }) => {}
         Message::Event(TargetEvent::InspectModeEnded { window }) => {
             if let Ok(mut state) = model.lock()
                 && state.active_window == Some(window)
@@ -1612,6 +1614,7 @@ fn response_matches_request(
     }
     match (request, payload) {
         (RequestMethod::GetTargetInfo, ResponsePayload::TargetInfo(_))
+        | (RequestMethod::CallServiceExtension { .. }, ResponsePayload::ServiceExtension { .. })
         | (RequestMethod::GetWidgetTree { .. }, ResponsePayload::WidgetTree { .. })
         | (RequestMethod::GetChildren { .. }, ResponsePayload::Children { .. })
         | (RequestMethod::EditProperty { .. }, ResponsePayload::Edited)
