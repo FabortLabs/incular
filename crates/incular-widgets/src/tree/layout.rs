@@ -3297,7 +3297,20 @@ impl WidgetTree {
                 .get(id.0)
                 .is_some_and(stops_at_relayout_boundary)
             && !self.measurement_on_path(id);
-        while let Some(render) = current {
+        // Without entries to drop, nothing below adds one for an unbounded
+        // request.
+        let passes_marked = needs_layout
+            && propagate_layout
+            && !bounded
+            && self.layout_checks.is_empty()
+            && self.render_measurements.get_mut().is_empty();
+        while let Some(mut render) = current {
+            if passes_marked {
+                let Some(next) = self.pass_marked_ancestors(render, flags, &mut top) else {
+                    break;
+                };
+                render = next;
+            }
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
                 if let Some(node) = self.renders.get(render.0) {
@@ -3367,6 +3380,57 @@ impl WidgetTree {
             self.propagate_subtree_paint(parent);
         }
         self.mark_render_semantics(id, SemanticsDirty::Node);
+    }
+
+    /// Follows `render` and its ancestors past every node that a layout
+    /// request with `flags` would leave as it is, and returns the first one
+    /// it may change or end at, or `None` past the root. `top` becomes the
+    /// last node passed.
+    ///
+    /// Building the content of a page sends one request per builder, each
+    /// from below ancestors that are still marked while they are laid out.
+    fn pass_marked_ancestors(
+        &mut self,
+        mut render: RenderObjectId,
+        flags: DirtyFlags,
+        top: &mut RenderObjectId,
+    ) -> Option<RenderObjectId> {
+        let needs_paint = flags.contains(DirtyFlags::PAINT);
+        let mut node = self.renders.get(render.0)?;
+        loop {
+            if !node.dirty.contains(flags)
+                || (needs_paint && !node.subtree_needs_paint)
+                || self.flushing_layout_boundary == Some(render)
+            {
+                return Some(render);
+            }
+            let kind = node.object.kind();
+            // An open popup or a viewport can end the request.
+            if matches!(
+                kind,
+                RenderKind::Positioned { .. } | RenderKind::SliverViewport { .. }
+            ) {
+                return Some(render);
+            }
+            let parent = node
+                .parent
+                .and_then(|id| self.renders.get(id.0).map(|parent| (id, parent)));
+            // So can a selection accessory, a builder in one of these.
+            if matches!(kind, RenderKind::LayoutBuilder)
+                && parent.is_some_and(|(_, parent)| {
+                    matches!(
+                        parent.object.kind(),
+                        RenderKind::TextField(_) | RenderKind::Positioned { .. }
+                    )
+                })
+            {
+                return Some(render);
+            }
+            node.measured.set(false);
+            self.paint_marks += u64::from(needs_paint);
+            *top = render;
+            (render, node) = parent?;
+        }
     }
 
     /// Requests a repaint of `id`'s own pictures. Paint invalidation goes

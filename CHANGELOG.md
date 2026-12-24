@@ -687,6 +687,12 @@ a version and date when publishing.
 - An unchanged frame showing a retained layer image, as a snapshot widget
   draws, is no longer rendered and presented again.
 
+- Building a page's content takes less work: builders no longer send a layout
+  request up through ancestors that already wait for layout, their content is
+  validated once instead of twice, and inherited values are found faster.
+  Switching between two pages of the Material gallery runs 11% fewer
+  instructions than before.
+
 - Removing a row from a list copies the rows that remain into the next
   frame's scene. Any wrapper that draws nothing used to make the scene start
   over: replacing one of 200 rows took 53 µs and now takes 39 µs.
