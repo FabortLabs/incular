@@ -54,3 +54,24 @@ fn engines_without_system_discovery_ignore_a_host_notice() {
     assert!(!engine.sync_system_fonts());
     assert_eq!(engine.font_database_generation(), original_generation);
 }
+
+#[test]
+fn a_font_notice_before_the_first_text_loses_nothing() {
+    let mut engine = TextEngine::new();
+    // The fonts asked for by the first engine may still be loading.
+    TextEngine::notify_system_fonts_changed();
+    let bytes = INTER.to_vec();
+    assert!(engine.register_font_bytes_as("early alias", bytes));
+    let style = TextStyle::new().font_family("early alias");
+    let width = |engine: &mut TextEngine| {
+        engine
+            .layout("typed text", &style, None, TextAlign::Start)
+            .metrics
+            .size
+            .width
+    };
+    let before = width(&mut engine);
+    assert!(before > 0.);
+    assert!(engine.sync_system_fonts());
+    assert_eq!(width(&mut engine), before);
+}

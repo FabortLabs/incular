@@ -1071,9 +1071,59 @@ thread_local! {
     static APPLICATION_FONTS: std::cell::RefCell<Vec<ApplicationFont>> =
         const { std::cell::RefCell::new(Vec::new()) };
     static SYSTEM_FONT_REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    // The platform fonts found at the revision kept beside them.
-    static SYSTEM_FONTS: std::cell::RefCell<Option<(u64, parley::fontique::Collection)>> =
+    // The platform fonts of the revision kept beside them.
+    static SYSTEM_FONTS: std::cell::RefCell<Option<(u64, SystemFonts)>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// The platform's fonts, or the thread that is looking for them.
+enum SystemFonts {
+    #[cfg(not(target_arch = "wasm32"))]
+    Loading(std::thread::JoinHandle<parley::fontique::Collection>),
+    Loaded(Box<parley::fontique::Collection>),
+}
+
+/// Starts looking for the platform's fonts on a thread of its own, unless
+/// this thread already has or awaits those of its current revision.
+///
+/// Fontconfig parses its configuration and sorts every installed font once
+/// for each generic family. An application creates its engine before it opens
+/// a window and a GPU device, and lays out its first text after that.
+fn request_system_fonts() {
+    // A page has no system fonts to look for, and no threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let revision = SYSTEM_FONT_REVISION.get();
+        SYSTEM_FONTS.with_borrow_mut(|fonts| {
+            if fonts
+                .as_ref()
+                .is_none_or(|(found_at, _)| *found_at != revision)
+            {
+                // Without a thread, the first text looks for them itself.
+                *fonts = std::thread::Builder::new()
+                    .name("incular-fonts".into())
+                    .spawn(load_system_fonts)
+                    .ok()
+                    .map(|loading| (revision, SystemFonts::Loading(loading)));
+            }
+        });
+    }
+}
+
+fn load_system_fonts() -> parley::fontique::Collection {
+    use parley::fontique::{Collection, CollectionOptions};
+
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(unused_mut, reason = "only Windows adds fallbacks")
+    )]
+    let mut collection = Collection::new(CollectionOptions {
+        system_fonts: true,
+        ..Default::default()
+    });
+    #[cfg(target_os = "windows")]
+    add_symbol_fallback(&mut collection);
+    collection
 }
 
 /// A font collection of the platform's fonts as of this thread's current
@@ -1084,25 +1134,38 @@ thread_local! {
 /// the scanned font list and the fallback families looked up so far, and
 /// keep the fonts each engine registers to themselves.
 fn system_font_collection() -> parley::fontique::Collection {
+    let revision = SYSTEM_FONT_REVISION.get();
+    SYSTEM_FONTS.with_borrow_mut(|fonts| {
+        let current = fonts.take().filter(|(found_at, _)| *found_at == revision);
+        let collection = match current.map(|(_, fonts)| fonts) {
+            Some(SystemFonts::Loaded(collection)) => *collection,
+            // A panic there has been reported; it repeats here, in the
+            // application's own thread.
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(SystemFonts::Loading(loading)) => {
+                loading.join().unwrap_or_else(|_| load_system_fonts())
+            }
+            None => load_system_fonts(),
+        };
+        *fonts = Some((revision, SystemFonts::Loaded(Box::new(collection.clone()))));
+        collection
+    })
+}
+
+/// The fonts of an engine, which wait for the platform's until one is needed.
+fn font_context(context: &mut Option<FontContext>, system_fonts: bool) -> &mut FontContext {
     use parley::fontique::{Collection, CollectionOptions};
 
-    let revision = SYSTEM_FONT_REVISION.get();
-    SYSTEM_FONTS.with_borrow_mut(|cached| match cached {
-        Some((found_at, collection)) if *found_at == revision => collection.clone(),
-        _ => {
-            #[cfg_attr(
-                not(target_os = "windows"),
-                expect(unused_mut, reason = "only Windows adds fallbacks")
-            )]
-            let mut collection = Collection::new(CollectionOptions {
-                system_fonts: true,
+    context.get_or_insert_with(|| FontContext {
+        collection: if system_fonts {
+            system_font_collection()
+        } else {
+            Collection::new(CollectionOptions {
+                system_fonts: false,
                 ..Default::default()
-            });
-            #[cfg(target_os = "windows")]
-            add_symbol_fallback(&mut collection);
-            *cached = Some((revision, collection.clone()));
-            collection
-        }
+            })
+        },
+        source_cache: Default::default(),
     })
 }
 
@@ -1219,7 +1282,8 @@ pub struct TextEngine {
     /// Handles of the variable font instances shaped last, most recent
     /// first; see [`Self::font_instance`].
     font_instances: Vec<FontHandle>,
-    font_context: FontContext,
+    /// Set by the first text or font, see [`font_context`].
+    font_context: Option<FontContext>,
     system_fonts: bool,
     system_font_revision: u64,
     /// Successful local and application registrations in discovery order.
@@ -1364,23 +1428,15 @@ impl TextEngine {
     /// without changing the application's default font policy.
     #[must_use]
     pub fn with_system_fonts(system_fonts: bool) -> Self {
-        use parley::fontique::{Collection, CollectionOptions};
         static IDS: incular_core::IdGenerator = incular_core::IdGenerator::new();
+        if system_fonts {
+            request_system_fonts();
+        }
         Self {
             instance_id: IDS.next(),
             font_handles: FastHashMap::default(),
             font_instances: Vec::new(),
-            font_context: FontContext {
-                collection: if system_fonts {
-                    system_font_collection()
-                } else {
-                    Collection::new(CollectionOptions {
-                        system_fonts: false,
-                        ..Default::default()
-                    })
-                },
-                source_cache: Default::default(),
-            },
+            font_context: None,
             system_fonts,
             system_font_revision: SYSTEM_FONT_REVISION.get(),
             registered_fonts: Vec::new(),
@@ -1483,16 +1539,13 @@ impl TextEngine {
             return false;
         }
         self.system_font_revision = SYSTEM_FONT_REVISION.get();
-        self.font_context = FontContext {
-            collection: system_font_collection(),
-            source_cache: Default::default(),
-        };
+        self.font_context = None;
         self.layout_context = LayoutContext::new();
         self.font_handles.clear();
         self.font_instances.clear();
         for font in &self.registered_fonts {
             Self::insert_font(
-                &mut self.font_context,
+                font_context(&mut self.font_context, self.system_fonts),
                 font.blob.clone(),
                 font.alias.as_deref(),
             );
@@ -1561,7 +1614,11 @@ impl TextEngine {
         blob: parley::fontique::Blob<u8>,
         alias: Option<&str>,
     ) -> bool {
-        let inserted = Self::insert_font(&mut self.font_context, blob.clone(), alias);
+        let inserted = Self::insert_font(
+            font_context(&mut self.font_context, self.system_fonts),
+            blob.clone(),
+            alias,
+        );
         if inserted {
             self.registered_fonts.push(ApplicationFont {
                 blob,
@@ -2613,9 +2670,12 @@ impl TextEngine {
             shaped_text = shaped_placeholder_text(text, &self.placeholders);
             shaped_text.as_str()
         };
-        let mut builder =
-            self.layout_context
-                .ranged_builder(&mut self.font_context, text, 1.0, false);
+        let mut builder = self.layout_context.ranged_builder(
+            font_context(&mut self.font_context, self.system_fonts),
+            text,
+            1.0,
+            false,
+        );
         builder.set_base_direction(match text_direction {
             Some(TextDirection::Ltr) => BaseDirection::Ltr,
             Some(TextDirection::Rtl) => BaseDirection::Rtl,
