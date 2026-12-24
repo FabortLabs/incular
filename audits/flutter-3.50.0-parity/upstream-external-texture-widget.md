@@ -26,8 +26,18 @@ each release their obsolete decoded CPU frame. Four focused native
 runtime and painter checks also passed, including no frame request
 when publishing to a frozen-only consumer that already has pixels.
 
-These four originals are paired mismatches: a typed view registry and
-a retained wgpu picture of immutable RGBA frames replace Flutter's
-platform-specific registry and separate TextureLayer. This is real
-frame presentation via the existing wgpu asset path, not direct native
-GPU texture import, device video decode, or Android hybrid composition.
+Since 24 December 2026 the same widget also draws textures that live on
+the GPU: a `wgpu` or Direct3D 11 texture, a shared Windows handle, an
+`IOSurface`, a dma-buf or an `AHardwareBuffer`. These frames are sampled
+where they are; nothing is copied through the CPU.
+[Three tests](../../crates/incular/tests/external_texture_widget.rs)
+check that a GPU frame repaints live textures only, that a frozen texture
+waits for its first frame, and that unregistering blanks it.
+
+All four originals therefore match: ID, freeze and sampling, with `Low`
+as the default, reach the drawn frame. That a retained picture draws it
+instead of a `TextureLayer` is internal.
+
+Still missing: YUV frames, and hardware video decoding. Importing an
+`AHardwareBuffer` has only been compiled; `IOSurface` and dma-buf imports
+are tested by CI alone.
