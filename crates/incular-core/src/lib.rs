@@ -59,6 +59,8 @@ pub use caching_iterable::{CachingCursor, CachingIndexError, CachingIterable};
 pub use change_notifier::{ChangeNotifier, ChangeNotifierSubscription};
 pub use color_swatch::ColorSwatch;
 pub use compute::{ComputeError, ComputeOptions, ComputeTask, IS_WEB, compute};
+#[doc(hidden)]
+pub use context::InheritedTable;
 pub use context::{BuildContext, ConsumerId, ContextGuard, DependencySnapshot};
 pub use debug_double::{debug_double_precision, debug_format_double, set_debug_double_precision};
 pub use debug_instrumentation::{

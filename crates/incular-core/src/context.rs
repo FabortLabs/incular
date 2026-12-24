@@ -454,20 +454,30 @@ impl TrackerInner {
 
     fn clear_sources(&self, consumer: ConsumerId) {
         self.take_dirty(consumer);
+        self.release_unread(consumer);
+        if let Some(subscriptions) = take_entry(&self.dependencies, consumer) {
+            self.release_sources(subscriptions);
+        }
+        self.clear_projections(consumer);
+    }
+
+    /// Drops what the builds in progress still hold for `consumer`.
+    fn release_unread(&self, consumer: ConsumerId) {
+        let mut collections = self.collections.borrow_mut();
+        if collections.is_empty() {
+            return;
+        }
         let mut unread = Vec::new();
-        for open in &mut *self.collections.borrow_mut() {
+        for open in &mut *collections {
             if open.consumer == consumer {
                 open.read = 0;
                 unread.append(&mut open.unread);
             }
         }
+        drop(collections);
         for registration in unread {
             self.release_source(registration);
         }
-        if let Some(subscriptions) = take_entry(&self.dependencies, consumer) {
-            self.release_sources(subscriptions);
-        }
-        self.clear_projections(consumer);
     }
 
     fn clear_projections(&self, consumer: ConsumerId) {
@@ -663,8 +673,32 @@ impl ConsumerSlots {
 /// provider. Comparing a few types in place is cheaper than probing a table
 /// in another allocation at each of them.
 enum InheritedValues {
-    Few(smallvec::SmallVec<[(TypeId, Rc<dyn Any>); 1]>),
+    Few(FewValues),
     Many(FastHashMap<TypeId, Rc<dyn Any>>),
+    /// A table other scopes provide too, below a few values of this one.
+    Shared(Box<(InheritedTable, FewValues)>),
+}
+
+type FewValues = smallvec::SmallVec<[(TypeId, Rc<dyn Any>); 1]>;
+
+/// An immutable set of inherited values, by type, that any number of scopes
+/// can provide without a copy each; see [`BuildContext::provide_table`].
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct InheritedTable(Rc<InheritedTableValues>);
+
+struct InheritedTableValues {
+    values: FastHashMap<TypeId, Rc<dyn Any>>,
+    marks: u64,
+}
+
+impl InheritedTable {
+    #[must_use]
+    pub fn new(values: impl IntoIterator<Item = (TypeId, Rc<dyn Any>)>) -> Self {
+        let values: FastHashMap<_, _> = values.into_iter().collect();
+        let marks = values.keys().fold(0, |marks, &key| marks | type_mark(key));
+        Self(Rc::new(InheritedTableValues { values, marks }))
+    }
 }
 
 impl Default for InheritedValues {
@@ -677,11 +711,17 @@ impl InheritedValues {
     const MAX_FEW: usize = 4;
 
     fn get(&self, type_id: TypeId) -> Option<&Rc<dyn Any>> {
+        let find = |entries: &'_ FewValues| entries.iter().position(|(key, _)| *key == type_id);
         match self {
-            Self::Few(entries) => entries
-                .iter()
-                .find_map(|(key, value)| (*key == type_id).then_some(value)),
+            Self::Few(entries) => find(entries).map(|index| &entries[index].1),
             Self::Many(entries) => entries.get(&type_id),
+            Self::Shared(shared) => {
+                let (table, own) = &**shared;
+                match find(own) {
+                    Some(index) => Some(&own[index].1),
+                    None => table.0.values.get(&type_id),
+                }
+            }
         }
     }
 
@@ -689,9 +729,15 @@ impl InheritedValues {
         self.get(type_id).is_some()
     }
 
-    /// Stores `value` and returns the one it replaces.
+    /// Stores `value` and returns the one it replaces, unless that belongs
+    /// to a shared table.
     fn insert(&mut self, type_id: TypeId, value: Rc<dyn Any>) -> Option<Rc<dyn Any>> {
-        if let Self::Few(entries) = self {
+        let few = match self {
+            Self::Few(entries) => Some(entries),
+            Self::Shared(shared) => Some(&mut shared.1),
+            Self::Many(_) => None,
+        };
+        if let Some(entries) = few {
             if let Some((_, stored)) = entries.iter_mut().find(|(key, _)| *key == type_id) {
                 return Some(std::mem::replace(stored, value));
             }
@@ -704,27 +750,34 @@ impl InheritedValues {
     }
 
     fn remove(&mut self, type_id: TypeId) -> Option<Rc<dyn Any>> {
-        match self {
-            Self::Few(entries) => {
-                let index = entries.iter().position(|(key, _)| *key == type_id)?;
-                Some(entries.swap_remove(index).1)
-            }
-            Self::Many(entries) => entries.remove(&type_id),
+        if let Self::Few(entries) = self {
+            let index = entries.iter().position(|(key, _)| *key == type_id)?;
+            return Some(entries.swap_remove(index).1);
         }
+        self.reserve(0).remove(&type_id)
     }
 
     /// The values as a table with room for `additional` more.
     fn reserve(&mut self, additional: usize) -> &mut FastHashMap<TypeId, Rc<dyn Any>> {
-        if let Self::Few(entries) = self {
-            let mut table = FastHashMap::with_capacity_and_hasher(
-                entries.len() + additional,
-                FastBuildHasher::default(),
-            );
-            table.extend(entries.drain(..));
-            *self = Self::Many(table);
+        match self {
+            Self::Few(entries) => {
+                let mut table = FastHashMap::with_capacity_and_hasher(
+                    entries.len() + additional,
+                    FastBuildHasher::default(),
+                );
+                table.extend(entries.drain(..));
+                *self = Self::Many(table);
+            }
+            Self::Shared(shared) => {
+                let (shared, own) = &mut **shared;
+                let mut table = shared.0.values.clone();
+                table.extend(own.drain(..));
+                *self = Self::Many(table);
+            }
+            Self::Many(_) => {}
         }
         let Self::Many(table) = self else {
-            unreachable!("a short list became a table above");
+            unreachable!("the values became a table above");
         };
         table.reserve(additional);
         table
@@ -1051,17 +1104,23 @@ impl BuildContext {
         self.replace_erased(type_id, value, true);
     }
 
-    /// Replaces several local type-erased values at once, like
-    /// [`Self::set_erased`] for each, growing the environment only once.
+    /// Provides the values of `table` in a scope that no consumer has read
+    /// yet, so none is told. The scope keeps the values it has of its own.
     #[doc(hidden)]
-    pub fn set_erased_all(&self, values: &[(TypeId, Rc<dyn Any>)]) {
-        self.environment.store(values.iter().cloned());
-        for &(type_id, _) in values {
-            self.tracker().invalidate(DependencyKey::Environment {
-                environment: self.environment.id,
-                type_id,
-            });
-        }
+    pub fn provide_table(&self, table: &InheritedTable) {
+        let environment = &self.environment;
+        let mut stored = environment.values.borrow_mut();
+        let InheritedValues::Few(own) = &mut *stored else {
+            unreachable!("a table joins the first few values of a new scope");
+        };
+        let own = std::mem::take(own);
+        *stored = InheritedValues::Shared(Box::new((table.clone(), own)));
+        environment
+            .marks
+            .set(environment.marks.get() | table.0.marks);
+        environment
+            .revision
+            .set(next_revision(environment.revision.get()));
     }
 
     /// Replaces a provider's stored value and optionally invalidates its

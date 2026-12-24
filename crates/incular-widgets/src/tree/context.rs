@@ -13,6 +13,7 @@ use incular_config::{
     Brightness, DisplayFeature, InputCapabilities, Locale, LocaleResolver, RuntimeEnvironment,
     TextDirection,
 };
+use incular_core::InheritedTable;
 
 pub(super) struct MountedActionScope {
     pub(super) scope: Rc<incular_gestures::ErasedActionScope>,
@@ -187,8 +188,8 @@ macro_rules! media_query_aspects {
         /// installed into the fresh environment of a `RuntimeEnvironment`
         /// scope. The values are immutable, so any number of scopes with an
         /// equal environment can share them.
-        fn media_query_aspect_values(environment: &RuntimeEnvironment) -> AspectValues {
-            Rc::new([
+        fn media_query_aspect_values(environment: &RuntimeEnvironment) -> InheritedTable {
+            InheritedTable::new([
                 (TypeId::of::<MediaQueryScope>(), Rc::new(MediaQueryScope) as Rc<dyn Any>),
                 (TypeId::of::<MediaQueryWidth>(), Rc::new(MediaQueryWidth(environment.viewport.width))),
                 (TypeId::of::<MediaQueryHeight>(), Rc::new(MediaQueryHeight(environment.viewport.height))),
@@ -318,17 +319,14 @@ pub(super) fn publish_host_media_query(
     }
 }
 
-/// Separately observed media aspects, keyed by the type each is read as.
-type AspectValues = Rc<[(TypeId, Rc<dyn Any>)]>;
-
 /// The aspects last published for a `RuntimeEnvironment` scope. Sibling
 /// scopes usually carry equal environments (every row of a padded list
 /// removes the same padding), so mounting one more reuses these values.
 #[derive(Default)]
-pub(super) struct MediaQueryAspectCache(RefCell<Option<(RuntimeEnvironment, AspectValues)>>);
+pub(super) struct MediaQueryAspectCache(RefCell<Option<(RuntimeEnvironment, InheritedTable)>>);
 
 impl MediaQueryAspectCache {
-    fn values_for(&self, environment: &RuntimeEnvironment) -> AspectValues {
+    fn values_for(&self, environment: &RuntimeEnvironment) -> InheritedTable {
         let mut cached = self.0.borrow_mut();
         if let Some((previous, values)) = &*cached
             && previous == environment
@@ -376,7 +374,7 @@ pub(super) fn install_scope_aspects(
     cache: &MediaQueryAspectCache,
 ) {
     if let Some(environment) = scope.value.downcast_ref::<RuntimeEnvironment>() {
-        context.set_erased_all(&cache.values_for(environment));
+        context.provide_table(&cache.values_for(environment));
     } else if let Some(scope) = scope.value.downcast_ref::<VisibilityScope>() {
         context.set_erased(
             TypeId::of::<VisibilityObservation>(),
