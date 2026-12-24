@@ -10,13 +10,25 @@ fn rounds_to(exact: f64, observed: u8) -> bool {
     (f64::from(observed) - exact).abs() <= 0.6
 }
 
-/// Whether a driver may store `source + destination` as `observed`. One that
-/// blends in 8 bits, as Mesa's software renderer does, rounds both first.
-fn blends_to(source: f64, destination: f64, observed: u8) -> bool {
-    rounds_to(source + destination, observed)
-        || [source.floor(), source.ceil()].into_iter().any(|stored| {
-            rounds_to(source, stored as u8)
-                && rounds_to(destination, observed.wrapping_sub(stored as u8))
+/// The bytes a driver may store for `exact`.
+fn stored(exact: f64) -> impl Iterator<Item = f64> {
+    [exact.floor(), exact.ceil()]
+        .into_iter()
+        .filter(move |&byte| rounds_to(exact, byte as u8))
+}
+
+/// Whether a driver may store `color`, in steps at `alpha`, over `destination`
+/// as `observed`. One that blends in 8 bits, as Mesa's software renderer does,
+/// rounds the color, the alpha and both products first.
+fn blends_to(color: f64, alpha: f64, destination: f64, observed: u8) -> bool {
+    rounds_to(color * alpha + destination * (1. - alpha), observed)
+        || stored(color).any(|color| {
+            stored(alpha * 255.).any(|alpha| {
+                stored(color * alpha / 255.).any(|source| {
+                    stored(destination * (255. - alpha) / 255.)
+                        .any(|destination| source + destination == f64::from(observed))
+                })
+            })
         })
 }
 
@@ -148,7 +160,7 @@ fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
     for (index, observed) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (index % 64, index / 64);
         let expected = if y >= 16 {
-            [6., 77., 149., 255.].map(|exact| (exact, 0.))
+            [6., 77., 149., 255.].map(|exact| (exact, 1., 0.))
         } else {
             let phase = y ^ x;
             let rank = ((phase & 1) << 5)
@@ -159,23 +171,24 @@ fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
                 | ((x & 4) >> 2);
             let bias = (rank as f64 - 31.5) / 64.;
             let alpha = ((x as f64 - 4.) / 50.).clamp(0., 1.) * 102. / 255.;
+            // The ordered dither moves the premultiplied color.
             let channel = |source: f64, destination: f64| {
-                (
-                    (source * alpha + bias).clamp(0., alpha * 255.),
-                    destination * (1. - alpha),
-                )
+                let color = (source + bias / alpha.max(1e-9)).clamp(0., 255.);
+                (color, alpha, destination)
             };
             [
                 channel(26., 1.),
                 channel(35., 87.),
                 channel(126., 155.),
-                (255., 0.),
+                (255., 1., 0.),
             ]
         };
         if !observed
             .iter()
             .zip(expected)
-            .all(|(&observed, (source, destination))| blends_to(source, destination, observed))
+            .all(|(&observed, (color, alpha, destination))| {
+                blends_to(color, alpha, destination, observed)
+            })
         {
             first_diff.get_or_insert((x, y, observed, expected));
             wrong += 1;
