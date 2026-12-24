@@ -63,6 +63,9 @@ a version and date when publishing.
   field. A tap there moved the caret instead. Toolbars on touch screens
   scroll sideways when their buttons do not fit.
 
+- Motion follows the system's reduced motion setting on iOS, which does not
+  turn off every animation as Android's does.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

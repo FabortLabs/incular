@@ -92,7 +92,8 @@ impl MotionConfig {
     /// Whether motion at `context` is reduced.
     pub(crate) fn is_reduced(context: &BuildContext<'_>, scope: &MotionConfigScope) -> bool {
         match scope.reduced_motion {
-            ReducedMotion::System => context.disable_animations(),
+            // iOS reports reduced motion without turning every animation off.
+            ReducedMotion::System => context.disable_animations() || context.reduced_motion(),
             ReducedMotion::Always => true,
             ReducedMotion::Never => false,
         }
