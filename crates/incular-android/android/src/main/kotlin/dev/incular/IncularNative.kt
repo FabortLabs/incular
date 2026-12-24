@@ -10,6 +10,7 @@ import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
 
@@ -22,6 +23,8 @@ internal object IncularNative {
     internal var input: IncularInputView? = null
     /** The activity that owns the system bars, while one is shown. */
     internal var activity: IncularActivity? = null
+    /** The surface Rust draws into, which may outlive its activity for a moment. */
+    internal var surface: SurfaceHolder? = null
     /** Icon brightness values `setSystemUiOverlayStyle` takes: unset, light icons, dark icons. */
     internal const val ICON_UNSET = -1
     internal const val ICON_DARK = 1
@@ -263,7 +266,7 @@ internal object IncularNative {
 
     /** An `ActivityInfo.SCREEN_ORIENTATION_*` value. */
     @JvmStatic fun setRequestedOrientation(orientation: Int) {
-        activity?.requestedOrientation = orientation
+        activity?.systemBars?.setOrientation(orientation)
     }
 
     @JvmStatic fun setTaskDescription(label: String?, color: Int) {

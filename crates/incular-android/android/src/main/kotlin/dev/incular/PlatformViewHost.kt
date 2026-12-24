@@ -107,6 +107,7 @@ internal object PlatformViewHost {
         val frame = frames.remove(id) ?: return
         if (focused == id) focused = null
         frame.removeAllViews()
+        frame.forgetTouches()
         layer?.removeView(frame)
         try {
             frame.platformView.dispose()
@@ -233,6 +234,11 @@ internal object PlatformViewHost {
             val taken = layer.forwardTouch(inWindow, id)
             inWindow.recycle()
             return taken
+        }
+
+        fun forgetTouches() {
+            touches.values.forEach(MotionEvent::recycle)
+            touches.clear()
         }
 
         fun replay(id: Long, cancelled: Boolean) {

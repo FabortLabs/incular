@@ -11,6 +11,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.Selection
 import android.util.SparseArray
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.ViewStructure
@@ -226,6 +227,12 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
 
     override fun autofill(values: SparseArray<AutofillValue>) = autofill.fill(values)
 
+    /** The accent typed last, which waits for its letter. */
+    private val deadKeys = DeadKeys(KeyCharacterMap::getDeadChar)
+
+    /** The character [event] types, joined with the accent typed before it; 0 for none. */
+    internal fun character(event: KeyEvent): Int = deadKeys.type(event.getUnicodeChar(event.metaState))
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         forwardKey(event, true) || super.onKeyDown(keyCode, event)
 
@@ -235,8 +242,9 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     /** Hardware keys. Back stays with the activity, which asks Rust through `nativeBack`. */
     private fun forwardKey(event: KeyEvent, down: Boolean): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BACK) return false
+        val character = if (down) character(event) else event.getUnicodeChar(event.metaState).coerceAtLeast(0)
         return IncularNative.nativeKey(
-            down, event.keyCode, event.getUnicodeChar(event.metaState), event.metaState,
+            down, event.keyCode, character, event.metaState,
             event.repeatCount > 0, event.flags, event.deviceId,
         )
     }
@@ -351,6 +359,9 @@ internal class IncularInputConnection(
             )
         } catch (_: IOException) {
             return false
+        } catch (_: RuntimeException) {
+            // The provider's own errors, such as a refused permission, arrive here.
+            return false
         } finally {
             content.releasePermission()
         }
@@ -372,7 +383,10 @@ internal class IncularInputConnection(
             android.R.id.paste -> {
                 val clip = clipboard.primaryClip ?: return true
                 if (clip.itemCount == 0) return true
-                mirror.replace(from, to, clip.getItemAt(0).coerceToText(view.context))
+                val text = clip.getItemAt(0).coerceToText(view.context)
+                mirror.replace(from, to, text)
+                // Replacing a selection would leave the new text selected.
+                Selection.setSelection(mirror, from + text.length)
             }
             else -> return false
         }
@@ -428,8 +442,11 @@ internal class IncularInputConnection(
                 mirror.replace(from, to, "\n")
             }
             else -> {
-                val character = event.getUnicodeChar(event.metaState)
-                if (character == 0) return super.sendKeyEvent(event)
+                val typed = event.getUnicodeChar(event.metaState)
+                if (typed == 0) return super.sendKeyEvent(event)
+                val character = view.character(event)
+                // An accent waits for its letter.
+                if (character == 0) return true
                 mirror.replace(from, to, String(Character.toChars(character)))
             }
         }

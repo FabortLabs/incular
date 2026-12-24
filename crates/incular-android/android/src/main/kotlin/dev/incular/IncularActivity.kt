@@ -30,8 +30,9 @@ import android.window.OnBackInvokedDispatcher
 open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: IncularInputView
     private lateinit var nativeViews: PlatformViewHost.Layer
-    private var surfaceAttached = false
     private var started = false
+    /** The density Rust last heard of with the surface. */
+    private var surfaceDensity = 0f
     internal lateinit var systemBars: SystemBars
         private set
     internal lateinit var textServices: TextServices
@@ -77,16 +78,15 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         surfaceView = IncularInputView(this)
         systemBars = SystemBars(this, surfaceView)
         textServices = TextServices(this)
-        viewport = Viewport(this, surfaceView)
+        viewport = Viewport(this, surfaceView) { isShown }
         settings = SystemSettings(this) { if (isShown) sendSettings(resources.configuration) }
-        IncularNative.input = surfaceView
-        IncularNative.activity = this
         surfaceView.holder.addCallback(this)
         surfaceView.setOnTouchListener { _, event -> forwardTouch(event) }
         surfaceView.setOnHoverListener { _, event -> forwardHover(event) }
         surfaceView.setOnGenericMotionListener { _, event -> forwardGenericMotion(event) }
+        val keyboardInsets = KeyboardInsets(surfaceView, viewport::update)
         surfaceView.setOnApplyWindowInsetsListener { view, insets ->
-            if (started) viewport.update(insets)
+            keyboardInsets.apply(insets)
             view.onApplyWindowInsets(insets)
         }
         nativeViews = PlatformViewHost.Layer(this, ::forwardTouch)
@@ -96,10 +96,9 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
                 addView(nativeViews)
             },
         )
-        PlatformViewHost.attach(nativeViews)
         // Android keeps the saved state only until someone closes the app. The app's own is in
         // its files, saved when it stops.
-        started = IncularNative.create(applicationContext, filesDir.absolutePath, savedInstanceState != null)
+        started = attach(savedInstanceState != null)
         if (!started) {
             finish()
             return
@@ -113,6 +112,30 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             if (isShown) textServices.sendProcessTextActions()
             false
         }
+    }
+
+    /** Makes this the activity Rust draws into. Returns whether the app runs. */
+    private fun attach(endedBySystem: Boolean = false): Boolean {
+        IncularNative.input = surfaceView
+        IncularNative.activity = this
+        PlatformViewHost.attach(nativeViews)
+        return IncularNative.create(applicationContext, filesDir.absolutePath, endedBySystem)
+    }
+
+    /**
+     * Another activity of the app, such as one opened from a link in another task, may have taken
+     * the engine over since this one was last seen.
+     */
+    private fun takeBack() {
+        if (!started || isShown) return
+        setFrameworkHandlesBack(false)
+        attach()
+        sendSettings(resources.configuration)
+        viewport.send()
+        surfaceView.accessibility.sendState()
+        systemBars.restore()
+        val holder = surfaceView.holder
+        if (holder.surface.isValid) reportSurface(holder)
     }
 
     /** Whether the app runs and this is the activity Rust draws into. */
@@ -222,18 +245,27 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceCreated(holder: SurfaceHolder) {}
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (!started) return
-        if (surfaceAttached) {
-            IncularNative.nativeSurfaceChanged(width, height, density)
+        if (isShown) reportSurface(holder)
+    }
+
+    private fun reportSurface(holder: SurfaceHolder) {
+        val size = holder.surfaceFrame
+        surfaceDensity = density
+        if (IncularNative.surface === holder) {
+            IncularNative.nativeSurfaceChanged(size.width(), size.height(), density)
         } else {
-            surfaceAttached = true
-            IncularNative.nativeSurfaceCreated(holder.surface, width, height, density)
+            IncularNative.surface = holder
+            IncularNative.nativeSurfaceCreated(holder.surface, size.width(), size.height(), density)
         }
     }
 
+    /**
+     * Rust must let go of the surface before this returns, even when the activity is gone already.
+     * The surface of a newer activity is not this one's to take away.
+     */
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        if (!started || !surfaceAttached) return
-        surfaceAttached = false
+        if (IncularNative.surface !== holder) return
+        IncularNative.surface = null
         IncularNative.nativeSurfaceDestroyed()
     }
 
@@ -393,8 +425,14 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         return mask
     }
 
+    override fun onStart() {
+        super.onStart()
+        takeBack()
+    }
+
     override fun onResume() {
         super.onResume()
+        takeBack()
         if (isShown) {
             systemBars.restore()
             // Settings changes do not necessarily recreate the activity.
@@ -410,7 +448,12 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (started) sendSettings(newConfig)
+        if (!isShown) return
+        sendSettings(newConfig)
+        // Android reports no surface change when only the density changed.
+        if (IncularNative.surface === surfaceView.holder && surfaceDensity != density) {
+            reportSurface(surfaceView.holder)
+        }
     }
 
     private fun sendSettings(config: Configuration) {

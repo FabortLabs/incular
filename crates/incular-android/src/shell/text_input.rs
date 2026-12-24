@@ -166,8 +166,6 @@ fn utf16_state(state: &TextInputState) -> (&str, jint, jint, jint, jint) {
     )
 }
 
-/// Flutter `TextInputPlugin.inputTypeFromTextInputType`, as
-/// `android.text.InputType` bits.
 /// Flutter `TextInputPlugin.createInputConnection`'s `imeOptions`.
 fn ime_options(configuration: &TextInputConfiguration) -> jint {
     const FLAG_NO_PERSONALIZED_LEARNING: jint = 0x100_0000;
@@ -334,9 +332,10 @@ pub(super) extern "system" fn native_editor_action(
     });
 }
 
-/// A hardware key (`KeyEvent`). Returns whether Incular took it; keys it
-/// does not know, such as volume, stay with the system. A printable key
-/// press also types its character, as Winit's text events do on desktop.
+/// A hardware key (`KeyEvent`). Returns whether the app used it. The system
+/// gets the others, as Flutter's `KeyboardManager` hands them back, and moves
+/// the focus or plays media with them. A printable key the app left alone
+/// types its character.
 pub(super) extern "system" fn native_key(
     _env: *mut JNIEnv,
     _class: jclass,
@@ -382,20 +381,23 @@ pub(super) extern "system" fn native_key(
         state == KeyState::Down
             && !modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
     });
+    let source = KeyboardInputSource::from_android(flags, device_id);
+    let mut used = false;
     super::with_shell(|shell| {
-        shell.engine.platform_event(PlatformEvent::KeyboardInput {
-            event,
-            source: KeyboardInputSource::from_android(flags, device_id),
-        });
+        used = shell.engine.key(event, source);
+        if used {
+            return;
+        }
         if let Some(character) = typed {
             shell
                 .engine
                 .platform_event(PlatformEvent::Input(InputEvent::Text(
                     character.to_string(),
                 )));
+            used = EDITABLE_CLIENT.get().is_some();
         }
     });
-    1
+    jboolean::from(used)
 }
 
 /// Offers an IME-generated horizontal key to the current Rust focus route.

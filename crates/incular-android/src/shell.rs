@@ -15,7 +15,7 @@ use incular_mobile::{
     SystemChromeCommand, TouchSample, sample_time,
 };
 use incular_platform::{
-    PhysicalSize, ProcessTextRequest, SystemUiOverlayStyle, TextInputCommand,
+    PhysicalSize, PlatformEvent, ProcessTextRequest, SystemUiOverlayStyle, TextInputCommand,
     TextSelectionActionRequest, canonicalize_system_locales,
 };
 use incular_runtime::RuntimeWake;
@@ -443,6 +443,12 @@ extern "system" fn native_create(
         }
     });
     if reattached {
+        // The new view has no input connection for the field with the focus.
+        with_shell(|shell| {
+            shell
+                .engine
+                .platform_event(PlatformEvent::RequestExistingTextInputState);
+        });
         return 1;
     }
     // SAFETY: JNI passes a valid env and a local `String` reference.

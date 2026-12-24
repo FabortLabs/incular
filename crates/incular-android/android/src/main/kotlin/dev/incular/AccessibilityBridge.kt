@@ -43,7 +43,7 @@ internal class AccessibilityBridge(private val view: View) : AccessibilityNodePr
         manager.removeTouchExplorationStateChangeListener(touchListener)
     }
 
-    private fun sendState() =
+    fun sendState() =
         IncularNative.nativeAccessibilityState(manager.isEnabled, manager.isTouchExplorationEnabled)
 
     /** Follows the finger of a user who explores the screen; false when it should press instead. */

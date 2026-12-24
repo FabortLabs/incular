@@ -15,7 +15,11 @@ import java.util.function.Consumer
  * corners, folds and hinges. Everything goes to Rust as one array, laid out as
  * `ViewportReport::from_values` in `activity_reports.rs` reads it.
  */
-internal class Viewport(private val activity: Activity, private val view: View) {
+internal class Viewport(
+    private val activity: Activity,
+    private val view: View,
+    private val isShown: () -> Boolean,
+) {
     private var fixed = IntArray(FIXED)
     private var cutouts = emptyList<IntArray>()
     private var folds = emptyList<IntArray>()
@@ -35,7 +39,9 @@ internal class Viewport(private val activity: Activity, private val view: View) 
         stopFolds = null
     }
 
+    /** Sends what it last read, unless Rust draws into another activity. */
     fun send() {
+        if (!isShown()) return
         val features = folds + cutouts
         val values = fixed.copyOf(FIXED + features.size * FEATURE)
         features.forEachIndexed { at, feature -> feature.copyInto(values, FIXED + at * FEATURE) }

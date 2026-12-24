@@ -12,14 +12,13 @@ import android.view.WindowInsetsController
  * The status and navigation bars and what else the system shows around the app, following
  * Flutter's `PlatformPlugin`. Which bars show uses the `systemUiVisibility` flags, as Flutter
  * does, so immersive modes behave the same.
+ *
+ * What the app chose outlives the activity, as the app does, and applies to the next one.
  */
 @Suppress("DEPRECATION")
 internal class SystemBars(private val activity: Activity, private val view: View) {
     private val window = activity.window
     private val decor = window.decorView
-    private var edgeToEdge = true
-    private var visibility = SHOW_ALL
-    private var style: Style? = null
 
     /** Icon brightness (unset, light or dark) and the bar colours that [flags] names. */
     data class Style(
@@ -29,11 +28,15 @@ internal class SystemBars(private val activity: Activity, private val view: View
     init {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        drawEdgeToEdge()
+        if (edgeToEdge) drawEdgeToEdge() else decor.systemUiVisibility = visibility
         decor.setOnSystemUiVisibilityChangeListener { flags ->
             val visible = flags and View.SYSTEM_UI_FLAG_FULLSCREEN == 0
             decor.post { IncularNative.nativeSystemUiChanged(visible) }
         }
+        orientation?.let { activity.requestedOrientation = it }
+        description?.let { (label, color) -> setTaskDescription(label, color) }
+        pointer?.let(::setPointerIcon)
+        sensitivity?.let { contentSensitivity = it }
     }
 
     private fun drawEdgeToEdge() {
@@ -83,11 +86,11 @@ internal class SystemBars(private val activity: Activity, private val view: View
     /** Applies the app's choice again: Android forgets it when the user leaves or opens a dialog. */
     fun restore() {
         if (edgeToEdge) drawEdgeToEdge() else decor.systemUiVisibility = visibility
-        style?.let(::apply)
+        chosenStyle?.let(::apply)
     }
 
     fun setStyle(style: Style) {
-        this.style = style
+        chosenStyle = style
         apply(style)
     }
 
@@ -121,8 +124,15 @@ internal class SystemBars(private val activity: Activity, private val view: View
         else -> visibility and flag.inv()
     }
 
+    /** An `ActivityInfo.SCREEN_ORIENTATION_*` value. */
+    fun setOrientation(value: Int) {
+        orientation = value
+        activity.requestedOrientation = value
+    }
+
     /** The app's name and colour on the recents screen. */
     fun setTaskDescription(label: String?, color: Int) {
+        description = label to color
         // Android accepts only opaque colours; 0 keeps the theme's.
         val opaque = if (color == 0) 0 else color or Color.BLACK
         activity.setTaskDescription(
@@ -136,6 +146,7 @@ internal class SystemBars(private val activity: Activity, private val view: View
 
     /** A `PointerIcon.TYPE_*` value. */
     fun setPointerIcon(type: Int) {
+        pointer = type
         view.pointerIcon = PointerIcon.getSystemIcon(activity, type)
     }
 
@@ -143,6 +154,7 @@ internal class SystemBars(private val activity: Activity, private val view: View
     var contentSensitivity: Int
         get() = if (Build.VERSION.SDK_INT >= 35) view.contentSensitivity else -1
         set(value) {
+            sensitivity = value
             if (Build.VERSION.SDK_INT >= 35 && view.contentSensitivity != value) {
                 view.contentSensitivity = value
                 // The change shows with the next frame.
@@ -151,6 +163,14 @@ internal class SystemBars(private val activity: Activity, private val view: View
         }
 
     private companion object {
+        private var edgeToEdge = true
+        private var visibility = SHOW_ALL
+        private var chosenStyle: Style? = null
+        private var orientation: Int? = null
+        private var description: Pair<String?, Int>? = null
+        private var pointer: Int? = null
+        private var sensitivity: Int? = null
+
         const val MODE_IMMERSIVE = 1
         const val MODE_IMMERSIVE_STICKY = 2
         const val MODE_EDGE_TO_EDGE = 3
