@@ -770,9 +770,7 @@ impl TransientContext<'_> {
         let Some(state) = self.transient_windows.get_mut(&native_id) else {
             return;
         };
-        if let Some(native) = state.native_cursor.update(cursor) {
-            state.window.set_cursor(native);
-        }
+        crate::show_cursor(&mut state.native_cursor, cursor, &state.window);
     }
 
     pub(super) fn cancel_transient_mouse_pointer(&mut self, native_id: NativeWindowId) {

@@ -117,6 +117,8 @@ impl MouseButtonState {
 #[derive(Default)]
 pub(crate) struct NativeCursorCoordinator {
     applied: Option<MouseCursor>,
+    /// The application hid the cursor for the whole window.
+    hidden: bool,
 }
 
 impl NativeCursorCoordinator {
@@ -135,22 +137,57 @@ impl NativeCursorCoordinator {
         self.applied = Some(cursor);
         native_cursor_icon(cursor)
     }
+
+    /// The application shows or hides the cursor of the whole window.
+    pub(crate) fn set_visible(&mut self, visible: bool) {
+        self.hidden = !visible;
+    }
+
+    /// Whether neither the application nor the region under the mouse hides
+    /// the cursor.
+    pub(crate) fn is_visible(&self) -> bool {
+        !self.hidden && self.applied != Some(MouseCursor::Hidden)
+    }
 }
 
 #[must_use]
 pub(crate) const fn native_cursor_icon(cursor: MouseCursor) -> Option<CursorIcon> {
     Some(match cursor {
-        MouseCursor::Uncontrolled => return None,
-        MouseCursor::Defer | MouseCursor::Basic => CursorIcon::Default,
+        MouseCursor::Uncontrolled | MouseCursor::Hidden => return None,
+        // Winit has no counterpart of macOS's disappearing item cursor.
+        MouseCursor::Defer | MouseCursor::Basic | MouseCursor::Disappearing => CursorIcon::Default,
         MouseCursor::Click => CursorIcon::Pointer,
+        MouseCursor::NotAllowed => CursorIcon::NotAllowed,
+        MouseCursor::Wait => CursorIcon::Wait,
+        MouseCursor::Progress => CursorIcon::Progress,
+        MouseCursor::ContextMenu => CursorIcon::ContextMenu,
+        MouseCursor::Help => CursorIcon::Help,
         MouseCursor::Text => CursorIcon::Text,
+        MouseCursor::VerticalText => CursorIcon::VerticalText,
+        MouseCursor::Cell => CursorIcon::Cell,
         MouseCursor::Crosshair => CursorIcon::Crosshair,
+        MouseCursor::Move => CursorIcon::Move,
         MouseCursor::Grab => CursorIcon::Grab,
         MouseCursor::Grabbing => CursorIcon::Grabbing,
-        MouseCursor::NotAllowed => CursorIcon::NotAllowed,
+        MouseCursor::NoDrop => CursorIcon::NoDrop,
+        MouseCursor::Alias => CursorIcon::Alias,
+        MouseCursor::Copy => CursorIcon::Copy,
+        MouseCursor::AllScroll => CursorIcon::AllScroll,
         MouseCursor::ResizeHorizontal => CursorIcon::EwResize,
         MouseCursor::ResizeVertical => CursorIcon::NsResize,
         MouseCursor::ResizeUpLeftDownRight => CursorIcon::NwseResize,
         MouseCursor::ResizeUpRightDownLeft => CursorIcon::NeswResize,
+        MouseCursor::ResizeUp => CursorIcon::NResize,
+        MouseCursor::ResizeDown => CursorIcon::SResize,
+        MouseCursor::ResizeLeft => CursorIcon::WResize,
+        MouseCursor::ResizeRight => CursorIcon::EResize,
+        MouseCursor::ResizeUpLeft => CursorIcon::NwResize,
+        MouseCursor::ResizeUpRight => CursorIcon::NeResize,
+        MouseCursor::ResizeDownLeft => CursorIcon::SwResize,
+        MouseCursor::ResizeDownRight => CursorIcon::SeResize,
+        MouseCursor::ResizeColumn => CursorIcon::ColResize,
+        MouseCursor::ResizeRow => CursorIcon::RowResize,
+        MouseCursor::ZoomIn => CursorIcon::ZoomIn,
+        MouseCursor::ZoomOut => CursorIcon::ZoomOut,
     })
 }

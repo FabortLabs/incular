@@ -538,19 +538,107 @@ pub enum MouseCursor {
     /// Stops resolving cursors from widgets behind this region, without
     /// issuing a native cursor change. The host keeps control until exit.
     Uncontrolled,
+    /// Shows no cursor.
+    Hidden,
     Basic,
     Click,
+    /// Flutter's `forbidden`.
+    NotAllowed,
+    /// Busy: the app cannot be used right now.
+    Wait,
+    /// Busy in the background: the app can still be used.
+    Progress,
+    ContextMenu,
+    Help,
     Text,
+    VerticalText,
+    /// A cell of a table, or a set of them.
+    Cell,
+    /// Flutter's `precise`.
     Crosshair,
+    Move,
     Grab,
     Grabbing,
-    NotAllowed,
+    /// The dragged item cannot be dropped here.
+    NoDrop,
+    /// Dropping makes a link or a shortcut.
+    Alias,
+    /// Dropping makes a copy.
+    Copy,
+    /// Dropping removes the item. Systems without such a cursor show the
+    /// basic one.
+    Disappearing,
+    /// Moves the page in any direction.
+    AllScroll,
+    /// Flutter's `resizeLeftRight`.
     ResizeHorizontal,
+    /// Flutter's `resizeUpDown`.
     ResizeVertical,
     /// North-west / south-east diagonal resize.
     ResizeUpLeftDownRight,
     /// North-east / south-west diagonal resize.
     ResizeUpRightDownLeft,
+    ResizeUp,
+    ResizeDown,
+    ResizeLeft,
+    ResizeRight,
+    ResizeUpLeft,
+    ResizeUpRight,
+    ResizeDownLeft,
+    ResizeDownRight,
+    /// Moves the border between two columns.
+    ResizeColumn,
+    /// Moves the border between two rows.
+    ResizeRow,
+    ZoomIn,
+    ZoomOut,
+}
+
+impl MouseCursor {
+    /// The name of the matching `SystemMouseCursor` in Flutter; `None` for
+    /// [`Self::Defer`] and [`Self::Uncontrolled`], which are not cursors.
+    #[must_use]
+    pub const fn flutter_kind(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Defer | Self::Uncontrolled => return None,
+            Self::Hidden => "none",
+            Self::Basic => "basic",
+            Self::Click => "click",
+            Self::NotAllowed => "forbidden",
+            Self::Wait => "wait",
+            Self::Progress => "progress",
+            Self::ContextMenu => "contextMenu",
+            Self::Help => "help",
+            Self::Text => "text",
+            Self::VerticalText => "verticalText",
+            Self::Cell => "cell",
+            Self::Crosshair => "precise",
+            Self::Move => "move",
+            Self::Grab => "grab",
+            Self::Grabbing => "grabbing",
+            Self::NoDrop => "noDrop",
+            Self::Alias => "alias",
+            Self::Copy => "copy",
+            Self::Disappearing => "disappearing",
+            Self::AllScroll => "allScroll",
+            Self::ResizeHorizontal => "resizeLeftRight",
+            Self::ResizeVertical => "resizeUpDown",
+            Self::ResizeUpLeftDownRight => "resizeUpLeftDownRight",
+            Self::ResizeUpRightDownLeft => "resizeUpRightDownLeft",
+            Self::ResizeUp => "resizeUp",
+            Self::ResizeDown => "resizeDown",
+            Self::ResizeLeft => "resizeLeft",
+            Self::ResizeRight => "resizeRight",
+            Self::ResizeUpLeft => "resizeUpLeft",
+            Self::ResizeUpRight => "resizeUpRight",
+            Self::ResizeDownLeft => "resizeDownLeft",
+            Self::ResizeDownRight => "resizeDownRight",
+            Self::ResizeColumn => "resizeColumn",
+            Self::ResizeRow => "resizeRow",
+            Self::ZoomIn => "zoomIn",
+            Self::ZoomOut => "zoomOut",
+        })
+    }
 }
 
 pub use incular_core::PointerDeviceKind;

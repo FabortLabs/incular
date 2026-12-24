@@ -54,6 +54,11 @@ a version and date when publishing.
 - On X11, `WindowObservedState::visible` becomes true once the window is on
   screen. It stayed false until the window was next moved or resized.
 
+- `MouseCursor` has every cursor of Flutter's `SystemMouseCursors`, such as
+  `Wait`, `Help`, `ZoomIn` and one for each resize direction, and `Hidden`.
+  Hidden hides the cursor only over its region. Android tablets with a mouse
+  and iPads with a trackpad show them too.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
@@ -85,6 +90,9 @@ a version and date when publishing.
   `WindowPlacement`, and `AuxiliaryWindowGeometry` has `owner_frame`. A
   `WindowPositioner` offset is in logical pixels and is now scaled; on a
   display at 150% it was a third too short.
+
+- **Breaking (`incular-gestures`):** `MouseCursor` has many new variants. Add
+  a wildcard arm to a `match` on it.
 
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.

@@ -173,22 +173,10 @@ impl TextStyle {
 }
 
 fn cursor_description(cursor: MouseCursor) -> Option<String> {
-    let kind = match cursor {
-        MouseCursor::Defer => return None,
-        MouseCursor::Uncontrolled => return Some("uncontrolled".to_owned()),
-        MouseCursor::Basic => "basic",
-        MouseCursor::Click => "click",
-        MouseCursor::Text => "text",
-        MouseCursor::Crosshair => "precise",
-        MouseCursor::Grab => "grab",
-        MouseCursor::Grabbing => "grabbing",
-        MouseCursor::NotAllowed => "forbidden",
-        MouseCursor::ResizeHorizontal => "resizeLeftRight",
-        MouseCursor::ResizeVertical => "resizeUpDown",
-        MouseCursor::ResizeUpLeftDownRight => "resizeUpLeftDownRight",
-        MouseCursor::ResizeUpRightDownLeft => "resizeUpRightDownLeft",
-    };
-    Some(format!("SystemMouseCursor({kind})"))
+    match cursor.flutter_kind() {
+        Some(kind) => Some(format!("SystemMouseCursor({kind})")),
+        None => (cursor == MouseCursor::Uncontrolled).then(|| "uncontrolled".to_owned()),
+    }
 }
 
 impl TextSpan {

@@ -1173,22 +1173,10 @@ impl MouseRegionDiagnostics {
 }
 
 fn mouse_cursor_diagnostic(cursor: MouseCursor) -> Option<String> {
-    let name = match cursor {
-        MouseCursor::Defer | MouseCursor::Uncontrolled => None,
-        MouseCursor::Basic => Some("basic"),
-        MouseCursor::Click => Some("click"),
-        MouseCursor::Text => Some("text"),
-        MouseCursor::Crosshair => Some("precise"),
-        MouseCursor::Grab => Some("grab"),
-        MouseCursor::Grabbing => Some("grabbing"),
-        MouseCursor::NotAllowed => Some("forbidden"),
-        MouseCursor::ResizeHorizontal => Some("resizeLeftRight"),
-        MouseCursor::ResizeVertical => Some("resizeUpDown"),
-        MouseCursor::ResizeUpLeftDownRight => Some("resizeUpLeftDownRight"),
-        MouseCursor::ResizeUpRightDownLeft => Some("resizeUpRightDownLeft"),
-    };
-    name.map(|name| format!("cursor: SystemMouseCursor({name})"))
-        .or_else(|| (cursor == MouseCursor::Uncontrolled).then(|| "cursor: uncontrolled".into()))
+    match cursor.flutter_kind() {
+        Some(kind) => Some(format!("cursor: SystemMouseCursor({kind})")),
+        None => (cursor == MouseCursor::Uncontrolled).then(|| "cursor: uncontrolled".into()),
+    }
 }
 
 /// Tracks pointer entry, hover, exit, cursor preference, and opaque hit-test

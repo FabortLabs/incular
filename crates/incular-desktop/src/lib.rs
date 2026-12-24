@@ -1386,7 +1386,10 @@ impl DesktopHost {
                             .map_err(map_external_error);
                     }
                     WindowOperation::SetCursorVisible(visible) => {
-                        state.window.set_cursor_visible(visible);
+                        state.native_cursor.set_visible(visible);
+                        state
+                            .window
+                            .set_cursor_visible(state.native_cursor.is_visible());
                     }
                     WindowOperation::SetCursorPosition(position) => {
                         operation_result = state
@@ -1843,10 +1846,8 @@ impl DesktopHost {
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
         };
-        if let Some(cursor) = self.application.window_mouse_cursor(id)
-            && let Some(native) = state.native_cursor.update(cursor)
-        {
-            state.window.set_cursor(native);
+        if let Some(cursor) = self.application.window_mouse_cursor(id) {
+            show_cursor(&mut state.native_cursor, cursor, &state.window);
         }
         self.apply_editing_commands(id);
         self.reveal_window(id, false);
@@ -1948,9 +1949,7 @@ impl DesktopHost {
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
         };
-        if let Some(native) = state.native_cursor.update(cursor) {
-            state.window.set_cursor(native);
-        }
+        show_cursor(&mut state.native_cursor, cursor, &state.window);
     }
 
     fn cancel_window_mouse_pointer(&mut self, native_id: NativeWindowId, id: IncularWindowId) {
@@ -3139,5 +3138,20 @@ fn styled_for_kind(attributes: WindowAttributes, kind: WindowKind) -> WindowAttr
             .with_resizable(false)
             .with_window_level(NativeWindowLevel::AlwaysOnTop)
             .with_active(false),
+    }
+}
+
+/// Shows the cursor of the region under the mouse.
+fn show_cursor(
+    coordinator: &mut NativeCursorCoordinator,
+    cursor: incular_runtime::MouseCursor,
+    window: &winit::window::Window,
+) {
+    let was_visible = coordinator.is_visible();
+    if let Some(icon) = coordinator.update(cursor) {
+        window.set_cursor(icon);
+    }
+    if coordinator.is_visible() != was_visible {
+        window.set_cursor_visible(!was_visible);
     }
 }

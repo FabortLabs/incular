@@ -122,6 +122,19 @@ fn native_cursor_updates_are_deduplicated_and_include_diagonals() {
 }
 
 #[test]
+fn a_region_and_the_application_hide_the_cursor_independently() {
+    let mut cursor = NativeCursorCoordinator::default();
+    assert!(cursor.is_visible());
+    assert_eq!(cursor.update(MouseCursor::Hidden), None);
+    assert!(!cursor.is_visible());
+    cursor.set_visible(false);
+    assert_eq!(cursor.update(MouseCursor::ZoomIn), Some(CursorIcon::ZoomIn));
+    assert!(!cursor.is_visible(), "the application still hides it");
+    cursor.set_visible(true);
+    assert!(cursor.is_visible());
+}
+
+#[test]
 fn uncontrolled_preserves_the_os_cursor_and_normal_control_resumes_on_exit() {
     let mut cursor = NativeCursorCoordinator::default();
     assert_eq!(cursor.update(MouseCursor::Text), Some(CursorIcon::Text));

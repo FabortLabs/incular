@@ -142,6 +142,7 @@ pub use global_shortcuts::{
 pub use incular_accessibility::AccessibilityDiagnostics;
 #[cfg(feature = "hot-reload")]
 pub use incular_core::hot_reload::{HotPatch, HotPatchError, aslr_reference};
+pub use incular_widgets::MouseCursor;
 pub use incular_widgets::RawKeyboardListenerError;
 pub use incular_widgets::internal::PointerHitTest;
 pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
