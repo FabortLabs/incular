@@ -1770,7 +1770,11 @@ fn controller_driven_text_change_revalidates_same_delegate() {
             SliverNaturalHeader::new(Widget::from(
                 EditableText::new(edit.clone())
                     .text_direction(incular_widgets::TextDirection::Ltr)
-                    .style(incular_text::TextStyle::new().font_size(14.).font_family("Inter"))
+                    .style(
+                        incular_text::TextStyle::new()
+                            .font_size(14.)
+                            .font_family("Inter"),
+                    )
                     .multiline(true),
             ))
             .scroll_behavior(SliverHeaderScrollBehavior::Pinned)

@@ -28,6 +28,14 @@ the workaround DevTools uses today.
   paths drawn on a `Canvas`.
 - **Prelude name clash.** `incular::prelude::Key` is the widget-key trait, so
   the keyboard key must be spelled `incular::core::KeyboardKey`.
+- **A press in the padding of a text selection handle never reaches the
+  field.** Flutter's 48 px touch area around a handle is translucent
+  (`_SelectionHandleOverlay.build`): the field behind it also gets the press,
+  so a vertical drag there scrolls a multi-line editor. Incular gives the
+  whole press to the handle, which moves the selection instead. Location:
+  `text_handle_press` in `incular-runtime/src/frame/text_gestures.rs` and its
+  two callers in `frame.rs`. The handle's drag has to compete with the
+  field's gestures there, except on the visible knob. No workaround.
 
 ## Performance
 

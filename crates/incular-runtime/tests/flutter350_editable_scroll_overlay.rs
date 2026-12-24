@@ -6,7 +6,7 @@ use incular_core::{
     PointerSampleMetadata, Size,
 };
 use incular_runtime::{Runtime, TextShortcutPlatform};
-use incular_text::TextEditingController;
+use incular_text::{TextEditingController, TextStyle, register_application_font_as};
 use incular_widgets::{
     EditableText, SizedBox, Widget,
     internal::{ElementId, Key},
@@ -47,11 +47,14 @@ fn toolbar_visible(runtime: &Runtime, field: ElementId) -> bool {
 #[test]
 fn a_short_touch_scroll_hides_then_restores_the_toolbar_without_semantics() {
     const TOOLBAR: &str = "editor scroll test toolbar";
+    const FAMILY: &str = "Editor scroll FlutterTest";
     for platform in [TextShortcutPlatform::Android, TextShortcutPlatform::Ios] {
         let controller =
             TextEditingController::with_text("Lorem ipsum dolor sit amet ".repeat(200));
+        register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
         let editor = EditableText::new(controller.clone())
             .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(FAMILY).font_size(14.))
             .max_lines(None)
             .context_menu_builder(|_, _| Widget::from(SizedBox::shrink()).with_key(TOOLBAR))
             .selection_handles_builder(|_, _| SizedBox::shrink().into());
@@ -73,6 +76,9 @@ fn a_short_touch_scroll_hides_then_restores_the_toolbar_without_semantics() {
         assert!(!selection.is_collapsed());
         assert!(toolbar_visible(&runtime, field));
         let previous_offset = runtime.tree().text_field_scroll_offset(field).unwrap();
+        // A press on a handle drags the handle and does not scroll.
+        let handles = runtime.tree().text_field_selection_handle_geometry(field);
+        assert_eq!(handles.unwrap().hit_test(middle), None);
 
         pointer(&mut runtime, PointerPhase::Down, middle, time(1000));
         let accepted = middle - Offset::new(0., 20.);
@@ -86,7 +92,6 @@ fn a_short_touch_scroll_hides_then_restores_the_toolbar_without_semantics() {
         let moved = middle - Offset::new(0., 30.);
         pointer(&mut runtime, PointerPhase::Move, moved, time(1030));
         frame(&mut runtime, time(1030));
-        eprintln!("DEBUG {platform:?} {previous_offset:?} {:?} {selection:?} {:?}", runtime.tree().text_field_scroll_offset(field), runtime.tree().text_field_selection_handle_geometry(field));
         assert!(
             runtime.tree().text_field_scroll_offset(field).unwrap().y > previous_offset.y,
             "the editor's viewport must consume the short drag ({platform:?})"

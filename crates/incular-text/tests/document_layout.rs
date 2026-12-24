@@ -168,6 +168,43 @@ fn lines_are_found_by_index_offset_and_position() {
     assert!(visible.contains(&2) && visible.len() <= 3, "{visible:?}");
 }
 
+/// Both layouts paint the same lines of a viewport, wherever it starts and
+/// ends, also when one paragraph is taller than the viewport.
+#[test]
+fn a_document_layout_returns_the_same_lines_between_two_heights() {
+    let long = paragraph(1).repeat(12);
+    for text in [
+        String::new(),
+        document(40),
+        format!("a\n\n{long}\nb\n{long}"),
+        long,
+    ] {
+        for width in [None, Some(240.)] {
+            let mut engine = TextEngine::new();
+            let whole = engine.layout_with_options(&text, &TextStyle::default(), options(width));
+            let paragraphs = engine.layout_paragraphs(&text, &TextStyle::default(), options(width));
+            let height = whole.metrics.height;
+            let step = whole.metrics.line_height * 0.4;
+            let mut top = -2. * step;
+            while top < height + 2. * step {
+                for viewport in [0., step, 6. * step, height] {
+                    let bottom = top + viewport;
+                    let expected: Vec<_> = whole
+                        .lines_between(top, bottom)
+                        .map(|line| line.index())
+                        .collect();
+                    let actual: Vec<_> = paragraphs
+                        .lines_between(top, bottom)
+                        .map(|line| line.index())
+                        .collect();
+                    assert_eq!(actual, expected, "{top}..{bottom} at width {width:?}");
+                }
+                top += step;
+            }
+        }
+    }
+}
+
 #[test]
 fn arrow_keys_cross_paragraphs_in_a_document_layout() {
     let mut engine = TextEngine::new();

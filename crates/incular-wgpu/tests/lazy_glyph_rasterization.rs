@@ -124,10 +124,13 @@ fn fractional_origins_move_ink_without_changing_area_and_warm_the_bounded_cache(
 
 #[test]
 fn on_demand_masks_preserve_em_scale_baseline_and_antialiased_coverage() {
-    let mut text = inter();
+    // Roboto Slab has no glyph hints. The reference rasterizer ignores hints,
+    // so only an unhinted font gives both the same outlines.
+    let mut text = TextEngine::with_system_fonts(false);
+    assert!(text.register_font_bytes_as("Roboto Slab", incular_tests::fonts::roboto_slab()));
     let layout = text.layout(
         "AgjQÉÅ",
-        &TextStyle::new().font_family("Inter").font_size(24.0),
+        &TextStyle::new().font_family("Roboto Slab").font_size(24.0),
         None,
         TextAlign::Start,
     );

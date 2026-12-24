@@ -1095,13 +1095,33 @@ fn system_font_collection() -> parley::fontique::Collection {
             });
             // SIMULATION-HOOK
             if let Some(path) = std::env::var_os("SIM_FONT") {
-                use parley::fontique::{Blob, GenericFamily, Script, FallbackKey};
+                use parley::fontique::{Blob, FallbackKey, GenericFamily, Script};
                 let blob = Blob::from(std::fs::read(path).unwrap());
-                let families: Vec<_> = collection.register_fonts(blob, None).into_iter().map(|(f, _)| f).collect();
-                for generic in [GenericFamily::Serif, GenericFamily::SansSerif, GenericFamily::Monospace, GenericFamily::Cursive, GenericFamily::Fantasy, GenericFamily::SystemUi, GenericFamily::UiSerif, GenericFamily::UiSansSerif, GenericFamily::UiMonospace, GenericFamily::UiRounded, GenericFamily::Emoji, GenericFamily::Math, GenericFamily::FangSong] {
+                let families: Vec<_> = collection
+                    .register_fonts(blob, None)
+                    .into_iter()
+                    .map(|(f, _)| f)
+                    .collect();
+                for generic in [
+                    GenericFamily::Serif,
+                    GenericFamily::SansSerif,
+                    GenericFamily::Monospace,
+                    GenericFamily::Cursive,
+                    GenericFamily::Fantasy,
+                    GenericFamily::SystemUi,
+                    GenericFamily::UiSerif,
+                    GenericFamily::UiSansSerif,
+                    GenericFamily::UiMonospace,
+                    GenericFamily::UiRounded,
+                    GenericFamily::Emoji,
+                    GenericFamily::Math,
+                    GenericFamily::FangSong,
+                ] {
                     collection.set_generic_families(generic, families.iter().copied());
                 }
-                for script in ["Latn", "Hebr", "Arab", "Hani", "Hira", "Kana", "Zyyy", "Zinh", "Grek", "Cyrl"] {
+                for script in [
+                    "Latn", "Hebr", "Arab", "Hani", "Hira", "Kana", "Zyyy", "Zinh", "Grek", "Cyrl",
+                ] {
                     let script: Script = script.parse().unwrap();
                     collection.set_fallbacks(FallbackKey::from(script), families.iter().copied());
                 }

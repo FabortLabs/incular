@@ -24,9 +24,18 @@ cargo nextest run -p incular-tests -E 'test(/^incular_runtime::undo_memory::/)' 
 cargo test -p incular-tests -- incular_text::label_memory          # without nextest
 ```
 
-The Flutter parity tests load Flutter's test fonts from `.tmp/flutter`.
-`python scripts/fetch-test-fixtures.py` downloads the files they read at the
-pinned Flutter tag. The Linux CI job runs it before `cargo test-all`.
+Tests with exact text geometry use Flutter's test fonts, which are not in
+this repository. Get them once per checkout, before running the tests:
+
+```text
+python scripts/fetch-test-fixtures.py
+```
+
+The script puts three files of the pinned Flutter release under
+`.tmp/flutter`. In a git worktree it copies them from the main checkout, and
+otherwise it downloads them. The Linux CI job runs it before `cargo test-all`.
+A test that needs a font fails without it and names the script; it never
+returns early, which would pass without checking anything.
 
 On pushes and pull requests, the Linux job reruns failing tests at the
 previous branch tip or PR base on the same runner. It lists identical
@@ -61,6 +70,11 @@ Inside a test file:
 
 - Use `incular_tests::alloc` for allocation counts. The binary installs one
   global allocator, so test files must not declare their own.
+- Take fonts from `incular_tests::fonts`. The system's default font differs
+  between machines, so a test whose result depends on text size registers
+  one of these: `flutter_test()` and `ahem()` for exact squares,
+  `flutter_test_with(characters)` for other scripts and emoji, `inter()` for
+  real letter shapes, and `roboto_slab()` for a variable font.
 - Use `concat!(env!("CARGO_MANIFEST_DIR"), "/../<crate>")` for the tested
   crate's directory; `CARGO_MANIFEST_DIR` itself is this crate's.
 - `#[cfg(feature = "...")]` checks this crate's features, which mirror the
