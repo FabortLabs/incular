@@ -67,6 +67,8 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        // Android would tint the whole app grey as the focused view of a hardware keyboard's user.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) defaultFocusHighlightEnabled = false
     }
 
     /** Null while nothing listens, so Android keeps to the plain view. */

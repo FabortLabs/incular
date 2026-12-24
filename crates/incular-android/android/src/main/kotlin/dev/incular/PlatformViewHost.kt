@@ -105,10 +105,11 @@ internal object PlatformViewHost {
 
     fun dispose(id: Long) {
         val frame = frames.remove(id) ?: return
-        if (focused == id) focused = null
         frame.removeAllViews()
         frame.forgetTouches()
         layer?.removeView(frame)
+        // Nothing takes the focus from a view that is gone, and its keyboard would stay.
+        focusChanged()
         try {
             frame.platformView.dispose()
         } catch (error: RuntimeException) {
