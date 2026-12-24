@@ -348,7 +348,10 @@ fn required_window_scope_on_an_unhosted_root_reports_a_contained_build_failure()
     let [(message, context), (overflow, _)] = errors.as_slice() else {
         panic!("expected one contained scope failure, got {errors:?}");
     };
-    assert!(overflow.starts_with("A RenderFlex overflowed"), "{overflow}");
+    assert!(
+        overflow.starts_with("A RenderFlex overflowed"),
+        "{overflow}"
+    );
     assert_eq!(message, "WindowScope has no containing native window");
     assert!(context.contains("while building Builder"), "{context}");
 }
