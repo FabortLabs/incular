@@ -3,7 +3,7 @@ use crate::scheduler_counters;
 use crate::tasks;
 use incular_config::RuntimeEnvironment;
 use incular_core::IdGenerator;
-use incular_core::fast_hash::{FastHashMap, FastHashSet};
+use incular_core::fast_hash::{FastHashMap, FastHashSet, remove_rare};
 use incular_widgets::internal::ElementId;
 #[cfg(feature = "devtools")]
 use incular_widgets::internal::InvalidationCause;
@@ -335,8 +335,8 @@ impl ReactiveQueue {
         !self.queued.is_empty() || !self.queued_nodes.is_empty()
     }
     pub(crate) fn refresh(&mut self, id: ElementId) {
-        self.dependencies.remove(&id);
-        self.focus_scopes.remove(&id);
+        remove_rare(&mut self.dependencies, &id);
+        remove_rare(&mut self.focus_scopes, &id);
     }
     pub(crate) fn record(&mut self, id: ElementId, dep: TrackedDependency) {
         let entries = self.dependencies.entry(id).or_default();
@@ -357,7 +357,7 @@ impl ReactiveQueue {
     }
     pub(crate) fn forget(&mut self, id: ElementId) {
         self.refresh(id);
-        if let Some(owned) = self.owned_nodes.remove(&id) {
+        if let Some(owned) = remove_rare(&mut self.owned_nodes, &id) {
             for node_id in std::iter::once(owned.first).chain(owned.additional) {
                 let node = self.nodes.get_mut(&node_id).and_then(|entry| {
                     // The owner group is gone even if the live effect moved
@@ -381,9 +381,11 @@ impl ReactiveQueue {
                 }
             }
         }
-        self.queued.remove(&id);
+        if !self.queued.is_empty() {
+            self.queued.remove(&id);
+        }
         #[cfg(feature = "devtools")]
-        self.causes.remove(&id);
+        remove_rare(&mut self.causes, &id);
     }
 
     pub(crate) fn clear(&mut self) {
