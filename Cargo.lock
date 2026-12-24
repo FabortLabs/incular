@@ -2893,6 +2893,7 @@ name = "incular-runtime"
 version = "0.1.6"
 dependencies = [
  "bitflags 2.13.1",
+ "console_error_panic_hook",
  "criterion",
  "futures-core",
  "incular-accessibility",
@@ -3159,7 +3160,6 @@ dependencies = [
 name = "incular-web"
 version = "0.1.6"
 dependencies = [
- "console_error_panic_hook",
  "incular-accessibility",
  "incular-core",
  "incular-desktop",

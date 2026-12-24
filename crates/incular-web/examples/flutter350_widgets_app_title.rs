@@ -25,7 +25,6 @@ mod browser {
 
     #[wasm_bindgen]
     pub fn run_title_checks() {
-        console_error_panic_hook::set_once();
         let document = web_sys::window().unwrap().document().unwrap();
         let sink = Rc::new(DocumentTitle(document.clone()));
 

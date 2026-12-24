@@ -399,6 +399,10 @@ impl Application {
         restoration_config: Option<RestorationConfig>,
         create: impl FnOnce(&WindowManager) -> Result<WindowId, WindowError>,
     ) -> Result<Self, WindowError> {
+        // A page shows no panic message on its own. The first build may
+        // already panic, or fail into an application's `expect`.
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        console_error_panic_hook::set_once();
         let restoration = restoration_config.map(restoration::RestorationManager::load);
         if let Some(restoration) = &restoration {
             restoration.attach_scheduler(&scheduler);

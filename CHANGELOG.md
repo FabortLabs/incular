@@ -282,6 +282,9 @@ a version and date when publishing.
 - On iOS, the launch screen that `UILaunchScreen` describes stays until the
   app has something to show, instead of an empty window in between.
 
+- In a browser, an application that panics while it is created says why in
+  the console. It used to say only `unreachable`.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
