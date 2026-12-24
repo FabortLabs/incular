@@ -39,7 +39,7 @@ final class PhoneTests: XCTestCase {
             let frame = element(name).frame
             XCTAssertTrue(window.contains(frame) && !frame.isEmpty, "\(name) is at \(frame)")
         }
-        XCTAssertTrue(app.staticTexts["Count 0"].exists)
+        XCTAssertTrue(app.staticTexts["Row 0"].exists)
         XCTAssertTrue(app.buttons["Add one"].exists)
         XCTAssertEqual(app.switches.count, 3, "a switch, a checkbox and a native switch")
         XCTAssertGreaterThan(app.scrollViews.count, 0)
@@ -106,7 +106,8 @@ final class PhoneTests: XCTestCase {
 
     func testTheListScrolls() {
         expect("Row 0")
-        element("Row 4").swipeUp()
+        // A swipe is as long as the element, and rows are short.
+        app.scrollViews.firstMatch.swipeUp()
         let gone = NSPredicate(format: "exists == false")
         wait(for: [expectation(for: gone, evaluatedWith: element("Row 0"))], timeout: 10)
     }
