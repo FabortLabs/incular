@@ -43,7 +43,7 @@ impl FrameStatistics {
 
     pub fn jank_percent(self) -> Option<f32> {
         (self.budgeted_samples > 0)
-            .then(|| self.over_budget as f32 * 100. / self.budgeted_samples as f32)
+            .then_some(self.over_budget as f32 * 100. / self.budgeted_samples as f32)
     }
 }
 
@@ -250,7 +250,7 @@ pub fn is_janky(frame: &FrameRecordEvent) -> bool {
 
 /// Percentage of the frame's CPU total taken by `micros`; `None` for empty frames.
 pub fn percent_of_frame(micros: u32, timings: &FrameTimingsWire) -> Option<f32> {
-    (timings.cpu_total > 0).then(|| micros as f32 * 100. / timings.cpu_total as f32)
+    (timings.cpu_total > 0).then_some(micros as f32 * 100. / timings.cpu_total as f32)
 }
 
 /// Formats microseconds as `µs` below one millisecond and `ms` above it.

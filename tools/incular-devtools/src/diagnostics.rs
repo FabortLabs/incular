@@ -72,7 +72,7 @@ pub fn per_second(previous: u64, current: u64, elapsed: Duration) -> Option<f64>
 /// Cache hit rate in percent, or `None` before the first lookup.
 pub fn hit_rate(hits: u64, misses: u64) -> Option<f64> {
     let total = hits.checked_add(misses)?;
-    (total > 0).then(|| hits as f64 * 100. / total as f64)
+    (total > 0).then_some(hits as f64 * 100. / total as f64)
 }
 
 /// Lookups needed before a cache hit rate is judged good or bad.
