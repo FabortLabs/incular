@@ -261,6 +261,10 @@ a version and date when publishing.
 - Long gradients no longer come out up to a color step off on graphics cards
   that blend between table entries in coarse steps.
 
+- An `Opacity` around a single shape, and a faded shadow with an inner, outer
+  or solid blur, blend the way they do in Flutter. Their colors could be one
+  step too dark.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

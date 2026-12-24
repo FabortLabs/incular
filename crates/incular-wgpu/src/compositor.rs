@@ -160,6 +160,52 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
     sources == 1 && !backdrop_open
 }
 
+/// Whether Flutter gives an opacity group a layer of its own, whose restore
+/// rounds the way 8-bit layers do. It folds the opacity into the color of a
+/// lone shape instead, and draws a styled shadow, which is a mask blended
+/// with its own blur here, in one go.
+#[cfg(not(incular_d3d11))]
+pub(crate) fn opacity_needs_a_layer(commands: &[PaintCommand]) -> bool {
+    let mut shapes = 0_usize;
+    let (mut blurs, mut blends) = (false, false);
+    for command in incular_rendering::expand_pictures(commands) {
+        match command {
+            PaintCommand::Rect { .. }
+            | PaintCommand::CanvasRect { .. }
+            | PaintCommand::HardEdgeRect { .. }
+            | PaintCommand::RRect { .. }
+            | PaintCommand::Border { .. }
+            | PaintCommand::FillPath { .. }
+            | PaintCommand::StrokePath { .. }
+            | PaintCommand::HardEdgePath { .. } => {
+                shapes += 1;
+                if shapes > 2 {
+                    return true;
+                }
+            }
+            PaintCommand::PushBlur { .. } => blurs = true,
+            PaintCommand::PushBlend { .. } => blends = true,
+            PaintCommand::PopEffect
+            | PaintCommand::PushSurfacePartition { .. }
+            | PaintCommand::PopSurfacePartition
+            | PaintCommand::PushTransform { .. }
+            | PaintCommand::PopTransform
+            | PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
+            | PaintCommand::PushClipRRect { .. }
+            | PaintCommand::PushClipOval { .. }
+            | PaintCommand::PushClipPath { .. }
+            | PaintCommand::PopClip => {}
+            _ => return true,
+        }
+    }
+    if blurs || blends {
+        !(blurs && blends && shapes == 2)
+    } else {
+        shapes > 1
+    }
+}
+
 pub(crate) fn find_effect_end(
     commands: &[PaintCommand],
     start: usize,

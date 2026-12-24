@@ -2032,7 +2032,11 @@ impl WgpuRenderer {
                         normalized,
                     )? {
                         #[cfg(not(incular_d3d11))]
-                        let batch = self.precise_opacity_restore(batch);
+                        let batch = if opacity_needs_a_layer(&commands[start..end]) {
+                            self.precise_opacity_restore(batch)
+                        } else {
+                            batch
+                        };
                         batches.push(self.slot_composite(batch));
                     }
                     continue;

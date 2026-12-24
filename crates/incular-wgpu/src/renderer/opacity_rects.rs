@@ -57,6 +57,7 @@ impl WgpuRenderer {
             return Ok(None);
         }
         let (tw, th) = (self.target_width, self.target_height);
+        let layered = byte_opacity(alpha) && opacity_needs_a_layer(group.commands);
         if let Some(spans) = spans_for(group, origin, w, h) {
             let mut instance = composite_instance(
                 Placed::new(origin, w as u32, h as u32),
@@ -68,11 +69,7 @@ impl WgpuRenderer {
                 BlendMode::SrcOver.code() as f32,
                 tw as f32,
                 th as f32,
-                if byte_opacity(alpha) {
-                    PRECISE_OPACITY_RESTORE
-                } else {
-                    0.
-                },
+                if layered { PRECISE_OPACITY_RESTORE } else { 0. },
             ];
             instance.color = [0.; 4];
             let quads = spans
