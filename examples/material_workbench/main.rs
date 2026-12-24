@@ -190,7 +190,12 @@ fn main() {
                 ),
                 panel(
                     "Menus and tabs",
-                    [menu.into(), tabs.into(), tab_view.into()],
+                    [
+                        menu.into(),
+                        tabs.into(),
+                        // A scroll view gives its child no height, and pages need one.
+                        SizedBox::new().height(96.0).child(tab_view).into(),
+                    ],
                 ),
                 panel(
                     "Forms and navigation",

@@ -6,7 +6,7 @@ use super::super::{
     theme::{StudioTheme, ThemeMode},
     views::components::studio_button,
 };
-use incular::material::MaterialButton;
+use incular::material::RawMaterialButton;
 use incular::prelude::*;
 
 #[must_use]
@@ -33,7 +33,7 @@ pub fn build_menu_bar(state: &StudioState, theme: &StudioTheme, locale: &StudioL
     );
 
     // Command palette button
-    let palette_btn = MaterialButton::with_child(
+    let palette_btn = RawMaterialButton::with_child(
         Container::new()
             .padding(EdgeInsets::symmetric(8.0, 4.0))
             .decoration(
@@ -131,22 +131,30 @@ pub fn build_menu_bar(state: &StudioState, theme: &StudioTheme, locale: &StudioL
         },
     );
 
-    let items: Vec<Widget> = vec![
-        toggle_side_btn,
+    // Each half scrolls on its own when the window is too narrow for it.
+    let half = |alignment, items: Vec<Widget>| {
+        Widget::from(Expanded::new(Align::new(
+            alignment,
+            SingleChildScrollView::new(Row::new(items).spacing(8.0))
+                .scroll_direction(Axis::Horizontal),
+        )))
+    };
+    let items = [
+        half(
+            Alignment::CENTER_LEFT,
+            vec![toggle_side_btn, title_text.into(), palette_btn.into()],
+        ),
         SizedBox::new().width(8.0).into(),
-        title_text.into(),
-        SizedBox::new().width(16.0).into(),
-        palette_btn.into(),
-        Spacer::new().into(),
-        locale_btn,
-        SizedBox::new().width(8.0).into(),
-        theme_btn,
-        SizedBox::new().width(8.0).into(),
-        settings_btn,
-        SizedBox::new().width(8.0).into(),
-        toggle_bottom_btn,
-        SizedBox::new().width(8.0).into(),
-        toggle_insp_btn,
+        half(
+            Alignment::CENTER_RIGHT,
+            vec![
+                locale_btn,
+                theme_btn,
+                settings_btn,
+                toggle_bottom_btn,
+                toggle_insp_btn,
+            ],
+        ),
     ];
 
     Container::new()

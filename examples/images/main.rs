@@ -35,7 +35,11 @@ fn main() {
                     Widget::from(Text::new(
                         "Decoded PNG, then shared generated image textures:",
                     )),
-                    Image::new(encoded.clone()).width(128.).height(32.).into(),
+                    Image::new(encoded.clone())
+                        .width(128.)
+                        .height(32.)
+                        .fit(BoxFit::Fill)
+                        .into(),
                     Image::new(checker.clone())
                         .width(128.)
                         .fit(BoxFit::Contain)
@@ -61,7 +65,7 @@ fn main() {
                 .alignment(Alignment::TOP_LEFT)
                 .child(DefaultTextStyle::new(
                     TextStyle::new().color(DEMO_TEXT),
-                    content,
+                    SingleChildScrollView::new(content),
                 ))
                 .into()
         };

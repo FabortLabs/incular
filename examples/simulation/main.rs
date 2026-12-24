@@ -155,5 +155,8 @@ fn write_ppm(path: &Path, screenshot: &incular::testing::Screenshot) -> std::io:
     for pixel in screenshot.pixels().as_chunks::<4>().0 {
         bytes.extend_from_slice(&pixel[..3]);
     }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     fs::write(path, bytes)
 }

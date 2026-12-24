@@ -43,8 +43,8 @@ fn main() {
         ];
         Align::new(
             Alignment::TOP_CENTER,
-            ConstrainedBox::new(
-            Constraints::new(0., 560., 0., 760.),
+            SingleChildScrollView::new(ConstrainedBox::new(
+            Constraints::new(0., 560., 0., f32::INFINITY),
             Padding::new(
                 EdgeInsets::symmetric(24., 20.),
                 Widget::from(Column::new(Vec::<Widget>::from([
@@ -103,7 +103,7 @@ fn main() {
                     .into(),
                 ]))),
             ),
-            ),
+            )),
         )
         .into()
         };

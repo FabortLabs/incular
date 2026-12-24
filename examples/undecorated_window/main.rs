@@ -43,7 +43,7 @@ fn main() {
                 .width(424.0)
                 .height(44.0)
                 .alignment(Alignment::CENTER_LEFT)
-                .padding(EdgeInsets::symmetric(0.0, 16.0))
+                .padding(EdgeInsets::symmetric(16.0, 0.0))
                 .child(
                     Text::new("Incular custom chrome")
                         .style(TextStyle::new().font_size(13.0).bold().color(Color::WHITE)),

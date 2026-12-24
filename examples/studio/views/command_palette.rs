@@ -7,7 +7,7 @@ use super::super::{
     theme::{StudioTheme, ThemeMode},
 };
 use incular::controls::TextField;
-use incular::material::MaterialButton;
+use incular::material::RawMaterialButton;
 use incular::prelude::*;
 
 #[must_use]
@@ -61,7 +61,7 @@ pub fn build_command_palette(state: &StudioState, theme: &StudioTheme) -> Widget
                 .into(),
         ];
 
-        let item = MaterialButton::with_child(
+        let item = RawMaterialButton::with_child(
             Container::new()
                 .padding(EdgeInsets::symmetric(12.0, 8.0))
                 .decoration(

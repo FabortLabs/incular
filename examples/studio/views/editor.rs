@@ -6,7 +6,7 @@ use super::super::{
     state::{DocumentTab, StudioState},
     theme::StudioTheme,
 };
-use incular::material::{MaterialButton, TextField};
+use incular::material::{RawMaterialButton, TextField};
 use incular::prelude::*;
 
 #[must_use]
@@ -60,7 +60,7 @@ pub fn build_editor_workspace(
                 SizedBox::new().width(0.0).into()
             },
             SizedBox::new().width(6.0).into(),
-            MaterialButton::with_child(
+            RawMaterialButton::with_child(
                 Text::new("✕").style(TextStyle::new().font_size(10.0).color(theme.text_muted)),
             )
             .on_click(move || {
@@ -98,7 +98,7 @@ pub fn build_editor_workspace(
             )
             .child(tab_label);
 
-        let tab_button = MaterialButton::with_child(tab_container).on_click(move || {
+        let tab_button = RawMaterialButton::with_child(tab_container).on_click(move || {
             active_sig_select.set(doc_idx);
         });
 
@@ -108,7 +108,7 @@ pub fn build_editor_workspace(
     // New File button
     let docs_sig_new = docs_sig.clone();
     let active_sig_new = active_sig.clone();
-    let new_tab_btn = MaterialButton::with_child(
+    let new_tab_btn = RawMaterialButton::with_child(
         Container::new()
             .padding(EdgeInsets::symmetric(8.0, 6.0))
             .child(Text::new("+").style(TextStyle::new().font_size(14.0).color(theme.text_muted))),
@@ -172,16 +172,12 @@ pub fn build_editor_workspace(
                         ),
                 );
 
-            let editor_row_items: Vec<Widget> = vec![
-                gutter.into(),
-                Expanded::new(
-                    SingleChildScrollView::new(text_editor)
-                        .controller(doc.scroll_controller.clone()),
-                )
-                .into(),
-            ];
-
-            Row::new(editor_row_items).into()
+            // The gutter scrolls with the lines it numbers.
+            let lines = Row::new([Widget::from(gutter), Expanded::new(text_editor).into()])
+                .alignment(CrossAxisAlignment::Start);
+            SingleChildScrollView::new(lines)
+                .controller(doc.scroll_controller.clone())
+                .into()
         }
         None => Center::new(
             Text::new("No documents open. Press Ctrl+N to create a new buffer.")

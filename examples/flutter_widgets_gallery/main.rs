@@ -79,7 +79,7 @@ fn main() {
         ),
         panel(
             "Lazy scrolling",
-            SizedBox::new().width(420.).height(260.).child(
+            Expanded::new(
                 ListView::builder(2_000, |index| {
                     Container::new()
                         .height(34.)
@@ -110,13 +110,13 @@ fn main() {
     .scroll_direction(Axis::Horizontal);
 
     let gallery_root = SafeArea::new(Widget::from(Column::new(Vec::<Widget>::from([
-        label("Flutter Widgets 3.47.1 surface", 24.),
+        label("Flutter Widgets surface", 24.),
         label(
             "No Material: layout • text • scrolling • clipping • animation",
             13.,
         ),
         SizedBox::new().height(8.).into(),
-        SizedBox::new().height(620.).child(page).into(),
+        Expanded::new(page).into(),
     ]))));
     let app = Application::new_with_options(
         WindowOptions::new("Incular Widgets gallery"),

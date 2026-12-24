@@ -21,7 +21,7 @@ use incular::prelude::{
     ListView, MainAxisSize, Positioned, Row, Signal, Size, SizedBox, Stack, Text, Widget,
     WindowOptions,
 };
-use incular::widgets::internal::TextEditingController;
+use incular::widgets::{Wrap, internal::TextEditingController};
 
 fn heading(text: impl Into<String>, theme: &ThemeData) -> Widget {
     Text::new(text)
@@ -105,7 +105,7 @@ fn main() {
             "Button families",
             [
                 Widget::from(
-                    Row::new([
+                    Wrap::new([
                         Widget::from(
                             ElevatedButton::new("Elevated")
                                 .on_click(|| println!("elevated button pressed")),
@@ -124,7 +124,7 @@ fn main() {
                         ),
                     ])
                     .spacing(10.0)
-                    .cross_axis_alignment(CrossAxisAlignment::Center),
+                    .run_spacing(10.0),
                 ),
                 Widget::from(
                     Row::new([
@@ -207,7 +207,7 @@ fn main() {
             "Chip family",
             [
                 Widget::from(
-                    Row::new([
+                    Wrap::new([
                         Widget::from(ActionChip::new("Action").on_pressed(|| println!("action"))),
                         Widget::from(ChoiceChip::new("Choice", choice_value).on_selected({
                             let choice = choice.clone();
@@ -227,7 +227,8 @@ fn main() {
                                 .on_pressed(|| println!("chip pressed")),
                         ),
                     ])
-                    .spacing(8.0),
+                    .spacing(8.0)
+                    .run_spacing(8.0),
                 ),
                 Widget::from(Badge::new("3").child(Text::new("Inbox"))),
             ],
@@ -399,7 +400,7 @@ fn main() {
                 .padding(EdgeInsets::all(28.0))
                 .child(
                     ListView::new([
-                        heading("Material 3.47.1", theme.as_ref()),
+                        heading("Material 3", theme.as_ref()),
                         Text::new("Retained widgets, stateful controls, and theme-driven defaults")
                             .style(theme.core().text_theme.body_large.clone())
                             .into(),
