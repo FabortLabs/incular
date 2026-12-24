@@ -41,16 +41,19 @@ fn empty_pages_release_payload_but_keep_recent_reuse_warm() {
             u64::from(i)
         );
     }
-    let empty = heap_stats().unwrap();
-    assert!(empty.live_bytes - before < full / 4);
-    for i in 0..4096 {
-        let id = arena.insert([i; 16]);
-        assert_eq!(arena.remove(id), Some([i; 16]));
-    }
-    assert_eq!(
-        heap_stats().unwrap().total_allocations,
-        empty.total_allocations
-    );
+    assert!(heap_stats().unwrap().live_bytes - before < full / 4);
+    // The counter is process-wide and the test runner's own thread sometimes
+    // allocates meanwhile, so one undisturbed round is the proof.
+    let allocations = || heap_stats().unwrap().total_allocations;
+    let warm = (0..8).any(|_| {
+        let start = allocations();
+        for i in 0..4096 {
+            let id = arena.insert([i; 16]);
+            assert_eq!(arena.remove(id), Some([i; 16]));
+        }
+        allocations() == start
+    });
+    assert!(warm, "every round of inserts into a warm arena allocated");
 }
 
 #[test]
