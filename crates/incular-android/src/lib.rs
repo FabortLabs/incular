@@ -12,13 +12,11 @@
 //! call reaches [`run_application`], which hands the application to the
 //! embedder instead of starting an event loop.
 
-mod accessibility;
+pub mod accessibility;
 pub mod activity_reports;
 pub mod back_bridge;
 #[cfg(target_os = "android")]
 mod shell;
-
-pub use accessibility::AndroidAccessibilityAdapter;
 
 use std::fmt;
 

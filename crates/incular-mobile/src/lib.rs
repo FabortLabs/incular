@@ -14,11 +14,13 @@
 //! Every method must be called on the platform main thread. Native callbacks
 //! only queue state here; [`MobileEngine::frame`] runs the runtime.
 
+pub mod accessibility;
 #[cfg(not(target_arch = "wasm32"))]
 mod delayed_frame_wake;
 mod entry;
 mod environment;
 mod feedback;
+mod semantics;
 mod services;
 mod system_chrome;
 pub mod text_mirror;
@@ -149,6 +151,7 @@ pub struct MobileEngine {
     android_handwriting: Option<AndroidHandwritingHost>,
     live_text: Option<Rc<dyn Fn(TextInputClientId)>>,
     services: services::HostServices,
+    semantics: semantics::HostSemantics,
     system_chrome: Vec<SystemChromeCommand>,
     #[cfg(not(target_arch = "wasm32"))]
     delayed_frame_wake: delayed_frame_wake::DelayedFrameWake,
@@ -177,6 +180,7 @@ impl MobileEngine {
             android_handwriting: None,
             live_text: None,
             services: services::HostServices::default(),
+            semantics: semantics::HostSemantics::default(),
             system_chrome: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             delayed_frame_wake: delayed_frame_wake::DelayedFrameWake::new(wake),
@@ -700,6 +704,7 @@ impl MobileEngine {
         self.bind_android_handwriting(id);
         self.bind_live_text(id);
         self.bind_services(id);
+        self.bind_semantics(id);
         if let Some(clipboard) = self.clipboard.take() {
             self.application.set_window_clipboard(id, clipboard);
         }

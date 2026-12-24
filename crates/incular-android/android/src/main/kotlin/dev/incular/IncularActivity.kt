@@ -96,6 +96,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         sendSettings(resources.configuration)
         settings.observe()
         viewport.observeFolds()
+        surfaceView.accessibility.observe()
         // Asking the package manager takes a while; nothing needs it before the first frame.
         Looper.myQueue().addIdleHandler {
             if (isShown) textServices.sendProcessTextActions()
@@ -186,6 +187,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         if (started) {
             settings.stopObserving()
             viewport.stopObserving()
+            surfaceView.accessibility.stopObserving()
         }
         textServices.close()
         if (IncularNative.activity === this) {
@@ -257,6 +259,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     /** Hover follows Android's separate hover dispatch path. */
     private fun forwardHover(event: MotionEvent): Boolean {
         if (!started) return false
+        if (surfaceView.accessibility.onHover(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER -> {
                 // The runtime takes no position from an entry, and a mouse may rest where it came in.

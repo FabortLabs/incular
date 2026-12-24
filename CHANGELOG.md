@@ -95,6 +95,13 @@ a version and date when publishing.
 - A field with autofocus takes what the user types right after an Android app
   starts. The first letters were lost when the keyboard connected twice.
 
+- TalkBack, Switch Access and other Android accessibility services now read
+  and operate an app, as with Flutter: every widget with semantics is a view
+  of its own that they can visit, press, adjust, scroll and edit. Passwords
+  are read as bullets, pages are announced by name, and custom actions show
+  in the TalkBack menu. `uiautomator` finds a view by its
+  `Semantics::identifier`.
+
 - `Application::semantic_node_at` finds the topmost semantic node at a point,
   and `MobileAccessibilityProjection::with_masked_passwords` publishes an
   obscured field's length and selection without its text.
@@ -144,6 +151,10 @@ a version and date when publishing.
 - **Breaking (`incular-mobile`):** `MobileEnvironment` has new fields for the
   user's accessibility settings, touch tolerances, folds and display corners.
   Use `..Default::default()` in struct literals.
+
+- **Breaking (`incular-android`):** `AndroidAccessibilityAdapter` is gone. The
+  shell now contains the whole bridge; a host of its own can use
+  `incular_android::accessibility::AccessibilityBridge`.
 
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.

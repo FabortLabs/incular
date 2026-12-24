@@ -103,6 +103,28 @@ internal object IncularNative {
     /** A picture from the keyboard; returns whether the field took it. */
     @JvmStatic external fun nativeKeyboardContent(client: Long, mimeType: String, uri: String, data: ByteArray): Boolean
 
+    /** Whether anything listens to accessibility events, and whether a finger explores the screen. */
+    @JvmStatic external fun nativeAccessibilityState(enabled: Boolean, exploresTouch: Boolean)
+
+    /** Describes a virtual view for [AccessibilityBridge]; null when there is none. */
+    @JvmStatic external fun nativeAccessibilityNode(id: Int): ByteArray?
+
+    /** The virtual view with the input focus or the screen reader's focus, or -1. */
+    @JvmStatic external fun nativeAccessibilityFocus(input: Boolean): Int
+
+    /** An `AccessibilityNodeInfo` action; a selection of -1 means none came with it. */
+    @JvmStatic external fun nativeAccessibilityAction(
+        id: Int, action: Int, selectionStart: Int, selectionEnd: Int, granularity: Int,
+        extendSelection: Boolean, text: String?,
+    ): Boolean
+
+    /** The exploring finger moved, or [left] the screen. */
+    @JvmStatic external fun nativeAccessibilityHover(x: Float, y: Float, left: Boolean)
+
+    @JvmStatic fun sendAccessibilityEvents(events: ByteArray) {
+        input?.accessibility?.send(events)
+    }
+
     @JvmStatic external fun nativeMemoryWarning()
 
     /** 0 resumed, 1 paused, 2 stopped, 3 detached. */

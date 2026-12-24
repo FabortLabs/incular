@@ -10,7 +10,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.ViewConfiguration
-import android.view.accessibility.AccessibilityManager
 
 /**
  * The user's settings, as Flutter reads them in `FlutterView.sendUserSettingsToFlutter`,
@@ -18,8 +17,6 @@ import android.view.accessibility.AccessibilityManager
  */
 internal class SystemSettings(private val activity: Activity, private val changed: () -> Unit) {
     private val resolver = activity.contentResolver
-    private val accessibility = activity.getSystemService(AccessibilityManager::class.java)
-    private val touchExploration = AccessibilityManager.TouchExplorationStateChangeListener { changed() }
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = changed()
     }
@@ -35,13 +32,11 @@ internal class SystemSettings(private val activity: Activity, private val change
         )) {
             resolver.registerContentObserver(setting, false, observer)
         }
-        accessibility?.addTouchExplorationStateChangeListener(touchExploration)
         if (Build.VERSION.SDK_INT >= 34) contrastListener = Contrast.observe(activity, changed)
     }
 
     fun stopObserving() {
         resolver.unregisterContentObserver(observer)
-        accessibility?.removeTouchExplorationStateChangeListener(touchExploration)
         if (Build.VERSION.SDK_INT >= 34) contrastListener?.let { Contrast.stopObserving(activity, it) }
         contrastListener = null
     }
@@ -61,7 +56,6 @@ internal class SystemSettings(private val activity: Activity, private val change
         set(NO_ANIMATIONS, Settings.Global.getFloat(resolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f)
         set(SHOW_PASSWORD, Settings.System.getInt(resolver, Settings.System.TEXT_SHOW_PASSWORD, 1) == 1)
         set(USE_24_HOURS, DateFormat.is24HourFormat(activity))
-        set(TOUCH_EXPLORATION, accessibility?.isTouchExplorationEnabled == true)
         set(
             INVERT_COLORS,
             Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_DISPLAY_INVERSION_ENABLED, 0) == 1,
@@ -101,8 +95,7 @@ internal class SystemSettings(private val activity: Activity, private val change
         const val NO_ANIMATIONS = 1 shl 2
         const val SHOW_PASSWORD = 1 shl 3
         const val USE_24_HOURS = 1 shl 4
-        const val TOUCH_EXPLORATION = 1 shl 5
-        const val INVERT_COLORS = 1 shl 6
-        const val HIGH_CONTRAST = 1 shl 7
+        const val INVERT_COLORS = 1 shl 5
+        const val HIGH_CONTRAST = 1 shl 6
     }
 }

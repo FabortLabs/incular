@@ -37,10 +37,12 @@ use std::{
 };
 
 use crate::{
+    accessibility::{AccessibilityBridge, VirtualEvent},
     activity_reports::{SettingsReport, ViewportReport},
     back_bridge::{self, ActivityLifecycle, BackOwnership},
 };
 
+mod accessibility;
 mod feedback;
 mod java;
 mod system_chrome;
@@ -66,6 +68,9 @@ struct AndroidShell {
     environment: MobileEnvironment,
     back_ownership: BackOwnership,
     lifecycle: ActivityLifecycle,
+    accessibility: AccessibilityBridge,
+    /// What the last calls gave the screen reader to report.
+    accessibility_events: Vec<VirtualEvent>,
 }
 
 impl AndroidShell {
@@ -75,6 +80,7 @@ impl AndroidShell {
         if let Some(settings) = self.settings {
             settings.apply(self.density, &mut self.environment);
         }
+        self.environment.accessible_navigation = self.accessibility.is_in_use();
         self.engine.set_environment(self.environment.clone());
     }
 }
@@ -118,6 +124,7 @@ struct PlatformRequests {
     cursor: Option<MouseCursor>,
     back_ownership: Option<bool>,
     deferred_host_back: bool,
+    accessibility: Vec<VirtualEvent>,
 }
 
 impl PlatformRequests {
@@ -133,6 +140,7 @@ impl PlatformRequests {
             cursor: shell.engine.take_mouse_cursor(),
             back_ownership: None,
             deferred_host_back: shell.engine.take_deferred_host_back(),
+            accessibility: accessibility::take_events(shell),
         }
     }
 
@@ -168,6 +176,7 @@ impl PlatformRequests {
         if self.deferred_host_back {
             java::call_void(c"finishAfterDeferredBack", c"()V", &[]);
         }
+        accessibility::send(&self.accessibility);
     }
 }
 
@@ -419,6 +428,8 @@ extern "system" fn native_create(
             // Keep the running engine, but replay ownership to the new
             // Activity: the old instance unregistered its callback.
             shell.back_ownership.await_activity_lifecycle();
+            // The new view turns its own accessibility on.
+            shell.accessibility.set_enabled(false);
             true
         } else {
             false
@@ -479,6 +490,8 @@ extern "system" fn native_create(
             environment: MobileEnvironment::default(),
             back_ownership: BackOwnership::default(),
             lifecycle: ActivityLifecycle::default(),
+            accessibility: AccessibilityBridge::new(),
+            accessibility_events: Vec::new(),
         });
     });
     1
@@ -499,6 +512,7 @@ extern "system" fn native_surface_created(
     };
     with_shell(|shell| {
         shell.density = density;
+        shell.accessibility.set_metrics([width, height], density);
         let target = incular_wgpu::WindowSurfaceTarget::new(Arc::new(AndroidSurface(window)));
         shell.engine.surface_created(
             target,
@@ -518,6 +532,7 @@ extern "system" fn native_surface_changed(
 ) {
     with_shell(|shell| {
         shell.density = density;
+        shell.accessibility.set_metrics([width, height], density);
         shell.engine.surface_changed(
             PhysicalSize::new(width.max(0) as u32, height.max(0) as u32),
             f64::from(density),
@@ -778,6 +793,31 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeKeyboardContent",
             c"(JLjava/lang/String;Ljava/lang/String;[B)Z",
             text_input::native_keyboard_content as *mut c_void,
+        ),
+        method(
+            c"nativeAccessibilityState",
+            c"(ZZ)V",
+            accessibility::native_state as *mut c_void,
+        ),
+        method(
+            c"nativeAccessibilityNode",
+            c"(I)[B",
+            accessibility::native_node as *mut c_void,
+        ),
+        method(
+            c"nativeAccessibilityFocus",
+            c"(Z)I",
+            accessibility::native_focus as *mut c_void,
+        ),
+        method(
+            c"nativeAccessibilityAction",
+            c"(IIIIIZLjava/lang/String;)Z",
+            accessibility::native_action as *mut c_void,
+        ),
+        method(
+            c"nativeAccessibilityHover",
+            c"(FFZ)V",
+            accessibility::native_hover as *mut c_void,
         ),
         method(c"nativeWakeFrame", c"()V", native_wake_frame as *mut c_void),
         method(

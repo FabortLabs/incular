@@ -12,6 +12,7 @@ import android.text.InputType
 import android.text.Selection
 import android.view.KeyEvent
 import android.view.SurfaceView
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
@@ -32,6 +33,7 @@ import java.io.IOException
  * state back ([update]) when the app changed it. Hardware keys go to Rust as key events.
  */
 internal class IncularInputView(context: Context) : SurfaceView(context) {
+    internal val accessibility = AccessibilityBridge(this)
     private val imm = context.getSystemService(InputMethodManager::class.java)
     private var inputType = InputType.TYPE_NULL
     private var imeOptions = 0
@@ -61,6 +63,10 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         isFocusable = true
         isFocusableInTouchMode = true
     }
+
+    /** Null while nothing listens, so Android keeps to the plain view. */
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? =
+        if (accessibility.isEnabled) accessibility else null
 
     override fun onCheckIsTextEditor(): Boolean = client != null
 

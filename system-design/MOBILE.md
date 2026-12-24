@@ -108,7 +108,7 @@ android / ios -> mobile
 | `incular-host` (new, extracted from `incular-desktop`) | Driving the runtime for a set of views: frame scheduling and pacing input, presentation and surface reconfiguration through `incular-wgpu`, semantics sync hand-off, devtools overlay, input normalization from portable events. No Winit, no OS APIs. |
 | `incular-desktop` | The Winit event loop, Winit → portable event translation, desktop native services. Same public role as today. |
 | `incular-mobile` (new) | The mobile embedder state machine shared by Android and iOS: engine and view registry, lifecycle mapping, vsync-driven frame pump, touch/stylus normalization, text-input client protocol, insets and keyboard animation, permission broker, plugin registry, platform-view bookkeeping, panic containment at the FFI boundary. Portable Rust, testable on the host machine. |
-| `incular-android` | JNI entry points and the Kotlin library under `crates/incular-android/android/`; `ANativeWindow` surfaces; Choreographer vsync; `AAssetManager` asset bundle; logcat; Android services (clipboard, haptics, share, URL launch, permissions, insets). Keeps the existing `AndroidAccessibilityAdapter`. |
+| `incular-android` | JNI entry points and the Kotlin library under `crates/incular-android/android/`; `ANativeWindow` surfaces; Choreographer vsync; `AAssetManager` asset bundle; logcat; Android services (clipboard, haptics, share, URL launch, permissions, insets). `accessibility::AccessibilityBridge` describes the virtual views TalkBack reads. |
 | `incular-ios` | The C ABI used by the Swift package under `crates/incular-ios/apple/`; `CAMetalLayer` surfaces; `CADisplayLink`; `UIScene` lifecycle; `os_log`; iOS services. Keeps the existing `IosAccessibilityAdapter`. |
 | `incular-cli` (tool, `tools/incular-cli`, binary `cargo-incular`, run as `cargo incular`) | Project creation, configuration validation, native project generation, Rust cross-compilation, Gradle/Xcode invocation, device deployment, logs. Not a library dependency of apps. |
 
@@ -438,21 +438,25 @@ Rules:
 
 ## 9. Accessibility
 
-The existing `MobileAccessibilityProjection` and the two adapters are the
-data side. The embedder adds the native side:
+`MobileAccessibilityProjection` is the data side. Each embedder adds the
+native side:
 
-- **Android:** `IncularView.getAccessibilityNodeProvider()` returns a provider
-  whose `createAccessibilityNodeInfo(virtualId)` reads the last projected
-  snapshot; `performAction` goes through `AndroidAccessibilityAdapter::action`
-  and is queued for the next frame, with `take_optimistic_update` applied
-  immediately as Flutter does. Events
-  (`TYPE_WINDOW_CONTENT_CHANGED`, `TYPE_VIEW_ACCESSIBILITY_FOCUSED`,
-  announcements, live regions) are sent from the incremental update.
+- **Android:** `IncularInputView.getAccessibilityNodeProvider()` returns a
+  provider while an accessibility service runs. `createAccessibilityNodeInfo`
+  asks Rust for one virtual view, `performAction` hands the action to
+  `accessibility::AccessibilityBridge`, and the events that follow from an
+  action or a frame leave after the engine borrow ended, because Android asks
+  for views from inside an event. Adjusted values, moved carets and new
+  selections show at once, before the app answers, as in Flutter. Touch
+  exploration hit-tests the semantic tree in paint order.
 - **iOS:** `IncularView` is an accessibility container
   (`accessibilityElements`) of `UIAccessibilityElement` subclasses mirroring
   the snapshot; scroll containers implement `accessibilityScroll`; custom
   actions, `accessibilityIncrement/Decrement`, `UIAccessibility.post`
   notifications for screen and layout changes.
+- `incular_mobile::accessibility` holds what both share: `SemanticMirror`, a
+  copy of the tree the system can ask about at any time, and
+  `SemanticTraits`, which reads Flutter's flags off a node.
 - Preferences (bold text, reduce motion, invert colors, high contrast,
   on/off switch labels, text scale) already exist in
   `SystemEnvironmentPreferences`; the embedder fills them from

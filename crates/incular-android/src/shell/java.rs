@@ -58,6 +58,7 @@ pub(super) enum Arg<'a> {
     Bool(bool),
     Str(&'a str),
     OptionalStr(Option<&'a str>),
+    Bytes(&'a [u8]),
 }
 
 /// What a static method returns.
@@ -110,6 +111,11 @@ fn call(name: &CStr, signature: &CStr, args: &[Arg<'_>], returns: Returns) -> Op
                     let string = new_string(env, value);
                     locals.push(string);
                     jvalue { l: string }
+                }
+                Arg::Bytes(value) => {
+                    let array = new_bytes(env, value);
+                    locals.push(array);
+                    jvalue { l: array }
                 }
             })
             .collect();
@@ -205,6 +211,30 @@ unsafe fn new_string(env: *mut JNIEnv, text: &str) -> jstring {
         (**env).NewString.map_or(std::ptr::null_mut(), |new| {
             new(env, units.as_ptr(), units.len() as jint)
         })
+    }
+}
+
+/// A new local `byte[]`, or null on failure.
+///
+/// # Safety
+///
+/// `env` is the calling thread's environment.
+pub(super) unsafe fn new_bytes(env: *mut JNIEnv, bytes: &[u8]) -> jbyteArray {
+    let Ok(length) = jint::try_from(bytes.len()) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: guaranteed by the caller; `bytes` holds `length` bytes, with
+    // the same layout as Java's signed ones, and outlives the call.
+    unsafe {
+        let table = &**env;
+        let (Some(new), Some(copy)) = (table.NewByteArray, table.SetByteArrayRegion) else {
+            return std::ptr::null_mut();
+        };
+        let array = new(env, length);
+        if !array.is_null() {
+            copy(env, array, 0, length, bytes.as_ptr().cast());
+        }
+        array
     }
 }
 

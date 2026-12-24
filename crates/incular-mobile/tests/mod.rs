@@ -8,6 +8,8 @@ mod delayed_frame_wake;
 mod engine;
 #[path = "environment.rs"]
 mod environment;
+#[path = "semantics.rs"]
+mod semantics;
 #[path = "services.rs"]
 mod services;
 #[path = "system_chrome.rs"]

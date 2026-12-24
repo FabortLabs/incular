@@ -29,6 +29,7 @@ default-target = "x86_64-unknown-linux-gnu"
 targets = []
 
 [dependencies]
+incular-accessibility = { workspace = true }
 incular-config = { workspace = true }
 incular-core = { workspace = true }
 incular-platform = { workspace = true }

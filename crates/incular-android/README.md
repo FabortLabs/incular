@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Partial; surfaces, touch, insets and lifecycle run on Android 8.0+ (API 26). Text input, the accessibility bridge and native services follow the mobile spec phases. |
+| Support | Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, and TalkBack run on Android 8.0+ (API 26). Embedded native views and permissions follow the mobile spec phases. |
 
 Android platform integration for Incular.
 
@@ -57,7 +57,12 @@ Android platform integration for Incular.
   a cached engine. There is no detached state to restore.
 - The Kotlin shell lives in `android/src/main/kotlin`; the CLI generates the
   Gradle project and manifest around it.
-- `AndroidAccessibilityAdapter` exposes the incremental mobile semantics
-  update/action contract for an Android View or Compose host.
+- TalkBack and other accessibility services see the semantic tree as virtual
+  views, as in Flutter's `AccessibilityBridge`. All of it lives in the
+  `accessibility` module, which runs on any system: Kotlin's
+  `AccessibilityNodeProvider` only copies what Rust describes into Android's
+  classes. A view is described when Android asks for it, and the semantic
+  tree is only built while an accessibility service runs. `uiautomator` and
+  Espresso find a view by its `Semantics::identifier`.
 
 See `system-design/MOBILE.md` for the full design.

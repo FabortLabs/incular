@@ -106,9 +106,8 @@ const BOLD_TEXT: i32 = 1 << 1;
 const NO_ANIMATIONS: i32 = 1 << 2;
 const SHOW_PASSWORD: i32 = 1 << 3;
 const USE_24_HOURS: i32 = 1 << 4;
-const TOUCH_EXPLORATION: i32 = 1 << 5;
-const INVERT_COLORS: i32 = 1 << 6;
-const HIGH_CONTRAST: i32 = 1 << 7;
+const INVERT_COLORS: i32 = 1 << 5;
+const HIGH_CONTRAST: i32 = 1 << 6;
 
 /// The user's system settings, as `IncularActivity` reads them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -134,7 +133,6 @@ impl SettingsReport {
         environment.disable_animations = Some(is_set(NO_ANIMATIONS));
         environment.briefly_show_password = is_set(SHOW_PASSWORD);
         environment.always_use_24_hour_format = is_set(USE_24_HOURS);
-        environment.accessible_navigation = is_set(TOUCH_EXPLORATION);
         environment.invert_colors = is_set(INVERT_COLORS);
         environment.high_contrast = is_set(HIGH_CONTRAST);
         // TalkBack reads live regions; Android discourages announcements.

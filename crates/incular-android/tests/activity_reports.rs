@@ -75,13 +75,12 @@ fn each_setting_has_its_own_bit() {
     assert_eq!(plain.brightness, Some(Brightness::Light));
     assert_eq!(plain.text_scale, Some(1.5));
     assert_eq!(plain.gesture_settings.touch_slop, Some(8.));
-    let changes: [fn(&MobileEnvironment) -> bool; 8] = [
+    let changes: [fn(&MobileEnvironment) -> bool; 7] = [
         |e| e.brightness == Some(Brightness::Dark),
         |e| e.bold_text == Some(true),
         |e| e.disable_animations == Some(true) && e.reduced_motion == Some(true),
         |e| e.briefly_show_password,
         |e| e.always_use_24_hour_format,
-        |e| e.accessible_navigation,
         |e| e.invert_colors,
         |e| e.high_contrast,
     ];
