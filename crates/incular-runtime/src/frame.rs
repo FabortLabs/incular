@@ -8323,7 +8323,7 @@ impl Runtime {
     }
     /// Queues every registered builder for the next frame's build drain,
     /// application root first so descendants it unmounts are skipped.
-    #[cfg(feature = "hot-reload")]
+    #[cfg(any(debug_assertions, feature = "devtools", feature = "hot-reload"))]
     pub(crate) fn reassemble(&mut self) {
         self.warm_up_packet_lock = true;
         self.tree.retry_failed_preview_layouts();
@@ -8350,6 +8350,7 @@ impl Runtime {
         let _file_image_scope = self.file_image_worker.enter();
         self.reactive.borrow_mut().refresh(id);
         let widget = {
+            let _span = self.tree.debug_build_span(id);
             let _build_scope = BuildScopeGuard::enter(BuildScope {
                 root: self.reactive.borrow().root,
                 element: Some(id),

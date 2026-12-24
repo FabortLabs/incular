@@ -5946,9 +5946,9 @@ packages/flutter/test/animation/live_binding_test.dart	80	Should show event indi
 packages/flutter/test/foundation/service_extensions_test.dart	294	Service extensions - debugDumpFocusTree	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
 packages/flutter/test/foundation/service_extensions_test.dart	363	Service extensions - debugDumpSemanticsTreeInTraversalOrder	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
 packages/flutter/test/foundation/service_extensions_test.dart	382	Service extensions - debugDumpSemanticsTreeInInverseHitTestOrder	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
-packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
-packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	paired-mismatch	upstream-foundation-diagnostics.md#verified-native-diagnostic-interface-differences
-packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	paired-mismatch	upstream-foundation-diagnostics.md#rendering-and-scheduler-switches
+packages/flutter/test/foundation/service_extensions_test.dart	545	Service extensions - invertOversizedImages	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1214	Service extensions - debugDisableOpacityLayers	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1359	Service extensions - timeDilation	paired-match	upstream-service-extensions.md#named-extensions
 packages/flutter/test/rendering/slivers_layout_test.dart	24	RenderViewport basic test - impact of layout	paired-match	upstream-viewport-relayout-boundary.md
 packages/flutter/test/rendering/debug_test.dart	203	debugDisableOpacity keeps things in the right spot	paired-match	upstream-render-debug-switches.md
 packages/flutter/test/rendering/debug_test.dart	224	debugAssertAllRenderVarsUnset warns when debugProfileLayoutsEnabled set	paired-match	upstream-render-debug-switches.md
@@ -6052,10 +6052,10 @@ packages/flutter/test/widgets/ticker_provider_test.dart	233	SingleTickerProvider
 packages/flutter/test/widgets/ticker_provider_test.dart	240	TickerProviderStateMixin does not call State.toString	paired-match	upstream-widget-ticker-provider.md
 packages/flutter/test/widgets/ticker_provider_test.dart	249	SingleTickerProviderStateMixin does not throw error for late controller member	paired-match	upstream-widget-ticker-provider.md
 packages/flutter/test/widgets/ticker_provider_test.dart	258	TickerProviderStateMixin does not throw error for late controller member	paired-match	upstream-widget-ticker-provider.md
-packages/flutter/test/foundation/service_extensions_test.dart	403	Service extensions - debugPaint	partial-match	upstream-render-debug-baselines.md
-packages/flutter/test/foundation/service_extensions_test.dart	482	Service extensions - debugPaintBaselinesEnabled	partial-match	upstream-render-debug-baselines.md
-packages/flutter/test/foundation/service_extensions_test.dart	1088	Service extensions - debugDisableClipLayers	partial-match	upstream-render-debug-clip-bypass.md
-packages/flutter/test/foundation/service_extensions_test.dart	1151	Service extensions - debugDisablePhysicalShapeLayers	partial-match	upstream-render-debug-physical-shape-flag.md
+packages/flutter/test/foundation/service_extensions_test.dart	403	Service extensions - debugPaint	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	482	Service extensions - debugPaintBaselinesEnabled	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1088	Service extensions - debugDisableClipLayers	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1151	Service extensions - debugDisablePhysicalShapeLayers	paired-match	upstream-service-extensions.md#named-extensions
 packages/flutter/test/rendering/layers_test.dart	47	updateSubtreeNeedsAddToScene propagates Layer.alwaysNeedsAddToScene up the tree	paired-mismatch	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	93	updateSubtreeNeedsAddToScene propagates Layer._needsAddToScene up the tree	paired-mismatch	upstream-layer-invalidation.md
 packages/flutter/test/rendering/layers_test.dart	156	follower layers are always dirty	paired-mismatch	upstream-layer-invalidation.md
@@ -6719,28 +6719,28 @@ packages/flutter/test/foundation/isolates_test.dart	213	with valid message	paire
 packages/flutter/test/foundation/isolates_test.dart	216	with invalid message	paired-match	upstream-error-shape.md#accepted-registrations
 packages/flutter/test/foundation/isolates_test.dart	219	with valid error	paired-match	upstream-foundation-compute.md
 packages/flutter/test/foundation/isolates_test.dart	222	with invalid error	paired-match	upstream-error-shape.md#accepted-registrations
-packages/flutter/test/foundation/service_extensions_test.dart	839	Service extensions - evict	paired-mismatch	upstream-foundation-diagnostics.md#named-eviction-on-the-actual-root-asset-bundle
-packages/flutter/test/foundation/service_extensions_test.dart	1020	Service extensions - repaintRainbow	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
-packages/flutter/test/foundation/service_extensions_test.dart	1309	Service extensions - showPerformanceOverlay	partial-match	upstream-foundation-diagnostics.md#repaint-rainbow-performance-overlay-and-structured-cache-eviction
+packages/flutter/test/foundation/service_extensions_test.dart	839	Service extensions - evict	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1020	Service extensions - repaintRainbow	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1309	Service extensions - showPerformanceOverlay	paired-match	upstream-service-extensions.md#named-extensions
 packages/flutter/test/foundation/service_extensions_test.dart	281	Service extensions - debugDumpApp	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
 packages/flutter/test/foundation/service_extensions_test.dart	312	Service extensions - debugDumpRenderTree	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
 packages/flutter/test/foundation/service_extensions_test.dart	335	Service extensions - debugDumpLayerTree	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
-packages/flutter/test/foundation/service_extensions_test.dart	1277	Service extensions - reassemble	partial-match	upstream-foundation-diagnostics.md#app-render-and-layer-tree-diagnostics-reassemble
-packages/flutter/test/foundation/service_extensions_test.dart	612	Service extensions - profileWidgetBuilds	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
-packages/flutter/test/foundation/service_extensions_test.dart	658	Service extensions - profileUserWidgetBuilds	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
-packages/flutter/test/foundation/service_extensions_test.dart	704	Service extensions - profileRenderObjectPaints	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
-packages/flutter/test/foundation/service_extensions_test.dart	750	Service extensions - profileRenderObjectLayouts	partial-match	upstream-foundation-diagnostics.md#opt-in-build-layout-and-paint-profiling
-packages/flutter/test/foundation/service_extensions_test.dart	241	Service extensions - debugAllowBanner	partial-match	upstream-foundation-diagnostics.md#visual-defaults-platform-overrides-and-exit-availability
-packages/flutter/test/foundation/service_extensions_test.dart	796	Service extensions - profilePlatformChannels	paired-mismatch	upstream-foundation-diagnostics.md#platform-channel-profiling
-packages/flutter/test/foundation/service_extensions_test.dart	884	Service extensions - exit	partial-match	upstream-foundation-diagnostics.md#visual-defaults-platform-overrides-and-exit-availability
-packages/flutter/test/foundation/service_extensions_test.dart	892	Service extensions - platformOverride	partial-match	upstream-foundation-diagnostics.md#visual-defaults-platform-overrides-and-exit-availability
-packages/flutter/test/foundation/service_extensions_test.dart	1423	Service extensions - brightnessOverride	partial-match	upstream-foundation-diagnostics.md#visual-defaults-platform-overrides-and-exit-availability
+packages/flutter/test/foundation/service_extensions_test.dart	1277	Service extensions - reassemble	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	612	Service extensions - profileWidgetBuilds	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	658	Service extensions - profileUserWidgetBuilds	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	704	Service extensions - profileRenderObjectPaints	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	750	Service extensions - profileRenderObjectLayouts	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	241	Service extensions - debugAllowBanner	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	796	Service extensions - profilePlatformChannels	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	884	Service extensions - exit	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	892	Service extensions - platformOverride	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1423	Service extensions - brightnessOverride	paired-match	upstream-service-extensions.md#named-extensions
 packages/flutter/test/foundation/binding_2_test.dart	13	BindingBase.debugCheckZone	paired-match	upstream-error-shape.md#accepted-registrations
 packages/flutter/test/foundation/binding_test.dart	31	BindingBase.debugBindingType	reference-ran-incular-open	upstream-foundation-diagnostics.md#binding-typed-state-live-stack-overflow-and-devtools-discovery
 packages/flutter/test/foundation/covariant_templates_test.dart	16	Assignment through a covariant template throws exception	paired-match	upstream-error-shape.md#accepted-registrations
 packages/flutter/test/foundation/stack_frame_test.dart	48	Live handling of Stack Overflows	reference-ran-incular-open	upstream-foundation-diagnostics.md#binding-typed-state-live-stack-overflow-and-devtools-discovery
-packages/flutter/test/foundation/service_extensions_test.dart	1436	Service extensions - activeDevToolsServerAddress	partial-match	upstream-foundation-diagnostics.md#binding-typed-state-live-stack-overflow-and-devtools-discovery
-packages/flutter/test/foundation/service_extensions_test.dart	1460	Service extensions - connectedVmServiceUri	reference-ran-incular-open	upstream-foundation-diagnostics.md#binding-typed-state-live-stack-overflow-and-devtools-discovery
+packages/flutter/test/foundation/service_extensions_test.dart	1436	Service extensions - activeDevToolsServerAddress	paired-match	upstream-service-extensions.md#named-extensions
+packages/flutter/test/foundation/service_extensions_test.dart	1460	Service extensions - connectedVmServiceUri	paired-match	upstream-service-extensions.md#named-extensions
 packages/flutter/test/rendering/object_test.dart	263	PaintingContext.pushClipRect reuses the layer	paired-match	upstream-render-object-layer-reuse.md
 packages/flutter/test/rendering/object_test.dart	280	PaintingContext.pushClipRRect reuses the layer	paired-match	upstream-render-object-layer-reuse.md
 packages/flutter/test/rendering/object_test.dart	298	PaintingContext.pushClipRSuperellipse reuses the layer	paired-match	upstream-render-object-layer-reuse.md
@@ -8495,10 +8495,10 @@ packages/flutter/test/widgets/widget_inspector_test.dart	397	WidgetInspector smo
 packages/flutter/test/widgets/widget_inspector_test.dart	433	WidgetInspector interaction test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
 packages/flutter/test/widgets/widget_inspector_test.dart	616	WidgetInspector scroll test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
 packages/flutter/test/widgets/widget_inspector_test.dart	862	Multiple widget inspectors	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
-packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	paired-mismatch	upstream-widget-inspector-geometry.md#mounted-picker-sessions-and-application-dispatch
-packages/flutter/test/widgets/widget_inspector_test.dart	1779	maybeSetSelection	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
-packages/flutter/test/widgets/widget_inspector_test.dart	1910	getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
-packages/flutter/test/widgets/widget_inspector_test.dart	3551	ext.flutter.inspector.getProperties	paired-mismatch	upstream-widget-inspector-geometry.md#explicit-selection-and-typed-property-requests
+packages/flutter/test/widgets/widget_inspector_test.dart	1818	defunct selection regression test	paired-match	upstream-service-extensions.md#inspector-service
+packages/flutter/test/widgets/widget_inspector_test.dart	1779	maybeSetSelection	paired-match	upstream-service-extensions.md#inspector-service
+packages/flutter/test/widgets/widget_inspector_test.dart	1910	getProperties	paired-match	upstream-service-extensions.md#inspector-service
+packages/flutter/test/widgets/widget_inspector_test.dart	3551	ext.flutter.inspector.getProperties	paired-match	upstream-service-extensions.md#inspector-service
 packages/flutter/test/widgets/widget_inspector_test.dart	810	WidgetInspector with Transform above	paired-mismatch	upstream-widget-inspector-geometry.md#transformed-selected-box-pixels
 packages/flutter/test/widgets/slivers_block_test.dart	71	Viewport+SliverBlock basic test	paired-match	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
 packages/flutter/test/widgets/slivers_block_test.dart	92	Viewport+SliverBlock basic test with constant SliverChildListDelegate	paired-match	upstream-sliver-list-blocks.md#widget-viewports-with-new-positions-and-retained-children
@@ -8682,9 +8682,9 @@ packages/flutter/test/widgets/slotted_render_object_widget_test.dart	196	debugDe
 packages/flutter/test/widgets/binding_cannot_schedule_frame_test.dart	11	Can only schedule frames after widget binding attaches the root widget	paired-mismatch	upstream-app-lifecycle-binding.md#startup-frame-admission
 packages/flutter/test/widgets/binding_frame_scheduling_test.dart	13	Instantiating WidgetsFlutterBinding does neither schedule a frame nor register frame callbacks	paired-mismatch	upstream-app-lifecycle-binding.md#startup-frame-admission
 packages/flutter/test/widgets/hit_testing_test.dart	11	toString control test	paired-mismatch	upstream-contact-hit-test-reuse.md
-packages/flutter/test/widgets/widget_inspector_test.dart	3416	ext.flutter.inspector.disposeGroup	paired-mismatch	upstream-inspector-object-groups.md#explicit-selection-and-grouped-disposal
-packages/flutter/test/widgets/widget_inspector_test.dart	3440	ext.flutter.inspector.disposeId	paired-mismatch	upstream-inspector-object-groups.md#explicit-selection-and-grouped-disposal
-packages/flutter/test/widgets/widget_inspector_test.dart	3465	ext.flutter.inspector.setSelection	paired-mismatch	upstream-inspector-object-groups.md#explicit-selection-and-grouped-disposal
+packages/flutter/test/widgets/widget_inspector_test.dart	3416	ext.flutter.inspector.disposeGroup	paired-match	upstream-service-extensions.md#inspector-service
+packages/flutter/test/widgets/widget_inspector_test.dart	3440	ext.flutter.inspector.disposeId	paired-match	upstream-service-extensions.md#inspector-service
+packages/flutter/test/widgets/widget_inspector_test.dart	3465	ext.flutter.inspector.setSelection	paired-match	upstream-service-extensions.md#inspector-service
 packages/flutter/test/widgets/widget_inspector_test.dart	1972	does not have createdByLocalProject when there are no pubRootDirectories	paired-mismatch	upstream-inspector-object-groups.md#live-selected-widget-roots
 packages/flutter/test/widgets/widget_inspector_test.dart	1991	has createdByLocalProject when the element is part of the pubRootDirectory	paired-mismatch	upstream-inspector-object-groups.md#live-selected-widget-roots
 packages/flutter/test/widgets/widget_inspector_test.dart	2007	does not have createdByLocalProject when widget package directory is a suffix of a pubRootDirectory	paired-mismatch	upstream-inspector-object-groups.md#live-selected-widget-roots
@@ -8763,11 +8763,11 @@ packages/flutter/test/widgets/semantics_traversal_test.dart	23	description	paire
 packages/flutter/test/widgets/run_app_test.dart	9	runApp inside onPressed does not throw	paired-mismatch	upstream-application-root-scheduling.md
 packages/flutter/test/widgets/run_app_async_test.dart	44	WidgetBinding build rendering tree and warm up frame back to back	paired-mismatch	upstream-application-root-scheduling.md
 packages/flutter/test/widgets/widget_inspector_structure_error_test.dart	20	ext.flutter.inspector.structuredErrors - custom FlutterError.onError	paired-mismatch	upstream-structured-error-presentation.md
-packages/flutter/test/widgets/widget_inspector_test.dart	5789	ext.flutter.inspector.structuredErrors	paired-mismatch	upstream-structured-error-presentation.md
+packages/flutter/test/widgets/widget_inspector_test.dart	5789	ext.flutter.inspector.structuredErrors	paired-match	upstream-service-extensions.md#inspector-service
 packages/flutter/test/widgets/binding_live_test.dart	12	ReportTiming callback records the sendFramesToEngine when it was scheduled	paired-mismatch	upstream-first-frame-deferral.md#a-delayed-timing-report-during-a-new-first-frame-hold
 packages/flutter/test/widgets/render_object_element_test.dart	242	RenderObjectElement *RenderObjectChild methods get called with correct arguments	paired-mismatch	upstream-slotted-render-object.md#replacing-a-populated-custom-render-slot
 packages/flutter/test/widgets/widget_inspector_test.dart	946	WidgetInspector isn't inserted into the widget tree when debugWillManuallyInjectWidgetInspector is set	paired-mismatch	upstream-widget-inspector-geometry.md#host-picker-visibility-without-an-injected-widget
-packages/flutter/test/widgets/widget_inspector_test.dart	4852	ext.flutter.inspector.show	partial-match	upstream-widget-inspector-geometry.md#host-picker-visibility-without-an-injected-widget
+packages/flutter/test/widgets/widget_inspector_test.dart	4852	ext.flutter.inspector.show	paired-match	upstream-service-extensions.md#inspector-service
 packages/flutter/test/widgets/widget_inspector_test.dart	4946	ext.flutter.inspector.show via WidgetsApp.debugShowWidgetInspectorOverride	partial-match	upstream-widget-inspector-geometry.md#host-picker-visibility-without-an-injected-widget
 packages/flutter/test/widgets/test_page_tester_test.dart	11	TestPage builds and works with Navigator	paired-match	upstream-route-settings.md#neutral-declarative-pages-and-the-mounted-route-options
 packages/flutter/test/widgets/test_page_tester_test.dart	25	TestPage passes properties to PageRouteBuilder	paired-mismatch	upstream-route-settings.md#neutral-declarative-pages-and-the-mounted-route-options
@@ -8796,8 +8796,8 @@ packages/flutter/test/widgets/widget_inspector_test.dart	1121	[LTR] Move button 
 packages/flutter/test/widgets/widget_inspector_test.dart	1166	[RTL] Move button group to the left then right	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1215	Tap behavior button	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
 packages/flutter/test/widgets/widget_inspector_test.dart	1297	Inspector buttons respect bottom viewPadding and do not overlap system navigation bar	reference-ran-incular-open	upstream-widget-inspector-geometry.md#exiting-on-device-selection
-packages/flutter/test/widgets/widget_inspector_test.dart	3593	ext.flutter.inspector.getChildrenDetailsSubtree	paired-mismatch	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
-packages/flutter/test/widgets/widget_inspector_test.dart	3630	WidgetInspectorService getDetailsSubtree	partial-match	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
+packages/flutter/test/widgets/widget_inspector_test.dart	3593	ext.flutter.inspector.getChildrenDetailsSubtree	paired-match	upstream-service-extensions.md#inspector-service
+packages/flutter/test/widgets/widget_inspector_test.dart	3630	WidgetInspectorService getDetailsSubtree	paired-match	upstream-service-extensions.md#inspector-service
 packages/flutter/test/widgets/widget_inspector_test.dart	3689	cyclic diagnostics regression test	reference-ran-incular-open	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
 packages/flutter/test/widgets/widget_inspector_test.dart	6129	getChildrenDetailsSubtree	paired-mismatch	upstream-widget-inspector-geometry.md#child-details-follow-the-live-subtree
 packages/flutter_tools/test/integration.shard/widget_preview_smoke_test.dart	50	smoke test	paired-mismatch	upstream-preview-startup-web-targets.md#real-browser-startup

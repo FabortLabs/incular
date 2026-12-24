@@ -50,6 +50,7 @@ mod route_tasks;
 mod semantics_activation;
 mod semantics_inspection;
 mod semantics_publication;
+mod service_extensions;
 mod simulation;
 mod system_assets;
 mod ui_cache;
@@ -124,6 +125,8 @@ pub use semantics_activation::{
 };
 pub use semantics_publication::{SemanticsPublicationError, SemanticsUpdate};
 mod widget_debug;
+#[cfg(feature = "devtools")]
+mod widget_inspector_service;
 pub use flutter_key_transit::{
     FlutterEngineKeyData, FlutterEngineKeyEvent, FlutterKeyTransit, FlutterKeyTransitMode,
 };
@@ -176,6 +179,13 @@ pub use route_outlet::{OutletAttachError, OutletError, OutletId, OutletPlacement
 pub use route_outlet_observers::RouteOutletObservers;
 pub use route_tasks::RouteTaskBinding;
 pub use semantics_inspection::{flutter_semantics_data_json, flutter_semantics_node_json};
+pub use service_extensions::{
+    AccessibilityServiceExtensions, FoundationServiceExtensions, RenderingServiceExtensions,
+    SERVICE_EXTENSION_PREFIX, SERVICE_EXTENSION_STATE_CHANGED, SERVICE_EXTENSIONS_ENABLED,
+    SchedulerServiceExtensions, ServiceEvent, ServiceEventStream, ServiceEventSubscription,
+    ServiceExtensionError, ServiceExtensionParameters, ServiceExtensionReply,
+    ServiceExtensionResult, ServicesServiceExtensions, WidgetsServiceExtensions,
+};
 pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
@@ -193,6 +203,10 @@ pub use transient_presentation::{
 };
 pub use undo::{UndoHistoryController, UndoHistoryState};
 pub use widget_debug::{WidgetDebugFlags, WidgetDebugFlagsEnabled};
+#[cfg(feature = "devtools")]
+pub use widget_inspector_service::{
+    InspectorObject, WidgetInspectorService, WidgetInspectorServiceExtensions,
+};
 pub use window_commands::{
     NativeOperationCompletionStatus, NativeOperationRequest, NativeWindowCommand,
     WindowCommandEnqueueError, WindowHandle, WindowOpener, WindowPlacementError,

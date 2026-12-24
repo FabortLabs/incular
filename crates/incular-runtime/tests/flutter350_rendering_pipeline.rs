@@ -228,7 +228,7 @@ fn semantics_diagnostics_explain_missing_trees_once_and_report_collected_labels(
         .id();
     let bounds = Constraints::tight(Size::new(400., 300.));
     let missing = "Semantics not generated";
-    let help = "assistive technology such as a screen reader";
+    let help = "try turning on an assistive technology (like VoiceOver or TalkBack)";
     for window in [primary, secondary] {
         app.set_semantics_enabled(window, false);
         app.run_window_frame_at(window, bounds, Instant::now())
@@ -239,7 +239,6 @@ fn semantics_diagnostics_explain_missing_trees_once_and_report_collected_labels(
     assert!(dump.starts_with(missing), "{dump}");
     assert_eq!(dump.matches(missing).count(), 2);
     assert_eq!(dump.matches(help).count(), 1);
-    assert!(dump.contains("application semantics handle"));
     assert!(!dump.contains("primary label"));
     assert_eq!(
         app.debug_dump_semantics_in_order(DebugSemanticsDumpOrder::InverseHitTest),

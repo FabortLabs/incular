@@ -243,6 +243,8 @@ pub struct Application {
     timing_callbacks: Option<crate::FrameTimingCallbacks>,
     pub(crate) hub: PerformanceHub,
     pub(crate) scheduler_counters: ApplicationSchedulerCounters,
+    /// Absent until a tool calls a service extension.
+    pub(crate) service_extensions: Option<Box<crate::service_extensions::ServiceExtensions>>,
 }
 impl Drop for Application {
     fn drop(&mut self) {
@@ -548,6 +550,7 @@ impl Application {
             timing_callbacks: None,
             hub,
             scheduler_counters: ApplicationSchedulerCounters::default(),
+            service_extensions: None,
         })
     }
 
@@ -2248,9 +2251,11 @@ impl Application {
     pub fn set_window_environment(
         &mut self,
         window_id: WindowId,
-        environment: RuntimeEnvironment,
+        mut environment: RuntimeEnvironment,
     ) -> bool {
         use crate::window_environment_observers::WindowEnvironmentObservers;
+
+        environment.brightness = self.overridden_brightness(window_id, environment.brightness);
 
         let observe = self.window_environment_observers.has_live_observers();
         let publication = self.with_window_mut(window_id, |record| {
@@ -2867,6 +2872,7 @@ impl Application {
     ) -> Result<Option<(DisplayList, FrameStats)>, TreeError> {
         self.begin_launch(true);
         self.dispatch_pending_platform_menu_intents();
+        self.apply_service_extension_switches(window_id);
         let mut sensitivity_update = None;
         let mut content_size_request = None;
         let mut ran_frame = false;
@@ -2995,6 +3001,7 @@ impl Application {
                 self.scheduler_counters.frames_started.wrapping_add(1);
             self.settle_restoration_frames(Some(window_id));
             self.settle_ui_cache(window_id.generation());
+            self.note_service_extension_frame(window_id);
         } else if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
             self.settle_restoration_frames(None);
         }
@@ -3149,11 +3156,16 @@ impl Application {
                         record.runtime.tree().semantics_debug_dump_in_order(order),
                     ));
                 }
-                let mut notice = format!("Semantics not generated for window {id}.");
+                let mut notice = format!(
+                    "Semantics not generated for {}.",
+                    record.runtime.tree().debug_render_view_name()
+                );
                 if !explained {
-                    notice.push_str(
-                        "\nSemantic trees are collected on demand. To inspect the tree, turn on an assistive technology such as a screen reader, or acquire an application semantics handle, then draw a frame.",
-                    );
+                    notice.push_str(concat!(
+                        "\nFor performance reasons, the framework only generates semantics when asked to do so by the platform.",
+                        "\nUsually, platforms only ask for semantics when assistive technologies (like screen readers) are running.",
+                        "\nTo generate semantics, try turning on an assistive technology (like VoiceOver or TalkBack) on your device.",
+                    ));
                     explained = true;
                 }
                 Some(notice)
@@ -3268,8 +3280,10 @@ impl Application {
     /// kept; only widget descriptions and the callbacks they carry are
     /// replaced. Use this after application code was swapped underneath a
     /// running tree.
-    #[cfg(feature = "hot-reload")]
+    #[cfg(any(debug_assertions, feature = "devtools", feature = "hot-reload"))]
     pub fn reassemble(&mut self) {
+        #[cfg(feature = "devtools")]
+        self.reset_structured_error_count();
         for window in self.active_window_ids() {
             let _ = self.with_window_mut(window, |record| {
                 record.runtime.reassemble();

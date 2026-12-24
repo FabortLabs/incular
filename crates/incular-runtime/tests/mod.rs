@@ -1745,5 +1745,9 @@ mod undo_memory;
 #[path = "window_control.rs"]
 mod window_control;
 
+#[path = "flutter350_service_extensions.rs"]
+mod flutter350_service_extensions;
+#[path = "flutter350_widget_inspector_service.rs"]
+mod flutter350_widget_inspector_service;
 #[path = "window_id_snapshots.rs"]
 mod window_id_snapshots;

@@ -292,6 +292,15 @@ key events, including pressed state before/after and irregular transitions.
 
 ## Accessibility demand
 
+Debug builds, and release builds with the `devtools` feature, answer Flutter's
+service extensions. `Application::call_service_extension` takes a name and
+string parameters and replies with a JSON object; `reassemble`,
+`platformOverride` and `brightnessOverride` reply with the frame that shows
+the result. `on_service_event` delivers `Flutter.ServiceExtensionStateChanged`
+for each write, and `register_service_extension` adds an application's own.
+With `devtools`, the `inspector.*` extensions browse, select and edit the live
+widget tree. An application pays nothing for any of it until a tool calls.
+
 Native hosts request semantics per window. An application or inspector can
 call `Application::ensure_semantics(window)` and keep the returned handle to
 request the same tree. Dropping one handle does not override another handle or
