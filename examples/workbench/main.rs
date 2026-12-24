@@ -317,7 +317,7 @@ fn main() {
                     .into(),
             ]))),
             card(Widget::from(Row::new(Vec::<Widget>::from([
-                Image::new(app_image.clone()).width(96.).height(96.).into(),
+                Image::new(app_image.clone()).width(96.).height(96.).fit(BoxFit::Fill).into(),
                 text(
                     format!("IconData glyph: {}", icon.glyph_text().unwrap_or_default()),
                     18.,
@@ -375,19 +375,20 @@ fn main() {
             ])))),
             card(Widget::from(Column::new(vec![
                 text("PageView and pinned header", 18., Color::WHITE),
-                CustomScrollView::new(vec![
+                // The page scrolls, so it gives viewports no height of their own.
+                SizedBox::new().height(160.).child(CustomScrollView::new(vec![
                     Box::new(PinnedHeaderSliver::new(Text::new("Pinned header")))
                         as Box<dyn Sliver>,
                     Box::new(SliverFixedExtentList::new(40, 28., |index| {
                         Text::new(format!("sliver row {index}"))
                     })) as Box<dyn Sliver>,
                 ])
-                .physics(ScrollPhysics::clamping().bouncing().always_scrollable())
+                .physics(ScrollPhysics::clamping().bouncing().always_scrollable()))
                 .into(),
-                PageView::builder(3, |index| {
+                SizedBox::new().height(80.).child(PageView::builder(3, |index| {
                     DecoratedBox::new(Padding::all(16., Text::new(format!("Page {index}"))))
                         .background(DEMO_ELEVATED)
-                })
+                }))
                 .into(),
                 RotationTransition::from_turns(0.25, Text::new("RotationTransition (compositor)"))
                     .alignment(Alignment::CENTER)
@@ -438,7 +439,7 @@ fn main() {
         Container::new()
             .background(DEMO_CANVAS)
             .alignment(Alignment::TOP_LEFT)
-            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), content))
+            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), SingleChildScrollView::new(content)))
             .into()
         };
         Directionality::new(TextDirection::Ltr, root).into()

@@ -421,6 +421,7 @@ impl From<Slider> for Widget {
                 .tap_enabled(tap_enabled)
                 .drag_enabled(drag_enabled)
                 .rtl(value.rtl)
+                .thumb_color(super::default_thumb_color(&theme.colors, value.enabled))
                 .disabled(!value.enabled);
             if let Some(node) = value.focus_node {
                 root = root.focus_node(node);
@@ -713,7 +714,10 @@ impl From<RangeSlider> for Widget {
                 });
             let thumb_color = slider_theme
                 .and_then(|theme| theme.thumb_color.as_ref())
-                .map_or(theme.colors.surface, |property| property.resolve(states));
+                .map_or(
+                    super::default_thumb_color(&theme.colors, enabled),
+                    |property| property.resolve(states),
+                );
             let disabled_color = if enabled {
                 theme.colors.disabled_foreground
             } else {

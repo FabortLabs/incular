@@ -39,6 +39,14 @@ icu_segmenter = { workspace = true }
 incular-segmenter = { workspace = true, optional = true }
 serde_json = { workspace = true }
 
+# Named only for `logging`. Without it, ICU4X prints a line to stderr in debug
+# builds for each Chinese, Japanese or Thai run, which the platform's segmenter
+# handles here instead of ICU's.
+icu_provider = { workspace = true, features = ["logging"] }
+
+[package.metadata.cargo-machete]
+ignored = ["icu_provider"]
+
 [features]
 # Link ICU4X's word and line dictionaries where the platform's own segmenter
 # would otherwise find words and line breaks: Windows, macOS, iOS and Android.

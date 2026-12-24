@@ -7,7 +7,7 @@ use super::super::{
     views::interactive_canvas::build_interactive_canvas,
 };
 use incular::controls::TextField;
-use incular::material::MaterialButton;
+use incular::material::RawMaterialButton;
 use incular::prelude::*;
 
 #[must_use]
@@ -24,7 +24,7 @@ pub fn build_bottom_panel(
     let make_tab_btn = |tab: BottomTab, label: &str| {
         let is_active = current_tab == tab;
         let tab_sig = bottom_tab_sig.clone();
-        MaterialButton::with_child(
+        RawMaterialButton::with_child(
             Container::new()
                 .padding(EdgeInsets::symmetric(10.0, 4.0))
                 .decoration(

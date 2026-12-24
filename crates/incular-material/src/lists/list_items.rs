@@ -5,16 +5,16 @@ use crate::material_theme::{
     ComponentThemeData, ContentComponentThemes, SurfaceComponentThemes,
     helpers::finite_non_negative,
 };
-use incular_config::{Clip, Constraints, CrossAxisAlignment, EdgeInsets, MainAxisSize};
+use incular_config::{Alignment, Clip, Constraints, CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_controls::{
     Checkbox, CheckedState, ControlTheme, Radio, Switch, current_control_theme,
 };
-use incular_core::Color;
+use incular_core::{Color, TextDirection};
 use incular_semantics::SemanticAction;
 use incular_widgets::internal::{ActionSurface, Expanded};
 use incular_widgets::{
-    BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, GestureDetector,
-    HitTestBehavior, Positioned, Row, Semantics, SizedBox, Stack, Text, Widget,
+    Align, BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, GestureDetector,
+    HitTestBehavior, OverflowBox, Positioned, Row, Semantics, SizedBox, Stack, Text, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -71,21 +71,30 @@ impl Badge {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_theme(theme, None)
+        let on_error = theme.colors.accent_foreground;
+        self.build_with_theme(theme, on_error, None, TextDirection::Ltr)
     }
 
     fn build_with_theme(
         &self,
         theme: &ControlTheme,
+        on_error: Color,
         inherited: Option<&ComponentThemeData>,
+        direction: TextDirection,
     ) -> Widget {
         let inherited = inherited.cloned().unwrap_or_default();
         let badge: Widget = Container::new()
             .padding(
                 self.padding
                     .or(inherited.padding)
-                    .unwrap_or_else(|| EdgeInsets::symmetric(4.0, 2.0)),
+                    .unwrap_or_else(|| EdgeInsets::symmetric(4.0, 0.0)),
             )
+            .constraints(Constraints::new(
+                BADGE_LARGE_SIZE,
+                f32::INFINITY,
+                BADGE_LARGE_SIZE,
+                f32::INFINITY,
+            ))
             .decoration(
                 BoxDecoration::new()
                     .color(
@@ -97,24 +106,47 @@ impl Badge {
                     .border_radius(BorderRadius::circular(999.0)),
             )
             .child(
-                Text::new(self.label.clone())
-                    .style(theme.typography.caption.clone())
-                    .color(
-                        self.foreground_color
-                            .or(inherited.foreground_color)
-                            .unwrap_or(theme.colors.accent_foreground),
-                    ),
+                Align::new(
+                    Alignment::CENTER,
+                    Text::new(self.label.clone())
+                        .style(theme.typography.caption.clone())
+                        .color(
+                            self.foreground_color
+                                .or(inherited.foreground_color)
+                                .unwrap_or(on_error),
+                        ),
+                )
+                .width_factor(1.0)
+                .height_factor(1.0),
             )
             .into();
 
-        match self.child.clone() {
-            Some(child) => Stack::new([child, Positioned::new(badge).top(0.0).right(0.0).into()])
-                .clip_behavior(Clip::None)
-                .into(),
-            None => badge,
-        }
+        let Some(child) = self.child.clone() else {
+            return badge;
+        };
+        // Flutter's `_RenderBadge`: the label starts `largeSize` before the
+        // child's end corner plus an offset of (4, 4), centered on that
+        // height, and grows past the child. An empty box at that point holds
+        // it, as its size is not known here.
+        let label = OverflowBox::new(badge)
+            .min_width(0.0)
+            .max_width(f32::INFINITY)
+            .min_height(0.0)
+            .max_height(f32::INFINITY)
+            .alignment(Alignment::CENTER_LEFT);
+        let label = Positioned::new(label).top(4.0).width(0.0).height(0.0);
+        let label = match direction {
+            TextDirection::Ltr => label.right(BADGE_LARGE_SIZE - 4.0),
+            TextDirection::Rtl => label.left(-4.0),
+        };
+        Stack::new([child, label.into()])
+            .clip_behavior(Clip::None)
+            .into()
     }
 }
+
+/// `_BadgeDefaultsM3.largeSize`, the least height and width of a label.
+const BADGE_LARGE_SIZE: f32 = 16.0;
 
 impl From<Badge> for Widget {
     fn from(value: Badge) -> Self {
@@ -123,7 +155,12 @@ impl From<Badge> for Widget {
             let surfaces = context.depend_on_shared::<SurfaceComponentThemes>();
             value.build_with_theme(
                 &current_control_theme(context),
+                crate::catalog::theme_of(context)
+                    .core()
+                    .color_scheme
+                    .on_error,
                 surfaces.as_ref().map(|themes| &themes.badge_theme),
+                context.text_direction().unwrap_or_default(),
             )
         }))
     }

@@ -18,6 +18,8 @@ mod migrated_tests;
 mod resize_rebuilds;
 #[path = "theme_defaults.rs"]
 mod theme_defaults;
+#[path = "toggle_content.rs"]
+mod toggle_content;
 #[path = "w7_compound_controls.rs"]
 mod w7_compound_controls;
 #[path = "w7_form_text.rs"]

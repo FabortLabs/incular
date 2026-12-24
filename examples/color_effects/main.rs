@@ -2,7 +2,7 @@
 use incular::material::RawMaterialButton;
 use incular::prelude::*;
 use incular::time::Instant;
-use incular::widgets::internal::{Blend, ColorFilterController, Effects, TranslationController};
+use incular::widgets::internal::{Blend, ColorFilterController, Effects};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 fn gradient() -> LinearGradient {
@@ -47,10 +47,6 @@ pub(crate) mod simulations;
 fn main() {
     let saturation = ColorFilterController::new(ColorFilter::saturate(0.));
     let animate_target = Rc::new(Cell::new(false));
-    let overlap = TranslationController::new();
-    overlap.set_offset(Offset::new(-92., 0.));
-    let second_overlap = TranslationController::new();
-    second_overlap.set_offset(Offset::new(-184., 0.));
     let image = ImageHandle::from_rgba8(
         2,
         2,
@@ -77,7 +73,7 @@ fn main() {
                     Text::new("Straight-RGBA color matrices over premultiplied retained textures")
                         .color(DEMO_TEXT)
                         .into(),
-                    Widget::from(Row::new(Vec::<Widget>::from([
+                    Wrap::new(Vec::<Widget>::from([
                         card("Original", Color::rgba(70, 125, 230, 255)),
                         ColorFiltered::new(
                             ColorFilter::grayscale(1.),
@@ -89,8 +85,11 @@ fn main() {
                             card("Sepia", Color::rgba(230, 120, 80, 255)),
                         )
                         .into(),
-                    ]))),
-                    Widget::from(Row::new(Vec::<Widget>::from([
+                    ]))
+                    .spacing(8.)
+                    .run_spacing(8.)
+                    .into(),
+                    Wrap::new(Vec::<Widget>::from([
                         ColorFiltered::controlled(
                             saturation.clone(),
                             card("Animated saturation", Color::rgba(220, 90, 170, 255)),
@@ -101,31 +100,42 @@ fn main() {
                             card("High contrast", Color::rgba(100, 170, 230, 255)),
                         )
                         .into(),
-                    ]))),
+                    ]))
+                    .spacing(8.)
+                    .run_spacing(8.)
+                    .into(),
                     Text::new("Blend modes: overlapping transparent groups")
                         .color(DEMO_TEXT)
                         .into(),
-                    Widget::from(Row::new(Vec::<Widget>::from([
-                        card("Destination", Color::rgba(240, 80, 80, 230)),
-                        Widget::translate(
-                            overlap.clone(),
-                            Blend::new(
+                    // Each card starts under the end of the one before it.
+                    SizedBox::new()
+                        .width(326.)
+                        .height(62.)
+                        .child(Stack::new([
+                            Widget::from(
+                                Positioned::new(card("Destination", Color::rgba(240, 80, 80, 230)))
+                                    .left(0.),
+                            ),
+                            Positioned::new(Blend::new(
                                 BlendMode::Multiply,
                                 card("Multiply", Color::rgba(80, 120, 240, 190)),
-                            )
+                            ))
+                            .left(78.)
                             .into(),
-                        ),
-                        Widget::translate(
-                            second_overlap.clone(),
-                            Blend::new(
+                            Positioned::new(Blend::new(
                                 BlendMode::Screen,
                                 card("Screen", Color::rgba(80, 230, 180, 170)),
-                            )
+                            ))
+                            .left(156.)
                             .into(),
-                        ),
-                    ]))),
-                    Widget::from(Row::new(Vec::<Widget>::from([
-                        Image::new(image.clone()).width(70.).height(70.).into(),
+                        ]))
+                        .into(),
+                    Wrap::new(Vec::<Widget>::from([
+                        Image::new(image.clone())
+                            .width(70.)
+                            .height(70.)
+                            .fit(BoxFit::Fill)
+                            .into(),
                         Blend::new(
                             BlendMode::Overlay,
                             card("Overlay", Color::rgba(250, 180, 70, 180)),
@@ -136,11 +146,14 @@ fn main() {
                             card("Difference", Color::rgba(90, 220, 240, 180)),
                         )
                         .into(),
-                    ]))),
+                    ]))
+                    .spacing(8.)
+                    .run_spacing(8.)
+                    .into(),
                     Text::new("Effect ordering: blur → grayscale versus grayscale → blur")
                         .color(DEMO_TEXT)
                         .into(),
-                    Widget::from(Row::new(Vec::<Widget>::from([
+                    Wrap::new(Vec::<Widget>::from([
                         Effects::new(card("blur then grayscale", gradient()))
                             .blur(5.)
                             .color_filter(ColorFilter::grayscale(1.))
@@ -149,7 +162,10 @@ fn main() {
                             .color_filter(ColorFilter::grayscale(1.))
                             .blur(5.)
                             .build(),
-                    ]))),
+                    ]))
+                    .spacing(8.)
+                    .run_spacing(8.)
+                    .into(),
                     RawMaterialButton::new("Animate saturation")
                         .on_press(move || {
                             let target = if animate_target_for_button.get() {
@@ -172,7 +188,7 @@ fn main() {
                 .alignment(Alignment::TOP_LEFT)
                 .child(DefaultTextStyle::new(
                     TextStyle::new().color(DEMO_TEXT),
-                    content,
+                    SingleChildScrollView::new(content),
                 ))
                 .into()
         };

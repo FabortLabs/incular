@@ -6,6 +6,8 @@
 mod app_bar_system_overlay_style;
 #[path = "app_bar_toolbar.rs"]
 mod app_bar_toolbar;
+#[path = "badge_defaults.rs"]
+mod badge_defaults;
 #[path = "button_defaults.rs"]
 mod button_defaults;
 #[path = "card_defaults.rs"]

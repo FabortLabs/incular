@@ -178,7 +178,7 @@ impl StudioState {
                 "lib_rs",
                 "lib.rs",
                 "src/lib.rs",
-                "pub mod state;\npub mod views;\npub mod theme;\n\n/// Returns framework version\npub fn version() -> &'static str {\n    \"0.1.0 (Flutter 3.47 Baseline)\"\n}\n",
+                "pub mod state;\npub mod views;\npub mod theme;\n\n/// Returns framework version\npub fn version() -> &'static str {\n    \"0.1.0 (Flutter 3.50 baseline)\"\n}\n",
             ),
             DocumentTab::new(
                 "cargo_toml",

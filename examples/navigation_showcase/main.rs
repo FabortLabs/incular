@@ -82,7 +82,7 @@ fn main() {
                     .color(Color::rgba(225, 232, 248, 255))
                     .into(),
                     current.presented_child(),
-                    Widget::from(Row::new(Vec::<Widget>::from([
+                    Wrap::new(Vec::<Widget>::from([
                         RawMaterialButton::new("Push fade + slide")
                             .on_press(move || {
                                 let opacity = OpacityController::new();
@@ -147,16 +147,22 @@ fn main() {
                                 rerender_after_pop.update(|value| *value += 1);
                             })
                             .into(),
-                    ]))),
+                    ]))
+                    .spacing(8.)
+                    .run_spacing(8.)
+                    .into(),
                 ])))];
 
                 for entry in entries {
                     if let Some(barrier) = entry.barrier {
-                        layers.push(Widget::box_(Size::new(560., 430.), barrier.color));
+                        layers.push(Positioned::fill(Container::new().color(barrier.color)).into());
                     }
                     layers.push(entry.child);
                 }
-                Widget::from(Stack::aligned(Alignment::CENTER, layers))
+                // Fill the window, so a barrier covers all of it.
+                Stack::aligned(Alignment::CENTER, layers)
+                    .fit(StackFit::Expand)
+                    .into()
             };
             Container::new()
                 .background(Color::rgba(35, 25, 39, 255))

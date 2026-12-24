@@ -861,9 +861,15 @@ impl InputDecorator {
                 || !self.is_empty
                 || decoration.floating_label_behavior == Some(FloatingLabelBehavior::Always))
         {
-            content.push(Widget::from(
-                Text::new(label).style(decoration.label_style.unwrap_or_default()),
-            ));
+            let label = Text::new(label).style(decoration.label_style.unwrap_or_default());
+            content.push(match decoration.floating_label_alignment {
+                Some(FloatingLabelAlignment::Center) => {
+                    incular_widgets::Row::new([Widget::from(label)])
+                        .main_axis_alignment(incular_config::MainAxisAlignment::Center)
+                        .into()
+                }
+                _ => label.into(),
+            });
         }
         let mut row = Vec::with_capacity(5);
         if let Some(icon) = decoration.prefix_icon {
@@ -913,7 +919,10 @@ impl InputDecorator {
         let inner: Widget = if content.len() == 1 {
             content.remove(0)
         } else {
-            incular_widgets::Column::new(content).spacing(4.0).into()
+            incular_widgets::Column::new(content)
+                .spacing(4.0)
+                .cross_axis_alignment(incular_config::CrossAxisAlignment::Start)
+                .into()
         };
         let mut result = Container::new()
             .padding(padding)

@@ -57,7 +57,7 @@ Legitimate deep trees use segmented stack growth at recursive traversal
 boundaries, so a finite hierarchy is not mistaken for a cycle and does not
 exhaust the native UI-thread stack.
 
-This crate implements the deployable, curated subset of Flutter 3.47.1
+This crate implements the deployable, curated subset of Flutter 3.50
 `widgets.dart` vocabulary:
 declarative widget descriptors, retained reconciliation, renderer-neutral
 layout/composition, editing, scrolling, focus, gestures, navigation, and

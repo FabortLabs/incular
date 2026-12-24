@@ -182,6 +182,13 @@ fn main() {
                 } else {
                     "Details is selected. Click Overview to switch back."
                 });
+                let tab_variant = |index| {
+                    if tab == index {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Ghost
+                    }
+                };
                 let selected_tab_signal = selected_tab.clone();
                 let tabs = ControlsCard::new(
                     Column::new([
@@ -192,7 +199,7 @@ fn main() {
                             Row::new([
                                 Widget::from(
                                     ControlButton::new("Overview")
-                                        .style(ButtonStyle::new().variant(ButtonVariant::Primary))
+                                        .style(ButtonStyle::new().variant(tab_variant(0)))
                                         .on_click({
                                             let selected = selected_tab_signal.clone();
                                             move || {
@@ -202,7 +209,7 @@ fn main() {
                                 ),
                                 Widget::from(
                                     ControlButton::new("Details")
-                                        .style(ButtonStyle::new().variant(ButtonVariant::Ghost))
+                                        .style(ButtonStyle::new().variant(tab_variant(1)))
                                         .on_click({
                                             let selected = selected_tab.clone();
                                             move || {

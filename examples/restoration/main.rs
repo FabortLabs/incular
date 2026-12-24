@@ -231,7 +231,7 @@ fn main() {
                                 "Counter: {count_value}   •   route stack: {route_depth}"
                             ))
                             .into(),
-                            Widget::from(Row::new(Vec::<Widget>::from([
+                            Wrap::new(Vec::<Widget>::from([
                                 RawMaterialButton::new("Increment persistent counter")
                                     .on_press({
                                         let count = count.clone();
@@ -259,14 +259,17 @@ fn main() {
                                         move || restoration.reset()
                                     })
                                     .into(),
-                            ]))),
+                            ]))
+                            .spacing(8.)
+                            .run_spacing(8.)
+                            .into(),
                             TextField::new(editor)
                                 .multiline(true)
                                 .placeholder("Persistent text")
                                 .size(Size::new(720., 92.))
                                 .into(),
                             current.presented_child(),
-                            Widget::from(Row::new(Vec::<Widget>::from([
+                            Wrap::new(Vec::<Widget>::from([
                                 RawMaterialButton::new("Push restorable details")
                                     .on_press({
                                         let registry = registry_for_build.clone();
@@ -306,7 +309,10 @@ fn main() {
                                 RawMaterialButton::new("Flush snapshot")
                                     .on_press(move || restoration.flush())
                                     .into(),
-                            ]))),
+                            ]))
+                            .spacing(8.)
+                            .run_spacing(8.)
+                            .into(),
                             SizedBox::from_size(Size::new(720., 220.))
                                 .child(ScrollView::vertical(
                                     scroll,
@@ -320,7 +326,7 @@ fn main() {
                 Container::new()
                     .background(Color::rgba(30, 27, 25, 255))
                     .alignment(Alignment::TOP_LEFT)
-                    .child(content)
+                    .child(SingleChildScrollView::new(content))
                     .into()
             };
             Directionality::new(TextDirection::Ltr, root).into()

@@ -68,7 +68,7 @@ fn main() {
                         })
                         .into(),
                     Text::new("Gaussian blur").color(DEMO_TEXT).into(),
-                    Widget::from(Row::new(Vec::<Widget>::from([
+                    Wrap::new(Vec::<Widget>::from([
                         DropShadow::controlled(
                             shadow_controller.clone(),
                             DecoratedBox::new(Text::new("sharp card").color(Color::WHITE))
@@ -85,14 +85,21 @@ fn main() {
                                 .radius(12.),
                         )
                         .into(),
-                    ]))),
+                    ]))
+                    .spacing(16.)
+                    .run_spacing(16.)
+                    .into(),
                     Text::new("Blurred image and mixed subtree")
                         .color(DEMO_TEXT)
                         .into(),
                     Blur::new(
                         7.,
                         Widget::from(Row::new(Vec::<Widget>::from([
-                            Image::new(image.clone()).width(70.).height(70.).into(),
+                            Image::new(image.clone())
+                                .width(70.)
+                                .height(70.)
+                                .fit(BoxFit::Fill)
+                                .into(),
                             Icon::new(icons::plus())
                                 .size(64.)
                                 .brush(Color::rgba(255, 235, 130, 255))
@@ -113,7 +120,7 @@ fn main() {
                         .radius(14.),
                     )
                     .into(),
-                    Widget::from(Row::new(Vec::<Widget>::from([
+                    Wrap::new(Vec::<Widget>::from([
                         RawMaterialButton::new("Animate blur")
                             .on_press(move || {
                                 let target = if blur_target_button.get() { 2. } else { 18. };
@@ -136,7 +143,10 @@ fn main() {
                                 );
                             })
                             .into(),
-                    ]))),
+                    ]))
+                    .spacing(8.)
+                    .run_spacing(8.)
+                    .into(),
                 ])))
             };
             Container::new()
@@ -144,7 +154,7 @@ fn main() {
                 .alignment(Alignment::TOP_LEFT)
                 .child(DefaultTextStyle::new(
                     TextStyle::new().color(DEMO_TEXT),
-                    content,
+                    SingleChildScrollView::new(content),
                 ))
                 .into()
         };

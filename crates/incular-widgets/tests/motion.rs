@@ -671,6 +671,14 @@ fn lints_flag_shadowed_states_and_unkeyed_layout() {
         ordered.lints(true).is_empty(),
         "hovered then pressed is fine"
     );
+    let overridden = Motion::new()
+        .dragging(|p| p.scale(1.02))
+        .hovered(|p| p.scale(1.05))
+        .dragging(|p| p.scale(1.1));
+    assert!(
+        overridden.lints(true).is_empty(),
+        "the last dragging pose wins over hovered"
+    );
     assert_eq!(
         Motion::new().layout().lints(false),
         vec![MotionLint::UnkeyedLayout]

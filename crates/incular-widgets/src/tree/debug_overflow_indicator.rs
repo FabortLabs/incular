@@ -195,7 +195,7 @@ impl WidgetTree {
                     let phase = self.overflow_canvas_phase(id);
                     self.set_debug_overflow_phase(id, Some(phase));
                     self.paint_overflow_side(side, overflow.pixels, size, phase, out);
-                    self.publish_flex_overflow_on_paint(id);
+                    self.publish_flex_overflow_on_paint(id, size);
                 }
             }
             RenderKind::Unconstrained {
@@ -230,13 +230,16 @@ impl WidgetTree {
                     for (side, pixels) in sides.into_iter().filter(|(_, pixels)| *pixels > 0.) {
                         self.paint_overflow_side(side, pixels, size, phase, out);
                     }
-                    self.publish_constraint_overflow(ConstraintOverflowDiagnostic {
-                        render: id,
-                        left,
-                        top,
-                        bottom,
-                        right,
-                    });
+                    self.publish_constraint_overflow(
+                        ConstraintOverflowDiagnostic {
+                            render: id,
+                            left,
+                            top,
+                            bottom,
+                            right,
+                        },
+                        size,
+                    );
                 }
             }
             _ => {}

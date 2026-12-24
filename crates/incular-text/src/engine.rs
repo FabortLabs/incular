@@ -1089,14 +1089,42 @@ fn system_font_collection() -> parley::fontique::Collection {
     SYSTEM_FONTS.with_borrow_mut(|cached| match cached {
         Some((found_at, collection)) if *found_at == revision => collection.clone(),
         _ => {
-            let collection = Collection::new(CollectionOptions {
+            #[cfg_attr(
+                not(target_os = "windows"),
+                expect(unused_mut, reason = "only Windows adds fallbacks")
+            )]
+            let mut collection = Collection::new(CollectionOptions {
                 system_fonts: true,
                 ..Default::default()
             });
+            #[cfg(target_os = "windows")]
+            add_symbol_fallback(&mut collection);
             *cached = Some((revision, collection.clone()));
             collection
         }
     })
+}
+
+/// Lets text in the scripts Segoe UI covers fall back to Segoe UI Symbol.
+///
+/// Symbols such as `⚙` and `✎` belong to no script. Fontique asks
+/// DirectWrite for one fallback family per script, from a sample of its
+/// letters, which never names the font with the symbols; DirectWrite's own
+/// fallback, by character, does.
+#[cfg(target_os = "windows")]
+fn add_symbol_fallback(collection: &mut parley::fontique::Collection) {
+    use parley::fontique::Script;
+
+    let Some(symbols) = collection.family_id("Segoe UI Symbol") else {
+        return;
+    };
+    for script in [*b"Zyyy", *b"Latn", *b"Grek", *b"Cyrl"] {
+        let script = Script::from_bytes(script);
+        // Looking the system's family up first keeps it ahead of the symbols.
+        let mut families: Vec<_> = collection.fallback_families(script).collect();
+        families.push(symbols);
+        collection.set_fallbacks(script, families.into_iter());
+    }
 }
 
 /// Registers a TrueType/OpenType font with every [`TextEngine`] on the

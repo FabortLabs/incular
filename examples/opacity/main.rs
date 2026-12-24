@@ -114,6 +114,7 @@ fn main() {
                             Image::new(image.clone())
                                 .width(56.)
                                 .height(56.)
+                                .fit(BoxFit::Fill)
                                 .sampling(ImageSampling::Nearest)
                                 .into(),
                             Text::new("Cached group")
@@ -152,7 +153,7 @@ fn main() {
                 .alignment(Alignment::TOP_LEFT)
                 .child(DefaultTextStyle::new(
                     TextStyle::new().color(DEMO_TEXT),
-                    content,
+                    SingleChildScrollView::new(content),
                 ))
                 .into()
         };

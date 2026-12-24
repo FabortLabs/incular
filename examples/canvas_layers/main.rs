@@ -165,7 +165,7 @@ fn main() {
         Container::new()
             .background(DEMO_CANVAS)
             .alignment(Alignment::TOP_LEFT)
-            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), content))
+            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), SingleChildScrollView::new(content)))
             .into()
         };
         Directionality::new(TextDirection::Ltr, root).into()

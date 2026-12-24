@@ -31,6 +31,7 @@ fn resolved_control_theme(
     controls.switch.active_thumb_size = 24.0;
     controls.checkbox.radius = 2.0;
     controls.slider.track_height = 4.0;
+    controls.slider.radius = 2.0;
     controls.slider.thumb_size = 20.0;
     let selection = context.depend_on_shared::<crate::material_theme::SelectionControlThemes>();
     if let Some(selection) = selection.as_ref() {
@@ -49,10 +50,23 @@ fn resolved_control_theme(
         }
         if let Some(height) = selection.slider_theme.track_height {
             controls.slider.track_height = height.max(1.0);
+            controls.slider.radius = controls.slider.track_height * 0.5;
         }
         if let Some(size) = selection.slider_theme.thumb_size {
             controls.slider.thumb_size = size.max(1.0);
         }
     }
     (controls, selection)
+}
+
+/// `_SliderDefaultsM3Year2023.thumbColor` and `disabledThumbColor`.
+fn default_thumb_color(
+    colors: &incular_controls::ControlColors,
+    enabled: bool,
+) -> incular_core::Color {
+    if enabled {
+        colors.accent
+    } else {
+        colors.disabled_foreground
+    }
 }

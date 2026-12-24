@@ -118,7 +118,7 @@ fn main() {
                 .alignment(Alignment::TOP_LEFT)
                 .child(DefaultTextStyle::new(
                     TextStyle::new().color(DEMO_TEXT),
-                    content,
+                    SingleChildScrollView::new(content),
                 ))
                 .into()
         };

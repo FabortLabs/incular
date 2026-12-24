@@ -100,6 +100,8 @@ mod spans;
 mod style;
 #[path = "style_default_allocations.rs"]
 mod style_default_allocations;
+#[path = "symbol_fallback.rs"]
+mod symbol_fallback;
 #[path = "text_style_apply.rs"]
 mod text_style_apply;
 #[path = "text_style_nullable_tween.rs"]

@@ -63,32 +63,44 @@ fn main() {
 
             let sidebar = Container::new()
                 .width(182.0)
-                .padding(EdgeInsets::all(18.0))
                 .color(theme.colors.surface)
                 .child(
-                    Column::new([
-                        Widget::from(Text::new("INCULAR").style(theme.typography.caption.clone())),
-                        Widget::from(Text::new("Controls").style(theme.typography.title.clone())),
-                        Widget::from(SizedBox::new().height(20.0)),
-                        Widget::from(Text::new("Inputs").style(theme.typography.caption.clone())),
-                        Widget::from(GhostButton::new("Text fields")),
-                        Widget::from(GhostButton::new("Selection")),
-                        Widget::from(SizedBox::new().height(10.0)),
-                        Widget::from(
-                            Text::new("Navigation").style(theme.typography.caption.clone()),
-                        ),
-                        Widget::from(GhostButton::new("Buttons")),
-                        Widget::from(GhostButton::new("Tabs & sliders")),
-                        Widget::from(SizedBox::new().height(10.0)),
-                        Widget::from(Text::new("Feedback").style(theme.typography.caption.clone())),
-                        Widget::from(GhostButton::new("Progress & meter")),
-                        Widget::from(GhostButton::new("Toasts")),
-                        Widget::from(SizedBox::new().height(10.0)),
-                        Widget::from(Text::new("Display").style(theme.typography.caption.clone())),
-                        Widget::from(GhostButton::new("Cards & avatars")),
-                        Widget::from(GhostButton::new("Scroll areas")),
-                    ])
-                    .spacing(6.0),
+                    SingleChildScrollView::new(
+                        Column::new([
+                            Widget::from(
+                                Text::new("INCULAR").style(theme.typography.caption.clone()),
+                            ),
+                            Widget::from(
+                                Text::new("Controls").style(theme.typography.title.clone()),
+                            ),
+                            Widget::from(SizedBox::new().height(20.0)),
+                            Widget::from(
+                                Text::new("Inputs").style(theme.typography.caption.clone()),
+                            ),
+                            Widget::from(GhostButton::new("Text fields")),
+                            Widget::from(GhostButton::new("Selection")),
+                            Widget::from(SizedBox::new().height(10.0)),
+                            Widget::from(
+                                Text::new("Navigation").style(theme.typography.caption.clone()),
+                            ),
+                            Widget::from(GhostButton::new("Buttons")),
+                            Widget::from(GhostButton::new("Tabs & sliders")),
+                            Widget::from(SizedBox::new().height(10.0)),
+                            Widget::from(
+                                Text::new("Feedback").style(theme.typography.caption.clone()),
+                            ),
+                            Widget::from(GhostButton::new("Progress & meter")),
+                            Widget::from(GhostButton::new("Toasts")),
+                            Widget::from(SizedBox::new().height(10.0)),
+                            Widget::from(
+                                Text::new("Display").style(theme.typography.caption.clone()),
+                            ),
+                            Widget::from(GhostButton::new("Cards & avatars")),
+                            Widget::from(GhostButton::new("Scroll areas")),
+                        ])
+                        .spacing(6.0),
+                    )
+                    .padding(EdgeInsets::all(18.0)),
                 );
 
             // 1. Button Suite

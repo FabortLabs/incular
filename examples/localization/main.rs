@@ -62,12 +62,15 @@ fn main() {
             let content: Widget = {
                 Padding::all(
                     28.,
-                    DecoratedBox::new(Text::new(detail.clone()).style(TextStyle {
-                        inherit: false,
-                        size: 20.,
-                        color: Color::rgba(242, 246, 255, 255),
-                        ..TextStyle::default()
-                    }))
+                    DecoratedBox::new(Padding::all(
+                        20.,
+                        Text::new(detail.clone()).style(TextStyle {
+                            inherit: false,
+                            size: 20.,
+                            color: Color::rgba(242, 246, 255, 255),
+                            ..TextStyle::default()
+                        }),
+                    ))
                     .background(DEMO_SURFACE)
                     .radius(16.),
                 )
@@ -78,7 +81,7 @@ fn main() {
                 .alignment(Alignment::TOP_LEFT)
                 .child(DefaultTextStyle::new(
                     TextStyle::new().color(DEMO_TEXT),
-                    content,
+                    SingleChildScrollView::new(content),
                 ))
                 .into()
         };

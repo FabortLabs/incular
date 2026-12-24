@@ -38,8 +38,13 @@ fn main() {
     let state = StudioState::new(&restoration, stress_tree_count);
 
     let state_for_builder = state.clone();
-    let app = Application::new(move |_cx| build_studio_app(&state_for_builder))
-        .expect("valid Incular Studio application");
+    let options = WindowOptions {
+        initial_logical_size: Size::new(1280.0, 800.0),
+        ..WindowOptions::new("Incular Studio")
+    };
+    let app =
+        Application::new_with_options(options, move |_cx| build_studio_app(&state_for_builder))
+            .expect("valid Incular Studio application");
 
     eprintln!("Launching Incular Studio...");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
