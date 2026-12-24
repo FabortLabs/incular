@@ -77,17 +77,31 @@ internal object IncularNative {
     /** A wheel or trackpad scroll at ([x], [y]); [dx] and [dy] are physical pixels, positive down and right. */
     @JvmStatic external fun nativeScroll(x: Float, y: Float, dx: Float, dy: Float, ageNanos: Long)
 
-    /** Physical-pixel system bar/cutout insets, then the soft keyboard's bottom inset. */
-    @JvmStatic external fun nativeInsets(left: Int, top: Int, right: Int, bottom: Int, imeBottom: Int)
+    /** What covers or splits the view, in physical pixels; [Viewport] builds the array. */
+    @JvmStatic external fun nativeViewport(values: IntArray)
 
     /**
-     * The system settings Flutter reports: dark mode, font scale, bold text, reduced motion (animator
-     * transition scale 0) and the locale tags in preference order, joined with commas.
+     * The user's settings: the bits [SystemSettings] sets, the font scale, how far a finger may
+     * drift before it drags, and the locale tags in preference order, joined with commas.
      */
-    @JvmStatic external fun nativeSettings(
-        dark: Boolean, textScale: Float, boldText: Boolean, reducedMotion: Boolean,
-        brieflyShowPassword: Boolean, locales: String,
-    )
+    @JvmStatic external fun nativeSettings(flags: Int, textScale: Float, touchSlop: Int, locales: String)
+
+    /** The user brought the system bars back, or they hid again. */
+    @JvmStatic external fun nativeSystemUiChanged(visible: Boolean)
+
+    /** Other apps' text actions, as [TextServices] encodes them. */
+    @JvmStatic external fun nativeProcessTextActions(actions: String)
+
+    /** The app opened for [token] answered; a null [text] means it changed nothing. */
+    @JvmStatic external fun nativeProcessTextResult(token: Long, succeeded: Boolean, text: String?)
+
+    @JvmStatic external fun nativeSpellCheckerAvailable(available: Boolean)
+
+    /** The misspelled words of the last checked text, as [TextServices] encodes them. */
+    @JvmStatic external fun nativeSpellingResults(results: String?)
+
+    /** A picture from the keyboard; returns whether the field took it. */
+    @JvmStatic external fun nativeKeyboardContent(client: Long, mimeType: String, uri: String, data: ByteArray): Boolean
 
     @JvmStatic external fun nativeMemoryWarning()
 
@@ -162,9 +176,53 @@ internal object IncularNative {
         activity?.window?.decorView?.performHapticFeedback(effect)
     }
 
-    /** Applies the style Rust asked for; see `IncularActivity.applySystemUiOverlayStyle`. */
     @JvmStatic fun setSystemUiOverlayStyle(statusIcons: Int, navIcons: Int, statusColor: Int, navColor: Int, flags: Int) {
-        activity?.applySystemUiOverlayStyle(statusIcons, navIcons, statusColor, navColor, flags)
+        activity?.systemBars?.setStyle(SystemBars.Style(statusIcons, navIcons, statusColor, navColor, flags))
+    }
+
+    /** One of [SystemBars]' modes. */
+    @JvmStatic fun setSystemUiMode(mode: Int) {
+        activity?.systemBars?.setMode(mode)
+    }
+
+    @JvmStatic fun setSystemUiOverlays(top: Boolean, bottom: Boolean) {
+        activity?.systemBars?.setOverlays(top, bottom)
+    }
+
+    @JvmStatic fun restoreSystemUi() {
+        activity?.systemBars?.restore()
+    }
+
+    /** An `ActivityInfo.SCREEN_ORIENTATION_*` value. */
+    @JvmStatic fun setRequestedOrientation(orientation: Int) {
+        activity?.requestedOrientation = orientation
+    }
+
+    @JvmStatic fun setTaskDescription(label: String?, color: Int) {
+        activity?.systemBars?.setTaskDescription(label, color)
+    }
+
+    @JvmStatic fun contentSensitivity(): Int = activity?.systemBars?.contentSensitivity ?: -1
+
+    @JvmStatic fun setContentSensitivity(sensitivity: Int) {
+        activity?.systemBars?.contentSensitivity = sensitivity
+    }
+
+    @JvmStatic fun setPointerIcon(type: Int) {
+        activity?.systemBars?.setPointerIcon(type)
+    }
+
+    /** Starts a spell check; `nativeSpellingResults` answers. False when there is no checker. */
+    @JvmStatic fun checkSpelling(locale: String, text: String): Boolean =
+        activity?.textServices?.checkSpelling(locale, text) == true
+
+    @JvmStatic fun processText(token: Long, id: String, text: String, readOnly: Boolean) {
+        activity?.textServices?.processText(token, id, text, readOnly)
+            ?: nativeProcessTextResult(token, false, null)
+    }
+
+    @JvmStatic fun shareText(text: String) {
+        activity?.textServices?.share(text)
     }
 
     @JvmStatic fun finishAfterDeferredBack() {
@@ -173,8 +231,8 @@ internal object IncularNative {
 
     internal fun isCurrentInput(view: IncularInputView): Boolean = input === view
 
-    @JvmStatic fun showTextInput(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
-        input?.attach(client, inputType, imeOptions, text, selStart, selEnd, compStart, compEnd, languageTags)
+    @JvmStatic fun showTextInput(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?, contentTypes: String?) {
+        input?.attach(client, inputType, imeOptions, text, selStart, selEnd, compStart, compEnd, languageTags, contentTypes)
     }
 
     @JvmStatic fun updateTextInput(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) {

@@ -5,7 +5,10 @@
 //! functions use Java's modified UTF-8, which encodes emoji as surrogate
 //! pairs that are not valid UTF-8.
 
-use jni_sys::{JNI_OK, JNI_VERSION_1_6, JNIEnv, JavaVM, jboolean, jclass, jint, jstring, jvalue};
+use jni_sys::{
+    JNI_OK, JNI_VERSION_1_6, JNIEnv, JavaVM, jboolean, jbyteArray, jclass, jint, jintArray,
+    jstring, jvalue,
+};
 use std::{
     ffi::{CStr, c_void},
     sync::atomic::{AtomicPtr, Ordering},
@@ -61,12 +64,14 @@ pub(super) enum Arg<'a> {
 enum Returns {
     Void,
     Bool,
+    Int,
     String,
 }
 
 enum Value {
     Void,
     Bool(bool),
+    Int(i32),
     String(Option<String>),
 }
 
@@ -116,6 +121,12 @@ fn call(name: &CStr, signature: &CStr, args: &[Arg<'_>], returns: Returns) -> Op
             Returns::Bool => Value::Bool(
                 (table.CallStaticBooleanMethodA?)(env, class, method, values.as_ptr()) != 0,
             ),
+            Returns::Int => Value::Int((table.CallStaticIntMethodA?)(
+                env,
+                class,
+                method,
+                values.as_ptr(),
+            )),
             Returns::String => {
                 let string = (table.CallStaticObjectMethodA?)(env, class, method, values.as_ptr());
                 let text = string_from_java(env, string);
@@ -149,7 +160,14 @@ pub(super) fn call_bool(name: &CStr, signature: &CStr, args: &[Arg<'_>]) -> bool
 pub(super) fn call_string(name: &CStr, signature: &CStr, args: &[Arg<'_>]) -> Option<String> {
     match call(name, signature, args, Returns::String)? {
         Value::String(text) => text,
-        Value::Void | Value::Bool(_) => None,
+        Value::Void | Value::Bool(_) | Value::Int(_) => None,
+    }
+}
+
+pub(super) fn call_int(name: &CStr, signature: &CStr, args: &[Arg<'_>]) -> Option<i32> {
+    match call(name, signature, args, Returns::Int)? {
+        Value::Int(value) => Some(value),
+        Value::Void | Value::Bool(_) | Value::String(_) => None,
     }
 }
 
@@ -207,5 +225,52 @@ pub(super) unsafe fn string_from_java(env: *mut JNIEnv, string: jstring) -> Opti
         let mut units = vec![0_u16; usize::try_from(length).ok()?];
         (table.GetStringRegion?)(env, string, 0, length, units.as_mut_ptr());
         Some(String::from_utf16_lossy(&units))
+    }
+}
+
+/// Copies a Java `int[]`; empty for null or on a JNI failure.
+///
+/// # Safety
+///
+/// `env` is the calling thread's environment and `array` null or a valid
+/// `int[]` reference.
+pub(super) unsafe fn ints_from_java(env: *mut JNIEnv, array: jintArray) -> Vec<jint> {
+    if array.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: guaranteed by the caller; the buffer holds `length` values.
+    unsafe {
+        let table = &**env;
+        let (Some(length), Some(copy)) = (table.GetArrayLength, table.GetIntArrayRegion) else {
+            return Vec::new();
+        };
+        let length = length(env, array);
+        let mut values = vec![0; usize::try_from(length).unwrap_or(0)];
+        copy(env, array, 0, length, values.as_mut_ptr());
+        values
+    }
+}
+
+/// Copies a Java `byte[]`; empty for null or on a JNI failure.
+///
+/// # Safety
+///
+/// `env` is the calling thread's environment and `array` null or a valid
+/// `byte[]` reference.
+pub(super) unsafe fn bytes_from_java(env: *mut JNIEnv, array: jbyteArray) -> Vec<u8> {
+    if array.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: guaranteed by the caller; the buffer holds `length` bytes, and
+    // Java's signed bytes have the same layout as `u8`.
+    unsafe {
+        let table = &**env;
+        let (Some(length), Some(copy)) = (table.GetArrayLength, table.GetByteArrayRegion) else {
+            return Vec::new();
+        };
+        let length = length(env, array);
+        let mut values = vec![0_u8; usize::try_from(length).unwrap_or(0)];
+        copy(env, array, 0, length, values.as_mut_ptr().cast());
+        values
     }
 }

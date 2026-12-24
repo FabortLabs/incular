@@ -5,20 +5,23 @@
 //! Choreographer callback and the looper wake callback run on that thread,
 //! and none of them re-enters another while it holds the engine.
 
-use incular_config::Brightness;
 use incular_core::{
     NormalizedPressure, PointerDeviceKind, PointerPhase, SECONDARY_POINTER_BUTTON, StylusMetadata,
     StylusOrientation, TERTIARY_POINTER_BUTTON,
     time::{Duration, Instant},
 };
-use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, ScrollSample, TouchSample};
+use incular_mobile::{
+    MobileEngine, MobileEnvironment, MobileFeedback, MouseCursor, ScrollSample,
+    SystemChromeCommand, TouchSample,
+};
 use incular_platform::{
-    PhysicalSize, SystemUiOverlayStyle, TextInputCommand, canonicalize_system_locales,
+    PhysicalSize, ProcessTextRequest, SystemUiOverlayStyle, TextInputCommand,
+    TextSelectionActionRequest, canonicalize_system_locales,
 };
 use incular_runtime::RuntimeWake;
 use jni_sys::{
     JNI_ERR, JNI_OK, JNI_VERSION_1_6, JNIEnv, JNINativeMethod, JavaVM, jboolean, jclass, jfloat,
-    jint, jlong, jobject, jstring,
+    jint, jintArray, jlong, jobject, jstring,
 };
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{
@@ -33,12 +36,16 @@ use std::{
     sync::Arc,
 };
 
-use crate::back_bridge::{self, ActivityLifecycle, BackOwnership};
+use crate::{
+    activity_reports::{SettingsReport, ViewportReport},
+    back_bridge::{self, ActivityLifecycle, BackOwnership},
+};
 
 mod feedback;
 mod java;
 mod system_chrome;
 mod text_input;
+mod text_services;
 
 unsafe extern "C" {
     /// The C entry point rustc generates for the app's binary. The app is
@@ -52,32 +59,22 @@ struct AndroidShell {
     /// Read end of the wake socket, polled by the main looper.
     wake_reader: UnixStream,
     density: f32,
-    /// The last system bar, cutout and keyboard insets in physical pixels
-    /// (`left, top, right, bottom, ime_bottom`). They are kept unscaled because
-    /// the activity reports them before the surface reports the density.
-    physical_insets: [jint; 5],
+    /// Kept as reported: the activity sends both before the surface tells the
+    /// density they are scaled by.
+    viewport: ViewportReport,
+    settings: Option<SettingsReport>,
     environment: MobileEnvironment,
     back_ownership: BackOwnership,
     lifecycle: ActivityLifecycle,
 }
 
 impl AndroidShell {
-    /// Converts the physical insets with the current density and republishes
-    /// the environment.
-    fn publish_insets(&mut self) {
-        let scale = self.density.max(f32::EPSILON);
-        let logical = |value: jint| value.max(0) as f32 / scale;
-        let [left, top, right, bottom, ime_bottom] = self.physical_insets;
-        self.environment.view_padding = incular_config::EdgeInsets {
-            left: logical(left),
-            top: logical(top),
-            right: logical(right),
-            bottom: logical(bottom),
-        };
-        self.environment.view_insets = incular_config::EdgeInsets {
-            bottom: logical(ime_bottom),
-            ..incular_config::EdgeInsets::default()
-        };
+    /// Scales what the activity reported and republishes the environment.
+    fn publish_environment(&mut self) {
+        self.viewport.apply(self.density, &mut self.environment);
+        if let Some(settings) = self.settings {
+            settings.apply(self.density, &mut self.environment);
+        }
         self.engine.set_environment(self.environment.clone());
     }
 }
@@ -115,6 +112,10 @@ struct PlatformRequests {
     feedback: Vec<MobileFeedback>,
     start_stylus_handwriting: bool,
     system_ui_overlay_style: Option<SystemUiOverlayStyle>,
+    system_chrome: Vec<SystemChromeCommand>,
+    selection_actions: Vec<TextSelectionActionRequest>,
+    process_text: Vec<ProcessTextRequest>,
+    cursor: Option<MouseCursor>,
     back_ownership: Option<bool>,
     deferred_host_back: bool,
 }
@@ -126,6 +127,10 @@ impl PlatformRequests {
             feedback: shell.engine.take_feedback(),
             start_stylus_handwriting: shell.engine.take_android_stylus_handwriting_start(),
             system_ui_overlay_style: shell.engine.take_system_ui_overlay_style(),
+            system_chrome: shell.engine.take_system_chrome_commands(),
+            selection_actions: shell.engine.take_text_selection_actions(),
+            process_text: shell.engine.take_process_text_requests(),
+            cursor: shell.engine.take_mouse_cursor(),
             back_ownership: None,
             deferred_host_back: shell.engine.take_deferred_host_back(),
         }
@@ -139,7 +144,19 @@ impl PlatformRequests {
         }
         feedback::apply(self.feedback);
         if let Some(style) = self.system_ui_overlay_style {
-            system_chrome::apply(style);
+            system_chrome::apply_style(style);
+        }
+        for command in self.system_chrome {
+            system_chrome::apply(command);
+        }
+        for action in &self.selection_actions {
+            text_services::perform(action);
+        }
+        for request in self.process_text {
+            text_services::process(&request);
+        }
+        if let Some(cursor) = self.cursor {
+            system_chrome::show_cursor(cursor);
         }
         if let Some(handles) = self.back_ownership {
             java::call_void(
@@ -449,12 +466,16 @@ extern "system" fn native_create(
     engine.set_android_stylus_handwriting_query(|| {
         java::call_bool(c"isScribeAvailable", c"()Z", &[])
     });
+    if let Some(sensitivity) = system_chrome::content_sensitivity() {
+        engine.set_content_sensitivity(sensitivity);
+    }
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(AndroidShell {
             engine,
             wake_reader,
             density: 1.0,
-            physical_insets: [0; 5],
+            viewport: ViewportReport::default(),
+            settings: None,
             environment: MobileEnvironment::default(),
             back_ownership: BackOwnership::default(),
             lifecycle: ActivityLifecycle::default(),
@@ -484,7 +505,7 @@ extern "system" fn native_surface_created(
             PhysicalSize::new(width.max(0) as u32, height.max(0) as u32),
             f64::from(density),
         );
-        shell.publish_insets();
+        shell.publish_environment();
     });
 }
 
@@ -501,7 +522,7 @@ extern "system" fn native_surface_changed(
             PhysicalSize::new(width.max(0) as u32, height.max(0) as u32),
             f64::from(density),
         );
-        shell.publish_insets();
+        shell.publish_environment();
     });
 }
 
@@ -606,53 +627,48 @@ fn stylus_metadata(tilt: f32, orientation: f32, buttons: u32) -> StylusMetadata 
     }
 }
 
-/// Physical-pixel insets: system bars plus cutout, then the soft keyboard.
-extern "system" fn native_insets(
-    _env: *mut JNIEnv,
-    _class: jclass,
-    left: jint,
-    top: jint,
-    right: jint,
-    bottom: jint,
-    ime_bottom: jint,
-) {
+/// What covers or splits the view; see [`ViewportReport::from_values`].
+extern "system" fn native_viewport(env: *mut JNIEnv, _class: jclass, values: jintArray) {
+    // SAFETY: JNI passes this thread's environment and a valid array.
+    let values = unsafe { java::ints_from_java(env, values) };
+    let Some(viewport) = ViewportReport::from_values(&values) else {
+        return;
+    };
     with_shell(|shell| {
-        shell.physical_insets = [left, top, right, bottom, ime_bottom];
-        shell.publish_insets();
+        shell.viewport = viewport;
+        shell.publish_environment();
     });
 }
 
-/// The system settings `IncularActivity` reports: dark mode, font scale, bold
-/// text, reduced motion, and comma-separated BCP-47 locale tags in preference
-/// order. Tags that do not parse are skipped; no usable tag keeps the default.
+/// The system settings `SystemSettings` reads: the flags of
+/// [`SettingsReport`], the font scale, the touch slop in physical pixels, and
+/// comma-separated BCP-47 locale tags in preference order. Tags that do not
+/// parse are skipped; no usable tag keeps the default.
 extern "system" fn native_settings(
     env: *mut JNIEnv,
     _class: jclass,
-    dark: jboolean,
+    flags: jint,
     text_scale: jfloat,
-    bold_text: jboolean,
-    reduced_motion: jboolean,
-    briefly_show_password: jboolean,
+    touch_slop: jint,
     locales: jstring,
 ) {
     // SAFETY: JNI passes this thread's environment and a valid String reference.
     let tags = unsafe { java::string_from_java(env, locales) }.unwrap_or_default();
     let locales = canonicalize_system_locales(tags.split(','));
     with_shell(|shell| {
-        let mut environment = shell.environment.clone();
-        environment.brightness = Some(if dark != 0 {
-            Brightness::Dark
-        } else {
-            Brightness::Light
+        shell.settings = Some(SettingsReport {
+            flags,
+            text_scale,
+            touch_slop,
         });
-        environment.text_scale = Some(text_scale);
-        environment.bold_text = Some(bold_text != 0);
-        environment.reduced_motion = Some(reduced_motion != 0);
-        environment.briefly_show_password = briefly_show_password != 0;
-        environment.locales = (!locales.is_empty()).then_some(locales);
-        shell.environment.clone_from(&environment);
-        shell.engine.set_environment(environment);
+        shell.environment.locales = (!locales.is_empty()).then_some(locales);
+        shell.publish_environment();
     });
+}
+
+/// The user brought the system bars back, or they hid again.
+extern "system" fn native_system_ui_changed(_env: *mut JNIEnv, _class: jclass, visible: jboolean) {
+    with_shell(|shell| shell.engine.system_ui_changed(visible != 0));
 }
 
 extern "system" fn native_memory_warning(_env: *mut JNIEnv, _class: jclass) {
@@ -727,11 +743,41 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             native_touch as *mut c_void,
         ),
         method(c"nativeScroll", c"(FFFFJ)V", native_scroll as *mut c_void),
-        method(c"nativeInsets", c"(IIIII)V", native_insets as *mut c_void),
+        method(c"nativeViewport", c"([I)V", native_viewport as *mut c_void),
         method(
             c"nativeSettings",
-            c"(ZFZZZLjava/lang/String;)V",
+            c"(IFILjava/lang/String;)V",
             native_settings as *mut c_void,
+        ),
+        method(
+            c"nativeSystemUiChanged",
+            c"(Z)V",
+            native_system_ui_changed as *mut c_void,
+        ),
+        method(
+            c"nativeProcessTextActions",
+            c"(Ljava/lang/String;)V",
+            text_services::native_process_text_actions as *mut c_void,
+        ),
+        method(
+            c"nativeProcessTextResult",
+            c"(JZLjava/lang/String;)V",
+            text_services::native_process_text_result as *mut c_void,
+        ),
+        method(
+            c"nativeSpellCheckerAvailable",
+            c"(Z)V",
+            text_services::native_spell_checker_available as *mut c_void,
+        ),
+        method(
+            c"nativeSpellingResults",
+            c"(Ljava/lang/String;)V",
+            text_services::native_spelling_results as *mut c_void,
+        ),
+        method(
+            c"nativeKeyboardContent",
+            c"(JLjava/lang/String;Ljava/lang/String;[B)Z",
+            text_input::native_keyboard_content as *mut c_void,
         ),
         method(c"nativeWakeFrame", c"()V", native_wake_frame as *mut c_void),
         method(

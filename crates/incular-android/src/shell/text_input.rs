@@ -14,11 +14,11 @@ use incular_core::{Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Modif
 use incular_mobile::text_offsets::{utf8_offset, utf16_offset};
 use incular_platform::{
     CapabilitySupport, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
-    DataTransfer, KeyboardInputSource, PlatformEvent, TextInputAction, TextInputClientId,
-    TextInputCommand, TextInputConfiguration, TextInputState, TextInputType, TransferData,
-    TransferFormat, TransferFormatCapabilities, TransferReadRequest,
+    DataTransfer, KeyboardInputSource, KeyboardInsertedContent, PlatformEvent, TextInputAction,
+    TextInputClientId, TextInputCommand, TextInputConfiguration, TextInputState, TextInputType,
+    TransferData, TransferFormat, TransferFormatCapabilities, TransferReadRequest,
 };
-use jni_sys::{JNIEnv, jboolean, jclass, jint, jlong, jstring};
+use jni_sys::{JNIEnv, jboolean, jbyteArray, jclass, jint, jlong, jstring};
 use std::cell::Cell;
 
 #[derive(Clone, Copy)]
@@ -73,9 +73,14 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                         .collect::<Vec<_>>()
                         .join(",")
                 });
+                let content_types = configuration
+                    .traits
+                    .content_mime_types
+                    .as_ref()
+                    .map(|types| types.join(","));
                 java::call_void(
                     c"showTextInput",
-                    c"(JIILjava/lang/String;IIIILjava/lang/String;)V",
+                    c"(JIILjava/lang/String;IIIILjava/lang/String;Ljava/lang/String;)V",
                     &[
                         Arg::Long(java_client_id(configuration.client)),
                         Arg::Int(incular_platform::flutter_android_input_type(&configuration)),
@@ -86,6 +91,7 @@ pub(super) fn apply(commands: Vec<TextInputCommand>) {
                         Arg::Int(composing_start),
                         Arg::Int(composing_end),
                         Arg::OptionalStr(locale_tags.as_deref()),
+                        Arg::OptionalStr(content_types.as_deref()),
                     ],
                 );
             }
@@ -208,6 +214,41 @@ pub(super) extern "system" fn native_editing_state(
             .engine
             .platform_event(PlatformEvent::TextEditingStateForClient { client, state });
     });
+}
+
+/// A picture the user picked in the keyboard. Returns whether the field took
+/// it.
+pub(super) extern "system" fn native_keyboard_content(
+    env: *mut JNIEnv,
+    _class: jclass,
+    client: jlong,
+    mime_type: jstring,
+    uri: jstring,
+    data: jbyteArray,
+) -> jboolean {
+    let client = native_client_id(client);
+    if attached_client(client).is_none() {
+        return 0;
+    }
+    // SAFETY: JNI passes this thread's environment and valid references.
+    let (mime_type, uri, data) = unsafe {
+        (
+            java::string_from_java(env, mime_type),
+            java::string_from_java(env, uri),
+            java::bytes_from_java(env, data),
+        )
+    };
+    let (Some(mime_type), Some(uri)) = (mime_type, uri) else {
+        return 0;
+    };
+    let content = KeyboardInsertedContent {
+        mime_type,
+        uri,
+        data: Some(data),
+    };
+    let mut taken = false;
+    super::with_shell(|shell| taken = shell.engine.insert_keyboard_content(client, content));
+    jboolean::from(taken)
 }
 
 /// The keyboard's action key (`EditorInfo.IME_ACTION_*`), as Flutter's

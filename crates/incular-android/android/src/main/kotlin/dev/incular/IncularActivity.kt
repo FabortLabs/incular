@@ -2,15 +2,12 @@ package dev.incular
 
 import android.app.Activity
 import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.database.ContentObserver
-import android.graphics.Color
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
 import android.os.Looper
-import android.content.res.Configuration
-import android.provider.Settings
 import android.util.SparseIntArray
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -20,9 +17,6 @@ import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import android.view.View
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 
 /**
  * Full-screen host for an Incular application.
@@ -36,26 +30,16 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: IncularInputView
     private var surfaceAttached = false
     private var started = false
-    private var observingPasswordPreference = false
-    private val passwordPreferenceObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) {
-            if (started && observingPasswordPreference) sendSettings(resources.configuration)
-        }
-    }
-
-    private fun stopObservingPasswordPreference() {
-        if (observingPasswordPreference) {
-            observingPasswordPreference = false
-            contentResolver.unregisterContentObserver(passwordPreferenceObserver)
-        }
-    }
+    internal lateinit var systemBars: SystemBars
+        private set
+    internal lateinit var textServices: TextServices
+        private set
+    private lateinit var viewport: Viewport
+    private lateinit var settings: SystemSettings
     private var backCallback: OnBackInvokedCallback? = null
     private val mouseButtons = SparseIntArray()
 
     private companion object {
-        /** FontWeight.Bold - FontWeight.Normal, as Flutter's AccessibilityBridge defines it. */
-        const val BOLD_TEXT_WEIGHT_ADJUSTMENT = 300
-
         /** Incular's pointer-button bits, the same values as incular-core's `*_POINTER_BUTTON` constants. */
         const val BUTTON_PRIMARY = 1
         const val BUTTON_SECONDARY = 2
@@ -88,19 +72,45 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         System.loadLibrary(libraryName())
-        drawEdgeToEdge()
         surfaceView = IncularInputView(this)
+        systemBars = SystemBars(this, surfaceView)
+        textServices = TextServices(this)
+        viewport = Viewport(this, surfaceView)
+        settings = SystemSettings(this) { if (isShown) sendSettings(resources.configuration) }
         IncularNative.input = surfaceView
         IncularNative.activity = this
         surfaceView.holder.addCallback(this)
         surfaceView.setOnTouchListener { _, event -> forwardTouch(event) }
         surfaceView.setOnHoverListener { _, event -> forwardHover(event) }
         surfaceView.setOnGenericMotionListener { _, event -> forwardGenericMotion(event) }
-        surfaceView.setOnApplyWindowInsetsListener { view, insets -> forwardInsets(insets); view.onApplyWindowInsets(insets) }
+        surfaceView.setOnApplyWindowInsetsListener { view, insets ->
+            if (started) viewport.update(insets)
+            view.onApplyWindowInsets(insets)
+        }
         setContentView(surfaceView)
         started = IncularNative.create(applicationContext, filesDir.absolutePath)
-        if (!started) finish() else {
-            sendSettings(resources.configuration)
+        if (!started) {
+            finish()
+            return
+        }
+        sendSettings(resources.configuration)
+        settings.observe()
+        viewport.observeFolds()
+        // Asking the package manager takes a while; nothing needs it before the first frame.
+        Looper.myQueue().addIdleHandler {
+            if (isShown) textServices.sendProcessTextActions()
+            false
+        }
+    }
+
+    /** Whether the app runs and this is the activity Rust draws into. */
+    private val isShown: Boolean get() = started && IncularNative.activity === this
+
+    @Deprecated("Android's own result API needs no library")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!textServices.onActivityResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
         }
     }
 
@@ -157,14 +167,14 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
-        if (started && IncularNative.activity === this) IncularNative.nativeMemoryWarning()
+        if (isShown) IncularNative.nativeMemoryWarning()
     }
 
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // UI_HIDDEN alone is a lifecycle signal, not a pressure warning.
-        if (started && IncularNative.activity === this &&
+        if (isShown &&
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
             level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         ) {
@@ -173,7 +183,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
-        stopObservingPasswordPreference()
+        if (started) {
+            settings.stopObserving()
+            viewport.stopObserving()
+        }
+        textServices.close()
         if (IncularNative.activity === this) {
             if (started) IncularNative.nativeLifecycle(LIFECYCLE_DETACHED)
             IncularNative.activity = null
@@ -187,58 +201,6 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private fun libraryName(): String {
         val info = packageManager.getActivityInfo(componentName, PackageManager.GET_META_DATA)
         return info.metaData?.getString("dev.incular.lib_name") ?: "incular_app"
-    }
-
-    @Suppress("DEPRECATION")
-    private fun drawEdgeToEdge() {
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false)
-        } else {
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        }
-    }
-
-    /**
-     * Flutter `PlatformPlugin.setSystemChromeSystemUIOverlayStyle`: icon brightness (unset, light or
-     * dark) and the bar colours that `flags` names. Colours apply only below API 35, where
-     * edge-to-edge forces the bars transparent.
-     */
-    @Suppress("DEPRECATION")
-    internal fun applySystemUiOverlayStyle(statusIcons: Int, navIcons: Int, statusColor: Int, navColor: Int, flags: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val controller: WindowInsetsController = window.insetsController ?: return
-            var mask = 0
-            var appearance = 0
-            if (statusIcons != IncularNative.ICON_UNSET) {
-                mask = mask or WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                if (statusIcons == IncularNative.ICON_DARK) appearance = appearance or WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-            }
-            if (navIcons != IncularNative.ICON_UNSET) {
-                mask = mask or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                if (navIcons == IncularNative.ICON_DARK) appearance = appearance or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            }
-            if (mask != 0) controller.setSystemBarsAppearance(appearance, mask)
-        } else {
-            var visibility = window.decorView.systemUiVisibility
-            visibility = withFlag(visibility, View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR, statusIcons)
-            visibility = withFlag(visibility, View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR, navIcons)
-            window.decorView.systemUiVisibility = visibility
-        }
-        if (Build.VERSION.SDK_INT < 35) {
-            if ((flags and 1) != 0) window.statusBarColor = statusColor
-            if ((flags and 2) != 0) window.navigationBarColor = navColor
-        }
-    }
-
-    /** Sets or clears [flag] in [visibility] for dark icons, leaving it alone when [icons] is unset. */
-    private fun withFlag(visibility: Int, flag: Int, icons: Int): Int = when (icons) {
-        IncularNative.ICON_UNSET -> visibility
-        IncularNative.ICON_DARK -> visibility or flag
-        else -> visibility and flag.inv()
     }
 
     private val density: Float get() = resources.displayMetrics.density
@@ -409,33 +371,10 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         return mask
     }
 
-    @Suppress("DEPRECATION")
-    private fun forwardInsets(insets: WindowInsets) {
-        if (!started) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val ime = insets.getInsets(WindowInsets.Type.ime())
-            IncularNative.nativeInsets(bars.left, bars.top, bars.right, bars.bottom, ime.bottom)
-        } else {
-            IncularNative.nativeInsets(
-                insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                insets.systemWindowInsetRight, insets.stableInsetBottom,
-                (insets.systemWindowInsetBottom - insets.stableInsetBottom).coerceAtLeast(0),
-            )
-        }
-    }
-
     override fun onResume() {
         super.onResume()
-        if (started && IncularNative.activity === this) {
-            if (!observingPasswordPreference) {
-                observingPasswordPreference = runCatching {
-                    contentResolver.registerContentObserver(
-                        Settings.System.getUriFor(Settings.System.TEXT_SHOW_PASSWORD),
-                        false, passwordPreferenceObserver,
-                    )
-                }.isSuccess
-            }
+        if (isShown) {
+            systemBars.restore()
             // Settings changes do not necessarily recreate the activity.
             sendSettings(resources.configuration)
             IncularNative.nativeLifecycle(LIFECYCLE_RESUMED)
@@ -444,7 +383,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (started && IncularNative.activity === this) IncularNative.nativeWindowFocus(hasFocus)
+        if (isShown) IncularNative.nativeWindowFocus(hasFocus)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -452,35 +391,18 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         if (started) sendSettings(newConfig)
     }
 
-    /**
-     * Reports what Flutter reads in `FlutterView.sendUserSettingsToFlutter`, `AccessibilityBridge`
-     * and `LocalizationPlugin.sendLocalesToFlutter`: dark mode from the night flag, the font scale,
-     * bold text (font weight adjustment of at least 300, API 31+), reduced motion (transition
-     * animation scale 0) and the locale tags in order.
-     */
     private fun sendSettings(config: Configuration) {
-        val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val boldText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            config.fontWeightAdjustment != Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED &&
-            config.fontWeightAdjustment >= BOLD_TEXT_WEIGHT_ADJUSTMENT
-        val transitionScale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
-        val brieflyShowPassword = observingPasswordPreference && runCatching {
-            Settings.System.getInt(contentResolver, Settings.System.TEXT_SHOW_PASSWORD, 1) == 1
-        }.getOrDefault(false)
-        IncularNative.nativeSettings(
-            dark, config.fontScale, boldText, transitionScale == 0f,
-            brieflyShowPassword, config.locales.toLanguageTags(),
-        )
+        settings.send(config)
+        IncularNative.nativeSpellCheckerAvailable(textServices.isSpellCheckerAvailable())
     }
 
     override fun onPause() {
-        stopObservingPasswordPreference()
-        if (started && IncularNative.activity === this) IncularNative.nativeLifecycle(LIFECYCLE_PAUSED)
+        if (isShown) IncularNative.nativeLifecycle(LIFECYCLE_PAUSED)
         super.onPause()
     }
 
     override fun onStop() {
-        if (started && IncularNative.activity === this) IncularNative.nativeLifecycle(LIFECYCLE_STOPPED)
+        if (isShown) IncularNative.nativeLifecycle(LIFECYCLE_STOPPED)
         super.onStop()
     }
 }

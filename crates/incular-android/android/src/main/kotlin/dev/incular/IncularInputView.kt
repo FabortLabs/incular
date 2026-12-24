@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.icu.text.BreakIterator
 import android.os.Build
+import android.os.Bundle
 import android.os.LocaleList
 import android.text.Editable
 import android.text.InputType
@@ -17,7 +18,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
+import java.io.IOException
 
 /**
  * The [SurfaceView] Incular draws into, which is also the text editor the soft keyboard
@@ -33,8 +36,14 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     private var inputType = InputType.TYPE_NULL
     private var imeOptions = 0
     private var languageTags: String? = null
+    /** The MIME types of the pictures the field takes from the keyboard. */
+    private var contentTypes: Array<String>? = null
     private var client: Long? = null
-    private var connection: IncularInputConnection? = null
+    /**
+     * The open connections of this input session. Android may ask for a second one and then keep
+     * the first, so each of them edits the same mirror until the session ends.
+     */
+    private val connections = mutableListOf<IncularInputConnection>()
     private var editable: Editable = Editable.Factory.getInstance().newEditable("")
     private val cursorAnchorBuilder by lazy { CursorAnchorInfo.Builder() }
     // This installs Android's own marker without routing the framework's
@@ -65,11 +74,12 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             outAttrs.hintLocales = languageTags?.let { LocaleList.forLanguageTags(it) }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) outAttrs.contentMimeTypes = contentTypes
         outAttrs.initialSelStart = Selection.getSelectionStart(editable)
         outAttrs.initialSelEnd = Selection.getSelectionEnd(editable)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) outAttrs.setInitialSurroundingText(editable)
         return IncularInputConnection(this, activeClient, editable, inputType, imeOptions)
-            .also { connection = it }
+            .also(connections::add)
     }
 
     /**
@@ -77,10 +87,11 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
      * keyboard: a following [showKeyboard] does (`TextInput.show`), so a configuration change
      * the user did not ask for never reopens a keyboard they dismissed.
      */
-    fun attach(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
+    fun attach(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?, contentTypes: String?) {
         this.inputType = inputType
         this.imeOptions = imeOptions
         this.languageTags = languageTags
+        this.contentTypes = contentTypes?.split(',')?.toTypedArray()
         this.client = client
         retireConnection()
         setMirror(frameworkMirror(text, selStart, selEnd, compStart, compEnd))
@@ -99,7 +110,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
             restart = { imm.restartInput(this) },
             notify = { changed ->
                 reportSelection()
-                if (changed) connection?.editingStateChanged()
+                if (changed) editingStateChanged()
             },
         )
     }
@@ -116,6 +127,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         if (detach && client != null) {
             client = null
             languageTags = null
+            contentTypes = null
             retireConnection()
             reported = null
             imm.restartInput(this)
@@ -123,16 +135,19 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
     }
 
     internal fun owns(input: IncularInputConnection, client: Long): Boolean =
-        this.client == client && connection === input && IncularNative.isCurrentInput(this)
+        this.client == client && input in connections && IncularNative.isCurrentInput(this)
 
     internal fun release(input: IncularInputConnection) {
-        if (connection === input) connection = null
+        connections.remove(input)
     }
+
+    /** Sends the input method the updates it asked its connections for. */
+    internal fun editingStateChanged() = connections.toList().forEach { it.editingStateChanged() }
 
     // A retired adapter may still hold its Editable until queued IME calls
     // finish. It must never share storage with the replacement connection.
     private fun retireConnection() {
-        connection = null
+        connections.clear()
         editable = Editable.Factory.getInstance().newEditable("")
     }
 
@@ -296,6 +311,28 @@ internal class IncularInputConnection(
         return true
     }
 
+    /** A picture from the keyboard. The app gets its bytes, since the permission ends here. */
+    override fun commitContent(content: InputContentInfo, flags: Int, options: Bundle?): Boolean {
+        if (!active() || flags and InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION == 0) return false
+        if (content.description.mimeTypeCount == 0) return false
+        try {
+            content.requestPermission()
+        } catch (_: RuntimeException) {
+            return false
+        }
+        try {
+            val data = view.context.contentResolver.openInputStream(content.contentUri)?.use { it.readBytes() }
+                ?: return false
+            return IncularNative.nativeKeyboardContent(
+                client, content.description.getMimeType(0), content.contentUri.toString(), data,
+            )
+        } catch (_: IOException) {
+            return false
+        } finally {
+            content.releasePermission()
+        }
+    }
+
     override fun performContextMenuAction(id: Int): Boolean {
         if (!active()) return false
         val start = Selection.getSelectionStart(mirror).coerceAtLeast(0)
@@ -405,7 +442,7 @@ internal class IncularInputConnection(
         if (state == view.reported) return
         view.reported = state
         view.reportSelection()
-        editingStateChanged()
+        view.editingStateChanged()
         IncularNative.nativeEditingState(client, state.text, state.selStart, state.selEnd, state.compStart, state.compEnd)
     }
 }

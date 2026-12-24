@@ -84,6 +84,17 @@ a version and date when publishing.
   contrast, inverted colors, motion and switch labels, and iPad trackpads and
   mice hover, scroll and zoom.
 
+- Android text fields spell check with the phone's checker, offer other apps'
+  text actions such as Translate, share, and take pictures and GIFs from the
+  keyboard.
+
+- Android apps can hide the system bars and lock the rotation, avoid folds,
+  hinges and cutouts, and follow the settings for contrast, inverted colors,
+  touch tolerance and the 24-hour clock.
+
+- A field with autofocus takes what the user types right after an Android app
+  starts. The first letters were lost when the keyboard connected twice.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
