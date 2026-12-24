@@ -2666,6 +2666,7 @@ impl Runtime {
                         || node.state.declared_input_focusable() == Some(false)
                 });
                 if !blocked && let Some(target) = self.tree.semantic_focus_target(element) {
+                    self.show_keyboard_again(node, element);
                     self.set_focus(Some(target));
                     true
                 } else {
@@ -2673,6 +2674,7 @@ impl Runtime {
                 }
             }
             SemanticAction::Activate => {
+                self.show_keyboard_again(node, element);
                 self.tree
                     .semantic_activation_target(element)
                     .is_some_and(|target| {
@@ -5511,6 +5513,23 @@ impl Runtime {
         }
         self.set_focus(Some(target));
         true
+    }
+
+    /// Asks for the keyboard when a tool activates the editor that already has
+    /// the focus: the user may have closed the keyboard since.
+    fn show_keyboard_again(&mut self, node: SemanticNodeId, element: ElementId) {
+        let is_field = self
+            .tree
+            .semantics()
+            .node(node)
+            .is_some_and(|node| node.role == incular_semantics::SemanticRole::TextField);
+        if is_field
+            && let Some(focused) = self.focused
+            && self.tree.is_text_field(focused)
+            && self.tree.is_descendant_or_self(focused, element)
+        {
+            self.text_input_show_requested = true;
+        }
     }
 
     /// Applies a user-originated edit to a specific mounted editor. Even an

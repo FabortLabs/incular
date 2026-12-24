@@ -97,3 +97,49 @@ fn a_field_that_cannot_request_focus_is_no_tab_stop() {
     assert!(!nodes[0].has_focus());
     assert!(nodes[1].has_primary_focus());
 }
+
+#[test]
+fn a_tap_from_an_accessibility_tool_starts_editing() {
+    use incular_platform::TextInputCommand;
+    use incular_semantics::{SemanticAction, SemanticActionKind, SemanticRole};
+
+    let tap = |field: TextField| {
+        let mut runtime = mount(vec![field.into()]);
+        let (id, offered) = runtime
+            .tree()
+            .semantics()
+            .iter()
+            .find_map(|(id, node)| {
+                (node.role == SemanticRole::TextField)
+                    .then(|| (id, node.actions.contains(&SemanticActionKind::Activate)))
+            })
+            .expect("one node stands for the field");
+        assert_eq!(
+            runtime.dispatch_semantic_action(id, SemanticAction::Activate),
+            offered
+        );
+        frame(&mut runtime);
+        (offered, id, runtime)
+    };
+    let shows_keyboard = |runtime: &mut Runtime| {
+        runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(command, TextInputCommand::Show { .. }))
+    };
+    let text = TextEditingController::new();
+    let (offered, field, mut runtime) = tap(TextField::new(text.clone()));
+    assert!(offered);
+    assert!(shows_keyboard(&mut runtime));
+    // The user may have closed the keyboard in the meantime.
+    for action in [SemanticAction::Activate, SemanticAction::Focus] {
+        assert!(!shows_keyboard(&mut runtime));
+        assert!(runtime.dispatch_semantic_action(field, action));
+        frame(&mut runtime);
+        assert!(shows_keyboard(&mut runtime));
+    }
+    let _ = runtime.handle_input(InputEvent::Text("a".into()));
+    assert_eq!(text.text(), "a");
+    assert!(!tap(TextField::new(TextEditingController::new()).read_only(true)).0);
+    assert!(!tap(TextField::new(TextEditingController::new()).enabled(false)).0);
+}

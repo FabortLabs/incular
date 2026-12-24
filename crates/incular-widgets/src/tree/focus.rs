@@ -3602,7 +3602,9 @@ impl WidgetTree {
             )
     }
 
-    pub(super) fn is_descendant_or_self(&self, candidate: ElementId, ancestor: ElementId) -> bool {
+    /// Whether `candidate` is `ancestor` or mounted somewhere below it.
+    #[must_use]
+    pub fn is_descendant_or_self(&self, candidate: ElementId, ancestor: ElementId) -> bool {
         let mut current = Some(candidate);
         while let Some(id) = current {
             if id == ancestor {

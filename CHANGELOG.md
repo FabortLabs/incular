@@ -276,6 +276,9 @@ a version and date when publishing.
   out of sight. Since Android 14 that is often the only warning before the
   system ends an app.
 
+- Screen readers and other accessibility tools can tap a Material text field
+  to edit it, and tapping it again brings back a keyboard that was closed.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
