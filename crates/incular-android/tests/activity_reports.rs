@@ -79,7 +79,7 @@ fn each_setting_has_its_own_bit() {
         |e| e.brightness == Some(Brightness::Dark),
         |e| e.bold_text == Some(true),
         |e| e.disable_animations == Some(true) && e.reduced_motion == Some(true),
-        |e| e.briefly_show_password,
+        |e| e.briefly_show_password == Some(true),
         |e| e.always_use_24_hour_format,
         |e| e.invert_colors,
         |e| e.high_contrast,

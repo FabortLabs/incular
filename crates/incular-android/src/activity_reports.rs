@@ -131,7 +131,7 @@ impl SettingsReport {
         environment.bold_text = Some(is_set(BOLD_TEXT));
         environment.reduced_motion = Some(is_set(NO_ANIMATIONS));
         environment.disable_animations = Some(is_set(NO_ANIMATIONS));
-        environment.briefly_show_password = is_set(SHOW_PASSWORD);
+        environment.briefly_show_password = Some(is_set(SHOW_PASSWORD));
         environment.always_use_24_hour_format = is_set(USE_24_HOURS);
         environment.invert_colors = is_set(INVERT_COLORS);
         environment.high_contrast = is_set(HIGH_CONTRAST);

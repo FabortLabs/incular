@@ -638,6 +638,11 @@ fn flutter_lifecycle_allows_frames(state: Option<AppLifecycleState>) -> bool {
     )
 }
 
+/// How often the cursor of a text field blinks on or off.
+const PASSWORD_ECHO_TICK: Duration = Duration::from_millis(500);
+/// How many of those a character typed into a password field stays readable.
+const PASSWORD_ECHO_TICKS: u32 = 3;
+
 fn password_echo_insertion(
     old: &incular_text::TextEditingValue,
     new: &incular_text::TextEditingValue,
@@ -954,7 +959,7 @@ impl Runtime {
             text_shortcut_platform: TextShortcutPlatform::current(),
             text_target_platform: TargetPlatform::current(),
             accessibility_focus: ValueNotifier::new(None),
-            briefly_show_password: false,
+            briefly_show_password: true,
             browser_selection: None,
             browser_selection_region: None,
             text_history_keeps_composing_edits: TargetPlatform::current()
@@ -2946,16 +2951,27 @@ impl Runtime {
         );
     }
 
-    /// Reports the host's password-echo preference. The default is off
-    /// until a trusted host opts in. Even when enabled, only a focused
-    /// native mobile field can show a short, single-character paint echo.
+    /// Reports the host's password-echo preference, which is on until a host
+    /// turns it off. Only a focused mobile field shows a character briefly.
+    ///
+    /// Turning it off hides a character that is already shown on the next
+    /// cursor tick, or on the next change of the field if that comes first.
     pub fn set_briefly_show_password(&mut self, allowed: bool) {
         if self.briefly_show_password == allowed {
             return;
         }
         self.briefly_show_password = allowed;
-        if !allowed {
-            self.retire_focused_password_echo();
+        if !allowed && let Some(editor) = self.focused {
+            let now = self.input_now();
+            if let Some(deadline) = self.tree.text_field_password_deadline(editor) {
+                let left = deadline.saturating_duration_since(now);
+                // The cursor ticks since the character was typed, and the
+                // last tick is the one that ends the echo by itself.
+                let ticks = left.as_nanos().saturating_sub(1) / PASSWORD_ECHO_TICK.as_nanos();
+                let later = PASSWORD_ECHO_TICK * u32::try_from(ticks).unwrap_or(0);
+                let next = deadline.checked_sub(later).unwrap_or(now);
+                self.tree.shorten_text_field_password_echo(editor, next);
+            }
         }
     }
 
@@ -2966,9 +2982,7 @@ impl Runtime {
     }
 
     fn password_echo_allowed(&self) -> bool {
-        !cfg!(target_arch = "wasm32")
-            && !self.browser_text_input
-            && self.briefly_show_password
+        self.briefly_show_password
             && matches!(
                 self.lifecycle,
                 ApplicationLifecycle::Starting | ApplicationLifecycle::Active
@@ -7754,7 +7768,7 @@ impl Runtime {
                 })
                 .and_then(|at| {
                     self.input_now()
-                        .checked_add(Duration::from_millis(1500))
+                        .checked_add(PASSWORD_ECHO_TICK * PASSWORD_ECHO_TICKS)
                         .map(|end| (at, end))
                 });
             if self.briefly_show_password {

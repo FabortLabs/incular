@@ -43,8 +43,9 @@ pub struct MobileEnvironment {
     /// Hinges, folds and cutouts the content should avoid.
     pub display_features: Vec<DisplayFeature>,
     pub display_corner_radii: Option<DisplayCornerRadii>,
-    /// A trusted system password visibility preference; defaults off.
-    pub briefly_show_password: bool,
+    /// Whether a typed password character stays readable for a moment.
+    /// `None` leaves it on, as on iOS, which has no such setting.
+    pub briefly_show_password: Option<bool>,
 }
 
 impl MobileEnvironment {

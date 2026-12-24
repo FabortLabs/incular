@@ -143,6 +143,22 @@ impl WidgetTree {
         true
     }
 
+    /// Ends the echo of a field at `deadline` if it would last longer.
+    #[doc(hidden)]
+    pub fn shorten_text_field_password_echo(&mut self, field: ElementId, deadline: Instant) {
+        let pending = self
+            .render_id(field)
+            .and_then(|render| {
+                self.render_live_mut(render, "mounted password field")
+                    .text_field_state_mut()
+            })
+            .and_then(|state| state.password_echo.as_mut())
+            .and_then(|state| state.pending.as_mut());
+        if let Some(pending) = pending {
+            pending.deadline = pending.deadline.min(deadline);
+        }
+    }
+
     #[doc(hidden)]
     #[must_use]
     pub fn text_field_password_deadline(&self, field: ElementId) -> Option<Instant> {

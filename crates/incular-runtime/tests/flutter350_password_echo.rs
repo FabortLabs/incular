@@ -60,7 +60,6 @@ fn host_allowed_mobile_echo_is_paint_only_and_expires_without_a_cursor_tick() {
         runtime.set_text_target_platform(target);
         runtime.set_debug_deterministic_cursor(true);
         runtime.set_platform_semantics_enabled(true);
-        runtime.set_briefly_show_password(true);
         let start = Instant::now();
         assert!(glyphs(&mut runtime, start).is_empty());
         let id = runtime.focused_element().unwrap();
@@ -128,8 +127,17 @@ fn losing_permission_mode_or_focus_clears_echo_without_reusing_it() {
     let bullet = glyphs(&mut runtime, start)[0];
     edit(&mut runtime, "HHH", 3);
     assert_ne!(glyphs(&mut runtime, start)[2], bullet);
+    // Turning the preference off hides the glyph on the next cursor tick,
+    // not at once.
+    let end = runtime.tree().text_field_password_deadline(id).unwrap();
     runtime.set_briefly_show_password(false);
-    assert_eq!(glyphs(&mut runtime, start), [bullet; 3]);
+    let tick = runtime.tree().text_field_password_deadline(id).unwrap();
+    assert_eq!(end - tick, Duration::from_millis(1000));
+    assert_ne!(
+        glyphs(&mut runtime, tick - Duration::from_millis(1))[2],
+        bullet
+    );
+    assert_eq!(glyphs(&mut runtime, tick), [bullet; 3]);
     runtime.set_briefly_show_password(true);
     assert_eq!(glyphs(&mut runtime, start), [bullet; 3]);
 

@@ -9,8 +9,9 @@ Turning obscuring off and back on does not restore a previously visible
 character. Under :1135, changing the system preference does not itself
 repaint the old span, but the next 500 ms tick hides it.
 
-Incular accepts an explicit host preference and keeps it off when no
-trusted host supplies it. Android reads `Settings.System.TEXT_SHOW_PASSWORD`
+The preference is on until a host turns it off, as Flutter's
+`PlatformDispatcher.brieflyShowPassword` is, so iOS and phone browsers show
+the last character too. Android reads `Settings.System.TEXT_SHOW_PASSWORD`
 and observes changes while resumed, as the pinned Flutter Android engine
 does. If Android cannot observe or read the setting, Incular leaves the
 echo off. Its main-thread delayed frame wake respects the earliest
@@ -22,26 +23,26 @@ The mounted runtime tests used actual host editing packets and inspected
 glyph commands, caret hit geometry, and accessibility. With permission on,
 a single insertion at the old caret is visible even just before its 1500 ms
 deadline, and is gone at the deadline even with a deterministic cursor.
+Turning the preference off hides it at the next cursor tick.
 The stored editing selection and native render identity do not change.
 The accessibility value and the textual inspection API always contain
-bullets. An OS preference change, blur, programmatic value replacement,
+bullets. A blur, programmatic value replacement,
 or toggling obscuring retires the echo without restoring it on re-enable.
 Desktop, bulk changes and supplementary characters stay masked. The
 echo shapes with an ephemeral layout: only offsets and a deadline are
 stored by policy, and the transient display string never enters the text
 layout pools. The normal masked path retains its normal cache.
 
-- **:5632, paired mismatch:** matching mobile runtime paint and expiry for
-  the tested insertion, with deliberate fail-closed behavior when a real
-  host does not supply a preference. No visual echo is claimed for
-  unbridged iOS/Fuchsia hosts, composition or partial surrogate input.
+- **:5632, paired match:** the mobile platforms show the inserted
+  character without any host preference, and mask it after three ticks. No
+  echo is claimed for composition or partial surrogate input.
 - **:18939, paired match:** a live mounted editor with the host preference
   enabled can reveal a new glyph, then leaves every glyph masked after
   obscuring is restored, without replacing the editor or changing its
   selection.
-- **:1135, paired mismatch:** the setting prevents any future echo, and
-  Incular removes the previous echo on the next render without waiting
-  for the next cursor tick. This is a deliberate privacy difference.
+- **:1135, paired match:** the setting prevents any future echo, and the
+  character shown before the change is masked at the next cursor tick, not
+  earlier.
 
 ```sh
 cargo test --locked --offline -j1 -p incular-runtime \

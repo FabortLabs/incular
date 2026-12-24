@@ -978,7 +978,7 @@ impl MobileEngine {
         if let Some(window) = self.window.as_ref() {
             self.application.set_window_briefly_show_password(
                 window.id,
-                self.environment.briefly_show_password,
+                self.environment.briefly_show_password.unwrap_or(true),
             );
             let environment = self.environment.snapshot(self.metrics);
             self.application.handle_window_event(WindowEvent::platform(

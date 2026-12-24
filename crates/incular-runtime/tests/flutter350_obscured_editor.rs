@@ -102,6 +102,7 @@ fn restoring_obscuring_while_focused_repaints_every_glyph_as_a_mask() {
         };
         let mut runtime = Runtime::new(build(true)).unwrap();
         runtime.set_text_shortcut_platform(platform);
+        runtime.set_briefly_show_password(false);
         let size = Constraints::tight(Size::new(240., 50.));
         let paint = |runtime: &mut Runtime| {
             runtime
@@ -300,6 +301,7 @@ fn a_platform_password_edit_remains_masked_through_each_caret_tick() {
                 .obscure_text(obscuring);
             let mut runtime = Runtime::new(widget.into()).unwrap();
             runtime.set_text_shortcut_platform(platform);
+            runtime.set_briefly_show_password(false);
             focus.request_focus();
             (runtime, controller, focus)
         };
