@@ -66,16 +66,10 @@ devtools = ["incular-widgets/devtools", "dep:incular-devtools-protocol"]
 hot-reload = ["incular-core/hot-reload"]
 
 [dev-dependencies]
-flate2 = { workspace = true }
 futures-core = { workspace = true }
-accesskit = { workspace = true }
-accesskit_consumer = { workspace = true }
-incular-controls = { workspace = true }
 incular-text = { workspace = true }
 criterion = { workspace = true }
 serde_json = { workspace = true }
-pollster = { workspace = true }
-url = { workspace = true }
 
 [[bench]]
 name = "signals"

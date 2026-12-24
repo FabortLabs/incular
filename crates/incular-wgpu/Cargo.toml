@@ -98,13 +98,8 @@ windows = { workspace = true, features = ["Win32_Security"] }
 [dev-dependencies]
 wgpu = { workspace = true, features = ["wgsl"] }
 naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "glsl-out"] }
-fontdue = { workspace = true }
-raw-window-handle = { workspace = true }
-trybuild = { workspace = true }
 incular-text = { workspace = true }
 criterion = { workspace = true }
-# Backend residency tests acquire a headless device for real page
-# textures; dev-dependencies are excluded from the reviewed boundary.
 
 [[bench]]
 name = "path_tessellation"
