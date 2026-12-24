@@ -25,7 +25,7 @@ enough for a view that needs no setup.
 
 Register factories before `incular::run`:
 
-```rust,ignore
+```rust ignore
 use incular::ios::native_views::{GesturePolicy, register_view_factory};
 
 register_view_factory("map", GesturePolicy::Eager, |request| {
