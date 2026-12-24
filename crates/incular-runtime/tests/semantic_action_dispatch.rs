@@ -86,6 +86,12 @@ fn node_actions(
         .clone()
 }
 
+/// Editors take focus without listing the action.
+fn accepts_focus(runtime: &Runtime, node: incular_semantics::SemanticNodeId) -> bool {
+    let node = runtime.tree().semantics().node(node).expect("node");
+    node.supports_action(SemanticActionKind::Focus)
+}
+
 #[test]
 fn semantic_increment_uses_keyboard_fallback_when_enabled() {
     let calls = Rc::new(Cell::new(0));
@@ -436,11 +442,11 @@ fn focus_accepts_only_current_eligible_targets() {
         .tree()
         .semantic_node_for_element(children[1])
         .unwrap();
-    assert!(node_actions(&runtime, node).contains(&SemanticActionKind::Focus));
+    assert!(accepts_focus(&runtime, node));
     assert!(runtime.dispatch_semantic_action(node, SemanticAction::Focus));
     assert!(runtime.dispatch_semantic_action(node, SemanticAction::Focus));
     assert_eq!(runtime.focused_element(), Some(field));
-    assert!(!node_actions(&runtime, plain).contains(&SemanticActionKind::Focus));
+    assert!(!accepts_focus(&runtime, plain));
     assert!(!runtime.dispatch_semantic_action(plain, SemanticAction::Focus));
     assert_eq!(runtime.focused_element(), Some(field));
     runtime
@@ -456,7 +462,7 @@ fn focus_accepts_only_current_eligible_targets() {
         .unwrap();
     assert!(!runtime.dispatch_semantic_action(node, SemanticAction::Focus));
     runtime.run_frame(constraints).unwrap();
-    assert!(!node_actions(&runtime, node).contains(&SemanticActionKind::Focus));
+    assert!(!accepts_focus(&runtime, node));
     runtime
         .tree_mut()
         .update(root, Stack::new(Vec::<Widget>::new()).into())
@@ -532,9 +538,9 @@ fn direct_semantic_focus_is_not_tab_traversal() {
         .tree()
         .semantic_node_for_element(children[1])
         .unwrap();
-    assert!(node_actions(&runtime, direct).contains(&SemanticActionKind::Focus));
+    assert!(accepts_focus(&runtime, direct));
     assert!(runtime.dispatch_semantic_action(direct, SemanticAction::Focus));
-    assert!(!node_actions(&runtime, excluded).contains(&SemanticActionKind::Focus));
+    assert!(!accepts_focus(&runtime, excluded));
     assert!(!runtime.dispatch_semantic_action(excluded, SemanticAction::Focus));
 }
 

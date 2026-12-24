@@ -837,13 +837,19 @@ impl TextField {
         }
         focus_node.set_can_request_focus(self.can_request_focus);
         // The editor itself says what it is, holds and can do, except that a
-        // tap starts editing.
+        // tap starts editing and that the field takes focus.
         let label = self.semantic_label.as_ref().unwrap_or(&self.placeholder);
         let editable = self.enabled && !self.read_only;
-        if editable || !label.is_empty() {
+        if self.enabled || !label.is_empty() {
             let mut semantics = Semantics::new(content);
             if !label.is_empty() {
                 semantics = semantics.label(label.clone());
+            }
+            if self.enabled {
+                let node = focus_node.clone();
+                semantics = semantics.on_focus(move || {
+                    node.request_focus();
+                });
             }
             if editable {
                 let (text, node) = (self.controller.clone(), focus_node.clone());

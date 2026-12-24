@@ -717,6 +717,9 @@ pub struct SemanticState {
     /// A viewport can reveal this node through the renderer's default
     /// ShowOnScreen fallback. This is not an explicitly advertised action.
     pub implicit_show_on_screen: bool,
+    /// The renderer can focus this text field when a platform asks for it.
+    /// As in Flutter, the field does not advertise the action itself.
+    pub implicit_focus: bool,
     pub scroll_metrics: Option<SemanticScrollMetrics>,
     /// Flutter's `isLiveRegion`: changes are announced politely.
     pub live_region: bool,
@@ -930,6 +933,7 @@ impl Default for SemanticState {
             hidden: false,
             has_implicit_scrolling: false,
             implicit_show_on_screen: false,
+            implicit_focus: false,
             scroll_metrics: None,
             live_region: false,
             text_direction: None,
@@ -972,7 +976,11 @@ impl SemanticNode {
     #[must_use]
     pub fn supports_action(&self, action: SemanticActionKind) -> bool {
         self.actions.contains(&action)
-            || (action == SemanticActionKind::ShowOnScreen && self.state.implicit_show_on_screen)
+            || match action {
+                SemanticActionKind::ShowOnScreen => self.state.implicit_show_on_screen,
+                SemanticActionKind::Focus => self.state.implicit_focus,
+                _ => false,
+            }
     }
 
     /// Returns the node's framework-only tags.

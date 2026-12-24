@@ -751,6 +751,7 @@ fn absorb(parent: &mut SemanticBuild, part: SemanticBuild) {
     to.live_region |= from.live_region;
     to.has_implicit_scrolling |= from.has_implicit_scrolling;
     to.implicit_show_on_screen |= from.implicit_show_on_screen;
+    to.implicit_focus |= from.implicit_focus;
     to.validation_result = to.validation_result.merge(from.validation_result);
     if to.input_type == SemanticsInputType::None {
         to.input_type = from.input_type;

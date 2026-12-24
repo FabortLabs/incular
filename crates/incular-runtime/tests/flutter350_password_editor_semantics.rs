@@ -52,7 +52,9 @@ fn an_unfocused_password_masks_its_value_without_advertising_edit_actions() {
     assert!(!node.state.focused);
     assert_eq!(node.value.as_deref(), Some("•".repeat(24).as_str()));
     assert_eq!(node.state.selection, None);
-    assert_eq!(node.actions, [SemanticActionKind::Focus]);
+    assert_eq!(node.actions, []);
+    // A platform can still put the focus there.
+    assert!(node.supports_action(SemanticActionKind::Focus));
 }
 
 #[test]
@@ -65,7 +67,7 @@ fn a_focused_password_toggle_reports_the_retained_caret_and_available_edits() {
     let before = node(&runtime);
     assert_eq!(before.value.as_deref(), Some(PASSWORD));
     assert!(!before.state.focused && !before.state.obscured);
-    assert_eq!(before.actions, [SemanticActionKind::Focus]);
+    assert_eq!(before.actions, []);
     let id = before.id;
     let root = runtime.tree().root().unwrap();
     focus.request_focus();
@@ -79,9 +81,8 @@ fn a_focused_password_toggle_reports_the_retained_caret_and_available_edits() {
     assert_eq!(after.value.as_deref(), Some("•".repeat(24).as_str()));
     let position = after.state.selection.unwrap();
     assert_eq!((position.base, position.extent), (24, 24));
-    assert_eq!(after.actions.len(), 5);
+    assert_eq!(after.actions.len(), 4);
     for kind in [
-        SemanticActionKind::Focus,
         SemanticActionKind::SetText,
         SemanticActionKind::SetSelection,
         SemanticActionKind::MoveCursorBackwardByCharacter,

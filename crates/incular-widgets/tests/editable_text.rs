@@ -611,7 +611,7 @@ fn semantic_text_selection_and_actions() {
             .map(|selection| (selection.base, selection.extent)),
         Some((1, 3))
     );
-    assert!(node.actions.contains(&SemanticActionKind::Focus));
+    assert!(node.supports_action(SemanticActionKind::Focus));
     // Flutter keeps selection metadata for a valid range, but both
     // mutation actions require input focus (rendering/editable.dart).
     for action in [

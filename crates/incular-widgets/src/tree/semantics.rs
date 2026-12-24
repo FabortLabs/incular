@@ -99,6 +99,8 @@ struct MergedSemanticSummary {
     focusable: bool,
     focused: bool,
     keyboard_focus_action: bool,
+    /// A merged text field takes focus without advertising the action.
+    implicit_focus: bool,
     hit_test: SemanticsHitTestBehavior,
     tags: Vec<incular_semantics::SemanticsTag>,
 }
@@ -2894,13 +2896,18 @@ impl WidgetTree {
                 .semantic_properties()
                 .callbacks
                 .supports(SemanticActionKind::Focus);
+        let keyboard_focus = keyboard_target
+            && declared_focusable != Some(false)
+            && (focus_annotation.is_none() || self.focus_semantic_actions_enabled);
+        let merged_focus = !focus_blocked && declared_focusable != Some(false);
+        // An editor is focusable but does not advertise the action, which
+        // belongs to the text field a design system builds around it.
+        let is_editor = matches!(entry.widget.kind(), WidgetKind::TextField(_));
         let focus_action = bound_focus
-            || (keyboard_target
-                && declared_focusable != Some(false)
-                && (focus_annotation.is_none() || self.focus_semantic_actions_enabled))
-            || (!focus_blocked
-                && declared_focusable != Some(false)
-                && merged.keyboard_focus_action);
+            || (keyboard_focus && !is_editor)
+            || (merged_focus && merged.keyboard_focus_action);
+        let implicit_focus = !focus_action
+            && ((keyboard_focus && is_editor) || (merged_focus && merged.implicit_focus));
         state.blocked_user_actions = Default::default();
         let has_user_actions = focus_action
             || state.implicit_show_on_screen
@@ -2953,6 +2960,7 @@ impl WidgetTree {
             state.custom_actions = Box::default();
             state.implicit_show_on_screen = false;
         } else {
+            state.implicit_focus = implicit_focus;
             if focus_action && !actions.contains(&SemanticActionKind::Focus) {
                 actions.push(SemanticActionKind::Focus);
             }
@@ -4549,7 +4557,7 @@ impl WidgetTree {
         let selection = (spec.enabled && spec.keyboard_selection_enabled)
             .then(|| spec.controller.selection_if_set())
             .flatten();
-        let mut actions = actions_with_room(&[SemanticActionKind::Focus]);
+        let mut actions = actions_with_room(&[]);
         if focused && spec.enabled && spec.keyboard_selection_enabled {
             actions.push(SemanticActionKind::SetSelection);
         }
@@ -4696,8 +4704,13 @@ impl WidgetTree {
         if let Some(node) = self.merged_keyboard_focus_node(element, entry) {
             merged.focusable = true;
             merged.focused |= node.has_primary_focus();
-            merged.keyboard_focus_action |=
+            let action =
                 self.focus_semantic_actions_enabled && !self.pointer_actions_blocked(element);
+            if matches!(entry.widget.kind(), WidgetKind::TextField(_)) {
+                merged.implicit_focus |= action;
+            } else {
+                merged.keyboard_focus_action |= action;
+            }
         }
         if let Some(explicit) = &entry.widget.semantic_properties().explicit {
             if explicit.role == SemanticRole::Slider {

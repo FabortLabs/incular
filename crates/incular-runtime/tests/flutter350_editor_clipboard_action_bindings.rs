@@ -108,7 +108,6 @@ fn custom_editor_clipboard_actions_can_be_enabled_and_dispatched_without_a_toolb
             SemanticActionKind::MoveCursorBackwardByWord,
             SemanticActionKind::SetSelection,
             SemanticActionKind::SetText,
-            SemanticActionKind::Focus,
         ] {
             assert!(
                 node.actions.contains(&expected),
@@ -117,7 +116,7 @@ fn custom_editor_clipboard_actions_can_be_enabled_and_dispatched_without_a_toolb
         }
         assert_eq!(
             node.actions.len(),
-            5 + enabled.into_iter().filter(|x| *x).count(),
+            4 + enabled.into_iter().filter(|x| *x).count(),
             "step {step}"
         );
     }

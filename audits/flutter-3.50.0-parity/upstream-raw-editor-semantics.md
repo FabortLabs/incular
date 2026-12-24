@@ -64,8 +64,8 @@ the same five inventories: none, Copy only, Paste only, Cut only,
 and all three. It retains focus, verifies the full action list each
 time, dispatches all three enabled handlers exactly once, and rejects
 the same requests when the bindings are removed. These overrides own
-the clipboard operations, so the editor text is unchanged. The one
-action-inventory difference is Incular's portable Focus action.
+the clipboard operations, so the editor text is unchanged. The
+inventories are equal: the editor lists no Focus action of its own.
 This does not claim the Dart subclass API or OS screen-reader support;
 the separate cases above check actual clipboard transfers.
 

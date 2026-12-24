@@ -765,8 +765,10 @@ impl PublishedNode {
             .actions
             .iter()
             .fold(0, |actions, &action| actions | 1 << action as u32);
-        if node.supports_action(SemanticActionKind::ShowOnScreen) {
-            actions |= 1 << SemanticActionKind::ShowOnScreen as u32;
+        for implicit in [SemanticActionKind::ShowOnScreen, SemanticActionKind::Focus] {
+            if node.supports_action(implicit) {
+                actions |= 1 << implicit as u32;
+            }
         }
         let mut published = Self {
             bounds: node.bounds,
@@ -1512,6 +1514,9 @@ impl AccessKitProjection {
         }
         if semantic.state.implicit_show_on_screen {
             node.add_action(Action::ScrollIntoView);
+        }
+        if semantic.state.implicit_focus {
+            node.add_action(Action::Focus);
         }
         if supports(semantic, SemanticActionKind::Custom) {
             for id in &semantic.state.custom_actions {

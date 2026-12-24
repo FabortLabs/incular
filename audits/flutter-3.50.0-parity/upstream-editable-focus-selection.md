@@ -119,8 +119,9 @@ asserts zero actions on the unfocused leaf (plain and obscured).
 After the retained focused toggle it asserts the exact mask:
 SetText, SetSelection, and backward cursor movement by character
 and word. The [native tests](../../crates/incular-runtime/tests/flutter350_password_editor_semantics.rs)
-assert those same actions and expose one deliberate difference:
-Incular also advertises the portable Focus action. The value is
+assert those same actions. An assistive technology can still focus the
+editor, through a separate flag on the node, so nothing is lost by leaving
+Focus out of the list. The value is
 24 bullets, the caret lands at 24, and no retained semantic value
 or label contains the underlying password after the toggle.
 Password navigation uses the mask, not the secret's word boundaries.

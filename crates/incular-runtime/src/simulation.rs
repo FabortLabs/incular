@@ -1252,7 +1252,7 @@ impl Application {
                 found[rank].get_or_insert(LabelTarget {
                     node: id,
                     bounds: visible_bounds,
-                    focusable: node.actions.contains(&SemanticActionKind::Focus),
+                    focusable: node.supports_action(SemanticActionKind::Focus),
                 });
             }
             found.into_iter().flatten().next()

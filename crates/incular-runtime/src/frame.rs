@@ -2631,6 +2631,9 @@ impl Runtime {
                 return false;
             }
             callback(action);
+            if kind == incular_semantics::SemanticActionKind::Focus {
+                self.show_keyboard_again(node, element);
+            }
             self.frame_requested = true;
             return true;
         }
