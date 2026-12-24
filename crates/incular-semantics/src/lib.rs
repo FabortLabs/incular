@@ -1093,6 +1093,8 @@ impl SemanticsTree {
     }
     /// The designated root: the first of [`Self::roots`].
     #[must_use]
+    // A `Vec` does not dereference to its slice in a `const fn`.
+    #[allow(clippy::unnecessary_as_slice)]
     pub const fn root(&self) -> Option<SemanticNodeId> {
         self.roots.as_slice().first().copied()
     }

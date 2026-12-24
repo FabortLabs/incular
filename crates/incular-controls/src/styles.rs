@@ -918,8 +918,8 @@ impl ButtonStyle {
     /// the Material component that consumes the style.
     #[must_use]
     pub fn resolve_elevation(&self, state: ControlState, _theme: &ControlTheme) -> f32 {
-        self.elevation.as_ref().map_or_else(
-            || match self.variant {
+        self.elevation.as_ref().map_or(
+            match self.variant {
                 ButtonVariant::Primary => 1.0,
                 ButtonVariant::Danger | ButtonVariant::Destructive => 1.0,
                 _ => 0.0,

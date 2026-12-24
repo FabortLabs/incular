@@ -649,7 +649,7 @@ fn gradient_position(brush: &Brush<'_>, p: Point) -> Option<(f32, Extend)> {
         Brush::LinearGradient { p0, p1, extend, .. } => {
             let (dx, dy) = (p1.x - p0.x, p1.y - p0.y);
             let length = dx * dx + dy * dy;
-            (length > 0.).then(|| (((p.x - p0.x) * dx + (p.y - p0.y) * dy) / length, extend))
+            (length > 0.).then_some((((p.x - p0.x) * dx + (p.y - p0.y) * dy) / length, extend))
         }
         Brush::RadialGradient {
             c0,

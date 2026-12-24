@@ -498,10 +498,9 @@ impl SliverClipPlacement {
     }
 
     pub(crate) fn resolved_shape(&self) -> SliverClipShape {
-        self.live.as_ref().map_or_else(
-            || self.shape,
-            |live| translate_shape(&live.shape(), self.translation),
-        )
+        self.live.as_ref().map_or(self.shape, |live| {
+            translate_shape(&live.shape(), self.translation)
+        })
     }
 
     pub(crate) fn approximate_rect(&self) -> Rect {

@@ -577,8 +577,8 @@ impl TextLayout {
                     cluster.is_rtl()
                 });
             (
-                stop.map_or_else(
-                    || {
+                stop.map_or(
+                    {
                         if byte >= line.caret_end && !paragraph_rtl {
                             line.offset + line.width
                         } else {

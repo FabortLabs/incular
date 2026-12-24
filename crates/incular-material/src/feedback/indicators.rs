@@ -325,10 +325,9 @@ impl CircularProgressIndicator {
             || -std::f32::consts::FRAC_PI_2 + phase.clamp(0.0, 1.0) * std::f32::consts::TAU,
             |_| -std::f32::consts::FRAC_PI_2,
         );
-        let progress_end = ratio.map_or_else(
-            || progress_start + std::f32::consts::TAU * 0.72,
-            |value| progress_start + value * std::f32::consts::TAU,
-        );
+        let progress_end = ratio.map_or(progress_start + std::f32::consts::TAU * 0.72, |value| {
+            progress_start + value * std::f32::consts::TAU
+        });
         if ratio.is_none_or(|value| value > 0.0) {
             let progress_path = Arc::new(circle_arc(center, radius, progress_start, progress_end));
             canvas.stroke_path(
