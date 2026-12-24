@@ -149,3 +149,30 @@ fn rich_decorations_are_limited_to_the_owning_span() {
         .unwrap();
     assert!(rect.origin.x > 0. && rect.origin.x + rect.size.width < glyph_right);
 }
+
+/// Each direction's glyphs carry their own line: the dashes start over there.
+#[test]
+fn dashes_start_over_where_the_text_changes_direction() {
+    let content = Text::new("abc אבג")
+        .style(style(TextDecorationStyle::Dashed, 1.))
+        .text_direction(TextDirection::Ltr);
+    let display = paint(content);
+    let rects: Vec<_> = display
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|cmd| match cmd {
+            PaintCommand::Rect { rect, color } if *color == BLUE => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    let steps: Vec<f32> = rects
+        .windows(2)
+        .map(|pair| pair[1].origin.x - pair[0].origin.x)
+        .collect();
+    let breaks = steps
+        .iter()
+        .filter(|step| (**step - 6.).abs() > 0.001)
+        .count();
+    assert_eq!(breaks, 1, "{steps:?}");
+}

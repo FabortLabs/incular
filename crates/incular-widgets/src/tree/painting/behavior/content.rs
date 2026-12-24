@@ -1056,20 +1056,40 @@ fn push_text_decoration(
         return;
     }
     let spans = line.selection_spans(start, end);
-    if spans.is_empty() {
-        return;
+    // Every run of glyphs, in one font and one direction, has its own lines:
+    // patterns start over there and the font sets the place and thickness.
+    let left_of = |run: &incular_rendering::GlyphRun| {
+        run.glyphs
+            .iter()
+            .map(|glyph| run.origin.x + glyph.offset.x)
+            .fold(f32::INFINITY, f32::min)
+    };
+    let mut from = f32::NEG_INFINITY;
+    let mut runs = line.runs().iter().peekable();
+    if runs.peek().is_none() {
+        push_run_decoration(cache, line, &spans, style, decoration, None);
     }
-    let byte_base = line.start() - line.shaped().start;
-    let font = line
-        .runs()
-        .iter()
-        .find(|run| {
-            run.glyphs
-                .iter()
-                .any(|glyph| (start..end).contains(&(glyph.cluster as usize + byte_base)))
-        })
-        .or_else(|| line.runs().first());
-    let metrics = font.and_then(|run| metrics_cache.for_run(run));
+    while let Some(run) = runs.next() {
+        let to = runs.peek().map_or(f32::INFINITY, |next| left_of(next));
+        let metrics = metrics_cache.for_run(run);
+        for &(left, right) in &spans {
+            let span = (left.max(from), right.min(to));
+            if span.0 < span.1 {
+                push_run_decoration(cache, line, &[span], style, decoration, metrics);
+            }
+        }
+        from = to;
+    }
+}
+
+fn push_run_decoration(
+    cache: &mut DisplayList,
+    line: incular_text::TextLineRef<'_>,
+    spans: &[(f32, f32)],
+    style: &TextStyle,
+    decoration: TextDecoration,
+    metrics: Option<TextDecorationFontMetrics>,
+) {
     let font_size = style.size.max(0.);
     let scale = font_size / 14.;
     let thickness = metrics
@@ -1113,7 +1133,7 @@ fn push_text_decoration(
                 });
         count += 1;
     }
-    for &(left, right) in &spans {
+    for &(left, right) in spans {
         let (left, right) = (left.min(right), left.max(right));
         for &y in &positions[..count] {
             push_decoration_line(

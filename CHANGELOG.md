@@ -303,6 +303,10 @@ a version and date when publishing.
   `GlyphHinting` and `GlyphAtlas::with_hinting` select another platform's
   look, for example to compare screenshots.
 
+- Text decorations start their pattern over, and take their place and
+  thickness from the font, at every run of one font and direction, as in
+  Flutter. Mixed scripts and fallback fonts used the first font's.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
