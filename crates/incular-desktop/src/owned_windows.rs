@@ -339,10 +339,15 @@ impl DesktopHost {
             .window_parent(id)
             .and_then(|parent| self.windows.get(self.native_ids.get(&parent)?))
             .and_then(|parent| {
-                Some((
-                    parent.ownership.settled_origin?,
-                    parent.window.scale_factor(),
-                ))
+                let settled = parent.ownership.settled_origin?;
+                // AppKit moves a child window in the same step as its parent
+                // and reports the child first, so the settled place is old.
+                let origin = if cfg!(target_os = "macos") {
+                    client_origin(&parent.window)?
+                } else {
+                    settled
+                };
+                Some((origin, parent.window.scale_factor()))
             });
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
