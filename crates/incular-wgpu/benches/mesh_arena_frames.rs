@@ -34,11 +34,14 @@ fn main() {
         let mut uploads = 0;
         let mut allocations = 0;
         let mut binds = 0;
+        // Shapes no other case has drawn: the renderer still has the
+        // meshes of those.
+        let shift = stride as f32 * 0.000_5;
         for frame in 0..33 {
             let mut list = DisplayList::new();
             for (i, path) in icons.iter_mut().enumerate() {
                 if stride > 0 && i % stride == 0 {
-                    *path = icon(i, (frame + 1) as f32 * 0.01);
+                    *path = icon(i, (frame + 1) as f32 * 0.01 + shift);
                 }
                 list.push(PaintCommand::FillPath {
                     path: path.clone(),
