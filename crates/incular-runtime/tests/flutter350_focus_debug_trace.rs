@@ -52,7 +52,11 @@ fn focus_diagnostics_without_focus_widgets_report_only_the_root_scope() {
     let id = lines[0].strip_prefix("FocusManager#").unwrap();
     assert_eq!(id.len(), 5);
     assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    assert_eq!(lines[1], " └─rootScope: FocusScopeNode(Root Focus Scope)");
+    let scope = lines[1]
+        .strip_prefix(" └─rootScope: FocusScopeNode#")
+        .and_then(|line| line.strip_suffix("(Root Focus Scope)"))
+        .unwrap();
+    assert_eq!(scope.len(), 5);
     assert_eq!(runtime.debug_describe_focus_tree(), description);
 }
 

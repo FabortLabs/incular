@@ -226,6 +226,8 @@ pub use flex_overflow::{ConstraintOverflowDiagnostic, FlexOverflowDiagnostic};
 pub use invariants::{InvariantCategory, InvariantViolation};
 #[cfg(debug_assertions)]
 mod debug_clip_shapes;
+mod debug_dumps;
+pub use debug_dumps::DebugViewDescription;
 #[cfg(debug_assertions)]
 mod debug_focus_boxes;
 #[cfg(debug_assertions)]
@@ -2323,6 +2325,8 @@ pub struct WidgetTree {
     debug_paint_size: bool,
     #[cfg(debug_assertions)]
     debug_profile_layouts: bool,
+    #[cfg(debug_assertions)]
+    debug_profile_spans: debug_dumps::ProfileSpans,
     #[cfg(debug_assertions)]
     image_paint_diagnostics: Option<Box<image_paint_diagnostics::ImagePaintDiagnostics>>,
     #[cfg(debug_assertions)]

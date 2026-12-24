@@ -31,6 +31,12 @@ pub enum TargetPlatform {
     Windows,
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    static DEFAULT_PLATFORM_OVERRIDE: std::cell::Cell<Option<TargetPlatform>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl TargetPlatform {
     /// The OS this build targets, with Android as the fallback for unknown
     /// targets. For adaptive UI in a browser use [`Self::current`].
@@ -55,6 +61,10 @@ impl TargetPlatform {
     /// browser's reported OS when running on the web.
     #[must_use]
     pub fn current() -> Self {
+        #[cfg(debug_assertions)]
+        if let Some(platform) = Self::debug_default_override() {
+            return platform;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             thread_local! {
@@ -65,6 +75,57 @@ impl TargetPlatform {
         }
         #[cfg(not(target_arch = "wasm32"))]
         Self::host()
+    }
+
+    /// Every platform, in Flutter's order.
+    pub const VALUES: [Self; 6] = [
+        Self::Android,
+        Self::Fuchsia,
+        Self::Ios,
+        Self::Linux,
+        Self::MacOs,
+        Self::Windows,
+    ];
+
+    /// Flutter's name for this platform, such as `iOS`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Android => "android",
+            Self::Fuchsia => "fuchsia",
+            Self::Ios => "iOS",
+            Self::Linux => "linux",
+            Self::MacOs => "macOS",
+            Self::Windows => "windows",
+        }
+    }
+
+    /// The platform with exactly this [`Self::name`].
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::VALUES
+            .into_iter()
+            .find(|platform| platform.name() == name)
+    }
+
+    /// Flutter's `debugDefaultTargetPlatformOverride` on this UI thread.
+    /// Always `None` in a release build.
+    #[must_use]
+    pub fn debug_default_override() -> Option<Self> {
+        #[cfg(debug_assertions)]
+        return DEFAULT_PLATFORM_OVERRIDE.get();
+        #[cfg(not(debug_assertions))]
+        None
+    }
+
+    /// Makes [`Self::current`] report another platform on this UI thread,
+    /// or the real one again with `None`. Mounted widgets see the change
+    /// when they next build. Release builds ignore it.
+    pub fn set_debug_default_override(platform: Option<Self>) {
+        #[cfg(debug_assertions)]
+        DEFAULT_PLATFORM_OVERRIDE.set(platform);
+        #[cfg(not(debug_assertions))]
+        let _ = platform;
     }
 
     /// Whether this is macOS or iOS.

@@ -185,6 +185,19 @@ impl DiagnosticsNode {
         output
     }
 
+    /// The label shown before the description, if there is one.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.details.get("name").and_then(Value::as_str)
+    }
+
+    /// Whether a view of `minimum` and above leaves this node out. Builds
+    /// without debug assertions leave out every node.
+    #[must_use]
+    pub fn is_filtered(&self, minimum: DiagnosticLevel) -> bool {
+        self.filtered(minimum)
+    }
+
     fn filtered(&self, minimum: DiagnosticLevel) -> bool {
         let actual = self
             .details

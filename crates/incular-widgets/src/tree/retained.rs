@@ -98,6 +98,8 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             debug_profile_layouts: false,
             #[cfg(debug_assertions)]
+            debug_profile_spans: Default::default(),
+            #[cfg(debug_assertions)]
             image_paint_diagnostics: None,
             #[cfg(debug_assertions)]
             debug_oversized_images: None,
@@ -2656,6 +2658,23 @@ impl WidgetTree {
     /// request, leaving the normal build/layout/paint paths untouched.
     #[must_use]
     pub fn element_diagnostics(&self, id: ElementId) -> Option<incular_core::DiagnosticsNode> {
+        self.collect_element_diagnostics(id, true)
+    }
+
+    /// Like [`Self::element_diagnostics`], without the descendants.
+    #[must_use]
+    pub fn element_diagnostics_shallow(
+        &self,
+        id: ElementId,
+    ) -> Option<incular_core::DiagnosticsNode> {
+        self.collect_element_diagnostics(id, false)
+    }
+
+    fn collect_element_diagnostics(
+        &self,
+        id: ElementId,
+        descend: bool,
+    ) -> Option<incular_core::DiagnosticsNode> {
         use incular_core::{DiagnosticLevel, DiagnosticsNode, DiagnosticsProperty};
 
         self.elements.get(id.0)?;
@@ -2714,12 +2733,14 @@ impl WidgetTree {
                                 "mainAxisAlignment",
                                 enum_name(format!("{:?}", flex.main_axis_alignment)),
                                 DiagnosticLevel::Info,
-                            ),
+                            )
+                            .with_runtime_type("EnumProperty<MainAxisAlignment>"),
                             describe(
                                 "crossAxisAlignment",
                                 enum_name(format!("{:?}", flex.cross_axis_alignment)),
                                 DiagnosticLevel::Info,
-                            ),
+                            )
+                            .with_runtime_type("EnumProperty<CrossAxisAlignment>"),
                         ]);
                         Some("RenderFlex")
                     }
@@ -3145,6 +3166,9 @@ impl WidgetTree {
                     DiagnosticLevel::Hidden,
                 ));
                 node = node.with_properties(properties);
+            }
+            if !descend {
+                return Some(node);
             }
             let index = visited.len();
             if let WidgetKind::CustomLayout {

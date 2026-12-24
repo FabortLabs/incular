@@ -93,7 +93,10 @@ mod inspector_objects;
 mod inspector_project_roots;
 mod inspector_scope;
 mod uri_escapes;
-pub use inspector_deep_link::{DevToolsDeepLinkProperty, dev_tools_inspector_uri};
+pub use inspector_deep_link::{
+    DevToolsDeepLinkProperty, active_dev_tools_server_address, connected_service_uri,
+    dev_tools_inspector_uri, set_active_dev_tools_server_address, set_connected_service_uri,
+};
 pub use inspector_objects::{
     FlutterInspectorObjectError, FlutterInspectorObjectId, FlutterInspectorObjects,
 };

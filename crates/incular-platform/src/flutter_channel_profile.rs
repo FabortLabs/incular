@@ -47,6 +47,17 @@ struct ProfileState {
 pub struct PlatformChannelProfiler(Rc<ProfileState>);
 
 impl PlatformChannelProfiler {
+    /// The UI thread's own profiler, which the `profilePlatformChannels`
+    /// service extension switches. Give it to every messenger a tool should
+    /// see.
+    #[must_use]
+    pub fn shared() -> Self {
+        thread_local! {
+            static SHARED: PlatformChannelProfiler = PlatformChannelProfiler::default();
+        }
+        SHARED.with(Self::clone)
+    }
+
     #[must_use]
     pub fn enabled(&self) -> bool {
         self.0.mode.get() & 1 != 0

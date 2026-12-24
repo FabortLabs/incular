@@ -190,6 +190,15 @@ impl FlutterError {
         with_framework_error_callback(&FRAMEWORK_ERROR_PRESENTER, presenter, operation)
     }
 
+    /// Replaces this UI thread's presenter until the next replacement, for a
+    /// tool that attaches while the application runs, and returns the one
+    /// before. `None` presents on the console.
+    pub fn set_error_presenter(
+        presenter: Option<Rc<dyn Fn(&FlutterErrorDetails)>>,
+    ) -> Option<Rc<dyn Fn(&FlutterErrorDetails)>> {
+        FRAMEWORK_ERROR_PRESENTER.with(|active| active.replace(presenter))
+    }
+
     #[must_use]
     pub fn new(message: impl AsRef<str>) -> Self {
         let diagnostics = message

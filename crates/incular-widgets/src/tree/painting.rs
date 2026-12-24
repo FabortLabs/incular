@@ -2337,7 +2337,9 @@ impl WidgetTree {
             let trace = self
                 .element_for_render(id)
                 .and_then(|element| self.devtools_trace_begin_element(element, TracePhase::Paint));
+            let span = self.debug_paint_span(id);
             self.repaint_pictures(id);
+            drop(span);
             #[cfg(feature = "devtools")]
             self.devtools_trace_end(trace);
         } else if self.editable_paint_pending(id) {

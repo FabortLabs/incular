@@ -146,7 +146,9 @@ pub use crate::tree::{
     TranslationController, TreeError, Widget, WidgetTree, image_fit_rects,
     image_repeat_destinations, performance_overlay_placeholder, render_kind,
 };
-pub use crate::tree::{IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons};
+pub use crate::tree::{
+    DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,
+};
 #[cfg(feature = "devtools")]
 pub use crate::tree::{InvalidationCause, LayoutHistoryRecord};
 pub use crate::utilities::HostPerformanceOverlay;

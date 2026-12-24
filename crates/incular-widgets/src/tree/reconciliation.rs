@@ -4165,6 +4165,9 @@ impl WidgetTree {
         } else {
             None
         };
+        let build_span = (sensitivity_ready && failure.is_none())
+            .then(|| self.debug_build_span(element_id))
+            .flatten();
         let pending_gesture_replacement = RefCell::new(None);
         let child = build_context.build(|context| {
             if !sensitivity_ready {
@@ -4214,6 +4217,7 @@ impl WidgetTree {
         });
         #[cfg(feature = "devtools")]
         self.devtools_trace_end(build_trace);
+        drop(build_span);
         let child = child?;
         let owner = &self
             .element_live(element_id, "layout-builder element must remain live")

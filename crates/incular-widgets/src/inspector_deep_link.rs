@@ -60,3 +60,34 @@ impl fmt::Display for DevToolsDeepLinkProperty {
         f.write_str(&self.0.to_description())
     }
 }
+
+thread_local! {
+    static ACTIVE_DEV_TOOLS_SERVER: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+    static CONNECTED_SERVICE: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The DevTools server that inspector links lead to, Flutter's
+/// `activeDevToolsServerAddress`. Belongs to the UI thread.
+#[must_use]
+pub fn active_dev_tools_server_address() -> Option<String> {
+    ACTIVE_DEV_TOOLS_SERVER.with_borrow(Clone::clone)
+}
+
+/// Tells inspector links which DevTools server is running.
+pub fn set_active_dev_tools_server_address(address: Option<String>) {
+    ACTIVE_DEV_TOOLS_SERVER.set(address);
+}
+
+/// The diagnostics connection that inspector links name, Flutter's
+/// `connectedVmServiceUri`. Belongs to the UI thread.
+#[must_use]
+pub fn connected_service_uri() -> Option<String> {
+    CONNECTED_SERVICE.with_borrow(Clone::clone)
+}
+
+/// Tells inspector links which diagnostics connection reaches this process.
+pub fn set_connected_service_uri(uri: Option<String>) {
+    CONNECTED_SERVICE.set(uri);
+}

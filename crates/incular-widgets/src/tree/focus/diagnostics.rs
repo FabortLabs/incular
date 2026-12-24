@@ -60,7 +60,8 @@ impl WidgetTree {
         };
         let _ = writeln!(
             text,
-            " └─rootScope: FocusScopeNode(Root Focus Scope{root_path})"
+            " └─rootScope: FocusScopeNode#{:05x}(Root Focus Scope{root_path})",
+            self.tree_id().rotate_left(7) & 0xfffff
         );
         if let Some(primary) = primary {
             let mut child = primary.clone();

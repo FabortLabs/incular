@@ -259,6 +259,22 @@ impl WidgetTree {
         id: ElementId,
         include: impl Fn(ElementId) -> bool,
     ) -> Result<Vec<InspectorNode>, ErrorCode> {
+        self.devtools_inspector_child_ids(id, include)?
+            .into_iter()
+            .map(|child| {
+                let element = self.dev_elements().get(child.0).ok_or(ErrorCode::StaleId)?;
+                Ok(inspector_node(self.tree_id(), child, element))
+            })
+            .collect()
+    }
+
+    /// The nearest descendants an inspector shows below an element: those
+    /// that no scope hides and that `include` accepts.
+    pub fn devtools_inspector_child_ids(
+        &self,
+        id: ElementId,
+        include: impl Fn(ElementId) -> bool,
+    ) -> Result<Vec<ElementId>, ErrorCode> {
         let root = self.dev_elements().get(id.0).ok_or(ErrorCode::StaleId)?;
         // Iterator frames preserve sibling order and use O(depth) work
         // memory, including for wide, hidden subtrees.
@@ -278,7 +294,7 @@ impl WidgetTree {
                 if result.len() == MAX_SNAPSHOT_NODES {
                     return Err(ErrorCode::InternalError);
                 }
-                result.push(inspector_node(self.tree_id(), child, element));
+                result.push(child);
             }
         }
         Ok(result)
@@ -575,7 +591,7 @@ impl WidgetTree {
     /// immutable DevTools snapshot. No layout algorithms are duplicated here:
     /// child constraints, offsets, sizes and transforms are observations from
     /// the completed pass.
-    fn devtools_layout_inspection(&self, id: ElementId) -> Option<LayoutInspection> {
+    pub fn devtools_layout_inspection(&self, id: ElementId) -> Option<LayoutInspection> {
         let element = self.dev_elements().get(id.0)?;
         let render = self.dev_renders().get(element.render.0)?;
         let constraints = Some(render.constraints?);
