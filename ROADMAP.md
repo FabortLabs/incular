@@ -11,10 +11,6 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 
 ## After the initial desktop release
 
-- Restore FreeType v35 hinting for Linux and Android when it can be
-  distributed to registry consumers. The patch and licenses remain in
-  [vendor/skrifa](vendor/skrifa/INCULAR.md). Commit `a2df3187d` has the
-  renderer selector and the original `FlutterTest` pixel assertions.
 - Improve platform-specific native, accessibility and screen-reader coverage.
 - Improve on Flutter where its users struggle:
   [suggestions, in order](system-design/FLUTTER_PAIN_POINTS.md).

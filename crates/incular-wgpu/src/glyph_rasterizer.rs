@@ -1,16 +1,18 @@
 //! Parse font tables once; decode outlines only for requested atlas glyphs.
 //!
-//! TrueType outlines use Skrifa's smooth hinting at the device size with
-//! linear horizontal metrics. Coverage is sampled on a 4-by-4 grid per
+//! Outlines are fitted to the pixel grid as [`GlyphHinting`] says, always
+//! with linear horizontal metrics. Coverage is sampled on a 4-by-4 grid per
 //! pixel, and the text shader applies Skia's mask gamma.
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use incular_assets::{FontBytes, FontLocation};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::outline::{
-    DrawSettings, Engine, HintingInstance, HintingOptions, OutlinePen, SmoothMode, Target,
+    DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, OutlineGlyph,
+    OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen, SmoothMode, Target,
 };
+use skrifa::raw::{TableProvider, tables::gasp::GaspRangeBehavior};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 self_cell::self_cell! {
@@ -21,8 +23,52 @@ self_cell::self_cell! {
     }
 }
 
+/// How glyph outlines are fitted to the pixel grid, by default as Flutter's
+/// text looks on the platform.
+///
+/// Flutter asks each platform's font engine for slight hinting, which they
+/// take differently. Another platform's look is useful to compare with its
+/// screenshots; see [`GlyphAtlas::with_hinting`](crate::GlyphAtlas::with_hinting).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GlyphHinting {
+    /// Outlines as the font draws them: Core Text on macOS and iOS.
+    None,
+    /// The font's own instructions, vertically only: `DirectWrite` on Windows.
+    /// Small sizes of many fonts, among them the system's, also keep the
+    /// edges between pixel rows hard.
+    Instructed,
+    /// Edges and heights found in the outlines, vertically only: `FreeType`'s
+    /// light auto-hinter on Linux, Android and the web. `PostScript` outlines
+    /// keep their own hints.
+    Light,
+}
+
+impl GlyphHinting {
+    /// What Flutter's text gets on the platform this is built for.
+    #[must_use]
+    pub const fn native() -> Self {
+        if cfg!(target_vendor = "apple") {
+            Self::None
+        } else if cfg!(windows) {
+            Self::Instructed
+        } else {
+            Self::Light
+        }
+    }
+}
+
+impl Default for GlyphHinting {
+    fn default() -> Self {
+        Self::native()
+    }
+}
+
 pub(crate) struct RasterFont {
     font: SharedFont,
+    hinting: GlyphHinting,
+    /// The options for [`GlyphHinting::Light`]. Finding the glyphs' scripts
+    /// reads the whole character map, so it is done once.
+    light: OnceLock<HintingOptions>,
     /// Bounded hinting state by device size and normalized location.
     hinters: Mutex<Vec<RetainedHinter>>,
     /// Outline segment buffer reused across glyph rasterizations.
@@ -33,6 +79,50 @@ struct RetainedHinter {
     ppem_bits: u32,
     location: FontLocation,
     instance: Option<Arc<HintingInstance>>,
+    smooth_rows: bool,
+}
+
+/// Whether `DirectWrite` smooths `font`'s edges vertically at this size as
+/// Skia asks it to: as the font's `gasp` table says, or without a modern one,
+/// unless the font was hinted for older Windows versions.
+fn smooths_rows(font: &FontRef<'_>, ppem: f32) -> bool {
+    if let Ok(gasp) = font.gasp()
+        && gasp.version() >= 1
+    {
+        let size = ppem.round().max(1.) as u16;
+        let range = gasp
+            .gasp_ranges()
+            .iter()
+            .find(|range| range.range_max_ppem() >= size);
+        if let Some(range) = range {
+            return range
+                .range_gasp_behavior()
+                .contains(GaspRangeBehavior::GASP_SYMMETRIC_SMOOTHING);
+        }
+    }
+    let instructed = font
+        .maxp()
+        .is_ok_and(|maxp| maxp.max_size_of_instructions().unwrap_or(0) != 0);
+    ppem > 20. || !instructed
+}
+
+/// How `FreeType` hints a font when asked for `FT_LOAD_TARGET_LIGHT`.
+fn light_hinting(outlines: &OutlineGlyphCollection<'_>) -> HintingOptions {
+    let light = Target::Smooth {
+        mode: SmoothMode::Light,
+        symmetric_rendering: true,
+        preserve_linear_metrics: true,
+    };
+    // A few fonts only take shape through their instructions. They run in
+    // full, sideways too.
+    let (engine, target) = if outlines.require_interpreter() {
+        (Engine::Interpreter, Target::Mono)
+    } else if outlines.format() == Some(OutlineGlyphFormat::Glyf) {
+        (Engine::Auto(Some(GlyphStyles::new(outlines))), light)
+    } else {
+        (Engine::Interpreter, light)
+    };
+    HintingOptions { engine, target }
 }
 
 fn normalized_coords(location: &FontLocation) -> Vec<NormalizedCoord> {
@@ -46,6 +136,11 @@ fn normalized_coords(location: &FontLocation) -> Vec<NormalizedCoord> {
 
 /// Point samples per pixel along each axis for grayscale glyph coverage.
 const SAMPLES: usize = 4;
+/// Samples across a pixel when edges between rows stay hard.
+const HARD_COLUMNS: usize = 8;
+/// Rows per pixel when edges between rows stay hard. Only the middle one
+/// counts, thin enough to stand for a line through the pixel's centre.
+const HARD_ROWS: usize = 5;
 /// Retained hinting instances; each holds the font program's state for one
 /// size.
 const MAX_HINTERS: usize = 16;
@@ -115,14 +210,27 @@ impl OutlinePen for SegmentPen {
     }
 }
 
+fn draw_unhinted(
+    outline: &OutlineGlyph<'_>,
+    ppem: f32,
+    location: &FontLocation,
+    pen: &mut SegmentPen,
+) -> Option<()> {
+    let coordinates = normalized_coords(location);
+    let settings = DrawSettings::unhinted(Size::new(ppem), LocationRef::new(&coordinates));
+    outline.draw(settings, pen).ok().map(|_| ())
+}
+
 impl RasterFont {
-    pub fn new(bytes: FontBytes, face_index: u32) -> Option<Self> {
+    pub fn new(bytes: FontBytes, face_index: u32, hinting: GlyphHinting) -> Option<Self> {
         // Keep the parsed tables tied to the original immutable allocation.
         // The cell moves safely and drops the parser before its shared owner.
         SharedFont::try_new(bytes, |bytes| FontRef::from_index(bytes, face_index))
             .ok()
             .map(|font| Self {
                 font,
+                hinting,
+                light: OnceLock::new(),
                 hinters: Mutex::new(Vec::new()),
                 scratch: Mutex::new(Vec::new()),
             })
@@ -146,16 +254,21 @@ impl RasterFont {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = segments;
     }
 
+    /// Draws the fitted outline into `pen`; returns whether edges between
+    /// pixel rows are smoothed.
     fn outline(
         &self,
         glyph: u16,
         ppem: f32,
         location: &FontLocation,
         pen: &mut SegmentPen,
-    ) -> Option<()> {
+    ) -> Option<bool> {
         let font = self.font.borrow_dependent();
         let outlines = font.outline_glyphs();
         let outline = outlines.get(GlyphId::new(u32::from(glyph)))?;
+        if self.hinting == GlyphHinting::None {
+            return draw_unhinted(&outline, ppem, location, pen).map(|()| true);
+        }
         let mut hinters = self
             .hinters
             .lock()
@@ -170,13 +283,19 @@ impl RasterFont {
                 if hinters.len() >= MAX_HINTERS {
                     hinters.remove(0);
                 }
-                let options = HintingOptions {
-                    engine: Engine::Interpreter,
-                    target: Target::Smooth {
-                        mode: SmoothMode::Normal,
-                        symmetric_rendering: true,
-                        preserve_linear_metrics: true,
-                    },
+                let smooth_rows =
+                    self.hinting != GlyphHinting::Instructed || smooths_rows(font, ppem);
+                let options = if self.hinting == GlyphHinting::Light {
+                    self.light.get_or_init(|| light_hinting(&outlines)).clone()
+                } else {
+                    HintingOptions {
+                        engine: Engine::Interpreter,
+                        target: Target::Smooth {
+                            mode: SmoothMode::Normal,
+                            symmetric_rendering: smooth_rows,
+                            preserve_linear_metrics: true,
+                        },
+                    }
                 };
                 let coordinates = normalized_coords(location);
                 let instance = HintingInstance::new(
@@ -191,6 +310,7 @@ impl RasterFont {
                     ppem_bits,
                     location: location.clone(),
                     instance,
+                    smooth_rows,
                 });
                 hinters.len() - 1
             }
@@ -199,6 +319,7 @@ impl RasterFont {
         // The cache lock protects LRU order, not immutable hinting data.
         // Holding it through the interpreter serializes every cold outline.
         let instance = entry.instance.clone();
+        let smooth_rows = entry.smooth_rows;
         hinters.push(entry);
         drop(hinters);
         let drawn = match &instance {
@@ -209,15 +330,9 @@ impl RasterFont {
         };
         if !drawn {
             pen.segments.clear();
-            let coordinates = normalized_coords(location);
-            outline
-                .draw(
-                    DrawSettings::unhinted(Size::new(ppem), LocationRef::new(&coordinates)),
-                    pen,
-                )
-                .ok()?;
+            draw_unhinted(&outline, ppem, location, pen)?;
         }
-        Some(())
+        Some(smooth_rows)
     }
 
     pub fn rasterize_indexed(
@@ -237,7 +352,9 @@ impl RasterFont {
         };
         let rasterized = self
             .outline(glyph, ppem, location, &mut pen)
-            .and_then(|()| Self::rasterize_segments(&pen.segments, max_pixels));
+            .and_then(|smooth_rows| {
+                Self::rasterize_segments(&pen.segments, smooth_rows, max_pixels)
+            });
         self.put_scratch(pen.segments);
         rasterized
     }
@@ -245,14 +362,19 @@ impl RasterFont {
     /// Coverage bitmap for one glyph's device-pixel outline segments.
     fn rasterize_segments(
         segments: &[Segment],
+        smooth_rows: bool,
         max_pixels: usize,
     ) -> Option<(RasterMetrics, Vec<u8>)> {
         if segments.is_empty() {
             return Some((RasterMetrics::default(), Vec::new()));
         }
-        // Rasterize at SAMPLES times the size; a sub-pixel counts as inside
+        // Rasterize at a multiple of the size; a sub-pixel counts as inside
         // when its centre is, which an area coverage of one half matches.
-        let oversample = SAMPLES as f32;
+        let (columns, rows) = if smooth_rows {
+            (SAMPLES, SAMPLES)
+        } else {
+            (HARD_COLUMNS, HARD_ROWS)
+        };
         let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
         let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
         let mut grow = |p: Point| {
@@ -292,11 +414,11 @@ impl RasterFont {
         }
         let fine = |p: Point| {
             point(
-                (p.x - left as f32) * oversample,
-                (p.y - top as f32) * oversample,
+                (p.x - left as f32) * columns as f32,
+                (p.y - top as f32) * rows as f32,
             )
         };
-        let mut raster = Rasterizer::new(metrics.width * SAMPLES, metrics.height * SAMPLES);
+        let mut raster = Rasterizer::new(metrics.width * columns, metrics.height * rows);
         for segment in segments {
             match *segment {
                 Segment::Line(a, b) => raster.draw_line(fine(a), fine(b)),
@@ -308,12 +430,13 @@ impl RasterFont {
         }
         let mut counts = vec![0u8; len];
         raster.for_each_pixel_2d(|x, y, coverage| {
-            if coverage >= 0.5 {
-                let index = (y as usize / SAMPLES) * metrics.width + x as usize / SAMPLES;
+            let row = y as usize % rows;
+            if coverage >= 0.5 && (smooth_rows || row == HARD_ROWS / 2) {
+                let index = (y as usize / rows) * metrics.width + x as usize / columns;
                 counts[index] += 1;
             }
         });
-        let levels = (SAMPLES * SAMPLES) as f32;
+        let levels = (columns * if smooth_rows { rows } else { 1 }) as f32;
         let bitmap = counts
             .into_iter()
             .map(|count| (f32::from(count) * 255. / levels).round() as u8)

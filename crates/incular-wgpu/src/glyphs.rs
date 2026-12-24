@@ -425,6 +425,8 @@ pub struct GlyphAtlas {
     /// limit parses transiently for the current request without retaining,
     /// so supported text still renders while every miss re-parses.
     max_fonts: usize,
+    /// How new fonts fit their outlines to the pixel grid.
+    hinting: GlyphHinting,
     counters: GpuCounters,
     /// Device-owned page budget over *live* pages. Its base is the
     /// configured limit ([`Self::set_max_pages`]); it grows while frames
@@ -490,10 +492,21 @@ impl GlyphAtlas {
             frame: 0,
             frame_ticks: [0; THRASH_WINDOW_FRAMES],
             max_fonts: DEFAULT_MAX_PARSED_FONTS,
+            hinting: GlyphHinting::native(),
             tick: 0,
             eviction_revision: 0,
             retired_keys: Vec::new(),
         }
+    }
+
+    /// Fits glyphs as `hinting` says instead of as Flutter's text is on this
+    /// platform. Call it on a new atlas: glyphs already in it stay as they are.
+    #[must_use]
+    pub fn with_hinting(mut self, hinting: GlyphHinting) -> Self {
+        self.hinting = hinting;
+        self.fonts.clear();
+        self.newest_font = None;
+        self
     }
 
     /// A renderer owns its own UV conversion and physical page textures.
@@ -560,8 +573,8 @@ impl GlyphAtlas {
     /// retaining anything. Collection faces resolve through the run's face
     /// index, matching the `FontId` identity, and parse failures (including
     /// out-of-range faces) yield `None` with existing error behavior.
-    fn parse_font(run: &GlyphRun) -> Option<Font> {
-        Font::new(run.font.bytes().clone(), run.font.face_index())
+    fn parse_font(run: &GlyphRun, hinting: GlyphHinting) -> Option<Font> {
+        Font::new(run.font.bytes().clone(), run.font.face_index(), hinting)
     }
 
     /// Whole-device purge: the owner clears all registry keys together.
@@ -924,7 +937,7 @@ impl GlyphAtlas {
         // retention counters beyond the miss above.
         let unretained: Option<Font>;
         let font = if self.max_fonts == 0 {
-            let parsed = Self::parse_font(run)?;
+            let parsed = Self::parse_font(run, self.hinting)?;
             self.counters.font_parser_cache_misses += 1;
             unretained = Some(parsed);
             unretained.as_ref().expect("parsed font just stored")
@@ -938,7 +951,7 @@ impl GlyphAtlas {
                     false
                 }
                 Entry::Vacant(slot) => {
-                    let parsed = Self::parse_font(run)?;
+                    let parsed = Self::parse_font(run, self.hinting)?;
                     self.counters.font_parser_cache_misses += 1;
                     self.tick = self.tick.saturating_add(1);
                     let tick = self.tick;

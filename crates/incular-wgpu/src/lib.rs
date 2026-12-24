@@ -21,7 +21,7 @@ use windows as _;
 use pollster as _;
 
 mod prelude {
-    pub(crate) use crate::glyph_rasterizer::RasterFont as Font;
+    pub(crate) use crate::glyph_rasterizer::{GlyphHinting, RasterFont as Font};
     pub(crate) use bytemuck::{Pod, Zeroable};
     pub(crate) use incular_assets::FontId;
     pub(crate) use incular_config::TransparencyMode;
@@ -110,6 +110,7 @@ pub use external_texture::{
     GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, external_texture,
 };
 pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
+pub use glyph_rasterizer::GlyphHinting;
 pub use glyphs::{
     AtlasEntry, CoverageHistogram, GLYPH_ATLAS_PADDING, GlyphAtlas, GlyphAtlasClass,
     GlyphAtlasMemory, GlyphCacheKey, GlyphInstanceKey, GlyphPrefetch, GlyphRasterDebug,

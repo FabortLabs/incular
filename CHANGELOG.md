@@ -295,6 +295,14 @@ a version and date when publishing.
   Strokes that keep going forward, such as waves and chart lines, are built
   as one strip along the path.
 
+- `incular-wgpu`: text is fitted to pixel rows as Flutter's is on each
+  platform. On Windows, small sizes of the system's fonts and many others now
+  have crisp horizontal strokes with eight steps of smoothing across, as
+  `DirectWrite` draws them. Linux, Android and the web use light
+  auto-hinting, and macOS and iOS draw outlines unhinted. The new
+  `GlyphHinting` and `GlyphAtlas::with_hinting` select another platform's
+  look, for example to compare screenshots.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
