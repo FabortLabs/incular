@@ -188,11 +188,22 @@ fn all_steps() -> Vec<Step> {
 
 fn steps() -> Vec<Step> {
     vec![
-        step(
-            "the main window shows",
-            |_| {},
-            |w| frame(&w.main).map(|_| ()),
-        ),
+        step("the main window shows", |_| {}, {
+            // A window manager may still move a window it just mapped,
+            // and what opens next is placed beside it.
+            let mut settled = None;
+            move |w| {
+                let now = frame(&w.main)?;
+                let (since, _) = settled
+                    .take_if(|(_, last)| *last == now)
+                    .unwrap_or_else(|| (Instant::now(), now));
+                settled = Some((since, now));
+                if since.elapsed() < Duration::from_millis(300) {
+                    return Err("the main window has not settled".to_owned());
+                }
+                Ok(())
+            }
+        }),
         step(
             "a dialog opens centered on its parent",
             |w| {
