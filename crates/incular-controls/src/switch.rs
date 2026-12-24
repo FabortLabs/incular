@@ -127,6 +127,11 @@ impl Root {
     }
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        Widget::environment_scope(theme.clone(), self.build_ambient())
+    }
+
+    /// Builds a switch that reads the control theme above it.
+    fn build_ambient(&self) -> Widget {
         let mut switch = Switch::new(self.checked)
             .enabled(self.enabled)
             .read_only(self.read_only);
@@ -154,16 +159,12 @@ impl Root {
         if let Some(child) = self.child.clone() {
             switch = switch.child(child);
         }
-        Widget::environment_scope(theme.clone(), switch.into())
+        switch.into()
     }
 }
 impl From<Root> for Widget {
     fn from(value: Root) -> Self {
-        let value = Rc::new(value);
-        Widget::from(incular_widgets::Builder::new(move |context| {
-            let theme = crate::theme::current_control_theme(context);
-            value.build(&theme)
-        }))
+        value.build_ambient()
     }
 }
 

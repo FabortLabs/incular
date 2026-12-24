@@ -165,8 +165,9 @@ impl ButtonSpec {
         resolved.merge(&self.style)
     }
 
-    fn build(&self, theme: &ThemeData, controls_theme: &ControlTheme) -> Widget {
+    fn build(&self, theme: &ThemeData, controls_theme: Rc<ControlTheme>) -> Widget {
         let style = self.resolve_style(theme);
+        let constraints = layout_constraints(&style, theme);
         let mut button =
             if let (Some(icon), Some(label)) = (self.icon.as_ref(), self.label.as_ref()) {
                 ControlButton::with_icon_label(icon.clone(), label.clone())
@@ -179,7 +180,7 @@ impl ButtonSpec {
                         .unwrap_or_else(|| SizedBox::shrink().into()),
                 )
             }
-            .style(style.clone())
+            .style(style)
             .enabled(self.enabled)
             .focusable_when_disabled(self.focusable_when_disabled)
             .loading(self.loading);
@@ -188,11 +189,16 @@ impl ButtonSpec {
             button = button.on_click(move || callback());
         }
 
-        let mut widget = button.build(controls_theme);
+        let mut widget = button.build_shared(controls_theme);
         if let Some(label) = self.semantic_label.as_ref() {
             widget = widget.accessibility_label(label.clone());
         }
-        apply_constraints(widget, &style, theme)
+        match constraints {
+            Some(constraints) => Container::with_child(widget)
+                .constraints(constraints)
+                .into(),
+            None => widget,
+        }
     }
 
     pub(super) fn into_widget(self) -> Widget {
@@ -207,7 +213,7 @@ impl ButtonSpec {
             let _ = context.depend_on_shared::<ButtonComponentThemes>();
             let theme = Theme::find_shared(context).unwrap_or_else(ThemeData::light_shared);
             let controls_theme = current_control_theme(context);
-            spec.build(&theme, &controls_theme)
+            spec.build(&theme, controls_theme)
         }));
         match semantic_label {
             Some(label) => widget.accessibility_label(label),
@@ -218,7 +224,7 @@ impl ButtonSpec {
 
 fn apply_component_theme(style: &mut incular_controls::ButtonStyle, theme: &ComponentThemeData) {
     if let Some(value) = &theme.style {
-        *style = style.clone().merge(value);
+        *style = std::mem::take(style).merge(value);
     }
     if let Some(value) = theme.background_color {
         style.background = Some(value);
@@ -270,11 +276,12 @@ fn apply_component_theme(style: &mut incular_controls::ButtonStyle, theme: &Comp
     }
 }
 
-fn apply_constraints(
-    widget: Widget,
+/// The box a button's style and density ask for; `None` when they set no
+/// limit.
+fn layout_constraints(
     style: &incular_controls::ButtonStyle,
     theme: &ThemeData,
-) -> Widget {
+) -> Option<Constraints> {
     let density = style.visual_density.unwrap_or_else(|| {
         if theme.core().visual_density == crate::surfaces::VisualDensity::COMPACT {
             incular_controls::ControlDensity::Compact
@@ -305,12 +312,10 @@ fn apply_constraints(
     };
 
     if min_width == 0.0 && min_height == 0.0 && !max_width.is_finite() && !max_height.is_finite() {
-        widget
+        None
     } else {
-        Container::with_child(widget)
-            .constraints(Constraints::new(
-                min_width, max_width, min_height, max_height,
-            ))
-            .into()
+        Some(Constraints::new(
+            min_width, max_width, min_height, max_height,
+        ))
     }
 }

@@ -182,10 +182,11 @@ impl Root {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_group(theme.clone(), None)
+        Widget::environment_scope(theme.clone(), self.build_with_group(None))
     }
 
-    fn build_with_group(&self, theme: ControlTheme, group: Option<CheckboxGroupScope>) -> Widget {
+    /// Builds a checkbox that reads the control theme above it.
+    fn build_with_group(&self, group: Option<CheckboxGroupScope>) -> Widget {
         let grouped_state = group.as_ref().and_then(|group| {
             self.label.as_ref().map(|label| {
                 if group.values.borrow().iter().any(|value| value == label) {
@@ -257,7 +258,7 @@ impl Root {
         if let Some(child) = self.child.clone() {
             checkbox = checkbox.child(child);
         }
-        Widget::environment_scope(theme, checkbox.into())
+        checkbox.into()
     }
 }
 
@@ -266,7 +267,6 @@ impl From<Root> for Widget {
         let value = Rc::new(value);
         let initialized = Rc::new(Cell::new(false));
         Widget::from(incular_widgets::Builder::new(move |context| {
-            let theme = crate::theme::current_control_theme(context);
             let group = context.depend_on::<CheckboxGroupScope>();
             if !initialized.get() {
                 if value.state.is_checked()
@@ -279,7 +279,7 @@ impl From<Root> for Widget {
                 }
                 initialized.set(true);
             }
-            value.build_with_group(theme, group)
+            value.build_with_group(group)
         }))
     }
 }

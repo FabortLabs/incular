@@ -20,7 +20,7 @@ fn resolved_control_theme(
     incular_controls::ControlTheme,
     Option<std::rc::Rc<crate::material_theme::SelectionControlThemes>>,
 ) {
-    let mut controls = incular_controls::current_control_theme(context);
+    let mut controls = (*incular_controls::current_control_theme(context)).clone();
     // Flutter's Material 3 defaults: `_SwitchConfigM3` (a 52x32 track, a
     // 16 px thumb that grows to 24 px when on), `_CheckboxDefaultsM3`'s
     // 2 px corner radius and `_SliderDefaultsM3Year2023` (a 4 px track,

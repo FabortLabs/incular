@@ -704,6 +704,12 @@ a version and date when publishing.
 - `FrameStatistics::latest_us` is the newest frame. It was the slowest one.
   A profiler that keeps no frame history no longer reserves 56 KB for it.
 
+- **Breaking (`incular-controls`):** `current_control_theme` returns the shared
+  `Rc<ControlTheme>` instead of a copy. Reading it works as before; to change
+  it, start from `(*current_control_theme(context)).clone()`. Buttons,
+  switches and checkboxes no longer keep a theme of their own, and
+  `Button::build_shared` builds a button without copying it or the theme.
+
 - Removing a row from a list copies the rows that remain into the next
   frame's scene. Any wrapper that draws nothing used to make the scene start
   over: replacing one of 200 rows took 53 µs and now takes 39 µs.

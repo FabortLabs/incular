@@ -145,12 +145,18 @@ impl Button {
     /// Builds the styled widget tree using the provided or default theme.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        Rc::new(self.clone()).build_shared(Rc::new(theme.clone()))
+        self.clone().build_shared(Rc::new(theme.clone()))
     }
 
-    /// Builds with the button and theme shared by the retained presentation
-    /// builder rather than copied into every button.
-    fn build_shared(self: &Rc<Self>, theme: Rc<ControlTheme>) -> Widget {
+    /// Builds like [`Button::build`] without copying the button or the theme:
+    /// the widget keeps both, because it paints them again as the pointer
+    /// moves over it.
+    #[must_use]
+    pub fn build_shared(self, theme: Rc<ControlTheme>) -> Widget {
+        Rc::new(self).build_retained(theme)
+    }
+
+    fn build_retained(self: &Rc<Self>, theme: Rc<ControlTheme>) -> Widget {
         let effective_enabled = self.enabled && !self.loading;
         let interaction = ActionInteractionController::new();
         let ink = InkFade::new(interaction.revision());
@@ -608,7 +614,7 @@ impl From<Button> for Widget {
             .clone()
             .or_else(|| value.child.as_ref().and_then(Widget::semantic_text));
         let widget = Widget::from(incular_widgets::Builder::new(move |context| {
-            value.build_shared(crate::theme::current_control_theme_shared(context))
+            value.build_retained(crate::theme::current_control_theme(context))
         }));
         semantic_label.map_or(widget.clone(), |label| widget.accessibility_label(label))
     }

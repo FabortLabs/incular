@@ -2,6 +2,7 @@ use incular_config::EdgeInsets;
 use incular_core::Color;
 use incular_text::{FontWeight, TextStyle};
 use smart_default::SmartDefault;
+use std::rc::Rc;
 
 /// Desktop UI density levels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -590,17 +591,10 @@ impl Default for ControlTheme {
 }
 
 /// Reads the nearest retained control theme and registers the caller as a
-/// dependent of that exact inherited scope.
+/// dependent of that exact inherited scope. The theme is shared, so controls
+/// can keep it without a copy of their own.
 #[must_use]
-pub fn current_control_theme(context: &incular_widgets::BuildContext<'_>) -> ControlTheme {
-    context.depend_on::<ControlTheme>().unwrap_or_default()
-}
-
-/// Shared form of [`current_control_theme`] for builders that retain the
-/// theme, avoiding a full copy per control.
-pub(crate) fn current_control_theme_shared(
-    context: &incular_widgets::BuildContext<'_>,
-) -> std::rc::Rc<ControlTheme> {
+pub fn current_control_theme(context: &incular_widgets::BuildContext<'_>) -> Rc<ControlTheme> {
     context
         .depend_on_shared::<ControlTheme>()
         .unwrap_or_else(|| {
@@ -608,9 +602,8 @@ pub(crate) fn current_control_theme_shared(
             // on every build; one shared copy serves them all instead of
             // each control retaining its own.
             thread_local! {
-                static DEFAULT: std::rc::Rc<ControlTheme> =
-                    std::rc::Rc::new(ControlTheme::default());
+                static DEFAULT: Rc<ControlTheme> = Rc::new(ControlTheme::default());
             }
-            DEFAULT.with(std::rc::Rc::clone)
+            DEFAULT.with(Rc::clone)
         })
 }

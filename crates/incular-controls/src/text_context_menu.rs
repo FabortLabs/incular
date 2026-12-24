@@ -44,7 +44,7 @@ pub fn text_context_menu(context: &BuildContext<'_>, menu: &TextContextMenu) -> 
             SizedBox::from_dimensions(
                 None,
                 Some(theme.menu.item_height),
-                Some(button.build(&theme)),
+                Some(button.build_shared(theme.clone())),
             )
             .into()
         })

@@ -505,7 +505,7 @@ impl MenuItemButton {
         // Menu rows are materialized by an already-deferred menu builder. Build
         // the inner control eagerly here so opening a menu does not introduce
         // another layout-builder boundary into a lazy sliver child.
-        let mut result: Widget = button.build(&current_control_theme(context));
+        let mut result: Widget = button.build_shared(current_control_theme(context));
         if let Some(hover) = self.on_hover.clone() {
             let enter = hover.clone();
             let exit = hover;
