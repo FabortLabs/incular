@@ -13,7 +13,7 @@ use icu_segmenter::GraphemeClusterSegmenter;
 pub use incular_assets::FontId;
 use incular_assets::{FontBytes, FontHandle};
 use incular_config::TextDirection;
-use incular_core::fast_hash::FastHashMap;
+use incular_core::fast_hash::{FastHashMap, FastHasher};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{GlyphPosition, GlyphRun};
 use parley::{
@@ -36,7 +36,7 @@ use pool::{
 
 use std::{
     borrow::Cow,
-    collections::{HashSet, hash_map::DefaultHasher},
+    collections::HashSet,
     hash::{Hash, Hasher},
     sync::{Arc, OnceLock},
 };
@@ -3739,7 +3739,7 @@ const FONT_ID_SAMPLE_BYTES: usize = 64 * 1024;
 /// font on each engine's first layout.
 fn font_id(font: &parley::FontData) -> FontId {
     let bytes = font.data.as_ref();
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = FastHasher::default();
     if bytes.len() <= 2 * FONT_ID_SAMPLE_BYTES {
         bytes.hash(&mut hasher);
     } else {
