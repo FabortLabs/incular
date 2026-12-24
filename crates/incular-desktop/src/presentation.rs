@@ -94,7 +94,8 @@ fn settle_window(
         }
         PresentOutcome::Queued => false,
         PresentOutcome::Unchanged => true,
-        PresentOutcome::Skipped => false,
+        // The event loop replaces the device when it comes to rest.
+        PresentOutcome::Skipped | PresentOutcome::DeviceLost => false,
         PresentOutcome::Failed(error) => {
             let message = match error {
                 RendererError::OutOfMemory => "renderer stopped: out of GPU memory".to_owned(),

@@ -22,6 +22,8 @@ mod dom_views;
 #[cfg(target_arch = "wasm32")]
 mod environment;
 mod fonts;
+#[cfg(target_arch = "wasm32")]
+mod gpu_context;
 mod history;
 mod html_element_view;
 #[cfg(target_arch = "wasm32")]
@@ -314,6 +316,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
         let canvas = window.canvas();
         if let Some(canvas) = &canvas {
+            gpu_context::watch(canvas);
             semantics::register(window.id(), canvas.clone());
         }
         if self.is_primary(window) {
@@ -443,6 +446,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         incular_desktop::DesktopSemanticsEvent,
     )> {
         semantics::take_events()
+    }
+
+    fn take_gpu_context_change(&self) -> Option<incular_desktop::GpuContextChange> {
+        gpu_context::take_change()
     }
 
     fn take_system_environment_change(&self) -> bool {

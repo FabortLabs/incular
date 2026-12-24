@@ -804,6 +804,14 @@ impl WgpuRenderer {
             self.frame_pinned_glyph_pages.clear();
             self.shared.release_glyph_frame_protection();
         }
+        if !matches!(
+            result,
+            Ok(FrameOutcome::Presented(_) | FrameOutcome::Unchanged)
+        ) && self.shared.inner.gpu.is_lost()
+        {
+            // Whatever went wrong, only a new device helps.
+            return Err(RendererError::DeviceLost);
+        }
         let outcome = result?;
         match &outcome {
             FrameOutcome::Presented(stats) => {

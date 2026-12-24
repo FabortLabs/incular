@@ -143,6 +143,9 @@ pub struct MobileEngine {
     application: Application,
     window: Option<BoundWindow>,
     shared_gpu: Option<SharedGpuContext>,
+    /// Attempts to get a renderer that failed in a row, and when to try next.
+    renderer_failures: u32,
+    renderer_retry_at: Option<Instant>,
     /// The native surface reported before the application asked for a
     /// window, applied when the window arrives.
     pending_surface: Option<(WindowSurfaceTarget, PhysicalSize, f64)>,
@@ -180,6 +183,8 @@ impl MobileEngine {
             application,
             window: None,
             shared_gpu: None,
+            renderer_failures: 0,
+            renderer_retry_at: None,
             pending_surface: None,
             environment: MobileEnvironment::default(),
             metrics: WindowMetrics::new(PhysicalSize::new(0, 0), 1.0),
@@ -283,6 +288,11 @@ impl MobileEngine {
     /// before this returns, as Android requires; the GPU device is kept.
     pub fn surface_destroyed(&mut self) {
         self.pending_surface = None;
+        self.renderer_retry_at = None;
+        if let Some(shared) = &self.shared_gpu {
+            // Video frames and the like need not stay in memory meanwhile.
+            shared.gpu().release_textures();
+        }
         if let Some(window) = self.window.as_mut()
             && window.surface.take().is_some()
         {
@@ -677,6 +687,10 @@ impl MobileEngine {
         if self.hidden {
             return false;
         }
+        self.replace_lost_renderer(now);
+        if self.renderer_retry_at.is_some() {
+            return true;
+        }
         let Some(window) = self.window.as_mut() else {
             return false;
         };
@@ -727,8 +741,9 @@ impl MobileEngine {
     pub fn wants_frame(&self) -> bool {
         !self.hidden
             && self.window.as_ref().is_some_and(|window| {
-                window.surface.is_some()
-                    && (self.force_frame || self.application.frame_requested(window.id))
+                self.renderer_retry_at.is_some()
+                    || window.surface.is_some()
+                        && (self.force_frame || self.application.frame_requested(window.id))
             })
     }
 
@@ -838,6 +853,27 @@ impl MobileEngine {
         }
     }
 
+    /// Makes a new renderer when the GPU device was lost, or when the last
+    /// attempt to make one failed and its time has come.
+    fn replace_lost_renderer(&mut self, now: Instant) {
+        let lost = self
+            .shared_gpu
+            .as_ref()
+            .is_some_and(|shared| shared.gpu().is_lost());
+        if lost {
+            tracing::error!("Incular lost the GPU device and makes a new one");
+            if let Some(window) = self.window.as_mut() {
+                window.surface = None;
+            }
+            // Also asks the sources of external textures to let go of it.
+            self.shared_gpu = None;
+        }
+        if lost || self.renderer_retry_at.is_some_and(|at| at <= now) {
+            self.renderer_retry_at = None;
+            self.bind_pending_surface();
+        }
+    }
+
     fn bind_pending_surface(&mut self) {
         let Some(window) = self.window.as_mut() else {
             return;
@@ -859,9 +895,15 @@ impl MobileEngine {
             Ok(created) => created,
             Err(error) => {
                 tracing::error!("Incular renderer initialization failed: {error}");
+                // A driver that restarts may need a moment.
+                let delay = Duration::from_millis(100 << self.renderer_failures.min(6));
+                self.renderer_retry_at = Some(Instant::now() + delay);
+                self.renderer_failures = self.renderer_failures.saturating_add(1);
                 return;
             }
         };
+        self.renderer_failures = 0;
+        self.renderer_retry_at = None;
         self.shared_gpu.get_or_insert(shared);
         let metrics = WindowMetrics::new(size, scale);
         // The embedder presents on the platform's frame callback thread; a

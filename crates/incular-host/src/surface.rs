@@ -50,6 +50,8 @@ const PIPELINE_DEPTH: u8 = 2;
 pub struct HostSurface {
     id: WindowId,
     renderer: RendererSlot,
+    /// Whether `renderer` is filled, known without waiting for its lock.
+    attached: bool,
     retry: PresentationRetry,
     metrics: WindowMetrics,
     #[cfg(not(target_arch = "wasm32"))]
@@ -126,6 +128,11 @@ pub enum PresentOutcome {
     /// The renderer failed. The runtime simulation waiters were failed with
     /// the error and no automatic retry is armed.
     Failed(RendererError),
+    /// The GPU device is gone, for this window and every other one that shares
+    /// it. The shell must [`HostSurface::detach`] them all, let go of the
+    /// [`SharedGpuContext`](incular_wgpu::SharedGpuContext), and
+    /// [`HostSurface::attach`] renderers of a new one.
+    DeviceLost,
     /// The frame was handed to the compositor thread. Its outcome arrives
     /// later through [`HostSurface::settle`].
     Queued,
@@ -236,6 +243,7 @@ impl HostSurface {
         Self {
             id,
             renderer: Arc::new(Mutex::new(Some(renderer))),
+            attached: true,
             retry: PresentationRetry::new(),
             metrics,
             #[cfg(not(target_arch = "wasm32"))]
@@ -278,9 +286,65 @@ impl HostSurface {
     /// Locks the renderer. On a threaded surface this waits for a frame the
     /// compositor thread is rendering for this window, so keep per-frame
     /// paths on [`Self::idle_renderer`].
+    ///
+    /// # Panics
+    ///
+    /// Panics between [`Self::detach`] and [`Self::attach`]; use
+    /// [`Self::attached_renderer`] where that can be.
     #[must_use]
     pub fn renderer(&self) -> RendererGuard<'_> {
         RendererGuard(lock(&self.renderer))
+    }
+
+    /// The renderer, unless [`Self::detach`] took it. Waits as
+    /// [`Self::renderer`] does.
+    #[must_use]
+    pub fn attached_renderer(&self) -> Option<RendererGuard<'_>> {
+        let slot = lock(&self.renderer);
+        slot.is_some().then(|| RendererGuard(slot))
+    }
+
+    /// Whether the surface has a renderer: `false` from [`Self::detach`] to
+    /// [`Self::attach`].
+    #[must_use]
+    pub const fn is_attached(&self) -> bool {
+        self.attached
+    }
+
+    /// Drops the renderer and everything it holds of its device, after a
+    /// device was lost. The window keeps its metrics and shows nothing new
+    /// until [`Self::attach`]; frames still on their way are discarded.
+    pub fn detach(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(link) = &mut self.compositor {
+            link.cancel();
+        }
+        // A new slot tells late completions apart from those of the next
+        // renderer.
+        let old = std::mem::take(&mut self.renderer);
+        self.attached = false;
+        self.in_flight = 0;
+        // Here, on the owning thread, after the frame the compositor may be
+        // rendering with it.
+        let renderer = lock(&old).take();
+        drop(renderer);
+    }
+
+    /// Presents with `renderer` from now on, in place of the one
+    /// [`Self::detach`] dropped. The shell should request a frame.
+    pub fn attach(&mut self, renderer: WgpuRenderer) {
+        self.detach();
+        *lock(&self.renderer) = Some(renderer);
+        self.attached = true;
+        self.retry.note_recovered();
+    }
+
+    /// Whether `completion` is of a frame this surface still waits for, not
+    /// of one it gave up with an earlier renderer.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn awaits(&self, completion: &Completion) -> bool {
+        completion.renders_into(&self.renderer)
     }
 
     /// The renderer when no frame of this window is queued or presenting, so
@@ -291,7 +355,8 @@ impl HostSurface {
         if self.in_flight != 0 {
             return None;
         }
-        self.renderer.try_lock().ok().map(RendererGuard)
+        let slot = self.renderer.try_lock().ok()?;
+        slot.is_some().then(|| RendererGuard(slot))
     }
 
     /// Frames queued on the compositor thread or presenting there.
@@ -352,8 +417,11 @@ impl HostSurface {
     pub fn resize(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
         let metrics = WindowMetrics::new(size, scale_factor);
         let metrics_changed = self.metrics != metrics;
-        let mut renderer = RendererGuard(lock(&self.renderer));
-        let surface_size_changed = renderer.physical_size() != size;
+        let mut slot = lock(&self.renderer);
+        // Without a renderer, the next one is made at the new size.
+        let surface_size_changed = slot
+            .as_ref()
+            .is_some_and(|renderer| renderer.physical_size() != size);
         if !metrics_changed && !surface_size_changed {
             return ResizeOutcome::default();
         }
@@ -361,10 +429,10 @@ impl HostSurface {
         if let Some(link) = &mut self.compositor {
             link.cancel();
         }
-        if surface_size_changed {
+        if surface_size_changed && let Some(renderer) = slot.as_mut() {
             renderer.resize(size);
         }
-        drop(renderer);
+        drop(slot);
         self.metrics = metrics;
         let redraw = !size.is_zero();
         if redraw {
@@ -420,6 +488,9 @@ impl HostSurface {
         list: DisplayList,
         started: Instant,
     ) -> PresentOutcome {
+        if !self.is_attached() {
+            return self.settle_lost(application);
+        }
         let mut requests = std::mem::take(&mut self.requests);
         let now = Instant::now();
         let (deadline, cadence) = self.clock.schedule(started, now);
@@ -475,10 +546,14 @@ impl HostSurface {
             self.id,
             "completion for another window"
         );
+        if !self.awaits(&completion) {
+            return PresentOutcome::Skipped;
+        }
         if completion.is_replay_failure() {
             // No UI frame, profiling record or simulation waiter belongs to
             // a replay. Only pacing/error reporting belongs to the shell.
             return match completion.into_rendered().result {
+                Err(RendererError::DeviceLost) => PresentOutcome::DeviceLost,
                 Ok(outcome) => {
                     self.retry.note_outcome(&outcome, Instant::now());
                     PresentOutcome::Skipped
@@ -491,6 +566,15 @@ impl HostSurface {
         }
         self.in_flight = self.in_flight.saturating_sub(1);
         self.settle_rendered(application, completion.into_rendered())
+    }
+
+    /// Settles a frame that no device was left to draw. Like a skipped one it
+    /// leaves simulation waiters pending: the next renderer answers them.
+    fn settle_lost(&mut self, application: &mut Application) -> PresentOutcome {
+        application.note_presented(self.id, false);
+        application.note_render_metrics(self.id, Default::default(), None);
+        application.complete_simulation_frame(self.id, false, None);
+        PresentOutcome::DeviceLost
     }
 
     fn settle_rendered(
@@ -548,6 +632,7 @@ impl HostSurface {
                     sources: rendered.sources,
                 }
             }
+            Err(RendererError::DeviceLost) => self.settle_lost(application),
             Err(error) => {
                 if matches!(error, RendererError::OutOfMemory) {
                     application.fail_simulation_frame(id, "renderer stopped: out of GPU memory");
@@ -582,7 +667,8 @@ impl incular_wgpu::ReclaimStaleTextures for HostSurface {
     /// Reclaims through the renderer lock, so the maintenance pass that
     /// visits every surface still runs on the owning thread.
     fn reclaim_stale_textures(&mut self) -> usize {
-        self.renderer().reclaim_stale_textures()
+        self.attached_renderer()
+            .map_or(0, |mut renderer| renderer.reclaim_stale_textures())
     }
 }
 

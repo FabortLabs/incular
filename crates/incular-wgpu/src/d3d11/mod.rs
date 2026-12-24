@@ -34,7 +34,10 @@ pub use pipeline::RenderPipeline;
 #[derive(Clone, Debug)]
 pub struct Instance;
 #[derive(Clone, Debug)]
-pub struct Adapter;
+pub struct Adapter {
+    /// WARP, which draws on the CPU.
+    pub(crate) software: bool,
+}
 #[derive(Debug)]
 struct Context {
     raw: ID3D11Device,
@@ -100,6 +103,7 @@ pub(crate) fn open_device() -> Result<(Instance, Adapter, Device, Queue), Render
             "this build uses Direct3D 11; enable the requested WGPU backend as a Cargo feature to select {backends}"
         )));
     }
+    let mut software = false;
     let device = if let Some(request) = std::env::var("WGPU_ADAPTER_NAME")
         .ok()
         .filter(|name| !name.is_empty())
@@ -150,10 +154,13 @@ pub(crate) fn open_device() -> Result<(Instance, Adapter, Device, Queue), Render
         create(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN).map_err(native_error)?
     } else {
         create(None, D3D_DRIVER_TYPE_HARDWARE)
-            .or_else(|_| create(None, D3D_DRIVER_TYPE_WARP))
+            .or_else(|_| {
+                software = true;
+                create(None, D3D_DRIVER_TYPE_WARP)
+            })
             .map_err(native_error)?
     };
-    Ok((Instance, Adapter, device.clone(), device))
+    Ok((Instance, Adapter { software }, device.clone(), device))
 }
 pub(super) fn native_error(error: windows::core::Error) -> RendererError {
     RendererError::DriverInitialization(format!("Direct3D 11: {error}"))

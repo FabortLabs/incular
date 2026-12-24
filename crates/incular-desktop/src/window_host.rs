@@ -56,6 +56,10 @@ pub(crate) struct NativeWindowState {
     pub(crate) surface: HostSurface,
     /// The error of the last frame, when it failed; it is reported once.
     pub(crate) last_frame_error: Option<String>,
+    /// With `background_color`, what the next renderer needs to know if this
+    /// one's GPU device is lost.
+    pub(crate) transparency_mode: incular_config::TransparencyMode,
+    pub(crate) background_color: incular_core::Color,
     /// What this window last showed beside popups in windows of their own;
     /// empty while it has none.
     pub(crate) scene_beside_popups: incular_rendering::DisplayList,

@@ -70,6 +70,13 @@ pub trait DesktopPlatformServices {
         attributes
     }
 
+    /// What happened last to the drawing context of a window since the
+    /// previous call, on platforms that take contexts away and announce it
+    /// outside the graphics API: browsers do with WebGL.
+    fn take_gpu_context_change(&self) -> Option<crate::GpuContextChange> {
+        None
+    }
+
     /// Drains one coalesced native settings-change notification. A `true`
     /// result means the shell should acquire one new complete preference
     /// snapshot. The snapshot itself is deliberately separate so native

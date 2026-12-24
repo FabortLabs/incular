@@ -322,6 +322,11 @@ a version and date when publishing.
   contexts come from different roots.
 
 - A desktop window with a running animation no longer keeps a processor core
+- **Breaking (`incular-host`):** `PresentOutcome` has the new variant
+  `DeviceLost`. A shell then calls `HostSurface::detach` for every window,
+  drops its `SharedGpuContext`, and gives each window a renderer of a new one
+  with `HostSurface::attach`.
+
   busy between frames: a page with only a progress indicator took about 16 ms
   of CPU time per frame and takes 1 to 1.5 ms now.
 

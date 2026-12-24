@@ -4,6 +4,8 @@
 
 #[path = "compositor.rs"]
 mod compositor;
+#[path = "gpu_recovery.rs"]
+mod gpu_recovery;
 #[path = "platform_views.rs"]
 mod platform_views;
 #[path = "presentation_retry.rs"]

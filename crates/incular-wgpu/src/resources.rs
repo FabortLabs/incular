@@ -1653,6 +1653,15 @@ impl SharedGpuContext {
         size: PhysicalSize,
         transparency_mode: TransparencyMode,
         background_color: Color,
+    /// Whether the device draws on the CPU, for want of a GPU that works.
+    #[must_use]
+    pub fn is_software(&self) -> bool {
+        #[cfg(incular_d3d11)]
+        return self.inner.adapter.software;
+        #[cfg(not(incular_d3d11))]
+        return self.inner.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+    }
+
     ) -> Result<WgpuRenderer, RendererError> {
         WgpuRenderer::new_with_shared(
             self.clone(),

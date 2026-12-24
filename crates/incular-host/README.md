@@ -53,6 +53,13 @@ covers all results waiting for the UI thread. Drain `take_completion` until
 it returns `None` to rearm notification. No frames are merged or discarded.
 `Compositor::new` and `Compositor::from_env` still notify per submitted frame and replay failure.
 
+When `present` or `settle` returns `PresentOutcome::DeviceLost`, or
+`GpuDevice::is_lost` turns true, the renderers of every window are useless.
+Call `HostSurface::detach` on all of them, drop the shared context, and give
+each surface a renderer of a new one with `HostSurface::attach`. A detached
+surface skips its frames. Direct3D 12 makes no new device while anything still
+holds the removed one, so drop everything first.
+
 `NativeViewHost` keeps the native views of one window on systems where Rust
 makes them (iOS and macOS). It turns `PlatformViewCommand`s into calls of a
 `NativeViews` toolkit, answers with what the runtime waits for, and decides

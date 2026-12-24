@@ -10,6 +10,7 @@ mod external_drag;
 mod file_dialogs;
 #[cfg_attr(target_arch = "wasm32", path = "browser/global_shortcuts.rs")]
 mod global_shortcuts;
+mod gpu_recovery;
 mod host_environment;
 mod input;
 mod native_requests;
@@ -33,6 +34,7 @@ pub use application_shell::NativeTrays;
 pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_event};
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 pub use external_drag::ExternalFileDragState;
+pub use gpu_recovery::GpuContextChange;
 pub use owned_windows::{centered_origin, satellite_offset, satellite_origin};
 #[doc(hidden)]
 pub use platform_menus::{
@@ -168,8 +170,12 @@ enum RuntimeWakeEvent {
     /// A browser window whose renderer finished initializing on a later page
     /// task. Native targets create renderers inline and never send this.
     #[cfg(target_arch = "wasm32")]
-    WindowRendererReady(Box<PendingWindow>),
+    WindowRendererReady(Box<(PendingWindow, NewRenderer)>),
 }
+
+/// A window's renderer and the device it draws with.
+type NewRenderer =
+    Result<(incular_wgpu::WgpuRenderer, SharedGpuContext), incular_wgpu::RendererError>;
 
 /// A native window that exists but has no renderer yet.
 struct PendingWindow {
@@ -177,7 +183,15 @@ struct PendingWindow {
     options: WindowOptions,
     window: Arc<winit::window::Window>,
     metrics: WindowMetrics,
-    renderer: Result<(incular_wgpu::WgpuRenderer, SharedGpuContext), incular_wgpu::RendererError>,
+}
+
+impl std::fmt::Debug for PendingWindow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PendingWindow")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl From<AccessKitEvent> for RuntimeWakeEvent {
@@ -485,6 +499,7 @@ pub fn run_application_with_services(
             })
         },
         shared_gpu: None,
+        gpu_recovery: gpu_recovery::GpuRecovery::default(),
         shared_image_maintenance: SharedImageMaintenance::new(),
         frame_timestamp: Instant::now(),
         event_proxy: proxy,
@@ -536,6 +551,7 @@ struct DesktopHost {
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<incular_host::Compositor>,
     shared_gpu: Option<SharedGpuContext>,
+    gpu_recovery: gpu_recovery::GpuRecovery,
     /// Revision gate for shared image-texture reclamation. Compared against
     /// the device-owned eviction revision once per event-loop pass; only an
     /// advanced revision visits any renderer, so idle passes cost one
@@ -597,6 +613,10 @@ impl DesktopHost {
             else {
                 continue;
             };
+            if !state.surface.awaits(&completion) {
+                // Its device was lost, and the window has another renderer.
+                continue;
+            }
             // Settling may resolve frame waiters that request more frames,
             // and a frame held back by the full pipeline is due now.
             presentation::settle_compositor_frame(
@@ -945,62 +965,62 @@ impl DesktopHost {
             PhysicalSize::new(window.inner_size().width, window.inner_size().height),
             window.scale_factor(),
         );
-        let surface_target = incular_wgpu::WindowSurfaceTarget::new(window.clone());
-        let shared = self.shared_gpu.clone();
+        let pending = PendingWindow {
+            id,
+            options,
+            window,
+            metrics,
+        };
+        if self.gpu_recovery.is_pending() {
+            self.gpu_recovery.defer_window(pending);
+        } else {
+            self.start_renderer(target, pending);
+        }
+    }
+
+    /// Makes a renderer for `pending`. A browser takes a while for it.
+    fn start_renderer(&mut self, target: &ActiveEventLoop, pending: PendingWindow) {
+        let create = incular_host::create_renderer(
+            self.shared_gpu.clone(),
+            incular_wgpu::WindowSurfaceTarget::new(pending.window.clone()),
+            pending.metrics.physical_size,
+            pending.options.transparency_mode,
+            pending.options.background_color,
+        );
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let renderer = pollster::block_on(incular_host::create_renderer(
-                shared,
-                surface_target,
-                metrics.physical_size,
-                options.transparency_mode,
-                options.background_color,
-            ));
-            self.finish_window(
-                target,
-                PendingWindow {
-                    id,
-                    options,
-                    window,
-                    metrics,
-                    renderer,
-                },
-            );
+            let renderer = pollster::block_on(create);
+            self.finish_window(target, pending, renderer);
         }
         #[cfg(target_arch = "wasm32")]
         {
+            let _ = target;
             let proxy = self.event_proxy.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let renderer = incular_host::create_renderer(
-                    shared,
-                    surface_target,
-                    metrics.physical_size,
-                    options.transparency_mode,
-                    options.background_color,
-                )
-                .await;
-                let _ = proxy.send_event(RuntimeWakeEvent::WindowRendererReady(Box::new(
-                    PendingWindow {
-                        id,
-                        options,
-                        window,
-                        metrics,
-                        renderer,
-                    },
-                )));
+                let renderer = create.await;
+                let _ = proxy.send_event(RuntimeWakeEvent::WindowRendererReady(Box::new((
+                    pending, renderer,
+                ))));
             });
         }
     }
 
     /// Completes a native window once its renderer exists. A window closed
     /// while a browser renderer was initializing is released here instead.
-    fn finish_window(&mut self, target: &ActiveEventLoop, pending: PendingWindow) {
+    fn finish_window(
+        &mut self,
+        target: &ActiveEventLoop,
+        pending: PendingWindow,
+        renderer: NewRenderer,
+    ) {
+        let Some((pending, renderer)) = self.take_renderer(target, pending, renderer) else {
+            return;
+        };
         let PendingWindow {
             id,
             options,
             window,
             metrics,
-            renderer,
         } = pending;
         if self.native_ids.contains_key(&id) || !self.application.contains_window(id) {
             self.track_native_window_drop(window.id());
@@ -1010,7 +1030,9 @@ impl DesktopHost {
             Ok((renderer, shared)) => {
                 // The first context that produced a renderer becomes the
                 // application's shared device.
-                self.shared_gpu.get_or_insert(shared);
+                if self.shared_gpu.is_none() {
+                    self.share_gpu(shared);
+                }
                 renderer
             }
             Err(error) => {
@@ -1162,6 +1184,8 @@ impl DesktopHost {
             NativeWindowState {
                 last_frame_error: None,
                 presentation_visible: options.visible,
+                transparency_mode: options.transparency_mode,
+                background_color: options.background_color,
                 transient_bounds_published: false,
                 scene_beside_popups: incular_rendering::DisplayList::default(),
                 surface,
@@ -1546,6 +1570,8 @@ impl DesktopHost {
             // asked again, turning the loop without rest; settling a frame
             // asks for this one.
             && state.surface.ready_for_frame()
+            // Without a GPU device, the next one asks for the frame.
+            && state.surface.is_attached()
         {
             state.window.request_redraw();
             self.application.note_frame_requested(id);
@@ -1639,11 +1665,9 @@ impl DesktopHost {
                 .get(&id)
                 .copied()
                 .and_then(|native_id| self.windows.get(&native_id))
-                .map(|state| {
-                    incular_host::gpu_resource_summary(
-                        &state.surface.renderer(),
-                        self.shared_gpu.as_ref(),
-                    )
+                .and_then(|state| state.surface.attached_renderer())
+                .map(|renderer| {
+                    incular_host::gpu_resource_summary(&renderer, self.shared_gpu.as_ref())
                 });
             // A live runtime window without a native renderer yet (native
             // creation still in flight) keeps its waiters; the query
@@ -1696,11 +1720,11 @@ impl DesktopHost {
         if self
             .windows
             .get(&native_id)
-            .is_some_and(|state| !state.surface.ready_for_frame())
+            .is_some_and(|state| !state.surface.ready_for_frame() || !state.surface.is_attached())
         {
             // Both pipeline slots are taken: presentation paces the
             // application. Demand stays set, and settling a frame asks
-            // for this one again.
+            // for this one again. So does a new GPU device after a loss.
             return;
         }
         let Some(metrics) = self
@@ -1743,7 +1767,7 @@ impl DesktopHost {
                     self.devtools_state.log_memory(&self.application, &|| {
                         let renderers = windows
                             .values()
-                            .map(|state| state.surface.renderer())
+                            .filter_map(|state| state.surface.attached_renderer())
                             .collect::<Vec<_>>();
                         devtools_runner::RendererMemory::gather(
                             shared,
@@ -2666,7 +2690,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             let mut windows: Vec<_> = self
                 .windows
                 .values()
-                .map(|window| window.surface.renderer())
+                .filter_map(|window| window.surface.attached_renderer())
                 .collect();
             let popups = self
                 .transient_windows
@@ -2909,6 +2933,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         self.application.settle_window_focus();
         self.show_waiting_windows();
         self.publish_outdated_states();
+        let gpu_retry_at = self.recover_lost_gpu(target);
         self.apply_window_commands(target);
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();
@@ -2921,7 +2946,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         // for a window that cannot attempt. Transients poll as always
         // runnable: their first render is what shows them, and backoff
         // still bounds repeated failures.
-        let mut wake_at: Option<incular_core::time::Instant> = None;
+        let mut wake_at = gpu_retry_at;
         let mut take_wake = |wake: Option<incular_core::time::Instant>| {
             wake_at = match (wake_at, wake) {
                 (Some(current), Some(next)) => Some(current.min(next)),
@@ -3031,7 +3056,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 let _ = self.devtools_state.drain(&mut self.application, &|| {
                     let renderers = windows
                         .values()
-                        .map(|state| state.surface.renderer())
+                        .filter_map(|state| state.surface.attached_renderer())
                         .collect::<Vec<_>>();
                     devtools_runner::RendererMemory::gather(
                         shared,
@@ -3065,7 +3090,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::SingleInstanceActivation => self.drain_single_instance_activations(),
             RuntimeWakeEvent::SystemEnvironmentChanged => self.refresh_system_environment(true),
             #[cfg(target_arch = "wasm32")]
-            RuntimeWakeEvent::WindowRendererReady(pending) => self.finish_window(target, *pending),
+            RuntimeWakeEvent::WindowRendererReady(ready) => {
+                let (window, renderer) = *ready;
+                self.finish_window(target, window, renderer);
+            }
         }
         self.refresh_system_environment(false);
         self.drain_application_lifecycle();

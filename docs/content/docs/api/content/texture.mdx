@@ -101,9 +101,12 @@ The `external_texture` example is a complete version with a shader.
   may return a texture made elsewhere; keep a clone of the `GpuDevice` for that.
 - **Updating.** Return the same `GpuTexture` with new contents, or another
   one. Work submitted to `gpu.queue()` runs in order with the renderer's.
-- **A lost device.** `GpuDevice::is_lost` turns true and its textures are no
-  longer drawn. A source that compares the device it is given with the one it
-  kept makes new textures when they differ.
+- **A lost device.** A driver update or a crash can take the GPU away, and a
+  browser may too. Incular then makes a new device for every window. Compare
+  the device a source is given with the one it kept, and make new textures when
+  they differ. If the source keeps textures or a `GpuDevice`, implement
+  `GpuTextureSource::release` and drop them there: Direct3D 12 gives out no new
+  device while the old one is in use. `GpuDevice::lose` tries it out.
 - **Freezing** copies the texture once, so a frozen `Texture` keeps its frame
   even when the producer writes over it.
 - **From another thread,** give the producer `registration.notifier()` and a

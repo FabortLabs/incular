@@ -16,10 +16,15 @@ use std::{
     cell::RefCell,
     process::ExitCode,
     rc::Rc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
-use incular::prelude::{WindowPositionerAnchor as Anchor, *};
+use incular::{
+    platform::PhysicalSize,
+    prelude::{WindowPositionerAnchor as Anchor, *},
+    wgpu::{GpuDevice, GpuTexture, GpuTextureSource, external_texture},
+};
 
 const TICK: Duration = Duration::from_millis(50);
 /// How long the window system gets to do what a step asked for.
@@ -76,6 +81,38 @@ struct Windows {
     seen: WindowObservedState,
     offset: Offset,
     closed: Rc<RefCell<Vec<WindowId>>>,
+    devices: Devices,
+    texture: TextureRegistration,
+}
+
+const TEXTURE: u64 = 1;
+
+/// A texture source without a texture, which learns what device draws it.
+#[derive(Clone, Default)]
+struct Devices(Arc<Mutex<Option<GpuDevice>>>);
+
+impl Devices {
+    fn current(&self) -> Option<GpuDevice> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, gpu: Option<GpuDevice>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = gpu;
+    }
+}
+
+impl GpuTextureSource for Devices {
+    fn texture(&self, gpu: &GpuDevice, _: PhysicalSize) -> Option<GpuTexture> {
+        self.set(Some(gpu.clone()));
+        None
+    }
+
+    fn release(&self, _: &GpuDevice) {
+        self.set(None);
+    }
 }
 
 impl Windows {
@@ -491,6 +528,35 @@ fn steps() -> Vec<Step> {
                 )
             },
         ),
+        step(
+            "a window opens to lose its device with the others",
+            |w| {
+                let options = WindowOptions {
+                    initial_logical_size: Size::new(300.0, 160.0),
+                    ..WindowOptions::dialog("Dialog").with_parent(w.main.id())
+                };
+                w.dialog = Some(w.open(options));
+                w.texture.mark_frame_available();
+            },
+            |w| {
+                frame(get(&w.dialog))?;
+                ensure(w.devices.current().is_some(), "the texture was not drawn")
+            },
+        ),
+        step(
+            "windows draw with a new GPU device after a loss",
+            |w| {
+                if let Some(gpu) = w.devices.current() {
+                    gpu.lose();
+                }
+                w.texture.mark_frame_available();
+            },
+            |w| {
+                let gpu = w.devices.current().ok_or("no device draws")?;
+                ensure(!gpu.is_lost(), "the lost device draws")?;
+                ensure(!w.is_closed(&w.dialog), "the dialog closed")
+            },
+        ),
     ]
 }
 
@@ -535,12 +601,19 @@ fn main() -> ExitCode {
         initial_logical_size: Size::new(480.0, 360.0),
         ..WindowOptions::new("Window harness")
     };
+    let textures = TextureRegistry::new();
+    let texture = textures.register(TEXTURE).expect("a free texture ID");
+    let devices = Devices::default();
+    texture.set_external_texture(external_texture(devices.clone()));
     let app = Application::new_with_options(options, {
         let (opener, dispatcher) = (opener.clone(), dispatcher.clone());
         move |context| {
             opener.replace(context.window_opener());
             dispatcher.replace(Some(context.dispatcher()));
-            ColoredBox::new(Color::rgba(240, 242, 246, 255), SizedBox::expand()).into()
+            let background = Color::rgba(240, 242, 246, 255);
+            textures
+                .scope(ColoredBox::new(background, Texture::new(TEXTURE)))
+                .into()
         }
     })
     .expect("the harness builds");
@@ -559,6 +632,8 @@ fn main() -> ExitCode {
             seen: WindowObservedState::default(),
             offset: Offset::ZERO,
             closed: Rc::default(),
+            devices,
+            texture,
         },
         steps: all_steps().into_iter(),
         current: None,

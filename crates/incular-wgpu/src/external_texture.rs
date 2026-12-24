@@ -7,7 +7,7 @@
 //! replaced device by being asked again with the new one.
 
 use std::sync::{
-    Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
@@ -39,8 +39,10 @@ struct DeviceState {
     device: wgpu::Device,
     #[cfg_attr(incular_d3d11, expect(dead_code, reason = "the device is the queue"))]
     queue: wgpu::Queue,
-    /// Set when the device is lost, and when the renderer lets go of it.
-    lost: Arc<AtomicBool>,
+    loss: Arc<Loss>,
+    /// Asked directly: `wgpu` notices a removal only when a call fails.
+    #[cfg(all(windows, feature = "dx12", not(incular_d3d11)))]
+    dx12: Option<windows::Win32::Graphics::Direct3D12::ID3D12Device>,
     bindings: OnceLock<TextureBindings>,
 }
 
@@ -51,6 +53,37 @@ struct TextureBindings {
     linear: wgpu::Sampler,
     nearest: wgpu::Sampler,
 }
+    /// Everyone who was asked for a texture of this device.
+    producers: Mutex<Vec<Weak<dyn DeviceTextures>>>,
+}
+
+/// Whether a device is gone, and who wants to know.
+#[derive(Default)]
+struct Loss {
+    /// Set when the device is lost, and when the renderer lets go of it.
+    lost: AtomicBool,
+    notify: OnceLock<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl Loss {
+    fn report(&self) {
+        if !self.lost.swap(true, Ordering::AcqRel)
+            && let Some(notify) = self.notify.get()
+        {
+            notify();
+        }
+    }
+}
+
+impl std::fmt::Debug for Loss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.lost.fmt(f)
+    }
+}
+
+/// Holds textures of a device that must go before the device can.
+trait DeviceTextures: Send + Sync {
+    fn release(&self, gpu: &GpuDevice);
 
 impl PartialEq for GpuDevice {
     fn eq(&self, other: &Self) -> bool {
@@ -61,29 +94,84 @@ impl Eq for GpuDevice {}
 
 impl GpuDevice {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let lost = Arc::new(AtomicBool::new(false));
+        let loss = Arc::new(Loss::default());
         #[cfg(not(incular_d3d11))]
         {
-            let lost = Arc::clone(&lost);
-            device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Release));
+            let loss = Arc::clone(&loss);
+            device.set_device_lost_callback(move |_, _| loss.report());
+        }
+        // Whatever fails after a loss fails because of it, and the renderer
+        // reports that. Other errors stay as fatal as `wgpu` makes them. With
+        // WebGPU the browser logs them itself.
+        #[cfg(not(incular_d3d11))]
+        if device.adapter_info().backend != wgpu::Backend::BrowserWebGpu {
+            let loss = Arc::clone(&loss);
+            device.on_uncaptured_error(Arc::new(move |error| {
+                assert!(loss.lost.load(Ordering::Acquire), "wgpu error: {error}");
+            }));
         }
         Self(Arc::new(DeviceState {
             device: device.clone(),
             queue: queue.clone(),
-            lost,
+            loss,
             bindings: OnceLock::new(),
         }))
     }
 
     /// The renderer is gone, or draws with another device from now on.
     pub(crate) fn retire(&self) {
-        self.0.lost.store(true, Ordering::Release);
+            #[cfg(all(windows, feature = "dx12", not(incular_d3d11)))]
+            // SAFETY: the guard only lends the device, and the clone keeps a
+            // reference of its own.
+            dx12: unsafe { device.as_hal::<wgpu::hal::api::Dx12>() }
+                .map(|device| device.raw_device().clone()),
+        self.0.loss.lost.store(true, Ordering::Release);
+        self.release_textures();
+    }
+
+    /// Lets go of the textures drawn last and tells their sources with
+    /// [`GpuTextureSource::release`]. Hosts call this when nothing is drawn
+    /// for a while, such as when an Android app leaves the screen.
+    pub fn release_textures(&self) {
+        // Not held while the sources run.
+        let producers = std::mem::take(&mut *lock(&self.0.producers));
+        for producer in producers.iter().filter_map(Weak::upgrade) {
+            producer.release(self);
+        }
+    }
+
+    /// Tells devices apart for as long as they live.
+    fn address(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
+    fn add_producer(&self, producer: Weak<dyn DeviceTextures>) {
+        let mut producers = lock(&self.0.producers);
+        if producers.len() == producers.capacity() {
+            producers.retain(|known| known.strong_count() != 0);
+        }
+        producers.push(producer);
     }
 
     /// The `wgpu` device.
+            producers: Mutex::default(),
     #[cfg(not(incular_d3d11))]
     #[must_use]
     pub fn device(&self) -> &wgpu::Device {
+    /// Gives the device up as if the system had taken it away: the host makes
+    /// a new one for every window, and sources are told. For testing how an
+    /// application gets over a loss, which drivers cause at any time.
+    pub fn lose(&self) {
+        self.0.loss.report();
+    }
+
+    /// Has the host told, from any thread, when the device is lost. Only the
+    /// first call for a device counts.
+    #[doc(hidden)]
+    pub fn on_lost(&self, notify: impl Fn() + Send + Sync + 'static) {
+        let _ = self.0.loss.notify.set(Box::new(notify));
+    }
+
         &self.0.device
     }
 
@@ -111,7 +199,14 @@ impl GpuDevice {
         if self.0.device.is_removed() {
             return true;
         }
-        self.0.lost.load(Ordering::Acquire)
+        #[cfg(all(windows, feature = "dx12", not(incular_d3d11)))]
+        if let Some(device) = &self.0.dx12
+            // SAFETY: the query has no arguments and works on a removed device.
+            && unsafe { device.GetDeviceRemovedReason() }.is_err()
+        {
+            return true;
+        }
+        self.0.loss.lost.load(Ordering::Acquire)
     }
 
     /// Creates a texture the renderer can draw. The usages it needs, and the
@@ -581,6 +676,19 @@ pub(crate) struct DrawnTexture {
     pub(crate) content: ImageId,
 }
 
+    /// Let go of `gpu` and every texture made with it, and stop rendering to
+    /// them (Flutter's `onSurfaceCleanup`). Called once after the device was
+    /// lost or its last window closed, and when an Android app leaves the
+    /// screen, where `gpu` goes on working. [`Self::texture`] is called again
+    /// when there is something to draw.
+    ///
+    /// Direct3D 12 makes no new device while anything holds on to a lost one,
+    /// so windows stay blank until this has happened. The call comes on the
+    /// UI thread; do not wait for the rendering thread.
+    fn release(&self, gpu: &GpuDevice) {
+        let _ = gpu;
+    }
+
 impl DrawnTexture {
     fn new(frame: u64, size: PhysicalSize, texture: GpuTexture) -> Self {
         // Decoded images count up from one; these stay out of their way.
@@ -597,21 +705,48 @@ impl DrawnTexture {
 /// The last texture drawn on each device. Windows share one device; a
 /// screenshot renderer may add another.
 #[derive(Default)]
-struct DrawnTextures(Vec<DrawnTexture>);
+struct DrawnTextures {
+    drawn: Vec<DrawnTexture>,
+    /// Devices that know this producer, by address. An entry goes when its
+    /// device releases its textures, which it does before it is freed.
+    known_to: Vec<usize>,
+}
 
 impl DrawnTextures {
     fn on(&self, gpu: &GpuDevice) -> Option<&DrawnTexture> {
-        self.0.iter().find(|drawn| drawn.texture.gpu() == gpu)
+        self.drawn.iter().find(|drawn| drawn.texture.gpu() == gpu)
     }
 
     fn replace(&mut self, gpu: &GpuDevice, drawn: Option<DrawnTexture>) {
-        self.0
+        self.drawn
             .retain(|old| old.texture.gpu() != gpu && !old.texture.gpu().is_lost());
-        self.0.extend(drawn);
+        self.drawn.extend(drawn);
     }
 
     fn any_usable(&self) -> bool {
-        self.0.iter().any(|drawn| !drawn.texture.gpu().is_lost())
+        self.drawn
+            .iter()
+            .any(|drawn| !drawn.texture.gpu().is_lost())
+    }
+
+    /// Whether `gpu` has yet to be told of the producer.
+    fn meet(&mut self, gpu: &GpuDevice) -> bool {
+        let address = gpu.address();
+        let new = !self.known_to.contains(&address);
+        if new {
+            self.known_to.push(address);
+        }
+        new
+    }
+
+    fn release(&mut self, gpu: &GpuDevice) {
+        self.drawn.retain(|old| old.texture.gpu() != gpu);
+        self.forget(gpu);
+    }
+
+    fn forget(&mut self, gpu: &GpuDevice) {
+        let address = gpu.address();
+        self.known_to.retain(|known| *known != address);
     }
 }
 
@@ -628,8 +763,27 @@ struct Held {
 }
 
 /// A panicking source leaves nothing half written behind.
-fn lock(drawn: &Mutex<DrawnTextures>) -> MutexGuard<'_, DrawnTextures> {
-    drawn.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl DeviceTextures for Producer {
+    fn release(&self, gpu: &GpuDevice) {
+        lock(&self.drawn).release(gpu);
+        self.source.release(gpu);
+    }
+}
+
+impl DeviceTextures for Held {
+    fn release(&self, gpu: &GpuDevice) {
+        // The copy is the renderer's own. It is all that is left of the frame
+        // when an app only leaves the screen.
+        if gpu.is_lost() {
+            lock(&self.drawn).release(gpu);
+        } else {
+            lock(&self.drawn).forget(gpu);
+        }
+    }
 }
 
 impl ExternalTextureBackend for Producer {
@@ -657,7 +811,7 @@ impl ExternalTextureBackend for Held {
 
 impl Producer {
     fn draw(
-        &self,
+        self: &Arc<Self>,
         gpu: &GpuDevice,
         frame: u64,
         size: PhysicalSize,
@@ -696,12 +850,17 @@ impl Producer {
 
 impl Held {
     fn draw(
-        &self,
+        self: &Arc<Self>,
         gpu: &GpuDevice,
         frame: u64,
         size: PhysicalSize,
     ) -> Result<Option<DrawnTexture>, GpuTextureError> {
         if let Some(held) = lock(&self.drawn).on(gpu) {
+        // First, so that even a source without a texture yet hears of a loss.
+        if lock(&self.drawn).meet(gpu) {
+            let producer: Weak<Self> = Arc::downgrade(self);
+            gpu.add_producer(producer);
+        }
             return Ok(Some(held.clone()));
         }
         let shown = lock(&self.producer.drawn).on(gpu).cloned();
@@ -713,7 +872,14 @@ impl Held {
             return Ok(None);
         };
         let held = DrawnTexture::new(shown.frame, size, shown.texture.copied()?);
-        lock(&self.drawn).replace(gpu, Some(held.clone()));
+        let mut drawn = lock(&self.drawn);
+        drawn.replace(gpu, Some(held.clone()));
+        let new = drawn.meet(gpu);
+        drop(drawn);
+        if new {
+            let holder: Weak<Self> = Arc::downgrade(self);
+            gpu.add_producer(holder);
+        }
         Ok(Some(held))
     }
 }
@@ -728,10 +894,10 @@ pub(crate) fn resolve(
     if gpu.is_lost() {
         return Ok(None);
     }
-    let backend: &dyn std::any::Any = &**frame.backend();
-    let drawn = if let Some(producer) = backend.downcast_ref::<Producer>() {
+    let backend: Arc<dyn std::any::Any + Send + Sync> = frame.backend().clone();
+    let drawn = if let Ok(producer) = Arc::clone(&backend).downcast::<Producer>() {
         producer.draw(gpu, frame.number(), size)
-    } else if let Some(held) = backend.downcast_ref::<Held>() {
+    } else if let Ok(held) = backend.downcast::<Held>() {
         held.draw(gpu, frame.number(), size)
     } else {
         Err(GpuTextureError::UnknownBackend)

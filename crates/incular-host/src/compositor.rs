@@ -148,11 +148,23 @@ impl Schedule {
 
 /// A frame the compositor thread finished, waiting to be settled by its
 /// window's [`HostSurface::settle`](crate::HostSurface::settle).
-#[derive(Debug)]
 pub struct Completion {
     window: WindowId,
+    /// Compared only: the surface empties a slot before giving it up.
+    slot: RendererSlot,
     rendered: Rendered,
     replay_failure: Option<Arc<AtomicBool>>,
+}
+
+impl std::fmt::Debug for Completion {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Completion")
+            .field("window", &self.window)
+            .field("rendered", &self.rendered)
+            .field("replay_failure", &self.replay_failure)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Completion {
@@ -167,6 +179,10 @@ impl Completion {
     #[must_use]
     pub fn is_replay_failure(&self) -> bool {
         self.replay_failure.is_some()
+    }
+
+    pub(crate) fn renders_into(&self, slot: &RendererSlot) -> bool {
+        Arc::ptr_eq(&self.slot, slot)
     }
 
     pub(crate) fn into_rendered(self) -> Rendered {
@@ -288,6 +304,7 @@ impl Compositor {
                     );
                     let completion = Completion {
                         window: job.window,
+                        slot: Arc::clone(&job.slot),
                         rendered,
                         replay_failure: if replay && !success {
                             job.replay.as_ref().map(|r| r.current.clone())
