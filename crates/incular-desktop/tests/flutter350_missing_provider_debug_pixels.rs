@@ -147,7 +147,9 @@ fn a_missing_asset_reports_before_repainting_the_debug_placeholder() {
             assert!(
                 after
                     .rgba8
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .any(|ink| ink[0] > 120 && ink[1] < 10 && ink[2] > 20 && ink[3] > 100)
             );
             tree.layout(bounds).unwrap();

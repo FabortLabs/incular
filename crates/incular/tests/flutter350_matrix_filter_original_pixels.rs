@@ -146,8 +146,10 @@ fn capture_rotated_matrix_coverage_and_its_quad_control() {
             "medium" => {
                 let different = frame
                     .rgba8
-                    .chunks_exact(4)
-                    .zip(quad.chunks_exact(4))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(quad.as_chunks::<4>().0.iter())
                     .filter(|(a, b)| a != b)
                     .count();
                 assert_eq!(
@@ -277,7 +279,7 @@ fn half_scale_uses_ink_and_sampling_bounds_without_cutting_overflow() {
             let child = CustomPaint::new(size, canvas.finish());
             let root = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), child).unwrap();
             let frame = capture_sized(&mut renderer, root.into(), size);
-            for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+            for (index, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (index % 20, index / 20);
                 let expected = match (x, y) {
                     (9.., 0..=4) if x < red_end => [255, 0, 0, [255, 255, 255, 233, 26][y]],
@@ -381,7 +383,7 @@ fn half_scale_mip_rounds_byte_samples_like_flutter() {
         let child = CustomPaint::new(size, canvas.finish());
         let root = ImageFiltered::new(ImageFilter::matrix(Affine::scale(0.5)), child).unwrap();
         let frame = capture_sized(&mut renderer, root.into(), size);
-        for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (index, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (index % 20, index / 20);
             let expected = match (x, y) {
                 (8..=10, 0..=4) if red[y][x - 8] != 0 => [255, 0, 0, red[y][x - 8]],
@@ -525,7 +527,9 @@ fn half_scale_keeps_glyph_ink_outside_the_shape_hull() {
     let frame = capture_sized(&mut renderer, root.into(), size);
     assert!(
         frame.rgba8[18 * 80 * 4..30 * 80 * 4]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|p| p[0] > 0 && p[3] > 0)
     );
 }
@@ -566,7 +570,7 @@ fn nearest_matrix_filters_cull_remote_ink_without_cutting_visible_pixels() {
                 .unwrap();
             let frame = renderer.capture_layer_image(&capture).unwrap();
             assert_eq!((frame.width, frame.height), (20 * scale, 16 * scale));
-            for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+            for (index, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
                 let x = index as u32 % frame.width;
                 let y = index as u32 / frame.width;
                 let expected = if x < x_end * scale && (6 * scale..14 * scale).contains(&y) {
@@ -574,7 +578,7 @@ fn nearest_matrix_filters_cull_remote_ink_without_cutting_visible_pixels() {
                 } else {
                     [0; 4]
                 };
-                assert_eq!(pixel, expected, "shift={shift} scale={scale} ({x},{y})");
+                assert_eq!(*pixel, expected, "shift={shift} scale={scale} ({x},{y})");
             }
         }
     }

@@ -71,7 +71,7 @@ fn wrapped_and_literal_trailing_breakable_spaces_have_no_decoration_ink() {
         // underline, including the part composited over a subsequent line.
         let (mut left, mut right) = (capture.width, 0);
         let (mut glyph_left, mut glyph_right) = (capture.width, 0);
-        for (i, pixel) in capture.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in capture.rgba8.as_chunks::<4>().0.iter().enumerate() {
             if pixel[3] == 0 {
                 continue;
             }

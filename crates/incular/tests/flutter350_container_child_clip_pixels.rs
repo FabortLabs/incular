@@ -162,8 +162,10 @@ fn child_clip_leaves_every_decoration_shadow_pixel_unchanged() {
             clipped == unclipped,
             "adding the child clip changed {} of 12100 shadow and fill pixels",
             clipped
-                .chunks_exact(4)
-                .zip(unclipped.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(unclipped.as_chunks::<4>().0.iter())
                 .filter(|(a, b)| a != b)
                 .count()
         );
@@ -230,8 +232,10 @@ fn original_container_child_clip_keeps_its_whole_shadow() {
     let mut maximum = 0;
     let mut total = 0;
     for (index, (actual, expected)) in clipped
-        .chunks_exact(4)
-        .zip(expected.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0.iter())
         .enumerate()
     {
         if actual == expected {
@@ -288,9 +292,11 @@ fn a_box_decoration_color_sets_gradient_opacity_without_tinting() {
             };
             let actual = capture(&mut renderer, (16, 16), widget);
             if let Some((i, actual)) = actual
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .enumerate()
-                .find(|(_, actual)| *actual != expected)
+                .find(|(_, actual)| **actual != expected)
             {
                 problems.push(format!(
                     "alpha {alpha:?}, foreground {foreground}, pixel {i}: {actual:?} vs {expected:?}"
@@ -407,12 +413,14 @@ fn hard_oval_clip_matches_fractional_reference_scanlines() {
                     );
                     assert_eq!(renderer.counters().stencil_depth_max, max_stencil_depth);
                     let mismatches: Vec<_> = actual
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .zip(&expected)
                         .enumerate()
                         .filter_map(|(index, (rgba, &covered))| {
                             let pixel = if covered { [0, 255, 0, 255] } else { [0; 4] };
-                            (rgba != pixel).then_some((index % 100, index / 100, rgba[3]))
+                            (*rgba != pixel).then_some((index % 100, index / 100, rgba[3]))
                         })
                         .collect();
                     if !mismatches.is_empty() {
@@ -504,14 +512,15 @@ fn affine_hard_oval_clip_matches_pinned_scanline_coverage() {
                 (128, 128),
                 CustomPaint::new(target_size, canvas.finish()),
             );
-            let mut differences =
-                actual
-                    .chunks_exact(4)
-                    .zip(mask)
-                    .enumerate()
-                    .filter(|(_, (rgba, covered))| {
-                        *rgba != if *covered { [0, 255, 0, 255] } else { [0; 4] }
-                    });
+            let mut differences = actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(mask)
+                .enumerate()
+                .filter(|(_, (rgba, covered))| {
+                    **rgba != if *covered { [0, 255, 0, 255] } else { [0; 4] }
+                });
             if let Some((pixel, (rgba, expected))) = differences.next() {
                 failures.push(format!(
                     "{} {kind}: {} differ, initially at ({},{}) {rgba:?} vs {expected}",
@@ -591,9 +600,11 @@ fn affine_saved_oval_clip_matches_one_mask_application() {
         let mut red_fringe = 0;
         let mut differences = Vec::new();
         for (i, ((saved, white), each)) in saved
-            .chunks_exact(4)
-            .zip(white.chunks_exact(4))
-            .zip(each.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(white.as_chunks::<4>().0.iter())
+            .zip(each.as_chunks::<4>().0.iter())
             .enumerate()
         {
             if saved != white {
@@ -670,10 +681,17 @@ fn canvas_saved_oval_clip_matches_one_mask_application_and_restores() {
         assert_eq!(pixel(&saved, 128, 6, 9), [0, 255, 0, 255]);
         assert_eq!(pixel(&saved, 128, 64, 58), [255; 4]);
         assert_eq!(pixel(&saved, 128, 0, 0), [0; 4]);
-        assert!(each.chunks_exact(4).any(|px| px[0] > px[1] && px[3] < 255));
+        assert!(
+            each.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[0] > px[1] && px[3] < 255)
+        );
         let different = saved
-            .chunks_exact(4)
-            .zip(one.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(one.as_chunks::<4>().0.iter())
             .position(|(a, b)| a != b);
         assert_eq!(different, None, "Canvas oval isolation at {angle} radians");
     }
@@ -723,11 +741,18 @@ fn canvas_saved_rounded_clip_matches_the_composited_subtree() {
         let one = frame(ClipCoverage::AntiAlias, false);
         assert_eq!(pixel(&one, 96, 30, 36), [255; 4]);
         assert_eq!(pixel(&one, 96, 0, 0), [0; 4]);
-        assert!(each.chunks_exact(4).any(|px| px[0] > px[1] && px[3] < 255));
+        assert!(
+            each.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[0] > px[1] && px[3] < 255)
+        );
         assert_eq!(
             saved
-                .chunks_exact(4)
-                .zip(one.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(one.as_chunks::<4>().0.iter())
                 .position(|(a, b)| a != b),
             None,
             "rounded rectangle isolation at scale {factor}"
@@ -784,11 +809,18 @@ fn canvas_saved_polygon_clip_matches_one_coverage_application() {
         let one = frame(ClipCoverage::AntiAlias, false);
         assert_eq!(pixel(&one, 128, 46, 48), [255; 4]);
         assert_eq!(pixel(&one, 128, 0, 0), [0; 4]);
-        assert!(each.chunks_exact(4).any(|px| px[0] > px[1] && px[3] < 255));
+        assert!(
+            each.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[0] > px[1] && px[3] < 255)
+        );
         assert_eq!(
             saved
-                .chunks_exact(4)
-                .zip(one.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(one.as_chunks::<4>().0.iter())
                 .position(|(a, b)| a != b),
             None,
             "polygon isolation at {radians} radians"
@@ -841,7 +873,9 @@ fn hard_affine_oval_clip_matches_flutter_under_a_fractional_rectangle() {
         let meshes = renderer.counters().path_tessellation_cache_misses;
         let actual = capture(&mut renderer, (96, 96), scene(15.25, use_path));
         let deltas: Vec<_> = actual
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .zip(expected)
             .enumerate()
             .filter_map(|(index, (px, alpha))| {
@@ -850,7 +884,7 @@ fn hard_affine_oval_clip_matches_flutter_under_a_fractional_rectangle() {
                 } else {
                     [0, 255, 0, *alpha]
                 };
-                (px != rgba).then_some((index % 96, index / 96, px[3], *alpha))
+                (*px != rgba).then_some((index % 96, index / 96, px[3], *alpha))
             })
             .collect();
         assert!(
@@ -923,8 +957,10 @@ fn near_integral_rect_clip_matches_flutter_without_softening_the_edge() {
                 let shifted = frame(delta, false, 8.);
                 assert_eq!(
                     shifted
-                        .chunks_exact(4)
-                        .zip(center.chunks_exact(4))
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(center.as_chunks::<4>().0.iter())
                         .position(|(a, b)| a != b),
                     None,
                     "{delta} at scale {scale}, rrect {rounded}"
@@ -1155,8 +1191,10 @@ fn src_over_backdrop_respects_the_soft_rectangle_that_contains_it() {
     assert!((1..255).contains(&pixel(&plain, 16, 2, 6)[0]));
     assert_eq!(
         filtered
-            .chunks_exact(4)
-            .zip(plain.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(plain.as_chunks::<4>().0.iter())
             .position(|(a, b)| a != b),
         None,
         "the filtered source must use the fractional clip"
@@ -1199,8 +1237,10 @@ fn retained_source_and_clear_blends_keep_fractional_clip_coverage() {
         let frame = capture(&mut renderer, (16, 16), scene);
         let pinned = &expected[index * 1024..(index + 1) * 1024];
         let differing = frame
-            .chunks_exact(4)
-            .zip(pinned.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(pinned.as_chunks::<4>().0.iter())
             .enumerate()
             .find(|(_, (actual, reference))| actual != reference);
         assert_eq!(

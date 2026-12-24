@@ -96,8 +96,10 @@ fn styled_raw_magnifier_samples_the_backdrop_and_clips_the_shadow() {
     let mut banner_differences = 0usize;
     for (index, (actual, expected)) in image
         .rgba8
-        .chunks_exact(4)
-        .zip(expected.pixels().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.pixels().as_chunks::<4>().0.iter())
         .enumerate()
     {
         let (x, y) = (index % 2400, index / 2400);

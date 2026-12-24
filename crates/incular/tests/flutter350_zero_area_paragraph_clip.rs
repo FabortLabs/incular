@@ -79,12 +79,20 @@ fn zero_area_parent_does_not_invent_glyphs_or_clip_ink_unless_requested() {
     };
     let (empty, has_empty_glyphs) = capture(&mut renderer, "", Clip::None, false);
     assert!(!has_empty_glyphs);
-    assert!(empty.chunks_exact(4).all(|rgba| rgba == [255; 4]));
+    assert!(
+        empty
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|rgba| *rgba == [255; 4])
+    );
 
     let (visible, has_visible_glyphs) = capture(&mut renderer, "Ink", Clip::None, true);
     assert!(has_visible_glyphs);
     let magenta: Vec<_> = visible
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .filter_map(|(i, rgba)| {
             (rgba[0] == 255 && rgba[1] < 128 && rgba[2] == 255 && rgba[3] == 255).then_some(i)

@@ -102,8 +102,10 @@ fn sepia_preserves_the_original_background_title_and_action_geometry() {
     let mut first_unexpected = None;
     for (i, (a, e)) in native
         .rgba8
-        .chunks_exact(4)
-        .zip(expected.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0.iter())
         .enumerate()
     {
         assert_eq!(a[3], 255, "filter unexpectedly changed alpha at {i}");
@@ -162,12 +164,14 @@ fn sepia_preserves_the_original_background_title_and_action_geometry() {
     let mut first_color_difference = None;
     for (i, (source, filtered)) in unfiltered
         .rgba8
-        .chunks_exact(4)
-        .zip(native.rgba8.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(native.rgba8.as_chunks::<4>().0.iter())
         .enumerate()
     {
         assert_eq!(source[3], filtered[3]);
-        for (row, &actual) in sepia.chunks_exact(5).zip(&filtered[..3]) {
+        for (row, &actual) in sepia.as_chunks::<5>().0.iter().zip(&filtered[..3]) {
             let wanted = row[..3]
                 .iter()
                 .zip(&source[..3])

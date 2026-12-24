@@ -205,8 +205,10 @@ fn original_opaque_border_spirals_keep_the_intended_opacity_differential() {
             if circle { [255; 4] } else { [0, 0, 0, 255] },
         );
         let seams = opaque
-            .chunks_exact(4)
-            .zip(near.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(near.as_chunks::<4>().0.iter())
             .filter(|(a, b)| a[0] == 255 && a[3] == 255 && b[0] <= 215 && b[3] == 255)
             .count();
         eprintln!("circle={circle}, darkened overlap pixels: {seams}");

@@ -135,7 +135,7 @@ fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
     let image = renderer.capture_layer_image(&scene).unwrap();
     let mut wrong = 0;
     let mut first_diff = None;
-    for (index, observed) in image.rgba8.chunks_exact(4).enumerate() {
+    for (index, observed) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (index % 64, index / 64);
         let expected = if y >= 16 {
             [6., 77., 149., 255.]

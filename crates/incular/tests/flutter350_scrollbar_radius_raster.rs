@@ -113,8 +113,10 @@ fn fitted_scrollbar_radii_have_no_extra_track_border() {
             let mut first = None;
             for (i, (a, e)) in native
                 .rgba8
-                .chunks_exact(4)
-                .zip(expected.pixels().chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(expected.pixels().as_chunks::<4>().0.iter())
                 .enumerate()
             {
                 if a == e || (a[3] == 0 && e[3] == 0) {

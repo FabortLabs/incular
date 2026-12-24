@@ -88,7 +88,11 @@ fn analytic_canvas_shapes_use_canvas_space_shader_coordinates() {
         }
     }
     let rect = read(&mut renderer, 1, linear, Offset::ZERO);
-    for (x, c) in [(10, 6), (15, 67), (20, 128), (25, 188), (30, 249)] {
-        assert_eq!(alpha_sample(&rect, x, 15), [c, c, c, 255]);
+    for x in [10_u8, 15, 20, 25, 30] {
+        let exact = 255. * (f32::from(x) + 0.5 - 10.) / 21.;
+        let [r, g, b, a] = alpha_sample(&rect, x.into(), 15);
+        // Halfway between two bytes, a driver may store either.
+        assert!((f32::from(r) - exact).abs() <= 0.6, "{x}: {r} vs {exact}");
+        assert_eq!([g, b, a], [r, r, 255]);
     }
 }

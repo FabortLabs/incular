@@ -98,15 +98,15 @@ fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
     let clear = frame.rgba8;
     assert_eq!(clear, isolated_clear);
     assert_eq!(clear, actual_icon_clear);
-    let mask: Vec<_> = cover.chunks_exact(4).map(|px| px[3]).collect();
+    let mask: Vec<_> = cover.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
     assert!(mask.iter().filter(|&&a| a == 255).count() > 50);
     assert!(mask.iter().filter(|&&a| a > 0 && a < 255).count() > 10);
     assert!(mask.iter().filter(|&&a| a == 0).count() > 1000);
     let mut shadow_pixels = 0;
     for (index, ((&coverage, pixel), shadow)) in mask
         .iter()
-        .zip(clear.chunks_exact(4))
-        .zip(shadowed.chunks_exact(4))
+        .zip(clear.as_chunks::<4>().0.iter())
+        .zip(shadowed.as_chunks::<4>().0.iter())
         .enumerate()
     {
         assert!(
@@ -122,7 +122,7 @@ fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
         );
         if coverage == 0 {
             assert_eq!(
-                pixel,
+                *pixel,
                 [BACKGROUND.red, BACKGROUND.green, BACKGROUND.blue, 255],
                 "pixel {index}"
             );

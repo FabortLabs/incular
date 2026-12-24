@@ -86,13 +86,13 @@ fn the_original_mirrored_shader_mask_follows_its_local_aligned_box() {
             std::fs::write(directory.join(format!("incular_{name}.rgba")), &frame.rgba8).unwrap();
         }
         let mut crop = Vec::new();
-        for (i, px) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (i, px) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 800, i / 800);
             if (left..left + 100).contains(&x) && (top..top + 100).contains(&y) {
                 assert_eq!(px[3], 255, "({x}, {y})");
                 crop.extend_from_slice(px);
             } else {
-                assert_eq!(px, [0, 0, 0, 0], "paint leaked at ({x}, {y})");
+                assert_eq!(*px, [0, 0, 0, 0], "paint leaked at ({x}, {y})");
             }
         }
         assert_eq!(crop.len(), 100 * 100 * 4);

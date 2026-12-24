@@ -104,8 +104,10 @@ fn container_decorations_clip_the_mounted_child_at_the_pinned_pixel_edges() {
         let mut alpha_diff = 0;
         let mut max = [0; 4];
         for (index, (a, b)) in actual
-            .chunks_exact(4)
-            .zip(expected.pixels().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.pixels().as_chunks::<4>().0.iter())
             .enumerate()
         {
             if a == b {
@@ -120,8 +122,8 @@ fn container_decorations_clip_the_mounted_child_at_the_pinned_pixel_edges() {
                     // the radius. No other pixel or color may change.
                     assert!(
                         [(97, 34), (97, 65), (34, 97), (65, 97)].contains(&point)
-                            && a == [255, 235, 60, 128]
-                            && b == [0, 0, 0, 0],
+                            && *a == [255, 235, 60, 128]
+                            && *b == [0, 0, 0, 0],
                         "stadium diverged at {point:?}: {a:?} vs {b:?}"
                     );
                 }

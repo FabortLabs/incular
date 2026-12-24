@@ -111,8 +111,10 @@ fn logo_shade_triangle_on_clear_and_opaque_surfaces() {
             let expected = std::fs::read(dir.join(&filename)).unwrap();
             assert_eq!(image.rgba8.len(), expected.len());
             let first_difference = expected
-                .chunks_exact(4)
-                .zip(image.rgba8.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(image.rgba8.as_chunks::<4>().0.iter())
                 .enumerate()
                 .find(|(_, (a, b))| a != b);
             assert!(

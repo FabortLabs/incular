@@ -93,8 +93,10 @@ fn compare(quality: Option<FilterQuality>, expected_sampling: ImageSampling, ref
             .max()
             .unwrap();
         let count = actual
-            .chunks_exact(4)
-            .zip(expected.pixels().chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.pixels().as_chunks::<4>().0.iter())
             .filter(|(a, b)| a != b)
             .count();
         panic!(

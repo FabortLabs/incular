@@ -74,7 +74,7 @@ fn maintained_visibility_never_leaves_pixels_at_the_old_placement() {
         let frame = gpu.capture_layer_image(&boundary).unwrap();
         assert_eq!(frame.rgba8, presented.rgba8);
         assert_eq!((frame.width, frame.height), (16, 12));
-        for (pixel, rgba) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (pixel, rgba) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (pixel % 16, pixel / 16);
             let red = visible && (left..left + 4).contains(&x) && (3..6).contains(&y);
             assert_eq!(
@@ -192,14 +192,14 @@ fn compare_collapsed_geometry(mode: Collapse) {
         } else {
             [0, 0, 255, 255]
         };
-        for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 800, i / 800);
             let expected = if visible && (390..410).contains(&x) && (290..310).contains(&y) {
                 ink
             } else {
                 [255, 0, 0, 255]
             };
-            assert_eq!(pixel, expected, "{mode:?}, phase {phase}, ({x}, {y})");
+            assert_eq!(*pixel, expected, "{mode:?}, phase {phase}, ({x}, {y})");
         }
         tree.verify_invariants().unwrap();
     }
@@ -296,7 +296,7 @@ fn flow_reveals_child_in_the_same_frame_without_layout() {
             .unwrap_or_else(|| panic!("capture with delegate opacity {value}"));
         let image = gpu.capture_layer_image(&scene).unwrap();
         assert_eq!((image.width, image.height), (800, 600));
-        for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 800, i / 800);
             let expected = if value == 1. && (390..410).contains(&x) && (290..310).contains(&y) {
                 [0, 255, 0, 255]
@@ -304,7 +304,7 @@ fn flow_reveals_child_in_the_same_frame_without_layout() {
                 [255, 0, 0, 255]
             };
             assert_eq!(
-                pixel, expected,
+                *pixel, expected,
                 "delegate alpha={value}, step {index}, ({x}, {y})"
             );
         }
