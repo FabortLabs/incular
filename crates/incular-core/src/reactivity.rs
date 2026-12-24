@@ -4,6 +4,7 @@
 //! about windows, elements, phases or executors. Dropping a subscription removes
 //! its edge immediately, including during notification.
 use crate::IdGenerator;
+use crate::context::{Consumer, ProviderKey, TrackerInner};
 use std::{
     any::Any,
     cell::{Cell, Ref, RefCell, RefMut},
@@ -52,13 +53,9 @@ thread_local! {
 
 struct SourceInner {
     id: u64,
+    /// The inherited value this source stands for, if it does.
+    provider: Option<ProviderKey>,
     observers: RefCell<Observers>,
-}
-
-impl SourceInner {
-    fn is_unobserved(&self) -> bool {
-        matches!(&*self.observers.borrow(), Observers::Indexed(None))
-    }
 }
 
 // Only allocate an ordered index and dispatch storage for multiple consumers.
@@ -69,11 +66,17 @@ enum Observers {
     Indexed(Option<Box<ObserverGroup>>),
 }
 
+/// A registration id and its observer, until that is removed.
+type ObserverEntry = (u64, Option<Weak<dyn Observe>>);
+
 /// Registration ids only grow, so appending keeps `entries` in order and a
 /// removal finds its entry by binary search. A removed entry keeps its id
 /// until the dead ones outnumber the live ones.
+///
+/// Most sources that get a second observer get a third, and those a few
+/// consumers share stay in the group's own allocation.
 struct ObserverGroup {
-    entries: Vec<(u64, Option<Weak<dyn Observe>>)>,
+    entries: smallvec::SmallVec<[ObserverEntry; 4]>,
     live: usize,
     spare: Vec<Rc<dyn Observe>>,
 }
@@ -103,7 +106,7 @@ impl ObserverGroup {
         if self.entries.len() > self.live * 2 {
             self.entries.retain(|(_, observer)| observer.is_some());
             if self.entries.capacity() / 4 > self.live {
-                self.entries.shrink_to(self.live * 2);
+                self.entries.shrink_to_fit();
             }
         }
         if self.spare.capacity() / 4 > self.live {
@@ -117,8 +120,7 @@ impl Observers {
         match self {
             Self::Indexed(None) => *self = Self::One(id, observer),
             Self::One(first, previous) => {
-                // Most sources that get a second observer get a third.
-                let mut entries = Vec::with_capacity(4);
+                let mut entries = smallvec::SmallVec::new();
                 entries.push((*first, Some(previous.clone())));
                 entries.push((id, Some(observer)));
                 *self = Self::Indexed(Some(Box::new(ObserverGroup {
@@ -157,13 +159,23 @@ impl Observers {
 pub struct DependencySource(Rc<SourceInner>);
 impl Default for DependencySource {
     fn default() -> Self {
-        Self(Rc::new(SourceInner {
-            id: next_id(),
-            observers: RefCell::new(Observers::Indexed(None)),
-        }))
+        Self::new(None)
     }
 }
 impl DependencySource {
+    fn new(provider: Option<ProviderKey>) -> Self {
+        Self(Rc::new(SourceInner {
+            id: next_id(),
+            provider,
+            observers: RefCell::new(Observers::Indexed(None)),
+        }))
+    }
+
+    /// The source of one inherited value.
+    pub(crate) fn of_provider(provider: ProviderKey) -> Self {
+        Self::new(Some(provider))
+    }
+
     #[must_use]
     pub fn id(&self) -> u64 {
         self.0.id
@@ -339,12 +351,9 @@ impl SourceRegistration {
         self.source.as_ptr().addr()
     }
 
-    /// Removes the edge. Returns the source's id if nothing observes it now.
-    pub(crate) fn release(mut self) -> Option<u64> {
-        // Leaves nothing for the drop to remove.
-        let source = std::mem::take(&mut self.source).upgrade()?;
-        source.observers.borrow_mut().remove(self.id);
-        source.is_unobserved().then_some(source.id)
+    /// The inherited value the registered source stands for, if any.
+    pub(crate) fn provider(&self) -> Option<ProviderKey> {
+        self.source.upgrade()?.provider
     }
 }
 impl Drop for SourceRegistration {
@@ -363,14 +372,14 @@ enum Collector {
     /// Reads are not recorded anywhere.
     Ignore,
     /// Reads become dependencies of a build context's consumer.
-    Context(Rc<crate::context::TrackerInner>, crate::context::ConsumerId),
+    Context(Rc<TrackerInner>, Consumer),
     Callback(Rc<dyn Fn(DependencySource)>),
 }
 impl Collector {
     fn collect(&self, source: DependencySource) {
         match self {
             Self::Ignore => {}
-            Self::Context(tracker, consumer) => tracker.record_source(*consumer, source),
+            Self::Context(tracker, consumer) => tracker.record_source(*consumer, &source),
             Self::Callback(callback) => callback(source),
         }
     }
@@ -442,10 +451,7 @@ impl TrackingGuard {
     }
 
     /// Records reads as dependencies of `consumer` in `tracker`.
-    pub(crate) fn enter_context(
-        tracker: Rc<crate::context::TrackerInner>,
-        consumer: crate::context::ConsumerId,
-    ) -> Self {
+    pub(crate) fn enter_context(tracker: Rc<TrackerInner>, consumer: Consumer) -> Self {
         Self::push(Collector::Context(tracker, consumer))
     }
 

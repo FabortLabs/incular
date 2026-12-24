@@ -63,3 +63,45 @@ fn a_build_inside_a_build_of_the_same_consumer_leaves_what_was_read_last() {
     root.insert(30_u32);
     assert!(context.is_dirty());
 }
+
+/// A scope keeps telling its readers about a value nobody read for a while,
+/// and allocates nothing for a reader that comes back.
+#[test]
+fn a_value_read_again_after_its_last_reader_left_still_notifies() {
+    let root = BuildContext::new();
+    root.insert(1_u8);
+    let read = |context: &BuildContext| context.build(|context| context.depend::<u8>());
+
+    let first = root.for_related_consumer();
+    assert_eq!(read(&first), Some(1));
+    drop(first);
+    root.insert(2_u8);
+    assert!(!root.has_dirty_consumers());
+
+    let second = root.for_related_consumer();
+    let before = heap_stats().unwrap().total_allocations;
+    assert_eq!(read(&second), Some(2));
+    let calls = heap_stats().unwrap().total_allocations - before;
+    assert!(calls <= 2, "{calls} requests reading a known value");
+    root.insert(3_u8);
+    assert!(second.is_dirty());
+}
+
+/// Guards dropped out of order can leave the scope of a consumer that is
+/// gone, whose place another one may have taken.
+#[test]
+fn a_read_in_the_scope_of_a_consumer_that_is_gone_is_recorded_nowhere() {
+    let root = BuildContext::new();
+    root.insert(1_u8);
+    let gone = root.for_related_consumer();
+    let outer = gone.enter();
+    let inner = root.enter();
+    drop(outer);
+    drop(gone);
+    let replacement = root.for_related_consumer();
+    assert_eq!(root.depend::<u8>(), Some(1));
+    assert_eq!(replacement.dependency_count(), 0);
+    root.insert(2_u8);
+    assert!(!root.has_dirty_consumers());
+    drop(inner);
+}
