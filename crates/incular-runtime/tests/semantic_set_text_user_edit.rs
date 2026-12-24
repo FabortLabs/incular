@@ -140,9 +140,8 @@ fn empty_focused_editor_exposes_and_dispatches_set_text() {
     assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
     let selection = node.state.selection.unwrap();
     assert_eq!((selection.base, selection.extent), (0, 0));
-    let text_actions: Vec<_> = node.actions.iter().copied().collect();
     assert_eq!(
-        text_actions,
+        node.actions,
         [
             SemanticActionKind::SetSelection,
             SemanticActionKind::SetText
