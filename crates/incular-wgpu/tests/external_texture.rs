@@ -577,15 +577,23 @@ fn new_frames_of_a_kept_texture_allocate_like_a_still_image() {
     let image = ImageHandle::from_rgba8(1, 1, RED.to_vec()).unwrap();
     let mut measure = |scene: &dyn Fn() -> DisplayList| {
         // Lists are recorded outside the count.
-        let scenes: Vec<_> = (0..32).map(|_| scene()).collect();
-        for list in &scenes[..16] {
+        let scenes: Vec<_> = (0..64).map(|_| scene()).collect();
+        let (warmup, scenes) = scenes.split_at(16);
+        for list in warmup {
             renderer.render(list, 1.).unwrap();
         }
-        incular_tests::alloc::allocations_during(|| {
-            for list in &scenes[16..] {
-                renderer.render(list, 1.).unwrap();
-            }
-        })
+        // A buffer that grows once in a while is not a cost of every frame.
+        scenes
+            .chunks(16)
+            .map(|scenes| {
+                incular_tests::alloc::allocations_during(|| {
+                    for list in scenes {
+                        renderer.render(list, 1.).unwrap();
+                    }
+                })
+            })
+            .min()
+            .unwrap()
     };
     let still = measure(&|| {
         let mut canvas = Canvas::default();

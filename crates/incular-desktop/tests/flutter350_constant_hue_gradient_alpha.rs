@@ -10,6 +10,16 @@ fn rounds_to(exact: f64, observed: u8) -> bool {
     (f64::from(observed) - exact).abs() <= 0.6
 }
 
+/// Whether a driver may store `source + destination` as `observed`. One that
+/// blends in 8 bits, as Mesa's software renderer does, rounds both first.
+fn blends_to(source: f64, destination: f64, observed: u8) -> bool {
+    rounds_to(source + destination, observed)
+        || [source.floor(), source.ceil()].into_iter().any(|stored| {
+            rounds_to(source, stored as u8)
+                && rounds_to(destination, observed.wrapping_sub(stored as u8))
+        })
+}
+
 #[test]
 fn path_gradient_samples_physical_pixels_without_shrinking_with_the_aa_mesh() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
@@ -138,7 +148,7 @@ fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
     for (index, observed) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (index % 64, index / 64);
         let expected = if y >= 16 {
-            [6., 77., 149., 255.]
+            [6., 77., 149., 255.].map(|exact| (exact, 0.))
         } else {
             let phase = y ^ x;
             let rank = ((phase & 1) << 5)
@@ -150,19 +160,22 @@ fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
             let bias = (rank as f64 - 31.5) / 64.;
             let alpha = ((x as f64 - 4.) / 50.).clamp(0., 1.) * 102. / 255.;
             let channel = |source: f64, destination: f64| {
-                (source * alpha + bias).clamp(0., alpha * 255.) + destination * (1. - alpha)
+                (
+                    (source * alpha + bias).clamp(0., alpha * 255.),
+                    destination * (1. - alpha),
+                )
             };
             [
                 channel(26., 1.),
                 channel(35., 87.),
                 channel(126., 155.),
-                255.,
+                (255., 0.),
             ]
         };
         if !observed
             .iter()
             .zip(expected)
-            .all(|(&observed, exact)| rounds_to(exact, observed))
+            .all(|(&observed, (source, destination))| blends_to(source, destination, observed))
         {
             first_diff.get_or_insert((x, y, observed, expected));
             wrong += 1;

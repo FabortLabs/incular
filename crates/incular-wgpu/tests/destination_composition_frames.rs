@@ -1178,7 +1178,13 @@ fn opacity_single_source_and_rounded_parent_match_at_fractional_display_scale() 
             .zip(expected.rgba8.as_chunks::<4>().0)
             .enumerate()
         {
-            assert_eq!(a, b, "alpha {alpha}, pixel {},{}", index % 80, index / 80);
+            // The layer is rounded once more, when it is stored.
+            assert!(
+                a.iter().zip(b).all(|(a, &b)| a.abs_diff(b) <= 1),
+                "alpha {alpha}, pixel {},{}: {a:?} vs {b:?}",
+                index % 80,
+                index / 80
+            );
         }
     }
 }
