@@ -117,7 +117,10 @@ impl Observers {
         match self {
             Self::Indexed(None) => *self = Self::One(id, observer),
             Self::One(first, previous) => {
-                let entries = vec![(*first, Some(previous.clone())), (id, Some(observer))];
+                // Most sources that get a second observer get a third.
+                let mut entries = Vec::with_capacity(4);
+                entries.push((*first, Some(previous.clone())));
+                entries.push((id, Some(observer)));
                 *self = Self::Indexed(Some(Box::new(ObserverGroup {
                     entries,
                     live: 2,
