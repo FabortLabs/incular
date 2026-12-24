@@ -93,7 +93,8 @@ pub struct FrameStatistics {
 }
 
 /// Fixed-capacity ring of recent frames. Capacity is clamped to
-/// `[300, 1000]`; insertion never allocates beyond the initial buffer.
+/// `[300, 1000]`; the first insertion allocates all of it, so a profiler
+/// that records nothing holds no buffer and later insertions never allocate.
 #[derive(Debug)]
 pub struct FrameHistory {
     records: std::collections::VecDeque<FrameRecord>,
@@ -103,11 +104,14 @@ impl FrameHistory {
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
-            records: std::collections::VecDeque::with_capacity(capacity.clamp(300, 1000)),
+            records: std::collections::VecDeque::new(),
             capacity: capacity.clamp(300, 1000),
         }
     }
     pub fn push(&mut self, record: FrameRecord) {
+        if self.records.capacity() == 0 {
+            self.records.reserve_exact(self.capacity);
+        }
         if self.records.len() == self.capacity {
             self.records.pop_front();
         }
@@ -138,10 +142,10 @@ impl FrameHistory {
     #[must_use]
     pub fn statistics(&self) -> FrameStatistics {
         let mut samples: Vec<u32> = self.records.iter().map(|f| f.timings.cpu_total).collect();
-        let count = samples.len() as u64;
-        if count == 0 {
+        let Some(&latest) = samples.last() else {
             return FrameStatistics::default();
-        }
+        };
+        let count = samples.len() as u64;
         samples.sort_unstable();
         let pick = |percentile: f64| -> f64 {
             let index = ((count as f64 - 1.) * percentile).round() as usize;
@@ -150,7 +154,7 @@ impl FrameHistory {
         let sum: u64 = samples.iter().map(|s| u64::from(*s)).sum();
         FrameStatistics {
             samples: count,
-            latest_us: f64::from(*samples.last().expect("non-empty")),
+            latest_us: f64::from(latest),
             mean_us: sum as f64 / count as f64,
             min_us: f64::from(samples[0]),
             max_us: f64::from(samples[samples.len() - 1]),

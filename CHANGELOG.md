@@ -701,6 +701,9 @@ a version and date when publishing.
 - `MaterialApp` builds the default light theme only when it has no theme of
   its own.
 
+- `FrameStatistics::latest_us` is the newest frame. It was the slowest one.
+  A profiler that keeps no frame history no longer reserves 56 KB for it.
+
 - Removing a row from a list copies the rows that remain into the next
   frame's scene. Any wrapper that draws nothing used to make the scene start
   over: replacing one of 200 rows took 53 µs and now takes 39 µs.

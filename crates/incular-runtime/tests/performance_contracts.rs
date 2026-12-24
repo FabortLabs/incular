@@ -276,6 +276,25 @@ fn profiler_history_is_bounded() {
     assert!(statistics.p95_us >= statistics.p50_us);
 }
 
+/// Contract: `latest_us` is the newest frame, not the slowest one.
+#[test]
+fn profiler_statistics_report_the_newest_frame() {
+    let mut history = FrameHistory::new(300);
+    assert_eq!(history.statistics(), Default::default());
+    for cpu_total in [400, 900, 250] {
+        history.push(incular_runtime::FrameRecord {
+            timings: incular_runtime::FrameTimings {
+                cpu_total,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    let statistics = history.statistics();
+    assert_eq!(statistics.latest_us, 250.0);
+    assert_eq!(statistics.max_us, 900.0);
+}
+
 /// Contract: hub publishes invalidate only observers, and publishing is
 /// skipped while unobserved.
 #[test]
