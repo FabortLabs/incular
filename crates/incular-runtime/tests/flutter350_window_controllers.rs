@@ -584,3 +584,17 @@ fn any_widget_can_open_and_control_a_window() {
         WindowOpenError::UnknownParent(dialog.id())
     );
 }
+
+#[test]
+fn the_default_registry_exists_without_windowing_and_opens_nothing() {
+    // `windowing_test.dart:341`, `:346` and `:354`.
+    let windows = WindowRegistry::default();
+    for (options, kind) in [
+        (WindowOptions::new("Window"), WindowKind::Regular),
+        (WindowOptions::dialog("Dialog"), WindowKind::Dialog),
+    ] {
+        let opened = windows.open(options, SizedBox::shrink(), WindowDelegate::new());
+        assert_eq!(opened, Err(WindowOpenError::Unsupported(kind)));
+    }
+    assert!(windows.windows().is_empty());
+}

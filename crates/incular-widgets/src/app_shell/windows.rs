@@ -22,8 +22,8 @@ pub enum WindowOpenError {
     Options(#[from] WindowOptionsError),
     #[error("the parent window {0} is not open")]
     UnknownParent(WindowId),
-    /// The window system cannot place a window beside its parent, as
-    /// browsers and Wayland cannot. Show the content in an overlay instead.
+    /// There is no window system, or it cannot place a window beside its
+    /// parent, as browsers and Wayland cannot. Show the content in an overlay instead.
     #[error("this window system cannot show a {0:?} window")]
     Unsupported(WindowKind),
     #[error("the window could not open: {0}")]
@@ -198,6 +198,49 @@ impl WindowRegistry {
             id: window,
             host: self.0.clone(),
         }
+    }
+}
+
+/// The registry of a system without windows: Flutter's
+/// `createDefaultWindowingOwner`. Opening any kind of window returns
+/// [`WindowOpenError::Unsupported`], and there are none to list. Use it as the
+/// fallback where [`WindowRegistry::maybe_of`] finds no application.
+impl Default for WindowRegistry {
+    fn default() -> Self {
+        Self(Rc::new(NoWindows))
+    }
+}
+
+struct NoWindows;
+
+impl WindowHost for NoWindows {
+    fn open(
+        &self,
+        options: WindowOptions,
+        _content: Widget,
+        _delegate: WindowDelegate,
+    ) -> Result<WindowId, WindowOpenError> {
+        Err(WindowOpenError::Unsupported(options.kind))
+    }
+
+    fn set_delegate(&self, _window: WindowId, _delegate: WindowDelegate) -> bool {
+        false
+    }
+
+    fn operate(&self, _window: WindowId, _operation: WindowOperation) -> bool {
+        false
+    }
+
+    fn windows(&self) -> Vec<WindowId> {
+        Vec::new()
+    }
+
+    fn window(&self, _window: WindowId) -> Option<WindowScopeData> {
+        None
+    }
+
+    fn offset_from_parent(&self, _window: WindowId) -> Option<Offset> {
+        None
     }
 }
 

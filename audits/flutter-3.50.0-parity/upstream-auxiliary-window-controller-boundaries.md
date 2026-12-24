@@ -44,8 +44,13 @@ with it. Without a native host there is no registry, and on a host that
 cannot place a kind of window `open` returns
 `WindowOpenError::Unsupported`. Flutter's default owner exists even
 while windowing is off and throws `UnsupportedError` from
-`createWindowController` and `createDialogWindowController`, so these
-three registrations (:341/:346/:354) remain mismatches.
+`createWindowController` and `createDialogWindowController`.
+`WindowRegistry::default()` is that owner: it exists without a native
+host, `open` returns `WindowOpenError::Unsupported` for a regular window
+and for a dialog, and it still lists no window afterwards. The native
+test `the_default_registry_exists_without_windowing_and_opens_nothing`
+checks all three, so :341 matches, and :346 and :354 match under the
+[error-shape decision](upstream-error-shape.md).
 `crates/incular-runtime/tests/flutter350_window_controllers.rs` covers
 these, along with ownership, modality, placement and close vetoes.
 `harness/windows` checks the same behavior on real native windows.

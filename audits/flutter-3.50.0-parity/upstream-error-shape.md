@@ -23,8 +23,7 @@ original evidence shows that:
 Registrations where Incular accepts input that Flutter rejects, behaves
 differently after the error, or lacks the API under test stay open. They
 include the reorderable callback and extent conflicts (Incular replaces
-instead of rejecting), the windowing owner factory, restoration data
-lifetime, and the page-view pump count. Error *wording* and debug text are
+instead of rejecting), restoration data lifetime, and the page-view pump count. Error *wording* and debug text are
 tracked separately.
 
 ## Accepted registrations
@@ -103,6 +102,8 @@ previous disposition.
 | `two_dimensional_scroll_view_test.dart:130` | Properly assigns the PrimaryScrollController to the main axis on the correct platform | panic (strict form) with typed try_/maybe_ form | [paired-mismatch](upstream-two-dimensional-primary.md) |
 | `two_dimensional_scroll_view_test.dart:26` | asserts the axis directions do not conflict with one another | typed error | [paired-mismatch](upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration) |
 | `two_dimensional_viewport_test.dart:1625` | asserts against axes mismatch | typed error | [paired-mismatch](upstream-two-dimensional-viewport-guards.md) |
+| `windowing_test.dart:346` | default WindowingOwner throws when accessing createWindowController | typed error | [paired-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
+| `windowing_test.dart:354` | default WindowingOwner throws when accessing createDialogWindowController | typed error | [paired-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:365` | DialogWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:375` | TooltipWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:385` | PopupWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
