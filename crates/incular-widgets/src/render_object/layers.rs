@@ -1,4 +1,4 @@
-use incular_config::{Axis, Clip, EdgeInsets};
+use incular_config::{Axis, Clip};
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
 use incular_rendering::{
     Brush, CornerRadii, DisplayList, DropShadowEffect, FillRule, FollowerLayer, GaussianBlur,
@@ -2320,7 +2320,7 @@ impl DebugForeground {
             }
             let [blur, strokes] = self.guides[index];
             compositor.update_drop_shadow(blur, solid);
-            let bounds = EdgeInsets::all(sigma)
+            let bounds = incular_config::EdgeInsets::all(sigma)
                 .inflate_rect(sliver.bounds)
                 .unwrap_or(sliver.bounds);
             compositor.update_picture_if_changed(strokes, &canvas.finish(), bounds);
