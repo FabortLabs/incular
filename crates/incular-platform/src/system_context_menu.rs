@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
-use incular_core::{Rect, diagnostic_property::DiagnosticsProperty};
+use incular_core::{Offset, Rect, Size, diagnostic_property::DiagnosticsProperty};
 use serde_json::{Value, json};
 
 use crate::{
@@ -180,7 +180,81 @@ pub struct SystemContextMenuCommand {
     arguments: Value,
 }
 
+/// What a [`SystemContextMenuCommand`] asks of a host that shows the menu
+/// itself instead of sending a channel message.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SystemContextMenuRequest {
+    /// Shows `items` around `target`, in logical window coordinates, in place
+    /// of a menu that is already up.
+    Show {
+        target: Rect,
+        items: Vec<SystemContextMenuEntry>,
+    },
+    Hide,
+}
+
+/// One item of a system menu. The system names and performs the entries
+/// without a title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SystemContextMenuEntry {
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    LiveText,
+    LookUp(String),
+    SearchWeb(String),
+    Share(String),
+    /// Reports `id` through [`SystemContextMenus::perform_action`].
+    Custom {
+        id: String,
+        title: String,
+    },
+}
+
+impl SystemContextMenuEntry {
+    fn decode(item: &Value) -> Option<Self> {
+        let text = |key| item.get(key)?.as_str().map(str::to_owned);
+        Some(match item.get("type")?.as_str()? {
+            "copy" => Self::Copy,
+            "cut" => Self::Cut,
+            "paste" => Self::Paste,
+            "selectAll" => Self::SelectAll,
+            "captureTextFromCamera" => Self::LiveText,
+            "lookUp" => Self::LookUp(text("title")?),
+            "searchWeb" => Self::SearchWeb(text("title")?),
+            "share" => Self::Share(text("title")?),
+            "custom" => Self::Custom {
+                id: text("id")?,
+                title: text("title")?,
+            },
+            _ => return None,
+        })
+    }
+}
+
 impl SystemContextMenuCommand {
+    /// The command for a host without a platform channel.
+    #[must_use]
+    pub fn request(&self) -> SystemContextMenuRequest {
+        if self.method == HIDE {
+            return SystemContextMenuRequest::Hide;
+        }
+        let side = |key| self.arguments["targetRect"][key].as_f64().unwrap_or(0.) as f32;
+        SystemContextMenuRequest::Show {
+            target: Rect::from_origin_size(
+                Offset::new(side("x"), side("y")),
+                Size::new(side("width"), side("height")),
+            ),
+            items: self.arguments["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(SystemContextMenuEntry::decode)
+                .collect(),
+        }
+    }
+
     pub async fn send<M: FlutterPlatformMessenger>(
         self,
         messenger: &mut M,
@@ -317,6 +391,34 @@ impl SystemContextMenus {
         self.hide(controller)
     }
 
+    /// The system took the visible menu away, for example after an item was
+    /// chosen or a touch landed outside it.
+    pub fn dismissed_by_system(&mut self) -> Result<(), SystemContextMenuError> {
+        let menu = self
+            .visible
+            .take()
+            .ok_or(SystemContextMenuError::NoVisibleMenu)?;
+        menu.owner.0.hidden_by_system.set(true);
+        if let Some(callback) = &menu.owner.0.on_system_hide {
+            callback();
+        }
+        Ok(())
+    }
+
+    /// Runs the visible menu's custom item with this
+    /// [`id`](SystemContextMenuEntry::Custom).
+    pub fn perform_action(&self, id: &str) -> Result<(), SystemContextMenuError> {
+        let callback = self
+            .visible
+            .as_ref()
+            .ok_or(SystemContextMenuError::NoVisibleMenu)?
+            .callbacks
+            .get(id)
+            .ok_or_else(|| SystemContextMenuError::UnknownAction(id.to_owned()))?;
+        callback();
+        Ok(())
+    }
+
     /// Handles a corresponding inbound method call. Other platform methods
     /// remain available for the embedding host to dispatch.
     pub fn handle_platform_message(
@@ -325,31 +427,17 @@ impl SystemContextMenus {
     ) -> Result<bool, SystemContextMenuError> {
         let call = JsonMethodCodec::decode_method_call(payload)?;
         match call.method.as_str() {
-            DISMISS => {
-                let menu = self
-                    .visible
-                    .take()
-                    .ok_or(SystemContextMenuError::NoVisibleMenu)?;
-                menu.owner.0.hidden_by_system.set(true);
-                if let Some(callback) = &menu.owner.0.on_system_hide {
-                    callback();
-                }
-            }
+            DISMISS => self.dismissed_by_system()?,
             ACTION => {
-                let menu = self
-                    .visible
-                    .as_ref()
-                    .ok_or(SystemContextMenuError::NoVisibleMenu)?;
                 let id = call
                     .arguments
                     .get(1)
                     .and_then(Value::as_str)
-                    .ok_or(SystemContextMenuError::InvalidAction)?;
-                let callback = menu
-                    .callbacks
-                    .get(id)
-                    .ok_or_else(|| SystemContextMenuError::UnknownAction(id.to_owned()))?;
-                callback();
+                    .ok_or(SystemContextMenuError::InvalidAction);
+                if self.visible.is_none() {
+                    return Err(SystemContextMenuError::NoVisibleMenu);
+                }
+                self.perform_action(id?)?;
             }
             _ => return Ok(false),
         }

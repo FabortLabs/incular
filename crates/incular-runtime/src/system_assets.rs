@@ -1,6 +1,7 @@
 //! Flutter-compatible application system notifications.
 
 use std::{
+    any::Any,
     cell::RefCell,
     rc::{Rc, Weak},
 };
@@ -26,17 +27,17 @@ struct SystemNotice {
     kind: String,
 }
 
-type SystemEventListener = dyn Fn();
+type SystemEventListener<T> = dyn Fn(T);
 
 /// Removes the callback of a system event when dropped.
 #[must_use = "retain the subscription to receive the event"]
 pub struct SystemEventSubscription {
-    _listener: Rc<SystemEventListener>,
+    _listener: Box<dyn Any>,
 }
 
 /// The application's callbacks for one system event.
-pub(crate) struct SystemEventObservers {
-    listeners: RefCell<Vec<Weak<SystemEventListener>>>,
+pub(crate) struct SystemEventObservers<T = ()> {
+    listeners: RefCell<Vec<Weak<SystemEventListener<T>>>>,
     /// What a report about a panicking callback says was going on.
     activity: &'static str,
 }
@@ -51,7 +52,15 @@ impl SystemEventObservers {
     pub(crate) const fn status_bar_tap() -> Self {
         Self::new("handling status bar action")
     }
+}
 
+impl SystemEventObservers<bool> {
+    pub(crate) const fn system_ui_change() -> Self {
+        Self::new("handling a system UI change")
+    }
+}
+
+impl<T: Copy + 'static> SystemEventObservers<T> {
     const fn new(activity: &'static str) -> Self {
         Self {
             listeners: RefCell::new(Vec::new()),
@@ -59,17 +68,17 @@ impl SystemEventObservers {
         }
     }
 
-    fn add(&self, callback: impl Fn() + 'static) -> SystemEventSubscription {
-        let listener: Rc<SystemEventListener> = Rc::new(callback);
+    fn add(&self, callback: impl Fn(T) + 'static) -> SystemEventSubscription {
+        let listener: Rc<SystemEventListener<T>> = Rc::new(callback);
         let mut listeners = self.listeners.borrow_mut();
         listeners.retain(|listener| listener.strong_count() != 0);
         listeners.push(Rc::downgrade(&listener));
         SystemEventSubscription {
-            _listener: listener,
+            _listener: Box::new(listener),
         }
     }
 
-    fn notify(&self) {
+    fn notify(&self, event: T) {
         let snapshot: Vec<_> = {
             let mut listeners = self.listeners.borrow_mut();
             listeners.retain(|listener| listener.strong_count() != 0);
@@ -79,7 +88,7 @@ impl SystemEventObservers {
         // without delaying the underlying host event or borrowing the list.
         for callback in snapshot {
             if let Err(payload) =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback()))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(event)))
             {
                 let message = payload
                     .downcast_ref::<&str>()
@@ -102,7 +111,7 @@ impl Application {
         &self,
         listener: impl Fn() + 'static,
     ) -> SystemEventSubscription {
-        self.memory_pressure_observers.add(listener)
+        self.memory_pressure_observers.add(move |()| listener())
     }
 
     /// Drops cached root asset strings and structured values on a host
@@ -111,19 +120,34 @@ impl Application {
     pub fn handle_memory_pressure(&self) {
         root_asset_bundle().clear();
         self.pressure_ui_cache();
-        self.memory_pressure_observers.notify();
+        self.memory_pressure_observers.notify(());
     }
 
     /// Observes taps on the iOS status bar, which should scroll the page to
     /// its top (Flutter's `WidgetsBindingObserver.handleStatusBarTap`). Only
     /// one scroll view should answer. No other platform sends this.
     pub fn observe_status_bar_tap(&self, listener: impl Fn() + 'static) -> SystemEventSubscription {
-        self.status_bar_tap_observers.add(listener)
+        self.status_bar_tap_observers.add(move |()| listener())
     }
 
     /// Reports a tap on the status bar from the host.
     pub fn handle_status_bar_tap(&self) {
-        self.status_bar_tap_observers.notify();
+        self.status_bar_tap_observers.notify(());
+    }
+
+    /// Observes the user bringing a phone's system bars back, and the bars
+    /// hiding again (Flutter's `SystemChrome.setSystemUIChangeCallback`). The
+    /// listener gets whether the bars are visible. Only Android sends this.
+    pub fn observe_system_ui_change(
+        &self,
+        listener: impl Fn(bool) + 'static,
+    ) -> SystemEventSubscription {
+        self.system_ui_change_observers.add(listener)
+    }
+
+    /// Reports from the host whether the system bars are visible.
+    pub fn handle_system_ui_change(&self, visible: bool) {
+        self.system_ui_change_observers.notify(visible);
     }
 
     /// Evicts a replaced root-bundle asset and clears both retained and

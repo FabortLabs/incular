@@ -3537,9 +3537,13 @@ impl Runtime {
                     .saturating_add(us_since_instant(started));
             }
             ConvertedPointerKind::ScrollInertiaCancel(event) => {
-                self.frame_requested |= self.tree.cancel_pointer_scroll_inertia_at(event.position);
+                self.cancel_scroll_inertia_at(event.position);
             }
         }
+    }
+
+    pub(crate) fn cancel_scroll_inertia_at(&mut self, position: Offset) {
+        self.frame_requested |= self.tree.cancel_pointer_scroll_inertia_at(position);
     }
 
     fn dispatch_packet_contact(&mut self, mut event: RawPointerEvent) {
@@ -6216,7 +6220,7 @@ impl Runtime {
         handled
     }
 
-    fn dispatch_keyboard_event_from(
+    pub(crate) fn dispatch_keyboard_event_from(
         &mut self,
         event: KeyboardEvent,
         source: KeyboardInputSource,

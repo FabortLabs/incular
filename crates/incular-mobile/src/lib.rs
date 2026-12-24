@@ -19,12 +19,17 @@ mod delayed_frame_wake;
 mod entry;
 mod environment;
 mod feedback;
+mod services;
+mod system_chrome;
+pub mod text_mirror;
 pub mod text_offsets;
 
 pub use delayed_frame_wake::DelayedFrameWake;
 pub use entry::{install_application, take_application};
 pub use environment::MobileEnvironment;
 pub use feedback::MobileFeedback;
+pub use incular_runtime::MouseCursor;
+pub use system_chrome::SystemChromeCommand;
 
 use incular_config::Constraints;
 use incular_core::{
@@ -34,9 +39,10 @@ use incular_core::{
 };
 use incular_host::HostSurface;
 use incular_platform::{
-    AppLifecycleState, CapabilitySupport, Clipboard, NativeOperationCompletion, PhysicalSize,
-    PlatformCapabilities, PlatformEvent, PlatformOperationError, SystemUiOverlayStyle,
-    TextInputClientId, TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle,
+    AppLifecycleState, CapabilitySupport, Clipboard, FlutterFloatingCursorPoint,
+    KeyboardInputSource, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
+    PlatformEvent, PlatformOperationError, SystemUiOverlayStyle, TextInputClientId,
+    TextInputCommand, UndoManagerCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle,
     WindowMetrics, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand, RuntimeWake};
@@ -49,6 +55,11 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 pub fn mobile_platform_capabilities() -> PlatformCapabilities {
     let mut capabilities = PlatformCapabilities::unsupported();
     capabilities.window.request_redraw = CapabilitySupport::Supported;
+    capabilities.window.preferred_orientations = CapabilitySupport::Supported;
+    capabilities.window.system_ui_mode = CapabilitySupport::Supported;
+    // iOS names an app in the switcher after its bundle.
+    capabilities.window.switcher_description =
+        CapabilitySupport::from_supported(!cfg!(target_os = "ios"));
     capabilities
 }
 
@@ -136,6 +147,9 @@ pub struct MobileEngine {
     clipboard: Option<Box<dyn Clipboard>>,
     feedback: Rc<RefCell<Vec<MobileFeedback>>>,
     android_handwriting: Option<AndroidHandwritingHost>,
+    live_text: Option<Rc<dyn Fn(TextInputClientId)>>,
+    services: services::HostServices,
+    system_chrome: Vec<SystemChromeCommand>,
     #[cfg(not(target_arch = "wasm32"))]
     delayed_frame_wake: delayed_frame_wake::DelayedFrameWake,
 }
@@ -161,6 +175,9 @@ impl MobileEngine {
             clipboard: None,
             feedback: Rc::default(),
             android_handwriting: None,
+            live_text: None,
+            services: services::HostServices::default(),
+            system_chrome: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             delayed_frame_wake: delayed_frame_wake::DelayedFrameWake::new(wake),
         };
@@ -327,6 +344,16 @@ impl MobileEngine {
         });
     }
 
+    /// Stops a scroll view from coasting: the user put a finger back on the
+    /// trackpad. `x` and `y` are in physical pixels.
+    pub fn cancel_scroll_inertia(&mut self, x: f64, y: f64) {
+        if let Some(id) = self.window_id() {
+            let scale = self.metrics.scale_factor as f32;
+            let position = Offset::new(x as f32 / scale, y as f32 / scale);
+            self.application.cancel_window_scroll_inertia(id, position);
+        }
+    }
+
     /// Forwards a platform event, such as a key, a text input action or the
     /// input method's editing state, to the bound window.
     pub fn platform_event(&mut self, event: PlatformEvent) {
@@ -355,6 +382,58 @@ impl MobileEngine {
         self.window.as_ref().is_none_or(|window| {
             self.application
                 .handle_window_ime_key(window.id, client, event)
+        })
+    }
+
+    /// Forwards a hardware key, and reports whether the app used it.
+    pub fn key(&mut self, event: KeyboardEvent, source: KeyboardInputSource) -> bool {
+        let Some(window) = self.window.as_mut() else {
+            return false;
+        };
+        if let Some(surface) = &mut window.surface {
+            surface.note_input_at(Instant::now());
+        }
+        self.application.handle_window_key(window.id, event, source)
+    }
+
+    /// Moves the caret the user drags with iOS's keyboard trackpad.
+    pub fn floating_cursor(&mut self, point: FlutterFloatingCursorPoint) -> bool {
+        self.window.as_ref().is_some_and(|window| {
+            self.application
+                .update_window_floating_cursor(window.id, point)
+        })
+    }
+
+    /// The system made an earlier field's input view active again. Returns
+    /// whether that field took the focus back.
+    pub fn restore_text_input_focus(&mut self, client: TextInputClientId) -> bool {
+        self.window.as_ref().is_some_and(|window| {
+            self.application
+                .restore_window_text_input_focus(window.id, client)
+        })
+    }
+
+    /// Offers iOS's Live Text in the text menu; `start` opens it.
+    pub fn set_live_text_input_handler(&mut self, start: impl Fn(TextInputClientId) + 'static) {
+        self.live_text = Some(Rc::new(start));
+        if let Some(id) = self.window_id() {
+            self.bind_live_text(id);
+        }
+    }
+
+    fn bind_live_text(&mut self, id: WindowId) {
+        if let Some(start) = self.live_text.clone() {
+            self.application
+                .set_window_live_text_input_handler(id, move |client| start(client));
+        }
+    }
+
+    /// Takes what the focused field can undo and redo, for the system's undo
+    /// manager.
+    pub fn take_undo_manager_commands(&mut self) -> Vec<UndoManagerCommand> {
+        self.window.as_ref().map_or_else(Vec::new, |window| {
+            self.application
+                .take_window_undo_manager_commands(window.id)
         })
     }
 
@@ -408,12 +487,34 @@ impl MobileEngine {
         })
     }
 
-    /// Supplies native text-processing actions to the attached surface.
-    pub fn set_process_text_actions(&mut self, actions: Vec<incular_platform::ProcessTextAction>) {
-        if let Some(window) = self.window.as_ref() {
+    /// Takes what a native text menu should do, in order.
+    pub fn take_system_context_menu_requests(
+        &mut self,
+    ) -> Vec<incular_platform::SystemContextMenuRequest> {
+        self.window.as_ref().map_or_else(Vec::new, |window| {
             self.application
-                .set_window_process_text_actions(window.id, actions);
+                .take_window_system_context_menu_commands(window.id)
+                .iter()
+                .map(incular_platform::SystemContextMenuCommand::request)
+                .collect()
+        })
+    }
+
+    /// The native text menu went away: an item was chosen or the user
+    /// touched elsewhere.
+    pub fn system_context_menu_dismissed(&mut self) {
+        if let Some(id) = self.window_id() {
+            self.application.window_system_context_menu_dismissed(id);
         }
+    }
+
+    /// Runs a custom item of the native text menu. Returns whether the menu
+    /// still had it.
+    pub fn perform_system_context_menu_action(&mut self, action: &str) -> bool {
+        self.window_id().is_some_and(|id| {
+            self.application
+                .perform_window_system_context_menu_action(id, action)
+        })
     }
 
     /// Takes text-processing actions explicitly pressed by the user.
@@ -441,12 +542,22 @@ impl MobileEngine {
     }
 
     /// Takes the system bar style the app or its annotations asked for since the
-    /// last call, to apply on the platform. iOS ignores it for now: its status
-    /// bar style needs a view controller override, tracked separately.
+    /// last call, to apply on the platform.
     pub fn take_system_ui_overlay_style(&mut self) -> Option<SystemUiOverlayStyle> {
         let window = self.window.as_ref()?;
         self.application
             .take_window_system_ui_overlay_style(window.id)
+    }
+
+    /// Takes the changes to the system interface the app asked for since the
+    /// last call: rotations, system bars and the app switcher's label.
+    pub fn take_system_chrome_commands(&mut self) -> Vec<SystemChromeCommand> {
+        std::mem::take(&mut self.system_chrome)
+    }
+
+    /// The user brought the system bars back, or they hid again.
+    pub fn system_ui_changed(&mut self, visible: bool) {
+        self.application.handle_system_ui_change(visible);
     }
 
     /// Installs the system clipboard, replacing the runtime's in-memory one,
@@ -566,9 +677,6 @@ impl MobileEngine {
             let _ = self.application.close_window(id);
             return;
         }
-        let _ = self
-            .application
-            .set_window_capabilities(id, mobile_platform_capabilities());
         self.window = Some(BoundWindow {
             id,
             options,
@@ -590,6 +698,8 @@ impl MobileEngine {
                 }
             });
         self.bind_android_handwriting(id);
+        self.bind_live_text(id);
+        self.bind_services(id);
         if let Some(clipboard) = self.clipboard.take() {
             self.application.set_window_clipboard(id, clipboard);
         }
@@ -599,12 +709,13 @@ impl MobileEngine {
     }
 
     fn operate_window(&mut self, command: WindowCommand) {
-        let supported = matches!(
-            command.operation,
-            incular_platform::WindowOperation::RequestRedraw
-        );
-        if supported {
+        let mut supported = true;
+        if command.operation == incular_platform::WindowOperation::RequestRedraw {
             self.force_frame = true;
+        } else if let Some(command) = SystemChromeCommand::from_operation(command.operation) {
+            self.system_chrome.push(command);
+        } else {
+            supported = false;
         }
         if let Some(request_id) = command.request_id {
             let result = if supported {

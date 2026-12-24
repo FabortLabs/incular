@@ -54,6 +54,12 @@ pub struct WindowControlCapabilities {
     pub set_window_icon: CapabilitySupport,
     pub request_user_attention: CapabilitySupport,
     pub content_sensitivity: CapabilitySupport,
+    /// Restricting the rotations a phone shows the app in.
+    pub preferred_orientations: CapabilitySupport,
+    /// Showing and hiding a phone's status and navigation bars.
+    pub system_ui_mode: CapabilitySupport,
+    /// A label and colour for the recent apps list.
+    pub switcher_description: CapabilitySupport,
     pub request_focus: CapabilitySupport,
     pub request_redraw: CapabilitySupport,
     pub close: CapabilitySupport,
@@ -179,6 +185,9 @@ impl PlatformCapabilities {
                 set_window_icon: unsupported,
                 request_user_attention: unsupported,
                 content_sensitivity: unsupported,
+                preferred_orientations: unsupported,
+                system_ui_mode: unsupported,
+                switcher_description: unsupported,
                 request_focus: unsupported,
                 request_redraw: unsupported,
                 close: unsupported,

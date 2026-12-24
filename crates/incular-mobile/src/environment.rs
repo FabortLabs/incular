@@ -1,6 +1,9 @@
 //! The system environment a mobile shell reports.
 
-use incular_config::{Brightness, EdgeInsets, Locale, RuntimeEnvironment};
+use incular_config::{
+    Brightness, DeviceGestureSettings, DisplayCornerRadii, DisplayFeature, EdgeInsets, Locale,
+    RuntimeEnvironment,
+};
 use incular_platform::WindowMetrics;
 
 /// What the native shell knows about the system, in logical pixels.
@@ -21,6 +24,25 @@ pub struct MobileEnvironment {
     pub locales: Option<Vec<Locale>>,
     pub reduced_motion: Option<bool>,
     pub bold_text: Option<bool>,
+    /// Whether the system asks for no animation at all, apart from
+    /// `reduced_motion`.
+    pub disable_animations: Option<bool>,
+    pub high_contrast: bool,
+    pub invert_colors: bool,
+    /// Whether switches show on and off labels (iOS).
+    pub on_off_switch_labels: bool,
+    /// Whether a screen reader or a switch drives the interface.
+    pub accessible_navigation: bool,
+    /// Whether the user chose the 24-hour clock whatever the locale says.
+    pub always_use_24_hour_format: bool,
+    pub supports_announce: bool,
+    /// Whether the system can show its own text menu (iOS 16).
+    pub supports_showing_system_context_menu: bool,
+    /// The system's touch tolerances (Android).
+    pub gesture_settings: DeviceGestureSettings,
+    /// Hinges, folds and cutouts the content should avoid.
+    pub display_features: Vec<DisplayFeature>,
+    pub display_corner_radii: Option<DisplayCornerRadii>,
     /// A trusted system password visibility preference; defaults off.
     pub briefly_show_password: bool,
 }
@@ -51,6 +73,17 @@ impl MobileEnvironment {
             view_insets: self.view_insets,
             safe_insets,
             system_gesture_insets: self.system_gesture_insets,
+            disable_animations: self.disable_animations,
+            high_contrast: self.high_contrast,
+            invert_colors: self.invert_colors,
+            on_off_switch_labels: self.on_off_switch_labels,
+            accessible_navigation: self.accessible_navigation,
+            always_use_24_hour_format: self.always_use_24_hour_format,
+            supports_announce: self.supports_announce,
+            supports_showing_system_context_menu: self.supports_showing_system_context_menu,
+            gesture_settings: self.gesture_settings,
+            display_features: self.display_features.clone(),
+            display_corner_radii: self.display_corner_radii,
             window_focused: true,
             ..defaults
         };

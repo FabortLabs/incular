@@ -1223,10 +1223,44 @@ impl Runtime {
             return SystemContextMenus::default().handle_platform_message(payload);
         };
         let handled = state.menus.handle_platform_message(payload)?;
+        if handled {
+            self.retire_dismissed_system_context_menu();
+        }
+        Ok(handled)
+    }
+
+    /// The host's own menu went away without being asked to.
+    pub fn system_context_menu_dismissed(&mut self) {
+        if let Some(state) = self.mounted_system_context_menu.as_mut()
+            // A menu the runtime hid itself is reported too.
+            && state.menus.dismissed_by_system().is_ok()
+        {
+            self.retire_dismissed_system_context_menu();
+        }
+    }
+
+    /// Runs a custom item of the host's menu.
+    pub fn perform_system_context_menu_action(
+        &mut self,
+        id: &str,
+    ) -> Result<(), SystemContextMenuError> {
+        self.mounted_system_context_menu
+            .as_ref()
+            .ok_or(SystemContextMenuError::NoVisibleMenu)?
+            .menus
+            .perform_action(id)?;
+        self.frame_requested = true;
+        Ok(())
+    }
+
+    fn retire_dismissed_system_context_menu(&mut self) {
+        let Some(state) = self.mounted_system_context_menu.as_mut() else {
+            return;
+        };
         let dismissed = state
             .owner
             .as_ref()
-            .filter(|(_, owner)| handled && !state.menus.is_visible(owner))
+            .filter(|(_, owner)| !state.menus.is_visible(owner))
             .map(|(connection, _)| connection.target);
         if let Some(field) = dismissed {
             state.close();
@@ -1236,7 +1270,6 @@ impl Runtime {
                 self.hide_text_field_toolbar_only(field);
             }
         }
-        Ok(handled)
     }
 
     /// Queries the focused text editor's default system menu and builds its

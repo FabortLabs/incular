@@ -66,6 +66,14 @@ a version and date when publishing.
 - Motion follows the system's reduced motion setting on iOS, which does not
   turn off every animation as Android's does.
 
+- `WindowController::of(context)` controls the window that shows a widget. On
+  phones it also takes Flutter's `SystemChrome` requests:
+  `set_preferred_orientations`, `set_system_ui_mode`,
+  `set_system_ui_overlays`, `restore_system_ui_overlays` and
+  `set_switcher_description`. `Title` names the app in Android's recent apps.
+  `Application::observe_system_ui_change` tells when the user brings hidden
+  bars back.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
@@ -100,6 +108,17 @@ a version and date when publishing.
 
 - **Breaking (`incular-gestures`):** `MouseCursor` has many new variants. Add
   a wildcard arm to a `match` on it.
+
+- **Breaking (`incular-platform`):** `WindowOperation` has the new variants
+  `SetPreferredOrientations`, `SetSystemUiMode`, `SetSystemUiOverlays`,
+  `RestoreSystemUiOverlays` and `SetSwitcherDescription`, and
+  `WindowControlCapabilities` the fields `preferred_orientations`,
+  `system_ui_mode` and `switcher_description`. A host answers operations it
+  does not support with `PlatformOperationError::unsupported()`.
+
+- **Breaking (`incular-mobile`):** `MobileEnvironment` has new fields for the
+  user's accessibility settings, touch tolerances, folds and display corners.
+  Use `..Default::default()` in struct literals.
 
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.

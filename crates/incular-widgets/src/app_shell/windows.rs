@@ -8,11 +8,12 @@ use std::{fmt, rc::Rc};
 
 use incular_core::{Offset, Size};
 use incular_platform::{
-    Fullscreen, LogicalSizeLimits, WindowId, WindowKind, WindowOperation, WindowOptions,
-    WindowOptionsError, WindowPlacement,
+    ApplicationSwitcherDescription, DeviceOrientation, Fullscreen, LogicalSizeLimits, SystemUiMode,
+    SystemUiOverlay, WindowId, WindowKind, WindowOperation, WindowOptions, WindowOptionsError,
+    WindowPlacement,
 };
 
-use crate::{BuildContext, Widget, WindowScopeData};
+use crate::{BuildContext, Widget, WindowScope, WindowScopeData};
 
 /// Why a window did not open.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -224,6 +225,22 @@ pub struct WindowController {
 }
 
 impl WindowController {
+    /// The window showing this widget. `None` outside an application, such as
+    /// in a bare widget test. The widget does not rebuild when the window
+    /// changes; use [`WindowScope`](crate::WindowScope) for that.
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<Self> {
+        let id = WindowScope::id_of(context)?;
+        Some(context.find::<HostWindows>()?.0?.controller(id))
+    }
+
+    /// # Panics
+    /// Panics when no application shows this widget. See [`Self::maybe_of`].
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> Self {
+        Self::maybe_of(context).expect("WindowController has no containing native window")
+    }
+
     #[must_use]
     pub const fn id(&self) -> WindowId {
         self.id
@@ -302,6 +319,38 @@ impl WindowController {
     /// Moves a tooltip or popup to a new place beside its parent.
     pub fn set_placement(&self, placement: WindowPlacement) {
         self.operate(WindowOperation::SetPlacement(placement));
+    }
+
+    /// Limits the rotations a phone shows the app in. An empty list leaves it
+    /// to the system. An iPad app that can share the screen always rotates.
+    pub fn set_preferred_orientations(&self, orientations: impl Into<Vec<DeviceOrientation>>) {
+        self.operate(WindowOperation::SetPreferredOrientations(
+            orientations.into(),
+        ));
+    }
+
+    /// How a phone's status and navigation bars share the screen with the
+    /// app. [`SystemUiMode::Manual`] keeps the bars last chosen with
+    /// [`Self::set_system_ui_overlays`].
+    pub fn set_system_ui_mode(&self, mode: SystemUiMode) {
+        self.operate(WindowOperation::SetSystemUiMode(mode));
+    }
+
+    /// Shows exactly these system bars.
+    pub fn set_system_ui_overlays(&self, overlays: impl Into<Vec<SystemUiOverlay>>) {
+        self.operate(WindowOperation::SetSystemUiOverlays(overlays.into()));
+    }
+
+    /// Applies the chosen system bars again, for example after the keyboard
+    /// brought them back.
+    pub fn restore_system_ui_overlays(&self) {
+        self.operate(WindowOperation::RestoreSystemUiOverlays);
+    }
+
+    /// The label and colour of the app in the recent apps list, which
+    /// [`Title`](crate::Title) sets as well.
+    pub fn set_switcher_description(&self, description: ApplicationSwitcherDescription) {
+        self.operate(WindowOperation::SetSwitcherDescription(description));
     }
 
     /// Closes the window without asking its delegate.

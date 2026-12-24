@@ -711,3 +711,77 @@ fn standard_copy_and_two_custom_items_keep_their_order_and_action_ids() {
     assert!(click(&mut menus, second_id).unwrap());
     assert_eq!((first_hits.get(), second_hits.get()), (1, 1));
 }
+
+/// A host that draws the menu itself reads the same command without a channel
+/// and answers with plain calls.
+#[test]
+fn a_native_host_reads_the_items_and_reports_choices_directly() {
+    use incular_platform::{SystemContextMenuEntry as Entry, SystemContextMenuRequest as Request};
+    let (item, hits) = custom("Shout");
+    let hidden = Rc::new(Cell::new(0));
+    let controller = Controller::with_system_hide_handler({
+        let hidden = hidden.clone();
+        move || hidden.set(hidden.get() + 1)
+    });
+    let mut menus = Menus::default();
+    let command = menus
+        .show_with_items(
+            &controller,
+            CLIENT,
+            rect(4., 20.),
+            vec![
+                Item::Cut,
+                Item::Copy,
+                Item::Paste,
+                Item::SelectAll,
+                Item::LiveText,
+                Item::LookUp("Look up".into()),
+                Item::SearchWeb("Search".into()),
+                Item::Share("Share".into()),
+                item,
+            ],
+        )
+        .unwrap()
+        .expect("a menu to show");
+    let Request::Show { target, items } = command.request() else {
+        panic!("the menu shows")
+    };
+    assert_eq!(target, rect(4., 20.));
+    let Some((Entry::Custom { id, title }, system)) = items.split_last() else {
+        panic!("the custom item is last")
+    };
+    assert_eq!(title, "Shout");
+    assert_eq!(
+        system,
+        [
+            Entry::Cut,
+            Entry::Copy,
+            Entry::Paste,
+            Entry::SelectAll,
+            Entry::LiveText,
+            Entry::LookUp("Look up".into()),
+            Entry::SearchWeb("Search".into()),
+            Entry::Share("Share".into()),
+        ]
+    );
+    menus.perform_action(id).unwrap();
+    assert_eq!(hits.get(), 1);
+    assert!(matches!(
+        menus.perform_action("nothing"),
+        Err(Error::UnknownAction(_))
+    ));
+
+    menus.dismissed_by_system().unwrap();
+    assert_eq!(hidden.get(), 1);
+    assert!(!menus.is_visible(&controller));
+    assert!(matches!(
+        menus.dismissed_by_system(),
+        Err(Error::NoVisibleMenu)
+    ));
+
+    let _ = menus
+        .show_with_items(&controller, CLIENT, rect(4., 20.), vec![Item::Copy])
+        .unwrap();
+    let hide = menus.hide(&controller).expect("the menu was up");
+    assert_eq!(hide.request(), Request::Hide);
+}

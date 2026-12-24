@@ -231,6 +231,7 @@ pub struct Application {
     pub(crate) wake: Option<Arc<dyn RuntimeWake>>,
     pub(crate) memory_pressure_observers: SystemEventObservers,
     pub(crate) status_bar_tap_observers: SystemEventObservers,
+    pub(crate) system_ui_change_observers: SystemEventObservers<bool>,
     pub(crate) restoration: Option<restoration::RestorationManager>,
     restoration_frame_barrier: Option<RestorationFrameBarrier>,
     pub(crate) restoration_window_factories:
@@ -499,6 +500,7 @@ impl Application {
             wake: None,
             memory_pressure_observers: SystemEventObservers::memory_pressure(),
             status_bar_tap_observers: SystemEventObservers::status_bar_tap(),
+            system_ui_change_observers: SystemEventObservers::system_ui_change(),
             restoration,
             restoration_frame_barrier: None,
             restoration_window_factories: HashMap::new(),
@@ -2262,6 +2264,107 @@ impl Application {
         .unwrap_or(true)
     }
 
+    /// Routes a hardware key, and reports whether the app used it. A host whose
+    /// system types text itself passes on the keys the app left alone.
+    #[doc(hidden)]
+    pub fn handle_window_key(
+        &mut self,
+        window_id: WindowId,
+        event: KeyboardEvent,
+        source: incular_platform::KeyboardInputSource,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.input_events = record.input_events.wrapping_add(1);
+            record.runtime.dispatch_keyboard_event_from(event, source)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Stops the scroll view under `position` from coasting: the user put a
+    /// finger back on the trackpad.
+    #[doc(hidden)]
+    pub fn cancel_window_scroll_inertia(
+        &mut self,
+        window_id: WindowId,
+        position: incular_core::Offset,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.cancel_scroll_inertia_at(position);
+        });
+    }
+
+    /// Moves the caret the user drags with the keyboard's trackpad. Returns
+    /// `false` when no text field is attached.
+    #[doc(hidden)]
+    pub fn update_window_floating_cursor(
+        &mut self,
+        window_id: WindowId,
+        point: incular_platform::FlutterFloatingCursorPoint,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.runtime.update_floating_cursor(point)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Focuses the field of a text input connection the system gave the
+    /// keyboard back to. Returns whether the field took it.
+    #[doc(hidden)]
+    pub fn restore_window_text_input_focus(
+        &mut self,
+        window_id: WindowId,
+        client: TextInputClientId,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.runtime.text_input_focus_received(client)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Offers iOS's Live Text (typing from the camera) in the text menu of
+    /// this window's fields. `start` opens it for the attached field.
+    #[doc(hidden)]
+    pub fn set_window_live_text_input_handler(
+        &mut self,
+        window_id: WindowId,
+        start: impl Fn(TextInputClientId) + 'static,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_live_text_input_handler(move |client| {
+                start(client);
+                std::future::ready(Ok::<(), std::convert::Infallible>(()))
+            });
+        });
+    }
+
+    /// Supplies the system's spell checker to fields that bring none.
+    #[doc(hidden)]
+    pub fn set_window_default_spell_check_provider(
+        &mut self,
+        window_id: WindowId,
+        provider: Option<incular_widgets::DefaultSpellCheckProvider>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_default_spell_check_provider(provider);
+        });
+    }
+
+    /// Hands a picture or another rich insertion from the keyboard to the
+    /// field of `client`. Returns whether the field took it.
+    #[doc(hidden)]
+    pub fn insert_window_keyboard_content(
+        &mut self,
+        window_id: WindowId,
+        client: TextInputClientId,
+        content: incular_platform::KeyboardInsertedContent,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.runtime.active_flutter_editable_client() == Some(client)
+                && record.runtime.dispatch_flutter_keyboard_content(content)
+        })
+        .unwrap_or(false)
+    }
+
     /// Drains a deferred back request that should continue at the native host.
     #[doc(hidden)]
     pub fn take_window_deferred_host_back(&mut self, window_id: WindowId) -> bool {
@@ -2378,6 +2481,40 @@ impl Application {
             record.runtime.take_text_selection_actions()
         })
         .unwrap_or_default()
+    }
+
+    /// Drains the native text menu commands of one window, in order.
+    pub fn take_window_system_context_menu_commands(
+        &mut self,
+        window_id: WindowId,
+    ) -> Vec<incular_platform::SystemContextMenuCommand> {
+        self.with_window_mut(window_id, |record| {
+            record.runtime.take_system_context_menu_commands()
+        })
+        .unwrap_or_default()
+    }
+
+    /// The window's native text menu went away without being asked to.
+    pub fn window_system_context_menu_dismissed(&mut self, window_id: WindowId) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.system_context_menu_dismissed();
+        });
+    }
+
+    /// Runs a custom item of the window's native text menu. Returns whether
+    /// the menu still had it.
+    pub fn perform_window_system_context_menu_action(
+        &mut self,
+        window_id: WindowId,
+        id: &str,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record
+                .runtime
+                .perform_system_context_menu_action(id)
+                .is_ok()
+        })
+        .unwrap_or(false)
     }
 
     /// Supplies the actions a native host has discovered for this window.
@@ -3501,6 +3638,18 @@ impl Application {
                             // Only the runtime blocks windows, and it does
                             // so past this queue.
                             WindowOperation::SetEnabled(_) => return false,
+                            // `Title` asks for this on every platform.
+                            WindowOperation::SetSwitcherDescription(_) => {
+                                let capabilities = record
+                                    .capabilities
+                                    .read()
+                                    .expect("window capability snapshot lock");
+                                return capabilities.window.switcher_description.is_supported();
+                            }
+                            WindowOperation::SetPreferredOrientations(_)
+                            | WindowOperation::SetSystemUiMode(_)
+                            | WindowOperation::SetSystemUiOverlays(_)
+                            | WindowOperation::RestoreSystemUiOverlays => {}
                             WindowOperation::RequestFocus => {}
                             WindowOperation::RequestRedraw => record.runtime.request_frame(),
                             WindowOperation::Close => unreachable!(),

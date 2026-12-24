@@ -6,11 +6,12 @@ use crate::tasks::RuntimeWake;
 use crate::transient_presentation::TransientPresentationResolution;
 use crate::window_state::WindowManager;
 use incular_platform::{
-    CapabilitySupport, CursorGrabMode, DisplayPlacementArea, DisplaySnapshot, Fullscreen,
-    LogicalSizeLimits, LogicalWindowPosition, NativeRequestId, PhysicalScreenPosition,
-    PlatformCapabilities, PlatformOperationError, PlatformOperationResult, UserAttentionType,
-    WindowCommand, WindowIcon, WindowId, WindowLevel, WindowObservedState, WindowOperation,
-    WindowOptions, WindowPlacement,
+    ApplicationSwitcherDescription, CapabilitySupport, CursorGrabMode, DeviceOrientation,
+    DisplayPlacementArea, DisplaySnapshot, Fullscreen, LogicalSizeLimits, LogicalWindowPosition,
+    NativeRequestId, PhysicalScreenPosition, PlatformCapabilities, PlatformOperationError,
+    PlatformOperationResult, SystemUiMode, SystemUiOverlay, UserAttentionType, WindowCommand,
+    WindowIcon, WindowId, WindowLevel, WindowObservedState, WindowOperation, WindowOptions,
+    WindowPlacement,
 };
 use incular_widgets::Widget;
 use std::{
@@ -424,6 +425,61 @@ impl WindowHandle {
     #[must_use]
     pub fn offset_from_parent(&self) -> Option<incular_core::Offset> {
         self.observed_state().offset_from_parent
+    }
+
+    /// Limits the rotations a phone shows the app in. An empty list leaves it
+    /// to the system. An iPad app that can share the screen always rotates.
+    pub fn set_preferred_orientations(
+        &self,
+        orientations: impl Into<Vec<DeviceOrientation>>,
+    ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
+        self.bridge.request(
+            self.id,
+            WindowOperation::SetPreferredOrientations(orientations.into()),
+        )
+    }
+
+    /// How a phone's status and navigation bars share the screen with the
+    /// app. [`SystemUiMode::Manual`] keeps the bars last chosen with
+    /// [`Self::set_system_ui_overlays`].
+    pub fn set_system_ui_mode(
+        &self,
+        mode: SystemUiMode,
+    ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
+        self.bridge
+            .request(self.id, WindowOperation::SetSystemUiMode(mode))
+    }
+
+    /// Shows exactly these system bars.
+    pub fn set_system_ui_overlays(
+        &self,
+        overlays: impl Into<Vec<SystemUiOverlay>>,
+    ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
+        self.bridge.request(
+            self.id,
+            WindowOperation::SetSystemUiOverlays(overlays.into()),
+        )
+    }
+
+    /// Applies the chosen system bars again, for example after the keyboard
+    /// brought them back.
+    pub fn restore_system_ui_overlays(
+        &self,
+    ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
+        self.bridge
+            .request(self.id, WindowOperation::RestoreSystemUiOverlays)
+    }
+
+    /// The label and colour of the app in the recent apps list, which `Title`
+    /// sets as well.
+    pub fn set_switcher_description(
+        &self,
+        description: ApplicationSwitcherDescription,
+    ) -> Result<NativeOperationRequest, WindowCommandEnqueueError> {
+        self.bridge.request(
+            self.id,
+            WindowOperation::SetSwitcherDescription(description),
+        )
     }
 
     /// Brings the window to the front and gives it the keyboard, restoring it

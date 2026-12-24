@@ -8,6 +8,12 @@ mod delayed_frame_wake;
 mod engine;
 #[path = "environment.rs"]
 mod environment;
+#[path = "services.rs"]
+mod services;
+#[path = "system_chrome.rs"]
+mod system_chrome;
+#[path = "text_mirror.rs"]
+mod text_mirror;
 #[path = "text_offsets.rs"]
 mod text_offsets;
 #[path = "touch_input.rs"]

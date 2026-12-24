@@ -1,6 +1,6 @@
 //! Retained application title and window-switcher metadata.
 
-use super::Widget;
+use super::{Widget, WindowController};
 use crate::tree::RetainedState;
 use incular_core::{Color, reactivity::DependencySource};
 use incular_platform::ApplicationSwitcherDescription;
@@ -282,6 +282,8 @@ impl TitleController {
 #[derive(Default)]
 pub(crate) struct MountedTitle {
     last: RefCell<Option<(Rc<dyn WindowChromeSink>, TitleData)>>,
+    /// What the containing window was told, without a sink.
+    described: RefCell<Option<(WindowController, TitleData)>>,
 }
 
 impl RetainedState for MountedTitle {
@@ -301,6 +303,17 @@ impl MountedTitle {
             previous
         };
         sink.set_application_switcher_description(data, previous.as_ref());
+    }
+
+    fn describe(&self, window: WindowController, data: &TitleData) {
+        let current = Some((window, data.clone()));
+        if *self.described.borrow() == current {
+            return;
+        }
+        if let Some((window, data)) = &current {
+            window.set_switcher_description(data.application_switcher_description());
+        }
+        self.described.replace(current);
     }
 }
 
@@ -401,13 +414,16 @@ impl Title {
         } = self;
         Widget::mount_scoped_builder(
             |_| MountedTitle::default(),
-            move |state, _| {
+            move |state, context| {
                 let data = controller.data();
                 if let Some(sink) = &sink {
                     state.publish(sink, &data);
                 } else {
                     state.last.take();
                     controller.synchronize();
+                    if let Some(window) = WindowController::maybe_of(context) {
+                        state.describe(window, &data);
+                    }
                 }
                 Widget::environment_scope(data, child.clone())
             },

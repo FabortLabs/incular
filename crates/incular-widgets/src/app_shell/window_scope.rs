@@ -109,6 +109,11 @@ window_aspects!(
 );
 
 impl WindowScope {
+    /// The containing window, which never changes while the widget is mounted.
+    pub(crate) fn id_of(context: &BuildContext<'_>) -> Option<WindowId> {
+        Some(context.find::<HostWindowScope>()?.0?.id)
+    }
+
     /// Returns the current window snapshot and subscribes to all changes.
     #[must_use]
     pub fn maybe_of(context: &BuildContext<'_>) -> Option<WindowScopeData> {

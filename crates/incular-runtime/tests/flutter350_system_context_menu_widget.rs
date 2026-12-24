@@ -269,3 +269,50 @@ fn a_platform_dismissal_hides_the_toolbar_and_another_field_shows_its_own() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].method, "ContextMenu.showSystemContextMenu");
 }
+
+/// A host without a platform channel reports the same two things by calls.
+#[test]
+fn a_native_host_dismisses_the_menu_and_runs_custom_items_by_calls() {
+    use incular_platform::{SystemContextMenuEntry, SystemContextMenuRequest};
+    let value = TextEditingController::with_text("one two three");
+    let mut runtime = ios_app(editor(&value, |menu| {
+        let shouted = menu.clone();
+        SystemContextMenu::editable_text(menu).items([SystemContextMenuItem::Custom {
+            title: "Hide".into(),
+            on_pressed: std::rc::Rc::new(move || shouted.hide()),
+        }])
+    }));
+    let field = focus_at(&mut runtime, Offset::new(10., 10.));
+    let show = |runtime: &mut Runtime| {
+        assert!(runtime.show_editable_text_toolbar(field));
+        frame(runtime);
+        let commands = runtime.take_system_context_menu_commands();
+        let [command] = &commands[..] else {
+            panic!("one show request")
+        };
+        let SystemContextMenuRequest::Show { items, .. } = command.request() else {
+            panic!("the menu shows")
+        };
+        let [SystemContextMenuEntry::Custom { id, .. }] = &items[..] else {
+            panic!("one custom item: {items:?}")
+        };
+        id.clone()
+    };
+    let id = show(&mut runtime);
+    runtime.perform_system_context_menu_action(&id).unwrap();
+    frame(&mut runtime);
+    assert!(!mounted(&runtime, field), "the item's own action ran");
+    let hidden = runtime.take_system_context_menu_commands();
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(hidden[0].request(), SystemContextMenuRequest::Hide);
+    // UIKit also reports the menus the runtime hid itself.
+    runtime.system_context_menu_dismissed();
+    assert!(runtime.perform_system_context_menu_action(&id).is_err());
+
+    show(&mut runtime);
+    runtime.system_context_menu_dismissed();
+    frame(&mut runtime);
+    assert!(!mounted(&runtime, field));
+    assert!(runtime.take_system_context_menu_commands().is_empty());
+    assert_eq!(runtime.focused_element(), Some(field));
+}

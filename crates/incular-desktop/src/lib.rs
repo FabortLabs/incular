@@ -1423,6 +1423,14 @@ impl DesktopHost {
                         state.window.focus_window();
                     }
                     WindowOperation::RequestRedraw => state.window.request_redraw(),
+                    // Desktops have neither rotations nor system bars.
+                    WindowOperation::SetPreferredOrientations(_)
+                    | WindowOperation::SetSystemUiMode(_)
+                    | WindowOperation::SetSystemUiOverlays(_)
+                    | WindowOperation::RestoreSystemUiOverlays
+                    | WindowOperation::SetSwitcherDescription(_) => {
+                        operation_result = Err(PlatformOperationError::unsupported());
+                    }
                     WindowOperation::Close => unreachable!(),
                 }
             }
@@ -2423,6 +2431,11 @@ fn operation_support(
             capabilities.display.set_window_position
         }
         WindowOperation::SetEnabled(_) => CapabilitySupport::Supported,
+        WindowOperation::SetPreferredOrientations(_) => capabilities.window.preferred_orientations,
+        WindowOperation::SetSystemUiMode(_)
+        | WindowOperation::SetSystemUiOverlays(_)
+        | WindowOperation::RestoreSystemUiOverlays => capabilities.window.system_ui_mode,
+        WindowOperation::SetSwitcherDescription(_) => capabilities.window.switcher_description,
         WindowOperation::RequestFocus => capabilities.window.request_focus,
         WindowOperation::RequestRedraw => capabilities.window.request_redraw,
         WindowOperation::Close => capabilities.window.close,

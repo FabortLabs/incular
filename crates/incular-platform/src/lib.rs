@@ -239,8 +239,8 @@ pub use system_chrome::{
 };
 pub use system_context_menu::{
     CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController,
-    SystemContextMenuError, SystemContextMenuItem, SystemContextMenuItemRequest,
-    SystemContextMenus,
+    SystemContextMenuEntry, SystemContextMenuError, SystemContextMenuItem,
+    SystemContextMenuItemRequest, SystemContextMenuRequest, SystemContextMenus,
 };
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
@@ -694,6 +694,19 @@ pub enum WindowOperation {
     /// Whether the window takes input. The runtime issues this for the
     /// windows a modal dialog blocks; applications do not send it.
     SetEnabled(bool),
+    /// The rotations a phone may show the app in; none leaves it to the
+    /// system.
+    SetPreferredOrientations(Vec<DeviceOrientation>),
+    /// How a phone's status and navigation bars share the screen with the
+    /// app. [`SystemUiMode::Manual`] keeps the bars last chosen with
+    /// [`Self::SetSystemUiOverlays`].
+    SetSystemUiMode(SystemUiMode),
+    /// Shows exactly these system bars.
+    SetSystemUiOverlays(Vec<SystemUiOverlay>),
+    /// Applies the chosen bars again after the system changed them.
+    RestoreSystemUiOverlays,
+    /// The label and colour of the app in the recent apps list.
+    SetSwitcherDescription(ApplicationSwitcherDescription),
     RequestFocus,
     RequestRedraw,
     Close,
