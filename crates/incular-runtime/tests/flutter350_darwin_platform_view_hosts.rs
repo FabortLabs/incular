@@ -342,7 +342,7 @@ fn darwin_semantic_leaves_publish_the_original_platform_id_and_local_transform()
 }
 
 /// Flutter's second explicit iOS disposal sends another request and fails
-/// at the host. Incular intentionally treats the second call as a no-op.
+/// at the host. Incular reports `false` and sends nothing.
 #[test]
 fn a_second_dispose_does_not_send_a_second_ios_view_command() {
     use incular_widgets::Stack;
@@ -383,14 +383,14 @@ fn a_second_dispose_does_not_send_a_second_ios_view_command() {
         .controller
         .clone();
     assert!(!handle.is_disposed());
-    handle.dispose();
+    assert!(handle.dispose());
     assert_eq!(
         host.frame(&mut runtime),
         [PlatformViewCommand::Dispose { id: disposed }]
     );
     assert!(handle.is_disposed());
     assert_eq!(host.only_view("webview"), kept);
-    handle.dispose();
+    assert!(!handle.dispose());
     assert!(host.frame(&mut runtime).is_empty());
     assert_eq!(host.only_view("webview"), kept);
     assert!(host.views[&kept].created);

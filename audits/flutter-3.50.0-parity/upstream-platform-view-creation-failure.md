@@ -78,3 +78,11 @@ retires on unwind, cannot affect focus or readiness, and emits no host
 command. The existing synchronously acknowledged and retiring Link
 controls passed unchanged. All 53 focused Rust checks passed; this
 adds no same-name upstream registration.
+
+## Rejections count as matches
+
+Under the [error-shape decision](upstream-error-shape.md), :208, :625 and
+:662 match. In all three the misuse is rejected, no view is created or
+removed by it, and the other view stays as it was. `try_create_controller`
+returns a typed error for an ID that is in use. `PlatformViewController::dispose`
+returns `false` for a view that is already gone, and sends nothing.

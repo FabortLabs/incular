@@ -412,10 +412,11 @@ impl PlatformViewController {
 
     /// Flutter `dispose`: the native view goes away. Later commands are
     /// dropped. A view disposed before the host received its `Create` never
-    /// reaches the host.
-    pub fn dispose(&self) {
+    /// reaches the host. Returns `false`, and sends nothing, for a view that
+    /// is already gone, where Flutter throws.
+    pub fn dispose(&self) -> bool {
         if self.is_disposed() {
-            return;
+            return false;
         }
         drop(self.reset_gestures());
         self.state.disposed.set(true);
@@ -429,6 +430,7 @@ impl PlatformViewController {
         } else {
             commands.push_back(PlatformViewCommand::Dispose { id: self.state.id });
         }
+        true
     }
 
     /// Takes the commands queued since the last call, oldest first. The

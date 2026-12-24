@@ -119,3 +119,6 @@ previous disposition.
 | `windowing_test.dart:385` | PopupWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:395` | SatelliteWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:405` | Accessing WindowScope.of throws UnsupportedError | typed error | [paired-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
+| `platform_views_test.dart:208` | reuse Android view id | typed error | [paired-mismatch](upstream-platform-view-creation-failure.md#single-claim-of-a-linked-view-id) |
+| `platform_views_test.dart:625` | reuse iOS view id | typed error | [paired-mismatch](upstream-platform-view-creation-failure.md#single-claim-of-a-linked-view-id) |
+| `platform_views_test.dart:662` | dispose inexisting iOS view | checked false/None return | [paired-mismatch](upstream-platform-view-creation-failure.md#disposing-the-same-ios-controller-twice) |
