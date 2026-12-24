@@ -118,7 +118,7 @@ pub(crate) fn report(found: &[MotionLint]) {
         let message = lint.to_string();
         let fresh = REPORTED.with(|reported| reported.borrow_mut().insert(message.clone()));
         if fresh {
-            eprintln!("warning: {message}");
+            incular_core::console_error!("warning: {message}");
         }
     }
 }

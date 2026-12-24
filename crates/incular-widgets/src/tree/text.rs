@@ -6039,9 +6039,10 @@ impl WidgetTree {
     /// `on_submit` with the committed text. Focus is owned by the caller.
     pub fn submit_text_field(&self, id: ElementId) -> bool {
         self.submit_text_field_with_errors(id, |error| {
-            eprintln!(
+            incular_core::console_error!(
                 "Editable text callback {:?} failed: {}",
-                error.callback, error.message
+                error.callback,
+                error.message
             );
         })
     }

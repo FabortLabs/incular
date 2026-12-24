@@ -1821,7 +1821,7 @@ impl Runtime {
                 // Flutter's default FlutterError.onError (presentError) reports
                 // the error instead of dropping it; registered observers replace
                 // that default.
-                eprintln!("Incular runtime error: {failure:?}");
+                incular_core::console_error!("Incular runtime error: {failure:?}");
             }
             for observer in &self.error_observers {
                 observer(RuntimeErrorReport {

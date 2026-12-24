@@ -405,7 +405,7 @@ impl TransientContext<'_> {
         let window = match target.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                eprintln!("Incular transient window error: {error}");
+                incular_core::console_error!("Incular transient window error: {error}");
                 return false;
             }
         };
@@ -435,13 +435,17 @@ impl TransientContext<'_> {
             )) {
                 Ok(renderer) => (renderer, true),
                 Err(error) => {
-                    eprintln!("Incular transient renderer initialization failed: {error}");
+                    incular_core::console_error!(
+                        "Incular transient renderer initialization failed: {error}"
+                    );
                     self.track_native_window_drop(native_id);
                     return false;
                 }
             },
             Err(error) => {
-                eprintln!("Incular transient renderer initialization failed: {error}");
+                incular_core::console_error!(
+                    "Incular transient renderer initialization failed: {error}"
+                );
                 self.track_native_window_drop(native_id);
                 return false;
             }
@@ -454,7 +458,7 @@ impl TransientContext<'_> {
             self.platform_services
                 .attach_transient(system, &parent.window, &window, snapshot.role)
         {
-            eprintln!("Incular transient attachment failed: {error}");
+            incular_core::console_error!("Incular transient attachment failed: {error}");
             self.track_native_window_drop(native_id);
             return false;
         }
@@ -602,7 +606,7 @@ impl TransientContext<'_> {
                 .display_list
                 .begins_with_opaque_surface_rect(state.snapshot.content_rect)
         {
-            eprintln!(
+            incular_core::console_error!(
                 "Incular transient requires compositor alpha but this GPU surface is opaque; falling back to in-view overlay"
             );
             return Err(TransientFallbackReason::SurfaceTransparencyRequired);
@@ -630,11 +634,13 @@ impl TransientContext<'_> {
                 outcome.presented()
             }
             Err(RendererError::OutOfMemory) => {
-                eprintln!("Incular transient renderer stopped: out of GPU memory");
+                incular_core::console_error!(
+                    "Incular transient renderer stopped: out of GPU memory"
+                );
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
             Err(error) => {
-                eprintln!("Incular transient renderer error: {error}");
+                incular_core::console_error!("Incular transient renderer error: {error}");
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
         };
@@ -643,7 +649,7 @@ impl TransientContext<'_> {
                 self.platform_services
                     .show_transient(system, &state.window, state.snapshot.role)
             {
-                eprintln!("Incular transient show failed: {error}");
+                incular_core::console_error!("Incular transient show failed: {error}");
                 return Err(TransientFallbackReason::NativeHostUnavailable);
             }
             state.visible = true;
@@ -695,7 +701,9 @@ impl TransientContext<'_> {
                             ) {
                                 Ok(()) => state.visible = true,
                                 Err(error) => {
-                                    eprintln!("Incular transient show failed: {error}");
+                                    incular_core::console_error!(
+                                        "Incular transient show failed: {error}"
+                                    );
                                     failed = Some((
                                         state.key,
                                         state.snapshot.role,
@@ -706,7 +714,9 @@ impl TransientContext<'_> {
                         }
                     }
                     Err(RendererError::OutOfMemory) => {
-                        eprintln!("Incular transient renderer stopped: out of GPU memory");
+                        incular_core::console_error!(
+                            "Incular transient renderer stopped: out of GPU memory"
+                        );
                         failed = Some((
                             state.key,
                             state.snapshot.role,
@@ -714,7 +724,7 @@ impl TransientContext<'_> {
                         ));
                     }
                     Err(error) => {
-                        eprintln!("Incular transient renderer error: {error}");
+                        incular_core::console_error!("Incular transient renderer error: {error}");
                         failed = Some((
                             state.key,
                             state.snapshot.role,

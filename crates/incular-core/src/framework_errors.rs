@@ -166,7 +166,7 @@ impl FlutterError {
             FRAMEWORK_ERROR_CONSOLE.with(|console| {
                 console
                     .borrow_mut()
-                    .dump_error(details, false, |line| eprintln!("{line}"));
+                    .dump_error(details, false, |line| crate::console_error!("{line}"));
             });
         }
     }

@@ -229,7 +229,7 @@ impl FlutterInboundMessenger {
                 Ok(Ok(())) => {}
                 Ok(Err(_error)) => {
                     #[cfg(debug_assertions)]
-                    eprintln!("{_error}");
+                    incular_core::console_error!("{_error}");
                 }
                 Err(panic) => std::panic::resume_unwind(panic),
             }
@@ -276,7 +276,9 @@ impl FlutterInboundMessenger {
             if let Some(observer) = observer {
                 observer(name, capacity);
             } else {
-                eprintln!("Flutter channel {name} overflowed its {capacity}-message buffer");
+                incular_core::console_error!(
+                    "Flutter channel {name} overflowed its {capacity}-message buffer"
+                );
             }
         }
         #[cfg(not(debug_assertions))]

@@ -361,7 +361,7 @@ impl Compositor {
         match Self::start(wake, coalesce) {
             Ok(compositor) => Some(compositor),
             Err(error) => {
-                eprintln!(
+                incular_core::console_error!(
                     "Incular: presenting on the UI thread; compositor thread failed: {error}"
                 );
                 None

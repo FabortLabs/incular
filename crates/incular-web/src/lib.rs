@@ -205,7 +205,7 @@ struct WebPlatformServices {
 #[cfg(target_arch = "wasm32")]
 impl WebPlatformServices {
     fn new(canvas: Option<web_sys::HtmlCanvasElement>, page_owned: bool) -> Self {
-        // `eprintln!` and panics are otherwise invisible in a page.
+        // Panics are otherwise invisible in a page.
         console_error_panic_hook::set_once();
         #[cfg(feature = "default-font")]
         register_default_font();

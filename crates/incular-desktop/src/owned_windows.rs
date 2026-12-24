@@ -248,7 +248,9 @@ impl DesktopHost {
             kind,
             visible,
         ) {
-            eprintln!("Incular could not show a window beside its parent: {error}");
+            incular_core::console_error!(
+                "Incular could not show a window beside its parent: {error}"
+            );
         }
     }
 

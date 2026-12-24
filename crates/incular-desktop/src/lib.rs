@@ -277,7 +277,7 @@ fn launch_devtools_ui() {
             .spawn()
         {
             Ok(_) => return,
-            Err(error) => eprintln!(
+            Err(error) => incular_core::console_error!(
                 "Incular DevTools: could not launch {}: {error}",
                 candidate.display()
             ),
@@ -295,7 +295,7 @@ fn launch_devtools_ui() {
         .spawn()
     {
         Ok(_) => {}
-        Err(error) => eprintln!(
+        Err(error) => incular_core::console_error!(
             "Incular DevTools: --devtools started the target agent, but the UI binary was not found ({error}). Build it with `cargo build -p incular-devtools-ui` or set INCULAR_DEVTOOLS_UI."
         ),
     }
@@ -441,7 +441,7 @@ pub fn run_application_with_services(
         ) {
             Ok(agent) => Some(agent),
             Err(error) => {
-                eprintln!("Incular DevTools: agent unavailable: {error}");
+                incular_core::console_error!("Incular DevTools: agent unavailable: {error}");
                 None
             }
         }
@@ -933,7 +933,7 @@ impl DesktopHost {
         let window = match target.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                eprintln!("Incular window error: {error}");
+                incular_core::console_error!("Incular window error: {error}");
                 let _ = self.application.close_window(id);
                 return;
             }
@@ -1014,7 +1014,7 @@ impl DesktopHost {
                 renderer
             }
             Err(error) => {
-                eprintln!("Incular renderer initialization failed: {error}");
+                incular_core::console_error!("Incular renderer initialization failed: {error}");
                 self.track_native_window_drop(window.id());
                 let _ = self.application.close_window(id);
                 return;
@@ -1849,7 +1849,7 @@ impl DesktopHost {
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
-                eprintln!("Incular runtime error: {error:?}");
+                incular_core::console_error!("Incular runtime error: {error:?}");
                 self.application
                     .fail_simulation_frame(id, format!("{error:?}"));
                 #[cfg(feature = "devtools")]
@@ -3035,7 +3035,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 // SAFETY: the devserver client forwards only patches the
                 // build driver addressed to this process id and build.
                 if let Err(error) = unsafe { self.application.apply_hot_patch(patch) } {
-                    eprintln!("Incular hot reload: {error}");
+                    incular_core::console_error!("Incular hot reload: {error}");
                 }
             }
             RuntimeWakeEvent::Accessibility(event) => self.route_accesskit_event(event),

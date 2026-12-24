@@ -2074,6 +2074,7 @@ checksum = "d27bbb9d3abbefac45d55f647c9de1d44aafcd1186eb91879afef17c396c3e73"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
+ "log",
  "serde",
  "stable_deref_trait",
  "writeable",
@@ -2215,7 +2216,6 @@ name = "incular-accessibility"
 version = "0.1.6"
 dependencies = [
  "accesskit",
- "accesskit_consumer",
  "criterion",
  "incular-core",
  "incular-semantics",
@@ -2250,9 +2250,7 @@ version = "0.1.6"
 dependencies = [
  "criterion",
  "futures-core",
- "futures-util",
  "incular-core",
- "tokio",
 ]
 
 [[package]]
@@ -2374,6 +2372,7 @@ dependencies = [
  "stacker",
  "subsecond",
  "thiserror 2.0.20",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
 ]
@@ -2411,15 +2410,11 @@ dependencies = [
  "getrandom 0.3.4",
  "global-hotkey",
  "incular-accessibility",
- "incular-animation",
- "incular-assets",
  "incular-config",
  "incular-core",
  "incular-devtools",
  "incular-devtools-protocol",
  "incular-host",
- "incular-image",
- "incular-navigation",
  "incular-platform",
  "incular-rendering",
  "incular-runtime",
@@ -2431,13 +2426,11 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.20",
  "tray-icon",
  "tungstenite",
  "url",
  "wasm-bindgen-futures",
- "wgpu",
  "winit",
 ]
 
@@ -2450,13 +2443,8 @@ dependencies = [
  "getrandom 0.3.4",
  "glob",
  "httparse",
- "incular-config",
- "incular-controls",
- "incular-core",
  "incular-devtools-protocol",
  "incular-runtime",
- "incular-semantics",
- "incular-widgets",
  "notify",
  "proc-macro2",
  "serde_json",
@@ -2484,7 +2472,6 @@ name = "incular-devtools-protocol"
 version = "0.1.6"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2558,8 +2545,6 @@ dependencies = [
  "incular-rendering",
  "incular-runtime",
  "incular-wgpu",
- "incular-widgets",
- "pollster",
 ]
 
 [[package]]
@@ -2715,10 +2700,8 @@ dependencies = [
  "incular-config",
  "incular-controls",
  "incular-core",
- "incular-gestures",
  "incular-navigation",
  "incular-rendering",
- "incular-runtime",
  "incular-scroll",
  "incular-semantics",
  "incular-text",
@@ -2909,17 +2892,13 @@ dependencies = [
 name = "incular-runtime"
 version = "0.1.6"
 dependencies = [
- "accesskit",
- "accesskit_consumer",
  "bitflags 2.13.1",
  "criterion",
- "flate2",
  "futures-core",
  "incular-accessibility",
  "incular-animation",
  "incular-assets",
  "incular-config",
- "incular-controls",
  "incular-core",
  "incular-devtools-protocol",
  "incular-gestures",
@@ -2932,14 +2911,12 @@ dependencies = [
  "incular-text",
  "incular-widgets",
  "js-sys",
- "pollster",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
  "tracing",
- "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -3121,6 +3098,7 @@ dependencies = [
  "bitflags 2.13.1",
  "criterion",
  "icu_properties",
+ "icu_provider",
  "icu_segmenter",
  "incular-assets",
  "incular-config",
@@ -3202,7 +3180,6 @@ dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
  "criterion",
- "fontdue",
  "incular-assets",
  "incular-config",
  "incular-core",
@@ -3218,11 +3195,9 @@ dependencies = [
  "objc2 0.6.5",
  "pollster",
  "postcard",
- "raw-window-handle",
  "self_cell",
  "skrifa",
  "thiserror 2.0.20",
- "trybuild",
  "wgpu",
  "wgpu-profiler",
  "windows 0.62.2",
@@ -3258,7 +3233,6 @@ dependencies = [
  "incular-semantics",
  "incular-text",
  "percent-encoding",
- "proptest",
  "regex",
  "serde_json",
  "smallvec",

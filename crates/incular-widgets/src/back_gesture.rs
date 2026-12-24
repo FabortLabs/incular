@@ -97,9 +97,10 @@ impl BackGestureDispatch {
 
     fn report(self) -> bool {
         for error in self.failures {
-            eprintln!(
+            incular_core::console_error!(
                 "Back gesture {:?} observer: {}",
-                error.notification, error.message
+                error.notification,
+                error.message
             );
         }
         self.handled

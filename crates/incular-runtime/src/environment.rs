@@ -504,7 +504,7 @@ fn reactive_mutation_in_build() -> bool {
                 |id| format!("element {id:?}"),
             );
             tracing::error!(owner = %owner, "reactive state was mutated while building");
-            eprintln!(
+            incular_core::console_error!(
                 "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
             );
         }

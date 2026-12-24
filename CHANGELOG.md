@@ -186,6 +186,10 @@ a version and date when publishing.
   span, plus one on each side. It returned every line of each paragraph that the
   span touched, so a very long paragraph was painted in full.
 
+- Framework errors reach the browser's console on the web. They were written to
+  standard error, which a page does not have. `incular_core::console_error!`
+  prints to either.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

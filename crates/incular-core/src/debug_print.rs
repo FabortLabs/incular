@@ -120,6 +120,31 @@ fn wrapped_lines(message: &str, width: usize) -> impl Iterator<Item = String> + 
         .flat_map(move |line| debug_word_wrap(line, width, ""))
 }
 
+/// Writes to the console like [`eprintln!`], also in a browser page, where
+/// standard error goes nowhere.
+#[macro_export]
+macro_rules! console_error {
+    ($($message:tt)*) => {
+        $crate::debug_print::write_console_error(::std::format_args!($($message)*))
+    };
+}
+
+/// The function behind [`console_error!`](crate::console_error).
+#[doc(hidden)]
+pub fn write_console_error(message: std::fmt::Arguments<'_>) {
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        #[wasm_bindgen::prelude::wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_namespace = console)]
+            fn error(message: &str);
+        }
+        error(&message.to_string());
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    eprintln!("{message}");
+}
+
 /// Synchronously writes one message, joining wrapped lines before calling
 /// the sink. An absent message is printed as the literal "null".
 pub fn debug_print_synchronously(

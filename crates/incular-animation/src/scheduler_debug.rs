@@ -103,7 +103,7 @@ fn emit(message: &str) {
     if let Some(output) = output {
         output(message);
     } else {
-        eprintln!("{message}");
+        incular_core::console_error!("{message}");
     }
 }
 
