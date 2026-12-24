@@ -526,6 +526,19 @@ pub(crate) struct SliverRevealGeometry {
     /// Independent of the cache bounds used to retain offscreen semantics.
     pub(crate) semantic_clip_inset: f32,
     pub(crate) outside_paint_and_cache: bool,
+    #[cfg(debug_assertions)]
+    pub(crate) debug_region: Option<DebugSliverRegion>,
+}
+
+/// Where a visible sliver paints in its viewport, for the debug overlays.
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DebugSliverRegion {
+    pub(crate) bounds: Rect,
+    pub(crate) axis: incular_config::Axis,
+    pub(crate) reversed: bool,
+    /// Set for a sliver with padding of its own: the area of its child.
+    pub(crate) padding: Option<Option<Rect>>,
 }
 
 impl SliverRevealGeometry {
@@ -606,10 +619,12 @@ pub(crate) trait SliverViewportDelegate {
     fn revision(&self) -> u64;
     #[cfg(debug_assertions)]
     fn has_debug_padding_sources(&self) -> bool {
-        false
+        let mut found = false;
+        self.visit_debug_slivers(&mut |sliver| found |= sliver.padding.is_some());
+        found
     }
     #[cfg(debug_assertions)]
-    fn visit_debug_padding(&self, _visit: &mut dyn FnMut(Rect, Option<Rect>)) {}
+    fn visit_debug_slivers(&self, _visit: &mut dyn FnMut(DebugSliverRegion)) {}
 
     fn sliver_count(&self) -> usize;
     fn sliver_pads_ends(&self, _index: usize) -> Option<bool> {

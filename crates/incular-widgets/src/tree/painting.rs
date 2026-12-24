@@ -702,6 +702,7 @@ impl WidgetTree {
                     match node.object.kind() {
                         RenderKind::Padding { .. } => true,
                         RenderKind::SliverViewport { config } => {
+                            // A scrolled-out padding may be back in view by now.
                             config.delegate.has_debug_padding_sources()
                                 || node.object.layers.has_debug_foreground_picture()
                         }
@@ -755,8 +756,8 @@ impl WidgetTree {
     ) -> bool {
         #[cfg(debug_assertions)]
         {
-            (self.debug_paint_padding || self.debug_paint_size)
-                && config.delegate.has_debug_padding_sources()
+            self.debug_paint_size
+                || self.debug_paint_padding && config.delegate.has_debug_padding_sources()
         }
         #[cfg(not(debug_assertions))]
         {
@@ -2900,6 +2901,7 @@ impl WidgetTree {
                 || debug_baselines
             {
                 picture.clear();
+                let mut sliver_guides = Vec::new();
                 let clip_label =
                     clip_outline.map(|outline| self.paint_debug_clip_shape(outline, &mut picture));
                 if debug_size || debug_padding.is_some() {
@@ -2911,8 +2913,17 @@ impl WidgetTree {
                 if debug_sliver_padding && let RenderKind::SliverViewport { config } = kind.as_ref()
                 {
                     let mut canvas = incular_rendering::Canvas::default();
-                    config.delegate.visit_debug_padding(&mut |outer, inner| {
-                        incular_rendering::debug_paint_padding(&mut canvas, outer, inner);
+                    config.delegate.visit_debug_slivers(&mut |sliver| {
+                        if let Some(inner) = sliver.padding {
+                            incular_rendering::debug_paint_padding(
+                                &mut canvas,
+                                sliver.bounds,
+                                inner,
+                            );
+                        }
+                        if self.debug_paint_size {
+                            sliver_guides.push(sliver);
+                        }
                     });
                     picture.extend_from(&canvas.finish());
                 }
@@ -2952,6 +2963,7 @@ impl WidgetTree {
                     &mut self.compositor,
                     &picture,
                     bounds,
+                    &sliver_guides,
                 );
                 if resync && let Some(element) = self.element_for_render(id) {
                     self.sync_render_children(element);

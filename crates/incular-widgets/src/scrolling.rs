@@ -143,6 +143,8 @@ mod grid_geometry;
 mod sliver_lists;
 mod sliver_semantics;
 
+#[cfg(debug_assertions)]
+pub(crate) use geometry::DebugSliverRegion;
 pub(crate) use geometry::{
     MediaAxisPadding, PrimaryScrollSelection, SliverAxisResolution, SliverKeyboardDismissal,
     SliverRevealGeometry, SliverViewportDelegate, SliverViewportLayout, sliver_paint_slots,

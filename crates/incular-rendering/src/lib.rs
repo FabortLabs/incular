@@ -42,7 +42,7 @@ pub use compositor::{
     PublisherIdentity, flutter_layer_opacity, normalize_opacity, opacity_is_transparent,
     resolve_follower_target, resolve_linked_follower_world_transform,
 };
-pub use debug_paint::debug_paint_padding;
+pub use debug_paint::{DEBUG_SLIVER_GUIDE_COLOR, debug_paint_padding, debug_paint_sliver_guides};
 pub use display_list::{
     BackdropKey, BlurSampleBounds, Canvas, CanvasImagePaint, CanvasLayerPaint, ClipCoverage,
     ClipIsolation, ClipOp, DisplayList, ImageSampling, PaintCommand, PathCoverageBlend,

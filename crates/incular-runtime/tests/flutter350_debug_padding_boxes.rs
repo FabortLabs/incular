@@ -34,6 +34,36 @@ fn overlay_colors(list: &DisplayList) -> Vec<Color> {
         .collect()
 }
 
+/// The strokes in each sliver's solid blur, and the blur's sigma.
+fn blurred_guides(list: &DisplayList) -> Vec<(usize, f32)> {
+    let guide = Color::rgba(0x33, 0xcc, 0x33, 0xff);
+    let mut guides = Vec::new();
+    let mut blurred = false;
+    for command in list.expanded().commands() {
+        match command {
+            PaintCommand::PushDropShadow { shadow, .. } => {
+                assert_eq!((shadow.color, shadow.offset), (guide, Offset::ZERO));
+                assert!(!shadow.shadow_only);
+                guides.push((0, shadow.sigma_x));
+                blurred = true;
+            }
+            PaintCommand::PopEffect => blurred = false,
+            PaintCommand::StrokePath {
+                brush: Brush::Solid(color),
+                stroke,
+                ..
+            } if *color == guide => {
+                assert!(blurred);
+                let last = guides.last_mut().unwrap();
+                assert_eq!(stroke.width, last.1);
+                last.0 += 1;
+            }
+            _ => {}
+        }
+    }
+    guides
+}
+
 #[test]
 fn mounted_padding_debug_paint_distinguishes_an_empty_box_from_an_occupied_one() {
     let padding = EdgeInsets::from_ltrb(10., 12., 20., 13.);
@@ -327,7 +357,6 @@ fn occupied_outer_padding_and_childless_sliver_keep_separate_debug_shapes() {
     let mut gray = Vec::new();
     let mut outer_box = Vec::new();
     let mut cyan_outlines = 0;
-    let guide = Color::rgba(0x33, 0xcc, 0x33, 0xff);
     for command in picture.expanded().commands() {
         let transform = *transforms.last().unwrap();
         match command {
@@ -359,25 +388,13 @@ fn occupied_outer_padding_and_childless_sliver_keep_separate_debug_shapes() {
                 assert!(!path.contains(local(Offset::new(25., 40.)), *fill_rule));
                 outer_box.push(*color);
             }
-            PaintCommand::PushBlur { .. } => {
-                panic!("the native diagnostic unexpectedly introduced a blurred guide")
-            }
-            PaintCommand::Rect { color, .. }
-            | PaintCommand::FillPath {
-                brush: Brush::Solid(color),
-                ..
-            }
-            | PaintCommand::StrokePath {
-                brush: Brush::Solid(color),
-                ..
-            } if *color == guide => {
-                panic!("the native diagnostic unexpectedly introduced an axis guide")
-            }
             _ => {}
         }
     }
     assert_eq!(transforms, [Transform::IDENTITY]);
     assert!(cyan_outlines >= 1);
+    // An empty sliver also shows its extent: 20 pixels, so 2/3 wide strokes.
+    assert_eq!(blurred_guides(&picture), [(4, 20. / 30.)]);
     assert_eq!(outer_box, [FILL_INK, OUTLINE_INK]);
     assert_eq!(
         gray,
@@ -424,7 +441,6 @@ fn occupied_padding_sliver_records_its_ring_separately_from_the_empty_box_it_wra
     let mut transforms = vec![Transform::IDENTITY];
     let mut gray = Vec::new();
     let mut blue = Vec::new();
-    let guide = Color::rgba(0x33, 0xcc, 0x33, 0xff);
     for command in enabled.expanded().commands() {
         let transform = *transforms.last().unwrap();
         match command {
@@ -455,26 +471,23 @@ fn occupied_padding_sliver_records_its_ring_separately_from_the_empty_box_it_wra
                 assert_eq!(covered(Offset::new(200., 3.)), *color == FILL_INK);
                 blue.push(*color);
             }
-            PaintCommand::Rect { color, .. }
-            | PaintCommand::FillPath {
-                brush: Brush::Solid(color),
-                ..
-            }
-            | PaintCommand::StrokePath {
-                brush: Brush::Solid(color),
-                ..
-            } if *color == guide => {
-                panic!("native sliver axis guides were added; update the comparison")
-            }
-            PaintCommand::PushBlur { .. } | PaintCommand::PushDropShadow { .. } => {
-                panic!("native sliver axis blur was added; update the comparison")
-            }
             _ => {}
         }
     }
     assert_eq!(gray, [child_bounds]);
     assert_eq!(blue, [FILL_INK, OUTLINE_INK]);
     assert_eq!(transforms, [Transform::IDENTITY]);
+
+    // A dot, the leading edge and two arrows, over their own blur, and all
+    // below the padding ring.
+    assert_eq!(blurred_guides(&enabled), [(4, 40. / 30.)]);
+    let commands = enabled.expanded();
+    let position = |wanted: fn(&PaintCommand) -> bool| commands.commands().iter().position(wanted);
+    assert!(
+        position(|command| matches!(command, PaintCommand::PushDropShadow { .. }))
+            < position(|command| matches!(command,
+                PaintCommand::FillPath { brush: Brush::Solid(color), .. } if *color == FILL_INK))
+    );
 
     runtime.set_debug_paint_size(false);
     let (normal_again, _) = runtime.run_frame(frame).unwrap();

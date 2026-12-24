@@ -123,3 +123,20 @@ untouched. Only the fill reaches farther than two pixels from the
 inner edge. Enabling and disabling diagnostics does not lay out the
 tree. Ten focused native tests passed. This is a paired difference:
 the real occupied sliver still lacks Flutter's blurred green guides.
+
+## Blurred guides on every sliver
+
+The guides that kept :85 and :123 open are now painted. With size
+diagnostics on, each visible sliver of a viewport records a circle, the
+line along its leading edge and two arrows in 0xFF33CC33. The stroke is
+`min(4, paintExtent / 30)` wide and the solid blur has the same sigma:
+it is an opaque zero-offset shadow behind the sharp strokes, which is
+what `BlurStyle.solid` draws. The guides follow a reversed axis and come
+before the sliver's gray rectangle or blue ring.
+
+The native :85 fixture records one blurred group of four strokes at
+40/30, below the two blue paths, and still only the gray rectangle for
+the empty box. The :123 fixture records 20/30 for the empty sliver. All
+four strokes are missing again once diagnostics are off. Both rows are
+paired matches. The blur has not been compared with Flutter pixel by
+pixel.

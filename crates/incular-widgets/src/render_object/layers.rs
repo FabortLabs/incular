@@ -1,4 +1,4 @@
-use incular_config::{Axis, Clip};
+use incular_config::{Axis, Clip, EdgeInsets};
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
 use incular_rendering::{
     Brush, CornerRadii, DisplayList, DropShadowEffect, FillRule, FollowerLayer, GaussianBlur,
@@ -584,8 +584,10 @@ pub(crate) struct RenderLayers {
     pub(crate) root: LayerId,
     pub(crate) picture: Option<LayerId>,
     pub(crate) foreground_picture: Option<LayerId>,
+    /// The entry of this node's debug overlay, under which its picture and
+    /// the blurred sliver guides live.
     #[cfg(debug_assertions)]
-    debug_foreground_picture: Option<LayerId>,
+    debug_foreground: Option<Box<DebugForeground>>,
     #[cfg(debug_assertions)]
     debug_image_filter: Option<LayerId>,
     pub(crate) attachment: LayerAttachment,
@@ -961,7 +963,7 @@ impl RenderLayers {
             picture,
             foreground_picture,
             #[cfg(debug_assertions)]
-            debug_foreground_picture: None,
+            debug_foreground: None,
             #[cfg(debug_assertions)]
             debug_image_filter: None,
             attachment,
@@ -1191,8 +1193,8 @@ impl RenderLayers {
             compositor.remove(filter);
         }
         #[cfg(debug_assertions)]
-        if let Some(picture) = self.debug_foreground_picture.take() {
-            compositor.remove(picture);
+        if let Some(debug) = self.debug_foreground.take() {
+            debug.remove(compositor);
         }
         if let Some(picture) = self.picture.take() {
             compositor.remove(picture);
@@ -1940,7 +1942,7 @@ impl RenderLayers {
         // Do not put their geometry inside that object's effect layer.
         #[cfg(debug_assertions)]
         if !matches!(kind, RenderKind::Visibility { visible: false, .. })
-            && let Some(debug) = self.debug_foreground_picture
+            && let Some(debug) = self.debug_foreground_picture()
             && let Some((_, children)) = compositor.layer(self.root)
             && !children.contains(&debug)
         {
@@ -2135,7 +2137,7 @@ impl RenderLayers {
     fn debug_foreground_picture(&self) -> Option<LayerId> {
         #[cfg(debug_assertions)]
         {
-            self.debug_foreground_picture
+            self.debug_foreground.as_ref().map(|debug| debug.group)
         }
         #[cfg(not(debug_assertions))]
         {
@@ -2145,7 +2147,7 @@ impl RenderLayers {
 
     #[cfg(debug_assertions)]
     pub(crate) fn has_debug_foreground_picture(&self) -> bool {
-        self.debug_foreground_picture.is_some()
+        self.debug_foreground.is_some()
     }
 
     /// Grid glow sits outside the viewport clip and is allocated only
@@ -2209,21 +2211,29 @@ impl RenderLayers {
         compositor: &mut LayerTree,
         picture: &DisplayList,
         bounds: Rect,
+        slivers: &[crate::scrolling::DebugSliverRegion],
     ) -> bool {
-        match (picture.commands().is_empty(), self.debug_foreground_picture) {
+        let empty = picture.commands().is_empty() && slivers.is_empty();
+        match (empty, self.debug_foreground.as_mut()) {
             (true, None) => return false,
-            (false, Some(id)) => {
-                compositor.update_picture_if_changed(id, picture, bounds);
+            (false, Some(debug)) => {
+                debug.update(compositor, picture, bounds, slivers);
                 return false;
             }
-            (true, Some(id)) => {
-                self.debug_foreground_picture = None;
-                compositor.remove(id);
+            (true, Some(_)) => {
+                if let Some(debug) = self.debug_foreground.take() {
+                    debug.remove(compositor);
+                }
             }
             (false, None) => {
-                let id = compositor.create_picture(DisplayList::new(), bounds);
-                compositor.update_picture_if_changed(id, picture, bounds);
-                self.debug_foreground_picture = Some(id);
+                let mut debug = Box::new(DebugForeground {
+                    group: compositor.create_transform(CoreTransform::IDENTITY),
+                    picture: compositor.create_picture(DisplayList::new(), bounds),
+                    guides: Vec::new(),
+                });
+                compositor.set_children(debug.group, [debug.picture]);
+                debug.update(compositor, picture, bounds, slivers);
+                self.debug_foreground = Some(debug);
             }
         }
         if let Some(grid) = self.grid_stretch() {
@@ -2247,7 +2257,7 @@ impl RenderLayers {
                 std::iter::once(stage)
                     .chain(self.picture)
                     .chain(self.scrollbar_thumb.as_ref().map(|thumb| thumb.transform))
-                    .chain(self.debug_foreground_picture)
+                    .chain(self.debug_foreground_picture())
                     .collect::<LayerList>(),
             );
             false
@@ -2260,6 +2270,80 @@ impl RenderLayers {
         let root = self.root;
         self.remove_owned_except_root(compositor);
         compositor.remove(root);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[derive(Clone, Debug)]
+struct DebugForeground {
+    group: LayerId,
+    picture: LayerId,
+    /// A solid blur and the strokes it blurs, for each visible sliver.
+    guides: Vec<[LayerId; 2]>,
+}
+
+#[cfg(debug_assertions)]
+impl DebugForeground {
+    fn update(
+        &mut self,
+        compositor: &mut LayerTree,
+        picture: &DisplayList,
+        bounds: Rect,
+        slivers: &[crate::scrolling::DebugSliverRegion],
+    ) {
+        compositor.update_picture_if_changed(self.picture, picture, bounds);
+        let previous = self.guides.len();
+        for [blur, strokes] in self.guides.drain(slivers.len().min(previous)..) {
+            compositor.remove(strokes);
+            compositor.remove(blur);
+        }
+        for (index, sliver) in slivers.iter().enumerate() {
+            let mut canvas = incular_rendering::Canvas::default();
+            let sigma = incular_rendering::debug_paint_sliver_guides(
+                &mut canvas,
+                sliver.bounds,
+                sliver.axis,
+                sliver.reversed,
+            );
+            // Flutter's solid blur: the strokes over their blurred copy.
+            let solid = DropShadowEffect::asymmetric(
+                Offset::ZERO,
+                sigma,
+                sigma,
+                incular_rendering::DEBUG_SLIVER_GUIDE_COLOR,
+            );
+            if index == self.guides.len() {
+                let blur = compositor.create_drop_shadow(solid);
+                let strokes = compositor.create_picture(DisplayList::new(), sliver.bounds);
+                compositor.set_children(blur, [strokes]);
+                self.guides.push([blur, strokes]);
+            }
+            let [blur, strokes] = self.guides[index];
+            compositor.update_drop_shadow(blur, solid);
+            let bounds = EdgeInsets::all(sigma)
+                .inflate_rect(sliver.bounds)
+                .unwrap_or(sliver.bounds);
+            compositor.update_picture_if_changed(strokes, &canvas.finish(), bounds);
+        }
+        if self.guides.len() != previous {
+            compositor.set_children(
+                self.group,
+                self.guides
+                    .iter()
+                    .map(|guide| guide[0])
+                    .chain([self.picture])
+                    .collect::<LayerList>(),
+            );
+        }
+    }
+
+    fn remove(self, compositor: &mut LayerTree) {
+        for [blur, strokes] in self.guides {
+            compositor.remove(strokes);
+            compositor.remove(blur);
+        }
+        compositor.remove(self.picture);
+        compositor.remove(self.group);
     }
 }
 
