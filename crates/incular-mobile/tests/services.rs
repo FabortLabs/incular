@@ -32,7 +32,7 @@ impl RuntimeWake for Asleep {
 
 fn engine(root: impl Fn() -> Widget + 'static) -> MobileEngine {
     let application =
-        Application::new(move |_| Directionality::new(TextDirection::Ltr, root())).unwrap();
+        Application::new(move |_| Directionality::new(TextDirection::Ltr, root()).into()).unwrap();
     let mut engine = MobileEngine::new(application, Arc::new(Asleep));
     engine.surface_changed(PhysicalSize::new(200, 60), 1.);
     engine
@@ -186,19 +186,21 @@ fn a_cursor_is_reported_once_per_change() {
     });
     frame(&mut engine);
     assert_eq!(engine.take_mouse_cursor(), None);
-    engine.touch(incular_mobile::TouchSample {
-        pointer: 1,
-        device: 1,
-        phase: PointerPhase::Enter,
-        kind: PointerDeviceKind::Mouse,
-        x: 10.,
-        y: 10.,
-        pressure: None,
-        buttons: 0,
-        button: None,
-        stylus: None,
-        age: Duration::ZERO,
-    });
+    for phase in [PointerPhase::Enter, PointerPhase::Move] {
+        engine.touch(incular_mobile::TouchSample {
+            pointer: 1,
+            device: 1,
+            phase,
+            kind: PointerDeviceKind::Mouse,
+            x: 10.,
+            y: 10.,
+            pressure: None,
+            buttons: 0,
+            button: None,
+            stylus: None,
+            age: Duration::ZERO,
+        });
+    }
     frame(&mut engine);
     assert_eq!(engine.take_mouse_cursor(), Some(MouseCursor::ZoomIn));
     assert_eq!(engine.take_mouse_cursor(), None);

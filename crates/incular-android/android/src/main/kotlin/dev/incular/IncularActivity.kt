@@ -258,7 +258,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private fun forwardHover(event: MotionEvent): Boolean {
         if (!started) return false
         when (event.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER -> send(event, 0, PHASE_HOVER_ENTER)
+            MotionEvent.ACTION_HOVER_ENTER -> {
+                // The runtime takes no position from an entry, and a mouse may rest where it came in.
+                send(event, 0, PHASE_HOVER_ENTER)
+                send(event, 0, PHASE_MOVE)
+            }
             MotionEvent.ACTION_HOVER_MOVE -> {
                 for (h in 0 until event.historySize) send(event, 0, PHASE_MOVE, h)
                 send(event, 0, PHASE_MOVE)
