@@ -66,6 +66,7 @@ struct Harness {
     steps: std::vec::IntoIter<Step>,
     current: Option<(Step, Instant)>,
     failures: u32,
+    finished: bool,
 }
 
 /// The windows the steps share, by role.
@@ -562,6 +563,24 @@ fn steps() -> Vec<Step> {
 
 impl Harness {
     /// Advances the current step. Returns `false` once all are done.
+    /// Closes every window, which ends the application.
+    fn close(&self) {
+        let windows = &self.windows;
+        for window in [
+            &windows.dialog,
+            &windows.tools,
+            &windows.popup,
+            &windows.tooltip,
+            &windows.other,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = window.close();
+        }
+        let _ = windows.main.close();
+    }
+
     fn turn(&mut self) -> bool {
         let Some((mut step, since)) = self.current.take() else {
             let Some(mut step) = self.steps.next() else {
@@ -636,27 +655,34 @@ fn main() -> ExitCode {
         steps: all_steps().into_iter(),
         current: None,
         failures: 0,
+        finished: false,
     }));
     let dispatcher = dispatcher.take().expect("the main window was built");
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(TICK);
             dispatcher.dispatch(|_| {
-                let failures = HARNESS.with_borrow_mut(|harness| {
+                HARNESS.with_borrow_mut(|harness| {
                     let harness = harness.as_mut().expect("the harness is set up");
-                    (!harness.turn()).then_some(harness.failures)
+                    if !harness.finished && !harness.turn() {
+                        harness.finished = true;
+                        harness.close();
+                    }
                 });
-                if let Some(failures) = failures {
-                    println!("{failures} failed");
-                    std::process::exit(i32::from(failures > 0));
-                }
             });
         }
     });
     match incular::run(app) {
         Ok(()) => {
-            println!("FAIL  the application stopped early");
-            ExitCode::FAILURE
+            let (finished, failures) = HARNESS.with_borrow(|harness| {
+                let harness = harness.as_ref().expect("the harness is set up");
+                (harness.finished, harness.failures)
+            });
+            if !finished {
+                println!("FAIL  the application stopped early");
+            }
+            println!("{failures} failed");
+            ExitCode::from(u8::from(!finished || failures > 0))
         }
         Err(error) => {
             println!("FAIL  {error}");
