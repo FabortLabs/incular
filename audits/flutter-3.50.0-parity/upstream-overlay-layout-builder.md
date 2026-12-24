@@ -24,9 +24,13 @@ passed against the pinned checkout.
   widget value for the empty place rather than a nullable builder
   return.
 - **:315:** Flutter rejects a layout portal under an unlinked
-  compositor follower in layout. Incular permits that tree and
-  delivers the overlay size; the no-error behavior is a paired
-  difference, not a claim about linked followers.
+  compositor follower in layout. Debug builds of Incular now reject any
+  follower between a layout-built overlay's child and its overlay with
+  `TreeError::LayoutDiagnostics`, before the overlay builder runs; a
+  follower beside the portal is still fine. As in Flutter, release builds
+  do not check. The rejection was seen in a test run; the test's second
+  half, with the follower beside the portal, has not passed yet, so the
+  row stays open.
 
 ## Complete layout info
 

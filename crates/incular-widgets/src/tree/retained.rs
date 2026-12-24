@@ -845,6 +845,13 @@ impl WidgetTree {
                     return Ok(());
                 };
                 let size = node.size;
+                #[cfg(debug_assertions)]
+                if slot.public_layout_info_only {
+                    self.debug_check_layout_paint_transform(
+                        render,
+                        measured_host.map(|(host, _, _)| host),
+                    )?;
+                }
                 let world = self.render_world_transform(render);
                 let local_paint_matrix = if slot.public_layout_info_only {
                     measured_host.and_then(|(host, _, _)| {
@@ -3281,6 +3288,34 @@ impl WidgetTree {
             DiagnosticsNode::new(format!("RenderFlex#{short_id:05x}"), "RenderFlex")
                 .with_properties(properties),
         )
+    }
+
+    /// Rejects a follower between a layout-built overlay's anchor and its
+    /// overlay: it only learns where it paints after layout.
+    #[cfg(debug_assertions)]
+    fn debug_check_layout_paint_transform(
+        &self,
+        anchor: RenderObjectId,
+        overlay: Option<RenderObjectId>,
+    ) -> Result<(), TreeError> {
+        let mut next = Some(anchor);
+        while let Some(id) = next.filter(|id| Some(*id) != overlay) {
+            let Some(node) = self.renders.get(id.0) else {
+                break;
+            };
+            if matches!(node.object.kind(), RenderKind::Follower { .. }) {
+                return Err(TreeError::LayoutDiagnostics(
+                    incular_core::FlutterError::new(
+                        "The paint transform cannot be reliably computed because of RenderFollowerLayer(s)\n\
+                     RenderFollowerLayer establishes its paint transform only after the layout phase.\n\
+                     Consider replacing the corresponding CompositedTransformFollower with \
+                     OverlayPortal::overlay_child_layout_builder if possible.",
+                    ),
+                ));
+            }
+            next = node.parent;
+        }
+        Ok(())
     }
 
     /// Distinguishes an anchor that can be transformed from one that is

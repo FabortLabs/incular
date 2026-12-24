@@ -207,16 +207,31 @@ fn an_empty_anchor_and_empty_popup_do_not_change_the_overlay_geometry() {
 }
 
 #[test]
-fn an_unlinked_follower_and_layout_portal_can_coexist_without_a_layout_error() {
-    let seen = Rc::new(Cell::new(None));
-    let child = portal(SizedBox::shrink(), &open()).overlay_child_layout_builder({
-        let seen = seen.clone();
-        move |_, info| {
-            seen.set(Some(info));
-            SizedBox::shrink().into()
-        }
-    });
-    let mut runtime = mount(CompositedTransformFollower::new(LayerLink::new(), child));
+#[cfg(debug_assertions)]
+fn a_follower_between_a_layout_portal_and_its_overlay_is_rejected() {
+    let built = Rc::new(Cell::new(0));
+    let child = || {
+        portal(SizedBox::shrink(), &open()).overlay_child_layout_builder({
+            let built = built.clone();
+            move |_, _| {
+                built.set(built.get() + 1);
+                SizedBox::shrink().into()
+            }
+        })
+    };
+    let mut runtime = mount(CompositedTransformFollower::new(LayerLink::new(), child()));
+    let error = runtime
+        .run_frame(Constraints::tight(VIEW))
+        .expect_err("the follower has no paint transform during layout");
+    assert!(error.to_string().contains("RenderFollowerLayer"), "{error}");
+    assert_eq!(built.get(), 0);
+
+    // Outside the path the follower changes nothing.
+    let link = LayerLink::new();
+    let mut runtime = mount(incular_widgets::Column::new([
+        CompositedTransformFollower::new(link, SizedBox::shrink()).into(),
+        Widget::from(child()),
+    ]));
     frame(&mut runtime);
-    assert_eq!(seen.get().unwrap().overlay_size, VIEW);
+    assert!(built.get() > 0);
 }
