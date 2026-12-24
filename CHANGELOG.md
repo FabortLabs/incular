@@ -5,6 +5,13 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular add button dialog` copies components from the
+  [Incular registry](https://github.com/FabortLabs/incular-registry) into
+  `src/ui`, with everything they need. The code is then the app's own.
+  `search` and `view` show what there is, `diff` compares it with the app's
+  copies, and `update` replaces only the files the app has not changed.
+  `[registry]` in `Incular.toml` chooses another registry or directory.
+
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
   open each kind: a dialog with a parent is modal and centered on it (a

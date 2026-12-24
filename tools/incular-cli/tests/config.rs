@@ -175,3 +175,11 @@ fn abi_names_round_trip() {
     assert_eq!(Abi::from_name("mips"), None);
     assert_eq!(Abi::Arm64V8a.triple(), "aarch64-linux-android");
 }
+
+#[test]
+fn the_component_directory_is_a_rust_module() {
+    let message = error("[app]\nid = \"a.b\"\n[registry]\ndir = \"src/my-ui\"\n");
+    assert!(message.contains("registry.dir"), "{message}");
+    let message = error("[app]\nid = \"a.b\"\n[registry]\ntoken = \"x\"\n");
+    assert!(message.contains("token"), "{message}");
+}

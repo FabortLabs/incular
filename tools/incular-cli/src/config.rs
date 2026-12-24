@@ -106,6 +106,7 @@ pub struct RawConfig {
     build: RawBuild,
     android: RawAndroid,
     ios: RawIos,
+    registry: RegistryConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -141,6 +142,18 @@ struct RawIos {
     info: BTreeMap<String, PlistValue>,
 }
 
+/// `[registry]`: where `cargo incular add` gets components and puts them.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegistryConfig {
+    /// An `https://` URL, or a directory relative to `Incular.toml`
+    /// [default: Incular's own registry].
+    pub url: Option<String>,
+    /// The component directory, relative to `Incular.toml` [default: `ui`
+    /// beside the file with `main`].
+    pub dir: Option<PathBuf>,
+}
+
 impl RawConfig {
     /// Reads `dir/Incular.toml`; `None` when the file doesn't exist.
     pub fn load(dir: &Path) -> Result<Option<Self>> {
@@ -166,6 +179,12 @@ impl RawConfig {
     #[must_use]
     pub fn bin(&self) -> Option<&str> {
         self.build.bin.as_deref()
+    }
+
+    /// `[registry]`, which commands outside an app use too.
+    #[must_use]
+    pub fn registry(&self) -> RegistryConfig {
+        self.registry.clone()
     }
 }
 
@@ -199,6 +218,7 @@ pub struct AppConfig {
     pub mobile_features: Vec<String>,
     pub android: AndroidConfig,
     pub ios: IosConfig,
+    pub registry: RegistryConfig,
 }
 
 /// `[android]`.
@@ -235,6 +255,7 @@ impl AppConfig {
             build,
             android,
             ios,
+            registry,
         } = raw;
         let id = match app.id {
             Some(id) => id,
@@ -273,6 +294,7 @@ impl AppConfig {
                     .unwrap_or_else(|| format!("{}.{}", MIN_IOS_VERSION.0, MIN_IOS_VERSION.1)),
                 info: ios.info,
             },
+            registry,
         };
         config.validate()?;
         Ok(config)
@@ -290,6 +312,17 @@ impl AppConfig {
             bail!(
                 "app.name {:?} must be non-empty text on one line",
                 self.name
+            );
+        }
+        if let Some(dir) = &self.registry.dir
+            && !dir.file_name().is_some_and(|name| {
+                name.to_str()
+                    .is_some_and(|name| crate::process::identifier(name) == name)
+            })
+        {
+            bail!(
+                "registry.dir: {} must end in a Rust module name, like \"src/ui\"",
+                dir.display()
             );
         }
         check_app_id(&self.id)?;

@@ -194,6 +194,9 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular build ios` | Builds a simulator app; `--device` builds for an iPhone |
 | `cargo incular devices` | Lists connected Android devices and booted iOS simulators |
 | `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
+| `cargo incular search` | Lists the components in the [registry](https://github.com/FabortLabs/incular-registry); `view <name>` prints one |
+| `cargo incular add button dialog` | Copies components into `src/ui`, where the code is yours to change |
+| `cargo incular update` | Updates the components you have not changed; `diff` shows how yours differ |
 | `cargo incular clean` | Removes the app's generated Android and iOS projects; `--all` removes every app's |
 | `cargo incular doctor` | Checks the tools each platform needs and says how to install the missing ones |
 

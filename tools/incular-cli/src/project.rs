@@ -112,6 +112,8 @@ pub struct Project {
     /// Cargo's target directory; generated projects go under `incular/`.
     pub target_dir: PathBuf,
     pub hot_reload: HotReload,
+    main_source: PathBuf,
+    dependencies: Vec<String>,
     /// The `Incular.toml` the config came from, when there is one.
     pub config_file: Option<PathBuf>,
     cargo_flags: Vec<&'static str>,
@@ -142,6 +144,7 @@ struct Package {
 struct CargoTarget {
     name: String,
     kind: Vec<String>,
+    src_path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -214,6 +217,13 @@ impl Project {
         )
         .with_context(|| format!("in {}", dir.join(FILE_NAME).display()))?;
         let hot_reload = package.hot_reload();
+        let main_source = package.source_of(&target)?.to_path_buf();
+        let dependencies = package
+            .dependencies
+            .iter()
+            .filter(|dependency| dependency.kind.is_none())
+            .map(|dependency| dependency.name.clone())
+            .collect();
         Ok(Self {
             manifest: package.manifest_path.clone(),
             package: package.name.clone(),
@@ -222,6 +232,8 @@ impl Project {
             target,
             config,
             hot_reload,
+            main_source,
+            dependencies,
             config_file,
             cargo_flags: selection.cargo_flags.clone(),
             metadata,
@@ -268,6 +280,42 @@ impl Project {
             .iter()
             .find(|package| package.name == name)
             .map(|package| package.version.as_str())
+    }
+
+    /// The source file holding the app's `main`.
+    #[must_use]
+    pub fn main_source(&self) -> &Path {
+        &self.main_source
+    }
+
+    /// Whether the app itself depends on `name`, other than for its tests
+    /// and build script.
+    #[must_use]
+    pub fn depends_on(&self, name: &str) -> bool {
+        self.dependencies
+            .iter()
+            .any(|dependency| dependency == name)
+    }
+
+    /// Whether `--offline` or `--frozen` rules out the network.
+    #[must_use]
+    pub fn is_offline(&self) -> bool {
+        self.cargo_flags
+            .iter()
+            .any(|flag| ["--offline", "--frozen"].contains(flag))
+    }
+
+    /// `cargo add` for this app's package; the crates come after it.
+    #[must_use]
+    pub fn cargo_add(&self) -> Command {
+        let mut command = Command::new(cargo_program());
+        command
+            .arg("add")
+            .arg("--manifest-path")
+            .arg(&self.manifest)
+            .args(&self.cargo_flags)
+            .current_dir(&self.dir);
+        command
     }
 
     /// A `cargo` command for this app's package and target, run from the
@@ -366,19 +414,27 @@ impl Package {
     }
 
     fn check_target(&self, target: &Target) -> Result<()> {
+        self.source_of(target).map(drop)
+    }
+
+    fn source_of(&self, target: &Target) -> Result<&Path> {
         let kind = match target {
             Target::Bin(_) => "bin",
             Target::Example(_) => "example",
         };
-        if self.targets_of(kind).any(|name| name == target.name()) {
-            Ok(())
-        } else {
-            bail!(
-                "package {} has no {kind} named {}",
-                self.name,
-                target.name()
-            )
-        }
+        self.targets
+            .iter()
+            .find(|candidate| {
+                candidate.name == target.name() && candidate.kind.iter().any(|name| name == kind)
+            })
+            .map(|found| found.src_path.as_path())
+            .with_context(|| {
+                format!(
+                    "package {} has no {kind} named {}",
+                    self.name,
+                    target.name()
+                )
+            })
     }
 
     /// `[build] bin` from `Incular.toml`, else the package's only binary.

@@ -26,6 +26,11 @@ cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
 cargo incular devices               # connected Android devices and booted iOS simulators
 cargo incular info                  # the package, binary, Incular.toml and features the tool uses
+cargo incular search                # the components in the registry; words filter them
+cargo incular view button           # a component's example and source
+cargo incular add button dialog     # copy components into src/ui
+cargo incular diff                  # how your components differ from the registry's
+cargo incular update                # update the components you haven't changed
 cargo incular clean                 # remove the app's generated projects; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
@@ -50,7 +55,7 @@ workspace, both say how to add the app to its members.
 - `--features a,b` to replace the build's features.
 - `--locked`, `--offline` or `--frozen`, passed to every Cargo command.
 
-`info` and `clean` take the same `--app`, `-p`, `--bin` and `--example`.
+`info`, `clean`, `add`, `diff` and `update` take the same `--app`, `-p`, `--bin` and `--example`.
 
 `run` also takes:
 
@@ -96,6 +101,10 @@ dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
 [ios]
 deployment-target = "16.0"
 info = {}                      # Info.plist entries, e.g. { NSCameraUsageDescription = "…" }
+
+[registry]
+url = "https://raw.githubusercontent.com/FabortLabs/incular-registry/dist" # or a directory
+dir = "src/ui"                 # default: `ui` beside the file with `main`
 ```
 
 Unknown keys and invalid values are errors. Without an `Incular.toml` the app
@@ -105,6 +114,29 @@ but not for shipping.
 The generated projects live under `target/incular/<binary>/{android,ios}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
+
+## Components
+
+`cargo incular add` copies components from the
+[Incular registry](https://github.com/FabortLabs/incular-registry) into the
+app instead of adding a dependency, so you can change anything about them.
+It also copies what they require, adds the crates they use with `cargo add`,
+and declares the modules.
+
+- `registry.lock`, beside the components, records what was installed. Keep it
+  in version control.
+- `update` replaces files that are still as they were installed and leaves
+  the ones you changed. When the registry changed such a file too, it says
+  so: compare them with `diff`, or take the registry's with `--overwrite`.
+- `add` stops before it writes anything when a file of the same name did not
+  come from the registry.
+- `--registry <url or directory>` or `INCULAR_REGISTRY` uses another registry
+  than `Incular.toml` says. A registry is a set of static files, so any web
+  host or a directory in your repository can be one. URLs must be `https://`,
+  except on this computer.
+- Each file is checked against its digest, and nothing is written outside the
+  component directory. A registry's components are code that your app
+  compiles and runs, so use only registries you trust.
 
 ## Desktop and hot reload
 
@@ -148,7 +180,7 @@ feature, or has a feature that turns it on (`hot-reload =
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`. |
+| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
-| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; no framework crates. |
+| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; no framework crates. |
 | Support | Desktop runs, Android APKs and iOS simulator runs; device signing and store packaging are not yet supported. |

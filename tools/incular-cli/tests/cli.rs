@@ -351,3 +351,24 @@ fn device_is_picked_from_adb_devices() {
         "abc"
     );
 }
+
+#[test]
+fn add_needs_a_component_and_update_does_not() {
+    assert!(parse(&["add"]).is_err());
+    let Command::Add(add) = parse(&["add", "button", "dialog", "-p", "demo"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected add");
+    };
+    assert_eq!(add.items, ["button", "dialog"]);
+    assert!(!add.overwrite);
+    let Command::Update(update) = parse(&["update", "--registry", "../registry"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected update");
+    };
+    assert!(update.items.is_empty());
+    assert_eq!(update.registry.registry.as_deref(), Some("../registry"));
+}

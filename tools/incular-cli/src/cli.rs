@@ -58,6 +58,17 @@ pub enum Command {
     /// Build and start the app on this computer and patch code edits into it
     /// while it runs, under `dx serve --hot-patch`.
     HotRun(HotRunArgs),
+    /// Copy components from the registry into the app, where they are yours
+    /// to change.
+    Add(AddArgs),
+    /// List the components in the registry.
+    Search(SearchArgs),
+    /// Print a component's example and source without adding it.
+    View(ViewArgs),
+    /// Show how the app's components differ from the registry's.
+    Diff(DiffArgs),
+    /// Bring components you have not changed up to date.
+    Update(UpdateArgs),
     /// Show the app `cargo incular` would build here, as Incular.toml and
     /// the package resolve.
     Info(InfoArgs),
@@ -271,6 +282,74 @@ pub struct HotRunArgs {
     /// Arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
+}
+
+/// Which registry.
+#[derive(Debug, Args)]
+pub struct RegistryArgs {
+    /// An https:// URL or a directory [default: registry.url in
+    /// Incular.toml, else Incular's own].
+    #[arg(long, value_name = "URL|DIR", env = "INCULAR_REGISTRY")]
+    pub registry: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AddArgs {
+    /// Components, like `button dialog`; see `cargo incular search`.
+    #[arg(required = true, value_name = "NAME")]
+    pub items: Vec<String>,
+    /// Replace files that you changed or wrote yourself.
+    #[arg(long)]
+    pub overwrite: bool,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    #[command(flatten)]
+    pub which: AppSelection,
+}
+
+#[derive(Debug, Args)]
+pub struct SearchArgs {
+    /// Words the name or description must have.
+    #[arg(value_name = "WORD")]
+    pub words: Vec<String>,
+    /// Include the shared code that components bring in.
+    #[arg(long)]
+    pub all: bool,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ViewArgs {
+    #[arg(value_name = "NAME")]
+    pub item: String,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// Components [default: all that are installed].
+    #[arg(value_name = "NAME")]
+    pub items: Vec<String>,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    #[command(flatten)]
+    pub which: AppSelection,
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateArgs {
+    /// Components [default: all that are installed].
+    #[arg(value_name = "NAME")]
+    pub items: Vec<String>,
+    /// Replace files that you changed too.
+    #[arg(long)]
+    pub overwrite: bool,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    #[command(flatten)]
+    pub which: AppSelection,
 }
 
 #[derive(Debug, Args)]
