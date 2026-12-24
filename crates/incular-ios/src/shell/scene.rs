@@ -1,7 +1,8 @@
 //! The application and scene delegates.
 
 use super::{
-    CONTROLLER, controller::IncularViewController, environment, view::IncularView, with_shell,
+    CONTROLLER, controller::IncularViewController, environment, launch, view::IncularView,
+    with_shell,
 };
 use incular_platform::AppLifecycleState;
 use objc2::{
@@ -120,6 +121,11 @@ define_class!(
             // Before the window shows: UIKit asks the delegate for it.
             self.ivars().replace(Some(window.clone()));
             window.makeKeyAndVisible();
+            // UIKit has put the view in by now, and draws neither before this
+            // returns.
+            if super::view().is_some_and(|shown| std::ptr::eq(&*shown, &*view)) {
+                launch::cover(&window, mtm);
+            }
             environment::refresh();
         }
 

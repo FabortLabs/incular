@@ -16,6 +16,7 @@ mod controller;
 mod environment;
 mod feedback;
 mod keyboard;
+mod launch;
 mod platform_views;
 mod pointers;
 mod scene;
@@ -115,6 +116,7 @@ impl IosShell {
                 .into_iter()
                 .map(Effect::NativeView),
         );
+        effects.extend(engine.take_first_frame().then_some(Effect::FirstFrame));
         effects.extend(accessibility::sync(engine));
         effects
     }
@@ -136,6 +138,8 @@ enum Effect {
     NativeView(PlatformViewCommand),
     /// Tells the engine when a native view took the focus.
     NativeFocus,
+    /// Takes the launch screen away.
+    FirstFrame,
     Accessibility(ElementChanges),
 }
 
@@ -161,6 +165,7 @@ impl Effect {
             Self::LiveText => text_input::start_live_text(),
             Self::NativeView(command) => platform_views::apply(&command),
             Self::NativeFocus => platform_views::report_focus(),
+            Self::FirstFrame => launch::uncover(),
             Self::Accessibility(changes) => accessibility::apply(changes),
         }
     }

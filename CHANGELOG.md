@@ -279,6 +279,9 @@ a version and date when publishing.
 - Screen readers and other accessibility tools can tap a Material text field
   to edit it, and tapping it again brings back a keyboard that was closed.
 
+- On iOS, the launch screen that `UILaunchScreen` describes stays until the
+  app has something to show, instead of an empty window in between.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
