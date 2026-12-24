@@ -1,4 +1,5 @@
 use crate::display_list::ImageSampling;
+use incular_core::compact_sort::CompactSort as _;
 use incular_core::finite_or_zero;
 use incular_core::{Color, IdGenerator, Lerp, Offset, Rect};
 use std::sync::Arc;
@@ -101,7 +102,7 @@ impl GradientStops {
                 0.
             };
         }
-        stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        stops.compact_sort_by(|a, b| a.offset.total_cmp(&b.offset));
         if stops.is_empty() {
             stops.push(GradientStop {
                 offset: 0.,

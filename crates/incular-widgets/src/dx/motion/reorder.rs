@@ -12,6 +12,7 @@
 //!     .reorderable(move |mv: Move<TaskId>| tasks.update(|v| mv.apply(v, |t| t.id)));
 //! ```
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -557,7 +558,7 @@ impl<K: Clone + PartialEq + 'static> Core<K> {
             .filter(|item| item.list.get() == list)
             .filter_map(|item| item.rect().map(|rect| (item.clone(), rect)))
             .collect();
-        items.sort_by(|a, b| reading_order(a.1, b.1));
+        items.compact_sort_by(|a, b| reading_order(a.1, b.1));
         items
     }
 

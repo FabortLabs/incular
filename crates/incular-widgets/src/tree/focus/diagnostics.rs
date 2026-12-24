@@ -1,5 +1,6 @@
 //! On-demand diagnostics of the mounted focus topology and notifications.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{collections::HashMap, fmt::Write as _, rc::Rc};
 
 use incular_gestures::FocusNode;
@@ -77,7 +78,7 @@ impl WidgetTree {
             .flat_map(|nodes| nodes.values())
             .filter(|binding| binding.node().parent().is_none())
             .collect();
-        roots.sort_unstable_by_key(|binding| binding.mount_sequence());
+        roots.compact_sort_by_key(|binding| binding.mount_sequence());
         let roots = roots
             .into_iter()
             .map(|binding| binding.node().clone())

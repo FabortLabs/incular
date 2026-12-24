@@ -293,7 +293,7 @@ impl WidgetTree {
                 .enumerate()
                 .map(|(index, build)| (build.element(), index as u32)),
         );
-        edges.sort_unstable_by_key(|&(parent, sequence, _)| (parent, sequence));
+        super::sort_edges(edges);
         first.clear();
         let mut cursor = 0;
         for index in 0..=builds.len() as u32 {
@@ -422,7 +422,7 @@ impl WidgetTree {
                     .map(|(parent, at, child)| (destination(parent), at, child)),
             );
         }
-        edges.sort_by_key(|&(parent, sequence, _)| (parent, sequence));
+        super::sort_edges(edges);
         for (sequence, edge) in edges.iter_mut().enumerate() {
             edge.1 = sequence as u32;
         }
@@ -786,7 +786,7 @@ fn absorb(parent: &mut SemanticBuild, part: SemanticBuild) {
     if !from.custom_actions.is_empty() {
         let mut custom = std::mem::take(&mut to.custom_actions).into_vec();
         custom.extend(from.custom_actions);
-        custom.sort_unstable_by_key(|id| id.0);
+        custom.sort_unstable();
         custom.dedup();
         to.custom_actions = custom.into_boxed_slice();
     }

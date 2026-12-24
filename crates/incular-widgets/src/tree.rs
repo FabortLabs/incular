@@ -4,6 +4,7 @@
 //! mutable layout/paint state. Reconciliation only examines direct children of
 //! the element being updated.
 
+use incular_core::compact_sort::CompactSort as _;
 use incular_core::recursion::with_recursive_tree_stack;
 use incular_core::time::Instant;
 use std::{
@@ -2358,9 +2359,9 @@ pub struct WidgetTree {
     /// The pending boundary being laid out apart from its parent. Layout
     /// marks from below stop here.
     flushing_layout_boundary: Option<RenderObjectId>,
-    layout_checks: FastHashMap<RenderObjectId, layout::dependencies::Checks>,
     /// The builders whose layout is running, outermost first.
     builder_layouts: Vec<layout::BuilderLayout>,
+    layout_checks: FastHashMap<RenderObjectId, layout::dependencies::Checks>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
     compositor_initialized: bool,
@@ -2675,17 +2676,17 @@ fn sort_focus_members(
         FocusTraversalPolicyKind::ReadingOrder => {
             // Flutter's band-based reading order, read from registration order
             // so that ties keep widget order.
-            members.sort_by_key(|member| member.representative_sequence());
+            members.compact_sort_by_key(|member| member.representative_sequence());
             focus_reading_order::sort_members(tree, members);
         }
         FocusTraversalPolicyKind::Ordered | FocusTraversalPolicyKind::OrderedWithWidgetOrder => {
             // The secondary policy establishes the stable ordering of
             // members with equal or absent explicit orders.
-            members.sort_by_key(|member| member.representative_sequence());
+            members.compact_sort_by_key(|member| member.representative_sequence());
             if policy == FocusTraversalPolicyKind::Ordered {
                 focus_reading_order::sort_members(tree, members);
             }
-            members.sort_by(|left, right| {
+            members.compact_sort_by(|left, right| {
                 match (left.representative_order(), right.representative_order()) {
                     (Some(left), Some(right)) => left.compare(right),
                     (Some(_), None) => std::cmp::Ordering::Less,

@@ -4,6 +4,7 @@ use crate::cache_budget::AdaptiveBudget;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::glyphs::GlyphInstanceMap;
+use incular_core::compact_sort::CompactSort as _;
 use incular_core::fast_hash::FastHashMap;
 use std::collections::BTreeMap;
 use std::hash::Hash;
@@ -700,7 +701,7 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
             })
             .collect();
         // Prefer recent entries; an oversized outlier cannot evict the rest.
-        charged.sort_unstable_by_key(|(_, frame, bytes)| (std::cmp::Reverse(*frame), *bytes));
+        charged.compact_sort_by_key(|(_, frame, bytes)| (std::cmp::Reverse(*frame), *bytes));
         let mut free = limit;
         let before = self.len();
         for (key, _, bytes) in charged {

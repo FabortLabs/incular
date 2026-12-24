@@ -1,5 +1,6 @@
 //! Row-major table layout descriptor.
 
+use incular_core::compact_sort::CompactSort as _;
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
 
@@ -252,7 +253,7 @@ impl Table {
             return Err(SparseTableError::NoColumns);
         }
         let mut cells = cells.into_iter().collect::<Vec<_>>();
-        cells.sort_unstable_by_key(|(row, column, _)| (*row, *column));
+        cells.compact_sort_by_key(|(row, column, _)| (*row, *column));
         let mut slots = Vec::with_capacity(cells.len());
         let mut children = Vec::with_capacity(cells.len());
         for (row, column, child) in cells {

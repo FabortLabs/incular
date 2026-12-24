@@ -6,6 +6,7 @@
 //! a bound, the remaining delta is handed to the inner controller and then to
 //! parent controllers exactly once.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -916,7 +917,7 @@ impl<T> DraggableScrollableSheet<T> {
         sizes.retain(|size| {
             size.is_finite() && *size >= self.min_child_size && *size <= self.max_child_size
         });
-        sizes.sort_by(f32::total_cmp);
+        sizes.compact_sort_by(f32::total_cmp);
         sizes.dedup_by(|left, right| (*left - *right).abs() <= 1.0e-6);
         self.strict_snap = false;
         self.snap = DraggableSnap {
@@ -1449,7 +1450,7 @@ impl DraggableScrollableState {
         points.push(state.extent.min_size);
         points.extend(state.snap.sizes.iter().copied());
         points.push(state.extent.max_size);
-        points.sort_by(f32::total_cmp);
+        points.compact_sort_by(f32::total_cmp);
         points.dedup_by(|left, right| (*left - *right).abs() <= 1.0e-6);
         let current = state.extent.current_size;
         let target = if velocity > 0.0 {

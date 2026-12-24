@@ -464,7 +464,7 @@ impl LayerTree {
         let mut repaints = std::mem::take(&mut self.reuse.repaints);
         let mut ranges = std::mem::take(&mut self.reuse.repaint_ranges);
         if repaints.len() > 1 {
-            repaints.sort_unstable_by_key(|id| id.raw());
+            repaints.sort_unstable();
             repaints.dedup();
         }
         // A slot at rest is demoted by the structural flattens it sits

@@ -4,6 +4,7 @@
 //! (`rendering/flow.dart`), plus `PositionedDirectional` and
 //! `IgnoreBaseline`.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     any::Any,
     cell::{Cell, RefCell},
@@ -615,7 +616,7 @@ pub(crate) fn perform_multi_child_layout(
         return Ok(offsets);
     }
     let mut missing: Vec<_> = ids.iter().filter(|(_, index)| !laid_out[**index]).collect();
-    missing.sort_unstable_by_key(|(_, index)| **index);
+    missing.compact_sort_by_key(|(_, index)| **index);
     Err(missing.into_iter().map(|(id, _)| id.clone()).collect())
 }
 

@@ -4371,7 +4371,7 @@ impl WidgetTree {
                 (point.element == element && selection_member_index(entries, point).is_some())
                     .then_some(TextSelection::collapsed(point.byte))
             }));
-            ranges.sort_by_key(|selection| (selection.start(), selection.end()));
+            ranges.compact_sort_by_key(|selection| (selection.start(), selection.end()));
             ranges.dedup();
         }
         ranges

@@ -5,6 +5,7 @@
 //! with any editor that uses a [`TextEditingController`].  This keeps form
 //! state independent of a particular retained render node.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     any::Any,
     cell::{Cell, OnceCell, RefCell},
@@ -668,7 +669,7 @@ fn live_form_fields(registry: &RefCell<FormRegistry>) -> Vec<LiveField> {
         .iter()
         .filter_map(|(id, field)| field.upgrade().map(|field| (*id, field)))
         .collect();
-    fields.sort_unstable_by_key(|(id, _)| *id);
+    fields.compact_sort_by_key(|(id, _)| *id);
     fields
 }
 

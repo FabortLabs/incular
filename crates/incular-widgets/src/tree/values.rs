@@ -82,7 +82,7 @@ pub enum ElementRenderLookupError {
     Unmounted { element: ElementId },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RenderObjectId(pub(crate) ArenaId);
 /// Diagnostic presentation of an IndexedStack child, not a mount state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,3 +1,4 @@
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     ops::{Add, Sub},
     rc::Rc,
@@ -1091,7 +1092,7 @@ impl GestureCallbacks {
     /// Replaces the device allowlist. The order of the input is immaterial.
     pub fn set_supported_devices(&mut self, kinds: impl IntoIterator<Item = PointerDeviceKind>) {
         let mut kinds: Vec<_> = kinds.into_iter().collect();
-        kinds.sort_unstable_by_key(|kind| *kind as u8);
+        kinds.compact_sort_by_key(|kind| *kind as u8);
         kinds.dedup();
         self.supported_devices = Some(kinds.into());
     }

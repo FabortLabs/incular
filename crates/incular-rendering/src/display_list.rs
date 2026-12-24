@@ -10,6 +10,7 @@ use crate::gradients::Brush;
 use crate::paint::{Border, FillRule, LineCap, Paint, PaintStyle, Stroke};
 use crate::paths::Path;
 use incular_config::Axis;
+use incular_core::compact_sort::CompactSort as _;
 use incular_core::{Color, IdGenerator, Matrix4, Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
 use std::{borrow::Cow, num::NonZeroU64, sync::Arc};
@@ -1522,7 +1523,7 @@ impl DisplayList {
                 .iter_mut()
                 .filter_map(|(order, entry)| order.map(|order| (order, std::mem::take(entry))))
                 .collect::<Vec<_>>();
-            raised.sort_by_key(|(order, _)| *order);
+            raised.compact_sort_by_key(|(order, _)| *order);
             let mut raised = raised.into_iter();
             for (order, mut entry) in slots {
                 if order.is_some() {

@@ -14,7 +14,7 @@ impl TableSemanticWrappers {
     }
 
     fn retain_current(&mut self, kept: &mut [SemanticNodeId]) -> bool {
-        kept.sort_unstable_by_key(|id| id.0);
+        kept.sort_unstable();
         self.rows.retain(|_, id| contains_sorted(kept, *id));
         self.cells.retain(|_, id| contains_sorted(kept, *id));
         !self.rows.is_empty() || !self.cells.is_empty()

@@ -19,6 +19,7 @@
 //! input keep reaching the canvas. An explicitly opaque node receives
 //! pointer events through its semantic overlay.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -417,7 +418,7 @@ fn refresh_named_traversal(window: WindowId, semantics: &mut WindowSemantics) {
             sources.push((id, name, &node.element));
         }
     }
-    sources.sort_by(|(left_id, _, left), (right_id, _, right)| {
+    sources.compact_sort_by(|(left_id, _, left), (right_id, _, right)| {
         use std::cmp::Ordering;
         use web_sys::Node;
         let position = left.compare_document_position(right);

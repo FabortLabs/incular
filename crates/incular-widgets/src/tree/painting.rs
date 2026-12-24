@@ -3400,7 +3400,7 @@ impl WidgetTree {
         }
         // Stable sort retains paint traversal among edges and among equal
         // areas. The primary key is edge priority; other hits sort by area.
-        candidates.sort_by(|(_, edge_a, area_a, _), (_, edge_b, area_b, _)| {
+        candidates.compact_sort_by(|(_, edge_a, area_a, _), (_, edge_b, area_b, _)| {
             edge_b.cmp(edge_a).then_with(|| {
                 if *edge_a && *edge_b {
                     std::cmp::Ordering::Equal
@@ -4231,7 +4231,7 @@ impl WidgetTree {
                 .iter()
                 .filter_map(|id| self.elements.get(id.0).map(|element| element.render)),
         );
-        renders.sort_unstable_by_key(|render| render.0);
+        renders.sort_unstable();
         ScrollViewRenders { renders, next: 0 }
     }
 

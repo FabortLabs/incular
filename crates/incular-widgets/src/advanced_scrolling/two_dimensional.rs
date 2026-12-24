@@ -7,6 +7,7 @@
 //! are rectangular, each child receives a two-axis constraint, and hit tests
 //! use the same physical offsets as painting.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     any::Any,
     collections::{BTreeMap, btree_map::Entry},
@@ -1723,7 +1724,7 @@ impl<T> TwoDimensionalViewport<T> {
             })
             .collect::<Vec<_>>();
         // Vicinities are unique, so an unstable sort yields the same order.
-        children.sort_unstable_by(|left, right| match self.main_axis {
+        children.compact_sort_by(|left, right| match self.main_axis {
             Axis::Horizontal => left
                 .vicinity
                 .x_index

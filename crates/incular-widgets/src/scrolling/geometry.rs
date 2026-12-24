@@ -1,5 +1,6 @@
 use super::*;
 use incular_config::{AxisDirection, TextDirection};
+use incular_core::compact_sort::CompactSort as _;
 use std::{any::Any, cell::OnceCell};
 
 /// Amount of offscreen content a scroll viewport caches on each side.
@@ -145,7 +146,7 @@ pub(crate) fn sliver_paint_slots(ids: &[SliverChildId]) -> Option<Box<[usize]>> 
         return None;
     }
     let mut slots: Vec<usize> = (0..ids.len()).collect();
-    slots.sort_by_key(|slot| std::cmp::Reverse(ids[*slot].scope()));
+    slots.compact_sort_by_key(|slot| std::cmp::Reverse(ids[*slot].scope()));
     Some(slots.into_boxed_slice())
 }
 

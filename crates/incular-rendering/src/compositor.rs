@@ -44,7 +44,7 @@ fn active_stretch_viewport(strength: f32, size: Size) -> Option<Rect> {
 
 /// Opaque retained compositor identity. It uses the core generational arena so
 /// an ID for a removed layer can never select a later, unrelated layer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LayerId(ArenaId);
 
 /// Widget ownership of an independently composited layer in a debug build.
@@ -2230,7 +2230,7 @@ impl LayerTree {
         }
         // Every adopted child belongs to precisely one scene branch.
         // Process each old parent once, even when moving many siblings.
-        previous_parents.sort_unstable_by_key(|parent| parent.raw());
+        previous_parents.sort_unstable();
         previous_parents.dedup();
         for old in previous_parents {
             let Some(parent) = self.layers.get_mut(old.0) else {
@@ -3434,7 +3434,7 @@ impl LayerTree {
                     })
             })
             .collect::<Vec<_>>();
-        retired.sort_unstable_by_key(|id| id.raw());
+        retired.sort_unstable();
         out.set_retired_opacity_sources(retired);
         // The scratch buffer is gone while a reader still holds the list it
         // was published as; size its replacement from the previous scene.

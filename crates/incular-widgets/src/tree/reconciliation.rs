@@ -4719,7 +4719,7 @@ impl WidgetTree {
         // Controller dispatch is stop-on-true. Register the deepest wrapper
         // first so an inner listener gets first refusal, matching bubbling up
         // through Flutter's notification tree.
-        listeners.sort_by_key(|(_, _, depth)| std::cmp::Reverse(*depth));
+        listeners.compact_sort_by_key(|(_, _, depth)| std::cmp::Reverse(*depth));
         let leading = if listeners.is_empty() {
             FastHashSet::default()
         } else {
@@ -5389,7 +5389,7 @@ impl WidgetTree {
         if let Some(index) = vertical_use {
             drains.push((1, index));
         }
-        drains.sort_by_key(|drain| std::cmp::Reverse(drain.1));
+        drains.compact_sort_by_key(|drain| std::cmp::Reverse(drain.1));
         for (axis, index) in drains {
             moved[axis] = Some(stored.remove(index));
         }

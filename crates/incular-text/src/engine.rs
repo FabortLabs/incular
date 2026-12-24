@@ -13,6 +13,7 @@ use icu_segmenter::GraphemeClusterSegmenter;
 pub use incular_assets::FontId;
 use incular_assets::{FontBytes, FontHandle};
 use incular_config::TextDirection;
+use incular_core::compact_sort::CompactSort as _;
 use incular_core::fast_hash::{FastHashMap, FastHasher};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{GlyphPosition, GlyphRun};
@@ -177,7 +178,7 @@ impl TextLine {
         }
         if !ordered {
             // Out-of-order clusters can bridge gaps between earlier intervals.
-            spans.sort_by(|left, right| left.0.total_cmp(&right.0));
+            spans.compact_sort_by(|left, right| left.0.total_cmp(&right.0));
             spans.dedup_by(|next, last| {
                 if next.0 > last.1 {
                     return false;
@@ -753,7 +754,7 @@ impl TextLayout {
         }
         let indexed = self.font_run_index.get_or_init(|| {
             let mut indexes: Vec<_> = (0..self.font_runs.len()).collect();
-            indexes.sort_unstable_by_key(|&index| self.font_runs[index].range.start);
+            indexes.compact_sort_by_key(|&index| self.font_runs[index].range.start);
             Box::new(FontRunIndex {
                 source: self.font_runs.clone(),
                 indexes: indexes.into(),
@@ -871,7 +872,7 @@ impl TextLayout {
         // Keep coincident stops in visual cluster order: the left glyph's
         // trailing stop precedes the right glyph's leading stop, regardless
         // of which has the smaller logical byte offset.
-        positions[first..].sort_by(|left, right| left.x.total_cmp(&right.x));
+        positions[first..].compact_sort_by(|left, right| left.x.total_cmp(&right.x));
     }
 }
 
@@ -3006,7 +3007,7 @@ impl TextEngine {
                     })
                     .collect()
             };
-            line_boxes.sort_by(|a, b| a.rect.origin.x.total_cmp(&b.rect.origin.x));
+            line_boxes.compact_sort_by(|a, b| a.rect.origin.x.total_cmp(&b.rect.origin.x));
             let range = if range.start > range.end && !line_boxes.is_empty() {
                 // Parley has no glyph byte range on a line made entirely of
                 // boxes. Use the actual object replacement characters in
@@ -3685,7 +3686,7 @@ fn fitting_source_end(line: &TextLine, max_width: f32) -> usize {
         return fit(line.clusters.iter(), line.start, max_width);
     }
     let mut logical = line.clusters.iter().collect::<Vec<_>>();
-    logical.sort_unstable_by_key(|cluster| cluster.start);
+    logical.compact_sort_by_key(|cluster| cluster.start);
     fit(logical, line.start, max_width)
 }
 

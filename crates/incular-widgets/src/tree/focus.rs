@@ -785,7 +785,7 @@ impl WidgetTree {
         }
         // Arena slots are reused and are not necessarily in mount order.
         // Keep already linked siblings in place; append only the changes.
-        changed_parents.sort_unstable_by_key(|(sequence, _, _)| *sequence);
+        changed_parents.compact_sort_by_key(|(sequence, _, _)| *sequence);
         // Remove the outgoing edges first. Reversing a valid edge must
         // not be rejected as a cycle through the stale opposite link.
         for &(_, node, _) in &changed_parents {
@@ -2986,7 +2986,7 @@ impl WidgetTree {
                 .collect();
             // The last eligible request owns primary focus; earlier
             // requests still update the scopes they touched.
-            requests.sort_unstable_by_key(|(age, _, _)| std::cmp::Reverse(*age));
+            requests.compact_sort_by_key(|(age, _, _)| std::cmp::Reverse(*age));
             for &(_, target, _) in &requests {
                 self.record_hosted_focus_history(target);
             }

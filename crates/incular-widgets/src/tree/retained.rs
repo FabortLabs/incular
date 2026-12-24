@@ -1904,7 +1904,7 @@ impl WidgetTree {
                 .iter()
                 .map(|&index| entries[index].clone())
                 .collect::<Vec<_>>();
-            siblings.sort_by_key(|entry| entry.1.show_order);
+            siblings.compact_sort_by_key(|entry| entry.1.show_order);
             for (index, entry) in slots.into_iter().zip(siblings) {
                 entries[index] = entry;
             }

@@ -1517,7 +1517,10 @@ impl Application {
                     .as_ref()
                     .is_some_and(|route| Rc::ptr_eq(route, &scope))
             });
-            candidates.sort_by(|left, right| left.2.total_cmp(&right.2));
+            incular_core::compact_sort::CompactSort::compact_sort_by(
+                candidates.as_mut_slice(),
+                |left, right| left.2.total_cmp(&right.2),
+            );
         }
         candidates
             .into_iter()

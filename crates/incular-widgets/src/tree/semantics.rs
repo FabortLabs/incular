@@ -584,7 +584,7 @@ impl AttachedNodes {
 
     fn contains(&mut self, id: SemanticNodeId) -> bool {
         if !self.sorted {
-            self.ids.sort_unstable_by_key(|id| id.0);
+            self.ids.sort_unstable();
             self.sorted = true;
         }
         contains_sorted(&self.ids, id)
@@ -1517,7 +1517,7 @@ impl WidgetTree {
         }
         // Edges were recorded in visit order, so sorting by parent keeps
         // each child list in logical order. Top-level edges sort last.
-        edges.sort_unstable_by_key(|&(parent, sequence, _)| (parent, sequence));
+        sort_edges(edges);
         let same_order_inputs =
             std::mem::replace(order_inputs_epoch, self.tracked.semantic_order_epoch)
                 == self.tracked.semantic_order_epoch;
@@ -1677,7 +1677,7 @@ impl WidgetTree {
         // Synthetic table wrappers and paragraph ranges have no element edges.
         // Keep the IDs they reused out of the detached-subtree sweep.
         if !synthetic_changes.dropped.is_empty() {
-            synthetic_changes.dropped.sort_unstable_by_key(|id| id.0);
+            synthetic_changes.dropped.sort_unstable();
             attached
                 .ids
                 .retain(|id| !contains_sorted(&synthetic_changes.dropped, *id));
@@ -2987,7 +2987,7 @@ impl WidgetTree {
                     actions.push(kind);
                 }
             }
-            merged.custom_actions.sort_unstable_by_key(|id| id.0);
+            merged.custom_actions.sort_unstable();
             merged.custom_actions.dedup();
             state.custom_actions = merged.custom_actions.into_boxed_slice();
             if merged.has_custom_callback {
@@ -3285,7 +3285,7 @@ impl WidgetTree {
             })
         };
         if group.iter().any(is_route_barrier) {
-            group.sort_by_key(is_route_barrier);
+            group.compact_sort_by_key(is_route_barrier);
         }
     }
 
@@ -3445,7 +3445,7 @@ impl WidgetTree {
             }
             if self.element_sort_key(group[run_start].2).is_some() {
                 // A stable sort keeps widget order among equal keys.
-                group[run_start..run_end].sort_by(|a, b| {
+                group[run_start..run_end].compact_sort_by(|a, b| {
                     let a = self.element_sort_key(a.2).expect("keyed sort run");
                     let b = self.element_sort_key(b.2).expect("keyed sort run");
                     a.compare_to(b).expect("compatible semantic sort run")
@@ -6230,6 +6230,12 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
             }
         }
     }
+}
+
+/// Sorts semantic edges, `(parent, sequence, child)`, by parent and then in
+/// logical order. Edges of one parent and sequence keep their order.
+fn sort_edges(edges: &mut [(u32, u32, ElementId)]) {
+    edges.sort_by_key(|&(parent, sequence, _)| (parent, sequence));
 }
 
 fn contains_sorted(ids: &[SemanticNodeId], id: SemanticNodeId) -> bool {

@@ -5,6 +5,7 @@ use crate::scrolling::{
 };
 use incular_animation::{AnimationStyle, Curve};
 use incular_core::Rect;
+use incular_core::compact_sort::CompactSort as _;
 use std::{collections::VecDeque, fmt, num::NonZeroUsize};
 
 const DEFAULT_TREE_ROW_EXTENT: f32 = 40.0;
@@ -1136,7 +1137,7 @@ impl<T: 'static> RenderSliver for TreeRenderSliver<T> {
                     .map(|position| (position, animation.clip_key))
             })
             .collect::<Vec<_>>();
-        boundaries.sort_unstable_by_key(|&(position, _)| position);
+        boundaries.compact_sort_by_key(|&(position, _)| position);
         let mut clips = boundaries
             .iter()
             .enumerate()

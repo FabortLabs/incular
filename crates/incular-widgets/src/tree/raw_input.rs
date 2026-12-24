@@ -287,7 +287,7 @@ impl WidgetTree {
             .collect();
         // A delayed frame may cover more than one deadline. Visiting in hit
         // order could give a later hold priority over an earlier tap.
-        due.sort_by_key(|deadline| deadline.when);
+        due.compact_sort_by_key(|deadline| deadline.when);
         let mut previous_cutoff = None;
         for RawGestureDeadline {
             when,

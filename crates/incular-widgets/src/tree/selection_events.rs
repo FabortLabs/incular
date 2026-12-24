@@ -94,7 +94,7 @@ impl WidgetTree {
             (Some(index), false) => bindings[index].links = links,
             (None, false) => {
                 bindings.push(ParagraphHandleBinding { range, links });
-                bindings.sort_by_key(|binding| binding.range.start);
+                bindings.compact_sort_by_key(|binding| binding.range.start);
             }
             (None, true) => unreachable!(),
         }

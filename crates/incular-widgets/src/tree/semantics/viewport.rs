@@ -91,7 +91,7 @@ impl WidgetTree {
                 Some((std::cmp::Reverse(rank), sequence, id))
             })
             .collect();
-        physical.sort_unstable_by_key(|&(rank, sequence, _)| (rank, sequence));
+        physical.compact_sort_by_key(|&(rank, sequence, _)| (rank, sequence));
         if physical.len() != children.len()
             || physical
                 .iter()

@@ -1,6 +1,7 @@
 use super::sliver_descriptors::CrossAxisGroupRenderSliver;
 use super::sliver_fade::AnimatedOpacityRenderSliver;
 use super::*;
+use incular_core::compact_sort::CompactSort as _;
 use incular_core::finite_non_negative;
 use incular_scroll::FixedExtentSliverMetrics;
 use std::any::Any;
@@ -6776,7 +6777,7 @@ impl SequenceViewportDelegate {
             }
             // Keep each sliver's children together in sliver order, as the
             // paint and semantics walks expect.
-            children.sort_by_key(|child: &SliverChildLayout| child.id.scope());
+            children.compact_sort_by_key(|child: &SliverChildLayout| child.id.scope());
         }
         let forward_overlap = if has_reverse {
             0.
@@ -6817,7 +6818,7 @@ impl SequenceViewportDelegate {
 impl SliverViewportDelegate for SequenceViewportDelegate {
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.sequence.borrow().packed_grids(out);
-        out.sort_unstable_by_key(|grid| grid.path.scope_path());
+        out.compact_sort_by_key(|grid| grid.path.scope_path());
     }
 
     fn single_sliver_mounts_prepended_children_in_reverse(&self) -> bool {

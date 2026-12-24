@@ -10,6 +10,7 @@ use accesskit::{
     NodeId, Rect as AccessKitRect, Role as AccessKitRole, TextPosition,
     TextSelection as AccessKitSelection, Toggled, Tree, TreeId, TreeUpdate,
 };
+use incular_core::compact_sort::CompactSort as _;
 use incular_core::{
     Offset, Rect, Size,
     fast_hash::FastHashMap,
@@ -57,7 +58,7 @@ fn removed_nodes<T>(
     let mut removed: Vec<_> = detached
         .filter(|id| tree.node(*id).is_none() && previous.contains_key(id))
         .collect();
-    removed.sort_unstable_by_key(|id| id.0);
+    removed.sort_unstable();
     removed.dedup();
     removed
 }
@@ -351,7 +352,7 @@ impl MobileAccessibilityProjection {
             };
             changed.push((native_id, node));
         }
-        changed.sort_unstable_by_key(|&(native_id, _)| native_id);
+        changed.compact_sort_by_key(|&(native_id, _)| native_id);
         let removed = removed_nodes(
             tree,
             &self.previous,
@@ -1069,7 +1070,7 @@ impl AccessKitProjection {
             }
         }
         // Native ids are unique per node, so an unstable sort is deterministic here.
-        changed.sort_unstable_by_key(|&(native_id, _)| native_id.0);
+        changed.compact_sort_by_key(|&(native_id, _)| native_id.0);
         for &(native_id, semantic) in &changed {
             nodes.push((
                 native_id,

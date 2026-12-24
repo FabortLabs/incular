@@ -1,6 +1,7 @@
 //! Flutter reading-order traversal: the horizontal band uses the nearest
 //! common Directionality; adjacent runs then follow their own direction.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::cmp::Ordering;
 
 use super::{ElementId, FocusTraversalMember, Rect, TextDirection, WidgetTree};
@@ -84,7 +85,7 @@ fn pick_top_band(unplaced: &[Entry]) -> usize {
                 .all(|(_, other)| other.ancestors.iter().any(|scope| scope.id == ancestor.id))
         })
         .map_or(first.direction, |scope| scope.direction);
-    band.sort_by(|(_, a), (_, b)| sort_horizontal(a.bounds, b.bounds, common));
+    band.compact_sort_by(|(_, a), (_, b)| sort_horizontal(a.bounds, b.bounds, common));
 
     let mut winning_run: Option<(f32, usize)> = None;
     for run in band.chunk_by(|(_, a), (_, b)| a.direction == b.direction) {
@@ -159,7 +160,7 @@ pub(super) fn sort_members(tree: &WidgetTree, members: &mut Vec<FocusTraversalMe
             }
         })
         .collect();
-    entries.sort_by(|a, b| a.bounds.origin.y.total_cmp(&b.bounds.origin.y));
+    entries.compact_sort_by(|a, b| a.bounds.origin.y.total_cmp(&b.bounds.origin.y));
     // Place members in the buffer itself: the pick is always in the leading
     // band, so moving it to the front of the unplaced rest shifts only the
     // band members before it, however many rows follow.

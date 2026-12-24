@@ -1,5 +1,6 @@
 //! Optional touch-only sampling at the retained runtime's frame clock.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::time::Duration;
 
 use incular_core::{PointerDeviceKind, time::Instant};
@@ -87,6 +88,6 @@ impl TouchResampling {
         }
         // Flushing a multi-contact queue should keep original time order,
         // with stable ordering for equal timestamps within a contact.
-        self.ready.sort_by_key(|event| event.time);
+        self.ready.compact_sort_by_key(|event| event.time);
     }
 }

@@ -8,6 +8,7 @@ mod caching_iterable;
 mod change_notifier;
 pub mod collections;
 mod color_swatch;
+pub mod compact_sort;
 mod compute;
 mod context;
 pub mod debug_double;

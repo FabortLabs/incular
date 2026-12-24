@@ -4,6 +4,7 @@
 
 use super::prelude::*;
 use super::resources::SharedGpuContext;
+use incular_core::compact_sort::CompactSort as _;
 
 /// One named consumer of GPU-side memory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,7 +75,7 @@ impl GpuAllocatorSummary {
 
 /// Largest first; equal sizes order by name so reports are stable.
 pub(crate) fn sort_largest_first(entries: &mut [GpuMemoryEntry]) {
-    entries.sort_by(|left, right| {
+    entries.compact_sort_by(|left, right| {
         right
             .bytes
             .cmp(&left.bytes)

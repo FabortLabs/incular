@@ -710,6 +710,13 @@ a version and date when publishing.
   switches and checkboxes no longer keep a theme of their own, and
   `Button::build_shared` builds a button without copying it or the theme.
 
+- The web Counter has 250 KB (2.5%) less code. The framework's rarely long
+  lists share one sort instead of compiling one for each kind of element, and
+  the three places that read glyph outlines share one copy of the font code.
+  `incular_core::compact_sort::CompactSort` is that sort, for applications
+  that want the same. `LayerId`, `SemanticNodeId` and
+  `CustomSemanticsActionId` now implement `Ord`.
+
 - Building a page no longer climbs to the top of the window once for every
   builder on it. Switching between two pages of the Material gallery takes
   2.4% fewer instructions.

@@ -1,6 +1,7 @@
 //! Spatial defaults for sibling semantics traversal.
 
 use super::{CoreTransform, ElementId, Offset, Size, TextDirection};
+use incular_core::compact_sort::CompactSort as _;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TraversalItem {
@@ -63,7 +64,7 @@ pub(super) fn known_places(
 /// Divide siblings into vertically overlapping groups; within a row,
 /// partition horizontally overlapping knots and order them by direction.
 pub(super) fn order(items: &mut [TraversalItem], direction: TextDirection) {
-    items.sort_unstable_by(|a, b| {
+    items.compact_sort_by(|a, b| {
         a.leading
             .y
             .total_cmp(&b.leading.y)
@@ -79,7 +80,7 @@ pub(super) fn order(items: &mut [TraversalItem], direction: TextDirection) {
 }
 
 fn order_row(row: &mut [TraversalItem], direction: TextDirection) {
-    row.sort_unstable_by(|a, b| {
+    row.compact_sort_by(|a, b| {
         a.leading.x.total_cmp(&b.leading.x).then_with(|| {
             a.leading
                 .y
@@ -145,7 +146,7 @@ fn order_knot(knot: &mut [TraversalItem], direction: TextDirection) {
         }
     }
     let mut starts = (0..knot.len()).collect::<Vec<_>>();
-    starts.sort_unstable_by(|&a, &b| {
+    starts.compact_sort_by(|&a, &b| {
         knot[b]
             .top_left
             .y

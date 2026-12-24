@@ -43,6 +43,7 @@
 //! | Successful-but-stale | recaptured/none | older | true | once per rev | follow-up → consumed |
 //! | Detached | kept (own) | frozen | own tree only | own claims | reattach or drive standalone |
 
+use incular_core::compact_sort::CompactSort as _;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -1871,7 +1872,7 @@ impl RouteOutlet {
         drop(state);
         // Flutter flushes the history from the top down. Listeners on
         // completed additions must not depend on hash iteration order.
-        batch_completed.sort_unstable_by_key(|(index, _, _)| std::cmp::Reverse(*index));
+        batch_completed.compact_sort_by_key(|(index, _, _)| std::cmp::Reverse(*index));
         for (_, complete, controller) in batch_completed {
             if complete {
                 controller.set_value(1.0);

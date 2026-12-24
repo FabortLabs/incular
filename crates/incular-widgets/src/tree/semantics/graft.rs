@@ -327,7 +327,7 @@ impl WidgetTree {
                     .copied()
                     .map(|id| (sequence, id))
             }));
-            mapped.sort_unstable_by_key(|&(sequence, _)| sequence);
+            mapped.compact_sort_by_key(|&(sequence, _)| sequence);
         }
     }
 }

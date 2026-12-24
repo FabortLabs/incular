@@ -1,3 +1,4 @@
+use incular_core::compact_sort::CompactSort as _;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
@@ -1572,13 +1573,13 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
     // comparison for unordered floating-point coordinates.
     let ordered_tops = unplaced.iter().all(|item| rect(item).origin.y.is_finite());
     if ordered_tops {
-        unplaced.sort_by(by_top);
+        unplaced.compact_sort_by(by_top);
     }
     if ordered_tops && has_disjoint_rows(&unplaced, &rect) {
         // Every remaining member of a row overlaps its topmost member.
         // Removing any one of them can never bring the next row into band.
         for row in unplaced.chunk_by_mut(|a, b| rect(a).origin.y == rect(b).origin.y) {
-            row.sort_by(|a, b| {
+            row.compact_sort_by(|a, b| {
                 rect(a)
                     .origin
                     .x
@@ -1643,7 +1644,7 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
 // orders normally, and signed zeroes retain registration order.
 fn sort_coordinate_runs<T>(items: &mut [T], coordinate: impl Fn(&T) -> f32) {
     for run in items.split_mut(|item| coordinate(item).is_nan()) {
-        run.sort_by(|a, b| {
+        run.compact_sort_by(|a, b| {
             coordinate(a)
                 .partial_cmp(&coordinate(b))
                 .expect("NaN coordinates separate the runs")
@@ -1795,7 +1796,7 @@ fn directional_search(
             }
         })
         .collect();
-    eligible.sort_by(|&left, &right| {
+    eligible.compact_sort_by(|&left, &right| {
         main_center(left)
             .partial_cmp(&main_center(right))
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -1959,7 +1960,7 @@ fn same_rect(left: Rect, right: Rect) -> bool {
 fn explicit_order(mut nodes: Vec<FocusNode>) -> Vec<FocusNode> {
     // A stable sort, so equal and absent orders keep widget order; absent
     // orders sort last.
-    nodes.sort_by(|left, right| {
+    nodes.compact_sort_by(|left, right| {
         let left = left.state.traversal_order.borrow();
         let right = right.state.traversal_order.borrow();
         match (left.as_ref(), right.as_ref()) {

@@ -5585,7 +5585,7 @@ impl WidgetTree {
                 }
             })
             .collect::<Vec<_>>();
-        viewports.sort_by_key(|(render, ..)| render.0);
+        viewports.compact_sort_by_key(|(render, ..)| render.0);
         let mut changed = false;
         for (render, element, delegate) in viewports {
             if self.animation_muted(element) {

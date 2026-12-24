@@ -1,3 +1,4 @@
+use incular_core::compact_sort::CompactSort as _;
 use incular_platform::{
     DisplayId, DisplaySnapshot, NativeWindowSystem, PhysicalScreenRect, PhysicalSize,
 };
@@ -65,7 +66,7 @@ impl DesktopDisplayRegistry {
                 }
             })
             .collect::<Vec<_>>();
-        snapshots.sort_unstable_by_key(|display| display.id);
+        snapshots.compact_sort_by_key(|display| display.id);
         let changed = snapshots != self.last_snapshots || primary != self.last_primary;
         self.last_snapshots = snapshots.clone();
         self.last_primary = primary;

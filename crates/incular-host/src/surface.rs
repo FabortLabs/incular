@@ -1,5 +1,6 @@
 //! One presented window: renderer, layout metrics and retry pacing.
 
+use incular_core::compact_sort::CompactSort as _;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -230,7 +231,7 @@ fn top_draw_sources(sources: &[DrawSource]) -> Vec<DrawSource> {
             None => top.push(*source),
         }
     }
-    top.sort_unstable_by_key(|source| std::cmp::Reverse(source.batches));
+    top.compact_sort_by_key(|source| std::cmp::Reverse(source.batches));
     top.truncate(TOP_DRAW_SOURCES);
     top
 }

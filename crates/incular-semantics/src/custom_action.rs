@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// The canonical identifier of a custom semantics action on the current UI
 /// thread. It identifies the action description, not a node or handler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CustomSemanticsActionId(pub u32);
 
 /// Flutter's `CustomSemanticsAction`: a localized label for an extra action,

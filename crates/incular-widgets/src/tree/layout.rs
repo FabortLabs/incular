@@ -1247,7 +1247,7 @@ impl WidgetTree {
             .into_iter()
             .map(|(render, early)| (self.layout_boundary_depth(render, root), render, early))
             .collect::<Vec<_>>();
-        dirty.sort_by_key(|(depth, ..)| depth.unwrap_or(usize::MAX));
+        dirty.compact_sort_by_key(|(depth, ..)| depth.unwrap_or(usize::MAX));
         for (_, render, early) in dirty {
             let Some(node) = self.renders.get(render.0) else {
                 // An early rebuild may have removed another pending builder.

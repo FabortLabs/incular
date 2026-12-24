@@ -6,6 +6,8 @@
 mod advanced_input;
 #[path = "arena_pages.rs"]
 mod arena_pages;
+#[path = "compact_sort.rs"]
+mod compact_sort;
 #[path = "consumer_storage.rs"]
 mod consumer_storage;
 #[path = "flutter350_app_build_version.rs"]
