@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular add button dialog` copies components from the
+  [Incular registry](https://github.com/FabortLabs/incular-registry) into
+  `src/ui`, with everything they need. The code is then the app's own.
+  `search` and `view` show what there is, `diff` compares it with the app's
+  copies, and `update` replaces only the files the app has not changed.
+  `[registry]` in `Incular.toml` chooses another registry or directory.
 - Left and right arrow keys in long documents now locate the caret through
   the layout's line index, keeping the same position at soft wraps.
 - `ListTile`, `CheckboxListTile`, `RadioListTile`, `SwitchListTile`, the chips,
