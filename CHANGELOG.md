@@ -112,6 +112,9 @@ a version and date when publishing.
   and `MobileAccessibilityProjection::with_masked_passwords` publishes an
   obscured field's length and selection without its text.
 
+- `[android] sources` and `dependencies` in `Incular.toml` add your own Kotlin
+  or Java and the Maven artifacts it uses to an Android build.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

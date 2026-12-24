@@ -138,10 +138,21 @@ pub fn build(
     // rustls-platform-verifier calls a small Kotlin component that ships as
     // a Maven artifact versioned with its `-android` shim crate.
     let verifier = project.dependency_version("rustls-platform-verifier-android");
+    let mut sources = vec![shell];
+    for source in &project.config.android.sources {
+        let dir = project.dir.join(source);
+        if !dir.is_dir() {
+            bail!(
+                "android.sources: {} is not a directory",
+                process::portable(&dir)
+            );
+        }
+        sources.push(dir);
+    }
     let files = gradle_files(
         &project.config,
         project.target.name(),
-        &shell,
+        &sources,
         &sdk.root,
         verifier,
     );
@@ -283,13 +294,14 @@ fn cmake_env(command: &mut Command, sdk: &Path, min_sdk: u32) {
 }
 
 /// The generated Gradle project's files, by path relative to its root.
+/// `sources` are directories of Kotlin and Java, Incular's own included.
 /// `verifier` is the rustls-platform-verifier Maven version, when the app
 /// uses it.
 #[must_use]
 pub fn gradle_files(
     config: &AppConfig,
     project_name: &str,
-    shell: &Path,
+    sources: &[PathBuf],
     sdk: &Path,
     verifier: Option<&str>,
 ) -> Vec<(PathBuf, String)> {
@@ -297,18 +309,30 @@ pub fn gradle_files(
         id, version, build, ..
     } = config;
     let min_sdk = config.android.min_sdk;
-    let (verifier_repository, verifier_dependency) = match verifier {
-        Some(version) => (
-            format!("; maven {{ url = uri(\"{RUSTLS_VERIFIER_MAVEN}\") }}"),
-            format!(
-                "\ndependencies {{ implementation(\"org.rustls:rustls-platform-verifier:{}\") }}\n",
-                process::kotlin_string(version)
-            ),
-        ),
-        None => (String::new(), String::new()),
-    };
+    let verifier_repository = verifier.map_or_else(String::new, |_| {
+        format!("; maven {{ url = uri(\"{RUSTLS_VERIFIER_MAVEN}\") }}")
+    });
+    let mut dependencies = String::new();
+    let verifier = verifier.map(|version| format!("org.rustls:rustls-platform-verifier:{version}"));
+    for artifact in verifier.iter().chain(&config.android.dependencies) {
+        // Writing to a `String` can't fail.
+        let _ = writeln!(
+            dependencies,
+            "    implementation(\"{}\")",
+            process::kotlin_string(artifact)
+        );
+    }
+    if !dependencies.is_empty() {
+        dependencies = format!("\ndependencies {{\n{dependencies}}}\n");
+    }
+    // Most published artifacts are AndroidX ones.
+    let android_x = !config.android.dependencies.is_empty();
     let project_name = process::kotlin_string(project_name);
-    let shell = process::kotlin_string(&process::portable(shell));
+    let sources = sources
+        .iter()
+        .map(|dir| format!("\"{}\"", process::kotlin_string(&process::portable(dir))))
+        .collect::<Vec<_>>()
+        .join(", ");
     let version = process::kotlin_string(version);
     let mut permissions = String::new();
     for permission in std::iter::once("android.permission.INTERNET").chain(
@@ -335,8 +359,9 @@ pub fn gradle_files(
         ),
         (
             "gradle.properties".into(),
-            "org.gradle.jvmargs=-Xmx4g\nandroid.useAndroidX=false\nkotlin.code.style=official\n"
-                .into(),
+            format!(
+                "org.gradle.jvmargs=-Xmx4g\nandroid.useAndroidX={android_x}\nkotlin.code.style=official\n"
+            ),
         ),
         (
             "settings.gradle.kts".into(),
@@ -382,7 +407,7 @@ android {{
         versionName = "{version}"
     }}
     sourceSets.getByName("main") {{
-        java.srcDirs("{shell}")
+        java.srcDirs({sources})
         jniLibs.srcDirs("jniLibs")
     }}
     compileOptions {{
@@ -392,7 +417,7 @@ android {{
     kotlinOptions {{ jvmTarget = "17" }}
     packaging {{ jniLibs {{ useLegacyPackaging = false }} }}
 }}
-{verifier_dependency}"#
+{dependencies}"#
             ),
         ),
         (

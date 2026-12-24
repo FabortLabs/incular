@@ -147,6 +147,10 @@ fn invalid_values_are_rejected() {
             "android.permissions",
         ),
         (
+            "[android]\ndependencies = [\"maps:1.0\"]",
+            "android.dependencies",
+        ),
+        (
             "[ios]\ndeployment-target = \"15.4\"",
             "ios.deployment-target",
         ),

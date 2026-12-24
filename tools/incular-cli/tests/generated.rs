@@ -37,12 +37,14 @@ fn gradle_project_uses_the_config() {
         [android]
         min-sdk = 29
         permissions = ["android.permission.CAMERA", "android.permission.INTERNET"]
+        sources = ["android"]
+        dependencies = ["com.example:maps:1.2"]
         "#,
     );
     let files = android::gradle_files(
         &config,
         "demo",
-        Path::new("C:\\incular\\android"),
+        &["C:\\incular\\android".into(), "/demo/android".into()],
         Path::new("/sdk:root"),
         Some("0.1.1"),
     );
@@ -56,7 +58,11 @@ fn gradle_project_uses_the_config() {
     assert!(app.contains("versionCode = 42"), "{app}");
     assert!(app.contains("versionName = \"2.1\""), "{app}");
     assert!(app.contains("rustls-platform-verifier:0.1.1"), "{app}");
-    assert!(app.contains("C:/incular/android"), "{app}");
+    let sources = "java.srcDirs(\"C:/incular/android\", \"/demo/android\")";
+    assert!(app.contains(sources), "{app}");
+    let artifact = "implementation(\"com.example:maps:1.2\")";
+    assert!(app.contains(artifact), "{app}");
+    assert!(file(&files, "gradle.properties").contains("useAndroidX=true"));
 
     let manifest = file(&files, "app/src/main/AndroidManifest.xml");
     assert!(
@@ -74,12 +80,12 @@ fn gradle_project_without_the_verifier_has_no_extra_repository() {
     let files = android::gradle_files(
         &config("[app]\nid = \"com.example.demo\"\n"),
         "demo",
-        Path::new("/shell"),
+        &["/shell".into()],
         Path::new("/sdk"),
         None,
     );
     let app = file(&files, "app/build.gradle.kts");
-    assert!(!app.contains("rustls-platform-verifier"), "{app}");
+    assert!(!app.contains("dependencies"), "{app}");
     assert!(!file(&files, "settings.gradle.kts").contains("maven {"));
 }
 

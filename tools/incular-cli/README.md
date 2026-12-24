@@ -90,6 +90,8 @@ mobile-features = ["mobile"]   # features of Android and iOS builds, which drop 
 min-sdk = 26
 abis = ["arm64-v8a", "x86_64"] # what `build android` packages; also armeabi-v7a
 permissions = []               # beyond INTERNET, e.g. "android.permission.CAMERA"
+sources = []                   # directories of your own Kotlin or Java, e.g. "android"
+dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
 
 [ios]
 deployment-target = "16.0"

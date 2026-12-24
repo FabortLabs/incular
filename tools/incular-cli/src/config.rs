@@ -9,7 +9,11 @@
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use serde::Deserialize;
-use std::{collections::BTreeMap, fmt, path::Path};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 /// The configuration file's name.
 pub const FILE_NAME: &str = "Incular.toml";
@@ -126,6 +130,8 @@ struct RawAndroid {
     min_sdk: Option<u32>,
     abis: Option<Vec<Abi>>,
     permissions: Vec<String>,
+    sources: Vec<PathBuf>,
+    dependencies: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -203,6 +209,11 @@ pub struct AndroidConfig {
     pub abis: Vec<Abi>,
     /// `<uses-permission>`s beyond `INTERNET`, which every app gets.
     pub permissions: Vec<String>,
+    /// Directories of the app's own Kotlin and Java, relative to
+    /// `Incular.toml`: native views for `AndroidView`, for example.
+    pub sources: Vec<PathBuf>,
+    /// Maven artifacts those sources use, as `group:name:version`.
+    pub dependencies: Vec<String>,
 }
 
 /// `[ios]`.
@@ -253,6 +264,8 @@ impl AppConfig {
                 min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
                 abis: android.abis.unwrap_or_else(|| Abi::DEFAULT.to_vec()),
                 permissions: android.permissions,
+                sources: android.sources,
+                dependencies: android.dependencies,
             },
             ios: IosConfig {
                 deployment_target: ios
@@ -315,6 +328,14 @@ impl AppConfig {
             bail!(
                 "android.permissions: {permission:?} is not a permission name like \
                  \"android.permission.CAMERA\""
+            );
+        }
+        if let Some(dependency) = self.android.dependencies.iter().find(|dependency| {
+            !is_word(dependency, "._-:+") || !matches!(dependency.split(':').count(), 3 | 4)
+        }) {
+            bail!(
+                "android.dependencies: {dependency:?} is not a Maven artifact like \
+                 \"com.google.android.material:material:1.12.0\""
             );
         }
         if parse_os_version(&self.ios.deployment_target)
