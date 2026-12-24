@@ -183,7 +183,7 @@ fn a_document_layout_returns_the_same_lines_between_two_heights() {
             let mut engine = TextEngine::new();
             let whole = engine.layout_with_options(&text, &TextStyle::default(), options(width));
             let paragraphs = engine.layout_paragraphs(&text, &TextStyle::default(), options(width));
-            let height = whole.metrics.height;
+            let height = whole.metrics.size.height;
             let step = whole.metrics.line_height * 0.4;
             let mut top = -2. * step;
             while top < height + 2. * step {
