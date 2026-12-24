@@ -54,7 +54,10 @@ Android platform integration for Incular.
   path.
 - A finished activity keeps the Rust application alive in the process, so
   relaunching from the launcher resumes the same state, as Flutter does with
-  a cached engine. There is no detached state to restore.
+  a cached engine.
+- Restored state survives if Android ends the process. With
+  `RestorationConfig::forget_when_closed` it is dropped if someone closed the
+  app, which the shell knows from the missing `savedInstanceState`.
 - The Kotlin shell lives in `android/src/main/kotlin`; the CLI generates the
   Gradle project and manifest around it.
 - TalkBack and other accessibility services see the semantic tree as virtual

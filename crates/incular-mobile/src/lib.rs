@@ -192,6 +192,12 @@ impl MobileEngine {
         engine
     }
 
+    /// Tells whether the system ended the app before and now brings it back.
+    /// The shell says so once, before the first surface.
+    pub fn begin_launch(&mut self, ended_by_system: bool) {
+        self.application.begin_launch(ended_by_system);
+    }
+
     /// The application, for platform crates that publish extra events.
     pub const fn application_mut(&mut self) -> &mut Application {
         &mut self.application

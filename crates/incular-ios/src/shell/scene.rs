@@ -9,13 +9,35 @@ use objc2::{
     rc::{Allocated, Retained},
     runtime::{AnyObject, NSObject, NSObjectProtocol},
 };
-use objc2_foundation::{MainThreadMarker, NSDictionary};
+use objc2_foundation::{MainThreadMarker, NSDictionary, NSNumber, NSString};
 use objc2_ui_kit::{
     UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIResponder, UIScene,
     UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindow, UIWindowScene,
     UIWindowSceneDelegate,
 };
 use std::cell::RefCell;
+
+/// The key of a scene session's `userInfo` that marks an app sent to the
+/// background. iOS keeps the session if it ends the app to free memory, and
+/// drops it if someone closes the app in the app switcher.
+const LEFT_IN_BACKGROUND: &str = "dev.incular.background";
+
+fn was_left_in_background(session: &UISceneSession) -> bool {
+    session.userInfo().is_some_and(|info| {
+        info.objectForKey(&NSString::from_str(LEFT_IN_BACKGROUND))
+            .is_some()
+    })
+}
+
+fn mark_left_in_background(session: &UISceneSession) {
+    let yes = NSNumber::new_bool(true);
+    let info = NSDictionary::<NSString, AnyObject>::from_slices(
+        &[&*NSString::from_str(LEFT_IN_BACKGROUND)],
+        &[&yes],
+    );
+    // SAFETY: a string key and a number are property list values.
+    unsafe { session.setUserInfo(Some(&info)) };
+}
 
 fn lifecycle(state: AppLifecycleState) {
     with_shell(|shell| shell.engine.app_lifecycle(state));
@@ -76,11 +98,17 @@ define_class!(
         fn will_connect(
             &self,
             scene: &UIScene,
-            _session: &UISceneSession,
+            session: &UISceneSession,
             _options: &UISceneConnectionOptions,
         ) {
             let mtm = MainThreadMarker::from(self);
             let Some(scene) = scene.downcast_ref::<UIWindowScene>() else { return; };
+            let ended_by_system = was_left_in_background(session);
+            with_shell(|shell| {
+                if std::mem::take(&mut shell.launching) {
+                    shell.engine.begin_launch(ended_by_system);
+                }
+            });
             let window = UIWindow::initWithWindowScene(mtm.alloc(), scene);
             let view = IncularView::new(mtm, window.bounds());
             let controller = IncularViewController::new(mtm, &view);
@@ -112,8 +140,9 @@ define_class!(
         }
 
         #[unsafe(method(sceneDidEnterBackground:))]
-        fn did_enter_background(&self, _scene: &UIScene) {
+        fn did_enter_background(&self, scene: &UIScene) {
             lifecycle(AppLifecycleState::Paused);
+            mark_left_in_background(&scene.session());
         }
 
         /// iOS may take a scene in the background apart and connect a new one

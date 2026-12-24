@@ -399,6 +399,53 @@ fn restoration_persists_opt_in_values_before_the_next_build() {
     drop(restored);
 }
 
+/// Counts launches in a restored value and tells what each one started from.
+fn launch_after(store: &Arc<InMemoryRestorationStore>, ended_by_system: Option<bool>) -> u32 {
+    let slot: Rc<RefCell<Option<Restorable<u32>>>> = Rc::default();
+    let build_slot = slot.clone();
+    let mut app = Application::new_with_restoration(
+        test_window_options("Launches", 200., 100.),
+        RestorationConfig::new("com.example.launches", 1, store.clone())
+            .with_debounce(Duration::ZERO)
+            .forget_when_closed(),
+        move |cx| {
+            let mut slot = build_slot.borrow_mut();
+            if slot.is_none() {
+                *slot = cx.restorable(RestorationKey::new("launches").unwrap(), 0_u32);
+            }
+            Widget::box_(Size::new(1., 1.), Color::WHITE)
+        },
+    )
+    .unwrap();
+    assert!(slot.borrow().is_none(), "the build waits for the shell");
+    if let Some(ended_by_system) = ended_by_system {
+        app.begin_launch(ended_by_system);
+    }
+    let window = app.primary_window();
+    app.run_window_frame_at(
+        window,
+        Constraints::tight(Size::new(200., 100.)),
+        Instant::now(),
+    )
+    .unwrap();
+    let launches = slot.borrow().clone().expect("the first frame builds");
+    let before = launches.get();
+    launches.set(before + 1);
+    app.shutdown();
+    before
+}
+
+#[test]
+fn a_closed_session_is_forgotten_and_one_the_system_ended_is_not() {
+    let store = Arc::new(InMemoryRestorationStore::new());
+    assert_eq!(launch_after(&store, Some(false)), 0);
+    assert_eq!(launch_after(&store, Some(true)), 1);
+    assert_eq!(launch_after(&store, Some(true)), 2);
+    assert_eq!(launch_after(&store, Some(false)), 0);
+    // A host that cannot tell keeps the values.
+    assert_eq!(launch_after(&store, None), 1);
+}
+
 #[test]
 fn restorable_windows_use_stable_ids_and_user_close_removes_auxiliary_descriptor() {
     let store = Arc::new(InMemoryRestorationStore::new());

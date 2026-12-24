@@ -133,6 +133,10 @@ a version and date when publishing.
   that it has the focus. A role around a `GestureDetector` no longer hides
   its tap, and a button in `MergeSemantics` says its text once.
 
+- `RestorationConfig::forget_when_closed` restores state on Android and iOS as
+  Flutter does: it is back if the system ended the app, and gone if someone
+  closed it.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

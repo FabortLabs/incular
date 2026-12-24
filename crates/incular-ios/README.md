@@ -24,6 +24,10 @@ iOS platform integration for Incular.
   text fields pass `UITextInput` on to the view that has the keyboard. UI tests
   find an element by its `Semantics::identifier`.
 
+- Restored state survives if iOS ends the app in the background. With
+  `RestorationConfig::forget_when_closed` it is dropped if someone closed the
+  app: a mark in the `UISceneSession`, which iOS keeps only in the first case,
+  tells them apart.
 - A `UiKitView` widget shows a view from `native_views::register_view_factory`,
   or of the UIKit class its type names. It sits above the Metal layer, clipped
   to its slot. As in Flutter's embedder, gesture recognizers on it hold its

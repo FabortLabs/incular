@@ -218,17 +218,17 @@ Android the surface can be destroyed while the activity lives.
 | `surfaceCreated` / `surfaceChanged` | layer attached / `layoutSubviews` size or scale change | — | Create or reconfigure the WGPU surface |
 | `surfaceDestroyed` | view removed from window | — | Drop the WGPU surface *before returning* (Android requires it); keep the device |
 | `onTrimMemory`, `onLowMemory` | `didReceiveMemoryWarning` | — | New `MemoryPressure { level }` event routed to image, glyph and GPU cache owners (hard rule 7) |
-| `onSaveInstanceState` | `stateRestorationActivity(for:)` | — | Serialize the runtime restoration snapshot into the bundle / `NSUserActivity` |
+| `savedInstanceState` in `onCreate` | `UISceneSession.userInfo` in `scene(_:willConnectTo:)` | — | `Application::begin_launch`: whether the system ended the app or someone closed it |
 
 Requirements that come from the platforms:
 
 - iOS apps use the `UIScene` lifecycle from day one. Apple has announced it
   becomes mandatory for apps built with SDKs after iOS 26; the generated
   `Info.plist` always contains a `UIApplicationSceneManifest`.
-- Android process death is normal. Restoration (already in the runtime) must
-  round-trip through `onSaveInstanceState`; the bundle limit is ~500 KB in
-  practice (`TransactionTooLargeException`), so the CLI-generated activity
-  stores large snapshots in a file and only a key in the bundle.
+- Android process death is normal. The runtime writes its restoration snapshot
+  to a file when the app stops. The bundle would only take ~500 KB
+  (`TransactionTooLargeException`), and it is only used to tell a process that
+  Android ended from an app someone closed.
 - Configuration changes do not recreate the activity: the generated manifest
   sets `android:configChanges` for orientation, screen size, smallest screen
   size, screen layout, density, UI mode, keyboard, keyboard hidden,

@@ -97,7 +97,9 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             },
         )
         PlatformViewHost.attach(nativeViews)
-        started = IncularNative.create(applicationContext, filesDir.absolutePath)
+        // Android keeps the saved state only until someone closes the app. The app's own is in
+        // its files, saved when it stops.
+        started = IncularNative.create(applicationContext, filesDir.absolutePath, savedInstanceState != null)
         if (!started) {
             finish()
             return

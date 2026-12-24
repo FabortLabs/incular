@@ -56,6 +56,8 @@ struct IosShell {
     engine: MobileEngine,
     display_link: Retained<CADisplayLink>,
     surface_bound: bool,
+    /// Until the first scene connects and tells how the last session ended.
+    launching: bool,
     environment: MobileEnvironment,
 }
 
@@ -360,6 +362,7 @@ fn start_engine(mtm: MainThreadMarker) {
             engine,
             display_link,
             surface_bound: false,
+            launching: true,
             environment: MobileEnvironment::default(),
         });
     });

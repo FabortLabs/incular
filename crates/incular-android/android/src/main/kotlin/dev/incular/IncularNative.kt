@@ -39,13 +39,18 @@ internal object IncularNative {
     /**
      * Starts the app. [context] is the application context, published to Rust through
      * `ndk-context`; [filesDir] is `Context.getFilesDir()`, the app's private data root.
+     * [endedBySystem] tells whether Android ended the app before and brings it back now.
      */
-    fun create(context: Context, filesDir: String): Boolean {
+    fun create(context: Context, filesDir: String, endedBySystem: Boolean): Boolean {
         this.context = context
-        return nativeCreate(context, filesDir)
+        return nativeCreate(context, filesDir, endedBySystem)
     }
 
-    @JvmStatic private external fun nativeCreate(context: Context, filesDir: String): Boolean
+    @JvmStatic private external fun nativeCreate(
+        context: Context,
+        filesDir: String,
+        endedBySystem: Boolean,
+    ): Boolean
 
     @JvmStatic external fun nativeSurfaceCreated(surface: Surface, width: Int, height: Int, density: Float)
 

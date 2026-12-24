@@ -333,6 +333,7 @@ pub struct RestorationConfig {
     snapshot_limit: usize,
     debounce: Duration,
     migration: Option<RestorationMigration>,
+    forget_when_closed: bool,
 }
 
 impl fmt::Debug for RestorationConfig {
@@ -346,6 +347,7 @@ impl fmt::Debug for RestorationConfig {
             )
             .field("snapshot_limit", &self.snapshot_limit)
             .field("debounce", &self.debounce)
+            .field("forget_when_closed", &self.forget_when_closed)
             .field("store_location", &self.store.location())
             .finish_non_exhaustive()
     }
@@ -370,6 +372,7 @@ impl RestorationConfig {
             snapshot_limit: DEFAULT_RESTORATION_SNAPSHOT_LIMIT,
             debounce: DEFAULT_RESTORATION_DEBOUNCE,
             migration: None,
+            forget_when_closed: false,
         }
     }
 
@@ -404,6 +407,21 @@ impl RestorationConfig {
     pub fn with_migration(mut self, migration: RestorationMigration) -> Self {
         self.migration = Some(migration);
         self
+    }
+
+    /// Starts afresh after someone closes the app on a phone, as Flutter's
+    /// state restoration does: the state is back only if the system ended the
+    /// app to free memory. Without this it is back after every restart.
+    ///
+    /// Other platforms do not end apps on their own, so nothing changes there.
+    #[must_use]
+    pub fn forget_when_closed(mut self) -> Self {
+        self.forget_when_closed = true;
+        self
+    }
+
+    pub(crate) const fn forgets_when_closed(&self) -> bool {
+        self.forget_when_closed
     }
 
     #[must_use]
@@ -756,6 +774,13 @@ impl RestorationManager {
             self.mark_dirty();
         }
         removed
+    }
+
+    /// Drops what the last session left, if anything.
+    pub(crate) fn forget_session(&self) {
+        if !self.inner.state.borrow().snapshot.state.is_empty() {
+            self.reset();
+        }
     }
 
     pub(crate) fn reset(&self) {

@@ -86,6 +86,12 @@ or `for_application(id)` (OS dir + `restoration.json`) for production;
 with `with_snapshot_limit` (`.max(1)`, default 8 MiB), `with_debounce`, and
 `with_migration` — the `file_backed` form runs in the program above.
 
+On Android and iOS, `forget_when_closed()` follows Flutter's rule: the state is
+back if the system ended the app to free memory, and gone if someone closed it.
+The first build then waits for the first frame, because only then does the phone
+tell how the last session ended. Without it the state is back after every
+restart.
+
 Saves debounce (250 ms), write atomically (temp + rename; failures never clobber
 good files), retry 3x with 500 ms linear backoff.
 

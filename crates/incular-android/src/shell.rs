@@ -420,6 +420,7 @@ extern "system" fn native_create(
     _class: jclass,
     context: jobject,
     files_dir: jstring,
+    ended_by_system: jboolean,
 ) -> jboolean {
     static STDIO: std::sync::Once = std::sync::Once::new();
     STDIO.call_once(|| {
@@ -479,6 +480,7 @@ extern "system" fn native_create(
         );
     }
     let mut engine = MobileEngine::new(application, Arc::new(LooperWake(wake_writer)));
+    engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(text_input::AndroidClipboard));
     engine.set_android_stylus_handwriting_query(|| {
         java::call_bool(c"isScribeAvailable", c"()Z", &[])
@@ -743,7 +745,7 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
     let methods = [
         method(
             c"nativeCreate",
-            c"(Landroid/content/Context;Ljava/lang/String;)Z",
+            c"(Landroid/content/Context;Ljava/lang/String;Z)Z",
             native_create as *mut c_void,
         ),
         method(

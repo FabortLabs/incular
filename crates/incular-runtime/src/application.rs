@@ -234,6 +234,9 @@ pub struct Application {
     pub(crate) system_ui_change_observers: SystemEventObservers<bool>,
     pub(crate) restoration: Option<restoration::RestorationManager>,
     restoration_frame_barrier: Option<RestorationFrameBarrier>,
+    /// True until the first build may read restored values. Only applications
+    /// that forget a closed session wait for the shell to tell of it.
+    awaits_launch: Option<crate::Signal<bool>>,
     pub(crate) restoration_window_factories:
         HashMap<String, (WindowOptions, RestorableWindowFactory)>,
     pub(crate) profiler: PerformanceProfiler,
@@ -344,13 +347,25 @@ impl Application {
         options: WindowOptions,
         restoration_config: Option<RestorationConfig>,
         primary_restoration: Option<RestorableWindowMetadata>,
-        build: impl FnMut(&mut BuildContext) -> Widget + 'static,
+        mut build: impl FnMut(&mut BuildContext) -> Widget + 'static,
     ) -> Result<Self, WindowError> {
-        Self::with_primary(tasks::TaskScheduler::new(), restoration_config, |manager| {
-            manager
-                .open_window_with_inner(options, build, primary_restoration)
-                .map(|handle| handle.id())
-        })
+        let awaits_launch = restoration_config
+            .as_ref()
+            .filter(|config| config.forgets_when_closed())
+            .map(|_| crate::Signal::new(true));
+        let waiting = awaits_launch.clone();
+        let build = move |cx: &mut BuildContext| match &waiting {
+            Some(waiting) if waiting.get() => incular_widgets::SizedBox::shrink().into(),
+            _ => build(cx),
+        };
+        let mut application =
+            Self::with_primary(tasks::TaskScheduler::new(), restoration_config, |manager| {
+                manager
+                    .open_window_with_inner(options, build, primary_restoration)
+                    .map(|handle| handle.id())
+            })?;
+        application.awaits_launch = awaits_launch;
+        Ok(application)
     }
 
     /// Adopts an existing standalone runtime without remounting its tree or
@@ -503,6 +518,7 @@ impl Application {
             system_ui_change_observers: SystemEventObservers::system_ui_change(),
             restoration,
             restoration_frame_barrier: None,
+            awaits_launch: None,
             restoration_window_factories: HashMap::new(),
             profiler: PerformanceProfiler::new(ProfilerMode::Normal),
             timing_callbacks: None,
@@ -2761,6 +2777,7 @@ impl Application {
         constraints: Constraints,
         now: Instant,
     ) -> Result<Option<(DisplayList, FrameStats)>, TreeError> {
+        self.begin_launch(true);
         self.dispatch_pending_platform_menu_intents();
         let mut sensitivity_update = None;
         let mut content_size_request = None;
@@ -4305,6 +4322,22 @@ impl Application {
             .and_then(restoration::RestorationManager::store_location)
     }
 
+    /// Tells whether the system ended the app before and now brings it back.
+    /// If not, someone closed it, and an application with
+    /// [`RestorationConfig::forget_when_closed`] starts afresh.
+    ///
+    /// Phone shells call this once, before the first frame. Without a call the
+    /// restored values stay.
+    pub fn begin_launch(&mut self, ended_by_system: bool) {
+        let Some(waiting) = self.awaits_launch.take() else {
+            return;
+        };
+        if !ended_by_system && let Some(restoration) = &self.restoration {
+            restoration.forget_session();
+        }
+        waiting.set(false);
+    }
+
     /// Removes every opt-in persisted value and every restorable-window
     /// descriptor. The deletion is coalesced through the normal Tokio-backed
     /// persistence pipeline; call [`Self::flush_restoration`] before an
@@ -4461,6 +4494,7 @@ impl Application {
     /// shutdown so the extracted runtime does not silently drop it.
     #[must_use]
     pub fn into_runtime(mut self) -> Runtime {
+        self.begin_launch(true);
         self.flush_restoration_and_wait();
         self.manager.bridge.stop();
         self.fail_all_file_dialog_requests(FileDialogError::ApplicationStopped);
