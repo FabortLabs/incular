@@ -151,6 +151,18 @@ a version and date when publishing.
   its corrections on the text instead of the corner of the screen.
   `EditableText::stylus_handwriting_enabled(false)` keeps the pencil out.
 
+- Announcements reach the screen reader without any setup. Forms and
+  autocomplete say their errors and results on Windows, macOS, Linux, iOS and
+  the web, where they were silent unless the app installed a
+  `SemanticsAnnouncementHost`. `SemanticsAnnouncer::of(context)` lets an
+  app announce something itself.
+
+- VoiceOver and TalkBack go back to the item they were on when a page
+  closes. `Runtime::accessibility_focus` is the node the reader is on.
+
+- An iOS app no longer crashes when VoiceOver, Voice Control or a UI test
+  first asks for its elements.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

@@ -323,11 +323,10 @@ define_class!(
 );
 
 impl Element {
-    pub(super) fn new(mtm: MainThreadMarker, id: i32) -> Retained<Self> {
+    pub(super) fn new(mtm: MainThreadMarker, id: i32, view: &AnyObject) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(id);
-        let view: Option<&AnyObject> = None;
-        // SAFETY: the designated initializer; UIKit asks for the container
-        // when it needs it.
+        // SAFETY: the designated initializer, which throws without a
+        // container. UIKit asks for the real one when it needs it.
         unsafe { msg_send![super(this), initWithAccessibilityContainer: view] }
     }
 

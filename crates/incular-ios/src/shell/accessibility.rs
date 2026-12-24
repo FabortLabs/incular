@@ -60,11 +60,12 @@ fn ask<R>(f: impl FnOnce(&AccessibilityBridge) -> R) -> R {
     BRIDGE.with_borrow(f)
 }
 
-/// Finds an object of a node, or makes it. A node that is gone has none.
+/// Finds an object of a node, or makes it for the view. A node that is gone
+/// has none.
 fn object<T: Message>(
     id: i32,
     find: impl Fn(&mut Objects) -> &mut Option<Retained<T>>,
-    make: impl FnOnce(MainThreadMarker) -> Retained<T>,
+    make: impl FnOnce(MainThreadMarker, &AnyObject) -> Retained<T>,
 ) -> Option<Retained<T>> {
     if id != ROOT && ask(|bridge| bridge.kind(id)).is_none() {
         return None;
@@ -77,7 +78,8 @@ fn object<T: Message>(
     if found.is_some() {
         return found;
     }
-    let made = make(MainThreadMarker::new()?);
+    let view = view()?;
+    let made = make(MainThreadMarker::new()?, &view);
     OBJECTS.with_borrow_mut(|objects| {
         *find(objects.entry(id).or_default()) = Some(made.clone());
     });
@@ -88,7 +90,7 @@ fn element(id: i32) -> Option<Retained<Element>> {
     object(
         id,
         |objects| &mut objects.element,
-        |mtm| Element::new(mtm, id),
+        |mtm, view| Element::new(mtm, id, view),
     )
 }
 
@@ -96,7 +98,7 @@ fn container(id: i32) -> Option<Retained<Container>> {
     object(
         id,
         |objects| &mut objects.container,
-        |mtm| Container::new(mtm, id),
+        |mtm, view| Container::new(mtm, id, view),
     )
 }
 
@@ -107,7 +109,7 @@ fn scroll_view(id: i32) -> Option<Retained<SemanticsScrollView>> {
             object(
                 id,
                 |objects| &mut objects.scroll_view,
-                |mtm| SemanticsScrollView::new(mtm, id),
+                |mtm, _| SemanticsScrollView::new(mtm, id),
             )
         })
         .flatten()

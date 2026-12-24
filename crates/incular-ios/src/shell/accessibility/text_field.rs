@@ -35,7 +35,11 @@ pub(super) fn surrogate(id: i32) -> Option<Retained<InputView>> {
     {
         return Some(active);
     }
-    let holder = object(id, |objects| &mut objects.text, InputView::inactive)?;
+    let holder = object(
+        id,
+        |objects| &mut objects.text,
+        |mtm, _| InputView::inactive(mtm),
+    )?;
     let state = ask(|bridge| {
         let (text, selection) = bridge.field_text(id)?;
         let [base, extent] = selection.map(|offset| usize::try_from(offset).unwrap_or_default());
