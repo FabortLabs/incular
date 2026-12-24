@@ -30,7 +30,6 @@ accesskit = { workspace = true }
 
 [dev-dependencies]
 criterion.workspace = true
-accesskit_consumer = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

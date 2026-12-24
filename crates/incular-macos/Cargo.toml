@@ -50,6 +50,10 @@ default = []
 devtools = ["incular-desktop/devtools"]
 hot-reload = ["incular-desktop/hot-reload"]
 
+[package.metadata.cargo-machete]
+# Never named: its `CALayer` feature adds methods that objc2-app-kit's types use.
+ignored = ["objc2-quartz-core"]
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "aarch64-apple-darwin"

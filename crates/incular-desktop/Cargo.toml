@@ -46,17 +46,8 @@ url = { workspace = true }
 tungstenite = { workspace = true, optional = true }
 
 [dev-dependencies]
-incular-animation = { workspace = true }
-incular-assets = { workspace = true }
-incular-navigation = { workspace = true }
-wgpu = { workspace = true, features = ["wgsl"] }
 incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
-tempfile = { workspace = true }
 tungstenite = { workspace = true }
-# Live GPU churn regression builds raw image handles; dev-dependencies are
-# excluded from the reviewed dependency boundary so integration tests may
-# compose layers.
-incular-image = { workspace = true }
 
 # Process, clipboard and global-input services that exist only outside a
 # browser page. The wasm32 host reports these capabilities as unsupported.

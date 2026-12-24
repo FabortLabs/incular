@@ -36,10 +36,6 @@ incular-scroll = { workspace = true }
 incular-text = { workspace = true }
 incular-widgets = { workspace = true }
 
-[dev-dependencies]
-incular-gestures = { workspace = true }
-incular-runtime = { workspace = true }
-
 [package.metadata.docs.rs]
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
