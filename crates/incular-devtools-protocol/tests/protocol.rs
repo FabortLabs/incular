@@ -468,8 +468,8 @@ fn memory_snapshot_adds_process_totals_and_owners_compatibly() {
 }
 
 #[test]
-fn protocol_five_hierarchy_requests_and_payloads_round_trip() {
-    assert_eq!(PROTOCOL_VERSION, 5);
+fn hierarchy_requests_and_payloads_round_trip() {
+    assert_eq!(PROTOCOL_VERSION, 6);
     let window = DevWindowId::new(1, 1);
     let node = InspectorNode {
         id: DevWidgetId::new(4, 2),

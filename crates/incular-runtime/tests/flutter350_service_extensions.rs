@@ -269,6 +269,7 @@ fn rebuilding_extensions_answer_with_the_frame_that_shows_the_result() {
 fn dumps_and_first_frame_flags_describe_the_mounted_application() {
     let mut app = Application::new(|_| text("a")).unwrap();
     let window = app.primary_window();
+    app.set_semantics_enabled(window, false);
     let sent = |on: &str| json!({ "enabled": on });
     assert_eq!(call(&mut app, "didSendFirstFrameEvent", &[]), sent("false"));
     frame(&mut app, window);
@@ -287,12 +288,14 @@ fn dumps_and_first_frame_flags_describe_the_mounted_application() {
     assert!(tree.contains("Text"), "{tree}");
     let render = dump(&mut app, "debugDumpRenderTree");
     assert!(render.starts_with("RenderView#"), "{render}");
+    // A view with a child draws a line beside its properties.
+    let properties = render.replace("\n │", "\n  ");
     for line in [
         "\n   debug mode enabled - ",
         " (in physical pixels)\n   device pixel ratio: 1.0 (physical pixels per logical pixel)\n",
         " at 1.0x (in\n     logical pixels)\n",
     ] {
-        assert!(render.contains(line), "{line:?} in {render}");
+        assert!(properties.contains(line), "{line:?} in {render}");
     }
     let layers = dump(&mut app, "debugDumpLayerTree");
     assert!(layers.starts_with("TransformLayer#"), "{layers}");

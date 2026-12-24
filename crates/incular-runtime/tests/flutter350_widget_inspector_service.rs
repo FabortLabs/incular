@@ -576,7 +576,11 @@ fn only_a_matching_project_root_marks_the_selected_widget() {
             if let Some(Value::Array(children)) = node.get_mut("children").map(Value::take) {
                 pending.extend(children);
             }
-            if node["description"] == "Text" {
+            // A keyed widget is described as `Text-[<'a'>]`.
+            if node["description"]
+                .as_str()
+                .is_some_and(|description| description.starts_with("Text"))
+            {
                 found.push(node);
             }
         }
