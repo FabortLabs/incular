@@ -1,5 +1,5 @@
 //! Full mounted WGPU captures of the pinned ShaderMask position goldens.
-#![cfg(all(any(target_os = "linux", target_os = "windows"), feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use std::{cell::RefCell, rc::Rc};
 

@@ -1,5 +1,5 @@
 //! Mounted desktop horizontal scrollbar pixels and pointer ownership.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Axis, Constraints, EdgeInsets, TargetPlatform, TextDirection};
 use incular_core::{Color, Offset, PointerPhase, Size, time::Instant};

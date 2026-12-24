@@ -1,5 +1,5 @@
 //! Pixel-exact isolate of the focused bidi caret, using the production WGPU renderer.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Alignment, Constraints, EdgeInsets, TargetPlatform, TextDirection};
 use incular_core::{Color, Size};

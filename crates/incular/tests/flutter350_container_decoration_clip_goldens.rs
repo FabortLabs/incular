@@ -1,5 +1,5 @@
 //! Pinned Flutter 3.50.0 widgets/container_test.dart:635.
-#![cfg(all(any(target_os = "linux", target_os = "windows"), feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Clip, Constraints, TextDirection};
 use incular_core::{Color, Offset, Rect, Size, time::Instant};

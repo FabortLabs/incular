@@ -1,5 +1,5 @@
 //! Original ColoredBox 4% scale and rotated-edge Flutter golden via WGPU.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{
     Constraints, CrossAxisAlignment, EdgeInsets, MainAxisSize, RuntimeEnvironment, TextDirection,

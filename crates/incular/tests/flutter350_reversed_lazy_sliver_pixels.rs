@@ -1,5 +1,5 @@
 //! Read back alternating row colors while a reversed viewport has open ends.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Axis, Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};

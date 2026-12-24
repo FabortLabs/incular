@@ -1,5 +1,5 @@
 //! Actual wgpu captures of a visible boundary around a transparent sliver.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_animation::AnimationController;
 use incular_config::Constraints;

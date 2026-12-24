@@ -1,8 +1,5 @@
 //! Mounted SnapshotWidget comparisons on real WGPU output.
-#![cfg(all(
-    any(feature = "vulkan", feature = "gl"),
-    any(target_os = "linux", target_os = "windows")
-))]
+#![cfg(any(feature = "vulkan", feature = "gl"))]
 
 use std::sync::Arc;
 

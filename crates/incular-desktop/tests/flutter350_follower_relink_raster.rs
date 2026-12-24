@@ -1,5 +1,5 @@
 //! Actual Vulkan wgpu pixels across live follower links.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size};

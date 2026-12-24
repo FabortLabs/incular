@@ -1,5 +1,5 @@
 //! Production wgpu captures of the original Flutter text goldens.
-#![cfg(all(target_os = "linux", any(feature = "gl", feature = "vulkan")))]
+#![cfg(any(feature = "gl", feature = "vulkan"))]
 
 use std::path::PathBuf;
 

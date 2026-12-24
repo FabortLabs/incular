@@ -1,5 +1,5 @@
 //! Original Flutter neutral text/default-color scenes rendered through WGPU.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};

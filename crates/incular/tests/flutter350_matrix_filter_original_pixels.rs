@@ -1,4 +1,4 @@
-#![cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
+#![cfg(feature = "vulkan")]
 
 use std::path::PathBuf;
 

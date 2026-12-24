@@ -1,5 +1,5 @@
 //! Flutter 3.50.0 TextStyle foreground precedence, through actual wgpu ink.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Lerp, Size};

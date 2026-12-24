@@ -1,5 +1,5 @@
 //! Verify the desktop scrollbar adds no idle border before user movement.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use std::time::Duration;
 

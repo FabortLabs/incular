@@ -1,8 +1,5 @@
 //! Mounted WGPU comparison of text paint through a zero-area transform box.
-#![cfg(all(
-    any(target_os = "linux", target_os = "windows"),
-    any(feature = "gl", feature = "vulkan")
-))]
+#![cfg(any(feature = "gl", feature = "vulkan"))]
 
 use incular_config::{Alignment, Clip, Constraints, TextDirection};
 use incular_core::{Color, Offset, Rect, Size, time::Instant};

@@ -1,5 +1,5 @@
 //! A high-position viewport must retain every fixed row's true pixel edge.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Axis, Constraints, TextDirection};
 use incular_core::{Color, Size};

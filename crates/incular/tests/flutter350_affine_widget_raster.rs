@@ -1,5 +1,5 @@
 //! Actual wgpu pixels for the original 800 × 600 affine widget geometry.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use std::f32::consts::{FRAC_PI_2, PI};
 

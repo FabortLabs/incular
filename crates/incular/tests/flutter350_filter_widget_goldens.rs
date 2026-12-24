@@ -1,5 +1,5 @@
 //! Pinned Flutter goldens for actual WGPU ColorFiltered and FlutterLogo.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};

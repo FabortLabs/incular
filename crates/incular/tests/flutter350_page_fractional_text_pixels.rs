@@ -1,5 +1,5 @@
 //! PageView precision regression at the pinned fractional viewport width.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use std::{path::PathBuf, time::Duration};
 

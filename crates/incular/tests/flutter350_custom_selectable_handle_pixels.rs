@@ -1,5 +1,5 @@
 //! Read back the custom selectable's actually presented handles on wgpu.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 

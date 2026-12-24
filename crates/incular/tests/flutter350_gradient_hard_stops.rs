@@ -1,5 +1,5 @@
 //! Production WGPU samples at paired Flutter hard-stop coordinates.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use std::sync::Arc;
 

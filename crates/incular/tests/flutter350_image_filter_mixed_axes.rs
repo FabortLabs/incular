@@ -1,4 +1,4 @@
-#![cfg(all(feature = "vulkan", any(target_os = "linux", target_os = "windows")))]
+#![cfg(feature = "vulkan")]
 
 //! Compare a live mounted filter on actual wgpu against the pinned Flutter
 //! image_filter_mixed_axes_test.dart stripe profile.

@@ -1,7 +1,4 @@
-#![cfg(all(
-    any(feature = "gl", feature = "vulkan"),
-    any(target_os = "linux", target_os = "windows")
-))]
+#![cfg(any(feature = "gl", feature = "vulkan"))]
 
 //! WGPU readback of the neutral Container's independently scoped child clip.
 

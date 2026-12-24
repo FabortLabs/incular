@@ -1,5 +1,5 @@
 //! Actual wgpu output when a retained paint placement is hidden or translated.
-#![cfg(all(any(target_os = "linux", target_os = "windows"), feature = "vulkan"))]
+#![cfg(feature = "vulkan")]
 
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size, Transform};
