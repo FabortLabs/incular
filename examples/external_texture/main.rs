@@ -163,6 +163,13 @@ impl GpuTextureSource for Plasma {
         let time = f32::from_bits(self.time.load(Ordering::Relaxed));
         pass.as_mut()?.draw(size, time)
     }
+
+    fn release(&self, gpu: &GpuDevice) {
+        self.pass
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|pass| pass.gpu == *gpu);
+    }
 }
 
 const PLASMA: u64 = 1;
@@ -187,9 +194,11 @@ fn main() {
         time.store(elapsed.as_secs_f32().to_bits(), Ordering::Relaxed);
         registration.mark_frame_available();
     });
-    let _running = ticker.start();
+    ticker.start();
     let frozen = Signal::new(false);
     let app = Application::new(move |_| -> Widget {
+        // Held here because `main` returns while the page keeps running.
+        let _ = &ticker;
         let freeze = frozen.get();
         let toggle = frozen.clone();
         let content = Column::new(Vec::<Widget>::from([

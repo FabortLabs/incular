@@ -3,7 +3,8 @@
 An example fails when the page reports an error or panic, presents no frame,
 or shows a blank canvas. Each runs on WebGPU and on the WebGL2 fallback.
 The Screenshots workflow runs it with `--software --backends webgl` (SwiftShader's
-WebGPU fails on the runners) and uploads the PNGs.
+WebGPU fails on the runners) and uploads the PNGs. With `--lose-gpu` each page
+then loses its GPU context and has to draw again with a new one.
 
 Needs Python 3.10+, Chrome, Chromium or Edge, the wasm32-unknown-unknown target
 and a wasm-bindgen-cli matching Cargo.lock:
@@ -54,7 +55,23 @@ const getContext = HTMLCanvasElement.prototype.getContext;
 HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
   const context = getContext.call(this, kind, ...args);
   if (context) window.__smoke.contexts.push(kind);
+  if (context && kind === "webgl2") webgl = context;
   return context;
+};
+let webgl, webgpu;
+if (window.GPUAdapter) {
+  const request = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function (...args) {
+    return webgpu = await request.apply(this, args);
+  };
+}
+window.__loseGpu = () => {
+  window.__smoke.frames = 0;
+  window.__smoke.errors = [];
+  if (webgpu) return webgpu.destroy();
+  const extension = webgl.getExtension("WEBGL_lose_context");
+  extension.loseContext();
+  setTimeout(() => extension.restoreContext(), 500);
 };
 for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced",
                     "drawRangeElements", "blitFramebuffer"]) {
@@ -85,6 +102,7 @@ def main():
     parser.add_argument("--profile", default="release", help="Cargo profile (release, dist, ...)")
     parser.add_argument("--settle", type=float, default=4.0, help="seconds to let each page run")
     parser.add_argument("--software", action="store_true", help="render with SwiftShader (machines without a GPU)")
+    parser.add_argument("--lose-gpu", action="store_true", help="take the GPU context away and expect it to recover")
     parser.add_argument("--headed", action="store_true", help="show the browser window")
     parser.add_argument("--out", default=str(ROOT / "target" / "web-smoke"), help="pages and screenshots")
     args = parser.parse_args()
@@ -100,7 +118,7 @@ def main():
         with Chrome(browser, args.headed, args.software) as chrome:
             for backend in backends:
                 for name in names:
-                    result = chrome.check(f"http://127.0.0.1:{port}/{name}/", backend, args.settle)
+                    result = chrome.check(f"http://127.0.0.1:{port}/{name}/", backend, args.settle, args.lose_gpu)
                     (out / name / f"{backend}.png").write_bytes(result["screenshot"])
                     problems = result["problems"]
                     status = "ok" if not problems else "FAIL: " + "; ".join(problems)
@@ -149,7 +167,7 @@ def build(profile, only, out):
     print("Building: " + " ".join(command), flush=True)
     subprocess.run(command, cwd=ROOT, check=True)
 
-    built = ROOT / "target" / TARGET / profile
+    built = ROOT / "target" / TARGET / ("debug" if profile == "dev" else profile)
     names = sorted(path.stem for path in built.glob("*.wasm") if "-" not in path.stem)
     if only:
         names = [name for name in names if name in only.split(",")]
@@ -246,7 +264,7 @@ class Chrome:
                 return reply.get("result", {})
             self.events.append(reply)
 
-    def check(self, url, backend, settle):
+    def check(self, url, backend, settle, lose_gpu=False):
         target = self.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         session = self.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
         try:
@@ -257,6 +275,9 @@ class Chrome:
             self.events.clear()
             self.call("Page.navigate", {"url": url}, session=session)
             time.sleep(settle)
+            if lose_gpu:
+                self.call("Runtime.evaluate", {"expression": "window.__loseGpu()"}, session=session)
+                time.sleep(settle)
             state = self.call("Runtime.evaluate", {"expression": "JSON.stringify(window.__smoke)",
                                                    "returnByValue": True}, session=session)
             smoke = json.loads(state.get("result", {}).get("value")
@@ -272,7 +293,8 @@ class Chrome:
             }, session=session)["data"])
         finally:
             self.call("Target.closeTarget", {"targetId": target})
-        problems = list(dict.fromkeys(smoke["errors"]))
+        problems = [error for error in dict.fromkeys(smoke["errors"])
+                    if not (lose_gpu and "lost the GPU device" in error)]
         problems += [f"exception: {event['params']['exceptionDetails'].get('text', '')} "
                      f"{event['params']['exceptionDetails'].get('exception', {}).get('description', '')}".strip()
                      for event in self.events
