@@ -2973,58 +2973,80 @@ impl WidgetTree {
     /// not participate in the child's retained transform/clip layers and
     /// remains visible when the child picture is reused.
     fn paint_semantics_debugger_overlay(&mut self, output: &mut DisplayList) {
-        let Some((label_style, requested_limit)) = self.semantics_debugger_config() else {
+        let Some((label_style, requested_limit, pointer)) = self.semantics_debugger_config() else {
             return;
         };
         let limit =
             requested_limit.min(crate::semantics_debugger::DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT);
+        let Some(view) = self.root.and_then(|root| self.element_bounds(root)) else {
+            return;
+        };
         if limit == 0 {
             return;
         }
-        // Outline every root: the graph is a forest under layout-only widgets.
-        let mut stack: Vec<_> = self
-            .semantics
-            .roots()
+        // The graph is a forest under the view, which has a node of its own
+        // in Flutter: it is the outermost box.
+        let paint_order = |tree: &Self, parent, children: &[SemanticNodeId]| {
+            tree.semantic_point_order.get(&parent).map_or_else(
+                || children.to_vec(),
+                |order| order.iter().map(|&(_, child)| child).collect::<Vec<_>>(),
+            )
+        };
+        let roots = paint_order(self, None, self.semantics.roots());
+        // The nodes from the front, each with its depth and place among its
+        // siblings. A parent comes before its children.
+        let mut nodes = Vec::new();
+        let mut stack: Vec<_> = roots
             .iter()
+            .enumerate()
             .rev()
-            .map(|&root| (root, 0usize))
+            .map(|(index, &root)| (root, 1usize, index))
             .collect();
-        let mut painted = 0usize;
-        let colors = [
-            Color::rgba(220, 40, 40, 230),
-            Color::rgba(35, 115, 220, 230),
-            Color::rgba(35, 155, 75, 230),
-            Color::rgba(210, 125, 25, 230),
-            Color::rgba(145, 65, 190, 230),
-            Color::rgba(20, 155, 155, 230),
-        ];
-        let platform = incular_config::TargetPlatform::current();
-        let mut message = String::new();
-        while let Some((id, depth)) = stack.pop() {
-            if painted >= limit {
-                break;
-            }
+        while nodes.len() < limit
+            && let Some((id, level, index)) = stack.pop()
+        {
             let Some(node) = self.semantics.node(id) else {
                 continue;
             };
-            painted = painted.saturating_add(1);
+            nodes.push((id, level, index));
+            let children = paint_order(self, Some(id), &node.children);
+            stack.extend(
+                children
+                    .into_iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(index, child)| (child, level + 1, index)),
+            );
+        }
+        // An outline is as thick as there are levels below the node's own.
+        let depth = 1 + nodes.iter().map(|&(_, level, _)| level).max().unwrap_or(0);
+        paint_semantics_debug_box(output, view, depth, 0, 0);
+        let platform = incular_config::TargetPlatform::current();
+        let mut message = String::new();
+        for (id, level, index) in nodes {
+            let Some(node) = self.semantics.node(id) else {
+                continue;
+            };
             let bounds = node.bounds;
-            for child in node.children.iter().rev() {
-                stack.push((*child, depth.saturating_add(1)));
-            }
             if bounds.size.width <= 0. || bounds.size.height <= 0. {
                 continue;
             }
-            let color = colors[depth % colors.len()];
-            output.push(PaintCommand::Border {
-                rrect: RRect::uniform(bounds, 2.0),
-                border: Border::new(1.0, color),
-            });
+            paint_semantics_debug_box(output, bounds, depth - level, index, level);
             message.clear();
             crate::semantics_debugger::write_message(node, platform, &mut message);
             if !message.is_empty() {
                 self.paint_semantics_debug_label(output, &label_style, bounds, &message);
             }
+        }
+        if let Some(pointer) = pointer {
+            let disc = Rect::from_origin_size(
+                Offset::new(pointer.x - 10., pointer.y - 10.),
+                Size::new(20., 20.),
+            );
+            output.push(PaintCommand::RRect {
+                rrect: RRect::uniform(disc, 10.),
+                brush: Brush::Solid(Color::rgba(0, 0x90, 0xff, 0x7f)),
+            });
         }
     }
 
@@ -3051,12 +3073,15 @@ impl WidgetTree {
         actions
     }
 
-    pub(super) fn semantics_debugger_config(&self) -> Option<(TextStyle, usize)> {
+    pub(super) fn semantics_debugger_config(
+        &self,
+    ) -> Option<(TextStyle, usize, Option<Offset>)> {
         self.tracked.semantics_debuggers.iter().find_map(|id| {
             let element = self.elements.get(id.0)?;
             if let WidgetKind::SemanticsDebugger {
                 label_style,
                 max_nodes,
+                input,
                 ..
             } = element.widget.kind()
             {
@@ -3076,7 +3101,7 @@ impl WidgetTree {
                         .get(ancestor.0)
                         .and_then(|element| element.parent);
                 }
-                Some((TextStyle::clone(label_style), *max_nodes))
+                Some((TextStyle::clone(label_style), *max_nodes, input.pointer()))
             } else {
                 None
             }
@@ -3090,29 +3115,22 @@ impl WidgetTree {
         bounds: Rect,
         message: &str,
     ) {
-        let max_width = bounds.size.width.clamp(180.0, 480.0);
         let _external_call = self
             .recursion_diagnostics
             .external_text_call("TextEngine::layout_with_options", message);
         let layout = self.text_engine.get_mut().layout_with_options(
             message,
             style,
-            TextLayoutOptions::new(Some(max_width), TextAlign::Start)
-                .soft_wrap(true)
-                .max_lines(Some(3))
-                .overflow(TextOverflow::Clip),
+            TextLayoutOptions::new(Some(bounds.size.width), TextAlign::Center).soft_wrap(true),
         );
-        let size = Size::new(
-            (layout.metrics.size.width + 4.0).min(max_width),
-            (layout.metrics.size.height + 4.0).max(style.size + 4.0),
+        let size = layout.metrics.size;
+        let origin = Offset::new(
+            bounds.origin.x + (bounds.size.width - size.width) / 2.,
+            bounds.origin.y + (bounds.size.height - size.height) / 2.,
         );
-        let origin = Offset::new(bounds.origin.x + 2.0, bounds.origin.y + 2.0);
-        output.push(PaintCommand::Rect {
-            rect: Rect::from_origin_size(origin, size),
-            color: Color::rgba(255, 255, 255, 220),
-        });
+        output.push(PaintCommand::PushClip { rect: bounds });
         output.push(PaintCommand::PushTransform {
-            transform: CoreTransform::translation(Offset::new(origin.x + 2.0, origin.y + 2.0)),
+            transform: CoreTransform::translation(origin),
         });
         for line in layout.lines.iter() {
             for run in line.runs.iter() {
@@ -3123,7 +3141,9 @@ impl WidgetTree {
             }
         }
         output.push(PaintCommand::PopTransform);
+        output.push(PaintCommand::PopClip);
     }
+
     /// Paints a scroll view's overscroll glow over its content. Only a
     /// scroll view with a glow indicator has one, so no other view pays for it.
     pub(super) fn paint_overscroll_glow(&self, id: RenderObjectId, cache: &mut DisplayList) {
@@ -4523,4 +4543,32 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
         }
     }
     bounds
+}
+
+/// One node of the semantics debugger: a white box with an outline inside
+/// its bounds, or a filled one when it is too small to have an inside.
+fn paint_semantics_debug_box(
+    output: &mut DisplayList,
+    bounds: Rect,
+    rank: usize,
+    index: usize,
+    level: usize,
+) {
+    let color = crate::semantics_debugger::outline_color(index, level);
+    let width = rank as f32 * 2.;
+    if width >= bounds.size.width || width >= bounds.size.height {
+        output.push(PaintCommand::Rect {
+            rect: bounds,
+            color,
+        });
+        return;
+    }
+    output.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::WHITE,
+    });
+    output.push(PaintCommand::Border {
+        rrect: RRect::uniform(bounds, 0.),
+        border: Border::new(width, color),
+    });
 }

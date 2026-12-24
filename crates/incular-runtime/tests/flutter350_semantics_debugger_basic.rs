@@ -87,11 +87,13 @@ fn nested_debugger_outline_colors_are_stable_across_rebuilds() {
     assert_eq!(
         first,
         [
-            Color::rgba(220, 40, 40, 230),
-            Color::rgba(35, 115, 220, 230)
+            // Flutter's colours for the view and the two nested nodes: the
+            // hues of `Random(0)`, `Random(1)` and `Random(2)`.
+            Color::rgba(248, 102, 255, 255),
+            Color::rgba(102, 183, 255, 255),
+            Color::rgba(255, 103, 102, 255),
         ]
     );
-    assert!(!first.contains(&Color::rgba(248, 102, 255, 255)));
     runtime
         .schedule_update(runtime.tree().root().unwrap(), overlay())
         .unwrap();
@@ -205,17 +207,17 @@ fn zero_area_semantic_children_do_not_add_labels_to_a_nonempty_debugger() {
         .iter()
         .filter(|command| matches!(command, PaintCommand::Border { .. }))
         .count();
-    assert_eq!(outline_count, 1);
+    assert_eq!(outline_count, 2, "the view and the visible child");
     let backgrounds = paint
         .commands()
         .iter()
         .filter(|command| {
             matches!(command,
-                PaintCommand::Rect { color, .. } if *color == Color::rgba(255, 255, 255, 220)
+                PaintCommand::Rect { color, .. } if *color == Color::WHITE
             )
         })
         .count();
-    assert_eq!(backgrounds, 1);
+    assert_eq!(backgrounds, 2);
 }
 
 #[test]

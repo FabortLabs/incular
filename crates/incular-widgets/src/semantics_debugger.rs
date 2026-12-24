@@ -6,7 +6,7 @@ use std::{
 };
 
 use incular_config::{TargetPlatform, TextDirection};
-use incular_core::Offset;
+use incular_core::{Color, HslColor, Offset, reactivity::DependencySource};
 use incular_semantics::{Role, SemanticAction, SemanticActionKind, SemanticNode};
 
 use crate::{GestureDetector, HitTestBehavior, Listener, Widget};
@@ -14,17 +14,30 @@ use incular_text::TextStyle;
 
 #[derive(Default)]
 pub(crate) struct SemanticsDebuggerInput {
+    /// The overlay shows where the pointer is.
+    changes: DependencySource,
     current: Cell<Option<Offset>>,
     pending: RefCell<Vec<(Offset, SemanticAction)>>,
 }
 
 impl SemanticsDebuggerInput {
+    fn down(&self, position: Offset) {
+        self.current.set(Some(position));
+        self.changes.notify();
+    }
+
     fn actions(&self, actions: impl IntoIterator<Item = SemanticAction>) {
         if let Some(position) = self.current.take() {
             self.pending
                 .borrow_mut()
                 .extend(actions.into_iter().map(|action| (position, action)));
+            self.changes.notify();
         }
+    }
+
+    /// Where the pointer went down, until a gesture has used it.
+    pub(crate) fn pointer(&self) -> Option<Offset> {
+        self.current.get()
     }
 
     pub(crate) fn drain_into(&self, actions: &mut Vec<(Offset, SemanticAction)>) {
@@ -35,12 +48,12 @@ impl SemanticsDebuggerInput {
 /// Maximum number of semantic nodes a debugger overlay will draw by default.
 pub const DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT: usize = 10_000;
 
-/// Draws the retained semantic tree as bounded, labeled geometry over a child.
+/// Shows the semantic tree in place of a child: a white box for each node,
+/// with an outline that is thicker the more levels are inside it, and what a
+/// screen reader is told, in the middle.
 ///
-/// The debugger is transparent to the semantic tree it visualizes. Its
-/// overlay is emitted after the child display list, so labels and nested
-/// outlines remain visible even when the child is cached in a compositor
-/// picture layer. Pointer gestures inside the debugger are translated
+/// The debugger is transparent to the semantic tree it visualizes. A translucent
+/// disc marks where the pointer went down. Pointer gestures inside the debugger are translated
 /// into accessibility actions instead of reaching the underlying controls.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticsDebugger {
@@ -56,7 +69,7 @@ impl SemanticsDebugger {
             child: child.into(),
             label_style: TextStyle::default()
                 .font_size(10.0)
-                .color(incular_core::Color::BLACK),
+                .color(Color::BLACK),
             max_nodes: DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT,
         }
     }
@@ -97,6 +110,33 @@ impl SemanticsDebugger {
     pub const fn node_limit(&self) -> usize {
         self.max_nodes
     }
+}
+
+/// The outline of the `index`th child at a depth of `level`, Flutter's
+/// `_colorForNode`: a hue drawn from Dart's `Random`, seeded with the place.
+pub(crate) fn outline_color(index: usize, level: usize) -> Color {
+    // Thomas Wang's 64-bit mix spreads the seed, as in the Dart VM.
+    let mut seed = (index as u64).wrapping_mul(10_000).wrapping_add(level as u64);
+    seed = (!seed).wrapping_add(seed << 21);
+    seed ^= seed >> 24;
+    seed = seed.wrapping_mul(265);
+    seed ^= seed >> 14;
+    seed = seed.wrapping_mul(21);
+    seed ^= seed >> 28;
+    seed = seed.wrapping_add(seed << 31);
+    let mut state = if seed == 0 { 0x5a17 } else { seed };
+    let mut next = |bits: u32| {
+        state = 0xffff_da61_u64
+            .wrapping_mul(state & 0xffff_ffff)
+            .wrapping_add(state >> 32);
+        state & ((1 << bits) - 1)
+    };
+    for _ in 0..4 {
+        next(32);
+    }
+    let high = next(26);
+    let fraction = ((high << 27) + next(27)) as f64 / (1_u64 << 53) as f64;
+    HslColor::new(360. * fraction, 1., 0.7, 1.).to_color()
 }
 
 pub(crate) fn write_message(node: &SemanticNode, platform: TargetPlatform, out: &mut String) {
@@ -184,6 +224,7 @@ impl From<SemanticsDebugger> for Widget {
         Widget::with_mounted_value(
             || Rc::new(SemanticsDebuggerInput::default()),
             move |input, _| {
+                input.changes.track();
                 let observed = Widget::semantics_debugger(
                     value.label_style.clone(),
                     value.max_nodes,
@@ -191,11 +232,9 @@ impl From<SemanticsDebugger> for Widget {
                     input.clone(),
                 );
                 let down = input.clone();
-                let cancel = input.clone();
                 let listener = Listener::new(observed)
                     .behavior(HitTestBehavior::Opaque)
-                    .on_pointer_down(move |event| down.current.set(Some(event.position)))
-                    .on_pointer_cancel(move |_| cancel.current.set(None));
+                    .on_pointer_down(move |event| down.down(event.position));
                 let tap = input.clone();
                 let long_press = input.clone();
                 let pan = input.clone();

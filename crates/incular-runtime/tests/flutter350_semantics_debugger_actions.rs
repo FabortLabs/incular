@@ -286,3 +286,35 @@ fn debugger_horizontal_fling_decrements_the_accessible_slider_by_one_step() {
     );
     assert!((value.get() - 0.4).abs() < 1e-10);
 }
+
+/// Flutter marks the pointer's last position until a gesture has used it.
+#[test]
+fn a_disc_marks_the_press_until_its_action_ran() {
+    use incular_rendering::{Brush, PaintCommand};
+
+    let discs = |runtime: &mut Runtime, now| -> Vec<Offset> {
+        let output = runtime.run_frame_at(Constraints::tight(VIEW), now).unwrap();
+        let color = incular_core::Color::rgba(0, 0x90, 0xff, 0x7f);
+        output
+            .display_list
+            .expanded()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::RRect { rrect, brush } if *brush == Brush::Solid(color) => {
+                    Some(rrect.rect.origin)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut runtime = Runtime::new(scene(false, &Calls::default())).unwrap();
+    let start = Instant::now();
+    let at = |milliseconds| start + Duration::from_millis(milliseconds);
+    assert!(discs(&mut runtime, at(0)).is_empty());
+    let point = Offset::new(50., 50.);
+    contact(&mut runtime, PointerPhase::Down, point, at(50));
+    assert_eq!(discs(&mut runtime, at(60)), [Offset::new(40., 40.)]);
+    contact(&mut runtime, PointerPhase::Up, point, at(70));
+    assert!(discs(&mut runtime, at(80)).is_empty());
+}

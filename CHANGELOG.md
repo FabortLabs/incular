@@ -307,6 +307,11 @@ a version and date when publishing.
   thickness from the font, at every run of one font and direction, as in
   Flutter. Mixed scripts and fallback fonts used the first font's.
 
+- `SemanticsDebugger` draws what Flutter's does: a white box for the view and
+  for every node, outlines that are thicker the more levels are inside and
+  have Flutter's colours, centred labels clipped to their node, and a disc
+  where the pointer went down.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
