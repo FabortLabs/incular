@@ -15,11 +15,6 @@ the workaround DevTools uses today.
   paint a rectangle with no corner radius, so rounded buttons need a clip.
   Workaround: an `ActionInteractionController` plus a `stateful_builder` that
   paints a rounded fill (`views::shared::state_surface`).
-- **`Tooltip` wraps its child in a second, unlabelled action surface.** A
-  tooltip around a button hides the button's accessible label from semantics
-  lookups (`Simulation::click` fails), and may intercept the press. Location:
-  `incular-material/src/feedback/transient.rs`. Workaround: DevTools does not
-  wrap icon buttons in tooltips.
 - **`TextField` has no `focus_node` or `autofocus`.** A dialog cannot focus
   its input on open. Workaround: the command palette owns its query and reads
   `KeyboardEvent::key` through a focused `KeyboardListener`.
