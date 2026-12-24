@@ -45,6 +45,8 @@ mod incular_gestures;
 mod incular_host;
 #[path = "../../incular-image/tests/mod.rs"]
 mod incular_image;
+#[path = "../../incular-ios/tests/mod.rs"]
+mod incular_ios;
 #[path = "../../incular-layout/tests/mod.rs"]
 mod incular_layout;
 #[path = "../../incular-linux/tests/mod.rs"]

@@ -1,0 +1,1019 @@
+//! The view iOS types into, after Flutter's `FlutterTextInputView`.
+//!
+//! It draws nothing. UIKit reads and edits the field through `UITextInput`;
+//! each edit goes to the runtime as the field's whole new state.
+
+use super::{super::defer, edit_menu::EditMenu, traits};
+use incular_core::Offset;
+use incular_mobile::text_mirror::TextMirror;
+use incular_platform::{
+    FloatingCursorDragState, FlutterFloatingCursorPoint, PlatformEvent, SystemContextMenuEntry,
+    TextInputAction, TextInputClientId, TextInputConfiguration, TextInputState,
+};
+use objc2::{
+    ClassType, DefinedClass, MainThreadOnly, available, define_class, msg_send,
+    rc::{Allocated, Retained, Weak},
+    runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel},
+    sel,
+};
+use objc2_foundation::{
+    CopyingHelper, MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey,
+    NSComparisonResult, NSCopying, NSDictionary, NSInteger, NSPoint, NSRange, NSRect, NSSize,
+    NSString, NSZone,
+};
+use objc2_ui_kit::{
+    NSWritingDirection, UIColor, UIInputViewController, UIKeyInput, UIKeyboardAppearance,
+    UIKeyboardType, UIPasteboard, UIResponder, UIReturnKeyType, UITextAutocapitalizationType,
+    UITextAutocorrectionType, UITextDirection, UITextField, UITextGranularity,
+    UITextInlinePredictionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+    UITextInputTokenizer, UITextInputTraits, UITextInteraction, UITextInteractionMode,
+    UITextLayoutDirection, UITextPosition, UITextRange, UITextSelectionRect, UITextSmartDashesType,
+    UITextSmartQuotesType, UITextSpellCheckingType, UITextStorageDirection, UIView,
+};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    ops::Range,
+    ptr::NonNull,
+};
+
+/// What UIKit takes as "not known yet", which keeps the candidate list away
+/// until the caret's place arrives.
+const UNKNOWN_RECT: NSRect = NSRect::new(NSPoint::new(-1.0, -1.0), NSSize::new(9999.0, 9999.0));
+
+pub(crate) struct PositionIvars {
+    index: usize,
+    affinity: UITextStorageDirection,
+}
+
+define_class!(
+    /// An offset in the field, in UTF-16 code units.
+    #[unsafe(super(UITextPosition, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularTextPosition"]
+    #[ivars = PositionIvars]
+    pub(crate) struct Position;
+
+    unsafe impl NSObjectProtocol for Position {}
+);
+
+impl Position {
+    fn new(
+        mtm: MainThreadMarker,
+        index: usize,
+        affinity: UITextStorageDirection,
+    ) -> Retained<Self> {
+        let this = mtm
+            .alloc::<Self>()
+            .set_ivars(PositionIvars { index, affinity });
+        // SAFETY: `init` is NSObject's designated initializer.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn at(mtm: MainThreadMarker, index: usize) -> Retained<Self> {
+        Self::new(mtm, index, UITextStorageDirection::Forward)
+    }
+}
+
+define_class!(
+    /// A range of the field, in UTF-16 code units.
+    #[unsafe(super(UITextRange, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularTextRange"]
+    #[ivars = Range<usize>]
+    pub(crate) struct TextRange;
+
+    impl TextRange {
+        #[unsafe(method_id(start))]
+        fn start(&self) -> Retained<UITextPosition> {
+            let position = Position::at(self.mtm(), self.ivars().start);
+            Retained::into_super(position)
+        }
+
+        #[unsafe(method_id(end))]
+        fn end(&self) -> Retained<UITextPosition> {
+            let position = Position::new(
+                self.mtm(),
+                self.ivars().end,
+                UITextStorageDirection::Backward,
+            );
+            Retained::into_super(position)
+        }
+
+        #[unsafe(method(isEmpty))]
+        fn is_empty(&self) -> bool {
+            self.ivars().is_empty()
+        }
+    }
+
+    unsafe impl NSObjectProtocol for TextRange {}
+
+    unsafe impl NSCopying for TextRange {
+        #[unsafe(method_id(copyWithZone:))]
+        fn copy_with_zone(&self, _zone: *mut NSZone) -> Retained<Self> {
+            Self::new(self.mtm(), self.ivars().clone())
+        }
+    }
+);
+
+// SAFETY: `copyWithZone:` returns the same class.
+unsafe impl CopyingHelper for TextRange {
+    type Result = Self;
+}
+
+impl TextRange {
+    fn new(mtm: MainThreadMarker, range: Range<usize>) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(range);
+        // SAFETY: `init` is NSObject's designated initializer.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn uikit(mtm: MainThreadMarker, range: Range<usize>) -> Retained<UITextRange> {
+        Retained::into_super(Self::new(mtm, range))
+    }
+}
+
+fn index(position: &UITextPosition) -> usize {
+    position
+        .downcast_ref::<Position>()
+        .map_or(0, |position| position.ivars().index)
+}
+
+fn affinity(position: &UITextPosition) -> UITextStorageDirection {
+    position
+        .downcast_ref::<Position>()
+        .map_or(UITextStorageDirection::Forward, |position| {
+            position.ivars().affinity
+        })
+}
+
+fn range(range: &UITextRange) -> Range<usize> {
+    range
+        .downcast_ref::<TextRange>()
+        .map_or(0..0, |range| range.ivars().clone())
+}
+
+/// The string's code units, keeping the half characters some keyboards send.
+fn units(text: &NSString) -> Vec<u16> {
+    let mut units = vec![0_u16; text.length()];
+    if let Some(buffer) = NonNull::new(units.as_mut_ptr()) {
+        // SAFETY: the buffer holds as many units as the range asks for.
+        unsafe { text.getCharacters_range(buffer, NSRange::new(0, units.len())) };
+    }
+    units
+}
+
+define_class!(
+    /// UIKit's tokenizer, with lines that end at line breaks: its own does
+    /// not handle them.
+    #[unsafe(super(UITextInputStringTokenizer, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularTextTokenizer"]
+    #[ivars = Weak<InputView>]
+    pub(crate) struct Tokenizer;
+
+    unsafe impl NSObjectProtocol for Tokenizer {}
+
+    unsafe impl UITextInputTokenizer for Tokenizer {
+        #[unsafe(method_id(rangeEnclosingPosition:withGranularity:inDirection:))]
+        fn range_enclosing(
+            &self,
+            position: &UITextPosition,
+            granularity: UITextGranularity,
+            direction: UITextDirection,
+        ) -> Option<Retained<UITextRange>> {
+            if granularity == UITextGranularity::Line {
+                self.line_at(index(position), direction)
+            } else {
+                // SAFETY: forwarding to UITextInputStringTokenizer.
+                unsafe {
+                    msg_send![
+                        super(self),
+                        rangeEnclosingPosition: position,
+                        withGranularity: granularity,
+                        inDirection: direction
+                    ]
+                }
+            }
+        }
+    }
+);
+
+impl Tokenizer {
+    fn new(view: &InputView) -> Retained<Self> {
+        let this = view.mtm().alloc::<Self>().set_ivars(Weak::new(view));
+        let responder: &UIResponder = view;
+        // SAFETY: `initWithTextInput:` is the designated initializer, and the
+        // view adopts `UITextInput`.
+        unsafe { msg_send![super(this), initWithTextInput: responder] }
+    }
+
+    fn line_at(
+        &self,
+        position: usize,
+        direction: UITextDirection,
+    ) -> Option<Retained<UITextRange>> {
+        let view = self.ivars().load()?;
+        let mirror = view.ivars().mirror.borrow();
+        // A position at a boundary counts only when the next one in that
+        // direction is inside, so nothing encloses the end of the text.
+        if available!(ios = 17.0)
+            && (position > mirror.len()
+                || (position == mirror.len() && direction == UITextStorageDirection::Forward.0))
+        {
+            return None;
+        }
+        Some(TextRange::uikit(self.mtm(), mirror.line_at(position)))
+    }
+}
+
+pub(crate) struct InputIvars {
+    /// `None` once the runtime moved on to another field.
+    client: Cell<Option<TextInputClientId>>,
+    configuration: RefCell<TextInputConfiguration>,
+    mirror: RefCell<TextMirror>,
+    input_delegate: RefCell<Weak<ProtocolObject<dyn UITextInputDelegate>>>,
+    tokenizer: OnceCell<Retained<Tokenizer>>,
+    interaction: OnceCell<Retained<UITextInteraction>>,
+    menu: OnceCell<EditMenu>,
+    /// An empty keyboard, for a field with one of its own.
+    no_keyboard: OnceCell<Retained<UIInputViewController>>,
+    /// The text field a password view passes for.
+    password_field: OnceCell<Retained<UITextField>>,
+    /// The caret or composing text, in the app's view.
+    caret: Cell<Option<NSRect>>,
+    floating_from: Cell<NSPoint>,
+    /// UIKit took the keyboard away and may give it back by itself.
+    report_restore: Cell<bool>,
+    resigned_by_app: Cell<bool>,
+}
+
+define_class!(
+    #[unsafe(super(UIView, UIResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularTextInputView"]
+    #[ivars = InputIvars]
+    pub(crate) struct InputView;
+
+    impl InputView {
+        /// Only the focused field may take the keyboard, so iOS cannot move
+        /// the focus on its own.
+        #[unsafe(method(canBecomeFirstResponder))]
+        fn can_become_first_responder(&self) -> bool {
+            self.ivars().client.get().is_some()
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let was = self.isFirstResponder();
+            // SAFETY: forwarding to UIResponder's implementation.
+            let taken: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if taken && !was && self.isFirstResponder() && self.ivars().report_restore.take() {
+                self.report_restored_focus();
+            }
+            taken
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn resign_first_responder(&self) -> bool {
+            let was = self.isFirstResponder();
+            // SAFETY: forwarding to UIResponder's implementation.
+            let resigned: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+            let ivars = self.ivars();
+            if let Some(client) = ivars.client.get().filter(|_| resigned) {
+                if was {
+                    ivars.report_restore.set(!ivars.resigned_by_app.get());
+                }
+                self.send(PlatformEvent::TextInputConnectionClosed(client));
+            }
+            resigned
+        }
+
+        #[unsafe(method_id(inputViewController))]
+        fn input_view_controller(&self) -> Option<Retained<UIInputViewController>> {
+            let system = self.ivars().configuration.borrow().input_type.uses_system_keyboard();
+            (!system).then(|| {
+                self.ivars()
+                    .no_keyboard
+                    .get_or_init(|| UIInputViewController::new(self.mtm()))
+                    .clone()
+            })
+        }
+
+        #[unsafe(method(canPerformAction:withSender:))]
+        fn can_perform_action(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
+            if action == sel!(paste:) {
+                // SAFETY: a plain question on the main thread.
+                unsafe { UIPasteboard::generalPasteboard().hasStrings() }
+            } else if action == sel!(copy:) || action == sel!(cut:) || action == sel!(delete:) {
+                !self.ivars().mirror.borrow().selection().is_empty()
+            } else if action == sel!(selectAll:) {
+                !self.ivars().mirror.borrow().is_empty()
+            } else if action == sel!(captureTextFromCamera:) {
+                true
+            } else {
+                // SAFETY: forwarding to UIResponder's implementation.
+                unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] }
+            }
+        }
+
+        #[unsafe(method(cut:))]
+        fn cut_text(&self, _sender: Option<&AnyObject>) {
+            self.copy_selection();
+            self.delete_selection();
+        }
+
+        #[unsafe(method(copy:))]
+        fn copy_text(&self, _sender: Option<&AnyObject>) {
+            self.copy_selection();
+        }
+
+        #[unsafe(method(paste:))]
+        fn paste_text(&self, _sender: Option<&AnyObject>) {
+            // SAFETY: a plain property read on the main thread.
+            if let Some(text) = unsafe { UIPasteboard::generalPasteboard().string() } {
+                self.edit(|mirror| mirror.insert(&units(&text)));
+            }
+        }
+
+        #[unsafe(method(delete:))]
+        fn delete_text(&self, _sender: Option<&AnyObject>) {
+            self.delete_selection();
+        }
+
+        #[unsafe(method(selectAll:))]
+        fn select_all_text(&self, _sender: Option<&AnyObject>) {
+            let length = self.ivars().mirror.borrow().len();
+            self.select(0..length);
+        }
+
+        // The selection the field draws is the only one to show. UIKit asks
+        // for these colours without documenting them.
+        #[unsafe(method_id(insertionPointColor))]
+        fn insertion_point_color(&self) -> Retained<UIColor> {
+            UIColor::clearColor()
+        }
+
+        #[unsafe(method_id(selectionBarColor))]
+        fn selection_bar_color(&self) -> Retained<UIColor> {
+            UIColor::clearColor()
+        }
+
+        #[unsafe(method_id(selectionHighlightColor))]
+        fn selection_highlight_color(&self) -> Retained<UIColor> {
+            UIColor::clearColor()
+        }
+
+        #[unsafe(method_id(forwardingTargetForSelector:))]
+        fn forwarding_target(&self, selector: Sel) -> Option<Retained<AnyObject>> {
+            if self.is_password() {
+                Some(self.password_field().into())
+            } else {
+                // SAFETY: forwarding to NSObject's implementation.
+                unsafe { msg_send![super(self), forwardingTargetForSelector: selector] }
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for InputView {
+        #[unsafe(method(respondsToSelector:))]
+        fn responds_to_selector(&self, selector: Sel) -> bool {
+            // iOS 17 also paints the chosen candidate in the insertion point
+            // colour, which must not be clear.
+            let hidden = selector == sel!(insertionPointColor) && available!(ios = 17.0);
+            // SAFETY: forwarding to NSObject's implementation.
+            !hidden && unsafe { msg_send![super(self), respondsToSelector: selector] }
+        }
+
+        // iOS offers to save and suggest passwords only for a `UITextField`.
+        #[unsafe(method(isKindOfClass:))]
+        fn is_kind_of_class(&self, class: &AnyClass) -> bool {
+            // SAFETY: forwarding to NSObject's implementation.
+            let kind: bool = unsafe { msg_send![super(self), isKindOfClass: class] };
+            kind || (self.is_password() && std::ptr::eq(class, UITextField::class()))
+        }
+    }
+
+    unsafe impl UITextInputTraits for InputView {
+        #[unsafe(method(autocapitalizationType))]
+        fn autocapitalization_type(&self) -> UITextAutocapitalizationType {
+            self.configured(|field| traits::capitalization(field.traits.text_capitalization))
+        }
+
+        #[unsafe(method(autocorrectionType))]
+        fn autocorrection_type(&self) -> UITextAutocorrectionType {
+            self.configured(|field| traits::autocorrection(field.traits.autocorrect))
+        }
+
+        #[unsafe(method(spellCheckingType))]
+        fn spell_checking_type(&self) -> UITextSpellCheckingType {
+            self.configured(|field| traits::spell_checking(field.traits.autocorrect))
+        }
+
+        #[unsafe(method(smartQuotesType))]
+        fn smart_quotes_type(&self) -> UITextSmartQuotesType {
+            self.configured(|field| traits::smart_quotes(field.traits.smart_quotes_type))
+        }
+
+        #[unsafe(method(smartDashesType))]
+        fn smart_dashes_type(&self) -> UITextSmartDashesType {
+            self.configured(|field| traits::smart_dashes(field.traits.smart_dashes_type))
+        }
+
+        #[unsafe(method(inlinePredictionType))]
+        fn inline_prediction_type(&self) -> UITextInlinePredictionType {
+            self.configured(|field| traits::inline_prediction(field.traits.enable_inline_prediction))
+        }
+
+        #[unsafe(method(keyboardType))]
+        fn keyboard_type(&self) -> UIKeyboardType {
+            self.configured(|field| traits::keyboard_type(field.input_type))
+        }
+
+        #[unsafe(method(keyboardAppearance))]
+        fn keyboard_appearance(&self) -> UIKeyboardAppearance {
+            self.configured(|field| traits::appearance(field.traits.keyboard_appearance))
+        }
+
+        #[unsafe(method(returnKeyType))]
+        fn return_key_type(&self) -> UIReturnKeyType {
+            self.configured(|field| traits::return_key(field.action))
+        }
+
+        #[unsafe(method(enablesReturnKeyAutomatically))]
+        fn enables_return_key_automatically(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method(isSecureTextEntry))]
+        fn is_secure_text_entry(&self) -> bool {
+            self.configured(|field| field.obscure_text)
+        }
+
+        /// An empty name turns autofill off; none leaves it to iOS.
+        #[unsafe(method_id(textContentType))]
+        fn text_content_type(&self) -> Option<Retained<NSString>> {
+            self.configured(|field| match field.traits.autofill_hints.as_deref() {
+                None => Some(NSString::new()),
+                Some([]) => None,
+                Some([hint, ..]) => Some(traits::with_content_type(hint, NSString::copy)),
+            })
+        }
+    }
+
+    unsafe impl UIKeyInput for InputView {
+        #[unsafe(method(hasText))]
+        fn has_text(&self) -> bool {
+            !self.ivars().mirror.borrow().is_empty()
+        }
+
+        #[unsafe(method(insertText:))]
+        fn insert_text(&self, text: &NSString) {
+            self.edit(|mirror| mirror.insert(&units(text)));
+        }
+
+        #[unsafe(method(deleteBackward))]
+        fn delete_backward(&self) {
+            let deleted = self.ivars().mirror.borrow_mut().delete_backward();
+            if deleted {
+                self.report_edit();
+            }
+        }
+    }
+
+    unsafe impl UITextInput for InputView {
+        #[unsafe(method_id(textInRange:))]
+        fn text_in_range(&self, wanted: Option<&UITextRange>) -> Option<Retained<NSString>> {
+            wanted.and_then(|wanted| self.text_in(range(wanted)))
+        }
+
+        #[unsafe(method(replaceRange:withText:))]
+        fn replace_range(&self, replaced: &UITextRange, text: &NSString) {
+            self.edit(|mirror| mirror.replace(range(replaced), &units(text)));
+        }
+
+        #[unsafe(method_id(selectedTextRange))]
+        fn selected_text_range(&self) -> Option<Retained<UITextRange>> {
+            let selection = self.ivars().mirror.borrow().selection();
+            Some(TextRange::uikit(self.mtm(), selection))
+        }
+
+        #[unsafe(method(setSelectedTextRange:))]
+        fn set_selected_text_range(&self, selected: Option<&UITextRange>) {
+            if let Some(selected) = selected {
+                self.select(range(selected));
+            }
+        }
+
+        #[unsafe(method_id(markedTextRange))]
+        fn marked_text_range(&self) -> Option<Retained<UITextRange>> {
+            let marked = self.ivars().mirror.borrow().marked();
+            marked.map(|marked| TextRange::uikit(self.mtm(), marked))
+        }
+
+        #[unsafe(method_id(markedTextStyle))]
+        fn marked_text_style(
+            &self,
+        ) -> Option<Retained<NSDictionary<NSAttributedStringKey, AnyObject>>> {
+            None
+        }
+
+        #[unsafe(method(setMarkedTextStyle:))]
+        fn set_marked_text_style(
+            &self,
+            _style: Option<&NSDictionary<NSAttributedStringKey, AnyObject>>,
+        ) {
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:))]
+        fn set_marked_text(&self, text: Option<&NSString>, selected: NSRange) {
+            let text = text.map(units).unwrap_or_default();
+            let selected = selected.location..selected.location.saturating_add(selected.length);
+            self.edit(|mirror| mirror.set_marked(&text, selected));
+        }
+
+        /// iOS 17's inline prediction composes through this one.
+        #[unsafe(method(setAttributedMarkedText:selectedRange:))]
+        fn set_attributed_marked_text(
+            &self,
+            text: Option<&NSAttributedString>,
+            selected: NSRange,
+        ) {
+            let text = text.map(NSAttributedString::string);
+            self.setMarkedText_selectedRange(text.as_deref(), selected);
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            let unmarked = self.ivars().mirror.borrow_mut().unmark();
+            if unmarked {
+                self.report_edit();
+            }
+        }
+
+        #[unsafe(method_id(beginningOfDocument))]
+        fn beginning_of_document(&self) -> Retained<UITextPosition> {
+            Retained::into_super(Position::at(self.mtm(), 0))
+        }
+
+        #[unsafe(method_id(endOfDocument))]
+        fn end_of_document(&self) -> Retained<UITextPosition> {
+            let end = self.ivars().mirror.borrow().len();
+            let position = Position::new(self.mtm(), end, UITextStorageDirection::Backward);
+            Retained::into_super(position)
+        }
+
+        /// The two may come swapped for Chinese, Japanese and Korean text.
+        #[unsafe(method_id(textRangeFromPosition:toPosition:))]
+        fn text_range(
+            &self,
+            from: &UITextPosition,
+            to: &UITextPosition,
+        ) -> Option<Retained<UITextRange>> {
+            let (from, to) = (index(from), index(to));
+            Some(TextRange::uikit(self.mtm(), from.min(to)..from.max(to)))
+        }
+
+        #[unsafe(method_id(positionFromPosition:offset:))]
+        fn position_offset(
+            &self,
+            position: &UITextPosition,
+            offset: NSInteger,
+        ) -> Option<Retained<UITextPosition>> {
+            let moved = self.ivars().mirror.borrow().offset(index(position), offset);
+            moved.map(|moved| Retained::into_super(Position::at(self.mtm(), moved)))
+        }
+
+        #[unsafe(method_id(positionFromPosition:inDirection:offset:))]
+        fn position_in_direction(
+            &self,
+            position: &UITextPosition,
+            direction: UITextLayoutDirection,
+            offset: NSInteger,
+        ) -> Option<Retained<UITextPosition>> {
+            // Flutter moves one character forward whatever `offset` says.
+            let offset = if is_backward(direction) { -offset } else { 1 };
+            self.positionFromPosition_offset(position, offset)
+        }
+
+        #[unsafe(method(comparePosition:toPosition:))]
+        fn compare_position(
+            &self,
+            position: &UITextPosition,
+            other: &UITextPosition,
+        ) -> NSComparisonResult {
+            // At one offset, the end of the text before it comes first.
+            let key = |position| {
+                let forward = affinity(position) == UITextStorageDirection::Forward;
+                (index(position), forward)
+            };
+            key(position).cmp(&key(other)).into()
+        }
+
+        #[unsafe(method(offsetFromPosition:toPosition:))]
+        fn offset_from_position(&self, from: &UITextPosition, to: &UITextPosition) -> NSInteger {
+            index(to).cast_signed() - index(from).cast_signed()
+        }
+
+        #[unsafe(method_id(inputDelegate))]
+        fn input_delegate(&self) -> Option<Retained<ProtocolObject<dyn UITextInputDelegate>>> {
+            self.ivars().input_delegate.borrow().load()
+        }
+
+        #[unsafe(method(setInputDelegate:))]
+        fn set_input_delegate(&self, delegate: Option<&ProtocolObject<dyn UITextInputDelegate>>) {
+            *self.ivars().input_delegate.borrow_mut() =
+                delegate.map_or_else(Weak::default, Weak::new);
+        }
+
+        #[unsafe(method_id(tokenizer))]
+        fn tokenizer(&self) -> Retained<ProtocolObject<dyn UITextInputTokenizer>> {
+            let tokenizer = self.ivars().tokenizer.get_or_init(|| Tokenizer::new(self));
+            ProtocolObject::from_retained(tokenizer.clone())
+        }
+
+        #[unsafe(method_id(positionWithinRange:farthestInDirection:))]
+        fn farthest_position(
+            &self,
+            within: &UITextRange,
+            direction: UITextLayoutDirection,
+        ) -> Option<Retained<UITextPosition>> {
+            let within = range(within);
+            let position = if is_backward(direction) {
+                Position::at(self.mtm(), within.start)
+            } else {
+                Position::new(self.mtm(), within.end, UITextStorageDirection::Backward)
+            };
+            Some(Retained::into_super(position))
+        }
+
+        #[unsafe(method_id(characterRangeByExtendingPosition:inDirection:))]
+        fn character_beside(
+            &self,
+            position: &UITextPosition,
+            direction: UITextLayoutDirection,
+        ) -> Option<Retained<UITextRange>> {
+            let mirror = self.ivars().mirror.borrow();
+            let position = index(position);
+            let character = if is_backward(direction) {
+                mirror.previous(position)..position
+            } else {
+                position..mirror.next(position)
+            };
+            Some(TextRange::uikit(self.mtm(), character))
+        }
+
+        #[unsafe(method(baseWritingDirectionForPosition:inDirection:))]
+        fn base_writing_direction(
+            &self,
+            _position: &UITextPosition,
+            _direction: UITextStorageDirection,
+        ) -> NSWritingDirection {
+            NSWritingDirection::Natural
+        }
+
+        #[unsafe(method(setBaseWritingDirection:forRange:))]
+        fn set_base_writing_direction(&self, _direction: NSWritingDirection, _range: &UITextRange) {
+        }
+
+        /// Where the candidate list goes. Without composing text UIKit asks
+        /// only to highlight words, which the field does itself.
+        #[unsafe(method(firstRectForRange:))]
+        fn first_rect(&self, _range: &UITextRange) -> NSRect {
+            if self.ivars().mirror.borrow().marked().is_none() {
+                return NSRect::ZERO;
+            }
+            let Some(mut rect) = self.ivars().caret.get() else {
+                return UNKNOWN_RECT;
+            };
+            // The list does not show for a rect without a width.
+            if rect.size.width <= 0.0 {
+                rect.origin.x -= 0.1;
+                rect.size.width = 0.2;
+            }
+            match super::host_view() {
+                Some(host) => host.convertRect_toView(rect, Some(self)),
+                None => rect,
+            }
+        }
+
+        #[unsafe(method(caretRectForPosition:))]
+        fn caret_rect(&self, _position: &UITextPosition) -> NSRect {
+            NSRect::ZERO
+        }
+
+        #[unsafe(method_id(selectionRectsForRange:))]
+        fn selection_rects(&self, _range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+            NSArray::new()
+        }
+
+        #[unsafe(method_id(closestPositionToPoint:))]
+        fn closest_position(&self, _point: NSPoint) -> Option<Retained<UITextPosition>> {
+            let caret = self.ivars().mirror.borrow().selection().start;
+            Some(Retained::into_super(Position::at(self.mtm(), caret)))
+        }
+
+        #[unsafe(method_id(closestPositionToPoint:withinRange:))]
+        fn closest_position_within(
+            &self,
+            _point: NSPoint,
+            within: &UITextRange,
+        ) -> Option<Retained<UITextPosition>> {
+            let within = range(within);
+            let caret = self.ivars().mirror.borrow().selection().start;
+            let caret = caret.clamp(within.start, within.end);
+            Some(Retained::into_super(Position::at(self.mtm(), caret)))
+        }
+
+        #[unsafe(method_id(characterRangeAtPoint:))]
+        fn character_at_point(&self, _point: NSPoint) -> Option<Retained<UITextRange>> {
+            let mirror = self.ivars().mirror.borrow();
+            let character = mirror.character_at(mirror.selection().start);
+            Some(TextRange::uikit(self.mtm(), character))
+        }
+
+        #[unsafe(method(shouldChangeTextInRange:replacementText:))]
+        fn should_change_text(&self, _range: &UITextRange, text: &NSString) -> bool {
+            self.ivars().mirror.borrow_mut().begin_edit();
+            text.to_string() != "\n" || self.press_return()
+        }
+
+        #[unsafe(method(beginFloatingCursorAtPoint:))]
+        fn begin_floating_cursor(&self, point: NSPoint) {
+            self.ivars().floating_from.set(point);
+            self.float_cursor(FloatingCursorDragState::Start, point);
+        }
+
+        #[unsafe(method(updateFloatingCursorAtPoint:))]
+        fn update_floating_cursor(&self, point: NSPoint) {
+            self.float_cursor(FloatingCursorDragState::Update, point);
+        }
+
+        #[unsafe(method(endFloatingCursor))]
+        fn end_floating_cursor(&self) {
+            let from = self.ivars().floating_from.get();
+            self.float_cursor(FloatingCursorDragState::End, from);
+        }
+
+        // Dictation leaves no mark in the field while it listens.
+        #[unsafe(method_id(insertDictationResultPlaceholder))]
+        fn insert_dictation_placeholder(&self) -> Retained<AnyObject> {
+            NSString::new().into()
+        }
+
+        #[unsafe(method(removeDictationResultPlaceholder:willInsertResult:))]
+        fn remove_dictation_placeholder(&self, _placeholder: &AnyObject, _inserts: bool) {}
+    }
+);
+
+const fn is_backward(direction: UITextLayoutDirection) -> bool {
+    matches!(
+        direction,
+        UITextLayoutDirection::Left | UITextLayoutDirection::Up
+    )
+}
+
+impl InputView {
+    pub(super) fn new(
+        mtm: MainThreadMarker,
+        configuration: TextInputConfiguration,
+    ) -> Retained<Self> {
+        let this: Allocated<Self> = mtm.alloc();
+        let this = this.set_ivars(InputIvars {
+            client: Cell::new(Some(configuration.client)),
+            configuration: RefCell::new(configuration),
+            mirror: RefCell::default(),
+            input_delegate: RefCell::default(),
+            tokenizer: OnceCell::new(),
+            interaction: OnceCell::new(),
+            menu: OnceCell::new(),
+            no_keyboard: OnceCell::new(),
+            password_field: OnceCell::new(),
+            caret: Cell::new(None),
+            floating_from: Cell::new(NSPoint::ZERO),
+            report_restore: Cell::new(false),
+            resigned_by_app: Cell::new(false),
+        });
+        // SAFETY: `initWithFrame:` is UIView's designated initializer.
+        let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        view.show_to_autofill();
+        view
+    }
+
+    pub(super) fn client(&self) -> Option<TextInputClientId> {
+        self.ivars().client.get()
+    }
+
+    /// Changes what the field asks of the keyboard, in place.
+    pub(super) fn reconfigure(&self, configuration: TextInputConfiguration) {
+        if *self.ivars().configuration.borrow() == configuration {
+            return;
+        }
+        self.ivars().configuration.replace(configuration);
+        self.show_to_autofill();
+        self.reloadInputViews();
+    }
+
+    /// Whether password managers and other autofill look at this view.
+    pub(super) fn is_autofillable(&self) -> bool {
+        self.configured(|field| field.traits.autofill_hints.is_some() || field.obscure_text)
+    }
+
+    /// Autofill passes over a view without a size.
+    fn show_to_autofill(&self) {
+        let side = if self.is_autofillable() { 1.0 } else { 0.0 };
+        self.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(side, side)));
+    }
+
+    /// Cuts the view off from the runtime. UIKit resets an input method's
+    /// state when the view changes, so each field gets its own.
+    pub(super) fn retire(&self) {
+        self.ivars().client.set(None);
+        self.ivars().report_restore.set(false);
+    }
+
+    /// Forgets the text, which keeps iOS from offering to save it.
+    pub(super) fn forget_text(&self) {
+        self.ivars().mirror.replace(TextMirror::default());
+    }
+
+    pub(super) fn take_keyboard(&self) {
+        self.ivars().report_restore.set(false);
+        self.becomeFirstResponder();
+    }
+
+    pub(super) fn release_keyboard(&self) {
+        self.ivars().report_restore.set(false);
+        self.ivars().resigned_by_app.set(true);
+        self.resignFirstResponder();
+        self.ivars().resigned_by_app.set(false);
+    }
+
+    /// Shows the system's menu around `target`, in this view's coordinates.
+    pub(super) fn show_menu(&self, target: NSRect, items: Vec<SystemContextMenuEntry>) {
+        self.ivars()
+            .menu
+            .get_or_init(|| EditMenu::new(self))
+            .show(target, items);
+    }
+
+    pub(super) fn hide_menu(&self) {
+        if let Some(menu) = self.ivars().menu.get() {
+            menu.hide();
+        }
+    }
+
+    pub(super) fn selected_text(&self) -> String {
+        let mirror = self.ivars().mirror.borrow();
+        mirror.text_in(mirror.selection())
+    }
+
+    pub(super) fn caret(&self) -> Option<NSRect> {
+        self.ivars().caret.get()
+    }
+
+    pub(super) fn set_caret(&self, rect: NSRect) {
+        self.ivars().caret.set(Some(rect));
+    }
+
+    /// Takes the field's value after the app changed it, and tells the input
+    /// method what moved.
+    pub(super) fn set_state(&self, state: &TextInputState) {
+        let ivars = self.ivars();
+        // UIKit sometimes clears the delegate; an interaction sets a new one.
+        let lost_delegate = self.isFirstResponder() && self.inputDelegate().is_none();
+        if lost_delegate {
+            let interaction = ivars.interaction.get_or_init(|| {
+                let interaction = UITextInteraction::textInteractionForMode(
+                    UITextInteractionMode::Editable,
+                    self.mtm(),
+                );
+                // SAFETY: the view adopts `UITextInput` as the property needs,
+                // and the reference is weak.
+                unsafe { interaction.setTextInput(Some(self)) };
+                interaction
+            });
+            self.addInteraction(ProtocolObject::from_ref(&**interaction));
+        }
+
+        let mut mirror = ivars.mirror.borrow().clone();
+        let change = mirror.set_state(state);
+        let delegate = self.inputDelegate();
+        let input: &ProtocolObject<dyn UITextInput> = ProtocolObject::from_ref(self);
+        if let Some(delegate) = &delegate {
+            if change.text {
+                delegate.textWillChange(Some(input));
+            }
+            if change.selection {
+                delegate.selectionWillChange(Some(input));
+            }
+        }
+        ivars.mirror.replace(mirror);
+        if let Some(delegate) = &delegate {
+            if change.selection {
+                delegate.selectionDidChange(Some(input));
+            }
+            if change.text {
+                delegate.textDidChange(Some(input));
+            }
+        }
+
+        if lost_delegate && let Some(interaction) = ivars.interaction.get() {
+            self.removeInteraction(ProtocolObject::from_ref(&**interaction));
+        }
+    }
+
+    fn configured<R>(&self, read: impl FnOnce(&TextInputConfiguration) -> R) -> R {
+        read(&self.ivars().configuration.borrow())
+    }
+
+    fn is_password(&self) -> bool {
+        self.configured(traits::is_password)
+    }
+
+    fn password_field(&self) -> Retained<UITextField> {
+        self.ivars()
+            .password_field
+            .get_or_init(|| UITextField::new(self.mtm()))
+            .clone()
+    }
+
+    fn text_in(&self, wanted: Range<usize>) -> Option<Retained<NSString>> {
+        const NOT_FOUND: usize = isize::MAX as usize;
+        (wanted.start != NOT_FOUND)
+            .then(|| NSString::from_str(&self.ivars().mirror.borrow().text_in(wanted)))
+    }
+
+    /// Reports the return key, and tells whether it types a line break.
+    fn press_return(&self) -> bool {
+        let action = self.configured(|field| field.action);
+        let types_break = traits::return_key(action) == UIReturnKeyType::Default;
+        if let Some(client) = self.ivars().client.get() {
+            self.send(PlatformEvent::TextInputActionForClient {
+                client,
+                action: if types_break {
+                    TextInputAction::Newline
+                } else {
+                    action
+                },
+            });
+        }
+        types_break
+    }
+
+    fn copy_selection(&self) {
+        let text = NSString::from_str(&self.selected_text());
+        // SAFETY: a plain property write on the main thread.
+        unsafe { UIPasteboard::generalPasteboard().setString(Some(&text)) };
+    }
+
+    fn delete_selection(&self) {
+        self.edit(|mirror| mirror.replace(mirror.selection(), &[]));
+    }
+
+    fn select(&self, range: Range<usize>) {
+        if self.configured(|field| field.traits.enable_interactive_selection) {
+            self.edit(|mirror| mirror.set_selection(range));
+        }
+    }
+
+    fn edit(&self, edit: impl FnOnce(&mut TextMirror)) {
+        edit(&mut self.ivars().mirror.borrow_mut());
+        self.report_edit();
+    }
+
+    fn report_edit(&self) {
+        if let Some(client) = self.ivars().client.get() {
+            let state = self.ivars().mirror.borrow().state();
+            self.send(PlatformEvent::TextEditingStateForClient { client, state });
+        }
+    }
+
+    fn float_cursor(&self, state: FloatingCursorDragState, point: NSPoint) {
+        if self.ivars().client.get().is_none() {
+            return;
+        }
+        let from = self.ivars().floating_from.get();
+        let offset = Offset::new((point.x - from.x) as f32, (point.y - from.y) as f32);
+        defer(|shell| {
+            shell
+                .engine
+                .floating_cursor(FlutterFloatingCursorPoint { state, offset });
+        });
+    }
+
+    /// Asks the runtime whether the field UIKit gave the keyboard back to
+    /// still wants it.
+    fn report_restored_focus(&self) {
+        let Some(client) = self.ivars().client.get() else {
+            return;
+        };
+        let accepted = defer(|shell| shell.engine.restore_text_input_focus(client));
+        if accepted == Some(false) {
+            super::release_later(client);
+        }
+    }
+
+    fn send(&self, event: PlatformEvent) {
+        defer(|shell| shell.engine.platform_event(event));
+    }
+}

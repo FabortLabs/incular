@@ -2599,6 +2599,7 @@ dependencies = [
 name = "incular-ios"
 version = "0.1.6"
 dependencies = [
+ "block2 0.6.2",
  "incular-accessibility",
  "incular-config",
  "incular-core",
@@ -2611,6 +2612,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit 0.3.2",
  "raw-window-handle",
+ "tracing",
  "tracing-subscriber",
 ]
 
@@ -2733,6 +2735,8 @@ dependencies = [
 name = "incular-mobile"
 version = "0.1.6"
 dependencies = [
+ "icu_properties",
+ "icu_segmenter",
  "incular-config",
  "incular-core",
  "incular-host",

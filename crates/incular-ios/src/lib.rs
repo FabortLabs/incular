@@ -8,8 +8,14 @@
 //! `incular_mobile::MobileEngine` on the main thread.
 
 mod accessibility;
+#[doc(hidden)]
+pub mod hardware_keys;
+#[doc(hidden)]
+pub mod keyboard_inset;
 #[cfg(target_os = "ios")]
 mod shell;
+#[doc(hidden)]
+pub mod spelling;
 
 pub use accessibility::IosAccessibilityAdapter;
 

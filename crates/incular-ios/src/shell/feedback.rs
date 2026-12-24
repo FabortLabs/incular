@@ -17,18 +17,13 @@ const SYSTEM_VIBRATE: u32 = 4095;
 const KEY_PRESS_CLICK: u32 = 1306;
 const PICKER_TICK: u32 = 1157;
 
-pub(super) fn apply(requests: Vec<MobileFeedback>) {
-    if requests.is_empty() {
-        return;
-    }
+pub(super) fn apply(request: MobileFeedback) {
     let mtm = MainThreadMarker::new().expect("iOS feedback runs on the main thread");
-    for request in requests {
-        match request {
-            MobileFeedback::Sound(SystemSoundType::Click) => play_sound(KEY_PRESS_CLICK),
-            MobileFeedback::Sound(SystemSoundType::Tick) => play_sound(PICKER_TICK),
-            MobileFeedback::Sound(SystemSoundType::Alert) => {}
-            MobileFeedback::Haptic(effect) => haptic(mtm, effect),
-        }
+    match request {
+        MobileFeedback::Sound(SystemSoundType::Click) => play_sound(KEY_PRESS_CLICK),
+        MobileFeedback::Sound(SystemSoundType::Tick) => play_sound(PICKER_TICK),
+        MobileFeedback::Sound(SystemSoundType::Alert) => {}
+        MobileFeedback::Haptic(effect) => haptic(mtm, effect),
     }
 }
 

@@ -5,65 +5,225 @@
 //! `IncularSceneDelegate` as the scene delegate, which creates the window,
 //! the view controller and the Metal-backed `IncularView` for each scene.
 //! Phase 1 binds the application's first window to the first scene's view.
+//!
+//! UIKit calls back into its delegates while it handles a request, so the
+//! engine is never borrowed while one is made: running the engine queues
+//! [`Effect`]s, which are applied once it is free.
 
-use incular_core::{
-    NormalizedPressure, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
-    time::{Duration, Instant},
+mod clipboard;
+mod controller;
+mod environment;
+mod feedback;
+mod keyboard;
+mod pointers;
+mod scene;
+mod selection;
+mod spelling;
+mod text_input;
+mod undo;
+mod view;
+
+use controller::IncularViewController;
+use incular_core::time::Instant;
+use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, SystemChromeCommand};
+use incular_platform::{
+    SystemContextMenuRequest, SystemUiOverlayStyle, TextInputCommand, TextSelectionActionRequest,
+    UndoManagerCommand,
 };
-use incular_mobile::{MobileEngine, MobileEnvironment, TouchSample};
-use incular_platform::{AppLifecycleState, PhysicalSize};
 use incular_runtime::{Application, RuntimeWake};
-use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{
-    AnyThread, ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel,
-};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject};
+use objc2::{AnyThread, ClassType, define_class, msg_send, sel};
 use objc2_foundation::{
-    MainThreadMarker, NSDictionary, NSPoint, NSProcessInfo, NSRect, NSRunLoop,
-    NSRunLoopCommonModes, NSSet, NSSize, NSString,
+    MainThreadMarker, NSBundle, NSNotification, NSNumber, NSRunLoop, NSRunLoopCommonModes, NSString,
 };
-use objc2_quartz_core::{CADisplayLink, CAMetalLayer};
-use objc2_ui_kit::{
-    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIEvent, UIResponder,
-    UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIScrollView,
-    UIScrollViewDelegate, UITouch, UITouchPhase, UITouchType, UIView, UIViewAutoresizing,
-    UIViewController, UIWindow, UIWindowScene, UIWindowSceneDelegate,
-};
-use raw_window_handle::{
-    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
-    UiKitWindowHandle, WindowHandle,
-};
+use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
+use objc2_ui_kit::{UIApplication, UIScreen};
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     ptr::NonNull,
+    rc::Rc,
     sync::Arc,
 };
+use view::IncularView;
 
 struct IosShell {
     engine: MobileEngine,
     display_link: Retained<CADisplayLink>,
-    view: Option<Retained<IncularView>>,
     surface_bound: bool,
     environment: MobileEnvironment,
+}
+
+impl IosShell {
+    /// Changes what the system reports and hands it to the engine.
+    fn update_environment(&mut self, update: impl FnOnce(&mut MobileEnvironment)) {
+        update(&mut self.environment);
+        self.engine.set_environment(self.environment.clone());
+    }
+
+    /// Takes what the engine asks of UIKit.
+    fn take_effects(&mut self) -> Vec<Effect> {
+        let engine = &mut self.engine;
+        let mut effects = Vec::new();
+        effects.extend(
+            engine
+                .take_text_input_commands()
+                .into_iter()
+                .map(Effect::TextInput),
+        );
+        effects.extend(
+            engine
+                .take_undo_manager_commands()
+                .into_iter()
+                .map(Effect::Undo),
+        );
+        effects.extend(engine.take_feedback().into_iter().map(Effect::Feedback));
+        effects.extend(
+            engine
+                .take_system_ui_overlay_style()
+                .map(Effect::OverlayStyle),
+        );
+        effects.extend(
+            engine
+                .take_system_chrome_commands()
+                .into_iter()
+                .map(Effect::Chrome),
+        );
+        effects.extend(
+            engine
+                .take_text_selection_actions()
+                .into_iter()
+                .map(Effect::Selection),
+        );
+        effects.extend(
+            engine
+                .take_system_context_menu_requests()
+                .into_iter()
+                .map(Effect::TextMenu),
+        );
+        effects
+    }
+}
+
+/// A request the engine makes of UIKit.
+enum Effect {
+    TextInput(TextInputCommand),
+    /// Hides the keyboard unless another field took it over.
+    ReleaseKeyboard,
+    Undo(UndoManagerCommand),
+    Feedback(MobileFeedback),
+    OverlayStyle(SystemUiOverlayStyle),
+    Chrome(SystemChromeCommand),
+    Selection(TextSelectionActionRequest),
+    TextMenu(SystemContextMenuRequest),
+    /// Reads text for the focused field with the camera.
+    LiveText,
+}
+
+impl Effect {
+    fn apply(self) {
+        match self {
+            Self::TextInput(command) => text_input::apply(command),
+            Self::ReleaseKeyboard => text_input::release_abandoned(),
+            Self::Undo(command) => undo::apply(&command),
+            Self::Feedback(feedback) => feedback::apply(feedback),
+            Self::OverlayStyle(style) => {
+                if let Some(controller) = controller() {
+                    controller.set_overlay_style(style);
+                }
+            }
+            Self::Chrome(command) => {
+                if let Some(controller) = controller() {
+                    controller.apply(command);
+                }
+            }
+            Self::Selection(request) => selection::perform(&request),
+            Self::TextMenu(request) => text_input::show_menu(request),
+            Self::LiveText => text_input::start_live_text(),
+        }
+    }
 }
 
 thread_local! {
     static PENDING: RefCell<Option<Application>> = const { RefCell::new(None) };
     static SHELL: RefCell<Option<IosShell>> = const { RefCell::new(None) };
+    /// The view controller of the scene the application is shown in.
+    static CONTROLLER: RefCell<Option<Retained<IncularViewController>>> =
+        const { RefCell::new(None) };
+    static EFFECTS: RefCell<VecDeque<Effect>> = const { RefCell::new(VecDeque::new()) };
+    static APPLYING: Cell<bool> = const { Cell::new(false) };
     static IN_FRAME: Cell<bool> = const { Cell::new(false) };
+    /// The object timers and other threads send messages to. It lives as long
+    /// as the process.
+    static TARGET: Cell<Option<&'static IncularTarget>> = const { Cell::new(None) };
 }
 
-mod feedback;
+fn controller() -> Option<Retained<IncularViewController>> {
+    CONTROLLER.with_borrow(Clone::clone)
+}
 
-fn with_shell(f: impl FnOnce(&mut IosShell)) {
-    let requests = SHELL.with(|shell| {
-        shell.borrow_mut().as_mut().map_or_else(Vec::new, |shell| {
-            f(shell);
-            shell.engine.take_feedback()
-        })
-    });
-    feedback::apply(requests);
+fn view() -> Option<Retained<IncularView>> {
+    controller()?.incular_view()
+}
+
+/// Runs `f` on the engine and queues what it asks of UIKit. `None` before the
+/// engine starts, or when UIKit calls back while it runs.
+fn run_engine<R>(f: impl FnOnce(&mut IosShell) -> R) -> Option<R> {
+    let (result, effects) = SHELL.with(|shell| {
+        let mut shell = shell.try_borrow_mut().ok()?;
+        let shell = shell.as_mut()?;
+        let result = f(shell);
+        Some((result, shell.take_effects()))
+    })?;
+    EFFECTS.with_borrow_mut(|queue| queue.extend(effects));
+    Some(result)
+}
+
+/// Runs `f` on the engine, then does what it asks of UIKit.
+fn with_shell<R>(f: impl FnOnce(&mut IosShell) -> R) -> Option<R> {
+    let result = run_engine(f);
+    apply_effects();
     update_display_link();
+    result
+}
+
+/// Like [`with_shell`] for UIKit's text input callbacks, which must return
+/// before the field or the keyboard change again. The effects wait for the
+/// next turn of the run loop.
+fn defer<R>(f: impl FnOnce(&mut IosShell) -> R) -> Option<R> {
+    let result = run_engine(f);
+    if EFFECTS.with_borrow(|queue| !queue.is_empty())
+        && let Some(target) = TARGET.get()
+    {
+        // SAFETY: `applyEffects:` takes one object argument, which may be nil.
+        unsafe {
+            let _: () = msg_send![
+                target,
+                performSelectorOnMainThread: sel!(applyEffects:),
+                withObject: std::ptr::null::<AnyObject>(),
+                waitUntilDone: false
+            ];
+        }
+    }
+    update_display_link();
+    result
+}
+
+fn push_effect(effect: Effect) {
+    EFFECTS.with_borrow_mut(|queue| queue.push_back(effect));
+}
+
+/// Applies the queued effects in order. An effect that runs the engine again
+/// queues its effects behind the others.
+fn apply_effects() {
+    if APPLYING.replace(true) {
+        return;
+    }
+    while let Some(effect) = EFFECTS.with_borrow_mut(VecDeque::pop_front) {
+        effect.apply();
+    }
+    APPLYING.set(false);
 }
 
 /// Runs the display link only for immediate work. An idle deadline wakes
@@ -73,9 +233,14 @@ fn update_display_link() {
         return;
     }
     SHELL.with(|shell| {
-        if let Some(shell) = shell.borrow_mut().as_mut() {
+        let Ok(mut shell) = shell.try_borrow_mut() else {
+            return;
+        };
+        if let Some(shell) = shell.as_mut() {
             let wants_frame = shell.engine.sync_delayed_frame_wake();
-            shell.display_link.setPaused(!wants_frame);
+            shell
+                .display_link
+                .setPaused(!wants_frame && !keyboard::is_moving());
         }
     });
 }
@@ -83,7 +248,7 @@ fn update_display_link() {
 /// Hands work completed on Tokio threads to the main thread.
 struct MainThreadWake(NonNull<AnyObject>);
 
-// SAFETY: the target is a leaked `IncularFrameTarget` that lives for the rest
+// SAFETY: the target is a leaked `IncularTarget` that lives for the rest
 // of the process, and `performSelectorOnMainThread:` may be sent from any
 // thread.
 unsafe impl Send for MainThreadWake {}
@@ -105,40 +270,17 @@ impl RuntimeWake for MainThreadWake {
     }
 }
 
-/// The Metal-backed view as a WGPU surface target.
-struct UiKitSurface(NonNull<IncularView>);
-
-// SAFETY: WGPU only reads the view pointer to find its `CAMetalLayer` while
-// creating the surface on the main thread; the shell keeps the view retained
-// for as long as the surface exists.
-unsafe impl Send for UiKitSurface {}
-// SAFETY: see `Send`.
-unsafe impl Sync for UiKitSurface {}
-
-impl HasWindowHandle for UiKitSurface {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let handle = UiKitWindowHandle::new(self.0.cast());
-        // SAFETY: the view outlives the returned borrow (see `Send`).
-        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::UiKit(handle)) })
-    }
-}
-
-impl HasDisplayHandle for UiKitSurface {
-    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
-        Ok(DisplayHandle::uikit())
-    }
-}
-
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "IncularFrameTarget"]
-    struct IncularFrameTarget;
+    #[name = "IncularTarget"]
+    struct IncularTarget;
 
-    impl IncularFrameTarget {
+    impl IncularTarget {
         #[unsafe(method(step:))]
-        fn step(&self, _link: &CADisplayLink) {
+        fn step(&self, link: &CADisplayLink) {
             IN_FRAME.set(true);
             with_shell(|shell| {
+                keyboard::step(shell, link);
                 shell.engine.frame(Instant::now());
             });
             IN_FRAME.set(false);
@@ -149,322 +291,79 @@ define_class!(
         fn wake(&self, _argument: Option<&AnyObject>) {
             with_shell(|shell| shell.engine.process_runtime_work());
         }
-    }
-);
 
-define_class!(
-    #[unsafe(super(UIView, UIResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "IncularView"]
-    struct IncularView;
-
-    impl IncularView {
-        #[unsafe(method(layerClass))]
-        fn layer_class() -> &'static objc2::runtime::AnyClass {
-            CAMetalLayer::class()
+        #[unsafe(method(applyEffects:))]
+        fn apply_effects(&self, _argument: Option<&AnyObject>) {
+            apply_effects();
+            update_display_link();
         }
 
-        #[unsafe(method(layoutSubviews))]
-        fn layout_subviews(&self) {
-            // SAFETY: forwarding to UIView's implementation.
-            let _: () = unsafe { msg_send![super(self), layoutSubviews] };
-            self.report_size();
+        #[unsafe(method(keyboardChanged:))]
+        fn keyboard_changed(&self, notification: &NSNotification) {
+            keyboard::changed(notification);
         }
 
-        #[unsafe(method(safeAreaInsetsDidChange))]
-        fn safe_area_insets_did_change(&self) {
-            // SAFETY: forwarding to UIView's implementation.
-            let _: () = unsafe { msg_send![super(self), safeAreaInsetsDidChange] };
-            let insets = self.safeAreaInsets();
-            with_shell(|shell| {
-                let mut environment = shell.environment.clone();
-                environment.view_padding = incular_config::EdgeInsets {
-                    left: insets.left as f32,
-                    top: insets.top as f32,
-                    right: insets.right as f32,
-                    bottom: insets.bottom as f32,
-                };
-                shell.environment.clone_from(&environment);
-                shell.engine.set_environment(environment);
-            });
-        }
-
-        #[unsafe(method(touchesBegan:withEvent:))]
-        fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.forward_touches(touches);
-        }
-
-        #[unsafe(method(touchesMoved:withEvent:))]
-        fn touches_moved(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.forward_touches(touches);
-        }
-
-        #[unsafe(method(touchesEnded:withEvent:))]
-        fn touches_ended(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.forward_touches(touches);
-        }
-
-        #[unsafe(method(touchesCancelled:withEvent:))]
-        fn touches_cancelled(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
-            self.forward_touches(touches);
-        }
-    }
-
-    unsafe impl NSObjectProtocol for IncularView {}
-
-    unsafe impl UIScrollViewDelegate for IncularView {
-        #[unsafe(method(scrollViewShouldScrollToTop:))]
-        fn should_scroll_to_top(&self, _scroll_view: &UIScrollView) -> bool {
-            with_shell(|shell| shell.engine.status_bar_tap());
-            false
+        #[unsafe(method(settingsChanged:))]
+        fn settings_changed(&self, _notification: &NSNotification) {
+            environment::refresh();
         }
     }
 );
 
-impl IncularView {
-    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        let this = mtm.alloc::<Self>().set_ivars(());
-        // SAFETY: `initWithFrame:` is UIView's designated initializer.
-        let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
-        view.setMultipleTouchEnabled(true);
-        view.listen_for_status_bar_taps(mtm);
-        view
-    }
-
-    /// UIKit reports a tap on the status bar only to a scroll view that is
-    /// away from its top, so this adds one of no height that never scrolls.
-    fn listen_for_status_bar_taps(&self, mtm: MainThreadMarker) {
-        const AWAY: f64 = 2.0;
-        let scroll_view = UIScrollView::new(mtm);
-        scroll_view.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth);
-        scroll_view.setFrame(NSRect::new(
-            NSPoint::new(0.0, 0.0),
-            NSSize::new(self.bounds().size.width, 0.0),
-        ));
-        scroll_view.setContentSize(NSSize::new(AWAY, AWAY));
-        scroll_view.setContentOffset(NSPoint::new(AWAY, AWAY));
-        // SAFETY: the delegate is a weak reference, and this view owns the
-        // scroll view it answers for.
-        unsafe { scroll_view.setDelegate(Some(ProtocolObject::from_ref(self))) };
-        self.addSubview(&scroll_view);
-    }
-
-    fn report_size(&self) {
-        let bounds = self.bounds();
-        let scale = self.contentScaleFactor();
-        let size = PhysicalSize::new(
-            (bounds.size.width * scale).round().max(0.0) as u32,
-            (bounds.size.height * scale).round().max(0.0) as u32,
-        );
-        let pointer = NonNull::from(self);
-        with_shell(|shell| {
-            if shell.surface_bound {
-                shell.engine.surface_changed(size, scale);
-            } else if size.width > 0 && size.height > 0 {
-                shell.surface_bound = true;
-                let target =
-                    incular_wgpu::WindowSurfaceTarget::new(Arc::new(UiKitSurface(pointer)));
-                shell.engine.surface_created(target, size, scale);
-            }
-        });
-    }
-
-    fn forward_touches(&self, touches: &NSSet<UITouch>) {
-        let scale = self.contentScaleFactor();
-        let uptime = NSProcessInfo::processInfo().systemUptime();
-        let samples: Vec<TouchSample> = touches
-            .iter()
-            .map(|touch| {
-                let location = touch.locationInView(Some(self));
-                let phase = match touch.phase() {
-                    UITouchPhase::Began => PointerPhase::Down,
-                    UITouchPhase::Ended => PointerPhase::Up,
-                    UITouchPhase::Cancelled => PointerPhase::Cancel,
-                    _ => PointerPhase::Move,
-                };
-                let kind = if touch.r#type() == UITouchType::Pencil {
-                    PointerDeviceKind::Stylus
-                } else {
-                    PointerDeviceKind::Touch
-                };
-                // Touches have no mouse buttons: a contact presses the primary one.
-                let (buttons, button) = match phase {
-                    PointerPhase::Down => (PRIMARY_POINTER_BUTTON, Some(PRIMARY_POINTER_BUTTON)),
-                    PointerPhase::Up => (0, Some(PRIMARY_POINTER_BUTTON)),
-                    PointerPhase::Move => (PRIMARY_POINTER_BUTTON, None),
-                    _ => (0, None),
-                };
-                TouchSample {
-                    // A touch object keeps its identity for the whole contact.
-                    pointer: std::ptr::from_ref::<UITouch>(&touch) as usize as u64,
-                    device: 0,
-                    phase,
-                    kind,
-                    x: location.x * scale,
-                    y: location.y * scale,
-                    pressure: NormalizedPressure::from_range(
-                        touch.force(),
-                        touch.maximumPossibleForce(),
-                    ),
-                    buttons,
-                    button,
-                    stylus: None,
-                    age: Duration::try_from_secs_f64(uptime - touch.timestamp())
-                        .unwrap_or_default(),
-                }
-            })
-            .collect();
-        with_shell(|shell| {
-            for sample in samples {
-                shell.engine.touch(sample);
-            }
-        });
-    }
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "IncularAppDelegate"]
-    struct IncularAppDelegate;
-
-    unsafe impl NSObjectProtocol for IncularAppDelegate {}
-
-    unsafe impl UIApplicationDelegate for IncularAppDelegate {
-        #[unsafe(method(applicationDidReceiveMemoryWarning:))]
-        fn memory_warning(&self, _application: &UIApplication) {
-            with_shell(|shell| shell.engine.memory_warning());
-        }
-
-        #[unsafe(method(applicationWillTerminate:))]
-        fn will_terminate(&self, _application: &UIApplication) {
-            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Detached));
-        }
-
-        #[unsafe(method(application:didFinishLaunchingWithOptions:))]
-        fn did_finish_launching(
-            &self,
-            _application: &UIApplication,
-            _options: Option<&NSDictionary<UIApplicationLaunchOptionsKey, AnyObject>>,
-        ) -> bool {
-            start_engine(MainThreadMarker::from(self));
-            true
-        }
-    }
-);
-
-define_class!(
-    #[unsafe(super(UIResponder, NSObject))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "IncularSceneDelegate"]
-    #[ivars = RefCell<Option<Retained<UIWindow>>>]
-    struct IncularSceneDelegate;
-
-    impl IncularSceneDelegate {
-        // UIKit constructs the delegate named in Info.plist through -init.
-        #[unsafe(method_id(init))]
-        fn init(this: Allocated<Self>) -> Retained<Self> {
-            let this = this.set_ivars(RefCell::new(None));
-            // SAFETY: the Rust ivars are initialized before forwarding to UIResponder.
-            unsafe { msg_send![super(this), init] }
-        }
-    }
-
-    unsafe impl NSObjectProtocol for IncularSceneDelegate {}
-
-    unsafe impl UISceneDelegate for IncularSceneDelegate {
-        #[unsafe(method(scene:willConnectToSession:options:))]
-        fn will_connect(
-            &self,
-            scene: &UIScene,
-            _session: &UISceneSession,
-            _options: &UISceneConnectionOptions,
-        ) {
-            let mtm = MainThreadMarker::from(self);
-            let Some(scene) = scene.downcast_ref::<UIWindowScene>() else { return; };
-            let window = UIWindow::initWithWindowScene(mtm.alloc(), scene);
-            let view = IncularView::new(mtm, window.bounds());
-            let controller = UIViewController::new(mtm);
-            controller.setView(Some(&view));
-            window.setRootViewController(Some(&controller));
-            window.makeKeyAndVisible();
-            SHELL.with(|shell| {
-                if let Some(shell) = shell.borrow_mut().as_mut()
-                    && shell.view.is_none()
-                {
-                    shell.view = Some(view);
-                }
-            });
-            *self.ivars().borrow_mut() = Some(window);
-        }
-
-        #[unsafe(method(sceneDidBecomeActive:))]
-        fn did_become_active(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Resumed));
-        }
-
-        #[unsafe(method(sceneWillResignActive:))]
-        fn will_resign_active(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Inactive));
-        }
-
-        #[unsafe(method(sceneWillEnterForeground:))]
-        fn will_enter_foreground(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Inactive));
-        }
-
-        #[unsafe(method(sceneDidEnterBackground:))]
-        fn did_enter_background(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Paused));
-        }
-
-        #[unsafe(method(sceneDidDisconnect:))]
-        fn did_disconnect(&self, _scene: &UIScene) {
-            with_shell(|shell| shell.engine.app_lifecycle(AppLifecycleState::Detached));
-        }
-    }
-
-    unsafe impl UIWindowSceneDelegate for IncularSceneDelegate {
-        #[unsafe(method_id(window))]
-        fn window(&self) -> Option<Retained<UIWindow>> {
-            self.ivars().borrow().clone()
-        }
-
-        #[unsafe(method(setWindow:))]
-        fn set_window(&self, window: Option<&UIWindow>) {
-            *self.ivars().borrow_mut() = window.map(|window| window.retain());
-        }
-    }
-);
-
-fn start_engine(_mtm: MainThreadMarker) {
+/// Starts the engine once the app has launched.
+fn start_engine(mtm: MainThreadMarker) {
     let Some(application) = PENDING.with(|pending| pending.borrow_mut().take()) else {
         return;
     };
-    let target: Retained<IncularFrameTarget> =
+    let target: Retained<IncularTarget> =
         // SAFETY: plain NSObject subclass with no ivars.
-        unsafe { msg_send![IncularFrameTarget::alloc(), init] };
-    let wake = MainThreadWake(NonNull::from(&*target).cast());
-    // SAFETY: the target is retained by the display link and leaked below;
-    // `step:` matches the display link callback signature.
+        unsafe { msg_send![IncularTarget::alloc(), init] };
+    // SAFETY: the reference is leaked, so the object is never released.
+    let target: &'static IncularTarget = unsafe { &*Retained::into_raw(target) };
+    TARGET.set(Some(target));
+    let wake = MainThreadWake(NonNull::from(target).cast());
+    // SAFETY: `step:` matches the display link callback signature.
     let display_link = unsafe {
-        let link = CADisplayLink::displayLinkWithTarget_selector(&target, sel!(step:));
+        let link = CADisplayLink::displayLinkWithTarget_selector(target, sel!(step:));
         link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes);
-        link.setPaused(true);
         link
     };
-    // The wake target must outlive every Tokio wake.
-    std::mem::forget(target);
-    let engine = MobileEngine::new(application, Arc::new(wake));
+    display_link.setPaused(true);
+    ask_for_full_frame_rate(&display_link, mtm);
+    let mut engine = MobileEngine::new(application, Arc::new(wake));
+    engine.set_clipboard(Box::new(clipboard::IosClipboard));
+    engine.set_spell_checker(Some(Rc::new(spelling::IosSpellChecker::default())));
+    engine.set_live_text_input_handler(|_client| push_effect(Effect::LiveText));
+    keyboard::observe(target);
+    environment::observe(target);
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(IosShell {
             engine,
             display_link,
-            view: None,
             surface_bound: false,
             environment: MobileEnvironment::default(),
         });
     });
+}
+
+/// A display link stays at 60 frames per second on a faster screen unless it
+/// asks for more. An iPhone app also needs a key in its `Info.plist`.
+fn ask_for_full_frame_rate(link: &CADisplayLink, mtm: MainThreadMarker) {
+    let allowed = NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&NSString::from_str("CADisableMinimumFrameDurationOnPhone"))
+        .and_then(|value| value.downcast::<NSNumber>().ok())
+        .is_some_and(|value| value.boolValue());
+    // `mainScreen` is deprecated for apps on several screens; before the
+    // first scene connects there is no other.
+    #[allow(deprecated)]
+    let fastest = UIScreen::mainScreen(mtm).maximumFramesPerSecond() as f32;
+    if allowed && fastest > 60.0 && objc2::available!(ios = 15.0) {
+        link.setPreferredFrameRateRange(CAFrameRateRange {
+            minimum: fastest / 2.0,
+            maximum: fastest,
+            preferred: fastest,
+        });
+    }
 }
 
 /// Registers the UIKit classes and runs `UIApplicationMain`, which never
@@ -478,10 +377,10 @@ pub(crate) fn run(application: Application) -> ! {
     let mtm = MainThreadMarker::new().expect("incular::run must be called on the main thread");
     PENDING.with(|pending| *pending.borrow_mut() = Some(application));
     // UIKit looks classes up by name, so they must be registered first.
-    let _ = IncularSceneDelegate::class();
+    let _ = scene::IncularSceneDelegate::class();
     let _ = IncularView::class();
-    let _ = IncularFrameTarget::class();
-    let delegate = NSString::from_str(IncularAppDelegate::NAME);
-    let _ = IncularAppDelegate::class();
+    let _ = IncularTarget::class();
+    let delegate = NSString::from_str(scene::IncularAppDelegate::NAME);
+    let _ = scene::IncularAppDelegate::class();
     UIApplication::main(None, Some(&delegate), mtm)
 }

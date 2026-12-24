@@ -74,6 +74,16 @@ a version and date when publishing.
   `Application::observe_system_ui_change` tells when the user brings hidden
   bars back.
 
+- Text input works on iOS: the keyboard with its suggestions, dictation,
+  autocorrection and trackpad caret, hardware keys, undo by shaking or three
+  fingers, spell checking, the system text menu, Live Text, copy and paste
+  with other apps, and passwords the keyboard fills in. The content moves
+  with the keyboard.
+
+- Incular follows the iOS settings for dark mode, text size, bold text,
+  contrast, inverted colors, motion and switch labels, and iPad trackpads and
+  mice hover, scroll and zoom.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
