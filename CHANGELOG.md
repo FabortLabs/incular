@@ -95,6 +95,10 @@ a version and date when publishing.
 - A field with autofocus takes what the user types right after an Android app
   starts. The first letters were lost when the keyboard connected twice.
 
+- `Application::semantic_node_at` finds the topmost semantic node at a point,
+  and `MobileAccessibilityProjection::with_masked_passwords` publishes an
+  obscured field's length and selection without its text.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

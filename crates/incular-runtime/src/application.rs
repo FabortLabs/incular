@@ -2440,6 +2440,22 @@ impl Application {
         });
     }
 
+    /// Binds the owning window's accessibility events to a native host; see
+    /// [`crate::Runtime::set_semantics_event_handler`].
+    #[doc(hidden)]
+    pub fn set_window_semantics_event_handler(
+        &mut self,
+        window_id: WindowId,
+        handler: impl Fn(Option<incular_semantics::SemanticNodeId>, incular_platform::SemanticsEvent)
+        + 'static,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record
+                .runtime
+                .set_semantics_event_handler(Some(std::rc::Rc::new(handler)));
+        });
+    }
+
     /// Installs a platform clipboard for one window's input/editing bridge.
     /// The clipboard service itself may be application-wide; the runtime keeps
     /// the mutable adapter at the window input boundary.
@@ -2953,6 +2969,20 @@ impl Application {
                     .dispatch_native_semantic_action(request.node, request.action)
         })
         .unwrap_or(false)
+    }
+
+    /// The topmost semantic node at a logical point of a window that `accept`
+    /// takes, for a screen reader that follows a finger.
+    #[must_use]
+    pub fn semantic_node_at(
+        &self,
+        window_id: WindowId,
+        position: incular_core::Offset,
+        accept: impl Fn(&incular_semantics::SemanticNode) -> bool,
+    ) -> Option<incular_semantics::SemanticNodeId> {
+        let registry = self.registry.borrow();
+        let window = registry.get(window_id)?;
+        window.runtime.tree().semantic_node_at(position, accept)
     }
 
     /// Reads the current semantic node rectangle in the view's logical

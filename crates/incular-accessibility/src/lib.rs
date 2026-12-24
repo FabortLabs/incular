@@ -230,6 +230,7 @@ pub struct MobileAccessibilityProjection {
     next_native_id: u64,
     active: bool,
     force_full_update: bool,
+    masks_passwords: bool,
     /// Nodes whose value an increase or decrease action changed ahead of the
     /// next sync, in action order.
     optimistic_values: Vec<u64>,
@@ -255,9 +256,21 @@ impl MobileAccessibilityProjection {
             next_native_id: 1,
             active: true,
             force_full_update: true,
+            masks_passwords: false,
             optimistic_values: Vec::new(),
             diagnostics: AccessibilityDiagnostics::default(),
         }
+    }
+
+    /// Publishes the value of an obscured field as one bullet for each UTF-16
+    /// unit, with its selection moved to match, so a screen reader can count
+    /// the characters and place the caret. Without this an obscured field has
+    /// no value.
+    #[must_use]
+    pub fn with_masked_passwords(mut self) -> Self {
+        self.masks_passwords = true;
+        self.force_full_update = true;
+        self
     }
 
     #[must_use]
@@ -436,7 +449,7 @@ impl MobileAccessibilityProjection {
             };
             nodes.push(MobileAccessibilityNode {
                 native_id,
-                semantic: mobile_semantic_node(&published),
+                semantic: mobile_semantic_node(&published, self.masks_passwords),
                 children,
             });
         }
@@ -509,6 +522,18 @@ impl MobileAccessibilityProjection {
                 self.diagnostics.unsupported_actions.wrapping_add(1);
             return None;
         }
+        let action = match action {
+            SemanticAction::SetSelection { base, extent }
+                if self.masks_passwords && semantic.state.obscured =>
+            {
+                let value = semantic.value.as_deref().unwrap_or_default();
+                SemanticAction::SetSelection {
+                    base: unmasked_offset(value, base),
+                    extent: unmasked_offset(value, extent),
+                }
+            }
+            action => action,
+        };
         // Flutter's Android and iOS bridges show the adjusted value at once
         // (`semanticsNode.value = semanticsNode.increasedValue`), before the
         // framework's next update confirms or replaces it.
@@ -556,7 +581,7 @@ impl MobileAccessibilityProjection {
             };
             nodes.push(MobileAccessibilityNode {
                 native_id,
-                semantic: mobile_semantic_node(semantic),
+                semantic: mobile_semantic_node(semantic, self.masks_passwords),
                 children: semantic
                     .children
                     .iter()
@@ -621,12 +646,47 @@ fn platform_semantic_node(node: &SemanticNode) -> Cow<'_, SemanticNode> {
 
 /// Keeps clear-text password values inside the retained runtime while making
 /// the mobile projection safe to hand to a native accessibility tree.
-fn mobile_semantic_node(node: &Arc<SemanticNode>) -> Arc<SemanticNode> {
+fn mobile_semantic_node(node: &Arc<SemanticNode>, mask: bool) -> Arc<SemanticNode> {
     let mut node = Arc::clone(node);
-    if node.state.obscured && node.value.is_some() {
-        Arc::make_mut(&mut node).value = None;
+    if !node.state.obscured {
+        return node;
+    }
+    let Some(clear) = node.value.clone() else {
+        return node;
+    };
+    let hidden = Arc::make_mut(&mut node);
+    hidden.value = mask.then(|| MASK.repeat(clear.encode_utf16().count()));
+    if mask && let Some(selection) = &mut hidden.state.selection {
+        selection.base = masked_offset(&clear, selection.base);
+        selection.extent = masked_offset(&clear, selection.extent);
     }
     node
+}
+
+const MASK: &str = "\u{2022}";
+
+/// The byte offset in the bullets that stand for `clear`.
+fn masked_offset(clear: &str, offset: usize) -> usize {
+    clear
+        .char_indices()
+        .take_while(|&(index, _)| index < offset)
+        .map(|(_, character)| character.len_utf16())
+        .sum::<usize>()
+        * MASK.len()
+}
+
+/// The byte offset in `clear` that a byte offset in its bullets stands for.
+fn unmasked_offset(clear: &str, offset: usize) -> usize {
+    let units = offset / MASK.len();
+    let mut passed = 0;
+    clear
+        .char_indices()
+        .find(|&(_, character)| {
+            let reached = passed >= units;
+            passed += character.len_utf16();
+            reached
+        })
+        .map_or(clear.len(), |(index, _)| index)
 }
 
 /// Per-native-window health counters. They intentionally contain no private

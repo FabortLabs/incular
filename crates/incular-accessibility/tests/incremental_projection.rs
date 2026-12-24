@@ -380,3 +380,44 @@ fn a_mobile_update_tells_moved_nodes_from_changed_ones() {
     let id = |index: usize| mobile.native_node_id(leaves[index]).unwrap();
     assert_eq!(moves, [(id(0), true), (id(1), false), (id(2), false)]);
 }
+
+#[test]
+fn a_masked_password_has_a_bullet_for_each_utf16_unit_and_a_caret_among_them() {
+    let mut password = node("password", vec![]);
+    password.role = Role::TextField;
+    password.value = Some("é😀x".into());
+    password.state.obscured = true;
+    // Behind the emoji: byte 6 of the text, three bullets in.
+    password.state.selection = Some(TextSelection { base: 2, extent: 6 });
+    password.actions = vec![SemanticActionKind::SetSelection];
+    let mut tree = SemanticsTree::new();
+    let field = tree.insert(password);
+    tree.set_root(Some(field));
+
+    let mut projection = MobileAccessibilityProjection::new().with_masked_passwords();
+    let update = projection.sync(&tree).unwrap();
+    let published = &update.nodes[0].semantic;
+    let bullet = '•'.len_utf8();
+    assert_eq!(published.value.as_deref(), Some("••••"));
+    assert_eq!(
+        published.state.selection,
+        Some(TextSelection {
+            base: bullet,
+            extent: 3 * bullet
+        })
+    );
+    let native = projection.native_node_id(field).unwrap();
+    let moved = projection
+        .translate_action(
+            native,
+            SemanticAction::SetSelection {
+                base: 0,
+                extent: 3 * bullet,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        moved.action,
+        SemanticAction::SetSelection { base: 0, extent: 6 }
+    );
+}

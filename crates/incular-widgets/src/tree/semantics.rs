@@ -60,6 +60,10 @@ struct MergedSemanticFields {
     direction: Option<TextDirection>,
 }
 
+/// Whether a point query wants a node. The element is `None` for a synthetic
+/// node, such as a span of a paragraph.
+type AcceptSemanticNode<'a> = dyn Fn(&SemanticNode, Option<ElementId>) -> bool + 'a;
+
 #[derive(Default)]
 struct MergedNestedHints {
     text: String,
@@ -5123,68 +5127,88 @@ impl WidgetTree {
         position: Offset,
         action: &SemanticAction,
     ) -> Option<SemanticNodeId> {
-        self.semantic_action_in_children(None, self.semantics.roots(), position, action)
+        let kind = action.kind();
+        self.semantic_node_in_children(
+            None,
+            self.semantics.roots(),
+            position,
+            &|semantic, element| {
+                let Some(element) = element else {
+                    return self.semantic_paragraph_gesture(semantic.id, kind).is_some();
+                };
+                semantic.supports_action(kind)
+                    && match action {
+                        SemanticAction::Custom(id) => {
+                            self.custom_semantic_action_callback(element, *id).is_some()
+                        }
+                        _ => true,
+                    }
+            },
+        )
     }
 
-    fn semantic_action_in_children(
+    /// The topmost semantic node at a logical window point that `accept`
+    /// takes. A screen reader finds the node under an exploring finger so.
+    #[must_use]
+    pub fn semantic_node_at(
+        &self,
+        position: Offset,
+        accept: impl Fn(&SemanticNode) -> bool,
+    ) -> Option<SemanticNodeId> {
+        self.semantic_node_in_children(None, self.semantics.roots(), position, &|semantic, _| {
+            accept(semantic)
+        })
+    }
+
+    fn semantic_node_in_children(
         &self,
         parent: Option<SemanticNodeId>,
         children: &[SemanticNodeId],
         position: Offset,
-        action: &SemanticAction,
+        accept: &AcceptSemanticNode<'_>,
     ) -> Option<SemanticNodeId> {
         if let Some(paint_order) = self.semantic_point_order.get(&parent) {
             return paint_order
                 .iter()
                 .rev()
-                .find_map(|&(_, child)| self.semantic_action_in_subtree(child, position, action))
+                .find_map(|&(_, child)| self.semantic_node_in_subtree(child, position, accept))
                 .or_else(|| {
                     // Literal text spans have no render children in paint order.
                     children
                         .iter()
                         .rev()
-                        .filter(|id| {
-                            self.paragraph_semantic_targets
-                                .get(id)
-                                .is_some_and(|(_, gesture)| gesture.is_some())
-                        })
-                        .find_map(|&child| self.semantic_action_in_subtree(child, position, action))
+                        .filter(|id| self.paragraph_semantic_targets.contains_key(id))
+                        .find_map(|&child| self.semantic_node_in_subtree(child, position, accept))
                 });
         }
         children
             .iter()
             .rev()
-            .find_map(|&child| self.semantic_action_in_subtree(child, position, action))
+            .find_map(|&child| self.semantic_node_in_subtree(child, position, accept))
     }
 
-    fn semantic_action_in_subtree(
+    fn semantic_node_in_subtree(
         &self,
         node: SemanticNodeId,
         position: Offset,
-        action: &SemanticAction,
+        accept: &AcceptSemanticNode<'_>,
     ) -> Option<SemanticNodeId> {
         let semantic = self.semantics.node(node)?;
         // Test the world AABB before reconstructing the local coordinates.
         if !semantic.bounds.contains(position) {
-            return self.semantic_portal_children_at(semantic, position, action);
+            return self.semantic_portal_children_at(semantic, position, accept);
         }
         let Some(element) = self.element_for_semantic_node(node) else {
-            if position.x < semantic.bounds.origin.x + semantic.bounds.size.width
-                && position.y < semantic.bounds.origin.y + semantic.bounds.size.height
-                && self
-                    .semantic_paragraph_gesture(node, action.kind())
-                    .is_some()
-            {
-                return Some(node);
-            }
-            // Other synthetic nodes have no local render box or action
-            // handler; their published bounds still clip their children.
-            return self.semantic_action_in_children(
-                Some(node),
-                &semantic.children,
-                position,
-                action,
-            );
+            // Synthetic nodes have no local render box; their published
+            // bounds still clip their children.
+            return self
+                .semantic_node_in_children(Some(node), &semantic.children, position, accept)
+                .or_else(|| {
+                    (position.x < semantic.bounds.origin.x + semantic.bounds.size.width
+                        && position.y < semantic.bounds.origin.y + semantic.bounds.size.height
+                        && accept(semantic, None))
+                    .then_some(node)
+                });
         };
         let render_id = self.render_id(element)?;
         let render = self.renders.get(render_id.0)?;
@@ -5210,36 +5234,22 @@ impl WidgetTree {
             && local.y >= bounds.origin.y
             && local.y < bounds.origin.y + bounds.size.height)
         {
-            return self.semantic_portal_children_at(semantic, position, action);
+            return self.semantic_portal_children_at(semantic, position, accept);
         }
-
-        if let Some(child) =
-            self.semantic_action_in_children(Some(node), &semantic.children, position, action)
-        {
-            return Some(child);
-        }
-        if !semantic.supports_action(action.kind()) {
-            return None;
-        }
-        match action {
-            SemanticAction::Custom(id) => self
-                .custom_semantic_action_callback(element, *id)
-                .is_some()
-                .then_some(node),
-            _ => Some(node),
-        }
+        self.semantic_node_in_children(Some(node), &semantic.children, position, accept)
+            .or_else(|| accept(semantic, Some(element)).then_some(node))
     }
 
     fn semantic_portal_children_at(
         &self,
         semantic: &SemanticNode,
         position: Offset,
-        action: &SemanticAction,
+        accept: &AcceptSemanticNode<'_>,
     ) -> Option<SemanticNodeId> {
         if !semantic.state.hit_test_children_outside_bounds {
             return None;
         }
-        self.semantic_action_in_children(Some(semantic.id), &semantic.children, position, action)
+        self.semantic_node_in_children(Some(semantic.id), &semantic.children, position, accept)
     }
 
     fn fitted_children_have_no_semantic_geometry(&self, entry: &Element) -> bool {

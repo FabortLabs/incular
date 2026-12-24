@@ -3,10 +3,13 @@
 //! graph matches the one a freshly mounted tree would have.
 
 use incular_config::Constraints;
-use incular_core::Size;
+use incular_core::{Offset, Size};
 use incular_semantics::SemanticNodeId;
 use incular_widgets::internal::WidgetTree;
-use incular_widgets::{Column, Directionality, Padding, Text, TextDirection, Widget};
+use incular_widgets::{
+    Column, Directionality, Padding, Positioned, Semantics, SizedBox, Stack, Text, TextDirection,
+    Widget,
+};
 
 const ROWS: usize = 200;
 
@@ -129,4 +132,33 @@ fn a_rebuilt_page_collects_only_what_changed() {
     rebuild("", true);
     rebuild("again", true);
     rebuild("again", false);
+}
+
+#[test]
+fn the_node_under_a_point_is_the_topmost_one_that_is_wanted() {
+    let tile = |label: &str| Semantics::new(SizedBox::square(100.)).label(label.to_owned());
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Stack::new(vec![
+            Widget::from(tile("below")),
+            Positioned::new(tile("above")).left(50.).top(0.).into(),
+        ])
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(Size::new(
+        400., 400.,
+    )))
+    .unwrap();
+    tree.update_semantics();
+    let at = |x, wanted: &dyn Fn(&str) -> bool| {
+        let node = tree.semantic_node_at(Offset::new(x, 50.), |node| {
+            node.label.as_deref().is_some_and(wanted)
+        })?;
+        tree.semantics().node(node)?.label.clone()
+    };
+    assert_eq!(at(20., &|_| true).as_deref(), Some("below"));
+    assert_eq!(at(70., &|_| true).as_deref(), Some("above"));
+    assert_eq!(at(70., &|label| label == "below").as_deref(), Some("below"));
+    assert_eq!(at(300., &|_| true), None);
 }
