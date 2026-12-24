@@ -50,6 +50,7 @@ previous disposition.
 | `box_test.dart:1329` | debugDoingBaseline flag is cleared after exception | typed error | [paired-mismatch](upstream-render-box-diagnostics.md#retrying-an-actual-baseline-after-a-layout-error) |
 | `flex_test.dart:1235` | Can call methods that check overflow even if overflow value is not set | typed error | [paired-mismatch](upstream-render-final-diagnostics.md#rejected-flex-direction-and-clean-overflow-recovery) |
 | `multi_view_binding_test.dart:30` | illegal add/remove renderviews | checked false/None return | [paired-mismatch](upstream-multi-view-binding.md#invalid-registration-changes-keep-the-previously-attached-view) |
+| `widgets/multi_view_binding_test.dart:58` | runWidget throws if not given a View | compile-time rejection | [paired-mismatch](upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root) |
 | `non_normalized_constraints_test.dart:38` | Stack parsing in non-normalized constraints error | typed error | [paired-mismatch](upstream-render-layout-edge-cases.md#source-location-for-invalid-constraint-mapping) |
 | `paragraph_test.dart:827` | Asserts on unsupported gesture recognizer | compile-time rejection | [partial-match](upstream-paragraph-span-gestures.md) |
 | `pipeline_owner_tree_test.dart:556` | cannot attach when already attached | compile-time rejection | [paired-mismatch](upstream-pipeline-owner-attachment.md#verified-native-ownership-and-foreign-view-isolation) |
@@ -98,10 +99,19 @@ previous disposition.
 | `system_context_menu_test.dart:35` | asserts when built on an unsupported device | typed error | [paired-mismatch](upstream-system-context-menu.md#native-editor-capability-guard) |
 | `system_context_menu_test.dart:65` | asserts when built on web | typed error | [paired-mismatch](upstream-system-context-menu.md#browser-hosted-ios-does-not-open-a-native-menu) |
 | `system_context_menu_test.dart:750` | when supportsShowingSystemContextMenu is false, SystemContextMenu throws | typed error | [paired-mismatch](upstream-system-context-menu.md#native-editor-capability-guard) |
+| `tree_shape_test.dart:19` | Providing a RenderObjectWidget directly to the RootWidget fails | compile-time rejection | [paired-mismatch](upstream-view-tree-shape.md) |
+| `tree_shape_test.dart:57` | A View cannot be a child of a render object widget | framework build error | [paired-mismatch](upstream-view-tree-shape.md) |
+| `tree_shape_test.dart:79` | The child of a ViewAnchor cannot be a View | framework build error | [paired-mismatch](upstream-view-tree-shape.md) |
+| `tree_shape_test.dart:101` | A View can not be moved via GlobalKey to be a child of a RenderObject | framework build error | [paired-mismatch](upstream-view-tree-shape.md) |
+| `tree_shape_test.dart:128` | The view property of a ViewAnchor cannot be a render object widget | compile-time rejection | [paired-mismatch](upstream-view-tree-shape.md) |
+| `tree_shape_test.dart:150` | A RenderObject cannot be moved into the view property of a ViewAnchor via GlobalKey | compile-time rejection | [partial-match](upstream-view-tree-shape.md) |
+| `tree_shape_test.dart:259` | ViewCollection cannot be used inside a View | framework build error | [paired-mismatch](upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows) |
 | `tree_shape_test.dart:291` | ViewCollection cannot have render object widgets as children | compile-time rejection | [paired-mismatch](upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows) |
 | `two_dimensional_scroll_view_test.dart:130` | Properly assigns the PrimaryScrollController to the main axis on the correct platform | panic (strict form) with typed try_/maybe_ form | [paired-mismatch](upstream-two-dimensional-primary.md) |
 | `two_dimensional_scroll_view_test.dart:26` | asserts the axis directions do not conflict with one another | typed error | [paired-mismatch](upstream-two-dimensional-scroll-contact.md#mounted-direction-and-drag-configuration) |
 | `two_dimensional_viewport_test.dart:1625` | asserts against axes mismatch | typed error | [paired-mismatch](upstream-two-dimensional-viewport-guards.md) |
+| `two_dimensional_viewport_test.dart:2254` | asserts vicinity is valid when children are asked to build | typed error | [paired-mismatch](upstream-two-dimensional-delegate-and-render-contracts.md) |
+| `viewport_caching_test.dart:64` | Cache extent - nullx viewport | compile-time rejection | [paired-mismatch](upstream-viewport-semantics-cache.md) |
 | `windowing_test.dart:346` | default WindowingOwner throws when accessing createWindowController | typed error | [paired-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:354` | default WindowingOwner throws when accessing createDialogWindowController | typed error | [paired-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:365` | DialogWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |

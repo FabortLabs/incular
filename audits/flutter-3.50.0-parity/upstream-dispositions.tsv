@@ -3510,7 +3510,7 @@ packages/flutter/test/widgets/text_selection_test.dart	2212	selection handles us
 packages/flutter/test/rendering/viewport_caching_test.dart	29	Cache extent - null, pixels	paired-match	upstream-viewport-semantics-cache.md
 packages/flutter/test/rendering/viewport_caching_test.dart	42	Cache extent - 0, pixels	paired-match	upstream-viewport-semantics-cache.md
 packages/flutter/test/rendering/viewport_caching_test.dart	53	Cache extent - 500, pixels	paired-match	upstream-viewport-semantics-cache.md
-packages/flutter/test/rendering/viewport_caching_test.dart	64	Cache extent - nullx viewport	paired-mismatch	upstream-viewport-semantics-cache.md
+packages/flutter/test/rendering/viewport_caching_test.dart	64	Cache extent - nullx viewport	paired-match	upstream-viewport-semantics-cache.md
 packages/flutter/test/rendering/viewport_caching_test.dart	76	Cache extent - 0x viewport	paired-match	upstream-viewport-semantics-cache.md
 packages/flutter/test/rendering/viewport_caching_test.dart	89	Cache extent - .5x viewport	paired-match	upstream-viewport-semantics-cache.md
 packages/flutter/test/rendering/viewport_caching_test.dart	102	Cache extent - 1x viewport	paired-match	upstream-viewport-semantics-cache.md
@@ -6899,7 +6899,7 @@ packages/flutter/test/widgets/two_dimensional_viewport_test.dart	212	shouldRebui
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	567	shouldRebuild	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1047	Inner Scrollables receive the correct details from TwoDimensionalScrollable	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md#automatic-horizontal-and-vertical-stretch-clips
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	1583	TwoDimensionalViewportParentData	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
-packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	paired-mismatch	upstream-two-dimensional-delegate-and-render-contracts.md
+packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2254	asserts vicinity is valid when children are asked to build	paired-match	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2286	asserts that content dimensions have been applied	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2339	asserts the layoutOffset has been set by the subclass	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
 packages/flutter/test/widgets/two_dimensional_viewport_test.dart	2363	asserts the children have a size after layoutChildSequence	reference-ran-incular-open	upstream-two-dimensional-delegate-and-render-contracts.md
@@ -8403,13 +8403,13 @@ packages/flutter/test/widgets/build_scope_test.dart	134	Legal times for setState
 packages/flutter/test/widgets/build_scope_test.dart	161	Setting parent state during build is forbidden	paired-match	upstream-error-shape.md#accepted-registrations
 packages/flutter/test/widgets/build_scope_test.dart	167	Setting state during dispose is forbidden	paired-match	upstream-error-shape.md#accepted-registrations
 packages/flutter/test/widgets/build_scope_test.dart	179	Dirty element list sort order	paired-match	upstream-build-scope-lifecycle.md
-packages/flutter/test/widgets/tree_shape_test.dart	19	Providing a RenderObjectWidget directly to the RootWidget fails	paired-mismatch	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	19	Providing a RenderObjectWidget directly to the RootWidget fails	paired-match	upstream-view-tree-shape.md
 packages/flutter/test/widgets/tree_shape_test.dart	37	Moving a RenderObjectWidget to the RootWidget via GlobalKey fails	paired-mismatch	upstream-view-tree-shape.md
-packages/flutter/test/widgets/tree_shape_test.dart	57	A View cannot be a child of a render object widget	paired-mismatch	upstream-view-tree-shape.md
-packages/flutter/test/widgets/tree_shape_test.dart	79	The child of a ViewAnchor cannot be a View	paired-mismatch	upstream-view-tree-shape.md
-packages/flutter/test/widgets/tree_shape_test.dart	101	A View can not be moved via GlobalKey to be a child of a RenderObject	paired-mismatch	upstream-view-tree-shape.md
-packages/flutter/test/widgets/tree_shape_test.dart	128	The view property of a ViewAnchor cannot be a render object widget	paired-mismatch	upstream-view-tree-shape.md
-packages/flutter/test/widgets/tree_shape_test.dart	150	A RenderObject cannot be moved into the view property of a ViewAnchor via GlobalKey	partial-match	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	57	A View cannot be a child of a render object widget	paired-match	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	79	The child of a ViewAnchor cannot be a View	paired-match	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	101	A View can not be moved via GlobalKey to be a child of a RenderObject	paired-match	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	128	The view property of a ViewAnchor cannot be a render object widget	paired-match	upstream-view-tree-shape.md
+packages/flutter/test/widgets/tree_shape_test.dart	150	A RenderObject cannot be moved into the view property of a ViewAnchor via GlobalKey	paired-match	upstream-view-tree-shape.md
 packages/flutter/test/widgets/tree_shape_test.dart	171	ViewAnchor cannot be used at the top of the widget tree (outside of View)	paired-mismatch	upstream-view-tree-shape.md
 packages/flutter/test/widgets/tree_shape_test.dart	188	ViewAnchor cannot be moved to the top of the widget tree (outside of View) via GlobalKey	paired-mismatch	upstream-view-tree-shape.md
 packages/flutter/test/widgets/tree_shape_test.dart	212	View can be used at the top of the widget tree	paired-match	upstream-view-tree-shape.md
@@ -8548,7 +8548,7 @@ packages/flutter/test/widgets/widget_span_test.dart	9	WidgetSpan codeUnitAt	pair
 packages/flutter/test/widgets/widget_span_test.dart	26	WidgetSpan.extractFromInlineSpan applies the correct scaling factor	paired-match	upstream-widget-span.md#per-font-size-inline-scaling
 packages/flutter/test/widgets/tree_shape_test.dart	218	View can be moved to the top of the widget tree view GlobalKey	paired-match	upstream-view-tree-shape.md#promoting-a-side-view-and-moving-two-anchors
 packages/flutter/test/widgets/tree_shape_test.dart	246	ViewCollection can be used at the top of the widget tree	paired-mismatch	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
-packages/flutter/test/widgets/tree_shape_test.dart	259	ViewCollection cannot be used inside a View	paired-mismatch	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
+packages/flutter/test/widgets/tree_shape_test.dart	259	ViewCollection cannot be used inside a View	paired-match	upstream-view-tree-shape.md#a-root-view-collection-owns-independent-windows
 packages/flutter/test/widgets/tree_shape_test.dart	278	ViewCollection can be used as ViewAnchor.view	paired-mismatch	upstream-view-tree-shape.md#an-anchored-collection-preserves-the-surrounding-view
 packages/flutter/test/widgets/tree_shape_test.dart	291	ViewCollection cannot have render object widgets as children	paired-match	upstream-error-shape.md#accepted-registrations
 packages/flutter/test/widgets/tree_shape_test.dart	311	Views can be moved in and out of ViewCollections via GlobalKey	paired-mismatch	upstream-view-tree-shape.md#moving-a-view-across-a-nested-collection-boundary
@@ -8703,7 +8703,7 @@ packages/flutter/test/widgets/framework_test.dart	2130	widget is not active if t
 packages/flutter/test/widgets/multi_view_binding_test.dart	11	runApp uses deprecated pipelineOwner and renderView	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	25	can manually attach RootWidget to build owner	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	41	runApp throws if given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
-packages/flutter/test/widgets/multi_view_binding_test.dart	58	runWidget throws if not given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
+packages/flutter/test/widgets/multi_view_binding_test.dart	58	runWidget throws if not given a View	paired-match	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	70	runWidget does not throw if given a View	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/multi_view_binding_test.dart	75	can call runWidget with an empty ViewCollection	paired-mismatch	upstream-view-tree-shape.md#binding-entry-points-and-adopting-a-root
 packages/flutter/test/widgets/texture_test.dart	10	Texture with freeze set to true	paired-match	upstream-external-texture-widget.md

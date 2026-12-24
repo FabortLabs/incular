@@ -18,7 +18,7 @@ fn mount(widget: Widget) -> WidgetTree {
 }
 
 #[test]
-fn a_descendant_finds_the_nearest_view() {
+fn a_descendant_finds_its_view() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let probe = {
         let seen = seen.clone();
@@ -28,8 +28,7 @@ fn a_descendant_finds_the_nearest_view() {
             Widget::box_(Size::new(1., 1.), incular_core::Color::WHITE)
         }))
     };
-    let inner = View::new(ViewId::new(7), probe.clone());
-    let _tree = mount(View::new(ViewId::new(3), inner).into());
+    let _tree = mount(View::new(ViewId::new(7), probe.clone()).into());
     let _bare = mount(probe);
     assert_eq!(*seen.borrow(), [Some(ViewId::new(7)), None]);
 }

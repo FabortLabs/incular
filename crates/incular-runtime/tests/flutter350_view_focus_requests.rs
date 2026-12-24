@@ -137,35 +137,32 @@ fn an_external_blur_and_an_unrelated_host_focus_do_not_echo_requests() {
 }
 
 #[test]
-fn a_nested_view_requests_only_its_own_activation_and_return_requests_the_parent() {
-    let parent = view(1);
-    let child = view(2);
-    let parent_node = FocusNode::new();
-    let child_node = FocusNode::new();
+fn each_view_requests_only_its_own_activation_and_returning_requests_the_other() {
+    let first = view(1);
+    let second = view(2);
+    let first_node = FocusNode::new();
+    let second_node = FocusNode::new();
     let log = Requests::default();
-    let _parent_host = requests(&parent, &log);
-    let _child_host = requests(&child, &log);
+    let _first_host = requests(&first, &log);
+    let _second_host = requests(&second, &log);
     let mut runtime = Runtime::new(
-        View::with_controller(
-            parent.clone(),
-            Column::new([
-                leaf(&parent_node),
-                View::with_controller(child.clone(), leaf(&child_node)).into(),
-            ]),
-        )
+        Column::new([
+            Widget::from(View::with_controller(first.clone(), leaf(&first_node))),
+            Widget::from(View::with_controller(second.clone(), leaf(&second_node))),
+        ])
         .into(),
     )
     .unwrap();
     frame(&mut runtime);
-    child_node.request_focus();
+    second_node.request_focus();
     frame(&mut runtime);
-    assert!(child_node.has_primary_focus());
-    assert!(!parent_node.has_focus());
-    assert_eq!(log.take(), [(child.id(), Direction::Forward)]);
-    child.set_focused(true);
-    parent_node.request_focus();
+    assert!(second_node.has_primary_focus());
+    assert!(!first_node.has_focus());
+    assert_eq!(log.take(), [(second.id(), Direction::Forward)]);
+    second.set_focused(true);
+    first_node.request_focus();
     frame(&mut runtime);
-    assert!(parent_node.has_primary_focus());
-    assert!(!child_node.has_focus());
-    assert_eq!(log.take(), [(parent.id(), Direction::Forward)]);
+    assert!(first_node.has_primary_focus());
+    assert!(!second_node.has_focus());
+    assert_eq!(log.take(), [(first.id(), Direction::Forward)]);
 }

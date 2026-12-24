@@ -295,6 +295,26 @@ impl Application {
     /// use incular_widgets::SizedBox;
     /// let _ = Application::with_explicit_views(|_| SizedBox::shrink());
     /// ```
+    ///
+    /// A key does not change that, so a painted widget cannot leave its view
+    /// for the root:
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_core::Color;
+    /// use incular_runtime::Application;
+    /// use incular_widgets::{ColoredBox, Widget};
+    /// let _ = Application::with_explicit_views(|_| {
+    ///     Widget::from(ColoredBox::empty(Color::WHITE)).with_key("moved")
+    /// });
+    /// ```
+    ///
+    /// A [`ViewAnchor`](incular_widgets::ViewAnchor) belongs inside a view:
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_runtime::Application;
+    /// use incular_widgets::{SizedBox, ViewAnchor};
+    /// let _ = Application::with_explicit_views(|_| ViewAnchor::new(SizedBox::shrink()));
+    /// ```
     pub fn with_explicit_views<R: Into<ApplicationViewRoot>>(
         mut build: impl FnMut(&mut BuildContext) -> R + 'static,
     ) -> Result<Self, TreeError> {

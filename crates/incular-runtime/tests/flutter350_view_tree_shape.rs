@@ -1,7 +1,9 @@
 //! Pinned Flutter tree_shape_test.dart: explicit views versus a native tree host.
 
 use incular_config::Constraints;
-use incular_core::{Color, Size};
+use std::{cell::RefCell, rc::Rc};
+
+use incular_core::{Color, FlutterError, Size};
 use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::Runtime;
 use incular_widgets::{
@@ -82,58 +84,76 @@ fn a_keyed_colored_render_can_leave_its_explicit_view_for_the_native_root() {
     runtime.tree().verify_invariants().unwrap();
 }
 
-#[test]
-fn a_view_scope_under_center_uses_the_existing_render_tree() {
-    let mut runtime =
-        Runtime::new(Center::new(View::new(SECONDARY, named_box("nested"))).into()).unwrap();
-    paint_is_live(&frame(&mut runtime));
-    let child = runtime
-        .tree()
-        .element_with_key(&Key::from("nested"))
-        .unwrap();
-    assert_eq!(scoped(&runtime, child), Some(SECONDARY));
-    assert_eq!(
-        runtime.tree().element_bounds(child).unwrap().size,
-        Size::new(20., 20.)
+/// Runs `body` and returns the framework errors it reported.
+fn reported(body: impl FnOnce()) -> Vec<String> {
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| {
+                reports
+                    .borrow_mut()
+                    .push(details.summary().as_str().to_owned())
+            }
+        },
+        body,
     );
+    reports.take()
+}
+
+fn assert_nested_view_rejected(reports: &[String]) {
+    let [report] = reports else {
+        panic!("expected one framework error, got {reports:?}");
+    };
+    assert!(report.contains("cannot maintain an independent render tree at its current location."));
 }
 
 #[test]
-fn the_primary_child_of_an_anchor_can_install_an_explicit_view_scope() {
-    let anchor = ViewAnchor::new(View::new(SECONDARY, named_box("anchor child")));
-    let controller = anchor.controller();
-    let mut runtime = Runtime::new(View::primary(anchor.into_widget()).into()).unwrap();
-    paint_is_live(&frame(&mut runtime));
-    let child = runtime
-        .tree()
-        .element_with_key(&Key::from("anchor child"))
-        .unwrap();
-    assert_eq!(scoped(&runtime, child), Some(SECONDARY));
-    assert!(!controller.data().attached);
-    assert!(controller.active_handle().is_none());
+fn a_view_cannot_be_a_child_of_a_render_widget_or_of_an_anchor() {
+    let nested = || View::new(SECONDARY, named_box("nested"));
+    for child in [
+        Widget::from(Center::new(nested())),
+        ViewAnchor::new(nested()).into_widget(),
+    ] {
+        let reports = reported(|| {
+            let mut runtime = Runtime::new(View::primary(child).into()).unwrap();
+            let _ = frame(&mut runtime);
+            assert_eq!(
+                runtime.tree().element_with_key(&Key::from("nested")),
+                None,
+                "the rejected view mounts none of its content"
+            );
+        });
+        assert_nested_view_rejected(&reports);
+    }
 }
 
 #[test]
-fn a_global_key_can_move_an_explicit_view_below_another_view_scope() {
+fn a_global_key_cannot_move_a_view_below_another_view() {
     let key = GlobalKey::new();
-    let secondary = Widget::from(View::new(SECONDARY, named_box("under secondary"))).with_key(key);
+    let secondary = Widget::from(View::new(SECONDARY, named_box("content"))).with_key(key);
     let mut runtime = Runtime::new(host(secondary.clone())).unwrap();
-    paint_is_live(&frame(&mut runtime));
+    let before = reported(|| paint_is_live(&frame(&mut runtime)));
+    assert!(before.is_empty(), "{before:?}");
     let root = runtime.tree().root().unwrap();
-    let owner = runtime.tree().element_with_key(&key.into()).unwrap();
-    let child_key = Key::from("under secondary");
-    let child = runtime.tree().element_with_key(&child_key).unwrap();
-    let render = runtime.tree().render_id(child);
+    let content = Key::from("content");
 
-    runtime
-        .schedule_update(root, host(View::primary(secondary)))
-        .unwrap();
-    paint_is_live(&frame(&mut runtime));
-    assert_eq!(runtime.tree().element_with_key(&key.into()), Some(owner));
-    assert_eq!(runtime.tree().element_with_key(&child_key), Some(child));
-    assert_eq!(runtime.tree().render_id(child), render);
-    assert_eq!(scoped(&runtime, child), Some(SECONDARY));
-    runtime.tree().verify_invariants().unwrap();
+    let moved = host(View::primary(secondary.clone()));
+    let reports = reported(|| {
+        runtime.schedule_update(root, moved).unwrap();
+        let _ = frame(&mut runtime);
+    });
+    assert_nested_view_rejected(&reports);
+    assert_eq!(runtime.tree().element_with_key(&content), None);
+
+    // The same view is valid again at the root.
+    let after = reported(|| {
+        runtime.schedule_update(root, host(secondary)).unwrap();
+        paint_is_live(&frame(&mut runtime));
+    });
+    assert!(after.is_empty(), "{after:?}");
+    let content = runtime.tree().element_with_key(&content).unwrap();
+    assert_eq!(scoped(&runtime, content), Some(SECONDARY));
 }
 
 #[test]

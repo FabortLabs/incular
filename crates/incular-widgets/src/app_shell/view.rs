@@ -474,6 +474,10 @@ impl ViewController {
 }
 
 /// A widget that installs one view's environment and retains its lifecycle.
+///
+/// A view cannot contain another view. Mounting one below an explicit `View`
+/// reports a framework build error, as in Flutter; use a [`ViewAnchor`] to
+/// open a side view from inside a view.
 #[derive(Clone)]
 pub struct View {
     controller: ViewController,
@@ -595,7 +599,15 @@ impl View {
         let revision = controller.revision_cell();
         let owner = controller.clone();
         let claim = GlobalObjectKey::for_class::<ExplicitViewKey>(owner.state.clone());
-        let view = Widget::stateful_builder(revision, move |_| {
+        let view = Widget::stateful_builder(revision, move |context| {
+            // This view's own data is published below this builder, so any
+            // found here belongs to a surrounding view. Depending on it
+            // builds this again when a key carries it into another view.
+            assert!(
+                context.depend_on::<ViewData>().is_none(),
+                "View cannot be mounted within another View: it cannot maintain an independent \
+                 render tree at its current location. Use a ViewAnchor to open a side view",
+            );
             let data = controller.data();
             let child: Widget = Visibility::new(child.clone())
                 .visible(!data.is_closed())
@@ -1281,6 +1293,19 @@ impl ViewAnchor {
     }
 
     /// Creates an anchor for a side view.
+    ///
+    /// The side slot takes a [`View`], never a painted widget, keyed or not:
+    ///
+    /// ```compile_fail,E0308
+    /// use incular_widgets::{Color, ColoredBox, SizedBox, ViewAnchor, Widget};
+    /// let keyed = Widget::from(ColoredBox::empty(Color::WHITE)).with_key("moved");
+    /// let _ = ViewAnchor::with_view(keyed, SizedBox::shrink());
+    /// ```
+    ///
+    /// ```compile_fail,E0308
+    /// use incular_widgets::{Color, ColoredBox, SizedBox, ViewAnchor};
+    /// let _ = ViewAnchor::with_view(ColoredBox::empty(Color::WHITE), SizedBox::shrink());
+    /// ```
     #[must_use]
     pub fn with_view(view: View, child: impl Into<Widget>) -> Self {
         Self {

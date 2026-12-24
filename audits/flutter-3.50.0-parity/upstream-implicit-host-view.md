@@ -7,7 +7,7 @@ root context without inserting a widget or remounting an adopted
 tree. View lookup sees the initial host metrics in the first retained
 build, then the same identity across resize and native focus changes.
 Reusing a native slot creates a different view identity. An explicit
-nested View still wins, and a LookupBoundary still hides the host view.
+View still wins, and a LookupBoundary still hides the host view.
 
 The pumped-view registration at :38 pairs. The :18 startup path
 is a paired timing difference: the pinned Flutter test binding

@@ -19,8 +19,8 @@ Flutter's separate null factor in viewport mode throws. A Rust
 property unset chooses the normal pixel default. The exact :64 Flutter
 assertion passed again; the real Rust compiler rejects an optional
 factor at the typed API, and the retained viewport uses the default
-250px when the setting is omitted. This is now a paired language
-boundary difference.
+250px when the setting is omitted. It matches under the
+[error-shape decision](upstream-error-shape.md).
 
 Three direct and 15 adjacent native viewport and semantics checks passed.
 

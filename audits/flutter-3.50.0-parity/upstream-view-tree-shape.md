@@ -9,24 +9,42 @@ engine render tree and treat View as a distinct render-tree root.
 Incular starts with a native render tree, and the ordinary View widget
 installs identity and metrics in that tree. A host-owned side window
 is requested separately through ViewAnchor. These differences do not
-imply that a nested View scope creates another native window.
+imply that a View scope creates another native window.
 
 | Flutter registration | Verified Incular behavior |
 | --- | --- |
 | :19 | A bare colored root is accepted, has a live colored render sized to 800 × 600, and submits the original color in its display list. |
 | :37 | A globally keyed colored render can leave its explicit View and paint directly in the same native tree. Its element/render identity stays stable and the old view scope is gone. |
-| :57 | A View under Center is a scope, not another independent render root. Its actual 20 × 20 colored child paints and resolves the nested view ID. |
-| :79 | A View can be the primary child of ViewAnchor. The child paints and sees its view ID; an anchor with no requested side view has no active handle. |
-| :101 | A keyed secondary View can move below a primary View in the same tree. The secondary and its child's real render identity survive, with the nested view ID unchanged. |
+| :57 | A View under the Center of another View reports one framework error, "cannot maintain an independent render tree at its current location", and mounts none of its content. |
+| :79 | A View as the primary child of a ViewAnchor inside a View is rejected the same way. |
+| :101 | A keyed View cannot move below another View: the update reports the same single error and its content is unmounted. It mounts and paints again when the next update returns it to the root. |
 | :128 | The analogous invalid direct argument is rejected when compiling: `ViewAnchor::with_view` takes a View, not a ColoredBox. A valid View argument compiled against the same built crate. |
-| :150 | Partial: the separate compile probe also rejects a globally keyed colored Widget in the side-view field. Because that typed descriptor is unconstructible, there is no native equivalent of Flutter's later runtime key transfer into the invalid slot. |
+| :150 | The separate compile probe also rejects a globally keyed colored Widget in the side-view field. Because that typed descriptor is unconstructible, there is no native equivalent of Flutter's later runtime key transfer into the invalid slot. |
 | :171 | A detached anchor at the native root is legal. Its body lays out and the controller neither attaches nor reports a host error. |
 | :188 | A keyed anchor can leave its explicit ambient View. Its body and render remain mounted and no longer resolve the removed scope. |
 | :212 | A primary View at the top is valid in both engines. The native Container also resolves the primary view ID and completes layout. |
 
-The accepted root and nested shapes and the static side-view rejection
-are paired architectural differences; the legal root View control is
-a match. This batch does not change production code or claim coverage
+Flutter's `pumpWidget(wrapWithView: false)` is `runWidget`, whose native
+counterpart is `Application::with_explicit_views`. The four root cases use
+it: a painted widget (:19), a keyed one (:37), a ViewAnchor (:171) and a
+keyed one (:188) are none of the types its builder may return, so the
+compiler rejects them, on the first build and on every later one. The
+compile-fail examples of `with_explicit_views` and `ViewAnchor::with_view`
+are there to hold these rejections. Those for the keyed root (:37), the
+anchor roots (:171 and :188) and `ViewAnchor::with_view` have not been run
+yet, so :37, :171 and :188 stay open until they pass; :128 and :150 rest on
+the compile probe above. The looser
+`Application::new` and the bare `Runtime` of the table stand for
+`runApp` and supply the view themselves.
+
+A nested View used to be accepted as a scope. It is now a build error, so
+:57, :79 and :101 match too. Only `Application::new` with a View at the
+root is still accepted (`multi_view_binding_test.dart:41`), where
+Flutter's `runApp` throws.
+
+All but :37, :171 and :188 count as matches under the
+[error-shape decision](upstream-error-shape.md); the legal root View control is
+a match. This batch does not claim coverage
 of ViewCollection and independent native-window transfer.
 
 ## Transferring a child between independent windows
@@ -289,7 +307,8 @@ bare SizedBox at compile time: the compiler reports that it cannot
 convert the SizedBox to `ApplicationViewRoot`. A compiler control using
 the same crates accepts a View, an empty ViewCollection, or the explicit
 root enum; the ordinary `Application::new` still accepts the bare child.
-This is a paired entry-point difference, not the same error mechanism.
+The misuse is rejected before anything mounts, so :58 matches under the
+[error-shape decision](upstream-error-shape.md).
 
 The unchanged :70 and :75 controls also passed. Through the typed
 entry point, an explicit View publishes its ViewId to the retained
