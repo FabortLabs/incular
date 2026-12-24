@@ -252,7 +252,6 @@ fn tessellate_outline(
             ),
         )
         .ok()?;
-    drop_flat_triangles(&mut interior);
     if interior.indices.is_empty() {
         return None;
     }
@@ -654,34 +653,6 @@ fn contour_orientation(
     let left_filled = filled(midpoint + displacement);
     let is_internal = compare_two_sides && left_filled == filled(midpoint - displacement);
     (if left_filled { 1. } else { -1. }, is_internal)
-}
-
-/// Removes triangles without height, which fill nothing.
-///
-/// Edges that touch one sweep line from both sides, such as a wave's crests
-/// about its centre, are joined by them over many waves. Pulling the corners
-/// half a pixel inward gives them height and draws a solid bar.
-fn drop_flat_triangles(interior: &mut VertexBuffers<([f32; 2], [f32; 2]), u32>) {
-    let VertexBuffers { vertices, indices } = interior;
-    let mut kept = 0;
-    for start in (0..indices.len()).step_by(3) {
-        let corners = [indices[start], indices[start + 1], indices[start + 2]];
-        let [a, b, c] = corners.map(|index| {
-            let [x, y] = vertices[index as usize].0;
-            Point::new(f64::from(x), f64::from(y))
-        });
-        let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
-        let reach = [a, b, c]
-            .iter()
-            .fold(0_f64, |reach, at| reach.max(at.x.abs()).max(at.y.abs()));
-        // Heights within the rounding of the coordinates are none.
-        let flat = (b - a).cross(c - a).abs() <= 4. * f64::from(f32::EPSILON) * reach * longest;
-        if !flat {
-            indices.copy_within(start..start + 3, kept);
-            kept += 3;
-        }
-    }
-    indices.truncate(kept);
 }
 
 fn winding_number(point: Point, contours: &[Vec<Point>]) -> i32 {
