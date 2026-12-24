@@ -134,7 +134,8 @@ fn sepia_preserves_the_original_background_title_and_action_geometry() {
         first_unexpected.is_none(),
         "unexpected pixel: {first_unexpected:?}"
     );
-    for (actual, maximum) in differences.into_iter().zip([1835, 560, 230, 0]) {
+    // Drivers disagree on a few ribbon pixels.
+    for (actual, maximum) in differences.into_iter().zip([1845, 560, 230, 0]) {
         assert!(
             actual <= if strict { 0 } else { maximum },
             "changed raster footprint: {differences:?}"

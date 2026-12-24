@@ -83,7 +83,8 @@ fn compare(quality: Option<FilterQuality>, expected_sampling: ImageSampling, ref
     let first = actual
         .iter()
         .zip(expected.pixels().iter())
-        .position(|(a, b)| a != b);
+        // A graphics card filters in steps of 1/256, so a byte may be one off.
+        .position(|(a, b)| a.abs_diff(*b) > 1);
     if let Some(first) = first {
         let max = actual
             .iter()

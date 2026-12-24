@@ -136,7 +136,9 @@ fn container_decorations_clip_the_mounted_child_at_the_pinned_pixel_edges() {
                 }
                 _ => unreachable!(),
             }
-            diff += 1;
+            // Drivers round a blended byte up or down; Flutter's software
+            // renderer rounds down.
+            diff += usize::from(a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 2));
             covered_diff += usize::from((a[3] != 0) != (b[3] != 0));
             alpha_diff += usize::from(a[3] != b[3]);
             for channel in 0..4 {

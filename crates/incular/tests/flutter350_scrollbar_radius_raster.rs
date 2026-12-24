@@ -134,6 +134,10 @@ fn fitted_scrollbar_radii_have_no_extra_track_border() {
                     })
                     .max()
                     .unwrap();
+                // A graphics card may round an exact half the other way.
+                if !exact && a[3].abs_diff(e[3]) <= 1 && delta <= 1 {
+                    continue;
+                }
                 if exact
                     || !at_curve
                     || e[3] == 0

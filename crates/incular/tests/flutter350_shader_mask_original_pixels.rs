@@ -112,7 +112,12 @@ fn the_original_mirrored_shader_mask_follows_its_local_aligned_box() {
         (25, 25, [18, 237, 0, 255]),
     ] {
         let i = (y * 100 + x) * 4;
-        assert_eq!(crops[0][i..i + 4], expected, "local mask pixel ({x}, {y})");
+        let actual = &crops[0][i..i + 4];
+        // A graphics card may round an exact half the other way.
+        assert!(
+            actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+            "local mask pixel ({x}, {y}): {actual:?} vs {expected:?}"
+        );
     }
     assert_eq!(
         *requests.borrow(),

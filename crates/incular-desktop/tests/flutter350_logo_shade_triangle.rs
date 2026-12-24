@@ -92,10 +92,14 @@ fn logo_shade_triangle_on_clear_and_opaque_surfaces() {
         } else {
             for (x, y, expected) in samples {
                 let offset = (y * 800 + x) * 4;
-                assert_eq!(
-                    image.rgba8[offset..offset + 4],
-                    expected,
-                    "{name} at {x},{y}"
+                let actual = &image.rgba8[offset..offset + 4];
+                // Compare what the target stored, color times alpha. There a
+                // graphics card may round a half the other way.
+                let stored = |channel: u8| u16::from(channel) * u16::from(expected[3]) / 255;
+                assert!(
+                    actual[3] == expected[3]
+                        && (0..3).all(|i| stored(actual[i]).abs_diff(stored(expected[i])) <= 1),
+                    "{name} at {x},{y}: {actual:?} vs {expected:?}"
                 );
             }
         }

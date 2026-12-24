@@ -1,5 +1,5 @@
-//! A scene that reads the destination keeps anti-aliased clips hard-edged,
-//! even when the first clip sits inside a shared picture.
+//! A clip stays soft in a scene that reads the destination, also when it sits
+//! inside a shared picture, unless the read happens inside the clip.
 #![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
@@ -37,18 +37,32 @@ fn square(color: Color) -> DisplayList {
     list
 }
 
-/// Renders the clipped picture, optionally followed by a multiply-blended
-/// sibling, and returns how many stencil masks the frame drew.
-fn stencil_masks(gpu: &mut WgpuRenderer, blended_sibling: bool) -> u64 {
+/// Where a multiply blend goes, which reads the destination.
+#[derive(Clone, Copy, PartialEq)]
+enum Blend {
+    Nowhere,
+    AfterTheClip,
+    InsideAClip,
+}
+
+/// Renders the clipped picture with such a blend, and returns how many
+/// stencil masks the frame drew.
+fn stencil_masks(gpu: &mut WgpuRenderer, place: Blend) -> u64 {
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
     let clipped = tree.create_picture(clipped_square(), frame());
     let mut children = vec![clipped];
-    if blended_sibling {
+    if place != Blend::Nowhere {
         let blend = tree.create_blend(BlendMode::Multiply);
         let content = tree.create_picture(square(Color::rgba(0, 128, 255, 255)), frame());
         tree.set_children(blend, vec![content]);
-        children.push(blend);
+        children.push(if place == Blend::InsideAClip {
+            let clip = tree.create_clip_rrect(RRect::uniform(frame(), 6.));
+            tree.set_children(clip, vec![blend]);
+            clip
+        } else {
+            blend
+        });
     }
     tree.set_children(root, children);
     tree.set_root(root);
@@ -65,7 +79,7 @@ fn stencil_masks(gpu: &mut WgpuRenderer, blended_sibling: bool) -> u64 {
 }
 
 #[test]
-fn a_destination_effect_outside_a_picture_keeps_its_clips_hard() {
+fn only_a_clip_around_a_destination_effect_is_hard() {
     let mut gpu = match pollster::block_on(WgpuRenderer::new_headless()) {
         Ok(renderer) => renderer,
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
@@ -75,12 +89,17 @@ fn a_destination_effect_outside_a_picture_keeps_its_clips_hard() {
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     assert_eq!(
-        stencil_masks(&mut gpu, false),
+        stencil_masks(&mut gpu, Blend::Nowhere),
         0,
         "an anti-aliased clip is analytic when nothing reads the destination"
     );
+    assert_eq!(
+        stencil_masks(&mut gpu, Blend::AfterTheClip),
+        0,
+        "a blend after the clip leaves its edges soft"
+    );
     assert!(
-        stencil_masks(&mut gpu, true) > 0,
-        "a later blend reads the destination, so the clip inside the picture stays hard"
+        stencil_masks(&mut gpu, Blend::InsideAClip) > 0,
+        "the blend inside cannot apply a soft mask"
     );
 }

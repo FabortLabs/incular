@@ -60,7 +60,11 @@ fn downsampling_one_blur_axis_keeps_the_other_axes_full_resolution_kernel() {
                 let (x, y) = if narrow_x { (i, 88) } else { (88, i) };
                 frame.rgba8[(y * width as usize + x) * 4 + 3]
             });
-            assert_eq!(alpha, expected, "narrow_x={narrow_x}, broad={broad_sigma}");
+            // Mesa's software renderer rounds a few of them the other way.
+            assert!(
+                alpha.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                "narrow_x={narrow_x}, broad={broad_sigma}: {alpha:?} vs {expected:?}"
+            );
         }
     }
 }

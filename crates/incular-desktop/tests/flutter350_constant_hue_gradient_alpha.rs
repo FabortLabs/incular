@@ -4,6 +4,12 @@ use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{Canvas, FillRule, GradientStops, LayerTree, LinearGradient, PathBuilder};
 use incular_wgpu::WgpuRenderer;
 
+/// Whether a driver may store `exact` as `observed`: Direct3D and Vulkan let
+/// one miss the exact value by 0.6 of a step.
+fn rounds_to(exact: f64, observed: u8) -> bool {
+    (f64::from(observed) - exact).abs() <= 0.6
+}
+
 #[test]
 fn path_gradient_samples_physical_pixels_without_shrinking_with_the_aa_mesh() {
     let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
@@ -74,11 +80,10 @@ fn path_gradient_samples_physical_pixels_without_shrinking_with_the_aa_mesh() {
             };
             for x in 0..60 * ratio {
                 let t = ((x as f64 + 0.5) / ratio as f64 - 4.5) / 50.;
-                let expected = (102. * t.clamp(0., 1.)).round() as u8;
-                assert_eq!(
-                    alpha(4, x),
-                    expected,
-                    "column {x}, scale {ratio}, rotated {rotated}"
+                let (observed, exact) = (alpha(4, x), 102. * t.clamp(0., 1.));
+                assert!(
+                    rounds_to(exact, observed),
+                    "column {x}, scale {ratio}, rotated {rotated}: {observed} vs {exact}"
                 );
                 assert_eq!(alpha(12, x), 255);
             }
@@ -133,7 +138,7 @@ fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
     for (index, observed) in image.rgba8.chunks_exact(4).enumerate() {
         let (x, y) = (index % 64, index / 64);
         let expected = if y >= 16 {
-            [6, 77, 149, 255]
+            [6., 77., 149., 255.]
         } else {
             let phase = y ^ x;
             let rank = ((phase & 1) << 5)
@@ -145,17 +150,20 @@ fn constant_hue_path_gradients_match_pinned_opaque_color_phase() {
             let bias = (rank as f64 - 31.5) / 64.;
             let alpha = ((x as f64 - 4.) / 50.).clamp(0., 1.) * 102. / 255.;
             let channel = |source: f64, destination: f64| {
-                ((source * alpha + bias).clamp(0., alpha * 255.) + destination * (1. - alpha))
-                    .round() as u8
+                (source * alpha + bias).clamp(0., alpha * 255.) + destination * (1. - alpha)
             };
             [
                 channel(26., 1.),
                 channel(35., 87.),
                 channel(126., 155.),
-                255,
+                255.,
             ]
         };
-        if observed != expected {
+        if !observed
+            .iter()
+            .zip(expected)
+            .all(|(&observed, exact)| rounds_to(exact, observed))
+        {
             first_diff.get_or_insert((x, y, observed, expected));
             wrong += 1;
         }
