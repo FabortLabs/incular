@@ -78,7 +78,7 @@ impl SelectableText {
 
     #[must_use]
     pub fn color(mut self, color: incular_core::Color) -> Self {
-        self.style.color = color;
+        self.style = self.style.color(color);
         self
     }
 
