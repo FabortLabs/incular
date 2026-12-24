@@ -628,8 +628,11 @@ pub fn add_persistent_frame_callback(callback: impl Fn(Instant) + 'static) {
 }
 
 /// Flutter `SchedulerBinding.scheduleFrame`: asks for one more frame.
+///
+/// Does nothing while the thread exits: values kept in thread-locals may
+/// still report a change when they are dropped, after the scheduler is gone.
 pub fn schedule_frame() {
-    SCHEDULER.with(|scheduler| scheduler.borrow_mut().frame_requested = true);
+    let _ = SCHEDULER.try_with(|scheduler| scheduler.borrow_mut().frame_requested = true);
 }
 
 /// Flutter `SchedulerBinding.scheduleForcedFrame`: requests a frame even
