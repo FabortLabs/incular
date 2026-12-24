@@ -1,7 +1,9 @@
 use crate::SliderInteraction;
 use crate::material_theme::{StateProperty, WidgetState, WidgetStates};
 use incular_config::EdgeInsets;
-use incular_controls::slider::{RangeSliderModel, RangeThumb, RangeValues as ControlRangeValues};
+use incular_controls::slider::{
+    Range as SliderRange, RangeSliderModel, RangeThumb, RangeValues as ControlRangeValues,
+};
 use incular_core::{Color, KeyboardEvent, KeyboardKey, NamedKey};
 use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticState};
 use incular_text::TextStyle;
@@ -949,7 +951,14 @@ fn range_thumb_widget(
         RangeThumb::Start => values.start,
         RangeThumb::End => values.end,
     };
-    let value_text = semantic_label.unwrap_or_else(|| format!("{numeric_value:.3}"));
+    let value_text = semantic_label.unwrap_or_else(|| {
+        let range = SliderRange {
+            min: model.min(),
+            max: model.max(),
+            step: model.step(),
+        };
+        range.percentage(numeric_value)
+    });
     let mut semantics = Semantics::new(interactive)
         .role(SemanticRole::Slider)
         .label(match thumb {

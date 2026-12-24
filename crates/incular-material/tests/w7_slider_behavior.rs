@@ -2,9 +2,10 @@ use incular_config::Constraints;
 use incular_core::{
     Code, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PointerPhase, Size,
 };
-use incular_material::{RangeSlider, RangeValues};
+use incular_material::{RangeSlider, RangeValues, Slider};
 use incular_runtime::Runtime;
 use incular_semantics::{Role, SemanticAction, SemanticActionKind};
+use incular_widgets::Widget;
 use std::{cell::Cell, rc::Rc};
 
 fn pointer(runtime: &mut Runtime, phase: PointerPhase, x: f32, y: f32) {
@@ -155,4 +156,28 @@ fn both_range_thumbs_are_keyboard_and_semantically_reachable() {
         Code::ArrowLeft,
     )));
     assert_range(last.get(), 0.4, 0.8);
+}
+
+#[test]
+fn a_reader_hears_how_far_along_a_slider_is() {
+    let spoken = |slider: Widget| {
+        let mut runtime = Runtime::new(slider).expect("slider runtime");
+        runtime
+            .run_frame(Constraints::tight(Size::new(200.0, 32.0)))
+            .expect("frame");
+        runtime
+            .tree()
+            .semantics()
+            .iter()
+            .filter(|(_, node)| node.role == Role::Slider)
+            .filter_map(|(_, node)| node.value.as_deref().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        spoken(Slider::new(30.0).min(20.0).max(40.0).into()),
+        ["50%"]
+    );
+    let mut ends = spoken(RangeSlider::new(RangeValues::new(0.2, 0.8)).into());
+    ends.sort();
+    assert_eq!(ends, ["20%", "80%"]);
 }

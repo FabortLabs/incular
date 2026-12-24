@@ -235,6 +235,14 @@ impl Range {
             .mul_add(step, self.min)
             .clamp(self.min, self.max)
     }
+
+    /// How far along `value` is, as screen readers say it when the app gives
+    /// no words of its own.
+    #[must_use]
+    pub fn percentage(self, value: f32) -> String {
+        let length = (self.max - self.min).max(f32::EPSILON);
+        format!("{:.0}%", (self.clamp(value) - self.min) / length * 100.0)
+    }
 }
 
 #[derive(Clone, TypedBuilder)]
@@ -803,7 +811,7 @@ impl Root {
         let value_text = self
             .semantic_value
             .clone()
-            .unwrap_or_else(|| format!("{:.3}", range.clamp(current_value)));
+            .unwrap_or_else(|| range.percentage(current_value));
         let mut semantics = Semantics::new(interactive)
             .role(SemanticRole::Slider)
             .value(value_text)
