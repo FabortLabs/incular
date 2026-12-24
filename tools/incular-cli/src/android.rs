@@ -444,6 +444,7 @@ android {{
             android:name="dev.incular.IncularActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:taskAffinity=""
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|fontScale|layoutDirection|locale"

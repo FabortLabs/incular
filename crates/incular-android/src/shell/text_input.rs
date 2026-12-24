@@ -377,10 +377,9 @@ pub(super) extern "system" fn native_key(
         repeat: repeat != 0,
         ..KeyboardEvent::default()
     };
-    let typed = character.filter(|_| {
-        state == KeyState::Down
-            && !modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
-    });
+    // Android gives no character for a shortcut such as Ctrl+A. One that comes
+    // with a modifier was typed with it, as `@` is with AltGr.
+    let typed = character.filter(|_| state == KeyState::Down);
     let source = KeyboardInputSource::from_android(flags, device_id);
     let mut used = false;
     super::with_shell(|shell| {
