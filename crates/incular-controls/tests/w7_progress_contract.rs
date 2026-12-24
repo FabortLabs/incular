@@ -41,7 +41,7 @@ fn zero_progress_has_no_active_fill_command() {
         .expect("layout");
     let commands = tree.paint();
     let accent = ControlTheme::light().colors.accent;
-    assert!(!commands.commands().iter().any(|command| {
+    assert!(!commands.expanded().commands().iter().any(|command| {
         matches!(
             command,
             incular_rendering::PaintCommand::RRect {

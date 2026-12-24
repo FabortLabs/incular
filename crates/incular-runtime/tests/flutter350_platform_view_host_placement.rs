@@ -477,7 +477,7 @@ fn check_mounted_android_resize(initial_bounds: Rect, resized_bounds: &[Rect]) {
             .run_frame(Constraints::tight(Size::new(800., 700.)))
             .unwrap();
         assert!(
-            !paint.commands().iter().any(|command| matches!(
+            !paint.expanded().commands().iter().any(|command| matches!(
                 command,
                 PaintCommand::PushClip { .. }
                     | PaintCommand::PushClipRectDifference { .. }

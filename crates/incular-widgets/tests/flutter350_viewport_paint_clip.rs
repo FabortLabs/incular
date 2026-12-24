@@ -53,10 +53,17 @@ fn fitting_sliver_reports_clip_by_behavior_without_a_redundant_paint_layer() {
         );
         assert_eq!(tree.viewport_approximate_paint_clip(root, root), None);
         assert_eq!(tree.viewport_approximate_paint_clip(child, root), None);
-        assert!(!tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::PushClip { .. } | PaintCommand::PushClipRRect { .. }
-        )));
+        assert!(
+            !tree
+                .paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    PaintCommand::PushClip { .. } | PaintCommand::PushClipRRect { .. }
+                ))
+        );
     }
 }
 

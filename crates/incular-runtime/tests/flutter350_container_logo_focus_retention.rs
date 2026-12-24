@@ -98,10 +98,12 @@ fn exercise(clipped: bool) {
                         | TextInputCommand::Clear { .. }
                 ))
         );
-        assert!(!display.commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
-        )));
+        assert!(
+            !display.expanded().commands().iter().any(|command| matches!(
+                command,
+                PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
+            ))
+        );
         runtime.tree().verify_invariants().unwrap();
     }
 

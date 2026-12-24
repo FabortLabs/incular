@@ -640,7 +640,7 @@ fn overscroll_indicator_drives_the_shader_and_drops_its_stage_after_release() {
         }
         let settled = capture(&mut tree);
         assert_eq!(settled.rgba8, rest.rgba8);
-        assert!(!tree.paint().commands().iter().any(|command| {
+        assert!(!tree.paint().expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 incular_rendering::PaintCommand::PushViewportStretch { .. }
@@ -767,7 +767,7 @@ fn replacing_an_inherited_stretch_discards_the_held_pull() {
         "same-kind matrix fallback must still stretch"
     );
     assert!(
-        !tree.paint().commands().iter().any(|command| {
+        !tree.paint().expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 incular_rendering::PaintCommand::PushViewportStretch { .. }

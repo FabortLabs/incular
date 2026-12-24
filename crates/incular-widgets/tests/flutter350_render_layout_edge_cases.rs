@@ -65,7 +65,7 @@ fn dormant_performance_overlay_has_zero_intrinsic_height_and_no_paint() {
     assert_eq!(tree.max_intrinsic_height(render, 100.), Some(0.));
     tree.layout(Constraints::at_most(100., 300.)).unwrap();
     assert_eq!(tree.root_layout_size(), Some(Size::ZERO));
-    assert!(!tree.paint().commands().iter().any(|command| {
+    assert!(!tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, incular_rendering::PaintCommand::Rect { color, .. } if *color != Color::TRANSPARENT)
     }));
 }

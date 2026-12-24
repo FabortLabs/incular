@@ -136,6 +136,7 @@ fn a_missing_asset_reports_before_repainting_the_debug_placeholder() {
             );
             assert!(
                 !commands
+                    .expanded()
                     .commands()
                     .iter()
                     .any(|command| matches!(command, PaintCommand::Image { .. }))

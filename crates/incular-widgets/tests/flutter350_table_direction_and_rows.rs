@@ -258,10 +258,17 @@ fn table_defaults_give_equal_text_cell_sizes_in_both_directions_without_strokes(
         assert_eq!(boxes[0], boxes[2]);
         assert_eq!(boxes[0], boxes[3]);
 
-        assert!(!tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Border { .. } | PaintCommand::StrokePath { .. }
-        )));
+        assert!(
+            !tree
+                .paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    PaintCommand::Border { .. } | PaintCommand::StrokePath { .. }
+                ))
+        );
     }
 }
 

@@ -160,10 +160,19 @@ fn an_empty_decoration_still_takes_the_deflated_tight_size() {
         bounds(&tree, leaf),
         Rect::from_origin_size(Offset::new(10., 10.), Size::new(780., 580.))
     );
-    assert!(!tree.paint().commands().iter().any(|cmd| matches!(
-        cmd,
-        PaintCommand::Rect { .. } | PaintCommand::HardEdgeRect { .. } | PaintCommand::RRect { .. }
-    )));
+    assert!(
+        !tree
+            .paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|cmd| matches!(
+                cmd,
+                PaintCommand::Rect { .. }
+                    | PaintCommand::HardEdgeRect { .. }
+                    | PaintCommand::RRect { .. }
+            ))
+    );
 }
 
 fn unconstrained_intrinsics(vertical: bool) {

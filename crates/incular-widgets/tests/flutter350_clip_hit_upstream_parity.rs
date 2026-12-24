@@ -145,6 +145,7 @@ fn custom_superellipse_clips_input_to_its_outer_rect_without_clipping_corners() 
     assert!(
         !tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|cmd| matches!(cmd, PaintCommand::PushClipPath { .. }))

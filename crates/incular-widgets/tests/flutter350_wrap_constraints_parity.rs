@@ -74,6 +74,7 @@ fn nonoverflowing_default_wrap_does_not_record_a_clip() {
     assert!(
         !tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|cmd| matches!(cmd, PaintCommand::PushClip { .. }))

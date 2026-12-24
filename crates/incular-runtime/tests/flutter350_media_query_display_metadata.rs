@@ -135,6 +135,7 @@ fn replacing_and_clearing_corner_radii_keeps_every_other_media_field_and_does_no
             .unwrap();
         assert!(
             !list
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::PushClipRRect { .. })),

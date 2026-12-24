@@ -100,9 +100,16 @@ fn a_childless_model_takes_the_minimum_of_loose_constraints() {
         tree.update_compositor(Instant::now()).unwrap();
         assert_eq!(tree.root_layout_size(), Some(Size::new(7., 9.)));
         assert!(tree.hit_test(Offset::new(3., 4.)).is_none());
-        assert!(!tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::FillPath { .. } | PaintCommand::RRect { .. }
-        )));
+        assert!(
+            !tree
+                .paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    PaintCommand::FillPath { .. } | PaintCommand::RRect { .. }
+                ))
+        );
     }
 }

@@ -524,7 +524,7 @@ fn reduced_motion_snaps_geometry_and_shortens_fades() {
         "fade finished and released its layer within 150 ms"
     );
     let display = h.tree.paint();
-    assert!(!display.commands().iter().any(|op| matches!(
+    assert!(!display.expanded().commands().iter().any(|op| matches!(
         op,
         incular_rendering::PaintCommand::Rect {
             color: Color::WHITE,
@@ -670,6 +670,14 @@ fn lints_flag_shadowed_states_and_unkeyed_layout() {
     assert!(
         ordered.lints(true).is_empty(),
         "hovered then pressed is fine"
+    );
+    let overridden = Motion::new()
+        .dragging(|p| p.scale(1.02))
+        .hovered(|p| p.scale(1.05))
+        .dragging(|p| p.scale(1.1));
+    assert!(
+        overridden.lints(true).is_empty(),
+        "the last dragging pose wins over hovered"
     );
     assert_eq!(
         Motion::new().layout().lints(false),

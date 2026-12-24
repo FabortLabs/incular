@@ -30,6 +30,7 @@ fn empty_stretch_indicator_mounts_and_does_not_paint_an_effect() {
     assert!(
         !tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::FillPath { .. }))

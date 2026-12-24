@@ -110,10 +110,12 @@ fn exercise(clipped: bool) {
             assert!(!path.contains(Offset::new(1., 1.), FillRule::NonZero));
             assert!(path.contains(Offset::new(100., 18.), FillRule::NonZero));
         } else {
-            assert!(!display.commands().iter().any(|command| matches!(
-                command,
-                PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
-            )));
+            assert!(
+                !display.expanded().commands().iter().any(|command| matches!(
+                    command,
+                    PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
+                ))
+            );
         }
         runtime.tree().verify_invariants().unwrap();
     }
