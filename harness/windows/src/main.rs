@@ -611,9 +611,7 @@ fn main() -> ExitCode {
             opener.replace(context.window_opener());
             dispatcher.replace(Some(context.dispatcher()));
             let background = Color::rgba(240, 242, 246, 255);
-            textures
-                .scope(ColoredBox::new(background, Texture::new(TEXTURE)))
-                .into()
+            textures.scope(ColoredBox::new(background, Texture::new(TEXTURE)))
         }
     })
     .expect("the harness builds");
