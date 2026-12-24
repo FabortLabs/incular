@@ -43,10 +43,7 @@ impl ViewportReport {
             keyboard: fixed[4],
             system_gestures: four(5),
             corners: (fixed[9] >= 0).then(|| four(9)),
-            features: features
-                .chunks_exact(6)
-                .map(|feature| std::array::from_fn(|at| feature[at]))
-                .collect(),
+            features: features.as_chunks().0.to_vec(),
         })
     }
 
