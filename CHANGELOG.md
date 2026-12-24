@@ -272,6 +272,10 @@ a version and date when publishing.
 - On Android, the launch screen stays until the app has something to show.
   The window used to be black in between.
 
+- `Application::observe_memory_pressure` also reports that an Android app went
+  out of sight. Since Android 14 that is often the only warning before the
+  system ends an app.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

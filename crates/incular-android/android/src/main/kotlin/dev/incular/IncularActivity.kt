@@ -220,11 +220,9 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // UI_HIDDEN alone is a lifecycle signal, not a pressure warning.
-        if (isShown &&
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
-            level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
-        ) {
+        // This includes UI_HIDDEN: since Android 14 it is often the only level an app gets before
+        // the system ends it.
+        if (isShown && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             IncularNative.nativeMemoryWarning()
         }
     }
