@@ -12,10 +12,13 @@
 
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
+use std::ops::Range;
 
 /// Writes of at least this many bytes go to the queue at once: copying
 /// them into the belt would cost about what the separate write saves.
 const DIRECT_WRITE_BYTES: usize = 16 * 1024;
+/// Unchanged bytes one run copies along to reach the next change.
+const MAX_BRIDGED_BYTES: usize = 4 * 1024;
 const MAX_RETAINED_RUNS: usize = 256;
 const MAX_RETAINED_BYTES: usize = 1 << 20;
 const IDLE_RETAINED_BYTES: usize = 64 << 10;
@@ -108,6 +111,39 @@ impl UploadBelt {
         self.write_slot(queue, buffer, offset, data, data.len());
     }
 
+    /// Writes `known[dirty]`, the part of `buffer`'s bytes that changed.
+    /// `known` is all the buffer holds, so a run staged a little before
+    /// `dirty` continues over the unchanged bytes in between: copying them
+    /// costs far less than a queue write of their own. Returns the bytes
+    /// written.
+    pub(super) fn write_changed(
+        &mut self,
+        queue: &wgpu::Queue,
+        buffer: &wgpu::Buffer,
+        known: &[u8],
+        mut dirty: Range<usize>,
+    ) -> usize {
+        if dirty.len() < DIRECT_WRITE_BYTES
+            && let Some(run) = self.last_run(buffer)
+            && let end = run.end() as usize
+            && end < dirty.start
+            && dirty.start - end <= MAX_BRIDGED_BYTES
+        {
+            dirty.start = end;
+        }
+        let bytes = dirty.len();
+        self.write(queue, buffer, dirty.start as u64, &known[dirty]);
+        bytes
+    }
+
+    /// The run staged last for `buffer`.
+    fn last_run(&mut self, buffer: &wgpu::Buffer) -> Option<&mut Run> {
+        self.runs[..self.used]
+            .iter_mut()
+            .rev()
+            .find(|run| run.buffer.as_ref() == Some(buffer))
+    }
+
     /// Writes `data` at `offset` in `buffer` as [`Self::write`] does, into a
     /// slot of `slot` bytes that `data` starts. A staged write fills the
     /// rest of the slot with zeros, so writes into neighboring slots form
@@ -121,7 +157,7 @@ impl UploadBelt {
         slot: usize,
     ) {
         debug_assert!(data.len() <= slot, "the data fits its slot");
-        let staged = &mut self.runs[..self.used];
+        let staged = &self.runs[..self.used];
         let end = offset + data.len() as u64;
         if data.len() >= DIRECT_WRITE_BYTES
             && !staged.iter().any(|run| {
@@ -132,12 +168,7 @@ impl UploadBelt {
             self.writes += 1;
             return;
         }
-        let last = staged
-            .iter_mut()
-            .rev()
-            .find(|run| run.buffer.as_ref() == Some(buffer))
-            .filter(|run| run.end() == offset);
-        let run = match last {
+        let run = match self.last_run(buffer).filter(|run| run.end() == offset) {
             Some(run) => run,
             None => {
                 if self.used == self.runs.len() {

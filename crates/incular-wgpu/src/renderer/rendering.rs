@@ -235,9 +235,9 @@ impl WgpuRenderer {
             self.counters.instance_uploads_reused += 1;
         } else {
             self.counters.buffer_uploads += 1;
-            self.counters.buffer_upload_bytes += dirty.len() as u64;
-            self.uploads
-                .write(&self.queue, &buffer, dirty.start as u64, &known[dirty]);
+            self.counters.buffer_upload_bytes +=
+                self.uploads
+                    .write_changed(&self.queue, &buffer, known, dirty) as u64;
         }
         self.instance_cursor[index] = (Some(buffer), end);
         offset

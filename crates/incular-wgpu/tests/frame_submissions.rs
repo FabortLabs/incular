@@ -50,6 +50,10 @@ fn frame(cards: usize) -> Rect {
 /// `cards` blurred groups. Each holds its card and a corner square, two
 /// shapes, so no blur collapses into an analytic blurred rectangle.
 fn blurred_cards(cards: usize) -> (LayerTree, LayerId) {
+    colored_cards(cards, card_color)
+}
+
+fn colored_cards(cards: usize, color: impl Fn(usize) -> Color) -> (LayerTree, LayerId) {
     let mut tree = LayerTree::new();
     let root = tree.create_transform(Transform::IDENTITY);
     let mut groups = Vec::with_capacity(cards);
@@ -58,7 +62,7 @@ fn blurred_cards(cards: usize) -> (LayerTree, LayerId) {
         let mut content = DisplayList::new();
         content.push(PaintCommand::Rect {
             rect,
-            color: card_color(card),
+            color: color(card),
         });
         content.push(PaintCommand::Rect {
             rect: Rect::from_origin_size(rect.origin, Size::new(4., 4.)),
@@ -148,6 +152,38 @@ fn a_failed_frame_still_runs_the_groups_it_recorded() {
         cards,
         "after a failed frame",
     );
+}
+
+#[test]
+fn recolored_groups_share_their_queue_writes() {
+    let Some(mut gpu) = renderer("recolored groups") else {
+        return;
+    };
+    let cards = 16;
+    let frame = frame(cards);
+    let mut capture = |color: fn(usize) -> Color| {
+        let (mut tree, root) = colored_cards(cards, color);
+        let scene = tree
+            .record_offset_layer_for_image(root, frame, 1.)
+            .expect("blurred cards");
+        let before = gpu.counters();
+        let pixels = gpu.capture_layer_image(&scene).expect("capture").rgba8;
+        let after = gpu.counters();
+        assert_ne!(after.buffer_uploads, before.buffer_uploads);
+        (
+            pixels,
+            after.queue_buffer_writes - before.queue_buffer_writes,
+        )
+    };
+    capture(|card| card_color(card + 1));
+    // Only the colors change, so unchanged bytes lie between the groups'
+    // instances. A write still covers the groups of a whole submission.
+    let (pixels, writes) = capture(card_color);
+    assert!(
+        writes < cards as u64,
+        "{cards} groups took {writes} queue writes"
+    );
+    assert_cards(&pixels, frame.size.width as usize, cards, "recolored");
 }
 
 #[test]
