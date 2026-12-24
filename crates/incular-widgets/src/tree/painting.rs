@@ -3087,9 +3087,7 @@ impl WidgetTree {
         actions
     }
 
-    pub(super) fn semantics_debugger_config(
-        &self,
-    ) -> Option<(TextStyle, usize, Option<Offset>)> {
+    pub(super) fn semantics_debugger_config(&self) -> Option<(TextStyle, usize, Option<Offset>)> {
         self.tracked.semantics_debuggers.iter().find_map(|id| {
             let element = self.elements.get(id.0)?;
             if let WidgetKind::SemanticsDebugger {

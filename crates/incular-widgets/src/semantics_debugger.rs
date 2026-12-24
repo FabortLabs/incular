@@ -67,9 +67,7 @@ impl SemanticsDebugger {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
-            label_style: TextStyle::default()
-                .font_size(10.0)
-                .color(Color::BLACK),
+            label_style: TextStyle::default().font_size(10.0).color(Color::BLACK),
             max_nodes: DEFAULT_SEMANTICS_DEBUGGER_NODE_LIMIT,
         }
     }
@@ -116,7 +114,9 @@ impl SemanticsDebugger {
 /// `_colorForNode`: a hue drawn from Dart's `Random`, seeded with the place.
 pub(crate) fn outline_color(index: usize, level: usize) -> Color {
     // Thomas Wang's 64-bit mix spreads the seed, as in the Dart VM.
-    let mut seed = (index as u64).wrapping_mul(10_000).wrapping_add(level as u64);
+    let mut seed = (index as u64)
+        .wrapping_mul(10_000)
+        .wrapping_add(level as u64);
     seed = (!seed).wrapping_add(seed << 21);
     seed ^= seed >> 24;
     seed = seed.wrapping_mul(265);
