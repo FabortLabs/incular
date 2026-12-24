@@ -637,13 +637,13 @@ impl WgpuRenderer {
                 } => self
                     .retained_layer_images
                     .get(key)
-                    .map(|entry| &entry.raster.target.color_view),
+                    .map(|entry| &*entry.raster.target.color_view),
                 DrawBatch::Shadow {
                     layer, instance, ..
                 } if instance.options[2] != 1. => self
                     .offscreen_cache
                     .get(layer)
-                    .map(|entry| &entry.target.color_view),
+                    .map(|entry| &*entry.target.color_view),
                 DrawBatch::Offscreen { layer, .. }
                 | DrawBatch::Blend {
                     layer,
@@ -652,7 +652,7 @@ impl WgpuRenderer {
                 } => self
                     .offscreen_cache
                     .get(layer)
-                    .map(|entry| &entry.target.color_view),
+                    .map(|entry| &*entry.target.color_view),
                 DrawBatch::Filtered { layer, .. }
                 | DrawBatch::Shadow { layer, .. }
                 | DrawBatch::Blend {
@@ -662,7 +662,7 @@ impl WgpuRenderer {
                 } => self
                     .effect_cache
                     .get(layer)
-                    .map(|entry| &entry.target.color_view),
+                    .map(|entry| &*entry.target.color_view),
                 #[cfg(not(incular_d3d11))]
                 DrawBatch::Images {
                     image,
@@ -1425,14 +1425,14 @@ impl WgpuRenderer {
                                 continue;
                             };
                             entry.last_used_frame = frame;
-                            (Some(&entry.bind_group), &entry.target.color_view)
+                            (Some(&entry.bind_group), &*entry.target.color_view)
                         }
                         BlendSource::Effect => {
                             let Some(entry) = self.effect_cache.get_mut(layer) else {
                                 continue;
                             };
                             entry.last_used_frame = frame;
-                            (Some(&entry.bind_group), &entry.target.color_view)
+                            (Some(&entry.bind_group), &*entry.target.color_view)
                         }
                     };
                     if !batch_reads_destination(batch) {

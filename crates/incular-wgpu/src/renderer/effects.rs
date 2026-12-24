@@ -107,19 +107,21 @@ impl WgpuRenderer {
         target: &OffscreenTarget,
         label: &'static str,
     ) -> wgpu::BindGroup {
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout: &self.composite_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&target.color_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.composite_sampler),
-                },
-            ],
+        target.color_view.composite_group(|| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &self.composite_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&target.color_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.composite_sampler),
+                    },
+                ],
+            })
         })
     }
 
@@ -1231,7 +1233,7 @@ impl WgpuRenderer {
         let steps = job.sigma.map(choose_blur_downsample_factor);
         let mut temps = Vec::new();
         let mut pass = |renderer: &mut Self,
-                        source: &wgpu::TextureView,
+                        source: &TargetView,
                         origin: [f32; 2],
                         size: [f32; 2],
                         output: PixelRect,
@@ -1819,7 +1821,7 @@ impl WgpuRenderer {
     pub(super) fn record_effect_pass(
         &mut self,
         passes: &mut EffectPasses,
-        source: &wgpu::TextureView,
+        source: &TargetView,
         destination: &wgpu::TextureView,
         params: &GpuBlurParams,
         blur: bool,
@@ -1848,35 +1850,44 @@ impl WgpuRenderer {
             bytemuck::bytes_of(params),
             self.effect_param_stride as usize,
         );
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("incular transient effect bind group"),
-            layout: &self.blur_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(source),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(
-                        match (params.mode, params.sampling_mode & 255) {
-                            (6, _) => &self.matrix_mip_sampler,
-                            (_, 2) => &self.tiled_blur_samplers[0],
-                            (_, 3) => &self.tiled_blur_samplers[1],
-                            _ => &self.blur_sampler,
-                        },
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &self.blur_params,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(std::mem::size_of::<GpuBlurParams>() as u64),
-                    }),
-                },
-            ],
-        });
+        let sampler = match (params.mode, params.sampling_mode & 255) {
+            (6, _) => &self.matrix_mip_sampler,
+            (_, 2) => &self.tiled_blur_samplers[0],
+            (_, 3) => &self.tiled_blur_samplers[1],
+            _ => &self.blur_sampler,
+        };
+        let create = || {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("incular effect bind group"),
+                layout: &self.blur_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.blur_params,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(
+                                std::mem::size_of::<GpuBlurParams>() as u64
+                            ),
+                        }),
+                    },
+                ],
+            })
+        };
+        // Only the usual sampler is worth keeping a group for.
+        let bind_group = if std::ptr::eq(sampler, &self.blur_sampler) {
+            source.effect_group(&self.blur_params, create)
+        } else {
+            create()
+        };
         let pipeline = match (blur, passes.coverage) {
             (true, false) => self.blur_pipeline.get()?,
             (false, false) => self.resample_pipeline.get()?,
@@ -2067,7 +2078,7 @@ pub(super) struct EffectPasses {
 /// The chosen tile mode defines how samples outside the source are read.
 #[derive(Clone, Copy)]
 pub(super) struct BlurJob<'a> {
-    pub(super) source: &'a wgpu::TextureView,
+    pub(super) source: &'a TargetView,
     /// Frame position of the source's first texel.
     pub(super) source_origin: [f32; 2],
     pub(super) source_size: [f32; 2],

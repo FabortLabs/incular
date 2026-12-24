@@ -1059,7 +1059,8 @@ impl WgpuRenderer {
         };
         let scene_view = presentation_target
             .as_ref()
-            .map_or_else(|| view.clone(), |target| target.color_view.clone());
+            .map_or(&view, |target| &*target.color_view)
+            .clone();
         // The presentation target is surface-sized, so it shares the window
         // stencil, allocated only when this frame draws clip masks straight
         // into the scene. A destination-promoted frame clips in its own
@@ -1084,7 +1085,7 @@ impl WgpuRenderer {
                 .clone()
                 .unwrap_or_else(|| OffscreenTarget {
                     _color: frame.texture().clone(),
-                    color_view: view.clone(),
+                    color_view: TargetView::transient(view.clone()),
                     width: target_width,
                     height: target_height,
                     format: self.config.format,

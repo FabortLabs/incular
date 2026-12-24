@@ -2,11 +2,79 @@ use super::prelude::*;
 use super::{BatchSpan, DrawBatch, PixelRect, create_stencil_attachment};
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// A target's view with the bind groups that sample it. Targets come back
+/// from the pool frame after frame, and building a group costs more than
+/// recording the pass that uses it. Clones share the groups.
+#[derive(Clone)]
+pub(crate) struct TargetView {
+    view: wgpu::TextureView,
+    /// `None` for a view that does not outlive the frame.
+    groups: Option<Arc<TargetGroups>>,
+}
+
+#[derive(Default)]
+struct TargetGroups {
+    composite: OnceLock<wgpu::BindGroup>,
+    /// The group of the effect passes, with the parameter buffer it binds:
+    /// a frame of many passes replaces that buffer by a larger one.
+    effect: Mutex<Option<(wgpu::Buffer, wgpu::BindGroup)>>,
+}
+
+impl TargetView {
+    fn retained(view: wgpu::TextureView) -> Self {
+        Self {
+            view,
+            groups: Some(Arc::default()),
+        }
+    }
+
+    pub(crate) fn transient(view: wgpu::TextureView) -> Self {
+        Self { view, groups: None }
+    }
+
+    /// The group compositing this view, built by `create` the first time.
+    pub(crate) fn composite_group(
+        &self,
+        create: impl FnOnce() -> wgpu::BindGroup,
+    ) -> wgpu::BindGroup {
+        match &self.groups {
+            Some(groups) => groups.composite.get_or_init(create).clone(),
+            None => create(),
+        }
+    }
+
+    /// The group of an effect pass that reads this view and `params`, built
+    /// by `create` unless the last one still fits.
+    pub(crate) fn effect_group(
+        &self,
+        params: &wgpu::Buffer,
+        create: impl FnOnce() -> wgpu::BindGroup,
+    ) -> wgpu::BindGroup {
+        let Some(groups) = &self.groups else {
+            return create();
+        };
+        let mut kept = groups.effect.lock().expect("effect group lock");
+        match &*kept {
+            Some((buffer, group)) if buffer == params => group.clone(),
+            _ => kept.insert((params.clone(), create())).1.clone(),
+        }
+    }
+}
+
+impl std::ops::Deref for TargetView {
+    type Target = wgpu::TextureView;
+
+    fn deref(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct OffscreenTarget {
     pub(crate) _color: wgpu::Texture,
-    pub(crate) color_view: wgpu::TextureView,
+    pub(crate) color_view: TargetView,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) format: wgpu::TextureFormat,
@@ -71,7 +139,7 @@ pub(crate) fn create_scene_target(
     let color_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     OffscreenTarget {
         _color: texture,
-        color_view,
+        color_view: TargetView::retained(color_view),
         width,
         height,
         format,

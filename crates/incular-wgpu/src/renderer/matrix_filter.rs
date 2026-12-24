@@ -442,7 +442,7 @@ impl WgpuRenderer {
             None
         };
         #[cfg(incular_d3d11)]
-        let mip_view: Option<wgpu::TextureView> = None;
+        let mip_view: Option<TargetView> = None;
         let params = GpuBlurParams {
             source_origin: [0.; 2],
             source_size: [source.width as f32, source.height as f32],
@@ -474,7 +474,7 @@ impl WgpuRenderer {
         source: &OffscreenTarget,
         levels_above_base: u32,
         passes: &mut EffectPasses,
-    ) -> Result<wgpu::TextureView, RendererError> {
+    ) -> Result<TargetView, RendererError> {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("incular matrix filter mip source"),
             size: wgpu::Extent3d {
@@ -501,11 +501,11 @@ impl WgpuRenderer {
             },
         );
         let level_view = |level| {
-            texture.create_view(&wgpu::TextureViewDescriptor {
+            TargetView::transient(texture.create_view(&wgpu::TextureViewDescriptor {
                 base_mip_level: level,
                 mip_level_count: Some(1),
                 ..Default::default()
-            })
+            }))
         };
         let mut previous = level_view(0);
         self.graph.transfer(&source.color_view, &previous);
@@ -539,7 +539,9 @@ impl WgpuRenderer {
             self.record_effect_pass(passes, &previous, &next, &params, false)?;
             previous = next;
         }
-        Ok(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+        Ok(TargetView::transient(
+            texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        ))
     }
 }
 
