@@ -81,7 +81,8 @@ pub use float_color::{ColorSpace, FloatColor};
 pub use flutter_version::FlutterVersion;
 pub use framework_errors::{
     ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorConsole, FlutterErrorDetails,
-    FlutterStructuredErrorReporter, MalformedFlutterError, MalformedFlutterErrorKind,
+    FlutterErrorHandler, FlutterStructuredErrorReporter, MalformedFlutterError,
+    MalformedFlutterErrorKind,
 };
 pub use geometry::{
     ChangeImpact, Color, DirtyFlags, HslColor, HsvColor, Invalidation, Lerp, Offset, Rect, Size,

@@ -296,7 +296,7 @@ fn a_disc_marks_the_press_until_its_action_ran() {
         let output = runtime.run_frame_at(Constraints::tight(VIEW), now).unwrap();
         let color = incular_core::Color::rgba(0, 0x90, 0xff, 0x7f);
         output
-            .display_list
+            .0
             .expanded()
             .commands()
             .iter()

@@ -145,7 +145,7 @@ impl Drop for WidgetInspectorService {
 
 struct StructuredErrors {
     reporter: Rc<FlutterStructuredErrorReporter>,
-    previous: Option<Rc<dyn Fn(&incular_core::FlutterErrorDetails)>>,
+    previous: Option<incular_core::FlutterErrorHandler>,
 }
 
 /// How much of a subtree one reply describes, Flutter's

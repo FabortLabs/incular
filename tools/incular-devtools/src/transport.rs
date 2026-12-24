@@ -1466,6 +1466,7 @@ fn request_kind(request: &RequestMethod) -> &'static str {
         RequestMethod::GetLayerTree { .. } => "GetLayerTree",
         RequestMethod::GetWorkCounts { .. } => "GetWorkCounts",
         RequestMethod::HighlightRect { .. } => "HighlightRect",
+        RequestMethod::CallServiceExtension { .. } => "CallServiceExtension",
     }
 }
 

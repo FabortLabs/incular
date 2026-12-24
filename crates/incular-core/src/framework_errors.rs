@@ -12,14 +12,15 @@ use crate::{
     DiagnosticsSerializationOptions, DiagnosticsTreeStyle, StackFrame,
 };
 
-type FrameworkErrorHandler = Rc<dyn Fn(&FlutterErrorDetails)>;
-type ErrorHandlerSlot = LocalKey<RefCell<Option<FrameworkErrorHandler>>>;
+/// A callback for errors the framework reports.
+pub type FlutterErrorHandler = Rc<dyn Fn(&FlutterErrorDetails)>;
+type ErrorHandlerSlot = LocalKey<RefCell<Option<FlutterErrorHandler>>>;
 
 thread_local! {
-    static FRAMEWORK_ERROR_HANDLER: RefCell<Option<FrameworkErrorHandler>> = const {
+    static FRAMEWORK_ERROR_HANDLER: RefCell<Option<FlutterErrorHandler>> = const {
         RefCell::new(None)
     };
-    static FRAMEWORK_ERROR_PRESENTER: RefCell<Option<FrameworkErrorHandler>> = const {
+    static FRAMEWORK_ERROR_PRESENTER: RefCell<Option<FlutterErrorHandler>> = const {
         RefCell::new(None)
     };
     static FRAMEWORK_ERROR_CONSOLE: RefCell<FlutterErrorConsole> = const {
@@ -27,12 +28,12 @@ thread_local! {
     };
 }
 
-struct RestoreFrameworkErrorHandler {
+struct RestoreFlutterErrorHandler {
     slot: &'static ErrorHandlerSlot,
-    previous: Option<FrameworkErrorHandler>,
+    previous: Option<FlutterErrorHandler>,
 }
 
-impl Drop for RestoreFrameworkErrorHandler {
+impl Drop for RestoreFlutterErrorHandler {
     fn drop(&mut self) {
         self.slot.with(|active| {
             let replaced = active.replace(self.previous.take());
@@ -47,7 +48,7 @@ fn with_framework_error_callback<R>(
     operation: impl FnOnce() -> R,
 ) -> R {
     let previous = slot.with(|active| active.replace(Some(Rc::new(handler))));
-    let _restore = RestoreFrameworkErrorHandler { slot, previous };
+    let _restore = RestoreFlutterErrorHandler { slot, previous };
     operation()
 }
 
@@ -194,8 +195,8 @@ impl FlutterError {
     /// tool that attaches while the application runs, and returns the one
     /// before. `None` presents on the console.
     pub fn set_error_presenter(
-        presenter: Option<Rc<dyn Fn(&FlutterErrorDetails)>>,
-    ) -> Option<Rc<dyn Fn(&FlutterErrorDetails)>> {
+        presenter: Option<FlutterErrorHandler>,
+    ) -> Option<FlutterErrorHandler> {
         FRAMEWORK_ERROR_PRESENTER.with(|active| active.replace(presenter))
     }
 

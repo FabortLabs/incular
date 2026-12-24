@@ -154,7 +154,11 @@ fn transient_host_preedit_is_underlined_without_committing_it_to_the_controller(
     let preedit = frame(&mut runtime);
     assert_eq!(editing.preedit().as_deref(), Some("λ界"));
     assert!(editing.text().is_empty());
-    assert_eq!(underlines(&preedit).len(), 1);
+    // The two scripts come from two fonts, and each run has its own line.
+    let lines = underlines(&preedit);
+    assert_eq!(lines.len(), 2);
+    let end = lines[0].origin.x + lines[0].size.width;
+    assert!((end - lines[1].origin.x).abs() < 0.001, "{lines:?}");
     assert_eq!(glyphs(&preedit), 2);
 
     let _ = runtime.handle_input(InputEvent::Ime(ImeEvent::Commit("λ界".to_owned())));
