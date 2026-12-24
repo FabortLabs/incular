@@ -134,10 +134,10 @@ impl WindowRestorationId {
 /// registered in memory at startup; it is never serialized.
 pub type RestorableWindowFactory = Rc<dyn Fn(&mut BuildContext) -> Widget>;
 
-impl TryFrom<&str> for WindowRestorationId {
-    type Error = incular_core::RestorationKeyError;
+impl std::str::FromStr for WindowRestorationId {
+    type Err = incular_core::RestorationKeyError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::new(value)
     }
 }

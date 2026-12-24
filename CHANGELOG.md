@@ -335,6 +335,10 @@ a version and date when publishing.
   lists no windows and refuses to open one with `WindowOpenError::Unsupported`.
 - `PlatformViewController::dispose` returns `false` if the view was already gone.
 
+- **Breaking (`incular-core`, `incular-runtime`):** `RestorationKey` and
+  `WindowRestorationId` implement `FromStr` instead of `TryFrom<&str>`. Write
+  `text.parse()` or `RestorationKey::new(text)` where you called `try_from`.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

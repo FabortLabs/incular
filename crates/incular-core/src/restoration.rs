@@ -52,10 +52,10 @@ impl TryFrom<String> for RestorationKey {
     }
 }
 
-impl TryFrom<&str> for RestorationKey {
-    type Error = RestorationKeyError;
+impl std::str::FromStr for RestorationKey {
+    type Err = RestorationKeyError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::new(value)
     }
 }
