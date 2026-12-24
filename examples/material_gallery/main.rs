@@ -423,7 +423,10 @@ fn main() {
             .app_bar(AppBar::new(Text::new("Material Gallery")))
             .floating_action_button(FloatingActionButton::extended("Add"));
         let shell = ScaffoldMessenger::with_controller(messenger.clone(), scaffold);
-        let app_content: Widget = if dialog_open.get() {
+        // The page stays in the stack while the dialog is closed: moving it in
+        // and out would build it anew and lose its state.
+        let mut layers = vec![Widget::from(shell)];
+        if dialog_open.get() {
             let dismiss = dialog_open.clone();
             let barrier = GestureDetector::new(
                 Container::new().color(incular::prelude::Color::rgba(0, 0, 0, 96)),
@@ -431,18 +434,15 @@ fn main() {
             .on_tap(move || {
                 dismiss.set(false);
             });
-            Stack::new([
-                Widget::from(shell),
+            layers.push(
                 Stack::new([
                     Widget::from(Positioned::fill(barrier)),
                     Widget::from(dialog.clone()),
                 ])
                 .into(),
-            ])
-            .into()
-        } else {
-            shell.into()
-        };
+            );
+        }
+        let app_content = Stack::new(layers);
         MaterialApp::new(app_content)
             .theme_shared(theme)
             .dark_theme_shared(dark_theme.clone())
