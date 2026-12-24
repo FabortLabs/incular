@@ -91,10 +91,10 @@ pub struct TouchSample {
     pub button: Option<u32>,
     /// Stylus tilt and orientation, when the device reports them.
     pub stylus: Option<StylusMetadata>,
-    /// How long ago the platform recorded the sample. Historical samples
-    /// batched into one delivery keep their own age, so velocity tracking
-    /// sees their real spacing. Zero means "now".
-    pub age: Duration,
+    /// When the platform recorded the sample. Historical samples batched into
+    /// one delivery keep their own time, so velocity tracking sees their real
+    /// spacing however long each takes to handle. See [`sample_time`].
+    pub time: Instant,
     /// The shell's number for the native event, which comes back with samples
     /// forwarded to a native view, or zero when it needs none.
     pub embedder_id: u64,
@@ -110,14 +110,15 @@ pub struct ScrollSample {
     /// (the sign Incular's `InputEvent::ScrollAt` uses).
     pub delta_x: f64,
     pub delta_y: f64,
-    /// How long ago the platform recorded the scroll.
-    pub age: Duration,
+    /// When the platform recorded the scroll.
+    pub time: Instant,
 }
 
-/// The instant a sample recorded `age` ago. A sample older than the clock's
-/// origin falls back to now.
-fn sample_time(age: Duration) -> Instant {
-    let now = Instant::now();
+/// The time of a sample the platform recorded `age` before `now`. Read both
+/// clocks once for a whole batch. A sample older than the clock's origin falls
+/// back to now.
+#[must_use]
+pub fn sample_time(now: Instant, age: Duration) -> Instant {
     now.checked_sub(age).unwrap_or(now)
 }
 
@@ -342,7 +343,7 @@ impl MobileEngine {
         };
         self.platform_event(PlatformEvent::InputAt {
             input: event,
-            time: sample_time(sample.age),
+            time: sample.time,
             embedder_id: sample.embedder_id,
         });
     }
@@ -356,7 +357,7 @@ impl MobileEngine {
         };
         self.platform_event(PlatformEvent::InputAt {
             input,
-            time: sample_time(sample.age),
+            time: sample.time,
             embedder_id: 0,
         });
     }

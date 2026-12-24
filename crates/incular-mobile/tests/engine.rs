@@ -219,10 +219,7 @@ fn mounted_mobile_feedback_is_ordered_window_local_and_drains_once() {
 #[test]
 fn android_pen_request_reaches_the_mobile_host_once_after_configuring_the_editor() {
     use incular_config::{Constraints, TextDirection};
-    use incular_core::{
-        PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
-        time::{Duration, Instant},
-    };
+    use incular_core::{PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant};
     use incular_mobile::TouchSample;
     use incular_platform::{PlatformEvent, TextInputCommand, WindowEvent};
     use incular_widgets::{
@@ -275,7 +272,7 @@ fn android_pen_request_reaches_the_mobile_host_once_after_configuring_the_editor
         buttons: PRIMARY_POINTER_BUTTON,
         button: Some(PRIMARY_POINTER_BUTTON),
         stylus: None,
-        age: Duration::ZERO,
+        time: Instant::now(),
         embedder_id: 0,
     };
     mobile.touch(pointer);

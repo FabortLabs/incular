@@ -12,7 +12,7 @@ use incular_core::{
 };
 use incular_mobile::{
     MobileEngine, MobileEnvironment, MobileFeedback, MouseCursor, ScrollSample,
-    SystemChromeCommand, TouchSample,
+    SystemChromeCommand, TouchSample, sample_time,
 };
 use incular_platform::{
     PhysicalSize, ProcessTextRequest, SystemUiOverlayStyle, TextInputCommand,
@@ -608,7 +608,7 @@ extern "system" fn native_touch(
             .ok()
             .filter(|button| *button != 0),
         stylus,
-        age: duration_from_nanos(age_nanos),
+        time: time_from_age(age_nanos),
         embedder_id: event.cast_unsigned(),
     };
     with_shell(|shell| shell.engine.touch(sample));
@@ -625,19 +625,21 @@ extern "system" fn native_scroll(
     dy: jfloat,
     age_nanos: jlong,
 ) {
+    let time = time_from_age(age_nanos);
     with_shell(|shell| {
         shell.engine.scroll(ScrollSample {
             x: f64::from(x),
             y: f64::from(y),
             delta_x: f64::from(dx),
             delta_y: f64::from(dy),
-            age: duration_from_nanos(age_nanos),
+            time,
         });
     });
 }
 
-fn duration_from_nanos(nanos: jlong) -> Duration {
-    Duration::from_nanos(u64::try_from(nanos).unwrap_or(0))
+fn time_from_age(nanos: jlong) -> Instant {
+    let age = Duration::from_nanos(u64::try_from(nanos).unwrap_or(0));
+    sample_time(Instant::now(), age)
 }
 
 /// Stylus tilt (zero perpendicular to the screen) and orientation (zero

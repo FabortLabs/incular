@@ -230,6 +230,20 @@ a version and date when publishing.
   busy between frames: a page with only a progress indicator took about 16 ms
   of CPU time per frame and takes 1 to 1.5 ms now.
 
+- **Breaking (`incular-runtime`, `incular-platform`):** `RouteOutlet` follows
+  the screen reader by itself, so `bind_ios_accessibility_focus`,
+  `bind_android_accessibility_focus` and `unbind_accessibility_focus` are
+  gone; delete the calls. So are `AccessibilityFocus`,
+  `AccessibilityFocusNotice`, `AccessibilityFocusMessageError` and
+  `SemanticsService::restore_route_focus`: read
+  `Runtime::accessibility_focus`, and take `SemanticsEvent::Focus` from
+  `Runtime::set_semantics_event_handler`.
+
+- **Breaking (`incular-mobile`):** `TouchSample` and `ScrollSample` carry the
+  `time` of the sample instead of its `age`, so a fling keeps its speed when
+  the page is slow to handle the samples before it. An embedder passes
+  `sample_time(now, age)`, or `Instant::now()` where it passed zero.
+
 - An open menu or other popup costs much less while something beside it
   animates. It is measured only when it changes, and a popup in a window of
   its own, or the window it belongs to, is drawn only when its content

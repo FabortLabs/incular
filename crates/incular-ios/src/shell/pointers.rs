@@ -8,7 +8,7 @@ use incular_core::{
     StylusMetadata, StylusOrientation,
     time::{Duration, Instant},
 };
-use incular_mobile::{ScrollSample, TouchSample};
+use incular_mobile::{ScrollSample, TouchSample, sample_time};
 use incular_platform::PlatformEvent;
 use objc2::{MainThreadOnly, rc::Retained, runtime::ProtocolObject, sel};
 use objc2_foundation::{NSArray, NSPoint, NSProcessInfo, NSSet};
@@ -125,7 +125,7 @@ impl Pointers {
         cancelled: bool,
     ) {
         let scale = view.contentScaleFactor();
-        let uptime = uptime();
+        let (uptime, now) = (uptime(), Instant::now());
         let pressed = event.map_or(0, |event| buttons(event.buttonMask()));
         let mut samples = Vec::with_capacity(touches.len());
         for touch in touches {
@@ -178,7 +178,10 @@ impl Pointers {
                 buttons,
                 button,
                 stylus,
-                age: Duration::try_from_secs_f64(uptime - touch.timestamp()).unwrap_or_default(),
+                time: sample_time(
+                    now,
+                    Duration::try_from_secs_f64(uptime - touch.timestamp()).unwrap_or_default(),
+                ),
                 embedder_id: 0,
             };
             samples.push(sample);
@@ -252,7 +255,7 @@ impl Pointers {
             buttons: 0,
             button: None,
             stylus: None,
-            age: Duration::ZERO,
+            time: Instant::now(),
             embedder_id: 0,
         };
         let stops_page = rests
@@ -285,7 +288,7 @@ impl Pointers {
             y: location.y * scale,
             delta_x: (turned.x - before.x) * scale,
             delta_y: (before.y - turned.y) * scale,
-            age: Duration::ZERO,
+            time: Instant::now(),
         };
         with_shell(|shell| shell.engine.scroll(sample));
     }

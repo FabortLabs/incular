@@ -7,7 +7,7 @@ use incular_core::{
     Color, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
     SECONDARY_POINTER_BUTTON, Size,
 };
-use incular_mobile::{MobileEngine, ScrollSample, TouchSample};
+use incular_mobile::{MobileEngine, ScrollSample, TouchSample, sample_time};
 use incular_platform::PhysicalSize;
 use incular_runtime::{Application, RuntimeWake};
 use incular_widgets::{
@@ -53,7 +53,7 @@ fn sample(
     buttons: u32,
     button: Option<u32>,
     position: Offset,
-    age: Duration,
+    time: Instant,
 ) -> TouchSample {
     TouchSample {
         pointer: 0,
@@ -66,7 +66,7 @@ fn sample(
         buttons,
         button,
         stylus: None,
-        age,
+        time,
         embedder_id: 0,
     }
 }
@@ -98,7 +98,7 @@ fn mouse_secondary_button_press_and_release_reach_the_pointer_listener() {
         SECONDARY_POINTER_BUTTON,
         Some(SECONDARY_POINTER_BUTTON),
         Offset::new(10., 10.),
-        Duration::ZERO,
+        Instant::now(),
     );
     mouse.device = 42;
     engine.touch(mouse);
@@ -141,7 +141,7 @@ fn mouse_hover_notifies_the_region_until_the_pointer_exits() {
             0,
             None,
             point,
-            Duration::ZERO,
+            Instant::now(),
         ));
     }
 
@@ -171,7 +171,7 @@ fn wheel_hits_its_viewport_without_sending_a_pointer_move() {
         0,
         None,
         Offset::new(20., 20.),
-        Duration::ZERO,
+        Instant::now(),
     ));
 
     let mut wheel = ScrollSample {
@@ -179,7 +179,7 @@ fn wheel_hits_its_viewport_without_sending_a_pointer_move() {
         y: 40.,
         delta_x: 0.,
         delta_y: 80.,
-        age: Duration::ZERO,
+        time: Instant::now(),
     };
     engine.scroll(wheel);
     assert_eq!(controller.offset(), 0.);
@@ -204,40 +204,44 @@ fn batched_touch_samples_keep_their_platform_spacing() {
         });
     let mut engine = engine(root.into(), 1);
 
+    let now = Instant::now();
     let at = |age_ms: u64| {
         // Ages count down to the release, so the first sample is oldest.
         let elapsed_ms = 48 - age_ms as i64;
         let y = 300. - 2. * elapsed_ms as f32;
-        (Offset::new(50., y), Duration::from_millis(age_ms))
+        (
+            Offset::new(50., y),
+            sample_time(now, Duration::from_millis(age_ms)),
+        )
     };
-    let (position, age) = at(48);
+    let (position, time) = at(48);
     engine.touch(sample(
         PointerDeviceKind::Touch,
         PointerPhase::Down,
         PRIMARY_POINTER_BUTTON,
         Some(PRIMARY_POINTER_BUTTON),
         position,
-        age,
+        time,
     ));
     for age_ms in [32, 16] {
-        let (position, age) = at(age_ms);
+        let (position, time) = at(age_ms);
         engine.touch(sample(
             PointerDeviceKind::Touch,
             PointerPhase::Move,
             PRIMARY_POINTER_BUTTON,
             None,
             position,
-            age,
+            time,
         ));
     }
-    let (position, age) = at(0);
+    let (position, time) = at(0);
     engine.touch(sample(
         PointerDeviceKind::Touch,
         PointerPhase::Up,
         0,
         Some(PRIMARY_POINTER_BUTTON),
         position,
-        age,
+        time,
     ));
 
     let details = release

@@ -174,7 +174,7 @@ fn a_sensitive_page_asks_the_view_to_hide_and_gives_its_setting_back() {
 
 #[test]
 fn a_cursor_is_reported_once_per_change() {
-    use incular_core::{PointerDeviceKind, PointerPhase, time::Duration};
+    use incular_core::{PointerDeviceKind, PointerPhase};
     let mut engine = engine(|| {
         MouseRegion::new(Widget::box_(PAGE, Color::WHITE))
             .cursor(MouseCursor::ZoomIn)
@@ -194,7 +194,7 @@ fn a_cursor_is_reported_once_per_change() {
             buttons: 0,
             button: None,
             stylus: None,
-            age: Duration::ZERO,
+            time: Instant::now(),
             embedder_id: 0,
         });
     }
