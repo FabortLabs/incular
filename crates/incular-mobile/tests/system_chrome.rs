@@ -32,21 +32,27 @@ fn requests_reach_the_shell_in_order() {
     );
     let window = engine.application_mut().window_handle(id).unwrap();
     let orientations = vec![DeviceOrientation::LandscapeLeft];
-    let _ = window
-        .set_preferred_orientations(orientations.clone())
-        .unwrap();
-    let _ = window.set_system_ui_mode(SystemUiMode::Immersive).unwrap();
-    let _ = window
-        .set_system_ui_overlays([SystemUiOverlay::Top])
-        .unwrap();
-    let _ = window.restore_system_ui_overlays().unwrap();
+    drop(
+        window
+            .set_preferred_orientations(orientations.clone())
+            .unwrap(),
+    );
+    drop(window.set_system_ui_mode(SystemUiMode::Immersive).unwrap());
+    drop(
+        window
+            .set_system_ui_overlays([SystemUiOverlay::Top])
+            .unwrap(),
+    );
+    drop(window.restore_system_ui_overlays().unwrap());
     let description = ApplicationSwitcherDescription {
         label: Some("Notes".into()),
         primary_color: None,
     };
-    let _ = window
-        .set_switcher_description(description.clone())
-        .unwrap();
+    drop(
+        window
+            .set_switcher_description(description.clone())
+            .unwrap(),
+    );
     engine.process_runtime_work();
     assert_eq!(
         engine.take_system_chrome_commands(),
