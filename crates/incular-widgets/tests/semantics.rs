@@ -311,11 +311,9 @@ fn changes_made_while_semantics_are_disabled_appear_when_enabled() {
         let items = (0..24u32).map(|index| {
             let row = if bottom_up { 23 - index } else { index };
             let label = if bottom_up { "moved" } else { "item" };
-            incular_widgets::Positioned::new(
-                Widget::from(SizedBox::square(10.)).semantics(
-                    ExplicitSemantics::new(SemanticRole::Group).label(format!("{label}-{index}")),
-                ),
-            )
+            incular_widgets::Positioned::new(Widget::from(SizedBox::square(10.)).semantics(
+                ExplicitSemantics::new(SemanticRole::Group).label(format!("{label}-{index}")),
+            ))
             .left(0.)
             .top(row as f32 * 10.)
             .into()
@@ -337,7 +335,15 @@ fn changes_made_while_semantics_are_disabled_appear_when_enabled() {
         let root = semantics.root().expect("root");
         let children = semantics.node(root).expect("root node").children.iter();
         children
-            .map(|&id| semantics.node(id).expect("child").label.as_deref().unwrap().to_owned())
+            .map(|&id| {
+                semantics
+                    .node(id)
+                    .expect("child")
+                    .label
+                    .as_deref()
+                    .unwrap()
+                    .to_owned()
+            })
             .collect()
     };
 

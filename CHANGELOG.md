@@ -723,6 +723,11 @@ a version and date when publishing.
   to its scroll view for every builder either: toggling a checkbox there
   takes 1.6% fewer.
 
+- Replacing a page and flinging a list take about 5% fewer instructions.
+  Removed content leaves the retained scene in one step, scopes with the same
+  `MediaQuery` share one table of its values, and nothing is marked for the
+  semantics tree while no assistive technology listens.
+
 - Icons, checks and other shapes of a page that is opened again within ten
   seconds reuse the GPU mesh of the last visit. The renderer's share of
   switching between two pages of the Material gallery takes 25% fewer

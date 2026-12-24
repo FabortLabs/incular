@@ -750,11 +750,26 @@ impl WidgetTree {
 
     pub(super) fn sync_raw_input_state(&mut self, element: ElementId) {
         self.input.layout_gesture_factories.remove(&element);
-        let factories = self
-            .raw_input_kind(element)
-            .and_then(RawInputKind::factory_map)
-            .map(ToOwned::to_owned);
+        let factories = self.raw_gesture_factories(element);
         self.sync_raw_gesture_factories(element, factories);
+    }
+
+    /// [`Self::sync_raw_input_state`] for an element just mounted, which has
+    /// no recognizers or streams of an earlier factory map to end.
+    pub(super) fn mount_raw_input_state(&mut self, element: ElementId) {
+        if let Some(factories) = self.raw_gesture_factories(element) {
+            self.sync_raw_gesture_factories(element, Some(factories));
+        }
+    }
+
+    #[inline]
+    fn raw_gesture_factories(
+        &self,
+        element: ElementId,
+    ) -> Option<Vec<ErasedGestureRecognizerFactory>> {
+        self.raw_input_kind(element)
+            .and_then(RawInputKind::factory_map)
+            .map(ToOwned::to_owned)
     }
 
     fn sync_raw_gesture_factories(

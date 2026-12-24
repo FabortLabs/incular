@@ -836,16 +836,11 @@ impl WidgetTree {
         DependencyContext,
         Option<Box<IndexedVisibilityBinding>>,
     ) {
-        let (parent_build, parent_render) =
-            parent.and_then(|id| self.elements.get(id.0)).map_or_else(
-                || (self.dependency_root.clone(), self.dependency_root.clone()),
-                |element| {
-                    (
-                        element.build_context.clone(),
-                        element.render_context.clone(),
-                    )
-                },
-            );
+        let (parent_build, parent_render) = parent
+            .and_then(|id| self.elements.get(id.0))
+            .map_or((&self.dependency_root, &self.dependency_root), |element| {
+                (&element.build_context, &element.render_context)
+            });
         let place = |parent: &DependencyContext, current: Option<&DependencyContext>| match (
             boundary, current,
         ) {
@@ -854,9 +849,9 @@ impl WidgetTree {
             (false, None) => parent.for_related_consumer(),
             (false, Some(current)) => current.moved_to(parent),
         };
-        let mut build = place(&parent_build, current.map(|(build, _)| build));
+        let mut build = place(parent_build, current.map(|(build, _)| build));
         let mut render = match current {
-            Some((_, render)) => place(&parent_render, Some(render)),
+            Some((_, render)) => place(parent_render, Some(render)),
             None if boundary => parent_render
                 .boundary_for_consumer()
                 .for_paired_consumer(&build),
@@ -1383,7 +1378,7 @@ impl WidgetTree {
                 MountWork::Finish(id) => {
                     self.refresh_indexed_visibility(id);
                     self.sync_render_children(id);
-                    self.sync_raw_input_state(id);
+                    self.mount_raw_input_state(id);
                     if self
                         .elements
                         .get(id.0)
@@ -1502,6 +1497,12 @@ impl WidgetTree {
             }
             state
         };
+        let consumer = build_context.consumer_id();
+        debug_assert_eq!(
+            render_context.consumer_id().first_of_pair(),
+            consumer,
+            "one entry finds both consumers of an element"
+        );
         let id = ElementId(self.elements.insert(Element {
             parent,
             children: ChildIds::new(),
@@ -1511,8 +1512,8 @@ impl WidgetTree {
             scrolling_state: None,
             auxiliary_state,
             builder_state: None,
-            build_context: build_context.clone(),
-            render_context: render_context.clone(),
+            build_context,
+            render_context,
             environment_override: environment_override.map(Box::new),
             environment_boundary,
             did_autofocus: false,
@@ -1550,13 +1551,7 @@ impl WidgetTree {
         self.register_global_key(id, &widget);
         self.retrack(id);
         self.sync_custom_painter_repaint(RenderObjectId(render));
-        debug_assert_eq!(
-            render_context.consumer_id().first_of_pair(),
-            build_context.consumer_id(),
-            "one entry finds both consumers of an element"
-        );
-        self.inherited_consumers
-            .insert(build_context.consumer_id(), id);
+        self.inherited_consumers.insert(consumer, id);
         if let WidgetKind::SelectionListener { notifier, .. } = widget.kind() {
             notifier.register();
         }
@@ -5884,6 +5879,19 @@ impl WidgetTree {
                         .pointer_captures
                         .retain(|_, target| *target != id);
                     remove_rare(&mut self.input.scale_gestures, &id);
+                    // On the way down, so that only the topmost layer has
+                    // to be found and blanked in the published scene.
+                    if let Some(node) = self.renders.get_mut(render.0) {
+                        node.object.layers.remove(&mut self.compositor);
+                        if let Some(wheel) = node.wheel_state() {
+                            if let Some(group) = wheel.band_group {
+                                self.compositor.remove(group);
+                            }
+                            for row in &wheel.projected_rows {
+                                self.compositor.remove(row.layer);
+                            }
+                        }
+                    }
 
                     work.push(UnmountWork::Exit(id, render, completion));
                     work.extend(
@@ -5914,17 +5922,7 @@ impl WidgetTree {
                     if !self.paragraphs_with_omitted_children.is_empty() {
                         self.paragraphs_with_omitted_children.remove(&render_id);
                     }
-                    if let Some(render) = self.renders.remove(render_id.0) {
-                        if let Some(wheel) = render.wheel_state() {
-                            if let Some(group) = wheel.band_group {
-                                self.compositor.remove(group);
-                            }
-                            for row in &wheel.projected_rows {
-                                self.compositor.remove(row.layer);
-                            }
-                        }
-                        render.object.layers.remove(&mut self.compositor);
-                    }
+                    self.renders.remove(render_id.0);
                     // Leases leave with their viewport in Enter above; a
                     // handle stranded here (never in practice) tears
                     // itself down silently on drop.

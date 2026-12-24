@@ -2277,10 +2277,11 @@ impl RenderLayers {
         }
     }
 
-    pub(crate) fn remove(mut self, compositor: &mut LayerTree) {
-        let root = self.root;
+    /// Removes every layer, the root first: the compositor lets go of what
+    /// the whole subtree published once, not again for each layer below.
+    pub(crate) fn remove(&mut self, compositor: &mut LayerTree) {
+        compositor.remove(self.root);
         self.remove_owned_except_root(compositor);
-        compositor.remove(root);
     }
 }
 
