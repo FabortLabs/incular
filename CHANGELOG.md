@@ -218,6 +218,9 @@ a version and date when publishing.
   color on their thumb, and `InputDecorator` starts its label at the left
   unless `floating_label_alignment` centers it.
 
+- `Text::color` wins over the color of the nearest `DefaultTextStyle`, which
+  used to replace it.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
