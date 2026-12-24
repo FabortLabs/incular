@@ -23,7 +23,7 @@ const WINDOW: Size = Size {
     height: 600.,
 };
 
-fn page(label: &str, family: &str) -> Center {
+fn page(label: &str) -> Center {
     Center::new(
         Text::new(label)
             .style(
@@ -95,16 +95,16 @@ fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     let now = Instant::now();
-    let mut control = Runtime::new(scene(page("Third Page", FAMILY))).unwrap();
+    let mut control = Runtime::new(scene(page("Third Page"))).unwrap();
     frame(&mut control, now);
     let static_page = capture(&mut control, &mut renderer);
 
     let controller = PageController::new();
     let third = GlobalKey::new();
     let pages = [
-        Widget::from(page("First Page", FAMILY)),
-        Widget::from(page("Second Page", FAMILY)),
-        Widget::from(page("Third Page", FAMILY)).with_key(third),
+        Widget::from(page("First Page")),
+        Widget::from(page("Second Page")),
+        Widget::from(page("Third Page")).with_key(third),
     ];
     let view = PageView::new(pages)
         .controller(controller.clone())
@@ -143,11 +143,10 @@ fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline
     // An explicit local behavior can still opt into the thumb. The
     // inherited default must not leak this ink onto an ordinary PageView.
     let explicitly_scrollable = PageController::new();
-    let view =
-        PageView::new(["First Page", "Second Page", "Third Page"].map(|label| page(label, FAMILY)))
-            .controller(explicitly_scrollable.clone())
-            .physics(ScrollPhysics::CLAMPING)
-            .scroll_behavior(desktop_behavior());
+    let view = PageView::new(["First Page", "Second Page", "Third Page"].map(|label| page(label)))
+        .controller(explicitly_scrollable.clone())
+        .physics(ScrollPhysics::CLAMPING)
+        .scroll_behavior(desktop_behavior());
     let now = Instant::now();
     let mut runtime = Runtime::new(scene(view)).unwrap();
     frame(&mut runtime, now);

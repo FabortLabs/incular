@@ -1,8 +1,6 @@
 //! Mounted Flutter 3.50.0 ColorFiltered sepia scene through wgpu.
 #![cfg(all(target_os = "linux", feature = "vulkan"))]
 
-use std::path::PathBuf;
-
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Size};
 use incular_image::{ImageProvider, MemoryImage};

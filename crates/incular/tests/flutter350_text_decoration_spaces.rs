@@ -1,8 +1,6 @@
 //! Actual wgpu ink extent for decorated text with hanging whitespace.
 #![cfg(all(target_os = "linux", feature = "vulkan"))]
 
-use std::path::PathBuf;
-
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Size};
 use incular_text::{TextDecoration, TextDecorationStyle, TextStyle, register_application_font_as};

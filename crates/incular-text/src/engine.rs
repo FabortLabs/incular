@@ -1089,43 +1089,10 @@ fn system_font_collection() -> parley::fontique::Collection {
     SYSTEM_FONTS.with_borrow_mut(|cached| match cached {
         Some((found_at, collection)) if *found_at == revision => collection.clone(),
         _ => {
-            let mut collection = Collection::new(CollectionOptions {
-                system_fonts: std::env::var_os("SIM_FONT").is_none(),
+            let collection = Collection::new(CollectionOptions {
+                system_fonts: true,
                 ..Default::default()
             });
-            // SIMULATION-HOOK
-            if let Some(path) = std::env::var_os("SIM_FONT") {
-                use parley::fontique::{Blob, FallbackKey, GenericFamily, Script};
-                let blob = Blob::from(std::fs::read(path).unwrap());
-                let families: Vec<_> = collection
-                    .register_fonts(blob, None)
-                    .into_iter()
-                    .map(|(f, _)| f)
-                    .collect();
-                for generic in [
-                    GenericFamily::Serif,
-                    GenericFamily::SansSerif,
-                    GenericFamily::Monospace,
-                    GenericFamily::Cursive,
-                    GenericFamily::Fantasy,
-                    GenericFamily::SystemUi,
-                    GenericFamily::UiSerif,
-                    GenericFamily::UiSansSerif,
-                    GenericFamily::UiMonospace,
-                    GenericFamily::UiRounded,
-                    GenericFamily::Emoji,
-                    GenericFamily::Math,
-                    GenericFamily::FangSong,
-                ] {
-                    collection.set_generic_families(generic, families.iter().copied());
-                }
-                for script in [
-                    "Latn", "Hebr", "Arab", "Hani", "Hira", "Kana", "Zyyy", "Zinh", "Grek", "Cyrl",
-                ] {
-                    let script: Script = script.parse().unwrap();
-                    collection.set_fallbacks(FallbackKey::from(script), families.iter().copied());
-                }
-            }
             *cached = Some((revision, collection.clone()));
             collection
         }

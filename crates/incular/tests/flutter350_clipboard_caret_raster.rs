@@ -7,7 +7,6 @@ mod fixture;
 use incular_config::TargetPlatform;
 use incular_image::{ImageProvider, MemoryImage};
 use incular_wgpu::WgpuRenderer;
-use std::path::PathBuf;
 
 #[test]
 fn paste_retains_focus_and_paints_the_original_caret_bounds() {
