@@ -1177,6 +1177,7 @@ pub(crate) struct SharedGpuResources {
     pub(crate) glyph_atlas: GlyphAtlas,
     pub(crate) glyph_pages: Vec<Option<SharedGpuAtlasPage>>,
     glyph_uploads: crate::glyph_uploads::GlyphUploads,
+    pub(crate) color_glyphs: crate::color_glyphs::ColorGlyphs,
     /// Atlas eviction revision at the last shared texture-slot prune, so
     /// resolves without intervening retirements skip the scan.
     pub(crate) glyph_prune_revision: u64,
@@ -1640,6 +1641,7 @@ impl SharedGpuContext {
                     glyph_atlas: GlyphAtlas::for_shared_renderer(),
                     glyph_pages: Vec::new(),
                     glyph_uploads: crate::glyph_uploads::GlyphUploads::default(),
+                    color_glyphs: crate::color_glyphs::ColorGlyphs::default(),
                     glyph_prune_revision: 0,
                 }),
                 texture_upload_bytes: std::sync::atomic::AtomicU64::new(0),
@@ -2406,6 +2408,7 @@ impl SharedGpuResources {
         self.glyph_atlas.trim_for_pressure();
         self.glyph_pages = Vec::new();
         self.glyph_uploads = Default::default();
+        self.color_glyphs = Default::default();
         self.glyph_prune_revision = self.glyph_atlas.eviction_revision();
     }
 

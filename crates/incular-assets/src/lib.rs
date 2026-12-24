@@ -4,7 +4,10 @@
 //! Raster image loading deliberately lives in `incular-image`, which keeps
 //! renderer and widget users from depending on unrelated asset categories.
 
-use std::{fmt, sync::Arc};
+use std::{
+    fmt,
+    sync::{Arc, OnceLock},
+};
 
 mod bundle;
 mod consolidate_response;
@@ -132,10 +135,44 @@ pub struct FontHandle {
     location: FontLocation,
 }
 
-#[derive(PartialEq, Eq)]
 struct FontFace {
     bytes: FontBytes,
     index: u32,
+    /// Read from the table directory the first time a renderer asks.
+    has_color_glyphs: OnceLock<bool>,
+}
+
+impl PartialEq for FontFace {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && self.bytes == other.bytes
+    }
+}
+
+impl Eq for FontFace {}
+
+/// Whether the face at `index` of a font file has a table with colour glyphs.
+fn has_color_tables(bytes: &[u8], index: u32) -> bool {
+    let u32_at = |at: usize| {
+        let bytes = bytes.get(at..at.checked_add(4)?)?;
+        Some(u32::from_be_bytes(bytes.try_into().ok()?) as usize)
+    };
+    let scan = || {
+        let face = if bytes.starts_with(b"ttcf") {
+            u32_at(12 + 4 * index as usize)?
+        } else {
+            0
+        };
+        // The table count is the first half of the word after the version.
+        let tables = u32_at(face.checked_add(4)?)? >> 16;
+        Some((0..tables).any(|table| {
+            let record = face + 12 + 16 * table;
+            matches!(
+                bytes.get(record..record + 4),
+                Some(b"COLR" | b"sbix" | b"CBDT")
+            )
+        }))
+    };
+    scan().unwrap_or(false)
 }
 
 impl FontHandle {
@@ -152,6 +189,7 @@ impl FontHandle {
             face: Arc::new(FontFace {
                 bytes: bytes.into(),
                 index: face_index,
+                has_color_glyphs: OnceLock::new(),
             }),
             location: FontLocation::default(),
         }
@@ -178,6 +216,16 @@ impl FontHandle {
     #[must_use]
     pub fn face_index(&self) -> u32 {
         self.face.index
+    }
+    /// Whether the font holds colour glyphs, as emoji fonts do: a `COLR`
+    /// table, or `sbix` or `CBDT` bitmaps. Not every glyph of such a font has
+    /// a colour version.
+    #[must_use]
+    pub fn has_color_glyphs(&self) -> bool {
+        *self
+            .face
+            .has_color_glyphs
+            .get_or_init(|| has_color_tables(&self.face.bytes, self.face.index))
     }
 }
 impl fmt::Debug for FontHandle {

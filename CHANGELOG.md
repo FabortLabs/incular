@@ -248,6 +248,16 @@ a version and date when publishing.
   of that window is open, and a scene drawn inside another `LayerTree` keeps
   its place.
 
+- Emoji and other colour glyphs are drawn in their own colors, from layered
+  outlines and gradients (`COLR`) as well as bitmaps (`sbix`, `CBDT`). They
+  used to be filled with the color of the text. As in Flutter, a gradient or
+  a stroke on the text leaves them alone. `FontHandle::has_color_glyphs`
+  tells whether a font holds any.
+
+- Rounded and other soft clips stay soft while a backdrop filter is on
+  screen, and filters, shadows and clips treat content in a shared picture
+  like any other content.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

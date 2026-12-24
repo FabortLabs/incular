@@ -304,7 +304,7 @@ capacity is reported separately. This saves transfer bytes, not CPU packing work
 The `rounded_rects` benchmark compares one recolor with changing all colors.
 [Memory evidence](../../benchmarks/desktop/GPU-UPLOADS.md).
 
-Text fallback does not change the atlas topology. Each font-specific logical run carries its own stable `FontId` (font bytes plus OpenType collection face index). The table parser receives that same collection index, so a shaped TTC/OTC face is rasterized as the same face. Mixed-script paragraphs safely share R8 atlas pages: warm Latin masks remain warm while a fallback run uploads only its own glyphs. Color glyph tables are a future non-R8 boundary and are not interpreted as alpha masks.
+Text fallback does not change the atlas topology. Each font-specific logical run carries its own stable `FontId` (font bytes plus OpenType collection face index). The table parser receives that same collection index, so a shaped TTC/OTC face is rasterized as the same face. Mixed-script paragraphs safely share R8 atlas pages: warm Latin masks remain warm while a fallback run uploads only its own glyphs. Glyphs with a color version (`COLR`, `sbix`, `CBDT`) do not enter these alpha pages: they are drawn from RGBA images with their own colors, and only the opacity of the text applies to them.
 
 Glyph page budgets count resident pages separately from stable slot indices.
 `WgpuRenderer::set_glyph_page_budget` retires unprotected excess immediately;

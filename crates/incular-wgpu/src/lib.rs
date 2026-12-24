@@ -60,6 +60,7 @@ mod bind_layouts;
 #[cfg(not(incular_d3d11))]
 mod built_in_shaders;
 mod cache_budget;
+mod color_glyphs;
 mod compositor;
 mod compound_aa;
 mod constants;

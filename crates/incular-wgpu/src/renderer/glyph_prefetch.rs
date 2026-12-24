@@ -270,6 +270,10 @@ impl WgpuRenderer {
         if budget.spent() {
             return false;
         }
+        // Colour glyphs are not drawn from the atlas this fills.
+        if run.font.has_color_glyphs() {
+            return true;
+        }
         let surface = GlyphSurface {
             transform,
             width: self.target_width as f32,

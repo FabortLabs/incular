@@ -4,7 +4,7 @@ use crate::tree::text::{
     editable_cursor_rect, editable_horizontal_max_scroll, editable_vertical_max_scroll,
     reveal_horizontal_caret, text_field_caret_geometry_with_origin,
 };
-use incular_rendering::{ClipCoverage, ClipIsolation};
+use incular_rendering::{Brush, ClipCoverage, ClipIsolation};
 use incular_text::{
     TextDecoration, TextDecorationFontMetrics, TextDecorationStyle, TextForegroundBlend,
     TextGeometry, TextStyle,
@@ -852,6 +852,14 @@ fn push_outline_foregrounds(
         {
             GlyphForeground::Atlas(color, blend) => {
                 push_glyph_segment(cache, run, range, (color, blend));
+            }
+            // A colour glyph ignores shaders and strokes, and only fades.
+            GlyphForeground::Outline(paint) if run.font.has_color_glyphs() => {
+                let color = match paint.brush_value() {
+                    Brush::Solid(color) => *color,
+                    _ => Color::BLACK,
+                };
+                push_glyph_segment(cache, run, range, (color, TextForegroundBlend::SrcOver));
             }
             GlyphForeground::Outline(paint) => {
                 let Some(path) = incular_text::glyph_outline(run, range) else {

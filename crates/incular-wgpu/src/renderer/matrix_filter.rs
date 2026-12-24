@@ -577,7 +577,7 @@ fn simple_shape_source_ink(
     let mut glyphs = [None; MAX_GLYPH_RUN_PROOF];
     let mut glyph_runs = 0;
     let mut glyph_count = 0;
-    for command in commands {
+    for command in incular_rendering::expand_pictures(commands) {
         match *command {
             PaintCommand::PushTransform { transform } => {
                 let next = world[depth].then(transform);
@@ -638,6 +638,10 @@ fn simple_shape_source_ink(
                 }
             }
             PaintCommand::GlyphRun { ref run, color } => {
+                // A colour glyph is an image, which this proof cannot place.
+                if run.font.has_color_glyphs() {
+                    return None;
+                }
                 if color.alpha != 0 && !matches!(clips[clip_depth], InkClip::Empty) {
                     // A bounded clip can cull runs before atlas lookup.
                     // Do not preflight text that ordinary lowering could

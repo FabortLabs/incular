@@ -258,6 +258,7 @@ pub struct WgpuRenderer {
     pub(super) counters: GpuCounters,
     /// Spare stacks for `lower_commands_into`, one per nesting level.
     pub(super) lowering_stacks: Vec<super::lowering::LoweringStacks>,
+    pub(super) color_glyph_run: super::color_glyph_run::ColorGlyphRun,
     /// Pictures that started draws in the last lowered frame, while
     /// attribution is on (`set_draw_attribution`).
     pub(super) draw_sources: Option<Vec<crate::DrawSource>>,
@@ -675,6 +676,7 @@ impl WgpuRenderer {
             idle_trim_at: None,
             counters: GpuCounters::default(),
             lowering_stacks: Vec::new(),
+            color_glyph_run: Default::default(),
             draw_sources: None,
         })
     }

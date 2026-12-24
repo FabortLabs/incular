@@ -83,21 +83,23 @@ fn clip_raster_generation<const N: usize>(generation: u64, transforms: [Transfor
 const AXIS_AA_RECT_SHADER_KIND: u32 = 2;
 
 #[cfg(not(incular_d3d11))]
-type DestinationClipScopes = std::collections::HashSet<usize>;
+type DestinationClipScopes = std::collections::HashSet<*const PaintCommand>;
 
 /// Mark clips enclosing a destination replacement that cannot use a soft
 /// mask. Propagate once at each clip close rather than rescanning ranges.
+/// The commands of shared pictures count where the picture stands. A clip is
+/// named by its push command, which stays in place while the scene is lowered.
 #[cfg(not(incular_d3d11))]
 fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> DestinationClipScopes {
     let mut affected = DestinationClipScopes::new();
-    let mut clips = Vec::<(usize, bool)>::new();
-    for (index, command) in commands.iter().enumerate() {
+    let mut clips = Vec::<(*const PaintCommand, bool)>::new();
+    for command in incular_rendering::expand_pictures(commands) {
         match command {
             PaintCommand::PushClip { .. }
             | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
-            | PaintCommand::PushClipPath { .. } => clips.push((index, false)),
+            | PaintCommand::PushClipPath { .. } => clips.push((std::ptr::from_ref(command), false)),
             PaintCommand::PopClip => {
                 if let Some((start, true)) = clips.pop() {
                     affected.insert(start);
@@ -127,32 +129,19 @@ fn clips_with_unmasked_destinations(commands: &[PaintCommand]) -> DestinationCli
     affected
 }
 
-/// Whether the clip pushed at `index` must keep binary coverage because a
-/// destination pass inside it cannot apply a soft mask. Clip scopes are
-/// indices into the scene's own commands: a clip inside a shared picture,
-/// or in a scene whose pictures could hold such a pass, keeps the
-/// conservative answer of the scene as a whole.
+/// Whether the clip that `push` opens must keep binary coverage because a
+/// destination pass inside it cannot apply a soft mask.
 #[cfg(not(incular_d3d11))]
 fn clip_scope_requires_binary_coverage(
     scene: &[PaintCommand],
-    in_scene: bool,
-    index: usize,
+    push: &PaintCommand,
     has_destination_effect: &mut Option<bool>,
-    scopes: &mut Option<Option<DestinationClipScopes>>,
+    scopes: &mut Option<DestinationClipScopes>,
 ) -> bool {
-    if !*has_destination_effect.get_or_insert_with(|| reads_destination(scene)) {
-        return false;
-    }
-    !in_scene
-        || scopes
-            .get_or_insert_with(|| {
-                (!scene
-                    .iter()
-                    .any(|command| matches!(command, PaintCommand::Picture { .. })))
-                .then(|| clips_with_unmasked_destinations(scene))
-            })
-            .as_ref()
-            .is_none_or(|scopes| scopes.contains(&index))
+    *has_destination_effect.get_or_insert_with(|| reads_destination(scene))
+        && scopes
+            .get_or_insert_with(|| clips_with_unmasked_destinations(scene))
+            .contains(&std::ptr::from_ref(push))
 }
 
 enum AnalyticClip {
@@ -1692,6 +1681,12 @@ impl WgpuRenderer {
                         height: self.target_height as f32,
                         scale,
                     };
+                    // Erasing needs only the shape of a colour glyph.
+                    let color_run = if !clear && run.font.has_color_glyphs() {
+                        Some(self.lower_color_glyphs(run, color, glyph_surface, clip, batches)?)
+                    } else {
+                        None
+                    };
                     let paint = GlyphRunPaint::new(color, glyph_surface);
                     // Pixel-snapped text keeps its horizontal mask phase.
                     let glyph_slot = self.placed_draw(
@@ -1712,8 +1707,9 @@ impl WgpuRenderer {
                     let mut checked_page = None;
                     let mut resolver = self.shared.resolve_glyph_run(run, f64::from(scale));
                     for (index, glyph) in run.glyphs.iter().enumerate() {
-                        #[cfg(target_arch = "wasm32")]
-                        let _ = index;
+                        if color_run.as_ref().is_some_and(|run| run.drew(index)) {
+                            continue;
+                        }
                         let origin = glyph_device_origin(run, glyph.offset, glyph_surface);
                         let Some((entry, uv, fresh)) = resolver.resolve(
                             glyph.id,
@@ -1768,6 +1764,9 @@ impl WgpuRenderer {
                     // generations are still the ones recorded.
                     for (page, generation) in stale_pages {
                         self.ensure_atlas_page(page, generation);
+                    }
+                    if let Some(color_run) = color_run {
+                        self.color_glyph_run = color_run;
                     }
                 }
                 PaintCommand::LayerImage { image, destination } => {
@@ -2619,8 +2618,7 @@ impl WgpuRenderer {
                     let reads_destination = if *is_anti_alias {
                         clip_scope_requires_binary_coverage(
                             scene,
-                            resume.is_none(),
-                            command_index,
+                            command,
                             &mut has_destination_effect,
                             &mut destination_clip_scopes,
                         )
@@ -2676,8 +2674,7 @@ impl WgpuRenderer {
                         // pass that applies soft coverage, as do siblings.
                         && !clip_scope_requires_binary_coverage(
                             scene,
-                            resume.is_none(),
-                            command_index,
+                            command,
                             &mut has_destination_effect,
                             &mut destination_clip_scopes,
                         )
@@ -2832,8 +2829,7 @@ impl WgpuRenderer {
                         if *coverage == incular_painting::ClipCoverage::AntiAlias
                             && !clip_scope_requires_binary_coverage(
                                 scene,
-                                resume.is_none(),
-                                command_index,
+                                command,
                                 &mut has_destination_effect,
                                 &mut destination_clip_scopes,
                             )
@@ -2965,8 +2961,7 @@ impl WgpuRenderer {
                     if *coverage == incular_painting::ClipCoverage::AntiAlias
                         && !clip_scope_requires_binary_coverage(
                             scene,
-                            resume.is_none(),
-                            command_index,
+                            command,
                             &mut has_destination_effect,
                             &mut destination_clip_scopes,
                         )
@@ -3319,7 +3314,7 @@ impl WgpuRenderer {
             };
             region
         } else if transform.is_translation()
-            && commands.iter().all(|command| {
+            && incular_rendering::expand_pictures(commands).all(|command| {
                 matches!(
                     command,
                     PaintCommand::Rect { .. }

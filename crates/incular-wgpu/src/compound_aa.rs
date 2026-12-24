@@ -452,7 +452,8 @@ impl CompoundStrokeSource {
         initial: Transform,
         scale: f32,
     ) -> Option<Self> {
-        if commands.len() > 16 || !scale.is_finite() || scale <= 0. {
+        let commands = incular_rendering::expand_pictures(commands);
+        if commands.clone().nth(16).is_some() || !scale.is_finite() || scale <= 0. {
             return None;
         }
         let mut transform = initial;

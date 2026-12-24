@@ -48,6 +48,8 @@ mod box_shadow_paint;
 mod child_semantics_configurations_boundaries;
 #[path = "clip_opacity.rs"]
 mod clip_opacity;
+#[path = "color_glyph_foreground.rs"]
+mod color_glyph_foreground;
 #[path = "completed_module_integration.rs"]
 mod completed_module_integration;
 #[path = "container_corner_radii.rs"]

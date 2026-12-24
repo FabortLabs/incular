@@ -601,9 +601,7 @@ impl WgpuRenderer {
             // A clear glyph cannot create alpha in a transparent offscreen;
             // build the shadow from its opaque mask, then lower the real
             // commands back into the original destination in painter order.
-            mask = group
-                .commands
-                .iter()
+            mask = incular_rendering::expand_pictures(group.commands)
                 .filter_map(|command| match command {
                     PaintCommand::ClearGlyphRun { run } => Some(PaintCommand::GlyphRun {
                         run: run.clone(),
