@@ -4362,7 +4362,7 @@ impl Runtime {
             if phase == PointerPhase::Down
                 && primary_changed
                 && !self.tree.hits_text_toolbar(&hit)
-                && let Some(field) = self.text_handle_press(stream, position, kind)
+                && let Some(field) = self.text_handle_press(stream, position, kind, None)
             {
                 self.frame_requested = true;
                 return Some(EventTarget {
@@ -4415,6 +4415,7 @@ impl Runtime {
                 if let Some(field) = self
                     .captured_text_field
                     .filter(|_| !long_press_owns_move && self.pending_mobile_text_touch.is_none())
+                    && !self.text_handle_withholds_drag(stream, position)
                 {
                     self.text_field_primary_drag(field, position, kind);
                     self.frame_requested = true;
@@ -4469,8 +4470,9 @@ impl Runtime {
                         | PointerDeviceKind::InvertedStylus
                 );
                 // A touch on a visible selection handle drags it instead of
-                // pressing the field: no focus change, no long press.
-                if let Some(field) = self.text_handle_press(stream, position, kind) {
+                // pressing the field: no focus change, no long press. In the
+                // handle's padding both compete.
+                if let Some(field) = self.text_handle_press(stream, position, kind, text_target) {
                     self.frame_requested = true;
                     return Some(EventTarget {
                         element: field,

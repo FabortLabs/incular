@@ -18,7 +18,7 @@ use incular_text::{
 };
 use incular_widgets::internal::{
     PointerLocalTransform, TextSelectionHandleEndpoint,
-    gesture_constants::{LONG_PRESS_TIMEOUT, PRECISE_POINTER_HIT_SLOP, TOUCH_SLOP},
+    gesture_constants::{LONG_PRESS_TIMEOUT, PAN_SLOP, PRECISE_POINTER_HIT_SLOP, TOUCH_SLOP},
 };
 use incular_widgets::{ContextMenuButtonItem, ContextMenuButtonType, TextSelectionToolbarAnchors};
 
@@ -4345,6 +4345,9 @@ pub(crate) struct TextHandleDrag {
     start_selection: TextSelection,
     /// Whether the press moved past touch slop, so it is a drag and not a tap.
     started: bool,
+    /// While the field behind the handle's padding competes for the press:
+    /// how far the press must move for the handle to win.
+    contested: Option<f32>,
 }
 
 impl Runtime {
@@ -4387,6 +4390,11 @@ impl Runtime {
             .iter()
             .position(|drag| drag.stream == stream)?;
         let field = self.text_handle_drags[index].field;
+        if self.text_handle_drags[index].contested.is_some()
+            && !self.contest_text_handle_press(index, event)
+        {
+            return None;
+        }
         match event.phase {
             PointerPhase::Move => self.text_handle_drag_move(index, event.position),
             PointerPhase::Up if event.buttons & incular_core::PRIMARY_POINTER_BUTTON == 0 => {
@@ -4403,14 +4411,81 @@ impl Runtime {
         Some(field)
     }
 
+    /// Lets a handle whose padding was pressed compete with the field behind
+    /// it. Returns whether the handle now owns the press.
+    ///
+    /// The handle's pan sees each event first but must travel the pan slop,
+    /// so the field's scroll, long press or horizontal drag can win before.
+    fn contest_text_handle_press(
+        &mut self,
+        index: usize,
+        event: incular_gestures::RawPointerEvent,
+    ) -> bool {
+        let drag = &mut self.text_handle_drags[index];
+        let field = drag.field;
+        let delta = event.position - drag.down_position;
+        let field_won = self.text_long_press.is_some_and(|press| press.started)
+            || self
+                .editable_scroll_drag
+                .as_ref()
+                .is_some_and(|scroll| scroll.field == field && scroll.started);
+        if field_won || event.phase != PointerPhase::Move {
+            // A release leaves the field its tap.
+            self.text_handle_drags.remove(index);
+            return false;
+        }
+        if drag
+            .contested
+            .is_some_and(|slop| delta.x.hypot(delta.y) <= slop)
+        {
+            return false;
+        }
+        drag.contested = None;
+        self.cancel_pending_mobile_text_touch();
+        self.cancel_text_long_press();
+        self.captured_text_field = None;
+        self.text_taps = None;
+        self.editable_scroll_drag = None;
+        true
+    }
+
+    /// Whether the field must not yet follow a drag that began in the padding
+    /// of its handle. Android's horizontal drag wins at the touch slop, before
+    /// the handle's pan; on other platforms the handle wins.
+    pub(super) fn text_handle_withholds_drag(
+        &mut self,
+        stream: (u64, u64),
+        position: Offset,
+    ) -> bool {
+        let Some(index) = self
+            .text_handle_drags
+            .iter()
+            .position(|drag| drag.stream == stream && drag.contested.is_some())
+        else {
+            return false;
+        };
+        let drag = self.text_handle_drags[index];
+        let field_won = self.text_shortcut_platform == TextShortcutPlatform::Android
+            && (position.x - drag.down_position.x).abs() > TOUCH_SLOP
+            && self.text_field_touch_drag_selects(drag.field, drag.kind);
+        if field_won {
+            self.text_handle_drags.remove(index);
+        }
+        !field_won
+    }
+
     /// Starts a handle drag when a touch or stylus press lands on a visible
-    /// handle of the focused field. Flutter's handle hit area wins over the
-    /// field, so the press neither moves focus nor starts a long press.
+    /// handle of the focused field, and returns the field if the handle owns
+    /// the press: then it neither moves focus nor starts a long press.
+    ///
+    /// The padding around the knob is translucent in Flutter, so `behind`, the
+    /// field hit there, also gets the press and competes for it.
     pub(super) fn text_handle_press(
         &mut self,
         stream: (u64, u64),
         position: Offset,
         kind: PointerDeviceKind,
+        behind: Option<ElementId>,
     ) -> Option<ElementId> {
         let (field, handle) = self.text_handle_under(position, kind)?;
         if self
@@ -4432,10 +4507,21 @@ impl Runtime {
                 controller.selection()
             });
         let on_knob = handles_state.knob_contains(handle, position);
-        // The padded handle region is drag-only: the drag can accept
+        let contested =
+            (!on_knob && behind == Some(field) && !self.text_field_leaves_pointer_to_caller(field))
+                .then(|| {
+                    // `eagerlyAcceptDragWhenCollapsed`: a touch slop of one pixel.
+                    let eager = handle == TextSelectionHandleEndpoint::Collapsed
+                        && self.text_shortcut_platform == TextShortcutPlatform::Ios;
+                    if eager { 2.0 } else { PAN_SLOP }
+                });
+        // Padding outside the field is drag-only: the drag can accept
         // immediately when there is no competing tap on the visible knob.
         let admitted = self.editable_grip_permitted(stream);
-        let started = admitted && !on_knob && self.tree.text_field_has_magnifier(field);
+        let started = admitted
+            && !on_knob
+            && contested.is_none()
+            && self.tree.text_field_has_magnifier(field);
         if started {
             self.start_text_handle_magnifier(field, position, centre);
         }
@@ -4451,8 +4537,9 @@ impl Runtime {
             target: centre - position.y,
             start_selection,
             started,
+            contested,
         });
-        Some(field)
+        contested.is_none().then_some(field)
     }
 
     /// Advances a handle drag on pointer move. Movement inside touch slop is

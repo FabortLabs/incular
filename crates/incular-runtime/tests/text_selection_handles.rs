@@ -1313,3 +1313,115 @@ fn mounting_a_collapsed_selection_paints_exactly_one_handle() {
     assert!(handles.end.is_none());
     assert_eq!(controller.selection(), selection);
 }
+
+/// A focused editor of twelve lines in a viewport of six, with a range that
+/// shows handles, and a point in the end handle's padding but not its knob.
+fn mount_padding(platform: TextShortcutPlatform) -> (Runtime, TextEditingController, Offset) {
+    let text = ["hello world"; 12].join("\n");
+    let controller = TextEditingController::with_text(&text);
+    controller.set_selection(TextSelection::new(12, 17));
+    let field = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .autofocus(true)
+        .select_all_on_focus(false)
+        .size(Size::new(400., 120.))
+        .max_lines(Some(6))
+        .selection_handles_builder(|_, _| SizedBox::shrink().into());
+    let mut runtime = Runtime::new(Widget::from(field)).unwrap();
+    runtime.set_text_shortcut_platform(platform);
+    runtime.run_frame(bounds()).unwrap();
+    let field = runtime.focused_element().expect("focused field");
+    let tree = runtime.tree();
+    let state = tree.text_field_selection_handles(field).unwrap();
+    state.show(tree.text_field_selection_handle_geometry(field).unwrap());
+    runtime.run_frame(bounds()).unwrap();
+    let knob = shown_handles(&runtime).unwrap().end.unwrap().rect();
+    let point = Offset::new(
+        knob.origin.x + knob.size.width + 4.,
+        knob.origin.y + knob.size.height / 2.,
+    );
+    let state = runtime.tree().text_field_selection_handles(field).unwrap();
+    let endpoint = state.hit_test_endpoint(point).expect("inside the padding");
+    assert!(!state.knob_contains(endpoint, point));
+    (runtime, controller, point)
+}
+
+/// Presses at `from` and moves by `step` ten times, then releases.
+fn slow_drag(runtime: &mut Runtime, from: Offset, step: Offset) {
+    let start = Instant::now();
+    pointer(
+        runtime,
+        PointerPhase::Down,
+        from,
+        PointerDeviceKind::Touch,
+        start,
+    );
+    let mut position = from;
+    for index in 1..=10 {
+        position = position + step;
+        let at = start + Duration::from_millis(16 * index);
+        pointer(
+            runtime,
+            PointerPhase::Move,
+            position,
+            PointerDeviceKind::Touch,
+            at,
+        );
+        runtime.run_frame_at(bounds(), at).unwrap();
+    }
+    let at = start + Duration::from_millis(176);
+    pointer(
+        runtime,
+        PointerPhase::Up,
+        position,
+        PointerDeviceKind::Touch,
+        at,
+    );
+    runtime.run_frame_at(bounds(), at).unwrap();
+}
+
+#[test]
+fn a_vertical_drag_in_the_padding_of_a_handle_scrolls_the_field() {
+    for platform in [TextShortcutPlatform::Android, TextShortcutPlatform::Ios] {
+        let (mut runtime, controller, point) = mount_padding(platform);
+        let field = runtime.focused_element().unwrap();
+        let caret = |runtime: &Runtime| {
+            let geometry = runtime.tree().text_field_input_geometry(field).unwrap();
+            geometry.caret_rect.origin.y
+        };
+        let before = caret(&runtime);
+        slow_drag(&mut runtime, point, Offset::new(0., -6.));
+        assert_eq!(controller.selection(), TextSelection::new(12, 17));
+        assert!(caret(&runtime) < before - 20., "{platform:?} scrolled");
+    }
+}
+
+#[test]
+fn a_tap_in_the_padding_of_a_handle_places_the_caret() {
+    let (mut runtime, controller, point) = mount_padding(TextShortcutPlatform::Android);
+    tap(
+        &mut runtime,
+        point,
+        PointerDeviceKind::Touch,
+        Instant::now(),
+    );
+    assert!(controller.selection().is_collapsed());
+}
+
+#[test]
+fn a_horizontal_drag_in_the_padding_of_a_handle_goes_to_the_first_past_its_slop() {
+    // The field's horizontal drag needs 18 px, the handle's pan 36.
+    let (mut runtime, controller, point) = mount_padding(TextShortcutPlatform::Android);
+    slow_drag(&mut runtime, point, Offset::new(6., 0.));
+    assert!(controller.selection().is_collapsed(), "the field won");
+    // An event past both slops reaches the handle first.
+    let (mut runtime, controller, point) = mount_padding(TextShortcutPlatform::Android);
+    slow_drag(&mut runtime, point, Offset::new(40., 0.));
+    assert_eq!(controller.selection().base, 12, "the handle won");
+    assert!(controller.selection().extent > 17);
+    // A touch drag selects nothing in a field on iOS, so nothing competes.
+    let (mut runtime, controller, point) = mount_padding(TextShortcutPlatform::Ios);
+    slow_drag(&mut runtime, point, Offset::new(6., 0.));
+    assert_eq!(controller.selection().base, 12);
+    assert!(controller.selection().extent > 17);
+}
