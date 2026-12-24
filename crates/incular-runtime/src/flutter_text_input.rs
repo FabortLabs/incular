@@ -808,15 +808,7 @@ impl crate::Runtime {
         {
             return Err(InvalidArguments);
         }
-        let changed = self.supports_native_handwriting_placeholder()
-            && self.focused_element().is_some_and(|field| {
-                self.tree
-                    .set_editable_handwriting_placeholder(field, insert)
-            });
-        if changed {
-            self.request_frame();
-        }
-        Ok(Some(changed))
+        Ok(Some(self.show_handwriting_placeholder(insert)))
     }
 
     /// Receives Flutter's keyboard floating-cursor gesture for the current

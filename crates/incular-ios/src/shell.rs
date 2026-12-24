@@ -300,10 +300,14 @@ define_class!(
         #[unsafe(method(step:))]
         fn step(&self, link: &CADisplayLink) {
             IN_FRAME.set(true);
-            with_shell(|shell| {
+            let field = with_shell(|shell| {
                 keyboard::step(shell, link);
                 shell.engine.frame(Instant::now());
+                shell.engine.text_input_geometry()
             });
+            if let Some(field) = field.flatten() {
+                text_input::follow_field(&field);
+            }
             IN_FRAME.set(false);
             update_display_link();
         }

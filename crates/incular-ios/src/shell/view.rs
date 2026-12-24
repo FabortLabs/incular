@@ -181,6 +181,7 @@ impl IncularView {
         view.setMultipleTouchEnabled(true);
         view.listen_for_status_bar_taps(mtm);
         view.ivars().pointers.install(&view);
+        super::text_input::accept_pencil(&view, mtm);
         view
     }
 

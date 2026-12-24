@@ -82,6 +82,7 @@ mod system_chrome;
 mod text_actions;
 pub use text_actions::{EditorClipboardError, EditorClipboardOperation};
 mod autofill;
+mod handwriting;
 mod text_gestures;
 
 struct AndroidStylusHandwritingHost {
@@ -522,6 +523,8 @@ pub struct Runtime {
     text_input_client: Option<MountedTextInputConnection>,
     last_text_input_client: Option<MountedTextInputConnection>,
     next_text_input_client: u64,
+    /// A pencil writes in the focused field.
+    handwriting: bool,
     pub(crate) text_input_configuration: Option<TextInputConfiguration>,
     pub(crate) flutter_text_input_view_id: Option<i64>,
     pub(crate) flutter_text_input_binding: Weak<()>,
@@ -932,6 +935,7 @@ impl Runtime {
             text_input_client: None,
             last_text_input_client: None,
             next_text_input_client: 1,
+            handwriting: false,
             text_input_configuration: None,
             flutter_text_input_view_id: None,
             flutter_text_input_binding: Weak::new(),
@@ -7536,7 +7540,7 @@ impl Runtime {
     /// The state becomes the last one the platform knows, so the next
     /// [`TextInputCommand::Update`] goes out only when local editing changed it.
     pub fn handle_text_editing_state(&mut self, state: TextInputState) {
-        self.handle_text_editing_state_with_metadata(state, None, false);
+        self.handle_text_editing_state_with_metadata(state, None, self.handwriting);
     }
 
     pub(crate) fn handle_text_editing_state_with_metadata(

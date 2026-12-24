@@ -24,6 +24,10 @@ iOS platform integration for Incular.
   text fields pass `UITextInput` on to the view that has the keyboard. UI tests
   find an element by its `Semantics::identifier`.
 
+- Apple Pencil writes in fields with and without the focus (Scribble). The
+  input view lies over its field on an iPad for it, and answers UIKit's
+  questions about carets and selections from the laid out characters.
+
 - iOS fills and saves a form with a password as a whole, so each field of its
   `AutofillGroup` has a hidden input view while the form is open.
 

@@ -15,6 +15,7 @@
 //! only queue state here; [`MobileEngine::frame`] runs the runtime.
 
 pub mod accessibility;
+pub mod character_rects;
 #[cfg(not(target_arch = "wasm32"))]
 mod delayed_frame_wake;
 mod entry;
@@ -36,17 +37,17 @@ pub use system_chrome::SystemChromeCommand;
 use incular_config::Constraints;
 use incular_core::{
     InputEvent, KeyboardEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
-    StylusMetadata,
+    Rect, StylusMetadata,
     time::{Duration, Instant},
 };
 use incular_host::HostSurface;
 use incular_platform::autofill::{AutofillField, AutofillFieldId};
 use incular_platform::{
-    AppLifecycleState, CapabilitySupport, Clipboard, FlutterFloatingCursorPoint,
+    AppLifecycleState, CapabilitySupport, Clipboard, FlutterFloatingCursorPoint, HandwritingEvent,
     KeyboardInputSource, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
     PlatformEvent, PlatformOperationError, PlatformViewCommand, SystemUiOverlayStyle,
-    TextInputClientId, TextInputCommand, UndoManagerCommand, WindowCommand, WindowEvent, WindowId,
-    WindowLifecycle, WindowMetrics, WindowOptions,
+    TextInputClientId, TextInputCommand, TextInputGeometry, UndoManagerCommand, WindowCommand,
+    WindowEvent, WindowId, WindowLifecycle, WindowMetrics, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand, RuntimeWake};
 use incular_wgpu::{SharedGpuContext, WindowSurfaceTarget};
@@ -418,6 +419,28 @@ impl MobileEngine {
             self.application
                 .update_window_floating_cursor(window.id, point)
         })
+    }
+
+    /// Where the field with the keyboard and its characters are.
+    #[must_use]
+    pub fn text_input_geometry(&self) -> Option<TextInputGeometry> {
+        let window = self.window.as_ref()?;
+        self.application.window_text_input_geometry(window.id)
+    }
+
+    /// The fields a pencil can write in inside `area`, with their bounds.
+    #[must_use]
+    pub fn handwriting_targets(&self, area: Rect) -> Vec<(String, Rect)> {
+        self.window.as_ref().map_or_else(Vec::new, |window| {
+            self.application.window_handwriting_targets(window.id, area)
+        })
+    }
+
+    /// Reports what a pencil does. Returns whether it concerned a field.
+    pub fn handwriting(&mut self, event: HandwritingEvent) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|window| self.application.handle_window_handwriting(window.id, event))
     }
 
     /// The fields of the form being filled in, for a password manager.

@@ -5,13 +5,14 @@
 //! and reports each edit.
 
 mod edit_menu;
+mod scribble;
 mod traits;
 mod view;
 
 use super::Effect;
 use incular_platform::{
     SystemContextMenuRequest, TextInputClientId, TextInputCommand, TextInputConfiguration,
-    TextInputState,
+    TextInputGeometry, TextInputState,
 };
 use objc2::{available, msg_send, rc::Retained, runtime::AnyObject, sel};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
@@ -31,6 +32,7 @@ struct TextInput {
     /// The fields of forms with a password, which iOS may still fill or
     /// save, until the app finishes the form.
     autofill: Vec<Retained<InputView>>,
+    pencil: Option<Retained<scribble::ScribbleDelegate>>,
 }
 
 thread_local! {
@@ -49,9 +51,36 @@ fn with_input<R>(f: impl FnOnce(&mut TextInput) -> R) -> Option<R> {
                 hider,
                 active: None,
                 autofill: Vec::new(),
+                pencil: None,
             }
         })))
     })
+}
+
+/// Lets a pencil write in the fields the app shows in `view`.
+pub(super) fn accept_pencil(view: &UIView, mtm: MainThreadMarker) {
+    let delegate = scribble::ScribbleDelegate::install(view, mtm);
+    let _ = with_input(|input| input.pencil = Some(delegate));
+}
+
+/// Moves the input view along with its field after a frame.
+pub(super) fn follow_field(geometry: &TextInputGeometry) {
+    let Some(view) = active_for(geometry.client) else {
+        return;
+    };
+    if let Some(size) = view.follow(geometry) {
+        let origin = ns_rect(incular_core::Rect::from_origin_size(
+            geometry.origin,
+            incular_core::Size::ZERO,
+        ))
+        .origin;
+        let _ = with_input(|input| {
+            let frame = NSRect::new(origin, size);
+            if input.hider.frame() != frame {
+                input.hider.setFrame(frame);
+            }
+        });
+    }
 }
 
 /// The app's view, which the caret's place is relative to.
@@ -180,7 +209,7 @@ fn join_form(mtm: MainThreadMarker, configuration: TextInputConfiguration) -> Re
             view.connect(configuration.clone(), has_password);
             focused = Some(view);
         } else {
-            view.follow(field, has_password);
+            view.show_field(field, has_password);
             install(&view);
         }
     }

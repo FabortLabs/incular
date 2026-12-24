@@ -546,6 +546,8 @@ mod flutter350_grid_lazy_custom_delegates;
 mod flutter350_grid_view_cache;
 #[path = "flutter350_grid_view_geometry_and_laziness.rs"]
 mod flutter350_grid_view_geometry_and_laziness;
+#[path = "flutter350_handwriting_host.rs"]
+mod flutter350_handwriting_host;
 #[path = "flutter350_hardware_key_handlers.rs"]
 mod flutter350_hardware_key_handlers;
 #[path = "flutter350_hardware_keyboard_state.rs"]

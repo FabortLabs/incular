@@ -6,14 +6,16 @@
 use super::{
     super::{defer, platform_views},
     edit_menu::EditMenu,
+    ns_rect,
+    scribble::{PencilFocus, Placeholder, SelectionRect},
     traits,
 };
 use incular_core::Offset;
-use incular_mobile::text_mirror::TextMirror;
+use incular_mobile::{character_rects::CharacterRects, text_mirror::TextMirror};
 use incular_platform::{
-    FloatingCursorDragState, FlutterFloatingCursorPoint, PlatformEvent, SystemContextMenuEntry,
-    TextInputAction, TextInputClientId, TextInputConfiguration, TextInputState, TextInputTraits,
-    TextInputType,
+    FloatingCursorDragState, FlutterFloatingCursorPoint, FlutterSelectionRect, HandwritingEvent,
+    PlatformEvent, SystemContextMenuEntry, TextInputAction, TextInputClientId,
+    TextInputConfiguration, TextInputGeometry, TextInputState, TextInputTraits, TextInputType,
     autofill::{AutofillField, AutofillFieldId},
 };
 use objc2::{
@@ -24,23 +26,25 @@ use objc2::{
 };
 use objc2_foundation::{
     CopyingHelper, MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey,
-    NSComparisonResult, NSCopying, NSDictionary, NSInteger, NSPoint, NSRange, NSRect, NSSize,
-    NSString, NSZone,
+    NSComparisonResult, NSCopying, NSDictionary, NSInteger, NSPoint, NSRange, NSRect, NSSet,
+    NSSize, NSString, NSZone,
 };
 use objc2_ui_kit::{
-    NSObjectUIAccessibilityFocus, NSWritingDirection, UIColor, UIInputViewController, UIKeyInput,
-    UIKeyboardAppearance, UIKeyboardType, UIPasteboard, UIResponder, UIReturnKeyType,
-    UITextAutocapitalizationType, UITextAutocorrectionType, UITextDirection, UITextField,
-    UITextGranularity, UITextInlinePredictionType, UITextInput, UITextInputDelegate,
-    UITextInputStringTokenizer, UITextInputTokenizer, UITextInputTraits, UITextInteraction,
-    UITextInteractionMode, UITextLayoutDirection, UITextPosition, UITextRange, UITextSelectionRect,
+    NSObjectUIAccessibilityFocus, NSWritingDirection, UIColor, UIEvent, UIInputViewController,
+    UIKeyInput, UIKeyboardAppearance, UIKeyboardType, UIPasteboard, UIResponder, UIReturnKeyType,
+    UIScribbleInteraction, UIScribbleInteractionDelegate, UITextAutocapitalizationType,
+    UITextAutocorrectionType, UITextDirection, UITextField, UITextGranularity,
+    UITextInlinePredictionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
+    UITextInputTokenizer, UITextInputTraits, UITextInteraction, UITextInteractionMode,
+    UITextLayoutDirection, UITextPlaceholder, UITextPosition, UITextRange, UITextSelectionRect,
     UITextSmartDashesType, UITextSmartQuotesType, UITextSpellCheckingType, UITextStorageDirection,
-    UIView,
+    UITouch, UITraitEnvironment, UIUserInterfaceIdiom, UIView,
 };
 use std::{
     cell::{Cell, OnceCell, RefCell},
     ops::Range,
     ptr::NonNull,
+    rc::Rc,
 };
 
 /// What UIKit takes as "not known yet", which keeps the candidate list away
@@ -236,6 +240,16 @@ impl Tokenizer {
     }
 }
 
+/// The pencil writes in the focused field. It keeps doing so until the text
+/// it wrote arrived.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Writing {
+    #[default]
+    No,
+    Yes,
+    Ending,
+}
+
 pub(crate) struct InputIvars {
     /// `None` once the runtime moved on to another field.
     client: Cell<Option<TextInputClientId>>,
@@ -256,6 +270,16 @@ pub(crate) struct InputIvars {
     /// The caret or composing text, in the app's view.
     caret: Cell<Option<NSRect>>,
     floating_from: Cell<NSPoint>,
+    is_floating: Cell<bool>,
+    /// The characters of the last layout, moved along by later edits.
+    characters: RefCell<CharacterRects>,
+    laid_out: RefCell<Option<Rc<[FlutterSelectionRect]>>>,
+    /// The field's size, which only a pencil needs.
+    field_size: Cell<Option<NSSize>>,
+    writing: Cell<Writing>,
+    pencil_focus: Cell<PencilFocus>,
+    /// Autofill or a reader may find the view.
+    is_visible: Cell<bool>,
     /// UIKit took the keyboard away and may give it back by itself.
     report_restore: Cell<bool>,
     resigned_by_app: Cell<bool>,
@@ -294,6 +318,15 @@ define_class!(
             if self.accessibilityElementIsFocused(self.mtm()) {
                 super::super::accessibility::redirect_to_focused_field();
             }
+        }
+
+        /// On an iPad the view covers the field. Its touches go on to the
+        /// app's view.
+        #[unsafe(method(touchesBegan:withEvent:))]
+        fn touches_began(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+            self.pencil_moved_on();
+            // SAFETY: forwarding to UIResponder's implementation.
+            let () = unsafe { msg_send![super(self), touchesBegan: touches, withEvent: event] };
         }
 
         #[unsafe(method(becomeFirstResponder))]
@@ -505,11 +538,19 @@ define_class!(
 
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
-            self.edit(|mirror| mirror.insert(&units(text)));
+            self.pencil_moved_on();
+            let text = units(text);
+            let at = {
+                let mirror = self.ivars().mirror.borrow();
+                mirror.marked().unwrap_or_else(|| mirror.selection()).start
+            };
+            self.ivars().characters.borrow_mut().insert(at, text.len());
+            self.edit(|mirror| mirror.insert(&text));
         }
 
         #[unsafe(method(deleteBackward))]
         fn delete_backward(&self) {
+            self.pencil_moved_on();
             let deleted = self.ivars().mirror.borrow_mut().delete_backward();
             if deleted {
                 self.report_edit();
@@ -538,6 +579,7 @@ define_class!(
         fn set_selected_text_range(&self, selected: Option<&UITextRange>) {
             if let Some(selected) = selected {
                 self.select(range(selected));
+                self.report_pencil_selection();
             }
         }
 
@@ -563,6 +605,10 @@ define_class!(
 
         #[unsafe(method(setMarkedText:selectedRange:))]
         fn set_marked_text(&self, text: Option<&NSString>, selected: NSRange) {
+            let ivars = self.ivars();
+            if ivars.writing.get() != Writing::No || ivars.pencil_focus.get() != PencilFocus::None {
+                return;
+            }
             let text = text.map(units).unwrap_or_default();
             let selected = selected.location..selected.location.saturating_add(selected.length);
             self.edit(|mirror| mirror.set_marked(&text, selected));
@@ -712,12 +758,21 @@ define_class!(
         fn set_base_writing_direction(&self, _direction: NSWritingDirection, _range: &UITextRange) {
         }
 
-        /// Where the candidate list goes. Without composing text UIKit asks
-        /// only to highlight words, which the field does itself.
+        /// Where the candidate list goes, or a mark on text such as that of
+        /// a correction.
         #[unsafe(method(firstRectForRange:))]
-        fn first_rect(&self, _range: &UITextRange) -> NSRect {
-            if self.ivars().mirror.borrow().marked().is_none() {
-                return NSRect::ZERO;
+        fn first_rect(&self, wanted: &UITextRange) -> NSRect {
+            let mirror = self.ivars().mirror.borrow();
+            if mirror.marked().is_none() {
+                // iOS 16 gives its marks a wrong height. An iPad needs the
+                // rect for the pencil.
+                let is_right = available!(ios = 17.0);
+                if !is_right && !self.is_on_pad() {
+                    return NSRect::ZERO;
+                }
+                let characters = self.ivars().characters.borrow();
+                let line = characters.first_line(range(wanted), mirror.len(), is_right);
+                return line.map_or(NSRect::ZERO, ns_rect);
             }
             let Some(mut rect) = self.ivars().caret.get() else {
                 return UNKNOWN_RECT;
@@ -734,31 +789,47 @@ define_class!(
         }
 
         #[unsafe(method(caretRectForPosition:))]
-        fn caret_rect(&self, _position: &UITextPosition) -> NSRect {
-            NSRect::ZERO
+        fn caret_rect(&self, position: &UITextPosition) -> NSRect {
+            let mirror = self.ivars().mirror.borrow();
+            let at = index(position);
+            let before = at.checked_sub(1).map(|at| mirror.character_at(at).start);
+            let after = (at < mirror.len()).then(|| mirror.character_at(at).start);
+            let upstream = affinity(position) == UITextStorageDirection::Backward;
+            let characters = self.ivars().characters.borrow();
+            characters
+                .caret(before, after, upstream)
+                .map_or(NSRect::ZERO, ns_rect)
         }
 
         #[unsafe(method_id(selectionRectsForRange:))]
-        fn selection_rects(&self, _range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
-            NSArray::new()
+        fn selection_rects(&self, wanted: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+            // The Japanese keyboard asks with ranges of UIKit's own.
+            let rects = wanted.downcast_ref::<TextRange>().map(|wanted| {
+                let wanted = wanted.ivars().clone();
+                let has_start = wanted.start == 0;
+                let characters = self.ivars().characters.borrow();
+                characters
+                    .in_range(wanted)
+                    .enumerate()
+                    .map(|(at, rect)| SelectionRect::uikit(self.mtm(), rect, has_start && at == 0))
+                    .collect::<Vec<_>>()
+            });
+            NSArray::from_retained_slice(&rects.unwrap_or_default())
         }
 
         #[unsafe(method_id(closestPositionToPoint:))]
-        fn closest_position(&self, _point: NSPoint) -> Option<Retained<UITextPosition>> {
-            let caret = self.ivars().mirror.borrow().selection().start;
-            Some(Retained::into_super(Position::at(self.mtm(), caret)))
+        fn closest_position(&self, point: NSPoint) -> Option<Retained<UITextPosition>> {
+            let end = self.ivars().mirror.borrow().len();
+            Some(self.closest(point, 0..end))
         }
 
         #[unsafe(method_id(closestPositionToPoint:withinRange:))]
         fn closest_position_within(
             &self,
-            _point: NSPoint,
+            point: NSPoint,
             within: &UITextRange,
         ) -> Option<Retained<UITextPosition>> {
-            let within = range(within);
-            let caret = self.ivars().mirror.borrow().selection().start;
-            let caret = caret.clamp(within.start, within.end);
-            Some(Retained::into_super(Position::at(self.mtm(), caret)))
+            Some(self.closest(point, range(within)))
         }
 
         #[unsafe(method_id(characterRangeAtPoint:))]
@@ -766,6 +837,17 @@ define_class!(
             let mirror = self.ivars().mirror.borrow();
             let character = mirror.character_at(mirror.selection().start);
             Some(TextRange::uikit(self.mtm(), character))
+        }
+
+        #[unsafe(method_id(insertTextPlaceholderWithSize:))]
+        fn insert_text_placeholder(&self, _size: NSSize) -> Retained<UITextPlaceholder> {
+            self.show_placeholder(true);
+            Placeholder::uikit(self.mtm())
+        }
+
+        #[unsafe(method(removeTextPlaceholder:))]
+        fn remove_text_placeholder(&self, _placeholder: &UITextPlaceholder) {
+            self.show_placeholder(false);
         }
 
         #[unsafe(method(shouldChangeTextInRange:replacementText:))]
@@ -777,6 +859,7 @@ define_class!(
         #[unsafe(method(beginFloatingCursorAtPoint:))]
         fn begin_floating_cursor(&self, point: NSPoint) {
             self.ivars().floating_from.set(point);
+            self.ivars().is_floating.set(true);
             self.float_cursor(FloatingCursorDragState::Start, point);
         }
 
@@ -787,6 +870,7 @@ define_class!(
 
         #[unsafe(method(endFloatingCursor))]
         fn end_floating_cursor(&self) {
+            self.ivars().is_floating.set(false);
             let from = self.ivars().floating_from.get();
             self.float_cursor(FloatingCursorDragState::End, from);
         }
@@ -799,6 +883,34 @@ define_class!(
 
         #[unsafe(method(removeDictationResultPlaceholder:willInsertResult:))]
         fn remove_dictation_placeholder(&self, _placeholder: &AnyObject, _inserts: bool) {}
+    }
+
+    unsafe impl UIScribbleInteractionDelegate for InputView {
+        #[unsafe(method(scribbleInteraction:shouldBeginAtLocation:))]
+        fn should_begin_writing(
+            &self,
+            _interaction: &UIScribbleInteraction,
+            _location: NSPoint,
+        ) -> bool {
+            true
+        }
+
+        #[unsafe(method(scribbleInteractionShouldDelayFocus:))]
+        fn should_delay_focus(&self, _interaction: &UIScribbleInteraction) -> bool {
+            false
+        }
+
+        #[unsafe(method(scribbleInteractionWillBeginWriting:))]
+        fn will_begin_writing(&self, _interaction: &UIScribbleInteraction) {
+            self.ivars().writing.set(Writing::Yes);
+            defer(|shell| shell.engine.handwriting(HandwritingEvent::Writing(true)));
+        }
+
+        #[unsafe(method(scribbleInteractionDidFinishWriting:))]
+        fn did_finish_writing(&self, _interaction: &UIScribbleInteraction) {
+            self.ivars().writing.set(Writing::Ending);
+            defer(|shell| shell.engine.handwriting(HandwritingEvent::Writing(false)));
+        }
     }
 );
 
@@ -847,13 +959,24 @@ impl InputView {
             password_field: OnceCell::new(),
             caret: Cell::new(None),
             floating_from: Cell::new(NSPoint::ZERO),
+            is_floating: Cell::new(false),
+            characters: RefCell::default(),
+            laid_out: RefCell::default(),
+            field_size: Cell::new(None),
+            writing: Cell::default(),
+            pencil_focus: Cell::default(),
+            is_visible: Cell::new(false),
             report_restore: Cell::new(false),
             resigned_by_app: Cell::new(false),
             readable: Cell::new(false),
         });
         // SAFETY: `initWithFrame:` is UIView's designated initializer.
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        view.setMultipleTouchEnabled(true);
         view.show_to_autofill();
+        let scribble =
+            UIScribbleInteraction::initWithDelegate(mtm.alloc(), ProtocolObject::from_ref(&*view));
+        view.addInteraction(ProtocolObject::from_ref(&*scribble));
         view
     }
 
@@ -879,7 +1002,7 @@ impl InputView {
     }
 
     /// Takes the settings and the text of a field that has no keyboard.
-    pub(super) fn follow(&self, field: AutofillField, beside_password: bool) {
+    pub(super) fn show_field(&self, field: AutofillField, beside_password: bool) {
         self.ivars().beside_password.set(beside_password);
         self.reconfigure(without_keyboard(
             field.input_type,
@@ -924,13 +1047,131 @@ impl InputView {
 
     /// Autofill passes over a view without a size.
     pub(super) fn show_to_autofill(&self) {
-        let side = if self.is_autofillable() { 1.0 } else { 0.0 };
-        self.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(side, side)));
+        self.ivars().is_visible.set(self.is_autofillable());
+        self.lay_out();
     }
 
     /// Keeps the view of an earlier form out of the present one.
     pub(super) fn hide_from_autofill(&self) {
-        self.setFrame(NSRect::ZERO);
+        self.ivars().is_visible.set(false);
+        self.ivars().field_size.set(None);
+        self.lay_out();
+    }
+
+    fn lay_out(&self) {
+        let side = if self.ivars().is_visible.get() {
+            1.0
+        } else {
+            0.0
+        };
+        let size = self.ivars().field_size.get();
+        let size = size.unwrap_or(NSSize::new(side, side));
+        self.setFrame(NSRect::new(NSPoint::ZERO, size));
+    }
+
+    /// Takes the places of the characters after a frame. Returns the size the
+    /// view's parent should have at the field, if it belongs there.
+    pub(super) fn follow(&self, geometry: &TextInputGeometry) -> Option<NSSize> {
+        let ivars = self.ivars();
+        if let Some(characters) = &geometry.characters
+            && !ivars
+                .laid_out
+                .borrow()
+                .as_ref()
+                .is_some_and(|known| Rc::ptr_eq(known, characters))
+        {
+            ivars.characters.borrow_mut().set(characters);
+            ivars.laid_out.replace(Some(characters.clone()));
+        }
+        if self.is_on_pad() {
+            // The pencil writes where the view is.
+            let size = ns_rect(incular_core::Rect::from_origin_size(
+                Offset::ZERO,
+                geometry.size,
+            ))
+            .size;
+            if ivars.field_size.replace(Some(size)) != Some(size) {
+                // SAFETY: a plain property write on the main thread.
+                unsafe { self.setTintColor(Some(&UIColor::clearColor())) };
+                self.lay_out();
+            }
+            Some(size)
+        } else {
+            // iOS 17 draws the marks of its corrections there.
+            available!(ios = 17.0).then_some(NSSize::ZERO)
+        }
+    }
+
+    fn is_on_pad(&self) -> bool {
+        // SAFETY: a plain property read on the main thread.
+        unsafe { self.traitCollection().userInterfaceIdiom() == UIUserInterfaceIdiom::Pad }
+    }
+
+    pub(super) fn pencil_focus(&self) -> PencilFocus {
+        self.ivars().pencil_focus.get()
+    }
+
+    pub(super) fn set_pencil_focus(&self, focus: PencilFocus) {
+        self.ivars().pencil_focus.set(focus);
+    }
+
+    /// Text or a touch arrived, which ends what the pencil did before.
+    fn pencil_moved_on(&self) {
+        self.ivars().pencil_focus.set(PencilFocus::None);
+        self.end_writing();
+    }
+
+    fn end_writing(&self) {
+        if self.ivars().writing.get() == Writing::Ending {
+            self.ivars().writing.set(Writing::No);
+        }
+    }
+
+    /// The toolbar follows a selection the pencil made.
+    fn report_pencil_selection(&self) {
+        let ivars = self.ivars();
+        let by_pencil =
+            ivars.writing.get() != Writing::No || ivars.pencil_focus.get() == PencilFocus::Given;
+        if by_pencil
+            && !ivars.mirror.borrow().selection().is_empty()
+            && let Some(client) = ivars.client.get()
+        {
+            defer(|shell| shell.engine.handwriting(HandwritingEvent::Selected(client)));
+        }
+        self.end_writing();
+    }
+
+    fn show_placeholder(&self, shown: bool) {
+        if let Some(client) = self.ivars().client.get() {
+            defer(|shell| {
+                shell
+                    .engine
+                    .handwriting(HandwritingEvent::Placeholder { client, shown })
+            });
+        }
+    }
+
+    fn closest(&self, point: NSPoint, within: Range<usize>) -> Retained<UITextPosition> {
+        let ivars = self.ivars();
+        // The floating cursor is less exact than a pencil.
+        let slack = if ivars.is_floating.get() { 10.0 } else { 1.0 };
+        let point = Offset::new(point.x as f32, point.y as f32);
+        let found = ivars
+            .characters
+            .borrow()
+            .closest(point, within.clone(), slack);
+        let position = if let Some((position, upstream)) = found {
+            let affinity = if upstream {
+                UITextStorageDirection::Backward
+            } else {
+                UITextStorageDirection::Forward
+            };
+            Position::new(self.mtm(), position, affinity)
+        } else {
+            let caret = ivars.mirror.borrow().selection().start;
+            Position::at(self.mtm(), caret.max(within.start).min(within.end))
+        };
+        Retained::into_super(position)
     }
 
     /// Cuts the view off from the runtime. UIKit resets an input method's
@@ -939,12 +1180,14 @@ impl InputView {
         self.ivars().readable.set(false);
         self.ivars().client.set(None);
         self.ivars().report_restore.set(false);
+        self.pencil_moved_on();
     }
 
     /// Lets VoiceOver say what is typed, for which the view needs a size. A
     /// view that is new on a page would draw the reader's focus, so it waits.
     pub(crate) fn make_readable(&self) {
-        self.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(1.0, 1.0)));
+        self.ivars().is_visible.set(true);
+        self.lay_out();
         if self.ivars().readable.get() {
             return;
         }

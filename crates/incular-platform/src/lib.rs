@@ -52,6 +52,7 @@ mod flutter_text_input_config;
 mod flutter_text_input_controls;
 mod flutter_text_input_style;
 mod flutter_text_selection_actions;
+mod handwriting;
 mod haptic_feedback;
 mod keyboard_inserted_content;
 pub use android_text_input::{flutter_android_autofill_hint, flutter_android_input_type};
@@ -189,6 +190,7 @@ pub use flutter_scribble::{
     FlutterMountedScribbleTargets, FlutterScribbleClient, FlutterScribbleError,
     FlutterScribbleRegistry,
 };
+pub use handwriting::{HandwritingEvent, TextInputGeometry};
 pub use haptic_feedback::{HapticFeedback, HapticFeedbackError, HapticFeedbackType};
 pub use incular_config::{TransparencyMode, WindowSizePolicy};
 pub use incular_core::{AppBuildVersion, app_build_version};

@@ -146,6 +146,11 @@ a version and date when publishing.
   macOS, Android and iOS. WGPU took the other window's frame for a GPU that
   does not finish.
 
+- Apple Pencil can write in text fields on an iPad (Scribble), select and
+  delete text there, and tap a field to start. iOS 17 also puts the marks of
+  its corrections on the text instead of the corner of the screen.
+  `EditableText::stylus_handwriting_enabled(false)` keeps the pencil out.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

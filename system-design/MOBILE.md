@@ -361,7 +361,7 @@ TextInputCommand (engine -> platform), additions
 >
 > Status (iOS): `InputView` conforms to `UITextInput` over the same mirror
 > (`incular-mobile::text_mirror`), with autofill, dictation, the floating
-> cursor and the system's edit menu. Neither platform uses deltas.
+> cursor, Scribble and the system's edit menu. Neither platform uses deltas.
 
 Rules:
 

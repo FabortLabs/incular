@@ -2351,6 +2351,47 @@ impl Application {
             .map_or_else(Vec::new, |record| record.runtime.autofill_fields())
     }
 
+    /// Where a window's field with the keyboard is, see
+    /// [`Runtime::text_input_geometry`].
+    #[must_use]
+    pub fn window_text_input_geometry(
+        &self,
+        window_id: WindowId,
+    ) -> Option<incular_platform::TextInputGeometry> {
+        self.registry
+            .borrow()
+            .get(window_id)?
+            .runtime
+            .text_input_geometry()
+    }
+
+    /// The fields of a window a pencil can write in inside `area`, with their
+    /// bounds.
+    #[must_use]
+    pub fn window_handwriting_targets(
+        &self,
+        window_id: WindowId,
+        area: incular_core::Rect,
+    ) -> Vec<(String, incular_core::Rect)> {
+        use incular_platform::FlutterMountedScribbleTargets as _;
+        self.registry
+            .borrow()
+            .get(window_id)
+            .map_or_else(Vec::new, |record| {
+                record.runtime.scribble_targets_in_rect(area)
+            })
+    }
+
+    /// Reports what a pencil does, see [`Runtime::handle_handwriting`].
+    pub fn handle_window_handwriting(
+        &mut self,
+        window_id: WindowId,
+        event: incular_platform::HandwritingEvent,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| record.runtime.handle_handwriting(event))
+            .unwrap_or(false)
+    }
+
     /// Takes what a password manager filled in, see [`Runtime::autofill`].
     pub fn autofill_window(
         &mut self,
