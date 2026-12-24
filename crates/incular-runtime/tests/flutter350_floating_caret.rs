@@ -446,17 +446,8 @@ fn floating_caret_start_honors_wrapped_line_affinity_at_pinned_pixels() {
     use incular_text::{TextStyle, register_application_font_as};
 
     const FONT: &str = "Pinned floating caret Ahem";
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !path.is_file() {
-        eprintln!("Pinned Flutter Ahem unavailable; exact caret comparison not run");
-        return;
-    }
-    register_application_font_as(FONT, std::fs::read(path).unwrap());
+    let path = incular_tests::fonts::ahem();
+    register_application_font_as(FONT, path);
     let controller =
         TextEditingController::with_text("ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz");
     let editor = EditableText::new(controller.clone())
@@ -617,17 +608,8 @@ fn a_floating_caret_moves_across_a_hard_newline_to_the_previous_line_end() {
     use std::{cell::RefCell, rc::Rc};
 
     const FONT: &str = "Pinned hard-break floating caret Ahem";
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !path.is_file() {
-        eprintln!("Pinned Flutter Ahem unavailable; exact caret comparison not run");
-        return;
-    }
-    register_application_font_as(FONT, std::fs::read(path).unwrap());
+    let path = incular_tests::fonts::ahem();
+    register_application_font_as(FONT, path);
     const TEXT: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ\n1234567890";
     let controller = TextEditingController::with_text(TEXT);
     let callbacks = Rc::new(RefCell::new(Vec::new()));

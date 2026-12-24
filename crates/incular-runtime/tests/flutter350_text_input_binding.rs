@@ -658,10 +658,7 @@ fn scribble_placeholders_reflow_live_text_without_editing_it() {
     use incular_widgets::Align;
 
     const FONT: &str = "FlutterTest Scribble placeholders";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     for (lines, enabled) in [(1, true), (2, true), (1, false), (2, false)] {
         let controller = TextEditingController::with_text("Lorem ipsum dolor sit amet");
         controller.set_selection(TextSelection::collapsed(5));
@@ -775,10 +772,7 @@ fn rtl_handwriting_preserves_the_caret_and_hangs_space_on_the_placeholder_line()
     use incular_widgets::Align;
 
     const FONT: &str = "FlutterTest RTL Scribble";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test_with("אבגדהו"));
     const TEXT: &str = "אבגדה ואבגדה";
     let at = TEXT.find(' ').unwrap();
     let suffix_end = at + 1 + 'ו'.len_utf8();

@@ -6,20 +6,17 @@ use incular_widgets::{EditableText, internal::WidgetTree};
 #[test]
 fn a_two_line_editor_reports_the_full_wrapped_mixed_script_scroll_extent() {
     const AHEM: &str = "Pinned editable extent Ahem";
-    const CJK: &str = "Audit editable extent Noto CJK";
-    let Some(ahem) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    let Some(cjk) = std::env::var_os("INCULAR_FLUTTER_CJK_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(AHEM, std::fs::read(ahem).expect("read pinned Ahem"));
-    register_application_font_as(CJK, std::fs::read(cjk).expect("read CJK fixture"));
-    let controller = TextEditingController::with_text(concat!(
+    const HAN: &str = "Pinned editable extent Han";
+    register_application_font_as(AHEM, incular_tests::fonts::ahem());
+    let text = concat!(
         "撒地方加咖啡哈金凤凰卡号方式剪坏算法发挥福建垃\n",
         "asfjafjajfjaslfjaskjflasjfksajf撒分开建安路口附近拉设\n",
         "计费可使肌肤撒附近埃里克圾房卡设计费\"",
-    ));
+    );
+    // Ahem has no Han characters, which fall back to full-width glyphs.
+    let han: String = text.chars().filter(|c| !c.is_ascii()).collect();
+    register_application_font_as(HAN, incular_tests::fonts::flutter_test_with(&han));
+    let controller = TextEditingController::with_text(text);
     let caret = TextSelection::collapsed(controller.text().char_indices().nth(4).unwrap().0);
     controller.set_selection(caret);
     let mut tree = WidgetTree::new();
@@ -30,7 +27,7 @@ fn a_two_line_editor_reports_the_full_wrapped_mixed_script_scroll_extent() {
                     TextStyle::new()
                         .font_size(10.)
                         .font_family(AHEM)
-                        .fallback_families([CJK])
+                        .fallback_families([HAN])
                         .line_height_multiplier(1.),
                 )
                 .text_direction(TextDirection::Ltr)

@@ -11,11 +11,8 @@ use incular_widgets::{
 };
 
 fn show_menu(text: &str, selection: TextSelection, perspective: f64, x: f32, bottom: f32) {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FAMILY: &str = "Pinned editable toolbar Ahem";
-    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let controller = TextEditingController::with_text(text);
     controller.set_selection(selection);
     let focus = FocusNode::new();

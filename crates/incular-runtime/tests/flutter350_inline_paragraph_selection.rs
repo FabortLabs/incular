@@ -24,10 +24,9 @@ struct Scene {
 }
 
 impl Scene {
-    fn new() -> Option<Self> {
-        let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+    fn new() -> Self {
         const FONT: &str = "FlutterTest inline paragraph selection";
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+        incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
         let style = TextStyle::new().font_family(FONT).font_size(14.);
         let content = TextSpan::new("")
             .style(style.clone())
@@ -68,12 +67,12 @@ impl Scene {
             .tree()
             .element_with_key(&Key::from("inline widget"))
             .unwrap();
-        Some(Self {
+        Self {
             runtime,
             area,
             paragraph,
             widget,
-        })
+        }
     }
 
     fn select_fragment(&mut self, index: usize, event: SelectionEvent) -> SelectionResult {
@@ -93,9 +92,7 @@ impl Scene {
 
 #[test]
 fn each_text_fragment_of_a_paragraph_with_a_widget_span_can_select_all() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     let slot = BEFORE.len() + '\u{fffc}'.len_utf8();
     let fragments = scene
         .runtime
@@ -127,9 +124,7 @@ fn each_text_fragment_of_a_paragraph_with_a_widget_span_can_select_all() {
 
 #[test]
 fn selection_paint_does_not_cover_an_inline_widgets_box() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     let widget = scene.runtime.tree().element_bounds(scene.widget).unwrap();
     assert!(widget.size.width > 0.);
     assert_eq!(
@@ -145,6 +140,7 @@ fn selection_paint_does_not_cover_an_inline_widgets_box() {
     );
     let picture = scene.picture();
     let highlights: Vec<_> = picture
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -160,7 +156,7 @@ fn selection_paint_does_not_cover_an_inline_widgets_box() {
             .all(|rect| center_x <= rect.origin.x || center_x >= rect.origin.x + rect.size.width)
     );
     let inline_highlights = picture
-        .commands()
+        .expanded().commands()
         .iter()
         .filter(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == INLINE_SELECTED))
         .count();
@@ -173,9 +169,7 @@ fn selection_paint_does_not_cover_an_inline_widgets_box() {
 
 #[test]
 fn an_individual_fragment_does_not_walk_through_a_widget_span() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     let first = SelectionEvent::GranularlyExtend {
         forward: true,
         is_end: true,

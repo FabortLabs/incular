@@ -131,6 +131,21 @@ impl TextDocumentLayout {
             .checked_sub(1)?;
         Some(&self.paragraphs[slot])
     }
+
+    /// Counts the lines at the document's top whose baseline `is_above` a
+    /// height.
+    fn leading_lines(&self, is_above: impl Fn(f32) -> bool) -> usize {
+        let slots = self.paragraphs.partition_point(|slot| {
+            let first = slot.layout.lines.first();
+            is_above(slot.y + first.map_or(0., |line| line.baseline))
+        });
+        // The last of those paragraphs may continue below the height.
+        slots.checked_sub(1).map_or(0, |slot| {
+            let slot = &self.paragraphs[slot];
+            let lines = &slot.layout.lines;
+            slot.first_line + lines.partition_point(|line| is_above(slot.y + line.baseline))
+        })
+    }
 }
 
 impl TextGeometry for TextDocumentLayout {
@@ -156,15 +171,13 @@ impl TextGeometry for TextDocumentLayout {
     }
 
     fn lines_between(&self, top: f32, bottom: f32) -> TextLines<'_> {
+        // The same lines as a whole-text layout: one paragraph can be longer
+        // than the viewport, so its lines are cut too.
         let first = self
-            .paragraphs
-            .partition_point(|slot| slot.y <= top)
+            .leading_lines(|baseline| baseline < top)
             .saturating_sub(1);
-        let end = self
-            .paragraphs
-            .partition_point(|slot| slot.y < bottom)
-            .max(first);
-        TextLines::paragraphs(&self.paragraphs[first..end])
+        let end = (self.leading_lines(|baseline| baseline <= bottom) + 1).min(self.line_count);
+        TextLines::paragraph_lines(&self.paragraphs, first, end)
     }
 
     fn line_for_offset(&self, byte: usize) -> usize {

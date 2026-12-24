@@ -24,10 +24,7 @@ fn asking_for_default_baseline_alignment_without_a_text_baseline_is_rejected() {
 #[test]
 fn table_rows_match_positions_for_cells_with_and_without_real_baselines() {
     const FAMILY: &str = "FlutterTest baseline table font";
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let text = |value, size| {
         Text::new(value)
             .text_direction(TextDirection::Ltr)

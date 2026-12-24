@@ -80,11 +80,10 @@ fn vertical_flex_spacing_only_contributes_to_main_intrinsics() {
 
 const FONT: &str = "Pinned Flutter Test Flex";
 
-fn flutter_font_tree() -> Option<WidgetTree> {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+fn flutter_font_tree() -> WidgetTree {
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FONT, std::fs::read(font).unwrap()));
-    Some(WidgetTree::with_text_engine(engine))
+    assert!(engine.register_font_bytes_as(FONT, incular_tests::fonts::flutter_test()));
+    WidgetTree::with_text_engine(engine)
 }
 
 fn letter_text(content: &str, size: f32) -> Text {
@@ -94,9 +93,7 @@ fn letter_text(content: &str, size: f32) -> Text {
 }
 
 fn check_flow(factors: [u32; 2], cases: &[(f32, f32)]) {
-    let Some(mut tree) = flutter_font_tree() else {
-        return;
-    };
+    let mut tree = flutter_font_tree();
     let text = || letter_text("A\u{200b}A\u{200b}A", 10.);
     let root = tree
         .mount(
@@ -253,9 +250,7 @@ fn baseline_grid_row(first: GridBaseline, second: GridBaseline) -> Widget {
 
 #[test]
 fn baseline_aligned_flex_dry_size_reserves_greatest_ascent_and_descent() {
-    let Some(mut tree) = flutter_font_tree() else {
-        return;
-    };
+    let mut tree = flutter_font_tree();
     let root = tree
         .mount(baseline_grid_row(GridBaseline::Top, GridBaseline::Bottom))
         .unwrap();
@@ -281,9 +276,7 @@ fn baseline_aligned_flex_dry_size_reserves_greatest_ascent_and_descent() {
 
 #[test]
 fn baseline_aligned_flex_cross_intrinsics_reserve_both_sides_of_baseline() {
-    let Some(mut tree) = flutter_font_tree() else {
-        return;
-    };
+    let mut tree = flutter_font_tree();
     let root = tree
         .mount(baseline_grid_row(GridBaseline::Top, GridBaseline::Bottom))
         .unwrap();
@@ -297,9 +290,7 @@ fn baseline_aligned_flex_cross_intrinsics_reserve_both_sides_of_baseline() {
 
 #[test]
 fn unbaselined_flex_child_reserves_height_but_does_not_move_the_baseline() {
-    let Some(mut tree) = flutter_font_tree() else {
-        return;
-    };
+    let mut tree = flutter_font_tree();
     let root = tree
         .mount(baseline_grid_row(GridBaseline::Bottom, GridBaseline::None))
         .unwrap();
@@ -399,9 +390,7 @@ fn ignored_baseline_still_contributes_its_dry_size_to_a_row() {
     use incular_widgets::{IgnoreBaseline, Row, internal::Key};
 
     for (ignore, baseline, short_top) in [(true, 12., 0.), (false, 36., 24.)] {
-        let Some(mut tree) = flutter_font_tree() else {
-            return;
-        };
+        let mut tree = flutter_font_tree();
         let tall = letter_text("a", 48.);
         let tall = if ignore {
             Widget::from(IgnoreBaseline::new(tall))

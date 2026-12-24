@@ -56,29 +56,18 @@ fn scene(sliver: TreeSliver<&'static str>, style: &TextStyle) -> Widget {
     .into()
 }
 
-fn pinned_style() -> Option<TextStyle> {
+fn pinned_style() -> TextStyle {
     const FAMILY: &str = "Pinned TreeSliver stock animation Ahem";
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    let Ok(bytes) = std::fs::read(path) else {
-        eprintln!("Pinned Flutter Ahem unavailable; stock-row comparison not run.");
-        return None;
-    };
+    let bytes = incular_tests::fonts::ahem();
     incular_text::register_application_font_as(FAMILY, bytes);
-    Some(
-        TextStyle::new()
-            .font_family(FAMILY)
-            .font_size(48.)
-            .font_weight(incular_text::FontWeight::W900)
-            .color(Color::BLACK)
-            .decoration(incular_text::TextDecoration::UNDERLINE)
-            .decoration_style(incular_text::TextDecorationStyle::Double)
-            .decoration_color(Color::rgba(255, 255, 0, 255)),
-    )
+    TextStyle::new()
+        .font_family(FAMILY)
+        .font_size(48.)
+        .font_weight(incular_text::FontWeight::W900)
+        .color(Color::BLACK)
+        .decoration(incular_text::TextDecoration::UNDERLINE)
+        .decoration_style(incular_text::TextDecorationStyle::Double)
+        .decoration_color(Color::rgba(255, 255, 0, 255))
 }
 
 fn stock_model(second_expanded: bool) -> TreeSliver<&'static str> {
@@ -101,9 +90,7 @@ fn stock_model(second_expanded: bool) -> TreeSliver<&'static str> {
 
 #[test]
 fn stock_disclosure_bounce_collapse_and_no_animation_use_the_retained_branch() {
-    let Some(style) = pinned_style() else {
-        return;
-    };
+    let style = pinned_style();
     let model = stock_model(true);
     let controller = model.controller();
     let second = controller.get_node_for(&"Second").unwrap();
@@ -192,9 +179,7 @@ fn opposite_stock_disclosures_keep_outgoing_rows_stationary_until_removal() {
     use incular_core::Rect;
     use incular_rendering::PaintCommand;
 
-    let Some(style) = pinned_style() else {
-        return;
-    };
+    let style = pinned_style();
     let model = stock_model(false);
     let controller = model.controller();
     let second = controller.get_node_for(&"Second").unwrap();
@@ -273,9 +258,7 @@ fn stock_disclosure_expansion_positions_cached_rows_before_they_become_visible()
     use incular_core::Rect;
     use incular_rendering::PaintCommand;
 
-    let Some(style) = pinned_style() else {
-        return;
-    };
+    let style = pinned_style();
     let mut runtime = Runtime::new(scene(stock_model(false), &style)).unwrap();
     let host = Constraints::tight(Size::new(800., 600.));
     let t = Instant::now();

@@ -30,10 +30,10 @@ fn selection_rects(controls: &mut FlutterTextInputControls) -> Vec<Value> {
 
 #[test]
 fn selection_rects_are_sent_once_per_ios_focus_connection() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    incular_text::register_application_font_as("ScribbleFlutterTest", std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(
+        "ScribbleFlutterTest",
+        incular_tests::fonts::flutter_test(),
+    );
     let controller = TextEditingController::with_text("Text1");
     let focus = FocusNode::new();
     let editor = Widget::from(
@@ -127,12 +127,11 @@ fn configured_editor(
     Align::new(Alignment::CENTER, ConstrainedBox::new(constraints, field)).into()
 }
 
-fn register_test_font() -> bool {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return false;
-    };
-    incular_text::register_application_font_as("ScribbleFlutterTest", std::fs::read(font).unwrap());
-    true
+fn register_test_font() {
+    incular_text::register_application_font_as(
+        "ScribbleFlutterTest",
+        incular_tests::fonts::flutter_test(),
+    );
 }
 
 fn horizontal(y: f32) -> Vec<Value> {
@@ -194,9 +193,7 @@ fn disabled_desktop_and_browser_editors_do_not_send_native_handwriting_rectangle
 
 #[test]
 fn rectangle_intersection_keeps_shapes_that_span_both_vertical_edges() {
-    if !register_test_font() {
-        return;
-    }
+    register_test_font();
     let controller = TextEditingController::with_text("Text1");
     let focus = FocusNode::new();
     let editor = configured_editor(
@@ -218,18 +215,17 @@ fn rectangle_intersection_keeps_shapes_that_span_both_vertical_edges() {
 
 #[test]
 fn resized_rewrapped_clipped_and_scrolled_editor_updates_the_same_client() {
-    if register_test_font() {
-        verify_resized_scribble_editor("ScribbleFlutterTest", false);
-    }
+    register_test_font();
+    verify_resized_scribble_editor("ScribbleFlutterTest", false);
 }
 
 #[test]
 fn selection_rects_match_the_original_with_pinned_emoji_fallback_advances() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_EMOJI_CARET_FONT_PATH") else {
-        return;
-    };
     const NAME: &str = "ScribbleFlutterTest pinned emoji fallback";
-    incular_text::register_application_font_as(NAME, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(
+        NAME,
+        incular_tests::fonts::flutter_test_with("👨👩👦\u{200d}"),
+    );
     verify_resized_scribble_editor(NAME, true);
 }
 
@@ -395,9 +391,7 @@ fn verify_scribble_user_scroll_idle(fling: bool, interrupt: bool) {
     };
     use std::time::{Duration, Instant};
 
-    if !register_test_font() {
-        return;
-    }
+    register_test_font();
     let text = if fling {
         (0..80)
             .map(|i| format!("Text{i}"))

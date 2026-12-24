@@ -29,9 +29,8 @@ struct Host {
 }
 
 impl Host {
-    fn mount(two_targets: bool) -> Option<Self> {
-        let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    fn mount(two_targets: bool) -> Self {
+        incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
         let context = DragDropContext::new();
         let starts = Rc::new(Cell::new(0));
         let moves = Rc::new(RefCell::new(Vec::new()));
@@ -94,7 +93,7 @@ impl Host {
             drop_data,
         };
         host.frame();
-        Some(host)
+        host
     }
 
     fn frame(&mut self) {
@@ -126,9 +125,7 @@ impl Host {
 
 #[test]
 fn source_starts_at_press_and_drops_once_at_the_original_child_offset() {
-    let Some(mut host) = Host::mount(false) else {
-        return;
-    };
+    let mut host = Host::mount(false);
     let first = host.center("source");
     let target = host.center("Target 1");
     assert_eq!(host.starts.get(), 0);
@@ -151,9 +148,7 @@ fn source_starts_at_press_and_drops_once_at_the_original_child_offset() {
 
 #[test]
 fn target_move_and_leave_follow_each_of_two_real_typed_targets() {
-    let Some(mut host) = Host::mount(true) else {
-        return;
-    };
+    let mut host = Host::mount(true);
     let source = host.center("source");
     let first = host.center("Target 1");
     let second = host.center("Target 2");

@@ -1,10 +1,7 @@
 //! WGPU captures for the shrink-wrap overscroll goldens in viewport_test.dart.
 #![cfg(all(target_os = "linux", feature = "vulkan"))]
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 use incular_config::{Constraints, RuntimeEnvironment, TextDirection};
 use incular_core::{
@@ -163,21 +160,7 @@ fn the_shrink_wrap_clip_protects_both_translucent_siblings_at_every_pixel() {
 
 #[test]
 fn original_shrink_wrap_goldens_preserve_the_text_ink_at_the_clip_edge() {
-    let path = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
-                .join("../../.tmp/FlutterTest-embedded.ttf")
-        });
-    let font = match std::fs::read(path) {
-        Ok(font) => font,
-        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
-            eprintln!("Pinned embedded FlutterTest font is unavailable: {error}");
-            return;
-        }
-        Err(error) => panic!("Pinned embedded FlutterTest font is required: {error}"),
-    };
-    register_application_font_as(FONT, font);
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let mut renderer = renderer();
     let require_exact_ink =
         std::env::var("INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS").as_deref() == Ok("1");

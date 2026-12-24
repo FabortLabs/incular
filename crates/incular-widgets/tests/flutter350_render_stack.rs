@@ -137,7 +137,7 @@ fn an_overflowing_stack_uses_hard_edge_by_default_and_honors_all_explicit_clips(
             view = view.clip_behavior(clip);
         }
         let mut tree = mount(view, Constraints::at_most(100., 100.));
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let actual: Vec<_> = list
             .commands()
             .iter()
@@ -243,10 +243,7 @@ fn dry_stack_baseline_uses_proposed_offsets_and_the_indexed_selection() {
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::{IndexedStack, Text};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    let data = std::fs::read(font).unwrap();
+    let data = incular_tests::fonts::flutter_test();
     let family = "Pinned Flutter Stack Baseline";
     let text = |font_size| {
         Text::new("a")

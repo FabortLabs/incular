@@ -12,11 +12,8 @@ fn viewport() -> Constraints {
 
 #[test]
 fn inline_widget_reflows_at_unscaled_width_then_scales_layout_and_hits() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default().font_family("FlutterTest");
     let raw_child = RichParagraph::new(RichText::new(
         TextSpan::new("widget should be truncated").style(style.clone()),
@@ -92,11 +89,8 @@ fn paragraph_semantics_interleave_scaled_inline_child_with_link_and_spoken_fragm
     use incular_core::{Color, Rect};
     use incular_semantics::{Role, SemanticActionKind};
     use incular_text::{TextSpanGesture, TextSpanGestureKind};
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default()
         .font_family("FlutterTest")
         .color(Color::BLACK);
@@ -216,11 +210,8 @@ fn bidi_fragments_keep_logical_order_and_flutter_accessibility_rectangles() {
     use incular_core::Rect;
     use incular_semantics::{Role, SemanticActionKind};
     use incular_text::{TextSpanGesture, TextSpanGestureKind};
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     const A: &str = "hello world\u{202b}\u{202e} ";
     const B: &str = "BOY";
     const C: &str = " HOW DO\u{202c} you \u{202e} DO ";

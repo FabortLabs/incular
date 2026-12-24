@@ -1,12 +1,15 @@
-"""Download the Flutter files that the parity tests read.
+"""Get the Flutter files that the parity tests read.
 
-Several tests compare against Flutter 3.35.0 and load its test fonts from
-`.tmp/flutter`, a checkout of the Flutter repository. A full clone is large,
-so this fetches only the three files the tests open, at the pinned tag, and
-checks each against its SHA-256. Files already present with the right hash
-are kept.
+`incular_tests::fonts` loads Flutter's test fonts from `.tmp/flutter`, a
+checkout of the Flutter repository. A full clone is large, so this gets only
+the three files it opens, and checks each against its SHA-256. All three are
+the same at tag 3.35.0 and at the parity revision, 3.50.0.
+
+Files already present with the right hash are kept. In a git worktree the
+main checkout's files are copied; anything else is downloaded.
 """
 import hashlib
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -24,14 +27,37 @@ FILES = {
 }
 
 
+def matches(path: Path, expected: str) -> bool:
+    if not path.is_file():
+        return False
+    data = path.read_bytes()
+    if path.suffix == ".cc":  # Git may check source out with CRLF on Windows.
+        data = data.replace(b"\r\n", b"\n")
+    return sha256(data) == expected
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def main_checkout() -> Path:
+    """The checkout this worktree belongs to, or this one if it has none."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=ROOT, capture_output=True, text=True)
+    return Path(result.stdout.strip()).parent if result.returncode == 0 else ROOT
+
+
 def main() -> int:
+    shared = main_checkout() / ".tmp" / "flutter"
     for relative, expected in FILES.items():
         target = DESTINATION / relative
-        if target.is_file() and sha256(target.read_bytes()) == expected:
+        if matches(target, expected):
+            continue
+        if matches(shared / relative, expected):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((shared / relative).read_bytes())
+            print(f"copied {relative}")
             continue
         url = f"https://raw.githubusercontent.com/flutter/flutter/{TAG}/{relative}"
         with urllib.request.urlopen(url, timeout=60) as response:

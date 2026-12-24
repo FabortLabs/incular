@@ -182,6 +182,10 @@ a version and date when publishing.
   `GpuDevice::open_shared_texture` opens a DXGI shared handle. sRGB textures do
   not work on WebGL2. See the new `external_texture` example.
 
+- `TextDocumentLayout::lines_between` returns only the lines near the requested
+  span, plus one on each side. It returned every line of each paragraph that the
+  span touched, so a very long paragraph was painted in full.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

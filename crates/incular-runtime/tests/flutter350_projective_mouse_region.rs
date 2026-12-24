@@ -178,7 +178,7 @@ fn changing_the_perspective_does_not_detach_the_primary_focus() {
 fn drag_over_read_only_text(
     coefficient: f64,
     nested: bool,
-) -> Option<incular_widgets::SelectionAreaController> {
+) -> incular_widgets::SelectionAreaController {
     use incular_config::{Alignment, TextDirection};
     use incular_core::{
         Matrix4, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant,
@@ -190,8 +190,7 @@ fn drag_over_read_only_text(
     };
 
     const FAMILY: &str = "Pinned projected selection Ahem";
-    let ahem = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")?;
-    register_application_font_as(FAMILY, std::fs::read(ahem).expect("read pinned Ahem"));
+    register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let selection = SelectionAreaController::new();
     let leaf = Text::new("abcdefghij")
         .text_direction(TextDirection::Ltr)
@@ -245,7 +244,7 @@ fn drag_over_read_only_text(
         runtime.run_frame_at(view, now).unwrap();
     }
     assert_eq!(selection.selected_text(), "cdef");
-    Some(if nested { inner } else { selection })
+    if nested { inner } else { selection }
 }
 
 #[test]
@@ -256,9 +255,7 @@ fn a_projective_mouse_drag_selects_the_painted_read_only_text() {
 #[test]
 fn a_nested_selection_controller_exposes_geometry_in_the_painted_plane() {
     for coefficient in [0.0, 0.01] {
-        let Some(selection) = drag_over_read_only_text(coefficient, true) else {
-            return;
-        };
+        let selection = drag_over_read_only_text(coefficient, true);
         assert_eq!(selection.selected_text(), "cdef");
         let geometry = selection.selection_geometry();
         let start = geometry.start_selection_point.unwrap();

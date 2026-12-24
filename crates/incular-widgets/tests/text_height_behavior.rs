@@ -248,11 +248,8 @@ fn animated_style_applies_height_behavior_before_the_style_tween_advances() {
 fn unscoped_ahem_paragraph_resolves_the_explicit_default_geometry_and_baseline() {
     use incular_widgets::{Builder, internal::Key};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FAMILY: &str = "Pinned Text Height Ahem";
-    incular_text::register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let style = TextStyle::new()
         .font_family(FAMILY)
         .font_size(10.)

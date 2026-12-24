@@ -65,11 +65,7 @@ fn tap(runtime: &mut Runtime, sequence: u64, position: Offset, time: Instant) {
 fn sliver_visibility_replays_the_original_state_paint_semantics_and_tap_matrix() {
     use Mode::{All, Animation, Drop, NoInput, NoSemantics, Size as MaintainedSize, State};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        eprintln!("Pinned FlutterTest font unavailable; skipping this font-backed matrix");
-        return;
-    };
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let observed_ticker = Rc::new(Cell::new(None));
     let taps = Rc::new(Cell::new(0));
     let current_setter = Rc::new(RefCell::new(None::<incular_widgets::StateSetter>));
@@ -197,6 +193,7 @@ fn sliver_visibility_replays_the_original_state_paint_semantics_and_tap_matrix()
         );
         assert_eq!(
             paint
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::GlyphRun { .. })),
@@ -204,7 +201,7 @@ fn sliver_visibility_replays_the_original_state_paint_semantics_and_tap_matrix()
             "glyph paint step {step}",
         );
         assert_eq!(
-            paint.commands().iter().any(|command| matches!(
+            paint.expanded().commands().iter().any(|command| matches!(
                 command,
                 PaintCommand::StrokePath { .. } | PaintCommand::FillPath { .. }
             )),

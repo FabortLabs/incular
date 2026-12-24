@@ -47,7 +47,7 @@ fn password_echo_retires_the_visible_glyph_in_a_cached_wgpu_picture() {
     };
     let edit = |runtime: &mut Runtime, text: &str| {
         let _ = runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
-            text: text.to_owned(),
+            text: text.into(),
             selection_start: text.len(),
             selection_end: text.len(),
             composing: None,

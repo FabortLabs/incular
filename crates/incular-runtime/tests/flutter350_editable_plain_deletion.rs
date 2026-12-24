@@ -623,11 +623,8 @@ fn line_deletion_keeps_hard_breaks_and_respects_read_only_and_document_edges() {
 fn line_deletion_uses_the_caret_side_of_a_soft_wrap() {
     use DeleteKey::{LineBackspace, LineDelete};
     use TextAffinity::{Downstream, Upstream};
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned FlutterTest for soft wrapped deletion";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let style = TextStyle::new().font_family(FONT).font_size(10.);
     let text = "0123456789ABCDEFGHIJ".repeat(4);
     let removed_line = "0123456789ABCDEFGHIJ".repeat(3);

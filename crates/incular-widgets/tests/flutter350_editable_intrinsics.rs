@@ -9,13 +9,10 @@ use incular_widgets::{EditableText, Widget, internal::WidgetTree};
 
 const FAMILY: &str = "Pinned Editable Ahem";
 
-fn base_style() -> Option<TextStyle> {
-    let Ok(font) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return None;
-    };
-    let bytes = std::fs::read(font).expect("read pinned Ahem");
+fn base_style() -> TextStyle {
+    let bytes = incular_tests::fonts::ahem();
     register_application_font_as(FAMILY, bytes);
-    Some(TextStyle::default().font_family(FAMILY).font_size(10.))
+    TextStyle::default().font_family(FAMILY).font_size(10.)
 }
 
 fn frame(tree: &mut WidgetTree) {
@@ -34,7 +31,7 @@ fn editor(controller: &TextEditingController, style: &TextStyle) -> EditableText
 
 #[test]
 fn an_explicit_scaler_updates_the_intrinsic_width_without_scaling_the_caret_gap() {
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     let controller = TextEditingController::with_text("Hello World");
     let scene =
         |scale| Widget::from(editor(&controller, &style).text_scaler(TextScaler::linear(scale)));
@@ -61,7 +58,7 @@ fn an_explicit_scaler_updates_the_intrinsic_width_without_scaling_the_caret_gap(
 
 #[test]
 fn switching_from_unlimited_lines_to_one_updates_intrinsics_and_the_retained_viewport() {
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     let controller = TextEditingController::with_text("A\nA\nA\nA\nA");
     let scene = |lines| Widget::from(editor(&controller, &style).max_lines(lines));
     let mut tree = WidgetTree::new();
@@ -86,7 +83,7 @@ fn switching_from_unlimited_lines_to_one_updates_intrinsics_and_the_retained_vie
 
 #[test]
 fn a_forced_strut_controls_both_intrinsic_and_laid_out_height() {
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     let controller = TextEditingController::with_text("Hello World");
     let scene = |force| {
         let editor = editor(&controller, &style);
@@ -121,7 +118,7 @@ fn a_forced_strut_controls_both_intrinsic_and_laid_out_height() {
 
 #[test]
 fn an_explicit_scaler_resolves_the_strut_without_following_ambient_scaling() {
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     let controller = TextEditingController::with_text("Hello World");
     let scene = |explicit| {
         let field = editor(&controller, &style);
@@ -166,7 +163,7 @@ fn an_explicit_scaler_resolves_the_strut_without_following_ambient_scaling() {
 
 #[test]
 fn default_editor_strut_stabilizes_line_height_when_the_glyph_font_falls_back() {
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     const FALLBACK: &str = "Pinned Editable Inter";
     register_application_font_as(
         FALLBACK,
@@ -229,7 +226,7 @@ fn default_editor_strut_stabilizes_line_height_when_the_glyph_font_falls_back() 
 fn minimum_intrinsic_width_uses_word_breaks_and_never_includes_the_caret_gap() {
     use incular_text::TextIntrinsicWidths;
 
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     let style = style.line_height_multiplier(1.);
     let controller = TextEditingController::with_text("12345");
     let scene = |scale, lines| {
@@ -296,7 +293,7 @@ fn the_cold_editable_reports_settings_without_materializing_or_observing_its_lay
     use incular_text::TextSelection;
     use std::{cell::Cell, rc::Rc};
 
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     let style = style.height(Some(1.));
     let controller = TextEditingController::with_text("12345");
     let scene = |cursor, locale: &str| {
@@ -367,7 +364,7 @@ fn an_obscured_editable_diagnostic_never_exposes_text_or_range_offsets() {
     use incular_core::DiagnosticLevel;
     use incular_text::TextSelection;
 
-    let Some(style) = base_style() else { return };
+    let style = base_style();
     let controller = TextEditingController::with_text("unmistakable private value");
     controller.set_selection(TextSelection::new(2, 7));
     let mut tree = WidgetTree::new();

@@ -8,24 +8,21 @@ use incular_runtime::Runtime;
 use incular_text::{RichText, TextAlign, TextOverflow, TextSpan, TextStyle};
 use incular_widgets::{Align, Directionality, MouseCursor, MouseRegion, SizedBox, Widget};
 
-fn ahem() -> Option<TextStyle> {
-    let font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")?;
+fn ahem() -> TextStyle {
     const AHEM: &str = "Pinned TextSpan mouse Ahem";
-    incular_text::register_application_font_as(AHEM, std::fs::read(font).unwrap());
-    Some(TextStyle::new().font_family(AHEM).font_size(10.))
+    incular_text::register_application_font_as(AHEM, incular_tests::fonts::ahem());
+    TextStyle::new().font_family(AHEM).font_size(10.)
 }
 
-fn paragraph(middle: TextSpan) -> Option<Widget> {
-    Some(
-        RichText::new(
-            TextSpan::new("xxxxx")
-                .style(ahem()?)
-                .child(middle)
-                .child(TextSpan::new("xxxxx")),
-        )
-        .text_align(TextAlign::Center)
-        .into(),
+fn paragraph(middle: TextSpan) -> Widget {
+    RichText::new(
+        TextSpan::new("xxxxx")
+            .style(ahem())
+            .child(middle)
+            .child(TextSpan::new("xxxxx")),
     )
+    .text_align(TextAlign::Center)
+    .into()
 }
 
 fn scene(paragraph: impl Into<Widget>) -> Widget {
@@ -55,10 +52,7 @@ fn move_mouse(runtime: &mut Runtime, x: f32, y: f32) {
 
 #[test]
 fn only_the_middle_span_changes_the_effective_native_cursor() {
-    let Some(paragraph) = paragraph(TextSpan::new("yyyyy").mouse_cursor(MouseCursor::NotAllowed))
-    else {
-        return;
-    };
+    let paragraph = paragraph(TextSpan::new("yyyyy").mouse_cursor(MouseCursor::NotAllowed));
     let mut runtime = mount(paragraph);
     for (x, y, expected) in [
         (360., 300., MouseCursor::Basic),
@@ -76,13 +70,11 @@ fn enter_and_exit_fire_only_when_crossing_the_span() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let entering = events.clone();
     let exiting = events.clone();
-    let Some(paragraph) = paragraph(
+    let paragraph = paragraph(
         TextSpan::new("yyyyy")
             .on_enter(move |event| entering.lock().unwrap().push(event.phase))
             .on_exit(move |event| exiting.lock().unwrap().push(event.phase)),
-    ) else {
-        return;
-    };
+    );
     let mut runtime = mount(paragraph);
     move_mouse(&mut runtime, 360., 300.);
     assert!(events.lock().unwrap().is_empty());
@@ -104,14 +96,12 @@ fn span_cursor_and_transitions_follow_the_enclosing_region_order() {
     let span_exit = events.clone();
     let region_enter = events.clone();
     let region_exit = events.clone();
-    let Some(paragraph) = paragraph(
+    let paragraph = paragraph(
         TextSpan::new("yyyyy")
             .mouse_cursor(MouseCursor::NotAllowed)
             .on_enter(move |_| span_enter.lock().unwrap().push("span enter"))
             .on_exit(move |_| span_exit.lock().unwrap().push("span exit")),
-    ) else {
-        return;
-    };
+    );
     let mut runtime = mount(
         MouseRegion::new(paragraph)
             .cursor(MouseCursor::Click)
@@ -132,9 +122,7 @@ fn span_cursor_and_transitions_follow_the_enclosing_region_order() {
 
 #[test]
 fn ellipsis_does_not_inherit_the_truncated_spans_cursor() {
-    let Some(style) = ahem() else {
-        return;
-    };
+    let style = ahem();
     let text = RichText::new(
         TextSpan::new("xxxxx")
             .style(style)
@@ -153,11 +141,9 @@ fn ellipsis_does_not_inherit_the_truncated_spans_cursor() {
 fn unmounting_the_hovered_span_delivers_an_exit() {
     let exits = Arc::new(Mutex::new(Vec::new()));
     let captured = exits.clone();
-    let Some(paragraph) = paragraph(
+    let paragraph = paragraph(
         TextSpan::new("yyyyy").on_exit(move |event| captured.lock().unwrap().push(event)),
-    ) else {
-        return;
-    };
+    );
     let mut runtime = mount(paragraph);
     move_mouse(&mut runtime, 400., 300.);
     assert!(exits.lock().unwrap().is_empty());
@@ -177,9 +163,7 @@ fn unmounting_the_hovered_span_delivers_an_exit() {
 
 #[test]
 fn shared_callbacks_do_not_merge_different_spans_but_equal_spans_keep_hover() {
-    let Some(style) = ahem() else {
-        return;
-    };
+    let style = ahem();
     for equivalent in [false, true] {
         let events = Arc::new(Mutex::new(Vec::new()));
         let entering = events.clone();

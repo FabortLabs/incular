@@ -44,12 +44,9 @@ fn fitted_box_reports_and_clears_the_real_untransformed_child_baseline() {
 fn dry_baseline_is_the_unscaled_baseline_of_the_unconstrained_child() {
     use incular_text::TextEngine;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let family = "Pinned Flutter FittedBox";
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(family, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(family, incular_tests::fonts::flutter_test()));
     let mut tree = WidgetTree::with_text_engine(engine);
     let root = tree
         .mount(

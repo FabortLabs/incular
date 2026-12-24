@@ -106,21 +106,11 @@ fn centered_flex_layout_explorer_reports_the_real_box_parent() {
     use incular_devtools_protocol::LayoutDetails;
     use incular_text::{TextEngine, TextStyle};
 
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH");
-    let pinned = font.is_some();
-    let mut tree = if let Some(font) = font {
-        let mut engine = TextEngine::with_system_fonts(false);
-        assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
-        WidgetTree::with_text_engine(engine)
-    } else {
-        WidgetTree::new()
-    };
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
+    let mut tree = WidgetTree::with_text_engine(engine);
     let text = |label: &str| {
-        let mut style = TextStyle::new().font_size(14.);
-        if pinned {
-            style = style.font_family("FlutterTest");
-        }
-        Text::new(label).style(style)
+        Text::new(label).style(TextStyle::new().font_size(14.).font_family("FlutterTest"))
     };
     let row = Widget::from(Row::new([
         Widget::from(Flexible::new(ColoredBox::new(
@@ -166,10 +156,8 @@ fn centered_flex_layout_explorer_reports_the_real_box_parent() {
         layout.local_offset,
         [0., (600. - layout.resolved_size[1]) / 2.]
     );
-    if pinned {
-        assert_eq!(layout.resolved_size, [800., 14.]);
-        assert_eq!(layout.local_offset, [0., 293.]);
-    }
+    assert_eq!(layout.resolved_size, [800., 14.]);
+    assert_eq!(layout.local_offset, [0., 293.]);
     assert!(
         matches!(&layout.details, LayoutDetails::Flex { axis, children, .. }
         if axis == "horizontal" && children.len() == 2)

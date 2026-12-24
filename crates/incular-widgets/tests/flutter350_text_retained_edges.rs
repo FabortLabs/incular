@@ -128,11 +128,8 @@ fn mounted_text_accepts_a_zero_size_box() {
 fn longest_line_counts_the_drawn_soft_hyphen_without_changing_selection() {
     use incular_core::Rect;
     use incular_text::{Hyphens, TextWidthBasis};
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default()
         .font_family("FlutterTest")
         .font_size(10.);

@@ -15,7 +15,7 @@ const FLOATING: Color = Color::rgba(34, 68, 238, 191);
 const NEW: Color = Color::rgba(238, 68, 34, 255);
 
 fn painted_floating(list: &DisplayList) -> bool {
-    list.commands().iter().any(|command| {
+    list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::RRect {
@@ -29,10 +29,7 @@ fn painted_floating(list: &DisplayList) -> bool {
 #[test]
 fn a_stale_floating_reset_never_reclaims_a_newly_focused_editors_connection() {
     const FONT: &str = "FlutterTest floating cursor focus handoff";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let view = Constraints::tight(Size::new(800., 600.));
     for preserve_range in [false, true] {
         let original = TextEditingController::with_text("ABCDEFGHIJ");

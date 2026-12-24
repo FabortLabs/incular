@@ -160,10 +160,7 @@ fn intrinsic_proxy_dry_baselines_use_the_resolved_bounds_without_moving_text() {
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::{Align, Text};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    let data = std::fs::read(font).unwrap();
+    let data = incular_tests::fonts::flutter_test();
     for by_width in [false, true] {
         let face = "Pinned Flutter Test Intrinsic Baseline";
         let mut engine = TextEngine::with_system_fonts(false);

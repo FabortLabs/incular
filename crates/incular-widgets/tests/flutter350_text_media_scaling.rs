@@ -11,11 +11,10 @@ use incular_widgets::{
 
 const FAMILY: &str = "Pinned Flutter text scaling";
 
-fn pinned_tree() -> Option<WidgetTree> {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+fn pinned_tree() -> WidgetTree {
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
-    Some(WidgetTree::with_text_engine(engine))
+    assert!(engine.register_font_bytes_as(FAMILY, incular_tests::fonts::flutter_test()));
+    WidgetTree::with_text_engine(engine)
 }
 
 fn viewport() -> Constraints {
@@ -61,7 +60,7 @@ fn observe(
     root.layout(viewport()).unwrap();
     assert_eq!(root.element_with_key(key), Some(leaf));
     assert_eq!(root.element_layout_size(leaf), Some(after));
-    let painted = root.paint();
+    let painted = root.paint().expanded();
     let run = painted
         .commands()
         .iter()
@@ -78,9 +77,7 @@ fn observe(
 
 #[test]
 fn default_font_size_obeys_the_legacy_text_scale_factor() {
-    let Some(mut tree) = pinned_tree() else {
-        return;
-    };
+    let mut tree = pinned_tree();
     observe(
         &mut tree,
         &Key::from("Hello"),
@@ -93,9 +90,7 @@ fn default_font_size_obeys_the_legacy_text_scale_factor() {
 
 #[test]
 fn explicit_font_size_obeys_the_legacy_text_scale_factor() {
-    let Some(mut tree) = pinned_tree() else {
-        return;
-    };
+    let mut tree = pinned_tree();
     observe(
         &mut tree,
         &Key::from("Hello"),
@@ -108,9 +103,7 @@ fn explicit_font_size_obeys_the_legacy_text_scale_factor() {
 
 #[test]
 fn clamped_media_query_scaler_reaches_text_without_leaking() {
-    let Some(mut tree) = pinned_tree() else {
-        return;
-    };
+    let mut tree = pinned_tree();
     let key = Key::from("Hello");
     let current = Rc::new(Cell::new(TextScaler::NO_SCALING));
     let render = |text| -> Widget {
@@ -143,9 +136,7 @@ fn clamped_media_query_scaler_reaches_text_without_leaking() {
 
 #[test]
 fn scoped_scaler_changes_over_time_but_explicit_scaler_wins_legacy_and_ambient() {
-    let Some(mut tree) = pinned_tree() else {
-        return;
-    };
+    let mut tree = pinned_tree();
     let outer = Key::from("ambient scaler");
     let inner = Key::from("explicit scaler");
     let root = MediaQuery::with_clamped_text_scaling(
@@ -192,9 +183,7 @@ fn missing_directionality_reports_the_original_widget_kind() {
 
 #[test]
 fn mounted_plain_text_spacing_overrides_are_not_sticky() {
-    let Some(mut tree) = pinned_tree() else {
-        return;
-    };
+    let mut tree = pinned_tree();
     let key = Key::from("Hello");
     let child = Center::new(Widget::from(text(None)).with_key(key.clone()));
     let data = RuntimeEnvironment {

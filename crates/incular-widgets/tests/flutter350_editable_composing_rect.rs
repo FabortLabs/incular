@@ -8,11 +8,10 @@ use incular_widgets::{
     internal::WidgetTree,
 };
 
-fn ahem() -> Option<TextStyle> {
+fn ahem() -> TextStyle {
     const FAMILY: &str = "Pinned composing Ahem";
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")?;
-    register_application_font_as(FAMILY, std::fs::read(path).expect("read pinned Ahem"));
-    Some(TextStyle::new().font_family(FAMILY))
+    register_application_font_as(FAMILY, incular_tests::fonts::ahem());
+    TextStyle::new().font_family(FAMILY)
 }
 
 #[test]
@@ -64,7 +63,7 @@ impl SpellCheckService for StyleTheEnds {
 
 #[test]
 fn composing_bounds_union_the_tiny_and_normal_styled_runs_of_a_wrapping_editor() {
-    let Some(style) = ahem() else { return };
+    let style = ahem();
     let controller = TextEditingController::new();
     let mut tree = WidgetTree::new();
     let root = tree
@@ -107,7 +106,7 @@ fn composing_bounds_union_the_tiny_and_normal_styled_runs_of_a_wrapping_editor()
 
 #[test]
 fn composing_bounds_use_the_actual_laid_out_preedit_and_content_offsets() {
-    let Some(style) = ahem() else { return };
+    let style = ahem();
     let controller = TextEditingController::with_text("1234");
     let mut tree = WidgetTree::new();
     let root = tree
@@ -149,7 +148,7 @@ fn composing_bounds_use_the_actual_laid_out_preedit_and_content_offsets() {
 
 #[test]
 fn composing_bounds_keep_local_scroll_offsets_and_zero_width_line_break_boxes() {
-    let Some(style) = ahem() else { return };
+    let style = ahem();
     let controller = TextEditingController::with_text("AAA\nB\nCC\nDDDD");
     let mut tree = WidgetTree::new();
     let root = tree
@@ -207,7 +206,7 @@ fn composing_bounds_keep_local_scroll_offsets_and_zero_width_line_break_boxes() 
 
 #[test]
 fn obscured_composing_bounds_use_the_mask_not_the_original_scalar_count() {
-    let Some(style) = ahem() else { return };
+    let style = ahem();
     let controller = TextEditingController::with_text("a😀b");
     let mut tree = WidgetTree::new();
     let root = tree

@@ -8,24 +8,13 @@ use incular_widgets::{EditableText, Widget, internal::WidgetTree};
 
 const FAMILY: &str = "Fixed Viewport Pinned Ahem";
 
-fn style() -> Option<TextStyle> {
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-widgets"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !path.is_file() {
-        eprintln!("Pinned Flutter Ahem missing; fixed viewport comparison not run");
-        return None;
-    }
-    register_application_font_as(FAMILY, std::fs::read(path).unwrap());
-    Some(
-        TextStyle::new()
-            .font_family(FAMILY)
-            .font_size(10.)
-            .height(Some(1.)),
-    )
+fn style() -> TextStyle {
+    let path = incular_tests::fonts::ahem();
+    register_application_font_as(FAMILY, path);
+    TextStyle::new()
+        .font_family(FAMILY)
+        .font_size(10.)
+        .height(Some(1.))
 }
 
 fn paint(tree: &mut WidgetTree) -> DisplayList {
@@ -37,7 +26,7 @@ fn paint(tree: &mut WidgetTree) -> DisplayList {
 
 #[test]
 fn fixed_horizontal_offset_clips_fitting_text_and_does_not_relayout_on_change() {
-    let Some(style) = style() else { return };
+    let style = style();
     let controller = TextEditingController::with_text("A");
     controller.set_selection(TextSelection::collapsed(0));
     let field = |offset| {
@@ -100,7 +89,7 @@ fn fixed_horizontal_offset_clips_fitting_text_and_does_not_relayout_on_change() 
 
 #[test]
 fn fixed_multiline_offset_is_vertical_for_hit_testing_and_ignores_caret_reveal() {
-    let Some(style) = style() else { return };
+    let style = style();
     let controller = TextEditingController::with_text("A\nB");
     controller.set_selection(TextSelection::collapsed(0));
     let mut tree = WidgetTree::new();

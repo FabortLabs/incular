@@ -13,14 +13,8 @@ const PARAGRAPH: Key = Key::Value(9);
 const LIST: Key = Key::Value(10);
 
 fn pinned_tree() -> WidgetTree {
-    let font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-widgets"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(FAMILY, incular_tests::fonts::ahem()));
     WidgetTree::with_text_engine(engine)
 }
 

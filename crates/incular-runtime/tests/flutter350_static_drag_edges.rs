@@ -8,11 +8,8 @@ use incular_widgets::{
 
 #[test]
 fn captured_mouse_drag_keeps_selecting_beyond_labels_and_across_gaps() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned FlutterTest for static text drag";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let text = |value, key| {
         Widget::selectable_text_styled(
             value,
@@ -112,11 +109,8 @@ fn captured_mouse_drag_keeps_selecting_beyond_labels_and_across_gaps() {
 #[test]
 fn captured_drag_interprets_outside_points_in_the_rotated_paragraph_coordinates() {
     use incular_widgets::Transform;
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned FlutterTest for transformed static drag";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let label = Key::from("rotated text");
     let text = Widget::from(
         Text::new("ABCD\nEFGH").style(TextStyle::new().font_size(10.).font_family(FONT)),
@@ -154,12 +148,9 @@ fn captured_drag_interprets_outside_points_in_the_rotated_paragraph_coordinates(
 
 #[test]
 fn captured_drag_uses_rtl_logical_edges_instead_of_ltr_corners() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const SOURCE: &str = "אבגד\nהוזח";
     const FONT: &str = "Pinned FlutterTest for right-to-left drag";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let label = Key::from("RTL text");
     for forward in [true, false] {
         let controller = SelectionAreaController::new();
@@ -212,12 +203,9 @@ fn long_press_drag_extends_whole_words_off_the_label_in_both_directions() {
     use incular_runtime::TextShortcutPlatform;
     use std::time::{Duration, Instant};
 
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const TEXT: &str = "alpha beta\nomega zeta";
     const FONT: &str = "Pinned FlutterTest for off-label long press";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let frame = Constraints::tight(Size::new(800., 600.));
     let key = Key::from("touch text");
     for forward in [true, false] {

@@ -7,16 +7,13 @@ use incular_runtime::Runtime;
 use incular_text::{FontWeight, TextEditingController, TextStyle};
 use incular_widgets::{Column, EditableText, FocusNode, Widget, internal::Key};
 
-fn font_fixture() -> Option<Vec<u8>> {
-    let path = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
-    Some(std::fs::read(path).unwrap())
+fn font_fixture() -> Vec<u8> {
+    incular_tests::fonts::flutter_test()
 }
 
 #[test]
 fn rebuilding_active_style_sends_one_update_to_the_same_client() {
-    let Some(font) = font_fixture() else {
-        return;
-    };
+    let font = font_fixture();
     incular_text::register_application_font_as("RobotoMono", font.clone());
     incular_text::register_application_font_as("Raleway", font);
     let controller = TextEditingController::new();
@@ -82,9 +79,7 @@ fn rebuilding_active_style_sends_one_update_to_the_same_client() {
 }
 
 fn restyle_after_focusing_both_fields(shared_focus: bool) {
-    let Some(font) = font_fixture() else {
-        return;
-    };
+    let font = font_fixture();
     const FONT: &str = "Pinned FlutterTest for dormant editor";
     incular_text::register_application_font_as(FONT, font);
     let first = FocusNode::new();

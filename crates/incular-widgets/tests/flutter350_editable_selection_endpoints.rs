@@ -62,11 +62,8 @@ fn a_zero_width_directional_mark_yields_a_single_directionless_endpoint() {
 
 #[test]
 fn shaped_range_endpoints_include_the_viewport_offset_but_not_ancestor_translation() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let family = "Editable endpoint pinned Ahem";
-    register_application_font_as(family, std::fs::read(path).unwrap());
+    register_application_font_as(family, incular_tests::fonts::ahem());
     let controller = TextEditingController::with_text("ab");
     let child = Widget::from(
         EditableText::new(controller)

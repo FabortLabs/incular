@@ -58,6 +58,8 @@ preview-discovery = ["devtools", "incular-devtools/preview-discovery"]
 
 [dependencies]
 incular-core = { workspace = true }
+# Reads the character map of the Flutter test font.
+skrifa = { workspace = true }
 # Captures the HLSL wgpu-hal logs for the DX12 precompile check.
 log = "0.4"
 # Optional dependencies cannot be dev-dependencies; `devtools` turns this on.

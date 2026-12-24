@@ -1078,11 +1078,8 @@ fn paragraph_fade_keeps_both_mounted_selection_handles_after_its_text() {
     use incular_rendering::PaintCommand;
     use incular_text::TextOverflow;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest selection handles and fade";
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let selection_color = Color::from_argb32(0xaf6694e8);
     let start_marker = Color::from_argb32(0xff398561);
     let end_marker = Color::from_argb32(0xffcf5061);
@@ -1154,6 +1151,7 @@ fn paragraph_fade_keeps_both_mounted_selection_handles_after_its_text() {
         .run_frame_at(Constraints::tight(scene.size), scene.time)
         .unwrap()
         .0;
+    let paint = paint.expanded();
     let ops = paint.commands();
     let mask = ops
         .iter()
@@ -1434,10 +1432,7 @@ fn an_interactive_toolbar_wins_a_tap_where_it_overlaps_a_selection_handle() {
 #[test]
 fn a_fully_selected_line_keeps_both_handles_on_the_viewport_edges() {
     const FAMILY: &str = "Pinned full width selection Ahem";
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let label = Widget::from(
         Text::new("abcdefghij").style(TextStyle::new().font_family(FAMILY).font_size(16.)),
     )
@@ -1486,10 +1481,7 @@ fn assert_selectable_handles_follow_camera(toolbar: bool) {
     use incular_widgets::Transform;
 
     const FAMILY: &str = "Pinned projective handle Ahem";
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let label = Widget::from(
         Text::new("abcdefghij").style(TextStyle::new().font_family(FAMILY).font_size(14.)),
     )

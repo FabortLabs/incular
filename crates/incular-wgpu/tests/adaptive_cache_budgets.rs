@@ -14,6 +14,13 @@ use incular_wgpu::{GlyphAtlas, SharedTextureBudget, SharedTextureCache};
 /// step per ten seconds of 60 Hz frames, each an eighth of the budget.
 const CALM_FRAMES: usize = 12 * 610;
 
+/// An engine with only Flutter's test font, whose glyphs are full squares.
+fn test_font() -> TextEngine {
+    let mut text = TextEngine::with_system_fonts(false);
+    assert!(text.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
+    text
+}
+
 /// Draws one frame of `sizes`, pinning every page it uses the way a
 /// renderer pins its frame's pages, and ends it.
 fn draw_frame(atlas: &mut GlyphAtlas, text: &mut TextEngine, sizes: &[f32]) {
@@ -21,7 +28,7 @@ fn draw_frame(atlas: &mut GlyphAtlas, text: &mut TextEngine, sizes: &[f32]) {
     for &size in sizes {
         let style = TextStyle {
             size,
-            ..TextStyle::default()
+            ..TextStyle::default().font_family("FlutterTest")
         };
         let layout = text.layout("A", &style, None, TextAlign::Start);
         let run: &GlyphRun = &layout.lines[0].runs[0];
@@ -36,12 +43,14 @@ fn draw_frame(atlas: &mut GlyphAtlas, text: &mut TextEngine, sizes: &[f32]) {
 #[test]
 fn glyph_pages_grow_to_a_frame_working_set_and_decay_after_a_calm() {
     let mut atlas = GlyphAtlas::with_max_pages(2);
-    let mut text = TextEngine::new();
-    // Several pages of large glyphs, drawn every frame.
-    let working_set: Vec<f32> = (0..12).map(|step| 640. + 25. * step as f32).collect();
+    // The test font's glyphs are squares as large as the font size, so each
+    // of these needs a page of its own. Six pages stay under the ceiling of
+    // four times the configured budget.
+    let mut text = test_font();
+    let working_set: Vec<f32> = (0..6).map(|step| 640. + 25. * step as f32).collect();
     draw_frame(&mut atlas, &mut text, &working_set);
-    assert!(atlas.max_pages() > 2, "the first frame grew the budget");
-    assert!(atlas.live_page_count() > 2);
+    assert_eq!(atlas.max_pages(), 6, "the first frame grew the budget");
+    assert_eq!(atlas.live_page_count(), 6);
     let settled = atlas.counters();
     for _ in 0..10 {
         draw_frame(&mut atlas, &mut text, &working_set);
@@ -64,7 +73,7 @@ fn glyph_pages_grow_to_a_frame_working_set_and_decay_after_a_calm() {
 #[test]
 fn glyph_pages_that_only_old_frames_drew_are_evicted_within_the_budget() {
     let mut atlas = GlyphAtlas::with_max_pages(2);
-    let mut text = TextEngine::new();
+    let mut text = test_font();
     // Each frame draws a different large glyph, so no page is drawn again:
     // evicting the oldest is right, and the budget stays.
     for step in 0..24 {

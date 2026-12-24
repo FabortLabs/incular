@@ -64,10 +64,7 @@ fn ordinary_clips_forward_the_retained_child_baseline_regardless_of_clip_mode() 
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::{ClipOval, ClipPath, ClipRRect, ClipRect};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    let bytes = std::fs::read(font).unwrap();
+    let bytes = incular_tests::fonts::flutter_test();
     let family = "Pinned Flutter clip baseline";
     for kind in 0..4 {
         let scene = |mode| {
@@ -129,10 +126,7 @@ fn pointer_and_repaint_proxies_do_not_drop_text_baselines() {
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::{AbsorbPointer, IgnorePointer, Listener, MouseRegion, RepaintBoundary};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    let bytes = std::fs::read(font).unwrap();
+    let bytes = incular_tests::fonts::flutter_test();
     let family = "Pinned Flutter input proxy";
     for kind in 0..5 {
         let leaf = Text::new("a")
@@ -165,12 +159,9 @@ fn opacity_does_not_move_a_baseline_aligned_row_as_its_child_fades() {
     use incular_text::{TextBaseline, TextEngine, TextStyle};
     use incular_widgets::{Opacity, Row, internal::Key};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let family = "Pinned Flutter opacity baseline";
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(family, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(family, incular_tests::fonts::flutter_test()));
     let mut tree = WidgetTree::with_text_engine(engine);
     let letter = |font_size| {
         Text::new("a")
@@ -214,10 +205,7 @@ fn paint_transforms_preserve_the_untransformed_baseline() {
     use incular_widgets::internal::ScaleController;
     use incular_widgets::{RotationTransition, ScaleTransition, Transform};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    let bytes = std::fs::read(font).unwrap();
+    let bytes = incular_tests::fonts::flutter_test();
     let family = "Pinned Flutter transform baseline";
     for kind in 0..5 {
         let child = Text::new("a")

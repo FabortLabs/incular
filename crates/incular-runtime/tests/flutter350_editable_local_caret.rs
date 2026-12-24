@@ -107,11 +107,8 @@ fn painted_and_ime_carets_follow_the_writing_run_on_each_side_of_a_bidi_boundary
     use incular_text::{TextRange, register_application_font_as};
     use incular_widgets::Align;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest painted bidi editor";
-    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test_with("אבגדהו"));
     const TEXT: &str = "ABCאבגDEF";
     let indices: Vec<_> = TEXT.char_indices().map(|(index, _)| index).collect();
     for direction in [TextDirection::Ltr, TextDirection::Rtl] {
@@ -188,11 +185,8 @@ fn downstream_terminal_caret_uses_paragraph_end_but_upstream_uses_the_last_run()
     use incular_text::register_application_font_as;
     use incular_widgets::Align;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest terminal bidi editor";
-    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test_with("אבגדהו"));
     for (direction, text, downstream, upstream) in [
         (TextDirection::Ltr, "ABCאבג", 84., 40.),
         (TextDirection::Rtl, "אבגABC", 711., 755.),
@@ -245,11 +239,8 @@ fn verify_narrow_rtl_reveal(use_controller: bool) {
     use incular_widgets::{Align, Widget};
     use serde_json::json;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest narrow RTL editor";
-    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test_with("אבגדהו"));
     const TEXT: &str = "אבגדהואבגדהו";
     let controller = TextEditingController::with_text(TEXT);
     controller.set_selection(TextSelection::collapsed(0));
@@ -380,13 +371,10 @@ fn a_host_edit_reveals_a_hidden_rtl_caret_without_painting_it() {
     use incular_widgets::Align;
     use serde_json::json;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest hidden RTL caret";
     const INITIAL: &str = "אבגדהואבגדהו";
     const EDITED: &str = "אבגדהואבגדהוא";
-    register_application_font_as(FONT, std::fs::read(font).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test_with("אבגדהו"));
     for show in [false, true] {
         let controller = TextEditingController::with_text(INITIAL);
         controller.set_selection(TextSelection::collapsed(INITIAL.len()));
@@ -449,6 +437,7 @@ fn a_host_edit_reveals_a_hidden_rtl_caret_without_painting_it() {
         } else {
             assert!(
                 !frame
+                    .expanded()
                     .commands()
                     .iter()
                     .any(|command| matches!(command, PaintCommand::Rect { color: CURSOR, .. }))

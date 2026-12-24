@@ -11,12 +11,11 @@ use incular_widgets::{Align, EditableText, Padding, RepaintBoundary};
 #[test]
 fn switching_bidi_affinity_moves_only_the_two_cursor_columns() {
     let required = std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_some();
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        assert!(!required, "need the pinned bidi font fixture");
-        return;
-    };
     const FONT: &str = "FlutterTest bidi cursor raster";
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(
+        FONT,
+        incular_tests::fonts::flutter_test_with("אבגדהו"),
+    );
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();

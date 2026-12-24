@@ -72,11 +72,7 @@ fn tap(runtime: &mut Runtime, position: Offset, now: Instant) {
 
 #[test]
 fn page_route_builder_barrier_dims_the_old_page_but_not_the_new_panel() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned flutter_tester face");
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let nav = Navigator::new();
     nav.push(Route::new("/", home(&nav)));
     let mut runtime = Runtime::new(RepaintBoundary::new(SizedBox::expand()).into()).unwrap();

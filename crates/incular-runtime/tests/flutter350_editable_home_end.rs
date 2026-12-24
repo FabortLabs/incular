@@ -192,14 +192,13 @@ impl Scene {
     }
 }
 
-fn font() -> Option<Vec<u8>> {
-    let path = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
-    Some(std::fs::read(path).unwrap())
+fn font() -> Vec<u8> {
+    incular_tests::fonts::flutter_test()
 }
 
 #[test]
 fn home_and_end_match_platform_behavior_at_explicit_line_breaks() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, HARD, &font);
         scene.enter_second_line(23);
@@ -219,7 +218,7 @@ fn home_and_end_match_platform_behavior_at_explicit_line_breaks() {
 
 #[test]
 fn repeated_home_obeys_the_host_soft_wrap_policy() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, WRAPPED, &font);
         scene.enter_second_line(32);
@@ -239,7 +238,7 @@ fn repeated_home_obeys_the_host_soft_wrap_policy() {
 
 #[test]
 fn repeated_end_obeys_the_host_soft_wrap_policy() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, WRAPPED, &font);
         scene.enter_second_line(32);
@@ -264,7 +263,7 @@ fn repeated_end_obeys_the_host_soft_wrap_policy() {
 
 #[test]
 fn shift_home_and_end_keep_the_keyboard_selection_anchor() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, HARD, &font);
         scene.enter_second_line(23);
@@ -293,7 +292,7 @@ fn shift_home_and_end_keep_the_keyboard_selection_anchor() {
 
 #[test]
 fn windows_shift_line_keys_invert_the_selection_without_collapsing() {
-    let Some(font) = font() else { return };
+    let font = font();
     let mut scene = Scene::new(TargetPlatform::Windows, HARD, &font);
     for _ in 0..4 {
         scene.key(Code::ArrowRight, NamedKey::ArrowRight, false);
@@ -311,7 +310,7 @@ fn windows_shift_line_keys_invert_the_selection_without_collapsing() {
 
 #[test]
 fn primary_home_and_end_move_to_document_edges_off_apple() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, HARD, &font);
         scene.chord(Code::End, NamedKey::End, false, true);
@@ -335,7 +334,7 @@ fn primary_home_and_end_move_to_document_edges_off_apple() {
 
 #[test]
 fn primary_shift_home_and_end_extend_to_document_edges_off_apple() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, HARD, &font);
         scene.chord(Code::End, NamedKey::End, true, true);
@@ -365,7 +364,7 @@ fn primary_shift_home_and_end_extend_to_document_edges_off_apple() {
 
 #[test]
 fn mac_home_and_end_scroll_to_the_document_edges_without_changing_selection() {
-    let Some(font) = font() else { return };
+    let font = font();
     let mut scene = Scene::new(TargetPlatform::MacOs, WRAPPED, &font);
     let editor = scene.runtime.focused_element().unwrap();
     let offset = |scene: &Scene| {
@@ -391,7 +390,7 @@ fn mac_home_and_end_scroll_to_the_document_edges_without_changing_selection() {
 
 #[test]
 fn mac_shift_home_and_end_expand_a_range_to_both_document_edges() {
-    let Some(font) = font() else { return };
+    let font = font();
     let mut scene = Scene::new(TargetPlatform::MacOs, WRAPPED, &font);
     let editor = scene.runtime.focused_element().unwrap();
     let offset = |scene: &Scene| {
@@ -422,7 +421,7 @@ fn mac_shift_home_and_end_expand_a_range_to_both_document_edges() {
 
 #[test]
 fn a_wrapped_range_uses_its_extent_side_rather_than_the_stored_affinity() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in [TargetPlatform::Linux, TargetPlatform::Windows] {
         let mut scene = Scene::new(platform, WRAPPED, &font);
         let windows = platform == TargetPlatform::Windows;
@@ -462,7 +461,7 @@ fn a_wrapped_range_uses_its_extent_side_rather_than_the_stored_affinity() {
 
 #[test]
 fn repeated_shift_home_keeps_the_anchor_and_follows_the_platform_wrap_policy() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, WRAPPED, &font);
         scene.enter_second_line(32);
@@ -491,7 +490,7 @@ fn repeated_shift_home_keeps_the_anchor_and_follows_the_platform_wrap_policy() {
 
 #[test]
 fn repeated_shift_end_keeps_the_anchor_and_follows_the_platform_wrap_policy() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::new(platform, WRAPPED, &font);
         scene.enter_second_line(32);
@@ -521,7 +520,7 @@ const MULTILINE: &str = "word word word\nword word\nword";
 
 #[test]
 fn shift_word_navigation_preserves_the_anchor_and_obeys_apple_reversal() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::with_alignment(platform, WORDS, &font, TextAlign::Left);
         scene.set_range(7, 9, TextAffinity::Upstream);
@@ -552,7 +551,7 @@ fn shift_word_navigation_preserves_the_anchor_and_obeys_apple_reversal() {
 
 #[test]
 fn shift_line_navigation_respects_real_newlines_and_platform_anchor_rules() {
-    let Some(font) = font() else { return };
+    let font = font();
     for platform in PLATFORMS {
         let mut scene = Scene::with_alignment(platform, MULTILINE, &font, TextAlign::Left);
         scene.set_range(17, 22, TextAffinity::Upstream);
@@ -585,7 +584,7 @@ fn shift_line_navigation_respects_real_newlines_and_platform_anchor_rules() {
 
 #[test]
 fn mac_line_expansion_can_grow_both_edges_on_different_lines() {
-    let Some(font) = font() else { return };
+    let font = font();
     let mut scene = Scene::with_alignment(TargetPlatform::MacOs, MULTILINE, &font, TextAlign::Left);
     scene.set_range(17, 26, TextAffinity::Upstream);
     scene.shift_arrow(true, false);
@@ -604,7 +603,7 @@ fn mac_line_expansion_can_grow_both_edges_on_different_lines() {
 
 #[test]
 fn mac_line_expansion_preserves_direction_and_the_opposite_extent() {
-    let Some(font) = font() else { return };
+    let font = font();
     let text = "Now is the time for all good people to come to the aid of their country";
     let mut scene = Scene::with_alignment(TargetPlatform::MacOs, text, &font, TextAlign::Left);
     for (base, extent, directions, expected) in [
@@ -627,7 +626,7 @@ fn mac_line_expansion_preserves_direction_and_the_opposite_extent() {
 
 #[test]
 fn mac_shift_home_then_end_expands_from_one_direction_to_the_other() {
-    let Some(font) = font() else { return };
+    let font = font();
     let mut scene = Scene::with_alignment(TargetPlatform::MacOs, WORDS, &font, TextAlign::Left);
     scene.set_range(7, 9, TextAffinity::Upstream);
     scene.key(Code::Home, NamedKey::Home, true);
@@ -638,7 +637,7 @@ fn mac_shift_home_then_end_expands_from_one_direction_to_the_other() {
 
 #[test]
 fn vertical_arrow_motion_uses_both_visual_sides_of_a_soft_wrap() {
-    let Some(font) = font() else { return };
+    let font = font();
     let mut scene = Scene::new(TargetPlatform::Linux, WRAPPED, &font);
     let mut seen = Vec::new();
     for (affinity, code, key) in [

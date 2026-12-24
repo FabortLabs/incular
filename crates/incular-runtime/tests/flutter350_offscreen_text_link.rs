@@ -10,12 +10,9 @@ use incular_widgets::{SingleChildScrollView, Text};
 fn offscreen_text_link_is_hidden_and_can_scroll_its_own_range_into_view() {
     const ON: &str = "onscreen\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n";
     const OFF: &str = "off screen";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     incular_text::register_application_font_as(
         "FlutterTest offscreen link",
-        std::fs::read(font).unwrap(),
+        incular_tests::fonts::flutter_test(),
     );
     let span = TextSpan::new(ON)
         .style(

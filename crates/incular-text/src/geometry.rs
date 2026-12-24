@@ -348,6 +348,22 @@ impl<'a> TextLines<'a> {
             None => Self::flat(&[], 0, 0),
         }
     }
+
+    /// Lines `first..end` of the document made of `slots`.
+    pub(crate) fn paragraph_lines(slots: &'a [ParagraphSlot], first: usize, end: usize) -> Self {
+        let slot = slots
+            .partition_point(|slot| slot.first_line <= first)
+            .saturating_sub(1);
+        match slots[slot..].split_first() {
+            Some((current, rest)) => Self {
+                current: LineSegment::of(current),
+                next: first - current.first_line,
+                rest,
+                remaining: end.saturating_sub(first),
+            },
+            None => Self::flat(&[], 0, 0),
+        }
+    }
 }
 
 impl<'a> Iterator for TextLines<'a> {

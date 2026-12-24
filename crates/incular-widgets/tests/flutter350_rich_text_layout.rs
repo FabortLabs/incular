@@ -16,9 +16,7 @@ fn size(tree: &WidgetTree, key: GlobalKey) -> Size {
 
 fn ahem() -> TextStyle {
     const FAMILY: &str = "Pinned RichText Ahem";
-    let font = std::env::var("INCULAR_FLUTTER_AHEM_PATH")
-        .expect("point INCULAR_FLUTTER_AHEM_PATH to the pinned Flutter Ahem.ttf");
-    incular_text::register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     TextStyle::new()
         .font_family(FAMILY)
         .font_size(16.)
@@ -27,9 +25,6 @@ fn ahem() -> TextStyle {
 
 #[test]
 fn an_inline_row_between_text_runs_yields_three_sixteen_pixel_intrinsic_lines() {
-    let Some(_) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let style = ahem();
     compare_inline_row(&style, 16.);
     for height in [4., 10., 14., 18., 32.] {
@@ -114,9 +109,6 @@ fn an_ellipsized_inline_widget_does_not_paint_hit_or_expose_semantics_at_the_ori
     use incular_text::TextOverflow;
     use incular_widgets::Semantics;
 
-    let Some(_) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let key = GlobalKey::new();
     let tint = Color::rgba(23, 187, 64, 255);
     let text = TextSpan::new("a long line to be truncated.")
@@ -220,9 +212,6 @@ fn unlimited_ellipsis_excludes_the_truncated_inline_render_child() {
     use incular_text::TextOverflow;
     use incular_widgets::Text;
 
-    let Some(_) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let style = ahem().font_size(14.);
     let sentence = "truncated";
     let line = "a long line to be truncated.";
@@ -257,9 +246,6 @@ fn unlimited_ellipsis_excludes_the_truncated_inline_render_child() {
 fn inherited_span_fonts_are_scaled_once_in_the_mounted_paragraph() {
     use incular_text::TextScaler;
 
-    let Some(_) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let span = TextSpan::new("a")
         .style(ahem().font_size(10.))
         .child(
@@ -308,9 +294,6 @@ fn inherited_span_fonts_are_scaled_once_in_the_mounted_paragraph() {
 fn retained_paragraph_reports_line_and_ellipsis_truncation_separately_from_wrapping() {
     use incular_text::TextOverflow;
 
-    let Some(_) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let span =
         TextSpan::new("Here is a long text, maybe exceed maxlines").style(ahem().font_size(10.));
     for (max_lines, overflow, truncated) in [

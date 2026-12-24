@@ -111,11 +111,8 @@ fn hard_line_breaks_keep_the_pinned_zero_width_accessibility_geometry() {
     use incular_core::{Offset, Rect};
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::{Center, internal::Key};
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default()
         .font_family("FlutterTest")
         .font_size(14.);

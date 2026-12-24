@@ -19,14 +19,13 @@ struct Scene {
 }
 
 impl Scene {
-    fn new() -> Option<Self> {
+    fn new() -> Self {
         Self::with_transform(None)
     }
 
-    fn with_transform(matrix: Option<incular_core::Matrix4>) -> Option<Self> {
-        let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+    fn with_transform(matrix: Option<incular_core::Matrix4>) -> Self {
         const FONT: &str = "FlutterTest paragraph selection events";
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+        incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
         let controller = SelectionAreaController::new();
         let text = Text::new(TEXT)
             .text_direction(TextDirection::Ltr)
@@ -52,11 +51,11 @@ impl Scene {
             .element_with_key(&Key::from("paragraph"))
             .unwrap();
         assert_eq!(controller.registered_child_count(), 1);
-        Some(Self {
+        Self {
             runtime,
             controller,
             paragraph,
-        })
+        }
     }
 
     fn select(&mut self, start: usize, end: usize) {
@@ -114,9 +113,7 @@ impl Scene {
 
 #[test]
 fn paragraph_extends_a_character_either_way() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     scene.select(4, 5);
     assert_eq!(
         scene.extend(true, TextGranularity::Character),
@@ -129,9 +126,7 @@ fn paragraph_extends_a_character_either_way() {
 
 #[test]
 fn paragraph_extends_by_word_through_the_anchor() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     scene.select(4, 5);
     scene.extend(true, TextGranularity::Word);
     scene.range(4, 7);
@@ -143,9 +138,7 @@ fn paragraph_extends_by_word_through_the_anchor() {
 
 #[test]
 fn paragraph_extends_to_the_current_line_boundaries() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     scene.select(4, 5);
     scene.extend(true, TextGranularity::Line);
     scene.range(4, 11);
@@ -155,9 +148,7 @@ fn paragraph_extends_to_the_current_line_boundaries() {
 
 #[test]
 fn document_granularity_reaches_both_edges_and_propagates() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     scene.select(14, 15);
     assert_eq!(
         scene.extend(true, TextGranularity::Document),
@@ -173,9 +164,7 @@ fn document_granularity_reaches_both_edges_and_propagates() {
 
 #[test]
 fn a_new_granular_selection_starts_at_the_appropriate_edge() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     assert_eq!(scene.controller.selection().range, None);
     scene.extend(true, TextGranularity::Word);
     scene.range(0, 3);
@@ -187,9 +176,7 @@ fn a_new_granular_selection_starts_at_the_appropriate_edge() {
 
 #[test]
 fn directional_selection_can_move_down_and_up_at_the_same_visual_column() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     scene.select(14, 15);
     let dx = scene
         .controller
@@ -206,9 +193,7 @@ fn directional_selection_can_move_down_and_up_at_the_same_visual_column() {
 
 #[test]
 fn a_new_directional_range_uses_the_first_or_last_line() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
+    let mut scene = Scene::new();
     let bounds = scene
         .runtime
         .tree()
@@ -226,11 +211,8 @@ fn a_new_directional_range_uses_the_first_or_last_line() {
 fn character_pointer_updates_move_only_the_addressed_edge() {
     use incular_core::Offset;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FACE: &str = "FlutterTest character pointer updates";
-    incular_text::register_application_font_as(FACE, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FACE, incular_tests::fonts::flutter_test());
     for (text, direction) in [
         ("how are you", TextDirection::Ltr),
         ("שלום", TextDirection::Rtl),
@@ -339,11 +321,8 @@ fn character_pointer_updates_move_only_the_addressed_edge() {
 fn word_pointer_updates_keep_the_origin_word_when_moving_either_edge() {
     use incular_core::Offset;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FACE: &str = "FlutterTest word pointer updates";
-    incular_text::register_application_font_as(FACE, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FACE, incular_tests::fonts::flutter_test());
     let controller = SelectionAreaController::new();
     let label = Widget::from(
         Text::new("how are you")
@@ -439,9 +418,7 @@ fn directional_baseline_uses_the_full_paint_transform_inverse() {
             [6, 18, 6],
         ),
     ] {
-        let Some(mut scene) = Scene::with_transform(Some(matrix)) else {
-            return;
-        };
+        let mut scene = Scene::with_transform(Some(matrix));
         scene.select(0, 3);
         for (direction, end) in [Forward, NextLine, PreviousLine].into_iter().zip(steps) {
             assert_eq!(

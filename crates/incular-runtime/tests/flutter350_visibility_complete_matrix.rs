@@ -28,11 +28,8 @@ struct Step {
 
 #[test]
 fn original_visibility_matrix_routes_paint_semantics_hits_tickers_and_state() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let font_family = "Visibility full matrix Ahem";
-    incular_text::register_application_font_as(font_family, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(font_family, incular_tests::fonts::ahem());
     let style = TextStyle::new()
         .font_family(font_family)
         .font_size(14.)

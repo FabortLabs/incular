@@ -184,11 +184,7 @@ fn equally_rendered_scaled_text_uses_the_unscaled_style_threshold() {
     use incular_text::{FontWeight, TextEngine, TextScaler, TextStyle};
     use incular_widgets::Text;
 
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned Ahem.ttf for this control");
-        return;
-    };
-    let font = std::fs::read(path).expect("pinned Ahem font");
+    let font = incular_tests::fonts::flutter_test();
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();

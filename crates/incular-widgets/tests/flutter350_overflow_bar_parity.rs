@@ -369,10 +369,7 @@ fn dry_overflow_bar_switches_at_the_exact_fitting_width_without_moving_children(
 fn dry_overflow_bar_baseline_follows_flutter_measurement_order() {
     use incular_text::{TextEngine, TextStyle};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    let data = std::fs::read(font).unwrap();
+    let data = incular_tests::fonts::flutter_test();
     let family = "Pinned Flutter OverflowBar";
     for (direction, wide_baseline, narrow_baseline) in [
         (VerticalDirection::Down, 24., 24.),
@@ -419,11 +416,8 @@ fn dry_overflow_bar_baseline_follows_flutter_measurement_order() {
 fn overflow_bar_intrinsic_height_uses_minimum_child_width_before_selecting_column() {
     use incular_text::{TextEngine, TextStyle};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let family = "Pinned Flutter OverflowBar Intrinsic";
-    let bytes = std::fs::read(font).unwrap();
+    let bytes = incular_tests::fonts::flutter_test();
     let measured_tree = || {
         let mut engine = TextEngine::with_system_fonts(false);
         assert!(engine.register_font_bytes_as(family, bytes.clone()));

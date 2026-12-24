@@ -37,10 +37,10 @@ fn original_style() -> TextStyle {
     let style = TextStyle::new().font_size(10.);
     if REGISTERED.with(|registered| {
         *registered.get_or_init(|| {
-            let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-                return false;
-            };
-            incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+            incular_text::register_application_font_as(
+                FAMILY,
+                incular_tests::fonts::flutter_test(),
+            );
             true
         })
     }) {

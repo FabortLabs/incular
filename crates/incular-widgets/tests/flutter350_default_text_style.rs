@@ -231,23 +231,20 @@ fn default_text_style_merge_replaces_explicit_arguments_and_tracks_ambient_field
     assert_eq!(paragraph(&tree, &key), expected);
 }
 
-fn pinned_engine() -> Option<(incular_text::TextEngine, TextStyle)> {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+fn pinned_engine() -> (incular_text::TextEngine, TextStyle) {
     let mut engine = incular_text::TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
-    Some((
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
+    (
         engine,
         TextStyle::default()
             .font_family("FlutterTest")
             .font_size(14.),
-    ))
+    )
 }
 
 #[test]
 fn text_width_basis_affects_the_width_of_a_text_widget() {
-    let Some((engine, style)) = pinned_engine() else {
-        return;
-    };
+    let (engine, style) = pinned_engine();
     let mut tree = WidgetTree::with_text_engine(engine);
     let key = Key::from("laid-out paragraph");
     let source =
@@ -286,9 +283,7 @@ fn text_width_basis_affects_the_width_of_a_text_widget() {
 #[test]
 fn text_width_basis_with_text_align_still_obeys_parent_alignment() {
     use incular_widgets::{Center, Column, CrossAxisAlignment, Directionality, MainAxisSize};
-    let Some((engine, style)) = pinned_engine() else {
-        return;
-    };
+    let (engine, style) = pinned_engine();
     let mut tree = WidgetTree::with_text_engine(engine);
     let column = Key::from("column");
     let labels = [
@@ -342,9 +337,7 @@ fn text_width_basis_with_text_align_still_obeys_parent_alignment() {
 fn longest_line_confines_rtl_rich_paragraph_under_loose_constraints() {
     use incular_text::{RichText, TextRange, TextSpan};
     use incular_widgets::{Center, RichParagraph, SizedBox};
-    let Some((engine, style)) = pinned_engine() else {
-        return;
-    };
+    let (engine, style) = pinned_engine();
     let mut tree = WidgetTree::with_text_engine(engine);
     let key = Key::from("RTL rich text");
     let source = "fwefwefwewfefewfwe fwfwfwefweabcdefghijklmnopqrstuvwxyz";
@@ -374,7 +367,7 @@ fn longest_line_confines_rtl_rich_paragraph_under_loose_constraints() {
             .all(|b| b.rect.origin.x + b.rect.size.width < 400.)
     );
     // Use the actual positions and advances that go to the renderer.
-    let painted = tree.paint();
+    let painted = tree.paint().expanded();
     let lines: Vec<_> = painted
         .commands()
         .iter()
@@ -398,9 +391,7 @@ fn original_text_overflow_fixtures_clip_only_the_expected_paragraphs() {
     use incular_core::{Offset, Rect};
     use incular_rendering::{BlendMode, Brush, PaintCommand};
     use incular_widgets::{Center, Directionality, SizedBox};
-    let Some((engine, style)) = pinned_engine() else {
-        return;
-    };
+    let (engine, style) = pinned_engine();
     let mut tree = WidgetTree::with_text_engine(engine);
     let key = Key::from("original text overflow");
     let describe = |text: &str, mode| -> Widget {
@@ -440,7 +431,7 @@ fn original_text_overflow_fixtures_clip_only_the_expected_paragraphs() {
         );
         let bounds = tree.element_bounds(paragraph).unwrap();
         assert_eq!(bounds.origin, Offset::new(375., 275.));
-        let frame = tree.paint();
+        let frame = tree.paint().expanded();
         let commands = frame.commands();
         let clip_indices: Vec<_> = commands
             .iter()
@@ -502,9 +493,7 @@ fn longest_line_does_not_clip_unpainted_trailing_spaces() {
     use incular_rendering::PaintCommand;
     use incular_text::TextRange;
     use incular_widgets::{Center, SizedBox};
-    let Some((engine, style)) = pinned_engine() else {
-        return;
-    };
+    let (engine, style) = pinned_engine();
     let mut tree = WidgetTree::with_text_engine(engine);
     let key = Key::from("longest line with trailing whitespace");
     let make = |direction| -> Widget {
@@ -533,7 +522,7 @@ fn longest_line_does_not_clip_unpainted_trailing_spaces() {
             .unwrap();
         assert_eq!(boxes.len(), 1);
         assert_eq!(boxes[0].rect.origin.x + boxes[0].rect.size.width, 28.);
-        let frame = tree.paint();
+        let frame = tree.paint().expanded();
         assert!(frame.commands().iter().all(|op| !matches!(
             op,
             PaintCommand::PushClip { .. } | PaintCommand::PushShaderMask { .. }

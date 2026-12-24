@@ -29,7 +29,7 @@ fn brush<const N: usize>(
     );
     let mut gradient = LinearGradient::new(Offset::new(start, 0.), Offset::new(end, 0.), stops);
     gradient.tile_mode = tile_mode;
-    Brush::LinearGradient(gradient)
+    Brush::LinearGradient(Arc::new(gradient))
 }
 
 fn rect(top: f32) -> Rect {

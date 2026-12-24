@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{
@@ -11,20 +11,11 @@ use incular_text::{
 };
 use incular_widgets::{EditableText, RawPointerEvent, SizedBox};
 
-fn ahem_style() -> Option<TextStyle> {
+fn ahem_style() -> TextStyle {
     const AHEM: &str = "Pinned pointer editing Ahem";
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !path.is_file() {
-        eprintln!("Pinned Ahem unavailable; pointer geometry not run");
-        return None;
-    }
-    register_application_font_as(AHEM, std::fs::read(path).unwrap());
-    Some(TextStyle::new().font_family(AHEM).font_size(14.))
+    let path = incular_tests::fonts::ahem();
+    register_application_font_as(AHEM, path);
+    TextStyle::new().font_family(AHEM).font_size(14.)
 }
 
 #[test]
@@ -33,9 +24,7 @@ fn physical_taps_drags_and_long_press_report_their_selection_causes() {
     use PointerPhase::{Down, Move, Up};
     use SelectionChangedCause::{DoubleTap, Drag, LongPress, Tap};
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let controller = TextEditingController::with_text("alpha beta gamma");
     controller.set_selection(TextSelection::collapsed(0));
     let changes = Rc::new(RefCell::new(Vec::new()));
@@ -107,9 +96,7 @@ fn the_renderer_can_leave_pointer_selection_and_focus_to_its_caller() {
     use incular_core::InputEvent;
     use incular_widgets::FocusNode;
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let controller = TextEditingController::with_text("alpha beta gamma");
     controller.set_selection(TextSelection::collapsed(1));
     let focus = FocusNode::new();
@@ -194,9 +181,7 @@ fn the_renderer_can_leave_pointer_selection_and_focus_to_its_caller() {
 
 #[test]
 fn an_android_finger_does_not_move_a_focused_caret_until_the_tap_is_released() {
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let controller = TextEditingController::with_text("alpha beta gamma");
     controller.set_selection(TextSelection::collapsed(1));
     let causes = Rc::new(RefCell::new(Vec::new()));
@@ -273,9 +258,7 @@ fn an_android_finger_does_not_move_a_focused_caret_until_the_tap_is_released() {
 
 #[test]
 fn ios_touch_taps_keep_a_selected_range_or_place_the_caret_at_a_word_edge() {
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let controller = TextEditingController::with_text("alpha beta gamma");
     let selected = TextSelection::new(1, 4);
     controller.set_selection(selected);
@@ -344,9 +327,7 @@ fn ios_touch_taps_keep_a_selected_range_or_place_the_caret_at_a_word_edge() {
 
 #[test]
 fn non_ios_platforms_tap_to_a_precise_caret_instead_of_toggling_the_toolbar() {
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     // Android and Fuchsia use the same caret policy in the runtime.
     for platform in [
         TextShortcutPlatform::Android,
@@ -416,9 +397,7 @@ fn non_ios_platforms_tap_to_a_precise_caret_instead_of_toggling_the_toolbar() {
 fn a_mobile_shift_tap_uses_the_modifiers_captured_at_press() {
     use incular_core::{Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, NamedKey};
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     for (platform, anchor) in [
         (TextShortcutPlatform::Android, 2),
         (TextShortcutPlatform::Ios, 5),
@@ -486,9 +465,7 @@ fn a_mobile_shift_tap_uses_the_modifiers_captured_at_press() {
 
 #[test]
 fn ios_mouse_places_a_precise_caret_only_after_a_confirmed_tap() {
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let initial = TextSelection::new(2, 5);
     let controller = TextEditingController::with_text("alpha beta gamma");
     controller.set_selection(initial);
@@ -544,9 +521,7 @@ fn long_press_uses_platform_focus_and_opens_the_toolbar_only_on_release() {
     use SelectionChangedCause::{LongPress, Tap};
     use incular_config::TargetPlatform;
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let constraints = Constraints::tight(Size::new(300., 50.));
     for (platform, initially_focused) in [
         (TargetPlatform::Ios, true),
@@ -722,9 +697,7 @@ fn drag_keeps_the_document_anchor_when_the_editor_viewport_scrolls() {
 fn check_drag_anchor_across_editor_scroll(word_drag: bool) {
     use incular_widgets::TextSelectionGestureDetectorBuilder;
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let text = (0..45)
         .map(|row| format!("{row:02} alpha beta gamma"))
         .collect::<Vec<_>>()
@@ -825,9 +798,7 @@ fn mouse_selection_reaches_document_end_and_reveals_outer_and_private_viewports(
         ScrollController, SingleChildScrollView, TextSelectionGestureDetectorBuilder,
     };
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let text = "I love flutter!\n".repeat(8);
     for capped in [false, true] {
         let controller = TextEditingController::with_text(text.clone());
@@ -960,9 +931,7 @@ fn editor_force_selection_is_opt_in_and_release_uses_the_last_pressure_sample() 
     use incular_core::{PointerContactMetadata, PointerSampleMetadata};
     use incular_widgets::TextSelectionGestureDetectorBuilder;
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let constraints = Constraints::tight(Size::new(400., 50.));
     for (enabled, raw_maximum, press, hold_before_pressure, raise_before_timeout) in [
         (true, 6., 3., false, false),
@@ -1078,9 +1047,7 @@ fn selection_disabled_builder_ignores_drag_and_shows_toolbar_only_after_a_held_t
     use PointerPhase::{Cancel, Down, Move, Up};
     use incular_widgets::TextSelectionGestureDetectorBuilder;
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     for overlay_preexists in [false, true] {
         let controller = TextEditingController::with_text("alpha beta gamma");
         if !overlay_preexists {
@@ -1166,9 +1133,7 @@ fn selection_disabled_builder_ignores_drag_and_shows_toolbar_only_after_a_held_t
 fn removing_a_pressed_editor_releases_its_selection_route_before_pointer_up() {
     use incular_widgets::{Stack, StackFit, Widget};
 
-    let Some(style) = ahem_style() else {
-        return;
-    };
+    let style = ahem_style();
     let old_value = TextEditingController::with_text("old text");
     let new_value = TextEditingController::with_text("new text");
     old_value.set_selection(TextSelection::new(0, 3));

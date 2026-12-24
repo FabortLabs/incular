@@ -12,25 +12,14 @@ use incular_text::{
 };
 use incular_widgets::EditableText;
 
-fn ahem() -> Option<TextStyle> {
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !path.is_file() {
-        eprintln!("Pinned Flutter Ahem is unavailable; position comparison not run");
-        return None;
-    }
+fn ahem() -> TextStyle {
+    let path = incular_tests::fonts::ahem();
     let family = "Pinned position selection Ahem";
-    register_application_font_as(family, std::fs::read(path).unwrap());
-    Some(
-        TextStyle::new()
-            .font_family(family)
-            .font_size(10.)
-            .height(Some(1.)),
-    )
+    register_application_font_as(family, path);
+    TextStyle::new()
+        .font_family(family)
+        .font_size(10.)
+        .height(Some(1.))
 }
 
 fn frame(runtime: &mut Runtime, time: Instant) -> DisplayList {
@@ -84,7 +73,7 @@ fn touch(runtime: &mut Runtime, phase: PointerPhase, x: f32, at: Instant) {
 
 #[test]
 fn selection_and_glyph_paint_follow_a_fixed_vertical_editor_offset() {
-    let Some(style) = ahem() else { return };
+    let style = ahem();
     let controller = TextEditingController::with_text("test\ntest");
     controller.set_selection(TextSelection::collapsed(4));
     let editor = |offset| {
@@ -156,7 +145,7 @@ fn selection_and_glyph_paint_follow_a_fixed_vertical_editor_offset() {
 
 #[test]
 fn a_reversed_position_range_preserves_base_and_extent_direction() {
-    let Some(style) = ahem() else { return };
+    let style = ahem();
     let controller = TextEditingController::with_text("abc def ghi");
     let mut runtime = Runtime::new(
         EditableText::new(controller.clone())
@@ -187,7 +176,7 @@ fn a_reversed_position_range_preserves_base_and_extent_direction() {
 
 #[test]
 fn platform_word_selection_at_the_second_space_matches_read_only_and_ios_rules() {
-    let Some(style) = ahem() else { return };
+    let style = ahem();
     for (platform, read_only, text, expected) in [
         (
             TextShortcutPlatform::Android,
@@ -242,12 +231,9 @@ fn platform_word_selection_at_the_second_space_matches_read_only_and_ios_rules()
 
 #[test]
 fn actual_mouse_taps_in_a_mixed_run_keep_the_caret_on_the_clicked_side() {
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        return;
-    };
     use incular_text::TextAlign;
     const FONT: &str = "Flutter editable bidi hit testing";
-    register_application_font_as(FONT, std::fs::read(path).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test_with("אבגדהו"));
     for (source, direction, reference) in [
         (
             "ABCאבגDEF",

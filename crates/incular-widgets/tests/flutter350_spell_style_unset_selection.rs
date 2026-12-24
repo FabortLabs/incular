@@ -19,11 +19,8 @@ impl SpellCheckService for TallWord {
 
 #[test]
 fn an_unset_caret_does_not_suppress_the_tall_styled_final_word() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned Ahem Spell Span";
-    register_application_font_as(FONT, std::fs::read(path).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::ahem());
     let controller = TextEditingController::new();
     let mut tree = WidgetTree::new();
     let root = tree

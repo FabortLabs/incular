@@ -15,11 +15,8 @@ fn layout(tree: &mut WidgetTree) {
 
 #[test]
 fn centered_text_is_a_single_semantic_leaf_with_exact_view_geometry() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let mut tree = WidgetTree::with_text_engine(engine);
     let key = Key::from("Hello!");
     let label = Text::new("Hello!")

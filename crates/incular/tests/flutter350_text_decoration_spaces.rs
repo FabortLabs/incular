@@ -1,8 +1,6 @@
 //! Actual wgpu ink extent for decorated text with hanging whitespace.
 #![cfg(all(target_os = "linux", feature = "vulkan"))]
 
-use std::path::PathBuf;
-
 use incular_config::{Alignment, Constraints, TextDirection};
 use incular_core::{Color, Size};
 use incular_text::{TextDecoration, TextDecorationStyle, TextStyle, register_application_font_as};
@@ -13,20 +11,8 @@ const FAMILY: &str = "Pinned trailing decoration FlutterTest";
 
 #[test]
 fn wrapped_and_literal_trailing_breakable_spaces_have_no_decoration_ink() {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !font.exists() && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() {
-        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned Ahem font");
-        return;
-    }
-    register_application_font_as(
-        FAMILY,
-        std::fs::read(font).expect("pinned FlutterTest font"),
-    );
+    let font = incular_tests::fonts::flutter_test();
+    register_application_font_as(FAMILY, font);
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -114,21 +100,9 @@ fn rtl_hanging_whitespace_preserves_visible_and_selectable_line_coordinates() {
     use incular_text::TextAlign;
     use incular_widgets::Widget;
 
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !font.exists() && std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() {
-        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned Ahem font");
-        return;
-    }
+    let font = incular_tests::fonts::flutter_test();
     let family = "Pinned RTL hanging-space FlutterTest";
-    register_application_font_as(
-        family,
-        std::fs::read(font).expect("pinned FlutterTest font"),
-    );
+    register_application_font_as(family, font);
     let style = TextStyle::new().font_family(family).font_size(20.);
     let mut differences = Vec::new();
     for wrap in [false, true] {

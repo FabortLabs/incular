@@ -1,6 +1,5 @@
 //! Same font, glyph, ppem and phase must not alias another axis location.
 use std::collections::HashSet;
-use std::path::Path;
 
 use incular_core::Lerp;
 use incular_text::{FontVariation, TextAlign, TextEngine, TextStyle};
@@ -10,13 +9,9 @@ use incular_wgpu::{
 };
 
 #[test]
-#[ignore = "requires the pinned Flutter SDK font fixture"]
 fn shaped_font_axes_control_native_masks_and_atlas_identity() {
-    let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-wgpu")).join("../..");
-    let fixture = repo
-        .join(".tmp/flutter/engine/src/flutter/testing/resources/RobotoSlab-VariableFont_wght.ttf");
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("ParityVariable", std::fs::read(fixture).unwrap()));
+    assert!(engine.register_font_bytes_as("ParityVariable", incular_tests::fonts::roboto_slab()));
     let face = TextStyle::new()
         .font_size(56.)
         .font_family("ParityVariable");

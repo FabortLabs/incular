@@ -1083,12 +1083,17 @@ fn tooltip_builder_content_agrees_across_paint_hit_semantics() {
     // before collection, so the content is classified from this frame's
     // layout rather than the previous paint.
     let controller = RawTooltipController::new();
-    let mut tree = WidgetTree::new();
+    let mut engine = incular_text::TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("Inter", incular_tests::fonts::inter()));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    // Both texts are one 17 px line. The trigger starts at 50 and the popup
+    // at the trigger's centre, so only the popup covers this point.
+    let below_trigger = Offset::new(10., 71.);
     tree.mount(loose_root(padded_builder_tip(controller.clone(), 50.)))
         .expect("mount");
     frame(&mut tree, 120., 120.);
     let background = tree
-        .hit_test(Offset::new(10., 75.))
+        .hit_test(below_trigger)
         .and_then(|render| tree.element_for_render(render));
     assert!(tree.transient_surfaces().is_empty());
     assert_eq!(glyph_run_count(&mut tree), 1);
@@ -1100,7 +1105,7 @@ fn tooltip_builder_content_agrees_across_paint_hit_semantics() {
     assert_eq!(tree.transient_surfaces().len(), 1);
     assert_eq!(glyph_run_count(&mut tree), 2);
     let popup_hit = tree
-        .hit_test(Offset::new(10., 75.))
+        .hit_test(below_trigger)
         .and_then(|render| tree.element_for_render(render));
     assert_ne!(popup_hit, background);
     assert!(popup_hit.is_some());
@@ -1117,7 +1122,7 @@ fn tooltip_builder_content_agrees_across_paint_hit_semantics() {
     assert!(tree.transient_surfaces().is_empty());
     assert_eq!(glyph_run_count(&mut tree), 1);
     assert_eq!(
-        tree.hit_test(Offset::new(10., 75.))
+        tree.hit_test(below_trigger)
             .and_then(|render| tree.element_for_render(render)),
         background
     );

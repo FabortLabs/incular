@@ -11,11 +11,10 @@ use incular_widgets::{
 
 const FAMILY: &str = "FlutterTest inline intrinsics";
 
-fn pinned_tree() -> Option<WidgetTree> {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+fn pinned_tree() -> WidgetTree {
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
-    Some(WidgetTree::with_text_engine(engine))
+    assert!(engine.register_font_bytes_as(FAMILY, incular_tests::fonts::flutter_test()));
+    WidgetTree::with_text_engine(engine)
 }
 
 fn viewport() -> Constraints {
@@ -24,9 +23,7 @@ fn viewport() -> Constraints {
 
 #[test]
 fn paragraph_with_a_vertical_inline_wrap_has_distinct_min_and_max_widths() {
-    let Some(mut tree) = pinned_tree() else {
-        return;
-    };
+    let mut tree = pinned_tree();
     let key = Key::from("RichText");
     let span = TextSpan::new("")
         .style(
@@ -65,9 +62,7 @@ fn paragraph_with_a_vertical_inline_wrap_has_distinct_min_and_max_widths() {
 
 #[test]
 fn nested_scaled_span_intrinsics_do_not_relayout_the_live_child() {
-    let Some(mut tree) = pinned_tree() else {
-        return;
-    };
+    let mut tree = pinned_tree();
     let key = Key::from("RichText");
     let child_key = Key::from("one two");
     let make = |scale, max_width| -> Widget {

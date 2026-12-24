@@ -7,7 +7,6 @@ mod fixture;
 use incular_config::TargetPlatform;
 use incular_image::{ImageProvider, MemoryImage};
 use incular_wgpu::WgpuRenderer;
-use std::path::PathBuf;
 
 #[test]
 fn paste_retains_focus_and_paints_the_original_caret_bounds() {
@@ -61,19 +60,10 @@ fn paste_retains_focus_and_paints_the_original_caret_bounds() {
         ),
     ];
 
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
-                .join("../../.tmp/FlutterTest.ttf")
-        });
     let mut failures = Vec::new();
     for (platform, text, height, radius, file) in fixtures {
-        let Some(scene) = fixture::capture_after_paste(platform, text, height, radius, 14., &font)
-        else {
-            assert!(!required, "missing pinned FlutterTest fixture");
-            return;
-        };
+        let font = incular_tests::fonts::flutter_test();
+        let scene = fixture::capture_after_paste(platform, text, height, radius, 14., font);
         let native = renderer.capture_layer_image(&scene).unwrap();
         let reference = MemoryImage::new(std::fs::read(format!("{REFERENCE_DIR}{file}")).unwrap())
             .load()

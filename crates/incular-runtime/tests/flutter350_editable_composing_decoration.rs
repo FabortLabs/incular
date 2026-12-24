@@ -4,11 +4,12 @@ use incular_rendering::{DisplayList, PaintCommand};
 use incular_runtime::Runtime;
 use incular_text::{
     ComposingRange, TextDecorationFontMetrics, TextEditingController, TextEditingValue,
-    TextSelection, TextStyle,
+    TextSelection, TextStyle, register_application_font_as,
 };
 use incular_widgets::{EditableText, FocusNode};
 
 const INK: Color = Color::rgba(27, 153, 84, 255);
+const FAMILY: &str = "Composing Inter";
 const CONTENT: &str = "text composing text";
 
 fn mount(
@@ -16,6 +17,7 @@ fn mount(
     obscure: bool,
     autofocus: bool,
 ) -> (Runtime, FocusNode, TextEditingController) {
+    register_application_font_as(FAMILY, incular_tests::fonts::inter());
     let editing = TextEditingController::new();
     editing.set_value(TextEditingValue {
         text: CONTENT.to_owned(),
@@ -26,7 +28,12 @@ fn mount(
     let field = EditableText::new(editing.clone())
         .focus_node(node.clone())
         .autofocus(autofocus)
-        .style(TextStyle::new().font_size(14.).color(INK))
+        .style(
+            TextStyle::new()
+                .font_family(FAMILY)
+                .font_size(14.)
+                .color(INK),
+        )
         .show_cursor(false)
         .read_only(read_only)
         .obscure_text(obscure)
@@ -82,9 +89,8 @@ fn mounted_editor_underlines_only_the_composing_range_and_clears_it_on_blur() {
     };
     assert_eq!(line.origin.x, left);
     assert_eq!(line.size.width, right - left);
-    assert!(line.origin.y > layout.lines[0].baseline);
-    // The active fallback face can use a fractional underline. Verify the
-    // actual composing run's font metrics, not a system-font-specific 1px.
+    // The line is centred where the composing run's font puts its underline,
+    // and as thick as the font says.
     let run = layout.lines[0]
         .runs
         .iter()
@@ -94,11 +100,13 @@ fn mounted_editor_underlines_only_the_composing_range_and_clears_it_on_blur() {
                 .any(|glyph| (5..14).contains(&glyph.cluster))
         })
         .expect("font run covering the composing text");
-    let expected_thickness = TextDecorationFontMetrics::read(run)
+    let (below_baseline, thickness) = TextDecorationFontMetrics::read(run)
         .and_then(|metrics| metrics.underline)
-        .filter(|&(_, thickness)| thickness > 0.)
-        .map_or(1., |(_, thickness)| thickness);
-    assert!((line.size.height - expected_thickness).abs() < 1e-6);
+        .expect("Inter has underline metrics");
+    assert!(below_baseline > thickness && thickness > 0.);
+    let center = layout.lines[0].baseline + below_baseline;
+    assert!((line.origin.y + line.size.height / 2. - center).abs() < 1e-4);
+    assert!((line.size.height - thickness).abs() < 1e-6);
 
     node.unfocus();
     let blurred = frame(&mut runtime);

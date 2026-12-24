@@ -10,14 +10,14 @@ const SOURCE: &str =
 
 const FAMILY: &str = "Pinned retained paragraph FlutterTest";
 
-fn flutter_test_style() -> Option<(TextStyle, TextEngine)> {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+fn flutter_test_style() -> (TextStyle, TextEngine) {
+    let font = incular_tests::fonts::flutter_test();
     // flutter_tester's FontCollection::RegisterTestFonts disables system
     // fallback. ASCII apostrophe is absent from the embedded face and must
     // not pick a larger host font that shifts the whole line's baseline.
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
-    Some((TextStyle::new().font_family(FAMILY), engine))
+    assert!(engine.register_font_bytes_as(FAMILY, font));
+    (TextStyle::new().font_family(FAMILY), engine)
 }
 
 fn mount(
@@ -63,9 +63,7 @@ fn edges(rect: Rect) -> [f32; 4] {
 #[test]
 fn laid_out_selection_boxes_have_the_expected_tight_edges_across_lines() {
     // rendering/paragraph_test.dart:146
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let (tree, key) = mount(
         TextSpan::new(SOURCE).style(style.font_size(10.)),
         engine,
@@ -90,9 +88,7 @@ fn laid_out_selection_boxes_have_the_expected_tight_edges_across_lines() {
 #[test]
 fn each_font_run_keeps_its_own_baseline_aligned_tight_box() {
     // rendering/paragraph_test.dart:165
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::new("First ")
         .style(style.font_size(10.))
         .child(TextSpan::new("smallsecond ").style(TextStyle::new().font_size(5.)))
@@ -119,9 +115,7 @@ fn each_font_run_keeps_its_own_baseline_aligned_tight_box() {
 #[test]
 fn laid_out_caret_hit_follows_horizontal_progress_and_line_breaks() {
     // rendering/paragraph_test.dart:129
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let (tree, key) = mount(
         TextSpan::new(SOURCE).style(style.font_size(14.)),
         engine,
@@ -140,9 +134,7 @@ fn laid_out_caret_hit_follows_horizontal_progress_and_line_breaks() {
 
 #[test]
 fn selecting_by_pointer_uses_the_tall_lines_real_vertical_bounds() {
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::new("a\n")
         .style(style.font_size(10.).height(Some(1.)))
         .child(TextSpan::new("bright\n").style(TextStyle::new().font_size(30.)))
@@ -164,9 +156,7 @@ fn caret_origin_progresses_across_glyphs_and_through_hard_breaks() {
     // rendering/paragraph_test.dart:99
     use incular_text::TextAffinity::Downstream;
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let (mut tree, key) = mount(
         TextSpan::new(SOURCE).style(style.font_size(14.)),
         engine,
@@ -190,9 +180,7 @@ fn caret_height_uses_the_shaped_fonts_natural_metrics() {
     // rendering/paragraph_test.dart:118
     use incular_text::TextAffinity::Downstream;
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let (mut tree, key) = mount(
         TextSpan::new(SOURCE).style(style.font_size(10.)),
         engine,
@@ -209,9 +197,7 @@ fn caret_height_uses_the_shaped_fonts_natural_metrics() {
 #[test]
 fn laid_out_word_boundaries_preserve_spaces_and_embedded_apostrophes() {
     // rendering/paragraph_test.dart:252
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let (tree, key) = mount(
         TextSpan::new(SOURCE).style(style.font_size(14.)),
         engine,
@@ -231,9 +217,7 @@ fn changing_alignment_repositions_selection_and_glyphs_without_box_layout() {
     use incular_text::TextAlign;
     use incular_widgets::SizedBox;
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let key = GlobalKey::new();
     let make = |align| {
         Widget::from(
@@ -264,7 +248,7 @@ fn changing_alignment_repositions_selection_and_glyphs_without_box_layout() {
     ] {
         tree.update(field, make(align)).unwrap();
         tree.layout(limits).unwrap();
-        let painted = tree.paint();
+        let painted = tree.paint().expanded();
         let bounds = tree
             .paragraph_selection_boxes(field, TextRange::new(0, 1))
             .unwrap();
@@ -282,9 +266,7 @@ fn changing_alignment_repositions_selection_and_glyphs_without_box_layout() {
 
 #[test]
 fn a_live_line_cap_changes_the_height_at_the_same_paragraph_width() {
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let source = "How do you write like you're running out of time? Write day and night like you're running out of time?";
     let span = TextSpan::new(source).style(style.font_size(10.));
     let (mut tree, key) = mount(span.clone(), engine, 100., false);
@@ -322,9 +304,7 @@ fn laid_out_paragraph_maps_an_exact_glyph_boundary_to_the_next_visual_glyph() {
         ("1234567", TextDirection::Ltr, Upstream, Downstream),
         ("אבגדהוז", TextDirection::Rtl, Downstream, Upstream),
     ] {
-        let Some((style, engine)) = flutter_test_style() else {
-            return;
-        };
+        let (style, engine) = flutter_test_style();
         let key = GlobalKey::new();
         let span = TextSpan::new(source).style(style.font_size(14.));
         let paragraph = Widget::from(RichText::new(span)).with_key(key);
@@ -361,9 +341,7 @@ fn laid_out_paragraph_maps_an_exact_glyph_boundary_to_the_next_visual_glyph() {
 #[test]
 fn a_mounted_paragraph_defaults_to_manual_and_relayouts_only_when_hyphens_change() {
     use incular_text::Hyphens;
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::new("abc\u{00ad}de").style(style.font_size(10.));
     let initial = RichText::new(span.clone());
     assert_eq!(initial.hyphens, Hyphens::Manual);
@@ -397,7 +375,7 @@ fn a_mounted_paragraph_defaults_to_manual_and_relayouts_only_when_hyphens_change
             "{mode:?}",
         );
         let mut painted_mark = false;
-        let painted = tree.paint();
+        let painted = tree.paint().expanded();
         for command in painted.commands() {
             if let incular_rendering::PaintCommand::GlyphRun { run, .. } = command {
                 painted_mark |= run
@@ -420,9 +398,7 @@ fn ordinary_and_selectable_text_forward_the_discretionary_hyphen_policy() {
         (true, Some(Hyphens::Hidden), 2),
         (true, Some(Hyphens::Manual), 3),
     ] {
-        let Some((style, engine)) = flutter_test_style() else {
-            return;
-        };
+        let (style, engine) = flutter_test_style();
         let text = Text::new("hy\u{00ad}phenation").style(style.font_size(10.));
         let text = mode.map_or_else(|| text.clone(), |mode| text.clone().hyphens(mode));
         let key = GlobalKey::new();
@@ -458,9 +434,7 @@ fn ordinary_and_selectable_text_forward_the_discretionary_hyphen_policy() {
 fn max_selection_boxes_preserve_shaped_runs_and_add_only_the_intermediate_line_extension() {
     use incular_text::{BoxHeightStyle, BoxWidthStyle};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::new("First ")
         .style(style.font_size(10.))
         .child(TextSpan::new("smallsecond ").style(TextStyle::new().font_size(8.)))
@@ -501,9 +475,7 @@ fn inline_selection_keeps_adjacent_placeholders_separate_with_tight_or_max_heigh
     use incular_text::{BoxHeightStyle, BoxWidthStyle};
     use incular_widgets::{RichParagraph, SizedBox, WidgetSpan};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::new("a")
         .style(style.font_size(10.))
         .child(WidgetSpan::new(1))
@@ -551,9 +523,7 @@ fn tight_editable_selection_through_a_hard_break_stays_on_the_short_line_without
     use incular_text::{BoxHeightStyle, BoxWidthStyle};
     use incular_widgets::EditableText;
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let controller = incular_text::TextEditingController::with_text("abc\nabcdefghij");
     let widget = EditableText::new(controller.clone())
         .text_direction(TextDirection::Ltr)
@@ -582,6 +552,7 @@ fn tight_editable_selection_through_a_hard_break_stays_on_the_short_line_without
     tree.layout(constraints).unwrap();
     let selection: Vec<_> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -605,9 +576,7 @@ fn retained_editable_width_style_repaints_whole_and_segmented_layouts_without_re
     use incular_widgets::EditableText;
 
     for segmented in [false, true] {
-        let Some((style, engine)) = flutter_test_style() else {
-            return;
-        };
+        let (style, engine) = flutter_test_style();
         let controller = incular_text::TextEditingController::with_text("abc\nabcdefghij");
         controller.set_selection(TextSelection::new(0, 4));
         let build = |height, width| {
@@ -650,6 +619,7 @@ fn retained_editable_width_style_repaints_whole_and_segmented_layouts_without_re
             tree.layout(constraints).unwrap();
             let selected: Vec<_> = tree
                 .paint()
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| match command {
@@ -682,9 +652,7 @@ fn editable_default_height_covers_middle_line_spacing_across_entire_document() {
     use incular_widgets::EditableText;
 
     for segmented in [false, true] {
-        let Some((style, engine)) = flutter_test_style() else {
-            return;
-        };
+        let (style, engine) = flutter_test_style();
         let controller = incular_text::TextEditingController::with_text("ab\ncd\nef");
         controller.set_selection(TextSelection::new(0, 8));
         let build = || {
@@ -701,6 +669,7 @@ fn editable_default_height_covers_middle_line_spacing_across_entire_document() {
         tree.layout(constraints).unwrap();
         let boxes = |tree: &mut WidgetTree| -> Vec<_> {
             tree.paint()
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| match command {
@@ -744,9 +713,7 @@ fn retained_paragraph_overflow_modes_resize_and_scope_the_fade() {
     use incular_text::TextOverflow;
     use incular_widgets::Text;
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let paragraph_key = GlobalKey::new();
     let constraints = Constraints::loose(Size::new(50., 600.));
     let build = |max_lines, soft_wrap, overflow| {
@@ -807,7 +774,7 @@ fn retained_paragraph_overflow_modes_resize_and_scope_the_fade() {
         } else {
             assert!(height > 5. * line, "unlimited wraps preserve all lines");
         }
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         assert_eq!(
             list.commands()
                 .iter()
@@ -824,9 +791,7 @@ fn no_wrap_paragraph_fades_toward_the_physical_trailing_edge() {
     use incular_text::TextOverflow;
     use incular_widgets::Text;
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let fit = Constraints::loose(Size::new(200., 40.));
     let narrow = Constraints::loose(Size::new(50., 40.));
     let build = |direction| {
@@ -850,7 +815,7 @@ fn no_wrap_paragraph_fades_toward_the_physical_trailing_edge() {
     ] {
         tree.update(root, build(direction)).unwrap();
         tree.layout(narrow).unwrap();
-        let painted = tree.paint();
+        let painted = tree.paint().expanded();
         let masks: Vec<_> = painted
             .commands()
             .iter()
@@ -877,6 +842,7 @@ fn no_wrap_paragraph_fades_toward_the_physical_trailing_edge() {
     assert!(
         !tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::PushShaderMask { .. }))
@@ -890,9 +856,7 @@ fn paragraph_fade_keeps_selection_outside_and_paints_inline_widgets_inside() {
     use incular_text::TextOverflow;
     use incular_widgets::{RichParagraph, WidgetSpan};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::new("A")
         .style(style.font_size(10.))
         .child(WidgetSpan::new(7))
@@ -920,7 +884,7 @@ fn paragraph_fade_keeps_selection_outside_and_paints_inline_widgets_inside() {
         .unwrap();
     let label = tree.element_with_key(&key.into()).unwrap();
     assert!(tree.selectable_text_select_all(label));
-    let commands = tree.paint();
+    let commands = tree.paint().expanded();
     let commands = commands.commands();
     let mask = commands
         .iter()
@@ -961,9 +925,7 @@ fn literal_span_targets(tree: &WidgetTree, x: f32, y: f32) -> Vec<String> {
 
 #[test]
 fn paragraph_hit_testing_keeps_the_whole_letter_spaced_grapheme_advance() {
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::empty()
         .style(style.font_size(10.))
         .child(TextSpan::new("AAAAAAAAAA"))
@@ -991,9 +953,7 @@ fn paragraph_hit_testing_keeps_the_whole_letter_spaced_grapheme_advance() {
 fn justified_space_is_hit_as_part_of_its_own_horizontal_text_span() {
     use incular_text::TextAlign;
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::empty()
         .style(style.font_size(10.))
         .child(TextSpan::new("A "))
@@ -1037,9 +997,7 @@ fn the_paragraph_locale_setter_updates_the_existing_retained_text() {
 fn inline_selection_keeps_each_of_nine_boxes_across_three_wrapped_lines() {
     use incular_widgets::{RichParagraph, SizedBox, WidgetSpan};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let mut span = TextSpan::new("a")
         .style(style.font_size(10.))
         .child(WidgetSpan::new(1))
@@ -1095,9 +1053,7 @@ fn default_editable_selection_paints_the_two_tight_widths_in_the_original_scene(
     const SOURCE: &str = "a b c\na b c d e f g";
     const HIGHLIGHT: Color = Color::from_argb32(0xffffff00);
     for segmented in [false, true] {
-        let Some((style, engine)) = flutter_test_style() else {
-            return;
-        };
+        let (style, engine) = flutter_test_style();
         let controller = TextEditingController::with_text(SOURCE);
         let editable = EditableText::new(controller.clone())
             .text_direction(TextDirection::Ltr)
@@ -1117,6 +1073,7 @@ fn default_editable_selection_paints_the_two_tight_widths_in_the_original_scene(
         tree.layout(constraints).unwrap();
         let highlights: Vec<_> = tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -1144,9 +1101,7 @@ fn paragraph_overflow_clips_inline_paint_only_when_needed_on_the_retained_render
     use incular_text::TextOverflow;
     use incular_widgets::{RichParagraph, SizedBox, WidgetSpan};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let paragraph_key = GlobalKey::new();
     let inline_color = Color::from_argb32(0xff26835f);
     let build = |height, overflow| {
@@ -1182,7 +1137,7 @@ fn paragraph_overflow_clips_inline_paint_only_when_needed_on_the_retained_render
         assert_eq!(render, *retained_render.get_or_insert(render));
         let bounds =
             Rect::from_origin_size(Offset::ZERO, tree.element_layout_size(paragraph).unwrap());
-        let painted = tree.paint();
+        let painted = tree.paint().expanded();
         let mut clips = Vec::new();
         let mut saw_inline = false;
         let mut saw_glyphs = false;
@@ -1231,9 +1186,7 @@ fn raw_paragraph_selection_leaders_follow_both_glyph_endpoints_after_the_fade() 
     use incular_text::TextOverflow;
     use incular_widgets::{SelectionEvent, Text};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let selection_color = Color::from_argb32(0xaf6694e8);
     let key = GlobalKey::new();
     let controller = SelectionAreaController::new();
@@ -1266,7 +1219,7 @@ fn raw_paragraph_selection_leaders_follow_both_glyph_endpoints_after_the_fade() 
     tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
         .unwrap();
 
-    let painted = tree.paint();
+    let painted = tree.paint().expanded();
     let commands = painted.commands();
     let mask = commands
         .iter()
@@ -1361,9 +1314,7 @@ fn paragraph_linking_one_fragment_does_not_publish_an_unselected_sibling() {
     use incular_rendering::LayerLink;
     use incular_widgets::{RichParagraph, SelectionEvent, SizedBox, WidgetSpan};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let span = TextSpan::new("AA")
         .style(style.font_size(14.))
         .child(WidgetSpan::new(9))
@@ -1417,9 +1368,7 @@ fn layout_changing_span_replacement_retires_links_even_with_identical_text() {
     use incular_rendering::LayerLink;
     use incular_widgets::{SelectionEvent, SizedBox};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let key = GlobalKey::new();
     let controller = SelectionAreaController::new();
     let build = |width, font_size, color| {
@@ -1478,9 +1427,7 @@ fn changing_registrar_releases_links_without_remounting_the_paragraph() {
     use incular_rendering::LayerLink;
     use incular_widgets::{SelectionEvent, Text};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let key = GlobalKey::new();
     let first = SelectionAreaController::new();
     let second = SelectionAreaController::new();
@@ -1531,9 +1478,7 @@ fn moving_a_keyed_paragraph_to_a_different_region_retires_its_old_links() {
     use incular_rendering::LayerLink;
     use incular_widgets::{Column, SelectionEvent, SizedBox, Text};
 
-    let Some((style, engine)) = flutter_test_style() else {
-        return;
-    };
+    let (style, engine) = flutter_test_style();
     let label_key = GlobalKey::new();
     let left = SelectionAreaController::new();
     let right = SelectionAreaController::new();

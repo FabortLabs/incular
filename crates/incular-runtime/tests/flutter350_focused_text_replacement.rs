@@ -305,11 +305,8 @@ fn changing_a_mounted_controller_publishes_an_unset_wire_selection_and_editable_
     use incular_widgets::Align;
     use serde_json::json;
 
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned Flutter editing geometry";
-    register_application_font_as(FONT, std::fs::read(path).unwrap());
+    register_application_font_as(FONT, incular_tests::fonts::flutter_test());
 
     let first = TextEditingController::with_text("Wibble");
     let second = TextEditingController::with_text("Wobble");

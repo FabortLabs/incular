@@ -112,10 +112,7 @@ fn displayed_bytes_not_spoken_label_length_locate_fragments_and_ellipsis_hides_c
     use incular_widgets::{GlobalKey, Semantics, SizedBox};
 
     const FAMILY: &str = "Pinned rich fragment Ahem";
-    let Some(font_path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    incular_text::register_application_font_as(FAMILY, std::fs::read(font_path).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let style = TextStyle::new().font_family(FAMILY).font_size(10.);
     let key = GlobalKey::new();
     let paragraph = |alias: &str| {

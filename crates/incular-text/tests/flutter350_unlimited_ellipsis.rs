@@ -3,11 +3,8 @@ use incular_text::{TextAlign, TextEngine, TextLayoutOptions, TextOverflow, TextS
 
 #[test]
 fn unlimited_ellipsis_keeps_hard_breaks_but_cuts_the_first_overwide_hard_line() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned unlimited ellipsis Ahem";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::ahem());
     let style = TextStyle::new()
         .font_family(FONT)
         .font_size(10.)
@@ -35,11 +32,8 @@ fn unlimited_ellipsis_keeps_hard_breaks_but_cuts_the_first_overwide_hard_line() 
 
 #[test]
 fn a_mark_that_does_not_fit_leaves_no_glyph_in_either_ellipsis_mode() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned narrow ellipsis Ahem";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::ahem());
     let style = TextStyle::new().font_family(FONT).font_size(10.);
     let mut engine = TextEngine::new();
     for cap in [None, Some(1)] {
@@ -57,11 +51,8 @@ fn a_mark_that_does_not_fit_leaves_no_glyph_in_either_ellipsis_mode() {
 
 #[test]
 fn a_long_source_line_shapes_a_bounded_number_of_candidate_prefixes() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned long ellipsis Ahem";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::ahem());
     let style = TextStyle::new().font_family(FONT).font_size(10.);
     let mut engine = TextEngine::new();
     let options = TextLayoutOptions::new(Some(45.), TextAlign::Start)

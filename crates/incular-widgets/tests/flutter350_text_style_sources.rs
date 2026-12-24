@@ -275,11 +275,8 @@ fn rich_text_widget_applies_media_spacing_to_style_and_strut_until_removed() {
 fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
     use incular_core::{Matrix4, Offset};
     use incular_text::{TextEngine, WidgetSpan};
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default().font_family("FlutterTest");
     let widget_key = Key::from("widget should be truncated");
     let red = Color::rgba(255, 0, 0, 255);
@@ -380,6 +377,7 @@ fn rich_text_ellipsis_disposes_no_widget_but_skips_its_paint_and_hit() {
     assert_eq!(placed_bounds.size, Size::new(20., 40.));
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|op| { matches!(op, PaintCommand::GlyphRun { color, .. } if *color == red) })

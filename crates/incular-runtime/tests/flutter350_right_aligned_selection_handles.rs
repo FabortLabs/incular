@@ -13,13 +13,9 @@ use incular_widgets::{Align, EditableText, FocusNode, SelectionHandleType, Sized
 fn right_aligned_overflowing_editor_selects_the_visible_first_word_and_places_both_handles() {
     let controller = TextEditingController::with_text("XXXXX          XXXXX");
     let focus = FocusNode::new();
-    let mut style = TextStyle::new().font_size(14.);
-    let pinned_font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH");
-    if let Some(path) = &pinned_font {
-        let family = "Right aligned selection probe Ahem";
-        incular_text::register_application_font_as(family, std::fs::read(path).unwrap());
-        style = style.font_family(family);
-    }
+    const FAMILY: &str = "Right aligned selection probe Ahem";
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
+    let style = TextStyle::new().font_size(14.).font_family(FAMILY);
     let editor = EditableText::new(controller.clone())
         .focus_node(focus.clone())
         .text_direction(TextDirection::Ltr)
@@ -85,13 +81,8 @@ fn right_aligned_overflowing_editor_selects_the_visible_first_word_and_places_bo
         .expect("a visible noncollapsed selection has two handles");
     assert_eq!(handles.start.handle_type, SelectionHandleType::Left);
     assert_eq!(end.handle_type, SelectionHandleType::Right);
-    if pinned_font.is_some() {
-        assert!((handles.start.anchor.x - 0.).abs() <= 0.01, "{handles:?}");
-        assert!((end.anchor.x - 70.).abs() <= 0.01, "{handles:?}");
-    } else {
-        assert!(handles.start.anchor.x >= -0.5);
-        assert!(end.anchor.x > handles.start.anchor.x && end.anchor.x < 100.);
-    }
+    assert!((handles.start.anchor.x - 0.).abs() <= 0.01, "{handles:?}");
+    assert!((end.anchor.x - 70.).abs() <= 0.01, "{handles:?}");
 }
 
 #[test]
@@ -112,11 +103,8 @@ fn assert_projected_editable_handles(perspective: f64, selection: TextSelection)
     const START: Color = Color::rgba(255, 80, 45, 255);
     const END: Color = Color::rgba(44, 78, 230, 255);
 
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FAMILY: &str = "Pinned editable projected handles";
-    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let controller = TextEditingController::with_text("abcdefghij");
     controller.set_selection(selection);
     let focus = FocusNode::new();
@@ -204,7 +192,7 @@ fn assert_projected_editable_handles(perspective: f64, selection: TextSelection)
 
         let mut transforms = Vec::new();
         let mut draws = Vec::new();
-        for (index, command) in paint.commands().iter().enumerate() {
+        for (index, command) in paint.expanded().commands().iter().enumerate() {
             match command {
                 PaintCommand::PushTransform { transform } => transforms.push(*transform),
                 PaintCommand::PopTransform => {
