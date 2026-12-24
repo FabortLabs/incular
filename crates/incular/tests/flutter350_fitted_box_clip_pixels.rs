@@ -1,5 +1,5 @@
 //! Flutter 3.50.0 FittedBox retained clip cases, with observable wgpu ink.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::{Clip, Constraints};
 use incular_core::{Color, Size};

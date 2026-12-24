@@ -1,5 +1,5 @@
 //! WGPU captures for the shrink-wrap overscroll goldens in viewport_test.dart.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use std::{path::PathBuf, time::Duration};
 

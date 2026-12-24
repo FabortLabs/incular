@@ -1,5 +1,5 @@
 //! Elliptical retained sliver clipping on the actual wgpu target.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::{Clip, Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};

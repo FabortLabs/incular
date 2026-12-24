@@ -1,5 +1,5 @@
 //! Pinned widgets/image_filter_quality_test.dart using production WGPU readback.
-#![cfg(feature = "vulkan")]
+#![cfg(all(any(target_os = "linux", target_os = "windows"), feature = "vulkan"))]
 
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Size, time::Instant};

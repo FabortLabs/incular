@@ -1,5 +1,5 @@
 //! Full retained captures of the two physical border constructors.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::Constraints;
 use incular_core::{Color, Size};

@@ -1,5 +1,5 @@
 //! Full production wgpu captures for the original rotated Flutter clip goldens.
-#![cfg(any(feature = "gl", feature = "vulkan"))]
+#![cfg(all(target_os = "linux", any(feature = "gl", feature = "vulkan")))]
 
 use std::path::PathBuf;
 

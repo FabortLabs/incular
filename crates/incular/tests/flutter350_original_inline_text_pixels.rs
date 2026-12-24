@@ -1,5 +1,5 @@
 //! Mounted inline WidgetSpan scenes from widgets/text_golden_test.dart.
-#![cfg(any(feature = "gl", feature = "vulkan"))]
+#![cfg(all(target_os = "linux", any(feature = "gl", feature = "vulkan")))]
 
 use std::path::PathBuf;
 

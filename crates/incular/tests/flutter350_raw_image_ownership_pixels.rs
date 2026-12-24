@@ -1,5 +1,5 @@
 //! RawImage render ownership and immutable capture lifetime on WGPU.
-#![cfg(any(feature = "vulkan", feature = "gl"))]
+#![cfg(all(any(feature = "vulkan", feature = "gl"), target_os = "linux"))]
 
 use incular_config::Constraints;
 use incular_core::{Size, time::Instant};

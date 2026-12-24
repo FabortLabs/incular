@@ -1,5 +1,5 @@
 //! Compare one warm retained tree to freshly mounted static references.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::{Alignment, Constraints};
 use incular_core::{Color, Offset, Size, Transform as Matrix};

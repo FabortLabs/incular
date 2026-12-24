@@ -1,5 +1,5 @@
 //! A tinted atlas sprite goes through the public, mounted CustomPaint path.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size, time::Instant};

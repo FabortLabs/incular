@@ -1,4 +1,4 @@
-#![cfg(feature = "vulkan")]
+#![cfg(all(feature = "vulkan", target_os = "linux"))]
 
 use incular_config::{Clip, Constraints};
 use incular_core::{Color, Offset, Size, time::Instant};

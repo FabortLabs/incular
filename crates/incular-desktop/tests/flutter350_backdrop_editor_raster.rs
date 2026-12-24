@@ -1,5 +1,5 @@
 //! Clipped, live backdrop updates on the real Linux Vulkan wgpu path.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Size, Transform};

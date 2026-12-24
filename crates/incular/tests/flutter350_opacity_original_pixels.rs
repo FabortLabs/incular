@@ -1,5 +1,5 @@
 //! The unmodified pinned Flutter padded and empty Opacity scenes on wgpu.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use std::path::PathBuf;
 

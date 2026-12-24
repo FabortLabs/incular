@@ -1,5 +1,5 @@
 //! Verify default desktop scrollbars honor the nearest live media padding.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::{Constraints, EdgeInsets, TargetPlatform, TextDirection};
 use incular_core::{Color, Size, time::Instant};

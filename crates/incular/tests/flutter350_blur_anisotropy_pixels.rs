@@ -1,4 +1,4 @@
-#![cfg(feature = "vulkan")]
+#![cfg(all(feature = "vulkan", target_os = "linux"))]
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};

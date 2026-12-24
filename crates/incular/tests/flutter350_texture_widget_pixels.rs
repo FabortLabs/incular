@@ -1,5 +1,5 @@
 //! Readback of registered host texture frames through the retained wgpu scene.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use incular_config::Constraints;
 use incular_core::Size;

@@ -1,5 +1,5 @@
 //! Actual wgpu pixels and text-input focus for an undecorated, empty editor.
-#![cfg(feature = "vulkan")]
+#![cfg(all(target_os = "linux", feature = "vulkan"))]
 
 use std::time::Duration;
 

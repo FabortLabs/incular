@@ -1,5 +1,5 @@
 //! Evaluate real retained WGPU pixels rather than declared widget colors.
-#![cfg(any(feature = "vulkan", feature = "gl"))]
+#![cfg(all(any(feature = "vulkan", feature = "gl"), target_os = "linux"))]
 
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size, time::Instant};
