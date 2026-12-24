@@ -340,6 +340,15 @@ pub struct HardwareKeyHandlerError {
     pub payload: Box<dyn Any + Send + 'static>,
 }
 
+/// A field that hides its text asks for a password keyboard.
+fn keyboard_input_type(field: &incular_widgets::TextFieldInputSnapshot) -> TextInputType {
+    if field.obscure_text && field.input_type == TextInputType::Text {
+        TextInputType::Password
+    } else {
+        field.input_type
+    }
+}
+
 fn resolve_text_input_action(
     hint: TextInputActionHint,
     input_type: TextInputType,
@@ -5621,16 +5630,10 @@ impl Runtime {
             MountedTextInputConnection { client, target }
         });
         let client = connection.client;
-        let input_type = snapshot.input_type;
-        let action = resolve_text_input_action(snapshot.input_action, input_type);
         let configuration = TextInputConfiguration {
             client,
-            input_type: if snapshot.obscure_text && input_type == TextInputType::Text {
-                TextInputType::Password
-            } else {
-                input_type
-            },
-            action,
+            input_type: keyboard_input_type(&snapshot),
+            action: resolve_text_input_action(snapshot.input_action, snapshot.input_type),
             multiline: snapshot.multiline,
             enabled: snapshot.enabled,
             read_only: snapshot.read_only,

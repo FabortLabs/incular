@@ -40,6 +40,7 @@ use incular_core::{
     time::{Duration, Instant},
 };
 use incular_host::HostSurface;
+use incular_platform::autofill::{AutofillField, AutofillFieldId};
 use incular_platform::{
     AppLifecycleState, CapabilitySupport, Clipboard, FlutterFloatingCursorPoint,
     KeyboardInputSource, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
@@ -417,6 +418,21 @@ impl MobileEngine {
             self.application
                 .update_window_floating_cursor(window.id, point)
         })
+    }
+
+    /// The fields of the form being filled in, for a password manager.
+    #[must_use]
+    pub fn autofill_fields(&self) -> Vec<AutofillField> {
+        self.window.as_ref().map_or_else(Vec::new, |window| {
+            self.application.window_autofill_fields(window.id)
+        })
+    }
+
+    /// Takes the texts a password manager filled in.
+    pub fn autofill(&mut self, values: Vec<(AutofillFieldId, String)>) {
+        if let Some(window) = &self.window {
+            self.application.autofill_window(window.id, values);
+        }
     }
 
     /// The system made an earlier field's input view active again. Returns

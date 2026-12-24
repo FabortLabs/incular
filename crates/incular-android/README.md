@@ -40,6 +40,8 @@ Android platform integration for Incular.
   mirror, and the runtime rejects late edits or actions from its old client.
   Hardware keys go to key handlers and fields; copy and paste use the
   system clipboard.
+- Password managers see each field of the focused `AutofillGroup` as a virtual
+  view (`AutofillFields`), fill them together and offer to save them.
 - The status and navigation bar icons and colours follow `SystemUiOverlayStyle`:
   the style set on a window, or the annotation at the bar, is applied through
   `IncularNative.setSystemUiOverlayStyle` (API 30+ `WindowInsetsController`,

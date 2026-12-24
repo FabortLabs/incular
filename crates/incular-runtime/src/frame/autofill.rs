@@ -6,8 +6,8 @@ use incular_platform::{
     FlutterTextInputConfiguration, FlutterTextInputControlUpdate, FlutterTextInputControls,
     FlutterTextInputControlsError, TextInputClientId, TextInputState,
     autofill::{
-        AutofillConfiguration, AutofillEditingValue, AutofillFieldConfiguration,
-        AutofillMessageError, AutofillSelectionAffinity, FlutterAutofillScope,
+        AutofillConfiguration, AutofillEditingValue, AutofillField, AutofillFieldConfiguration,
+        AutofillFieldId, AutofillMessageError, AutofillSelectionAffinity, FlutterAutofillScope,
     },
 };
 use incular_text::{
@@ -17,7 +17,7 @@ use incular_text::{
 use incular_widgets::{TextFieldInputSnapshot, internal::ElementId};
 use serde_json::{Map, Value};
 
-use super::{Runtime, resolve_text_input_action};
+use super::{Runtime, keyboard_input_type, resolve_text_input_action};
 
 impl incular_platform::FlutterMountedScribbleTargets for Runtime {
     fn has_scribble_target(&self, id: &str) -> bool {
@@ -371,6 +371,93 @@ impl Runtime {
             }
             ready.push((id, controller, native));
         }
+        Ok(self.apply_autofill_edits(active, ready, true))
+    }
+
+    /// The fields a password manager may fill while the focused one has the
+    /// keyboard: those of its form, or only itself outside of one. Empty if
+    /// the focused field does not take part.
+    #[must_use]
+    pub fn autofill_fields(&self) -> Vec<AutofillField> {
+        let Some(active) = self.autofill_active_field() else {
+            return Vec::new();
+        };
+        let grouped = self.tree.autofill_scope(active).is_some();
+        self.autofill_form(active)
+            .into_iter()
+            .filter_map(|id| {
+                let field = self.tree.text_field_input_snapshot(id)?;
+                Some(AutofillField {
+                    id: AutofillFieldId(field.client_id),
+                    client: self
+                        .text_input_client
+                        .filter(|client| client.target == id)
+                        .map(|client| client.client),
+                    grouped,
+                    input_type: keyboard_input_type(&field),
+                    obscure_text: field.obscure_text,
+                    traits: field.traits,
+                    placeholder: self.tree.text_field_placeholder(id).map(str::to_owned),
+                    text: field.text,
+                    bounds: field.bounds,
+                })
+            })
+            .collect()
+    }
+
+    /// Takes the texts a password manager filled in, as if they were typed.
+    /// The focus stays. Returns how many of the fields took theirs.
+    pub fn autofill(&mut self, values: Vec<(AutofillFieldId, String)>) -> usize {
+        let Some(active) = self.autofill_active_field() else {
+            return 0;
+        };
+        let form = self.autofill_form(active);
+        let ready = values
+            .into_iter()
+            .filter_map(|(field, text)| {
+                let id = form.iter().copied().find(|&id| {
+                    self.tree.text_field_client_id(id) == Some(field.0)
+                        && self.tree.text_field_is_editable(id)
+                })?;
+                let edit = EditableAutofillValue {
+                    selection_is_set: true,
+                    affinity: TextAffinity::Downstream,
+                    selection_is_directional: false,
+                    interior_units: None,
+                    value: TextEditingValue::new(text),
+                };
+                Some((id, self.tree.text_controller(id)?, edit))
+            })
+            .collect();
+        self.apply_autofill_edits(active, ready, false)
+    }
+
+    /// The field with the keyboard, if it takes part in autofill.
+    fn autofill_active_field(&self) -> Option<ElementId> {
+        let active = self.text_input_client?.target;
+        let hints = |id| {
+            self.tree
+                .text_field_input_snapshot(id)?
+                .traits
+                .autofill_hints
+        };
+        (self.focused == Some(active) && hints(active).is_some()).then_some(active)
+    }
+
+    fn autofill_form(&self, active: ElementId) -> Vec<ElementId> {
+        self.tree
+            .autofill_scope(active)
+            .map_or_else(|| vec![active], |scope| self.tree.autofill_clients(scope))
+    }
+
+    /// `host_has_it` tells that the host's copy of the active field already
+    /// has its new value, which otherwise goes out with the next frame.
+    fn apply_autofill_edits(
+        &mut self,
+        active: ElementId,
+        ready: Vec<(ElementId, TextEditingController, EditableAutofillValue)>,
+        host_has_it: bool,
+    ) -> usize {
         let count = ready.len();
         for (id, controller, native) in ready {
             if id == active {
@@ -381,12 +468,14 @@ impl Runtime {
                 if changed {
                     self.hide_text_field_overlays(id);
                 }
-                self.record_remote_input(TextInputState {
-                    text: native.value.text.as_str().into(),
-                    selection_start: native.value.selection.base,
-                    selection_end: native.value.selection.extent,
-                    composing: native.value.composing.map(|r| (r.start, r.end)),
-                });
+                if host_has_it {
+                    self.record_remote_input(TextInputState {
+                        text: native.value.text.as_str().into(),
+                        selection_start: native.value.selection.base,
+                        selection_end: native.value.selection.extent,
+                        composing: native.value.composing.map(|r| (r.start, r.end)),
+                    });
+                }
             }
             controller.apply_platform_editing_value_with_interior_caret(
                 native.value,
@@ -400,7 +489,7 @@ impl Runtime {
         if count > 0 {
             self.request_frame();
         }
-        Ok(count)
+        count
     }
 
     fn flutter_autofill_field(

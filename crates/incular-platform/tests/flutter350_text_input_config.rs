@@ -294,3 +294,19 @@ fn native_keyboard_roles_use_flutter_none_search_and_twitter_mappings() {
         assert_eq!(input.uses_system_keyboard(), soft);
     }
 }
+
+#[test]
+fn android_autofill_hints_have_androids_names() {
+    use incular_platform::flutter_android_autofill_hint as android;
+    for (hint, name) in [
+        ("email", "emailAddress"),
+        ("oneTimeCode", "smsOTPCode"),
+        ("givenName", "personGivenName"),
+        ("telephoneNumber", "phoneNumber"),
+        ("username", "username"),
+        ("newPassword", "newPassword"),
+        ("something of the app's own", "something of the app's own"),
+    ] {
+        assert_eq!(android(hint), name);
+    }
+}

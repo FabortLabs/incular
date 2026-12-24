@@ -10,9 +10,12 @@ import android.os.LocaleList
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
+import android.util.SparseArray
 import android.view.KeyEvent
 import android.view.SurfaceView
+import android.view.ViewStructure
 import android.view.accessibility.AccessibilityNodeProvider
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
@@ -34,6 +37,7 @@ import java.io.IOException
  */
 internal class IncularInputView(context: Context) : SurfaceView(context) {
     internal val accessibility = AccessibilityBridge(this)
+    internal val autofill = AutofillFields(this)
     private val imm = context.getSystemService(InputMethodManager::class.java)
     private var inputType = InputType.TYPE_NULL
     private var imeOptions = 0
@@ -103,6 +107,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         setMirror(frameworkMirror(text, selStart, selEnd, compStart, compEnd))
         requestFocus()
         imm.restartInput(this)
+        autofill.attach()
     }
 
     /** The app changed the field (`TextInput.setEditingState`). */
@@ -117,6 +122,7 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
             notify = { changed ->
                 reportSelection()
                 if (changed) editingStateChanged()
+                autofill.textChanged(text)
             },
         )
     }
@@ -125,14 +131,17 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
         if (client == null) return
         requestFocus()
         imm.showSoftInput(this, 0)
+        autofill.enter()
     }
 
     /** Hides the keyboard; [detach] also ends the field's input session (`TextInput.clearClient`). */
     fun hide(detach: Boolean) {
         // A native view that took the focus over has the keyboard now.
         if (!PlatformViewHost.hasFocus) imm.hideSoftInputFromWindow(windowToken, 0)
+        if (!detach) autofill.leave()
         if (detach && client != null) {
             client = null
+            autofill.detach()
             languageTags = null
             contentTypes = null
             retireConnection()
@@ -209,6 +218,13 @@ internal class IncularInputView(context: Context) : SurfaceView(context) {
             if (composing) compEnd else -1,
         )
     }
+
+    override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        super.onProvideAutofillVirtualStructure(structure, flags)
+        autofill.describe(structure)
+    }
+
+    override fun autofill(values: SparseArray<AutofillValue>) = autofill.fill(values)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         forwardKey(event, true) || super.onKeyDown(keyCode, event)
@@ -447,8 +463,10 @@ internal class IncularInputConnection(
         if (!active()) return
         val state = mirrorState()
         if (state == view.reported) return
+        val changed = state.text != view.reported?.text
         view.reported = state
         view.reportSelection()
+        if (changed) view.autofill.textChanged(state.text)
         view.editingStateChanged()
         IncularNative.nativeEditingState(client, state.text, state.selStart, state.selEnd, state.compStart, state.compEnd)
     }

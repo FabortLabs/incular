@@ -4,8 +4,10 @@ use std::fmt;
 
 use serde_json::{Map, Value, json};
 
+use incular_core::Rect;
+
 use crate::{
-    TextInputClientId,
+    TextInputClientId, TextInputTraits, TextInputType,
     message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
 
@@ -377,6 +379,29 @@ pub enum AutofillMessageError {
     Codec(#[from] JsonMethodCodecError),
     #[error("malformed autofill message field: {0}")]
     InvalidField(&'static str),
+}
+
+/// A mounted field for as long as it is mounted. A [`TextInputClientId`]
+/// names a connection instead, of which a field may have several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AutofillFieldId(pub u64);
+
+/// A field of the form that has the keyboard, for a native password manager.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutofillField {
+    pub id: AutofillFieldId,
+    /// The connection of the field with the keyboard, if this is the one.
+    pub client: Option<TextInputClientId>,
+    /// Whether it belongs to a group, whose values may be saved together.
+    pub grouped: bool,
+    pub input_type: TextInputType,
+    pub obscure_text: bool,
+    pub traits: TextInputTraits,
+    /// What the field shows while it is empty.
+    pub placeholder: Option<String>,
+    pub text: std::sync::Arc<str>,
+    /// Where the field is in the window, in logical pixels.
+    pub bounds: Rect,
 }
 
 /// One field's complete text input options and its autofill snapshot.

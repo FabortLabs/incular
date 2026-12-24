@@ -110,6 +110,16 @@ internal object IncularNative {
     /** A picture from the keyboard; returns whether the field took it. */
     @JvmStatic external fun nativeKeyboardContent(client: Long, mimeType: String, uri: String, data: ByteArray): Boolean
 
+    /** Names the fields a password manager may fill, through [addAutofillField]. */
+    @JvmStatic external fun nativeAutofillFields()
+
+    /** Fills one of those fields. */
+    @JvmStatic external fun nativeAutofill(field: Long, text: String)
+
+    @JvmStatic fun addAutofillField(id: Long, active: Boolean, hints: String, placeholder: String?, text: String, left: Int, top: Int, right: Int, bottom: Int) {
+        input?.autofill?.add(id, active, hints, placeholder, text, Rect(left, top, right, bottom))
+    }
+
     /** Whether anything listens to accessibility events, and whether a finger explores the screen. */
     @JvmStatic external fun nativeAccessibilityState(enabled: Boolean, exploresTouch: Boolean)
 

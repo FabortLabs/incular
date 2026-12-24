@@ -558,3 +558,72 @@ fn the_next_tagged_packet_follows_a_focused_editor_through_late_keyed_adoption()
     assert!(!a_focus.has_focus() && !b_focus.has_focus());
     runtime.tree().verify_invariants().unwrap();
 }
+
+/// A form with a name, a password and a field outside of it.
+fn sign_in() -> (Runtime, [TextEditingController; 3], [FocusNode; 3]) {
+    let controllers: [_; 3] = std::array::from_fn(|_| TextEditingController::new());
+    let focuses: [_; 3] = std::array::from_fn(|_| FocusNode::new());
+    let editor = |at: usize, hint| field(&controllers[at], &focuses[at], hint);
+    let mut runtime = Runtime::new(
+        Column::new([
+            Widget::from(AutofillGroup::new(Column::new([
+                editor(0, Some("username")).placeholder("Your name"),
+                editor(1, Some("password")).obscure_text(true),
+            ]))),
+            editor(2, None).into(),
+        ])
+        .into(),
+    )
+    .unwrap();
+    runtime.run_frame(limits()).unwrap();
+    (runtime, controllers, focuses)
+}
+
+#[test]
+fn a_password_manager_sees_and_fills_the_form_of_the_focused_field() {
+    use incular_platform::TextInputCommand;
+
+    let (mut runtime, [name, password, _], [first, second, outside]) = sign_in();
+    assert!(
+        runtime.autofill_fields().is_empty(),
+        "nothing has the focus"
+    );
+
+    first.request_focus();
+    runtime.run_frame(limits()).unwrap();
+    let fields = runtime.autofill_fields();
+    let [user, secret] = &fields[..] else {
+        panic!("{fields:?}");
+    };
+    assert_eq!(user.traits.autofill_hints.as_deref().unwrap(), ["username"]);
+    assert_eq!(user.placeholder.as_deref(), Some("Your name"));
+    assert!(user.client.is_some() && !user.obscure_text);
+    assert!(secret.client.is_none() && secret.obscure_text);
+    assert!(user.grouped && secret.grouped);
+    assert!(secret.bounds.origin.y > user.bounds.origin.y);
+
+    let _ = runtime.take_text_input_commands();
+    let filled = runtime.autofill(vec![
+        (user.id, "robin".into()),
+        (secret.id, "hunter2".into()),
+    ]);
+    assert_eq!(filled, 2);
+    assert_eq!((&*name.text(), &*password.text()), ("robin", "hunter2"));
+    assert!(first.has_focus() && !second.has_focus());
+    runtime.run_frame(limits()).unwrap();
+    let commands = runtime.take_text_input_commands();
+    assert!(
+        commands.iter().any(|command| matches!(
+            command,
+            TextInputCommand::Update { state, .. } if &*state.text == "robin"
+        )),
+        "the keyboard hears of its field's new text: {commands:?}"
+    );
+
+    let user = user.id;
+    outside.request_focus();
+    runtime.run_frame(limits()).unwrap();
+    assert!(runtime.autofill_fields().is_empty(), "it has no hints");
+    assert_eq!(runtime.autofill(vec![(user, "late".into())]), 0);
+    assert_eq!(name.text(), "robin");
+}

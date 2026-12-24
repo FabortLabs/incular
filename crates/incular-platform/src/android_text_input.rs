@@ -2,6 +2,38 @@
 
 use crate::{TextCapitalization, TextInputConfiguration, TextInputType};
 
+/// Android's name for one of Flutter's autofill hints. Android takes a name it
+/// does not know as it is.
+#[must_use]
+pub fn flutter_android_autofill_hint(hint: &str) -> &str {
+    match hint {
+        "addressCity" => "addressLocality",
+        "addressState" => "addressRegion",
+        "birthday" => "birthDateFull",
+        "birthdayDay" => "birthDateDay",
+        "birthdayMonth" => "birthDateMonth",
+        "birthdayYear" => "birthDateYear",
+        "countryName" => "addressCountry",
+        "email" => "emailAddress",
+        "familyName" => "personFamilyName",
+        "fullStreetAddress" => "streetAddress",
+        "givenName" => "personGivenName",
+        "middleInitial" => "personMiddleInitial",
+        "middleName" => "personMiddleName",
+        "name" => "personName",
+        "namePrefix" => "personNamePrefix",
+        "nameSuffix" => "personNameSuffix",
+        "oneTimeCode" => "smsOTPCode",
+        "postalAddressExtended" => "extendedAddress",
+        "postalAddressExtendedPostalCode" => "extendedPostalCode",
+        "telephoneNumber" => "phoneNumber",
+        "telephoneNumberCountryCode" => "phoneCountryCode",
+        "telephoneNumberDevice" => "phoneNumberDevice",
+        "telephoneNumberNational" => "phoneNational",
+        same => same,
+    }
+}
+
 /// Android's EditorInfo input type for this text input client.
 #[must_use]
 pub fn flutter_android_input_type(configuration: &TextInputConfiguration) -> i32 {

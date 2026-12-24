@@ -2338,6 +2338,29 @@ impl Application {
         .unwrap_or(false)
     }
 
+    /// The fields a password manager may fill in this window, see
+    /// [`Runtime::autofill_fields`].
+    #[must_use]
+    pub fn window_autofill_fields(
+        &self,
+        window_id: WindowId,
+    ) -> Vec<incular_platform::autofill::AutofillField> {
+        self.registry
+            .borrow()
+            .get(window_id)
+            .map_or_else(Vec::new, |record| record.runtime.autofill_fields())
+    }
+
+    /// Takes what a password manager filled in, see [`Runtime::autofill`].
+    pub fn autofill_window(
+        &mut self,
+        window_id: WindowId,
+        values: Vec<(incular_platform::autofill::AutofillFieldId, String)>,
+    ) -> usize {
+        self.with_window_mut(window_id, |record| record.runtime.autofill(values))
+            .unwrap_or(0)
+    }
+
     /// Offers iOS's Live Text (typing from the camera) in the text menu of
     /// this window's fields. `start` opens it for the attached field.
     #[doc(hidden)]

@@ -54,7 +54,7 @@ mod flutter_text_input_style;
 mod flutter_text_selection_actions;
 mod haptic_feedback;
 mod keyboard_inserted_content;
-pub use android_text_input::flutter_android_input_type;
+pub use android_text_input::{flutter_android_autofill_hint, flutter_android_input_type};
 pub use flutter_text_input_config::FlutterTextInputConfiguration;
 pub use flutter_text_input_controls::{
     FlutterSelectionRect, FlutterTextInputClientEvent, FlutterTextInputControl,

@@ -17,6 +17,7 @@ use incular_platform::{
     DataTransfer, KeyboardInputSource, KeyboardInsertedContent, PlatformEvent, TextInputAction,
     TextInputClientId, TextInputCommand, TextInputConfiguration, TextInputState, TextInputType,
     TransferData, TransferFormat, TransferFormatCapabilities, TransferReadRequest,
+    autofill::AutofillFieldId, flutter_android_autofill_hint,
 };
 use jni_sys::{JNIEnv, jboolean, jbyteArray, jclass, jint, jlong, jstring};
 use std::cell::Cell;
@@ -214,6 +215,59 @@ pub(super) extern "system" fn native_editing_state(
             .engine
             .platform_event(PlatformEvent::TextEditingStateForClient { client, state });
     });
+}
+
+/// Names the fields of the form being filled in to Kotlin, which shows them
+/// to the password manager.
+pub(super) extern "system" fn native_autofill_fields(_env: *mut JNIEnv, _class: jclass) {
+    let mut fields = Vec::new();
+    let mut density = 1.0;
+    super::with_shell(|shell| {
+        fields = shell.engine.autofill_fields();
+        density = shell.density;
+    });
+    for field in fields {
+        let hints = field
+            .traits
+            .autofill_hints
+            .unwrap_or_default()
+            .iter()
+            .map(|hint| flutter_android_autofill_hint(hint))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let pixels = |logical: f32| Arg::Int((logical * density).round() as i32);
+        let corner = field.bounds.origin;
+        java::call_void(
+            c"addAutofillField",
+            c"(JZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IIII)V",
+            &[
+                Arg::Long(jlong::from_ne_bytes(field.id.0.to_ne_bytes())),
+                Arg::Bool(field.client.is_some()),
+                Arg::Str(&hints),
+                Arg::OptionalStr(field.placeholder.as_deref()),
+                Arg::Str(&field.text),
+                pixels(corner.x),
+                pixels(corner.y),
+                pixels(corner.x + field.bounds.size.width),
+                pixels(corner.y + field.bounds.size.height),
+            ],
+        );
+    }
+}
+
+/// The password manager filled a field in.
+pub(super) extern "system" fn native_autofill(
+    env: *mut JNIEnv,
+    _class: jclass,
+    field: jlong,
+    text: jstring,
+) {
+    // SAFETY: JNI passes a valid env and a local `String` reference.
+    let Some(text) = (unsafe { java::string_from_java(env, text) }) else {
+        return;
+    };
+    let field = AutofillFieldId(u64::from_ne_bytes(field.to_ne_bytes()));
+    super::with_shell(|shell| shell.engine.autofill(vec![(field, text)]));
 }
 
 /// A picture the user picked in the keyboard. Returns whether the field took

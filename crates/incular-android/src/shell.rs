@@ -806,6 +806,16 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             text_input::native_keyboard_content as *mut c_void,
         ),
         method(
+            c"nativeAutofillFields",
+            c"()V",
+            text_input::native_autofill_fields as *mut c_void,
+        ),
+        method(
+            c"nativeAutofill",
+            c"(JLjava/lang/String;)V",
+            text_input::native_autofill as *mut c_void,
+        ),
+        method(
             c"nativeAccessibilityState",
             c"(ZZ)V",
             accessibility::native_state as *mut c_void,
