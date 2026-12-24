@@ -297,7 +297,7 @@ fn fail_after_image_widget_is_removed(had_builder: bool, remove_builder_first: b
     let reports: Rc<RefCell<Vec<ImageError>>> = Rc::default();
     completer.set_unhandled_error_reporter({
         let reports = reports.clone();
-        move |error| reports.borrow_mut().push(error)
+        move |error, _| reports.borrow_mut().push(error)
     });
     let image = Image::provider(provider.clone());
     let mut harness = Harness::new(Center::new(if had_builder {

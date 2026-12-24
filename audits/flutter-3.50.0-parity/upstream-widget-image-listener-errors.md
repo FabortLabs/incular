@@ -17,10 +17,11 @@ handoff, not a mock of the dispatch logic.
   matching image callback's registration; removing an exact duplicate
   removes only the earliest one.
 
-The first five references additionally require the original throw-site
-stack trace with the error. Incular's stream passes its typed error
-unchanged but has no corresponding throw-site stack metadata, so those
-cases are recorded as compared mismatches, not full matches.
+The first five references additionally require the stack trace that the
+provider reported with the error. `ImageStreamCompleter::fail_with_stack`
+takes one, and it reaches the error listeners, a late listener's replay and
+the unhandled-error reporter unchanged, so all six are matches. Incular's
+own loaders report typed errors without a trace: Rust errors carry none.
 
 Native controls cover a removed tuple's progress subscription,
 reentrant removal during synchronous frame delivery, handoff report

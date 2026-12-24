@@ -12,7 +12,8 @@ use crate::{
 
 pub type ImageListener = Rc<dyn Fn(ImageInfo, bool)>;
 pub type ImageChunkListener = Rc<dyn Fn(ImageChunkEvent)>;
-pub type ImageErrorListener = Rc<dyn Fn(ImageError)>;
+/// Receives a failure and, when its reporter supplied one, the stack trace.
+pub type ImageErrorListener = Rc<dyn Fn(ImageError, Option<Rc<str>>)>;
 
 /// A reusable group of image, chunk and error handlers.
 ///
@@ -192,7 +193,7 @@ impl ImageStream {
                     }
                     Err(error) => {
                         if let Some(handle) = on_error {
-                            handle(error);
+                            handle(error, source.error_stack());
                         }
                     }
                 }
@@ -234,7 +235,7 @@ impl ImagePlayback {
                 Ok(image) => on_image(image, synchronous),
                 Err(error) => {
                     if let Some(handle) = &on_error {
-                        handle(error);
+                        handle(error, None);
                     }
                 }
             },

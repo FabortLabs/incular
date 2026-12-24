@@ -197,7 +197,7 @@ fn verify_background_packets(packet_bytes: usize) {
                 trace.borrow_mut().push(event);
             }
         }))
-        .on_error(Rc::new(|error| panic!("unexpected failure: {error}"))),
+        .on_error(Rc::new(|error, _| panic!("unexpected failure: {error}"))),
     );
 
     let deadline = Instant::now() + Duration::from_secs(3);

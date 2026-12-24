@@ -32,16 +32,18 @@ impl PrecacheLease {
     }
 }
 
-fn report_error(on_error: Option<&ImageErrorListener>, error: ImageError) {
+fn report_error(on_error: Option<&ImageErrorListener>, error: ImageError, stack: Option<Rc<str>>) {
     if let Some(callback) = on_error {
-        callback(error);
+        callback(error, stack);
     } else {
-        FlutterError::report_error(
-            &FlutterErrorDetails::new(error.to_string())
-                .library("image resource service")
-                .context(ErrorDescription::new("image failed to precache"))
-                .silent(true),
-        );
+        let details = FlutterErrorDetails::new(error.to_string())
+            .library("image resource service")
+            .context(ErrorDescription::new("image failed to precache"))
+            .silent(true);
+        FlutterError::report_error(&match stack {
+            Some(stack) => details.stack(&*stack),
+            None => details,
+        });
     }
 }
 
@@ -50,7 +52,8 @@ fn report_error(on_error: Option<&ImageErrorListener>, error: ImageError) {
 /// resolution stays live until the end of the next frame, giving a
 /// mounted image time to join the same stream. This does not schedule a
 /// new frame. Failure releases the listener immediately; an error callback
-/// receives the original typed error, otherwise the framework reports it.
+/// receives the original typed error and its stack trace, if there is one;
+/// otherwise the framework reports them.
 #[must_use]
 pub fn precache_image(
     provider: impl ImageProvider,
@@ -63,7 +66,7 @@ pub fn precache_image(
     let (future, completer) = UiFuture::pending();
     if let ImageLoadState::Failed(error) = stream.untracked_state() {
         completer.complete(());
-        report_error(on_error.as_ref(), error);
+        report_error(on_error.as_ref(), error, stream.error_stack());
         return future;
     }
 
@@ -86,13 +89,13 @@ pub fn precache_image(
         });
         done.complete(());
     }))
-    .on_error(Rc::new(move |error| {
+    .on_error(Rc::new(move |error, stack| {
         let Some(lease) = failure.upgrade().filter(|lease| lease.settle()) else {
             return;
         };
         lease.release();
         completer.complete(());
-        report_error(on_error.as_ref(), error);
+        report_error(on_error.as_ref(), error, stack);
     }));
 
     let subscription = stream.listen(listener);

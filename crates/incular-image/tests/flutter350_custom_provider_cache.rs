@@ -90,7 +90,7 @@ fn a_custom_provider_listener_evicts_its_failed_pending_key_and_can_retry() {
             let cache = cache.clone();
             let failure = failure.clone();
             let calls = calls.clone();
-            Rc::new(move |error| {
+            Rc::new(move |error, _| {
                 assert_eq!(error, failure);
                 assert!(cache.status(&1).pending);
                 assert!(!cache.status(&1).keep_alive);

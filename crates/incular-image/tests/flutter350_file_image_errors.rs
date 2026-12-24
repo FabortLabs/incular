@@ -61,7 +61,7 @@ fn an_empty_file_reports_the_path_instead_of_a_corrupt_image_error() {
     let _observer = stream.listen(
         ImageStreamListener::new(Rc::new(|_, _| panic!("an empty file has no frame"))).on_error({
             let seen = seen.clone();
-            Rc::new(move |error| seen.borrow_mut().push(error.clone()))
+            Rc::new(move |error, _| seen.borrow_mut().push(error.clone()))
         }),
     );
     assert_eq!(seen.borrow().as_slice(), std::slice::from_ref(&err));
@@ -171,7 +171,7 @@ fn a_hosted_empty_file_is_pending_then_untracked_before_an_error_observer_retrie
         ImageStreamListener::new(Rc::new(|_, _| panic!("empty image has no frame"))).on_error({
             let seen = seen.clone();
             let provider = provider.clone();
-            Rc::new(move |error| {
+            Rc::new(move |error, _| {
                 *seen.borrow_mut() = Some((error.clone(), provider.cache_status()))
             })
         }),
@@ -321,7 +321,7 @@ fn failed_resized_decode_is_evicted_after_observers_without_touching_the_raw_key
             let provider = provider.clone();
             let first = first.clone();
             let cfg = cfg.clone();
-            Rc::new(move |_| seen.set(provider.resolve(&cfg) == first))
+            Rc::new(move |_, _| seen.set(provider.resolve(&cfg) == first))
         }),
     );
     complete_next_file_job(&queue);
@@ -398,7 +398,7 @@ fn hosted_direct_file_decoder_is_bypassed_for_an_empty_file() {
     let reported = Rc::new(RefCell::new(Vec::new()));
     empty.set_unhandled_error_reporter({
         let reported = reported.clone();
-        move |error| reported.borrow_mut().push(error)
+        move |error, _| reported.borrow_mut().push(error)
     });
     assert!(matches!(empty.state(), ImageLoadState::Loading(_)));
     assert_eq!(empty.debug_label().as_deref(), path.to_str());
@@ -481,7 +481,7 @@ fn a_direct_empty_file_evicts_the_warm_key_before_reporting_the_error() {
     failing.set_unhandled_error_reporter({
         let provider = provider.clone();
         let reported = reported.clone();
-        move |error| {
+        move |error, _| {
             *reported.borrow_mut() = Some((error, provider.cache_status()));
         }
     });

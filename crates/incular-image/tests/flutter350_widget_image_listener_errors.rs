@@ -1,41 +1,45 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{backtrace::Backtrace, cell::RefCell, rc::Rc};
 
 use incular_image::{
     ImageChunkEvent, ImageError, ImageHandle, ImageListener, ImageStream, ImageStreamCompleter,
     ImageStreamListener,
 };
 
+type Seen = Rc<RefCell<Vec<(ImageError, Option<Rc<str>>)>>>;
+
 struct Failure {
     source: ImageStream,
     completer: ImageStreamCompleter,
-    seen: Rc<RefCell<Vec<ImageError>>>,
-    reported: Rc<RefCell<Vec<ImageError>>>,
+    seen: Seen,
+    reported: Seen,
+    stack: Rc<str>,
     basic: ImageStreamListener,
 }
 
 impl Failure {
     fn new() -> Self {
         let (source, completer) = ImageStream::loading();
-        let reported = Rc::new(RefCell::new(Vec::new()));
+        let reported = Seen::default();
         completer.set_unhandled_error_reporter({
             let reported = reported.clone();
-            move |error| reported.borrow_mut().push(error)
+            move |error, stack| reported.borrow_mut().push((error, stack))
         });
         let basic = ImageStreamListener::new(Rc::new(|_, _| panic!("no successful frame")));
         Self {
             source,
             completer,
-            seen: Rc::new(RefCell::new(Vec::new())),
+            seen: Seen::default(),
             reported,
+            stack: Backtrace::force_capture().to_string().into(),
             basic,
         }
     }
 
     fn matching_listener(&self) -> ImageStreamListener {
         let seen = self.seen.clone();
-        self.basic
-            .clone()
-            .on_error(Rc::new(move |error| seen.borrow_mut().push(error)))
+        self.basic.clone().on_error(Rc::new(move |error, stack| {
+            seen.borrow_mut().push((error, stack));
+        }))
     }
 
     fn resolve(&self) -> ImageStream {
@@ -45,8 +49,13 @@ impl Failure {
     }
 
     fn fail(&self, calls: usize, reports: usize) {
-        let original = ImageError::Io("cannot resolve host".into());
-        assert!(self.completer.fail(original.clone()));
+        let error = ImageError::Io("cannot resolve host".into());
+        assert!(
+            self.completer
+                .fail_with_stack(error.clone(), self.stack.clone())
+        );
+        assert!(!self.completer.fail_with_stack(error.clone(), "too late"));
+        let original = (error, Some(self.stack.clone()));
         assert_eq!(*self.seen.borrow(), vec![original.clone(); calls]);
         assert_eq!(*self.reported.borrow(), vec![original; reports]);
     }
@@ -66,9 +75,27 @@ fn completed_failure_is_reported_once_and_replayed_to_a_later_listener() {
     let resolution = harness.resolve();
     harness.fail(0, 1);
     let _listener = resolution.listen(harness.matching_listener());
-    let expected = [ImageError::Io("cannot resolve host".into())];
+    let expected = [(
+        ImageError::Io("cannot resolve host".into()),
+        Some(harness.stack.clone()),
+    )];
     assert_eq!(*harness.seen.borrow(), expected);
     assert_eq!(*harness.reported.borrow(), expected);
+}
+
+/// Both a transformed stream that was waiting and one made after the failure
+/// pass the original stack on.
+#[test]
+fn a_transformed_stream_keeps_the_stack_of_its_source() {
+    let harness = Failure::new();
+    let waiting = harness.source.clone().map_image(Ok);
+    let _waiting = waiting.listen(harness.matching_listener());
+    harness.fail(1, 0);
+    let late = harness.source.clone().map_image(Ok);
+    let _late = late.listen(harness.matching_listener());
+    let seen = harness.seen.borrow();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0], seen[1]);
 }
 
 #[test]

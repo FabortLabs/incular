@@ -143,7 +143,7 @@ fn non_200_drains_and_evicts_raw_and_resized_pending_requests_before_delivery() 
                     let errors = errors.clone();
                     let loader = loader.clone();
                     let drained = drained.clone();
-                    move |error| {
+                    move |error, _| {
                         assert_eq!(
                             error,
                             ImageError::NetworkStatus {
@@ -210,7 +210,7 @@ fn a_socket_failure_is_untracked_at_delivery_and_the_next_resolution_retries() {
             let errors = errors.clone();
             let loader = loader.clone();
             let request = request.clone();
-            move |error| {
+            move |error, _| {
                 assert!(!loader.contains_request(&request));
                 errors.borrow_mut().push(error);
             }
@@ -329,14 +329,14 @@ fn identical_requests_use_only_their_selected_client_and_its_own_cache() {
     for (descriptor, error) in [(&first, error1), (&second, error2)] {
         let stream = descriptor.resolve(&configuration);
         let observed = Rc::new(RefCell::new(Vec::new()));
-        stream.set_unhandled_error_reporter(|error| {
+        stream.set_unhandled_error_reporter(|error, _| {
             panic!("the active listener should prevent a fallback report: {error}")
         });
         let _listener = stream.listen(
             ImageStreamListener::new(Rc::new(|_, _| panic!("the selected client failed")))
                 .on_error(Rc::new({
                     let observed = observed.clone();
-                    move |error| observed.borrow_mut().push(error)
+                    move |error, _| observed.borrow_mut().push(error)
                 })),
         );
         finish(&stream);
@@ -375,7 +375,7 @@ fn a_debug_scope_selects_the_other_client_without_reusing_the_original_cache() {
         let errors = errors.clone();
         let _listener = stream.listen(
             ImageStreamListener::new(Rc::new(|_, _| panic!("the selected client failed")))
-                .on_error(Rc::new(move |error| errors.borrow_mut().push(error))),
+                .on_error(Rc::new(move |error, _| errors.borrow_mut().push(error))),
         );
         finish(&stream);
     }

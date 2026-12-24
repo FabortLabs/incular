@@ -230,17 +230,20 @@ fn precache_resolves_even_on_error_and_calls_the_handler_after_detaching() {
             let listener = Rc::new({
                 let seen = seen.clone();
                 let stream = stream.clone();
-                move |error| {
+                move |error, stack| {
                     assert_eq!(stream.live_listener_count(), 0);
-                    seen.borrow_mut().push(error);
+                    seen.borrow_mut().push((error, stack));
                 }
             });
             let (_tree, future) = build_precache(Provided(stream.clone()), Some(listener));
             let error = ImageError::Io("cannot resolve host".into());
             assert_eq!(stream.live_listener_count(), 1);
-            assert!(completer.fail(error.clone()));
+            let stack: Rc<str> = std::backtrace::Backtrace::force_capture()
+                .to_string()
+                .into();
+            assert!(completer.fail_with_stack(error.clone(), stack.clone()));
             assert_eq!(future.outcome(), Some(Ok(())));
-            assert_eq!(*seen.borrow(), [error]);
+            assert_eq!(*seen.borrow(), [(error, Some(stack))]);
             assert_eq!(stream.live_listener_count(), 0);
             run_tasks();
         },

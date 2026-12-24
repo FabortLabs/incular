@@ -58,13 +58,15 @@ pub enum ImageLoadState {
 }
 
 type FrameMap = Box<dyn FnOnce(ImageHandle) -> Result<ImageHandle, ImageError>>;
-type UnhandledErrorReporter = Rc<dyn Fn(ImageError)>;
+type UnhandledErrorReporter = crate::ImageErrorListener;
 type LoadReceiver = oneshot::Receiver<Result<ImageHandle, ImageError>>;
 type FailureHook = Box<dyn FnOnce(&ImageError)>;
 
 #[derive(Default)]
-struct UnhandledImageErrors {
+struct ErrorPolicy {
     suppressed: Cell<bool>,
+    /// Where the current error happened, if its reporter said so.
+    stack: RefCell<Option<Rc<str>>>,
     reporter: RefCell<Option<UnhandledErrorReporter>>,
 }
 
@@ -75,7 +77,7 @@ struct StreamCell {
     pending_frames: OnceCell<PendingFrameListeners>,
     listener_groups: OnceCell<crate::listener::ListenerGroups>,
     chunks: OnceCell<ChunkListeners>,
-    unhandled_errors: OnceCell<UnhandledImageErrors>,
+    errors: OnceCell<ErrorPolicy>,
     completed: Cell<bool>,
     frames_published: Cell<u64>,
     source_frame_offset: Cell<u64>,
@@ -221,7 +223,7 @@ impl ImageStream {
                 pending_frames: OnceCell::new(),
                 listener_groups: OnceCell::new(),
                 chunks: OnceCell::new(),
-                unhandled_errors: OnceCell::new(),
+                errors: OnceCell::new(),
                 completed: Cell::new(completed),
                 frames_published: Cell::new(frames_published),
                 source_frame_offset: Cell::new(0),
@@ -259,11 +261,11 @@ impl ImageStream {
     /// Sets this stream's fallback error reporter. An active grouped
     /// listener with an error handler receives the failure instead.
     /// This does not change the failed state or other streams.
-    pub fn set_unhandled_error_reporter(&self, report: impl Fn(ImageError) + 'static) {
-        let policy = self
-            .cell
-            .unhandled_errors
-            .get_or_init(UnhandledImageErrors::default);
+    pub fn set_unhandled_error_reporter(
+        &self,
+        report: impl Fn(ImageError, Option<Rc<str>>) + 'static,
+    ) {
+        let policy = self.cell.errors.get_or_init(ErrorPolicy::default);
         let previous = policy.reporter.replace(Some(Rc::new(report)));
         drop(previous);
     }
@@ -448,7 +450,11 @@ impl ImageStream {
         if self.is_completed() {
             let mut mapped = match self.state() {
                 ImageLoadState::Ready(image) => Self::from_result(map(image)),
-                ImageLoadState::Failed(error) => Self::failed(error),
+                ImageLoadState::Failed(error) => {
+                    let mapped = Self::failed(error);
+                    mapped.set_error_stack(self.error_stack());
+                    mapped
+                }
                 ImageLoadState::Loading(_) => unreachable!("complete stream has an outcome"),
             };
             mapped.debug_label = self.debug_label();
@@ -552,10 +558,28 @@ impl ImageStream {
     pub fn suppress_unhandled_errors(&self) {
         let leaf = self.leaf();
         if !leaf.completed.get() {
-            leaf.unhandled_errors
-                .get_or_init(UnhandledImageErrors::default)
+            leaf.errors
+                .get_or_init(ErrorPolicy::default)
                 .suppressed
                 .set(true);
+        }
+    }
+
+    /// The stack trace given to [`ImageStreamCompleter::fail_with_stack`],
+    /// if the stream failed that way.
+    #[must_use]
+    pub fn error_stack(&self) -> Option<Rc<str>> {
+        let leaf = self.leaf();
+        leaf.errors.get()?.stack.borrow().clone()
+    }
+
+    fn set_error_stack(&self, stack: Option<Rc<str>>) {
+        if stack.is_some() {
+            self.cell
+                .errors
+                .get_or_init(ErrorPolicy::default)
+                .stack
+                .replace(stack);
         }
     }
 
@@ -636,7 +660,10 @@ impl ImageStream {
                         Ok(image) => ImageLoadState::Ready(image),
                         Err(error) => ImageLoadState::Failed(error),
                     },
-                    other => other,
+                    other => {
+                        self.set_error_stack(source.error_stack());
+                        other
+                    }
                 };
                 if let Some(label) = source.debug_label() {
                     let _ = self.cell.mapped_label.set(label);
@@ -687,20 +714,18 @@ impl ImageStream {
             .map_or_else(|| self.cell.completed.get(), |source| source.is_completed())
     }
 
-    fn unhandled_error_report(
-        &self,
-        state: &ImageLoadState,
-    ) -> Option<(UnhandledErrorReporter, ImageError)> {
-        match state {
-            ImageLoadState::Failed(error) => self
-                .cell
-                .unhandled_errors
-                .get()
-                .filter(|policy| !policy.suppressed.get())
-                .and_then(|policy| policy.reporter.borrow().clone())
-                .map(|report| (report, error.clone())),
-            _ => None,
-        }
+    fn unhandled_error_report(&self, state: &ImageLoadState) -> Option<impl FnOnce() + use<>> {
+        let ImageLoadState::Failed(error) = state else {
+            return None;
+        };
+        let policy = self
+            .cell
+            .errors
+            .get()
+            .filter(|policy| !policy.suppressed.get())?;
+        let report = policy.reporter.borrow().clone()?;
+        let (error, stack) = (error.clone(), policy.stack.borrow().clone());
+        Some(move || report(error, stack))
     }
 
     fn set(&self, state: ImageLoadState) -> bool {
@@ -733,8 +758,8 @@ impl ImageStream {
         let unhandled =
             unhandled.filter(|_| !listeners.iter().any(|binding| binding.handles_error));
         deliver_frames(listeners);
-        if let Some((report, error)) = unhandled {
-            report(error);
+        if let Some(report) = unhandled {
+            report();
         }
         true
     }
@@ -1015,8 +1040,8 @@ impl ImageFramePublisher {
                 if let Some(changes) = state.stream.cell.frame_changes.get() {
                     changes.notify();
                 }
-                if let Some((report, error)) = unhandled {
-                    report(error);
+                if let Some(report) = unhandled {
+                    report();
                 }
             } else {
                 state.stream.set(outcome);
@@ -1060,7 +1085,10 @@ impl ImageStreamCompleter {
     /// Sets the report destination for errors this completer encounters
     /// without an active grouped error callback. This is independent of
     /// the stream's typed failed state and does not redirect other streams.
-    pub fn set_unhandled_error_reporter(&self, report: impl Fn(ImageError) + 'static) {
+    pub fn set_unhandled_error_reporter(
+        &self,
+        report: impl Fn(ImageError, Option<Rc<str>>) + 'static,
+    ) {
         self.stream.set_unhandled_error_reporter(report);
     }
 
@@ -1079,6 +1107,17 @@ impl ImageStreamCompleter {
         self.stream.set(ImageLoadState::Failed(error))
     }
 
+    /// Like [`Self::fail`], with the stack trace of the failure. Error
+    /// listeners receive it with the error, also when they attach later.
+    pub fn fail_with_stack(&self, error: ImageError, stack: impl Into<Rc<str>>) -> bool {
+        let cell = &self.stream.cell;
+        if cell.completed.get() || cell.source.borrow().is_some() {
+            return false;
+        }
+        self.stream.set_error_stack(Some(stack.into()));
+        self.fail(error)
+    }
+
     /// Makes the stream follow `source` from now on, reporting its state
     /// instead of its own, as Flutter's `ImageStream.setCompleter` hands a
     /// stream to the completer of a deferred resolution. Builds that read
@@ -1095,7 +1134,7 @@ impl ImageStreamCompleter {
         }
         if stream
             .cell
-            .unhandled_errors
+            .errors
             .get()
             .is_some_and(|policy| policy.suppressed.get())
         {

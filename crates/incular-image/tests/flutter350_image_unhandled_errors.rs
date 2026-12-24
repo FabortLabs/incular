@@ -7,13 +7,13 @@ fn verify_error_after_listener_removal(report_errors: bool) {
     let (stream, completer) = ImageStream::loading();
     let reported = Rc::new(RefCell::new(Vec::new()));
     let trace = reported.clone();
-    completer.set_unhandled_error_reporter(move |error| trace.borrow_mut().push(error));
+    completer.set_unhandled_error_reporter(move |error, _| trace.borrow_mut().push(error));
     let listener = ImageStreamListener::new(Rc::new(|_, _| panic!("no decoded image")));
     let listener = if report_errors {
         listener
     } else {
         listener
-            .on_error(Rc::new(|_| panic!("the listener is already removed")))
+            .on_error(Rc::new(|_, _| panic!("the listener is already removed")))
             .report_errors(false)
     };
     let subscription = stream.listen(listener);
@@ -43,12 +43,12 @@ fn a_removed_listener_can_permanently_suppress_unhandled_reports() {
 #[test]
 fn a_live_error_handler_receives_the_failure_instead_of_the_reporter() {
     let (stream, completer) = ImageStream::loading();
-    completer.set_unhandled_error_reporter(|_| panic!("the listener handles this error"));
+    completer.set_unhandled_error_reporter(|_, _| panic!("the listener handles this error"));
     let seen = Rc::new(RefCell::new(Vec::new()));
     let trace = seen.clone();
     let _subscription = stream.listen(
         ImageStreamListener::new(Rc::new(|_, _| panic!("no decoded image")))
-            .on_error(Rc::new(move |error| trace.borrow_mut().push(error))),
+            .on_error(Rc::new(move |error, _| trace.borrow_mut().push(error))),
     );
     let error = ImageError::Decode("handled error".into());
     assert!(completer.fail(error.clone()));
@@ -61,7 +61,8 @@ fn suppression_survives_a_pending_completer_handoff() {
     let active = stream.listen(ImageStreamListener::new(Rc::new(|_, _| {})).report_errors(false));
     drop(active);
     let (source, completer) = ImageStream::loading();
-    completer.set_unhandled_error_reporter(|_| panic!("the followed stream remembers the policy"));
+    completer
+        .set_unhandled_error_reporter(|_, _| panic!("the followed stream remembers the policy"));
     assert!(handoff.follow(&source));
     let error = ImageError::Decode("after handoff".into());
     assert!(completer.fail(error.clone()));

@@ -20,7 +20,7 @@ fn listener_equality_and_hash_track_all_three_shared_callbacks() {
     let image: ImageListener = Rc::new(|_, _| {});
     let other_image: ImageListener = Rc::new(|_, _| {});
     let chunk: ImageChunkListener = Rc::new(|_| {});
-    let error: ImageErrorListener = Rc::new(|_| {});
+    let error: ImageErrorListener = Rc::new(|_, _| {});
     let basic = || ImageStreamListener::new(image.clone());
     let progress = || basic().on_chunk(chunk.clone());
     let all = || progress().on_error(error.clone());
@@ -52,7 +52,7 @@ fn a_compound_listener_observes_progress_then_its_error_and_cancels_both_on_drop
         }))
         .on_error(Rc::new({
             let errors = errors.clone();
-            move |error| errors.borrow_mut().push(error)
+            move |error, _| errors.borrow_mut().push(error)
         }));
     let _listener = stream.listen(descriptor.clone());
     let packet = ImageChunkEvent::new(4, Some(9));

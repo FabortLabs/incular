@@ -209,7 +209,10 @@ impl ImagePlayback {
     /// Sets the destination for unhandled codec, transport, and frame
     /// errors. An active error listener takes precedence. The failed state
     /// is still retained for late listeners independently of this report.
-    pub fn set_unhandled_error_reporter(&self, report: impl Fn(ImageError) + 'static) {
+    pub fn set_unhandled_error_reporter(
+        &self,
+        report: impl Fn(ImageError, Option<Rc<str>>) + 'static,
+    ) {
         let previous = {
             let mut state = self.state.borrow_mut();
             if state.disposed {
@@ -600,7 +603,7 @@ fn deliver_playback_error(
         listener(Err(error.clone()), false);
     }
     if let Some(reporter) = reporter {
-        reporter(error);
+        reporter(error, None);
     }
 }
 

@@ -970,7 +970,7 @@ fn a_missing_bundle_asset_is_removed_before_the_observer_receives_the_error() {
             let cache = cache.clone();
             let asset = asset.clone();
             let seen = seen.clone();
-            Rc::new(move |_| {
+            Rc::new(move |_, _| {
                 seen.set(Some((
                     cache.status_for_key(&asset).pending,
                     cache.evict(&asset),
@@ -1031,7 +1031,7 @@ fn a_deferred_byte_decode_failure_can_be_evicted_by_its_error_listener() {
         }))
         .on_error({
             let (cache, asset, seen) = (cache.clone(), asset.clone(), seen.clone());
-            Rc::new(move |err| {
+            Rc::new(move |err, _| {
                 assert!(matches!(err, ImageError::Decode(_)));
                 seen.set(Some((
                     cache.status_for_key(&asset).pending,
@@ -1211,7 +1211,7 @@ fn a_key_error_is_delivered_through_both_stream_and_cache_query_without_image_io
     let _listener = stream.listen(
         ImageStreamListener::new(Rc::new(|_, _| panic!("no image key"))).on_error({
             let observed = observed.clone();
-            Rc::new(move |error| observed.borrow_mut().push(error.clone()))
+            Rc::new(move |error, _| observed.borrow_mut().push(error.clone()))
         }),
     );
     assert_eq!(

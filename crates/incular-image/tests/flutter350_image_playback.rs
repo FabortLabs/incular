@@ -607,7 +607,9 @@ fn a_chunk_transport_error_does_not_block_later_download_progress() {
         .listen_group(
             ImageStreamListener::new(Rc::new(|_, _| panic!("codec is still pending")))
                 .on_chunk(Rc::new(move |event| chunks.borrow_mut().push(Ok(event))))
-                .on_error(Rc::new(move |error| errors.borrow_mut().push(Err(error)))),
+                .on_error(Rc::new(move |error, _| {
+                    errors.borrow_mut().push(Err(error))
+                })),
         )
         .unwrap();
     let error = ImageError::Io("download disconnected".into());
@@ -726,7 +728,7 @@ fn an_explicit_group_intercepts_a_frame_decoder_failure() {
     let _listener = source
         .listen_group(
             ImageStreamListener::new(Rc::new(|_, _| panic!("invalid frame was displayed")))
-                .on_error(Rc::new(move |error| *seen.borrow_mut() = Some(error))),
+                .on_error(Rc::new(move |error, _| *seen.borrow_mut() = Some(error))),
         )
         .unwrap();
     codec.attach(&source, 1, Some(0));
@@ -864,7 +866,7 @@ fn an_unhandled_codec_attachment_failure_is_reported_without_listeners() {
     let reports = Rc::new(RefCell::new(Vec::new()));
     source.set_unhandled_error_reporter({
         let reports = reports.clone();
-        move |error| reports.borrow_mut().push(error)
+        move |error, _| reports.borrow_mut().push(error)
     });
     let error = ImageError::Decode("failure message".into());
     assert!(source.attach_error(error.clone()));
@@ -882,7 +884,7 @@ fn an_unhandled_chunk_error_is_reported_without_stopping_later_progress() {
     let chunks = Rc::new(RefCell::new(Vec::new()));
     source.set_unhandled_error_reporter({
         let reports = reports.clone();
-        move |error| reports.borrow_mut().push(error)
+        move |error, _| reports.borrow_mut().push(error)
     });
     let _listener = source
         .listen_group(
@@ -908,7 +910,7 @@ fn an_unhandled_first_frame_failure_reports_without_retiring_the_codec() {
     let reports = Rc::new(RefCell::new(Vec::new()));
     source.set_unhandled_error_reporter({
         let reports = reports.clone();
-        move |error| reports.borrow_mut().push(error)
+        move |error, _| reports.borrow_mut().push(error)
     });
     let _listener = source
         .listen_group(ImageStreamListener::new(Rc::new(|_, _| {
@@ -930,10 +932,10 @@ fn explicit_playback_handlers_take_precedence_and_late_replay_is_not_a_new_repor
 
     let source = ImagePlayback::scheduled();
     let captured = Rc::new(RefCell::new(Vec::new()));
-    source.set_unhandled_error_reporter(|_| panic!("explicit handlers own this error"));
+    source.set_unhandled_error_reporter(|_, _| panic!("explicit handlers own this error"));
     let watch = |errors: Rc<RefCell<Vec<ImageError>>>| {
         ImageStreamListener::new(Rc::new(|_, _| panic!("codec is still pending")))
-            .on_error(Rc::new(move |error| errors.borrow_mut().push(error)))
+            .on_error(Rc::new(move |error, _| errors.borrow_mut().push(error)))
     };
     let _first = source.listen_group(watch(captured.clone())).unwrap();
     let error = ImageError::Decode("broken initialization".into());
@@ -948,7 +950,7 @@ fn disabling_unhandled_playback_reports_outlives_the_listener() {
 
     let source = ImagePlayback::scheduled();
     let _keep_alive = source.keep_alive().unwrap();
-    source.set_unhandled_error_reporter(|_| panic!("listener suppressed unhandled reports"));
+    source.set_unhandled_error_reporter(|_, _| panic!("listener suppressed unhandled reports"));
     let listener = source
         .listen_group(
             ImageStreamListener::new(Rc::new(|_, _| panic!("codec is still pending")))

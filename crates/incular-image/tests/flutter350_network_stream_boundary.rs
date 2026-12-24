@@ -41,7 +41,7 @@ fn every_original_eight_byte_chunk_arrives_before_the_decoded_png_frame() {
             let observed = observed.clone();
             move |event| observed.borrow_mut().push(Event::Chunk(event))
         }))
-        .on_error(Rc::new(|error| panic!("PNG rejected: {error}"))),
+        .on_error(Rc::new(|error, _| panic!("PNG rejected: {error}"))),
     );
     let total = TRANSPARENT.len() as u64;
     let mut bytes = Vec::new();
@@ -66,12 +66,12 @@ fn every_original_eight_byte_chunk_arrives_before_the_decoded_png_frame() {
 #[test]
 fn a_typed_io_failure_arrives_at_the_active_listener_and_not_the_fallback_reporter() {
     let (stream, complete) = ImageStream::loading();
-    complete.set_unhandled_error_reporter(|error| panic!("error escaped its listener: {error}"));
+    complete.set_unhandled_error_reporter(|error, _| panic!("error escaped its listener: {error}"));
     let errors = Rc::new(RefCell::new(Vec::new()));
     let _listener = stream.listen(
         ImageStreamListener::new(Rc::new(|_, _| panic!("not an image"))).on_error(Rc::new({
             let errors = errors.clone();
-            move |error| errors.borrow_mut().push(error)
+            move |error, _| errors.borrow_mut().push(error)
         })),
     );
     let error = ImageError::Io("response transport closed".to_owned());

@@ -14,9 +14,8 @@ not that the cache promises to retain decoded bytes.
   then calls the provided handler with the original typed error. The
   configured framework report is suppressed when that handler exists.
   The cold and already-failed paths are both covered; without a
-  handler the framework reports once. The original stack metadata
-  asserts a separate field that the native image stream does not
-  transmit, so this is a compared mismatch for that diagnostic.
+  handler the framework reports once. The stack trace the provider
+  reported with the error reaches the handler too, so this is a match.
 - **2424, 2482:** With zero retained capacity there is one live-only
   cache entry until the frame commits, then none. A second observer
   attached before post-frame cleanup keeps the same image and live

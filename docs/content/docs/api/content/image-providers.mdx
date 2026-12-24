@@ -93,4 +93,6 @@ Use `listen_frame` separately for a ready image or error.
 Use `ImageStreamListener` with `ImageStream::listen` when one
 subscription should own image, chunk, and error handlers. Cloning
 the descriptor keeps callback identity; dropping the subscription
-drops both frame and progress observation.
+drops both frame and progress observation. An error handler receives the
+`ImageError` and an `Option<Rc<str>>` with the stack trace, which a custom
+provider can supply through `ImageStreamCompleter::fail_with_stack`.
