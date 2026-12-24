@@ -6457,7 +6457,17 @@ impl WidgetTree {
         }
         self.child_list_scratch = (render_children, previous_children);
         if children_changed {
-            self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            // An element that is being mounted has no parent to report to
+            // yet, and its render starts out with every mark.
+            let node = self.render_live(render, "synced render must remain live");
+            let mounting = node.parent.is_none()
+                && node.dirty.contains(DirtyFlags::LAYOUT | DirtyFlags::PAINT)
+                && node.subtree_needs_paint
+                && node.semantics_dirty.own_content()
+                && !node.measured.get();
+            if !mounting {
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
         } else if child_needs_paint {
             // A newly adopted child keeps its pending paint, so its new
             // ancestors must lead the paint pass to it.
