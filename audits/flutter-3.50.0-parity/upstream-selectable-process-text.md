@@ -34,3 +34,13 @@ The authored probe does not change upstream registration coverage.
 
 Four pinned Android/Fuchsia probe variants, 40 focused Rust menu and
 selection tests, and a focused `incular-mobile` type check passed.
+
+## Discovery on Android
+
+The original checks the toolbar's labels for each platform with a mocked
+service, which the mounted regression above repeats. What kept it open was
+the Activity side, and that exists now: `TextServices.kt` asks the package
+manager for the `ACTION_PROCESS_TEXT` activities, opens the chosen one with
+`startActivityForResult`, and hands its reply to the runtime. `:5882` is
+therefore a match. The round trip through a real app on a phone is not
+covered by a test.

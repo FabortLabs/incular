@@ -37,3 +37,9 @@ retained paragraph stores the concrete default. Explicit trimming
 shows that the comparison measures actual layout, not just the
 descriptor value. The original, the authored probe, and seven
 focused native checks passed with the pinned Ahem face.
+
+The registration at :99 is recorded as a match: without a provider the
+lookup returns nothing, and the text widget's own optional setting stays
+`None` (read from the code: `Text` has no getter for it). The concrete default
+appears only in the retained paragraph, where layout resolves it, as the
+engine does for Flutter's null.

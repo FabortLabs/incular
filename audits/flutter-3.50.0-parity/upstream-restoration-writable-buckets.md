@@ -42,3 +42,22 @@ constructed or cloned compound value corresponds to writing a distinct
 object, not aliasing a live Dart collection. The 20 focused Rust
 bucket checks and ten channel checks passed. This authored probe does
 not increment the upstream registration count.
+
+## The two registrations left open by the JSON store
+
+:65 and :200 were first compared with the native JSON store, which keeps
+owner labels instead of owners and writes its own document. The writable
+buckets above are Incular's counterpart of the class under test, and they
+settle both:
+
+- :65: `child_values_write_remove_and_retain_exactly_their_own_raw_data`
+  runs the original's sequence on a saved child: its ID, the same owner
+  object, the saved value, an overwrite, an added value, two removals and an
+  explicit null, with the raw `c`/`child1`/`v` map checked after each save.
+  Claiming a saved child schedules nothing, like `RestorationBucket.child`,
+  so the separate constructor needs no counterpart.
+- :200: `a_competing_claim_is_private_until_the_incumbent_disposes` claims
+  `child1` twice. The second claim starts empty. While the first is still
+  held, a save returns `DuplicateClaim` with the parent and the child, where
+  Flutter throws, and the first owner keeps its value. Only the delivery of
+  the [error](upstream-error-shape.md) differs.

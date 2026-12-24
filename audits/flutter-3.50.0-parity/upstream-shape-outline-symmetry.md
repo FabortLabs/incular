@@ -27,3 +27,11 @@ black default border or other non-fill color appears, including at the
 antialiased edges. The native capture uses mounted decorations and real
 wgpu/Vulkan readback. This verifies reciprocal painting within each backend,
 not full cross-renderer agreement on contour coverage.
+
+## Why the registration matches
+
+The original asserts that `lerp(a, b, 0.25)` and `lerp(b, a, 0.75)` have the
+same runtime type, for all 25 pairs and both entry points. The native test
+asserts the same symmetry for the kind of shape, and also for the path and
+the pixels. The names of the intermediate classes are not part of the
+original's checks, so `:61` is recorded as a match.

@@ -1511,10 +1511,10 @@ packages/flutter/test/services/text_editing_delta_test.dart	336	Verify non text 
 packages/flutter/test/services/text_editing_delta_test.dart	361	Verify invalid TextEditingDeltaNonTextUpdate fails to apply	paired-match	upstream-text-editing-delta-wire.md
 packages/flutter/test/services/text_editing_delta_test.dart	373	Verify TextEditingDeltaNonTextUpdate debugFillProperties	paired-match	upstream-text-editing-delta-wire.md#opt-in-diagnostics
 packages/flutter/test/services/delta_text_input_test.dart	29	DeltaTextInputClient send the correct configuration to the platform and responds to updateEditingValueWithDeltas method correctly	paired-match	upstream-delta-text-input-channel.md
-packages/flutter/test/services/delta_text_input_test.dart	65	Invalid TextRange fails loudly when being converted to JSON - NonTextUpdate	paired-mismatch	upstream-delta-text-input-channel.md
-packages/flutter/test/services/delta_text_input_test.dart	115	Invalid TextRange fails loudly when being converted to JSON - Faulty deltaStart and deltaEnd	paired-mismatch	upstream-delta-text-input-channel.md
-packages/flutter/test/services/delta_text_input_test.dart	161	Invalid TextRange fails loudly when being converted to JSON - Faulty Selection	paired-mismatch	upstream-delta-text-input-channel.md
-packages/flutter/test/services/delta_text_input_test.dart	214	Invalid TextRange fails loudly when being converted to JSON - Faulty Composing Region	paired-mismatch	upstream-delta-text-input-channel.md
+packages/flutter/test/services/delta_text_input_test.dart	65	Invalid TextRange fails loudly when being converted to JSON - NonTextUpdate	paired-match	upstream-delta-text-input-channel.md
+packages/flutter/test/services/delta_text_input_test.dart	115	Invalid TextRange fails loudly when being converted to JSON - Faulty deltaStart and deltaEnd	paired-match	upstream-delta-text-input-channel.md
+packages/flutter/test/services/delta_text_input_test.dart	161	Invalid TextRange fails loudly when being converted to JSON - Faulty Selection	paired-match	upstream-delta-text-input-channel.md
+packages/flutter/test/services/delta_text_input_test.dart	214	Invalid TextRange fails loudly when being converted to JSON - Faulty Composing Region	paired-match	upstream-delta-text-input-channel.md
 packages/flutter/test/widgets/focus_scope_test.dart	394	Adding a new FocusScope attaches the child to its parent.	paired-match	upstream-focus-detach-history.md#inserting-and-removing-scopes-around-focused-content
 packages/flutter/test/widgets/focus_scope_test.dart	563	Removing focused widget doesn't move focus to next widget within FocusScope	paired-match	upstream-owned-focus-scopes.md
 packages/flutter/test/widgets/focus_scope_test.dart	611	Removing a FocusScope removes its node from the tree	paired-mismatch	upstream-focus-detach-history.md#inserting-and-removing-scopes-around-focused-content
@@ -1735,7 +1735,7 @@ packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	187	ScrollAw
 packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	223	ScrollAwareImageProvider does not delay if in scrollable that is scrolling slowly	paired-match	upstream-scroll-aware-warm-images.md
 packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	286	ScrollAwareImageProvider delays if in scrollable that is scrolling fast	paired-match	upstream-scroll-aware-warm-images.md
 packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	359	ScrollAwareImageProvider delays if in scrollable that is scrolling fast and fizzles if disposed	paired-match	upstream-scroll-aware-warm-images.md
-packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	435	ScrollAwareImageProvider resolves from ImageCache and does not set completer twice	paired-mismatch	upstream-scroll-aware-warm-images.md#cache-warm-up-before-the-deferred-frame
+packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	435	ScrollAwareImageProvider resolves from ImageCache and does not set completer twice	paired-match	upstream-scroll-aware-warm-images.md#cache-warm-up-before-the-deferred-frame
 packages/flutter/test/widgets/scroll_aware_image_provider_test.dart	496	ScrollAwareImageProvider does not block LRU updates to image cache	paired-match	upstream-scroll-aware-warm-images.md#manually-supplied-frame-enters-the-lru-on-the-next-frame
 packages/flutter/test/services/autofill_test.dart	28	Does not throw if the hint list is empty	paired-match	upstream-autofill-wire.md
 packages/flutter/test/services/autofill_test.dart	43	AutofillClients send the correct configuration to the platform and responds to updateEditingStateWithTag method correctly	paired-match	upstream-autofill-wire.md
@@ -2475,7 +2475,7 @@ packages/flutter/test/animation/iteration_patterns_test.dart	56	AnimationControl
 packages/flutter/test/animation/iteration_patterns_test.dart	100	AnimationController with throwing listener	paired-match	upstream-curve-animation-lifecycle.md#controller-listener-mutation-and-error-isolation
 packages/flutter/test/animation/iteration_patterns_test.dart	130	AnimationController with throwing status listener	paired-match	upstream-curve-animation-lifecycle.md#controller-listener-mutation-and-error-isolation
 packages/flutter/test/services/restoration_bucket_test.dart	13	root bucket values	paired-match	upstream-restoration-writable-buckets.md
-packages/flutter/test/services/restoration_bucket_test.dart	200	claim child that is already claimed throws if not given up	paired-mismatch	upstream-restoration-scope-ownership.md
+packages/flutter/test/services/restoration_bucket_test.dart	200	claim child that is already claimed throws if not given up	paired-match	upstream-restoration-writable-buckets.md#the-two-registrations-left-open-by-the-json-store
 packages/flutter/test/services/restoration_bucket_test.dart	237	claim child that is already claimed does not throw if given up	paired-match	upstream-restoration-scope-ownership.md
 packages/flutter/test/services/restoration_bucket_test.dart	275	claiming a claimed child twice and only giving it up once throws	paired-match	upstream-restoration-scope-ownership.md
 packages/flutter/test/services/restoration_bucket_test.dart	291	unclaiming and then claiming same id gives fresh bucket	paired-match	upstream-restoration-scope-ownership.md#explicit-disposal-and-empty-storage
@@ -3493,7 +3493,7 @@ packages/flutter/test/painting/colors_test.dart	419	HSLColor lerps hue correctly
 packages/flutter/test/painting/colors_test.dart	493	HSLColor lerps saturation correctly.	paired-match	color-clamp-comparisons.md#exact-bytes-during-hsl-and-hsv-interpolation
 packages/flutter/test/painting/colors_test.dart	519	HSLColor lerps lightness correctly.	paired-match	color-clamp-comparisons.md#exact-bytes-during-hsl-and-hsv-interpolation
 packages/flutter/test/painting/system_fonts_test.dart	40	RenderParagraph relayout upon system fonts changes	paired-match	upstream-system-font-notifications.md
-packages/flutter/test/painting/system_fonts_test.dart	46	Safe to query a RelayoutWhenSystemFontsChangeMixin for text layout after system fonts changes	paired-mismatch	upstream-system-font-notifications.md
+packages/flutter/test/painting/system_fonts_test.dart	46	Safe to query a RelayoutWhenSystemFontsChangeMixin for text layout after system fonts changes	paired-match	upstream-system-font-notifications.md
 packages/flutter/test/painting/system_fonts_test.dart	66	RenderEditable relayout upon system fonts changes	paired-match	upstream-system-font-notifications.md
 packages/flutter/test/painting/system_fonts_test.dart	73	Banner repaint upon system fonts changes	paired-match	upstream-system-font-notifications.md
 packages/flutter/test/painting/system_fonts_test.dart	215	System fonts update during non-idle scheduler phase does not assert	paired-match	upstream-system-font-notifications.md
@@ -3654,10 +3654,10 @@ packages/flutter/test/widgets/animated_positioned_test.dart	749	AnimatedPosition
 packages/flutter/test/widgets/default_text_height_behavior_test.dart	9	Text widget parameter takes precedence over DefaultTextHeightBehavior	paired-match	upstream-text-height-defaults.md
 packages/flutter/test/widgets/default_text_height_behavior_test.dart	30	DefaultTextStyle.textHeightBehavior takes precedence over DefaultTextHeightBehavior 	paired-match	upstream-text-height-defaults.md
 packages/flutter/test/widgets/default_text_height_behavior_test.dart	71	DefaultTextHeightBehavior changes propagate to Text	paired-match	upstream-text-height-defaults.md
-packages/flutter/test/widgets/default_text_height_behavior_test.dart	99	DefaultTextHeightBehavior.of(context) returns null if no DefaultTextHeightBehavior widget in tree	paired-mismatch	upstream-text-height-defaults.md#no-provider-defaults-in-measured-text
+packages/flutter/test/widgets/default_text_height_behavior_test.dart	99	DefaultTextHeightBehavior.of(context) returns null if no DefaultTextHeightBehavior widget in tree	paired-match	upstream-text-height-defaults.md#no-provider-defaults-in-measured-text
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	532	are triggered when numlock is locked	paired-match	upstream-linux-numpad-editing.md
 packages/flutter/test/widgets/default_text_editing_shortcuts_test.dart	690	are triggered when numlock is unlocked	paired-match	upstream-linux-numpad-editing.md
-packages/flutter/test/painting/shape_border_test.dart	61	Outlined shape borders interpolate symmetrically	paired-mismatch	upstream-shape-outline-symmetry.md
+packages/flutter/test/painting/shape_border_test.dart	61	Outlined shape borders interpolate symmetrically	paired-match	upstream-shape-outline-symmetry.md
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	192	Receives exit requests	paired-match	upstream-app-exit-observers.md
 packages/flutter/test/widgets/app_lifecycle_listener_test.dart	207	Does not notify listeners disposed while handling an exit request	paired-match	upstream-app-exit-observers.md
 packages/flutter/test/widgets/context_menu_controller_test.dart	28	Hides and shows only a single menu	paired-match	upstream-context-menu-controller.md
@@ -4613,7 +4613,7 @@ packages/flutter/test/painting/image_provider_test.dart	65	File image with empty
 packages/flutter/test/painting/image_provider_test.dart	87	File image with empty file throws expected error (load)	paired-mismatch	upstream-file-image-errors.md#direct-file-loads-with-a-supplied-decoder
 packages/flutter/test/painting/image_provider_test.dart	155	File image throws error when given a real but non-image file	paired-match	upstream-file-image-errors.md#native-runtime-pending-and-eviction
 packages/flutter/test/painting/image_provider_test.dart	34	obtainKey errors will be caught	paired-match	upstream-asset-image-cache-status.md
-packages/flutter/test/painting/image_provider_test.dart	54	obtainKey errors will be caught - check location	paired-mismatch	upstream-asset-image-cache-status.md
+packages/flutter/test/painting/image_provider_test.dart	54	obtainKey errors will be caught - check location	paired-match	upstream-asset-image-cache-status.md
 packages/flutter/test/gestures/debug_test.dart	207	TapGestureRecognizer _sentTapDown toString	paired-match	upstream-gesture-diagnostic-traces.md#pointer-descriptions-and-tap-down-state
 packages/flutter/test/gestures/events_test.dart	14	toString control tests	paired-match	upstream-gesture-diagnostic-traces.md#pointer-descriptions-and-tap-down-state
 packages/flutter/test/gestures/debug_test.dart	223	Gesture details debugFillProperties	paired-match	upstream-gesture-diagnostic-traces.md#callback-detail-properties
@@ -5041,7 +5041,7 @@ packages/flutter/test/widgets/selectable_region_test.dart	6810	selects backwards
 packages/flutter/test/widgets/selectable_region_test.dart	516	Horizontal PageView beats SelectionArea child touch drag gestures on iOS	paired-match	upstream-selectable-page-drag-arbitration.md
 packages/flutter/test/widgets/selectable_region_test.dart	573	Vertical PageView beats SelectionArea child touch drag gestures	paired-match	upstream-selectable-page-drag-arbitration.md
 packages/flutter/test/widgets/selectable_region_test.dart	649	Vertical PageView beats SelectionArea child touch drag gestures on iOS	paired-match	upstream-selectable-page-drag-arbitration.md
-packages/flutter/test/widgets/selectable_region_test.dart	5882	Text processing actions are added to the toolbar	partial-match	upstream-selectable-process-text.md
+packages/flutter/test/widgets/selectable_region_test.dart	5882	Text processing actions are added to the toolbar	paired-match	upstream-selectable-process-text.md#discovery-on-android
 packages/flutter/test/rendering/cached_intrinsics_test.dart	76	Intrinsics cache	paired-match	upstream-cached-intrinsic-measurements.md
 packages/flutter/test/rendering/cached_intrinsics_test.dart	123	Cached baselines should be cleared if its parent re-layout	paired-match	upstream-cached-actual-baseline.md
 packages/flutter/test/rendering/cached_intrinsics_test.dart	169	computeDryBaseline results are cached and shared with computeDistanceToActualBaseline	paired-mismatch	upstream-shared-dry-baseline-cache.md
@@ -5251,7 +5251,7 @@ packages/flutter/test/services/raw_keyboard_test.dart	960	Allows inconsistent mo
 packages/flutter/test/services/raw_keyboard_test.dart	989	Allows inconsistent modifier for Web - Alt right	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
 packages/flutter/test/services/raw_keyboard_test.dart	2687	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
 packages/flutter/test/services/raw_keyboard_test.dart	2939	data.equality	paired-match	upstream-raw-keyboard.md#exact-web-side-inference-and-remapping
-packages/flutter/test/services/restoration_bucket_test.dart	65	child bucket values	paired-mismatch	upstream-restoration-scope-ownership.md#child-scope-values-and-removal
+packages/flutter/test/services/restoration_bucket_test.dart	65	child bucket values	paired-match	upstream-restoration-writable-buckets.md#the-two-registrations-left-open-by-the-json-store
 packages/flutter/test/services/restoration_bucket_test.dart	357	rename is no-op if same id	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/services/restoration_bucket_test.dart	372	rename to unused id	paired-match	upstream-restoration-bucket-moves.md
 packages/flutter/test/services/restoration_bucket_test.dart	466	adopt is no-op if same parent	paired-match	upstream-restoration-bucket-moves.md

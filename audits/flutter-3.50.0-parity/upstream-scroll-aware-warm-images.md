@@ -71,3 +71,11 @@ overwriting competing work. A separate native control assigns a pending
 decoder and confirms that stopping scroll does not start a duplicate.
 It does not claim early pending-cache admission for all provider types.
 Seventy focused native checks passed.
+
+## The deferred stream has no source until the frame
+
+Flutter's `stream.completer` is null until a deferred request is resolved.
+`ImageStream::has_assigned_source` answers the same question, and the native
+:435 test now asserts it before the request, after the cache was warmed and
+scrolling stopped, and after the frame. That was the only part of the
+original without a counterpart, so it is recorded as a match.

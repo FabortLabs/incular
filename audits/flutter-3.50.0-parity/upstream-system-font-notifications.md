@@ -41,3 +41,9 @@ Banner paint-dirty without moving the deferred paragraph layout boundary.
 The mounted test inspects both dirty flags and existing paragraph
 metrics before the next frame, then checks the same banner repaints
 and clears its paint flag. Design-system controls stay out of scope.
+
+The registration at :46 asserts one thing: after the system message, and
+before the next frame, the text layout of a custom render object is still
+valid. The native delegates pass the same check, so it is recorded as a
+match. How a render object opts in, a mixin in Dart and a delegate method in
+Rust, is not part of what it observes.

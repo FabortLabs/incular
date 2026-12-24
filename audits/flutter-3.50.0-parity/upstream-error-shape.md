@@ -119,6 +119,12 @@ previous disposition.
 | `windowing_test.dart:385` | PopupWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:395` | SatelliteWindow throws UnsupportedError | typed error | [partial-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
 | `windowing_test.dart:405` | Accessing WindowScope.of throws UnsupportedError | typed error | [paired-mismatch](upstream-auxiliary-window-controller-boundaries.md#disabled-windowing-and-missing-scope) |
+| `delta_text_input_test.dart:65` | Invalid TextRange fails loudly when being converted to JSON - NonTextUpdate | typed error | [paired-mismatch](upstream-delta-text-input-channel.md) |
+| `delta_text_input_test.dart:115` | Invalid TextRange fails loudly when being converted to JSON - Faulty deltaStart and deltaEnd | typed error | [paired-mismatch](upstream-delta-text-input-channel.md) |
+| `delta_text_input_test.dart:161` | Invalid TextRange fails loudly when being converted to JSON - Faulty Selection | typed error | [paired-mismatch](upstream-delta-text-input-channel.md) |
+| `delta_text_input_test.dart:214` | Invalid TextRange fails loudly when being converted to JSON - Faulty Composing Region | typed error | [paired-mismatch](upstream-delta-text-input-channel.md) |
+| `restoration_bucket_test.dart:200` | claim child that is already claimed throws if not given up | typed error | [paired-mismatch](upstream-restoration-writable-buckets.md#the-two-registrations-left-open-by-the-json-store) |
+| `image_provider_test.dart:54` | obtainKey errors will be caught - check location | typed error | [paired-mismatch](upstream-asset-image-cache-status.md) |
 | `platform_views_test.dart:208` | reuse Android view id | typed error | [paired-mismatch](upstream-platform-view-creation-failure.md#single-claim-of-a-linked-view-id) |
 | `platform_views_test.dart:625` | reuse iOS view id | typed error | [paired-mismatch](upstream-platform-view-creation-failure.md#single-claim-of-a-linked-view-id) |
 | `platform_views_test.dart:662` | dispose inexisting iOS view | checked false/None return | [paired-mismatch](upstream-platform-view-creation-failure.md#disposing-the-same-ios-controller-twice) |

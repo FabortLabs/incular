@@ -523,6 +523,7 @@ fn cache_warming_before_the_retry_does_not_complete_or_load_the_deferred_stream_
         }
     });
     assert_eq!(deferred.state(), ImageLoadState::Loading(None));
+    assert!(!deferred.has_assigned_source());
     assert!(!cache.contains_key(&key));
     assert_eq!(bundle.reads.load(Ordering::Relaxed), 0);
 
@@ -541,6 +542,7 @@ fn cache_warming_before_the_retry_does_not_complete_or_load_the_deferred_stream_
     while scheduler::run_one_scheduled_task() {}
     assert_eq!(deferred.state(), ImageLoadState::Loading(None));
     assert!(!deferred.is_completed());
+    assert!(!deferred.has_assigned_source());
     assert_eq!(events.get(), 0);
     assert_eq!(bundle.reads.load(Ordering::Relaxed), 1);
 
@@ -548,6 +550,7 @@ fn cache_warming_before_the_retry_does_not_complete_or_load_the_deferred_stream_
         let time = stopped_at + Duration::from_millis(offset);
         scheduler::begin_frame(time);
         scheduler::end_frame(time);
+        assert!(deferred.has_assigned_source());
         assert_eq!(deferred.state(), ImageLoadState::Ready(image.clone()));
         assert_eq!(deferred.frames_published(), 1);
         assert_eq!(events.get(), 1);
