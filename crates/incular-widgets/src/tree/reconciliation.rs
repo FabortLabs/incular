@@ -1301,6 +1301,20 @@ impl WidgetTree {
         parent: Option<ElementId>,
         widget: Widget,
     ) -> Result<ElementId, TreeError> {
+        // Mount is intentionally transactional for application-authored
+        // configuration errors. Validate the complete immutable description
+        // before allocating any retained elements, render nodes, layers, or
+        // subscriptions.
+        self.validate_widget_subtree(&widget, parent)?;
+        self.mount_validated(parent, widget)
+    }
+
+    /// Mounts a description that already passed validation below `parent`.
+    fn mount_validated(
+        &mut self,
+        parent: Option<ElementId>,
+        widget: Widget,
+    ) -> Result<ElementId, TreeError> {
         self.with_global_key_transaction(|tree| tree.mount_element_inner(parent, widget))
     }
 
@@ -1323,11 +1337,6 @@ impl WidgetTree {
         widget: Widget,
         MountScratch { work, children }: &mut MountScratch,
     ) -> Result<ElementId, TreeError> {
-        // Mount is intentionally transactional for application-authored
-        // configuration errors. Validate the complete immutable description
-        // before allocating any retained elements, render nodes, layers, or
-        // subscriptions.
-        self.validate_widget_subtree(&widget, parent)?;
         work.push(MountWork::Create { parent, widget });
         let mut root = None;
         while let Some(next) = work.pop() {
@@ -3917,13 +3926,13 @@ impl WidgetTree {
                 if account_items {
                     self.diagnostics.items_built += 1;
                 }
-                let child = self.mount_element(Some(owner), widget).map_err(|source| {
-                    TreeError::InvalidGeneratedChild {
+                let child = self
+                    .mount_validated(Some(owner), widget)
+                    .map_err(|source| TreeError::InvalidGeneratedChild {
                         owner,
                         child: identity(&key),
                         source: Box::new(source),
-                    }
-                })?;
+                    })?;
                 if account_items {
                     self.diagnostics.items_mounted += 1;
                 }
@@ -4366,7 +4375,7 @@ impl WidgetTree {
                 tree.update_existing(id, &child).map_err(invalid)?;
                 id
             } else {
-                tree.mount_element(Some(owner), child).map_err(invalid)?
+                tree.mount_validated(Some(owner), child).map_err(invalid)?
             };
             for &id in previous.iter().filter(|&&id| id != next) {
                 tree.retire_element(id, owner);
