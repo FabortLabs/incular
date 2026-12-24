@@ -137,6 +137,11 @@ a version and date when publishing.
   Flutter does: it is back if the system ended the app, and gone if someone
   closed it.
 
+- Password managers fill and save the fields of an `AutofillGroup` together on
+  Android and iOS. Android knew of none of the fields, and iOS only of the one
+  with the keyboard. `Runtime::autofill_fields` and `Runtime::autofill` are
+  what an embedder needs for it.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

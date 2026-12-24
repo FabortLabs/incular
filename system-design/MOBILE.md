@@ -356,8 +356,12 @@ TextInputCommand (engine -> platform), additions
 > `TextInputCommand::{SetClient, Update, Show, Hide, Clear}`, editor actions,
 > hardware keys, the system clipboard and the back button
 > (`Runtime::handle_back_button`: key handlers, then transients, then
-> `dispatch_pop_route`) are wired. Deltas, `SetCaretRect` as
-> `CursorAnchorInfo`, autofill and the iOS input view are not yet.
+> `dispatch_pop_route`) are wired, and so are `CursorAnchorInfo` and
+> autofill (`AutofillFields`).
+>
+> Status (iOS): `InputView` conforms to `UITextInput` over the same mirror
+> (`incular-mobile::text_mirror`), with autofill, dictation, the floating
+> cursor and the system's edit menu. Neither platform uses deltas.
 
 Rules:
 

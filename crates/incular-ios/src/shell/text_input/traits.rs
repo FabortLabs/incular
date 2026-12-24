@@ -3,7 +3,7 @@
 
 use incular_config::Brightness;
 use incular_platform::{
-    SmartDashesType, SmartQuotesType, TextCapitalization, TextInputAction, TextInputConfiguration,
+    SmartDashesType, SmartQuotesType, TextCapitalization, TextInputAction, TextInputTraits,
     TextInputType,
 };
 use objc2_foundation::NSString;
@@ -113,10 +113,9 @@ pub(super) const fn appearance(brightness: Brightness) -> UIKeyboardAppearance {
 
 /// Whether password managers should take part, which needs the view to pass
 /// for a `UITextField`.
-pub(super) fn is_password(configuration: &TextInputConfiguration) -> bool {
-    configuration.obscure_text
-        || configuration
-            .traits
+pub(super) fn is_password(obscure_text: bool, traits: &TextInputTraits) -> bool {
+    obscure_text
+        || traits
             .autofill_hints
             .as_deref()
             .and_then(<[String]>::first)

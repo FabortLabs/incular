@@ -64,6 +64,24 @@ and `restoration_id` — the same contract for non-text values.
 `error_text()` / `has_error()` / `is_valid()` / `did_change(v)` /
 `reset(initial)`.
 
+## Autofill
+
+A field says what it holds with `autofill_hints`, and an `AutofillGroup` makes
+one form of the fields below it. On Android and iOS the system's password
+manager then fills them together, such as a user name and its password:
+
+```rust,ignore
+AutofillGroup::new(Column::new([
+    EditableText::new(name).autofill_hints(Some(["username"])),
+    EditableText::new(password)
+        .autofill_hints(Some(["password"]))
+        .obscure_text(true),
+]))
+```
+
+When the group leaves the tree, the system offers to save what was typed.
+`AutofillGroup::on_dispose_action` can cancel that instead.
+
 Related: [`Form`](/docs/api/input/form),
 [`Input Formatters`](/docs/api/input/formatters),
 [`UndoHistory`](/docs/api/state/undo).

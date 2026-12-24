@@ -14,6 +14,7 @@ use incular_platform::{
     FloatingCursorDragState, FlutterFloatingCursorPoint, PlatformEvent, SystemContextMenuEntry,
     TextInputAction, TextInputClientId, TextInputConfiguration, TextInputState, TextInputTraits,
     TextInputType,
+    autofill::{AutofillField, AutofillFieldId},
 };
 use objc2::{
     ClassType, DefinedClass, MainThreadOnly, available, define_class, msg_send,
@@ -238,6 +239,10 @@ impl Tokenizer {
 pub(crate) struct InputIvars {
     /// `None` once the runtime moved on to another field.
     client: Cell<Option<TextInputClientId>>,
+    /// The field for autofill, which fills it without the keyboard too.
+    autofill: Cell<Option<AutofillFieldId>>,
+    /// Another field of its form is a password.
+    beside_password: Cell<bool>,
     configuration: RefCell<TextInputConfiguration>,
     mirror: RefCell<TextMirror>,
     input_delegate: RefCell<Weak<ProtocolObject<dyn UITextInputDelegate>>>,
@@ -797,6 +802,24 @@ define_class!(
     }
 );
 
+/// How a field without the keyboard looks to iOS.
+fn without_keyboard(
+    input_type: TextInputType,
+    obscure_text: bool,
+    traits: TextInputTraits,
+) -> TextInputConfiguration {
+    TextInputConfiguration {
+        client: TextInputClientId::new(0),
+        input_type,
+        action: TextInputAction::Unspecified,
+        multiline: false,
+        enabled: true,
+        read_only: false,
+        obscure_text,
+        traits,
+    }
+}
+
 const fn is_backward(direction: UITextLayoutDirection) -> bool {
     matches!(
         direction,
@@ -812,6 +835,8 @@ impl InputView {
         let this: Allocated<Self> = mtm.alloc();
         let this = this.set_ivars(InputIvars {
             client: Cell::new(Some(configuration.client)),
+            autofill: Cell::new(None),
+            beside_password: Cell::new(false),
             configuration: RefCell::new(configuration),
             mirror: RefCell::default(),
             input_delegate: RefCell::default(),
@@ -836,19 +861,46 @@ impl InputView {
     pub(crate) fn inactive(mtm: MainThreadMarker) -> Retained<Self> {
         let view = Self::new(
             mtm,
-            TextInputConfiguration {
-                client: TextInputClientId::new(0),
-                input_type: TextInputType::Text,
-                action: TextInputAction::Unspecified,
-                multiline: false,
-                enabled: true,
-                read_only: false,
-                obscure_text: false,
-                traits: TextInputTraits::default(),
-            },
+            without_keyboard(TextInputType::Text, false, TextInputTraits::default()),
         );
         view.retire();
         view
+    }
+
+    /// A view for a field of a form, which has no keyboard yet.
+    pub(super) fn for_autofill(mtm: MainThreadMarker, field: &AutofillField) -> Retained<Self> {
+        let view = Self::inactive(mtm);
+        view.ivars().autofill.set(Some(field.id));
+        view
+    }
+
+    pub(super) fn autofill_id(&self) -> Option<AutofillFieldId> {
+        self.ivars().autofill.get()
+    }
+
+    /// Takes the settings and the text of a field that has no keyboard.
+    pub(super) fn follow(&self, field: AutofillField, beside_password: bool) {
+        self.ivars().beside_password.set(beside_password);
+        self.reconfigure(without_keyboard(
+            field.input_type,
+            field.obscure_text,
+            field.traits,
+        ));
+        self.show_to_autofill();
+        self.set_state(&TextInputState {
+            selection_start: field.text.len(),
+            selection_end: field.text.len(),
+            composing: None,
+            text: field.text,
+        });
+    }
+
+    /// Connects the field, which takes the keyboard next.
+    pub(super) fn connect(&self, configuration: TextInputConfiguration, beside_password: bool) {
+        self.ivars().beside_password.set(beside_password);
+        self.ivars().client.set(Some(configuration.client));
+        self.reconfigure(configuration);
+        self.show_to_autofill();
     }
 
     pub(super) fn client(&self) -> Option<TextInputClientId> {
@@ -871,9 +923,14 @@ impl InputView {
     }
 
     /// Autofill passes over a view without a size.
-    fn show_to_autofill(&self) {
+    pub(super) fn show_to_autofill(&self) {
         let side = if self.is_autofillable() { 1.0 } else { 0.0 };
         self.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(side, side)));
+    }
+
+    /// Keeps the view of an earlier form out of the present one.
+    pub(super) fn hide_from_autofill(&self) {
+        self.setFrame(NSRect::ZERO);
     }
 
     /// Cuts the view off from the runtime. UIKit resets an input method's
@@ -999,7 +1056,8 @@ impl InputView {
     }
 
     fn is_password(&self) -> bool {
-        self.configured(traits::is_password)
+        self.ivars().beside_password.get()
+            || self.configured(|field| traits::is_password(field.obscure_text, &field.traits))
     }
 
     fn password_field(&self) -> Retained<UITextField> {
@@ -1054,9 +1112,14 @@ impl InputView {
     }
 
     fn report_edit(&self) {
+        let state = self.ivars().mirror.borrow().state();
         if let Some(client) = self.ivars().client.get() {
-            let state = self.ivars().mirror.borrow().state();
             self.send(PlatformEvent::TextEditingStateForClient { client, state });
+        } else if let Some(field) = self.ivars().autofill.get() {
+            // A password manager fills the whole form.
+            defer(|shell| {
+                shell.engine.autofill(vec![(field, state.text.to_string())]);
+            });
         }
     }
 

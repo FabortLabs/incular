@@ -28,8 +28,8 @@ struct TextInput {
     /// Holds the input views, hidden from the screen and from VoiceOver.
     hider: Retained<UIView>,
     active: Option<Retained<InputView>>,
-    /// Fields password managers and other autofill may still fill or save,
-    /// until the app finishes the form.
+    /// The fields of forms with a password, which iOS may still fill or
+    /// save, until the app finishes the form.
     autofill: Vec<Retained<InputView>>,
 }
 
@@ -132,18 +132,12 @@ fn attach(configuration: TextInputConfiguration, state: &TextInputState) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let view = InputView::new(mtm, configuration);
+    let view = join_form(mtm, configuration);
     view.set_state(state);
     install(&view);
-    let previous = with_input(|input| {
-        if view.is_autofillable() {
-            input.autofill.push(view.clone());
-        }
-        input.active.replace(view.clone())
-    })
-    .flatten();
+    let previous = with_input(|input| input.active.replace(view.clone())).flatten();
     view.reloadInputViews();
-    if let Some(previous) = previous {
+    if let Some(previous) = previous.filter(|previous| !is_same(previous, &view)) {
         previous.retire();
         // The next field takes the keyboard over before the view goes.
         if !is_retained_for_autofill(&previous) {
@@ -151,6 +145,46 @@ fn attach(configuration: TextInputConfiguration, state: &TextInputState) {
             remove_later(&previous);
         }
     }
+}
+
+/// The view of the field that takes the keyboard. iOS fills and saves a form
+/// with a password as a whole, so its other fields get views as well.
+fn join_form(mtm: MainThreadMarker, configuration: TextInputConfiguration) -> Retained<InputView> {
+    let fields = super::run_engine(|shell| shell.engine.autofill_fields()).unwrap_or_default();
+    let has_password = fields
+        .iter()
+        .any(|field| traits::is_password(field.obscure_text, &field.traits));
+    let is_form = has_password && fields.iter().any(|field| field.grouped);
+    let kept = with_input(|input| input.autofill.clone()).unwrap_or_default();
+    for view in &kept {
+        view.hide_from_autofill();
+    }
+
+    let mut focused = None;
+    for field in fields {
+        let is_focused = field.client == Some(configuration.client);
+        if !is_focused && !is_form {
+            continue;
+        }
+        let known = kept
+            .iter()
+            .find(|view| view.autofill_id() == Some(field.id));
+        let view = known.cloned().unwrap_or_else(|| {
+            let view = InputView::for_autofill(mtm, &field);
+            if is_form {
+                let _ = with_input(|input| input.autofill.push(view.clone()));
+            }
+            view
+        });
+        if is_focused {
+            view.connect(configuration.clone(), has_password);
+            focused = Some(view);
+        } else {
+            view.follow(field, has_password);
+            install(&view);
+        }
+    }
+    focused.unwrap_or_else(|| InputView::new(mtm, configuration))
 }
 
 /// Puts `view` where UIKit can give it the keyboard.
@@ -207,6 +241,11 @@ fn finish_autofill(save: bool) {
     let Some(views) = with_input(|input| std::mem::take(&mut input.autofill)) else {
         return;
     };
+    if save {
+        for view in &views {
+            view.show_to_autofill();
+        }
+    }
     let active = active_view();
     for view in views {
         if active.as_ref().is_some_and(|active| is_same(active, &view)) && view.client().is_some() {

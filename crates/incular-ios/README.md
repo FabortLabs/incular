@@ -24,6 +24,9 @@ iOS platform integration for Incular.
   text fields pass `UITextInput` on to the view that has the keyboard. UI tests
   find an element by its `Semantics::identifier`.
 
+- iOS fills and saves a form with a password as a whole, so each field of its
+  `AutofillGroup` has a hidden input view while the form is open.
+
 - Restored state survives if iOS ends the app in the background. With
   `RestorationConfig::forget_when_closed` it is dropped if someone closed the
   app: a mark in the `UISceneSession`, which iOS keeps only in the first case,
