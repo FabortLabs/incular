@@ -269,6 +269,9 @@ a version and date when publishing.
   width of that font's own space, as in Flutter. It used to come from a
   fallback font.
 
+- On Android, the launch screen stays until the app has something to show.
+  The window used to be black in between.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

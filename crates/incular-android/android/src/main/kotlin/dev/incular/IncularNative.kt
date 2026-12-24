@@ -207,6 +207,11 @@ internal object IncularNative {
         phase: Int, x: Float, y: Float, progress: Float, swipeEdge: Int,
     ): Boolean
 
+    /** The activity's surface shows the app now, so the launch screen may go. */
+    @JvmStatic fun firstFrameShown() {
+        activity?.firstFrameShown()
+    }
+
     /** Updates the Activity's native Back registration after Rust commits a frame. */
     @JvmStatic fun setFrameworkHandlesBack(handles: Boolean) {
         activity?.setFrameworkHandlesBack(handles)

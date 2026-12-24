@@ -40,7 +40,7 @@ use incular_core::{
     Rect, StylusMetadata,
     time::{Duration, Instant},
 };
-use incular_host::HostSurface;
+use incular_host::{HostSurface, PresentOutcome};
 use incular_platform::autofill::{AutofillField, AutofillFieldId};
 use incular_platform::{
     AppLifecycleState, CapabilitySupport, Clipboard, FlutterFloatingCursorPoint, HandwritingEvent,
@@ -122,6 +122,15 @@ pub fn sample_time(now: Instant, age: Duration) -> Instant {
     now.checked_sub(age).unwrap_or(now)
 }
 
+/// Where a new surface stands with its first frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstFrame {
+    Awaited,
+    Shown,
+    /// The shell knows about it.
+    Seen,
+}
+
 /// The native view the application's first window is presented in.
 struct BoundWindow {
     id: WindowId,
@@ -154,6 +163,7 @@ pub struct MobileEngine {
     /// A new or resized surface must be painted even when no retained
     /// state changed.
     force_frame: bool,
+    first_frame: FirstFrame,
     /// Nobody sees the app. iOS ends the GPU work of an app in the
     /// background, so even a forced frame waits.
     hidden: bool,
@@ -189,6 +199,7 @@ impl MobileEngine {
             environment: MobileEnvironment::default(),
             metrics: WindowMetrics::new(PhysicalSize::new(0, 0), 1.0),
             force_frame: false,
+            first_frame: FirstFrame::Seen,
             hidden: false,
             clipboard: None,
             feedback: Rc::default(),
@@ -282,6 +293,16 @@ impl MobileEngine {
             *pending_scale = scale;
         }
         self.resize(size, scale);
+    }
+
+    /// Whether a new surface showed its first frame, or failed to, since the
+    /// last call. A shell that keeps a launch screen up takes it away then.
+    pub fn take_first_frame(&mut self) -> bool {
+        let shown = self.first_frame == FirstFrame::Shown;
+        if shown {
+            self.first_frame = FirstFrame::Seen;
+        }
+        shown
     }
 
     /// The native surface is about to be destroyed. The renderer is dropped
@@ -713,10 +734,18 @@ impl MobileEngine {
             .run_window_frame_at(id, Constraints::tight(logical), now)
         {
             Ok(Some((list, _))) => {
-                if let incular_host::PresentOutcome::Failed(error) =
-                    surface.present_at(&mut self.application, list, now)
-                {
+                let outcome = surface.present_at(&mut self.application, list, now);
+                if let PresentOutcome::Failed(error) = &outcome {
                     tracing::error!("Incular renderer error: {error}");
+                }
+                // A launch screen must not hide an app that cannot draw.
+                if self.first_frame == FirstFrame::Awaited
+                    && matches!(
+                        outcome,
+                        PresentOutcome::Presented { .. } | PresentOutcome::Failed(_)
+                    )
+                {
+                    self.first_frame = FirstFrame::Shown;
                 }
             }
             Ok(None) => self.application.note_presented(id, false),
@@ -904,6 +933,7 @@ impl MobileEngine {
         };
         self.renderer_failures = 0;
         self.renderer_retry_at = None;
+        self.first_frame = FirstFrame::Awaited;
         self.shared_gpu.get_or_insert(shared);
         let metrics = WindowMetrics::new(size, scale);
         // The embedder presents on the platform's frame callback thread; a

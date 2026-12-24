@@ -13,6 +13,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
@@ -40,6 +41,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var viewport: Viewport
     private lateinit var settings: SystemSettings
     private var backCallback: OnBackInvokedCallback? = null
+    /**
+     * Android takes the launch screen away once the window has drawn, so the window waits until
+     * there is a frame to see. The surface is made ready before the window draws.
+     */
+    private val firstDraw = ViewTreeObserver.OnPreDrawListener { false }
     private val mouseButtons = SparseIntArray()
 
     private companion object {
@@ -103,6 +109,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             finish()
             return
         }
+        surfaceView.viewTreeObserver.addOnPreDrawListener(firstDraw)
         sendSettings(resources.configuration)
         settings.observe()
         viewport.observeFolds()
@@ -112,6 +119,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             if (isShown) textServices.sendProcessTextActions()
             false
         }
+    }
+
+    internal fun firstFrameShown() {
+        surfaceView.viewTreeObserver.removeOnPreDrawListener(firstDraw)
+        surfaceView.invalidate()
     }
 
     /** Makes this the activity Rust draws into. Returns whether the app runs. */

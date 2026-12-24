@@ -125,6 +125,7 @@ struct PlatformRequests {
     cursor: Option<MouseCursor>,
     back_ownership: Option<bool>,
     deferred_host_back: bool,
+    first_frame: bool,
     platform_views: platform_views::Commands,
     accessibility: Vec<VirtualEvent>,
 }
@@ -142,6 +143,7 @@ impl PlatformRequests {
             cursor: shell.engine.take_mouse_cursor(),
             back_ownership: None,
             deferred_host_back: shell.engine.take_deferred_host_back(),
+            first_frame: shell.engine.take_first_frame(),
             accessibility: accessibility::take_events(shell),
             // The events name the views a reader has to leave.
             platform_views: platform_views::Commands::take(shell),
@@ -179,6 +181,9 @@ impl PlatformRequests {
         }
         if self.deferred_host_back {
             java::call_void(c"finishAfterDeferredBack", c"()V", &[]);
+        }
+        if self.first_frame {
+            java::call_void(c"firstFrameShown", c"()V", &[]);
         }
         // Before the events: a reader may look at the views at once.
         self.platform_views.apply();
