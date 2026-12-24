@@ -3622,7 +3622,16 @@ impl WidgetTree {
     /// has marked ancestors too, so repeated requests cost O(1); an older
     /// mark, left on a subtree that pass consumed without visiting, vouches
     /// for nothing and the walk continues past it.
+    ///
+    /// Does nothing while no assistive technology listens: the pass that
+    /// follows once one does collects the whole tree without reading marks.
     pub(super) fn mark_render_semantics(&mut self, id: RenderObjectId, scope: SemanticsDirty) {
+        if !self.semantics_enabled
+            && self.semantics_full_pass
+            && self.tracked.semantics_debuggers.is_empty()
+        {
+            return;
+        }
         if scope.own_bounds() {
             self.semantic_geometry_epoch += 1;
         }

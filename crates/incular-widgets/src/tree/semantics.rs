@@ -762,8 +762,9 @@ impl WidgetTree {
             self.semantic_reveal_bounds.clear();
             self.semantic_point_order.clear();
             self.feedback_targets.refresh(|_| [None; 2]);
-            // Marks recorded while the graph is released are not kept up to
-            // date, so the next pass collects everything.
+            self.semantics_scratch.sibling_orders = FastHashMap::default();
+            // Nothing is marked while the graph is released (see
+            // `mark_render_semantics`), so the next pass collects everything.
             self.semantics_full_pass = true;
         }
     }

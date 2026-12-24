@@ -302,6 +302,62 @@ fn disabled_semantics_skip_collection_and_release_the_graph() {
     );
 }
 
+/// While no one listens nothing is marked for collection. The graph built
+/// afterwards must still show what moved and changed in the meantime,
+/// also in a group long enough to keep its reading order between passes.
+#[test]
+fn changes_made_while_semantics_are_disabled_appear_when_enabled() {
+    let build = |bottom_up: bool| -> Widget {
+        let items = (0..24u32).map(|index| {
+            let row = if bottom_up { 23 - index } else { index };
+            let label = if bottom_up { "moved" } else { "item" };
+            incular_widgets::Positioned::new(
+                Widget::from(SizedBox::square(10.)).semantics(
+                    ExplicitSemantics::new(SemanticRole::Group).label(format!("{label}-{index}")),
+                ),
+            )
+            .left(0.)
+            .top(row as f32 * 10.)
+            .into()
+        });
+        incular_widgets::Directionality::new(
+            incular_widgets::TextDirection::Ltr,
+            Widget::from(incular_widgets::Stack::new(items.collect::<Vec<Widget>>()))
+                .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("list")),
+        )
+        .into()
+    };
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(100., 240.)))
+            .expect("layout");
+        tree.update_semantics();
+    };
+    let labels = |tree: &WidgetTree| -> Vec<String> {
+        let semantics = tree.semantics();
+        let root = semantics.root().expect("root");
+        let children = semantics.node(root).expect("root node").children.iter();
+        children
+            .map(|&id| semantics.node(id).expect("child").label.as_deref().unwrap().to_owned())
+            .collect()
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(build(false)).expect("mount");
+    frame(&mut tree);
+    assert_eq!(labels(&tree)[0], "item-0");
+    tree.set_semantics_enabled(false);
+    tree.update(root, build(true)).expect("update");
+    frame(&mut tree);
+    tree.set_semantics_enabled(true);
+    frame(&mut tree);
+
+    let mut fresh = WidgetTree::new();
+    fresh.mount(build(true)).expect("mount");
+    frame(&mut fresh);
+    assert_eq!(labels(&fresh)[0], "moved-23");
+    assert_eq!(labels(&tree), labels(&fresh));
+}
+
 #[test]
 fn semantics_debugger_keeps_collection_running_while_disabled() {
     let mut tree = WidgetTree::new();
