@@ -98,6 +98,8 @@ mod flutter350_wide_color;
 mod flutter_color_interpolation;
 #[path = "hot_reload.rs"]
 mod hot_reload;
+#[path = "inherited_lookup.rs"]
+mod inherited_lookup;
 #[path = "lerp_extrapolation.rs"]
 mod lerp_extrapolation;
 #[path = "memory.rs"]

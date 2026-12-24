@@ -9,6 +9,7 @@ use std::{
     any::{Any, TypeId},
     cell::{Cell, OnceCell, RefCell},
     fmt,
+    hash::BuildHasher,
     rc::Rc,
 };
 
@@ -350,7 +351,7 @@ impl TrackerInner {
 
     /// Starts collecting what a build of `consumer` reads.
     fn recollect(self: &Rc<Self>, consumer: ConsumerId) -> CollectionGuard<'_> {
-        self.dirty.borrow_mut().remove(&consumer);
+        self.take_dirty(consumer);
         self.clear_projections(consumer);
         let table = {
             let mut dependencies = self.dependencies.borrow_mut();
@@ -427,17 +428,15 @@ impl TrackerInner {
     }
 
     fn clear(&self, consumer: ConsumerId) {
-        if !self.retained_inherited.borrow().is_empty() {
-            self.retained_inherited.borrow_mut().remove(&consumer);
-        }
-        if let Some(subscriptions) = self.pinned_sources.borrow_mut().remove(&consumer) {
+        take_entry(&self.retained_inherited, consumer);
+        if let Some(subscriptions) = take_entry(&self.pinned_sources, consumer) {
             self.release_sources(subscriptions);
         }
         self.clear_sources(consumer);
     }
 
     fn clear_sources(&self, consumer: ConsumerId) {
-        self.dirty.borrow_mut().remove(&consumer);
+        self.take_dirty(consumer);
         let mut unread = Vec::new();
         for open in &mut *self.collections.borrow_mut() {
             if open.consumer == consumer {
@@ -448,14 +447,14 @@ impl TrackerInner {
         for registration in unread {
             self.release_source(registration);
         }
-        if let Some(subscriptions) = self.dependencies.borrow_mut().remove(&consumer) {
+        if let Some(subscriptions) = take_entry(&self.dependencies, consumer) {
             self.release_sources(subscriptions);
         }
         self.clear_projections(consumer);
     }
 
     fn clear_projections(&self, consumer: ConsumerId) {
-        if let Some(groups) = self.inherited_projections.borrow_mut().remove(&consumer) {
+        if let Some(groups) = take_entry(&self.inherited_projections, consumer) {
             for (_, subscriptions) in groups {
                 self.release_sources(subscriptions);
             }
@@ -549,11 +548,23 @@ impl TrackerInner {
         self.dirty.borrow().contains(&consumer)
     }
     fn take_dirty(&self, consumer: ConsumerId) -> bool {
-        self.dirty.borrow_mut().remove(&consumer)
+        let mut dirty = self.dirty.borrow_mut();
+        !dirty.is_empty() && dirty.remove(&consumer)
     }
     fn take_all_dirty(&self) -> Vec<ConsumerId> {
         self.dirty.borrow_mut().drain().collect()
     }
+}
+
+/// Takes what `table` holds for `consumer`. Every element asks each table as
+/// it leaves, and most tables are empty most of the time, so an empty one is
+/// not probed.
+fn take_entry<T>(table: &RefCell<FastHashMap<ConsumerId, T>>, consumer: ConsumerId) -> Option<T> {
+    let mut table = table.borrow_mut();
+    if table.is_empty() {
+        return None;
+    }
+    table.remove(&consumer)
 }
 
 /// One consumer or a pair of them, shared by every context for them.
@@ -707,6 +718,9 @@ struct Environment {
     id: u64,
     parent: Option<Rc<Environment>>,
     values: RefCell<InheritedValues>,
+    /// The [`type_mark`] of every type stored so far. A read goes past the
+    /// scopes without its mark, most of those it visits, on this word alone.
+    marks: Cell<u64>,
     revision: Cell<u64>,
     // Drop after values so the notifier outlives this inherited scope.
     tracker: Rc<TrackerInner>,
@@ -718,6 +732,7 @@ impl Environment {
             id: NEXT_ENVIRONMENT.next(),
             parent: None,
             values: RefCell::default(),
+            marks: Cell::new(0),
             revision: Cell::new(0),
             tracker,
         })
@@ -728,20 +743,56 @@ impl Environment {
             id: NEXT_ENVIRONMENT.next(),
             parent: Some(parent.clone()),
             values: RefCell::default(),
+            marks: Cell::new(0),
             revision: Cell::new(0),
             tracker: parent.tracker.clone(),
         })
     }
 
     fn lookup(&self, type_id: TypeId) -> Option<(u64, Rc<dyn Any>)> {
+        let mark = type_mark(type_id);
         let mut environment = self;
         loop {
-            if let Some(value) = environment.values.borrow().get(type_id) {
-                return Some((environment.id, value.clone()));
+            if let Some(value) = environment.own(type_id, mark) {
+                return Some((environment.id, value));
             }
             environment = environment.parent.as_deref()?;
         }
     }
+
+    /// The value this scope itself provides; `mark` is `type_id`'s
+    /// [`type_mark`].
+    #[inline]
+    fn own(&self, type_id: TypeId, mark: u64) -> Option<Rc<dyn Any>> {
+        if self.marks.get() & mark == 0 {
+            return None;
+        }
+        self.values.borrow().get(type_id).cloned()
+    }
+
+    /// Stores `values`, replacing those of the same types, as one revision.
+    fn store(&self, values: impl ExactSizeIterator<Item = (TypeId, Rc<dyn Any>)>) {
+        // Values may read the scope as they are dropped.
+        let mut replaced = smallvec::SmallVec::<[Rc<dyn Any>; 1]>::new();
+        {
+            let mut stored = self.values.borrow_mut();
+            if values.len() > InheritedValues::MAX_FEW {
+                stored.reserve(values.len());
+            }
+            let mut marks = self.marks.get();
+            for (type_id, value) in values {
+                marks |= type_mark(type_id);
+                replaced.extend(stored.insert(type_id, value));
+            }
+            self.marks.set(marks);
+        }
+        self.revision.set(next_revision(self.revision.get()));
+    }
+}
+
+/// One of 64 bits standing for `type_id` in [`Environment::marks`].
+fn type_mark(type_id: TypeId) -> u64 {
+    1 << (FastBuildHasher::default().hash_one(type_id) >> 58)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -972,7 +1023,7 @@ impl BuildContext {
     #[must_use]
     pub fn provide_erased(&self, type_id: TypeId, value: Rc<dyn Any>) -> Self {
         let child = self.child();
-        child.environment.values.borrow_mut().insert(type_id, value);
+        child.environment.store(std::iter::once((type_id, value)));
         child
     }
 
@@ -987,18 +1038,7 @@ impl BuildContext {
     /// [`Self::set_erased`] for each, growing the environment only once.
     #[doc(hidden)]
     pub fn set_erased_all(&self, values: &[(TypeId, Rc<dyn Any>)]) {
-        {
-            let mut stored = self.environment.values.borrow_mut();
-            if values.len() > InheritedValues::MAX_FEW {
-                stored.reserve(values.len());
-            }
-            for (type_id, value) in values {
-                stored.insert(*type_id, value.clone());
-            }
-        }
-        self.environment
-            .revision
-            .set(next_revision(self.environment.revision.get()));
+        self.environment.store(values.iter().cloned());
         for &(type_id, _) in values {
             self.tracker().invalidate(DependencyKey::Environment {
                 environment: self.environment.id,
@@ -1011,10 +1051,7 @@ impl BuildContext {
     /// existing consumers. Future reads always see the replacement.
     #[doc(hidden)]
     pub fn replace_erased(&self, type_id: TypeId, value: Rc<dyn Any>, notify: bool) {
-        self.environment.values.borrow_mut().insert(type_id, value);
-        self.environment
-            .revision
-            .set(next_revision(self.environment.revision.get()));
+        self.environment.store(std::iter::once((type_id, value)));
         if notify {
             self.tracker().invalidate(DependencyKey::Environment {
                 environment: self.environment.id,
@@ -1028,12 +1065,7 @@ impl BuildContext {
     pub fn insert<T: Any>(&self, value: T) -> bool {
         let type_id = TypeId::of::<T>();
         self.environment
-            .values
-            .borrow_mut()
-            .insert(type_id, Rc::new(value));
-        self.environment
-            .revision
-            .set(next_revision(self.environment.revision.get()));
+            .store(std::iter::once((type_id, Rc::new(value) as Rc<dyn Any>)));
         self.tracker().invalidate(DependencyKey::Environment {
             environment: self.environment.id,
             type_id,
@@ -1246,9 +1278,10 @@ impl BuildContext {
     #[doc(hidden)]
     pub fn visit_inherited<T: Any>(&self, mut visit: impl FnMut(&T, &dyn Fn()) -> bool) {
         let type_id = TypeId::of::<T>();
+        let mark = type_mark(type_id);
         let mut current = Some(self.environment.as_ref());
         while let Some(environment) = current {
-            let value = environment.values.borrow().get(type_id).cloned();
+            let value = environment.own(type_id, mark);
             if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
                 let track = || {
                     let key = DependencyKey::Environment {
@@ -1291,6 +1324,7 @@ impl BuildContext {
     #[must_use]
     pub fn all_retained_inherited<T: Any>(&self, mut accept: impl FnMut(&T) -> bool) -> bool {
         let type_id = TypeId::of::<T>();
+        let mark = type_mark(type_id);
         let mut current = Some(self.environment.as_ref());
         let mut outermost = self.environment.as_ref();
         let mut observed_provider = false;
@@ -1304,7 +1338,7 @@ impl BuildContext {
         };
         while let Some(environment) = current {
             outermost = environment;
-            let value = environment.values.borrow().get(type_id).cloned();
+            let value = environment.own(type_id, mark);
             if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
                 observed_provider = true;
                 observe(environment.id);

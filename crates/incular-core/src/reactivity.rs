@@ -337,12 +337,11 @@ impl SourceRegistration {
     }
 
     /// Removes the edge. Returns the source's id if nothing observes it now.
-    pub(crate) fn release(self) -> Option<u64> {
-        let source = self.source.upgrade();
-        drop(self);
-        source
-            .filter(|source| source.is_unobserved())
-            .map(|source| source.id)
+    pub(crate) fn release(mut self) -> Option<u64> {
+        // Leaves nothing for the drop to remove.
+        let source = std::mem::take(&mut self.source).upgrade()?;
+        source.observers.borrow_mut().remove(self.id);
+        source.is_unobserved().then_some(source.id)
     }
 }
 impl Drop for SourceRegistration {
