@@ -1063,9 +1063,12 @@ impl Text {
         self.style = style;
         self
     }
+    /// Sets the text color, which then wins over the nearest
+    /// [`DefaultTextStyle`](crate::DefaultTextStyle)'s.
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
-        Arc::make_mut(&mut self.style).color = color;
+        let style = Arc::make_mut(&mut self.style);
+        *style = std::mem::take(style).color(color);
         self
     }
     /// Sets the highlight for a selected range in this paragraph. When

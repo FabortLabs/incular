@@ -555,9 +555,11 @@ impl Root {
                     },
                 ))
                 .radius(thumb_size * 0.5);
-            // The stack is as thick as the thumb and centers the track in it:
-            // a stack clips what sticks out of it.
-            let track_inset = (thumb_size - track_thickness) * 0.5;
+            // The stack is as thick as the thicker of the thumb and the track
+            // and centers both: a stack clips what sticks out of it.
+            let thickness = thumb_size.max(track_thickness);
+            let track_inset = (thickness - track_thickness) * 0.5;
+            let thumb_inset = (thickness - thumb_size) * 0.5;
             let thumb_start = |ratio: f32| {
                 (track_extent * ratio - thumb_size * 0.5)
                     .min(track_extent - thumb_size)
@@ -577,12 +579,12 @@ impl Root {
                 children.push(
                     Positioned::new(thumb)
                         .left(thumb_start(visual_ratio))
-                        .top(0.)
+                        .top(thumb_inset)
                         .into(),
                 );
                 SizedBox::new()
                     .width(track_extent)
-                    .height(thumb_size)
+                    .height(thickness)
                     .child(Stack::new(children))
                     .into()
             } else {
@@ -594,12 +596,12 @@ impl Root {
                 children.push(fill(indicator));
                 children.push(
                     Positioned::new(thumb)
-                        .left(0.)
+                        .left(thumb_inset)
                         .bottom(thumb_start(ratio))
                         .into(),
                 );
                 SizedBox::new()
-                    .width(thumb_size)
+                    .width(thickness)
                     .height(track_extent)
                     .child(Stack::new(children))
                     .into()

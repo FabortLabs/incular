@@ -18,13 +18,23 @@ fn painted(direction: TextDirection, child: impl Into<Widget>) -> Vec<PaintComma
 
 fn label(direction: TextDirection) -> Rect {
     let badge = Badge::new("3").child(SizedBox::square(40.));
-    painted(direction, Center::new(badge))
-        .iter()
-        .find_map(|command| match command {
-            PaintCommand::RRect { rrect, .. } => Some(rrect.rect),
-            _ => None,
-        })
-        .expect("the badge paints its surface")
+    let mut offsets = vec![Offset::ZERO];
+    for command in painted(direction, Center::new(badge)) {
+        let offset = offsets.last().copied().unwrap_or_default();
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                offsets.push(offset + transform.translation_offset());
+            }
+            PaintCommand::PopTransform => {
+                offsets.pop();
+            }
+            PaintCommand::RRect { rrect, .. } => {
+                return Rect::from_origin_size(rrect.rect.origin + offset, rrect.rect.size);
+            }
+            _ => {}
+        }
+    }
+    panic!("the badge paints its surface");
 }
 
 #[test]
