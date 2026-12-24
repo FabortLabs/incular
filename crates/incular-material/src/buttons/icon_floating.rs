@@ -2,7 +2,7 @@
 
 use super::common::ButtonSpec;
 use super::style::{ButtonKind, ButtonStyleConfig};
-use incular_config::{CrossAxisAlignment, EdgeInsetsDirectional};
+use incular_config::{CrossAxisAlignment, EdgeInsets, EdgeInsetsDirectional};
 use incular_controls::{ButtonStyle, ButtonVariant};
 use incular_core::Size;
 use incular_widgets::{Row, SizedBox, Widget};
@@ -367,8 +367,11 @@ impl From<FloatingActionButton> for Widget {
         }
         let size_style = ButtonStyle::new().border_radius(radius);
         let FloatingActionButtonSize::Extended { icon } = value.size else {
+            // The fixed size leaves no room for a labelled button's padding,
+            // and Flutter's square buttons have none.
             value.spec = value.spec.style(
                 size_style
+                    .padding(EdgeInsets::all(0.0))
                     .minimum_size(Size::new(size, size))
                     .fixed_size(Size::new(size, size)),
             );

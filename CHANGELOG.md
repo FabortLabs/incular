@@ -213,6 +213,11 @@ a version and date when publishing.
   than the track. The thumb is always round, and `theme.slider.radius` rounds
   the track.
 
+- Material `Badge` places its label where Flutter does, a small
+  `FloatingActionButton` no longer cuts off its child, sliders have the accent
+  color on their thumb, and `InputDecorator` starts its label at the left
+  unless `floating_label_alignment` centers it.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

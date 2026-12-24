@@ -6,6 +6,8 @@
 mod app_bar_system_overlay_style;
 #[path = "app_bar_toolbar.rs"]
 mod app_bar_toolbar;
+#[path = "badge_defaults.rs"]
+mod badge_defaults;
 #[path = "button_defaults.rs"]
 mod button_defaults;
 #[path = "card_defaults.rs"]
@@ -66,10 +68,10 @@ mod sliver_app_bar_collapse;
 mod sliver_app_bar_snap;
 #[path = "system_environment.rs"]
 mod system_environment;
-#[path = "text_magnifier.rs"]
-mod text_magnifier;
 #[path = "text_field_focus.rs"]
 mod text_field_focus;
+#[path = "text_magnifier.rs"]
+mod text_magnifier;
 #[path = "text_selection_handles.rs"]
 mod text_selection_handles;
 #[path = "text_selection_toolbar.rs"]
