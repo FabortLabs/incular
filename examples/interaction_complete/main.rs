@@ -94,11 +94,11 @@ fn main() {
 
         let behind_signal = app_behind_ignore.clone();
         let ignore_demo = Widget::from(Stack::aligned(
-            Alignment::BOTTOM_CENTER,
+            Alignment::CENTER,
             Vec::<Widget>::from([
                 GestureDetector::new(card(
                     Color::rgba(55, 138, 100, 255),
-                    Padding::new(EdgeInsets::only(16., 16., 16., 68.), text("Tap target behind IgnorePointer")),
+                    Padding::all(16., text("Tap target behind IgnorePointer")),
                 ))
                 .on_tap(move || behind_signal.update(|value| *value += 1))
                 .into(),
@@ -112,11 +112,11 @@ fn main() {
 
         let blocked_signal = app_absorbed.clone();
         let absorb_demo = Widget::from(Stack::aligned(
-            Alignment::BOTTOM_CENTER,
+            Alignment::CENTER,
             Vec::<Widget>::from([
                 GestureDetector::new(card(
                     Color::rgba(124, 71, 90, 255),
-                    Padding::new(EdgeInsets::only(16., 16., 16., 68.), text("This target is behind AbsorbPointer and cannot be tapped.")),
+                    Padding::all(16., text("This target is behind AbsorbPointer and cannot be tapped.")),
                 ))
                 .on_tap(move || blocked_signal.update(|value| *value += 1))
                 .into(),
