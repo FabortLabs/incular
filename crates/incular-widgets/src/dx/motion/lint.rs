@@ -76,21 +76,18 @@ const IMPLIES: [(Interaction, Interaction); 4] = [
 pub(crate) fn lints(motion: &Motion, child_keyed: bool) -> Vec<MotionLint> {
     let mut found = Vec::new();
     for (narrow, wide) in IMPLIES {
-        let Some(at) = motion
-            .states
-            .iter()
-            .position(|(cond, _)| matches!(cond, Cond::State(s) if *s == narrow))
-        else {
-            continue;
+        // The last pose that sets a property wins, so a state may be declared
+        // more than once: a reorder item's default `dragging` pose comes
+        // before the application's own.
+        let last = |state: Interaction, prop: Prop| {
+            motion.states.iter().rposition(|(cond, pose)| {
+                matches!(cond, Cond::State(s) if *s == state) && pose.sets(prop)
+            })
         };
-        let narrow_pose = &motion.states[at].1;
-        let mut props: Vec<Prop> = motion.states[at + 1..]
-            .iter()
-            .filter(|(cond, _)| matches!(cond, Cond::State(s) if *s == wide))
-            .flat_map(|(_, pose)| pose.props().filter(|prop| narrow_pose.sets(*prop)))
+        let props: Vec<Prop> = Prop::ALL
+            .into_iter()
+            .filter(|prop| last(narrow, *prop).is_some_and(|at| last(wide, *prop) > Some(at)))
             .collect();
-        props.sort_unstable();
-        props.dedup();
         if !props.is_empty() {
             found.push(MotionLint::Shadowed {
                 narrow,
