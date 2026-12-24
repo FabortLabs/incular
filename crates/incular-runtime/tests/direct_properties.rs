@@ -234,6 +234,36 @@ fn shared_descriptor_has_independent_wakes_rebinds_and_releases() {
 }
 
 #[test]
+fn a_box_that_stops_reading_its_constraints_forgets_them() {
+    let side = |side: f32| Constraints::tight(Size::new(side, side));
+    let size = Signal::new(side(20.));
+    let bound = || Center::new(ConstrainedBox::bound(&size, patch())).into();
+    let fixed = |width| Center::new(ConstrainedBox::bound(side(width), patch())).into();
+    let mut runtime = Runtime::new(fixed(20.)).unwrap();
+    let width = |runtime: &mut Runtime| {
+        frame(runtime);
+        bounds(runtime).unwrap().size.width
+    };
+    assert_eq!(width(&mut runtime), 20.);
+    let root = runtime.tree().root().unwrap();
+    for _ in 0..2 {
+        // The size stays the same, only where it comes from changes.
+        runtime.schedule_update(root, bound()).unwrap();
+        assert_eq!(width(&mut runtime), 20.);
+        assert_eq!(size.dependent_count(), 1);
+        size.set(side(30.));
+        assert_eq!(width(&mut runtime), 30.);
+        runtime.schedule_update(root, fixed(30.)).unwrap();
+        assert_eq!(width(&mut runtime), 30.);
+        assert_eq!(size.dependent_count(), 0);
+        size.set(side(20.));
+        assert!(!runtime.frame_requested());
+        runtime.schedule_update(root, fixed(20.)).unwrap();
+        assert_eq!(width(&mut runtime), 20.);
+    }
+}
+
+#[test]
 fn opacity_rounding_visibility_and_hidden_updates_preserve_input() {
     for keep in [false, true] {
         let a = Signal::new(1_f32);

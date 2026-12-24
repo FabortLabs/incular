@@ -4,6 +4,7 @@ use super::context::RuntimeTextOverrides;
 use super::*;
 
 mod lowering;
+pub(super) use lowering::reads_context;
 pub use lowering::render_kind;
 
 /// Resolve Flutter's direction-relative Start/End alignment for paragraph layout.

@@ -10,6 +10,7 @@ use crate::advanced_slivers::ImplicitAutomaticKeepAlive;
 use crate::overscroll_indicator::ScrollOverscrollIndicator;
 use crate::scroll_behavior::OverscrollStyle;
 use crate::scrolling::SliverKeepAliveSource;
+use std::ops::ControlFlow;
 
 #[derive(Clone, Copy)]
 pub(super) enum ScrollActivityHandoff {
@@ -48,6 +49,22 @@ fn is_layout_wrapper(kind: &WidgetKind) -> bool {
             | WidgetKind::Stack { .. }
             | WidgetKind::Positioned { .. }
     )
+}
+
+/// What [`WidgetTree::apply_own_change`] leaves for the update to finish once
+/// the children are reconciled.
+#[derive(Default)]
+struct OwnChange {
+    /// The render object's own layers were attached another way.
+    layer_structure: bool,
+    /// The slots an indexed stack showed before and shows now.
+    indexed_selection: Option<(Option<usize>, Option<usize>)>,
+    #[cfg(feature = "devtools")]
+    layout_reason: Option<String>,
+    #[cfg(feature = "devtools")]
+    paint_reason: Option<String>,
+    #[cfg(feature = "devtools")]
+    composite_reason: Option<String>,
 }
 
 fn uses_primary_scope(kind: &RenderKind) -> bool {
@@ -199,15 +216,37 @@ fn keyboard_dismiss_sources(
 
 fn render_configuration(
     widget: &Widget,
+    before: Option<&Widget>,
     context: &DependencyContext,
 ) -> (RenderKind, Option<EdgeInsets>) {
-    let insets = widget
-        .semantic_properties()
-        .bounds_insets
-        .as_ref()
-        .map(|source| source.0.value())
-        .filter(|insets| !insets.is_zero());
-    (render_kind(widget, context), insets)
+    let Some(source) = widget.semantic_properties().bounds_insets.as_ref() else {
+        return (lower_widget(widget, before, context), None);
+    };
+    context.build(|context| {
+        let insets = source.0.value();
+        (
+            render_kind(widget, context),
+            (!insets.is_zero()).then_some(insets),
+        )
+    })
+}
+
+/// The render configuration of `widget`, collecting what it reads from
+/// `context` or a bound property. A widget that reads nothing needs no
+/// collection, unless the one `before` it left reads to forget.
+fn lower_widget(
+    widget: &Widget,
+    before: Option<&Widget>,
+    context: &DependencyContext,
+) -> RenderKind {
+    let reads = |widget: &Widget| {
+        widget.semantic_properties().bounds_insets.is_some() || rendering::reads_context(widget)
+    };
+    if reads(widget) || before.is_some_and(reads) {
+        context.build(|context| render_kind(widget, context))
+    } else {
+        render_kind(widget, context)
+    }
 }
 
 /// The inherited scope an element of `widget` provides and whether it is a
@@ -1007,8 +1046,7 @@ impl WidgetTree {
                     value,
                 );
             }
-            let (new_kind, insets) =
-                render_context.build(|context| render_configuration(&widget, context));
+            let (new_kind, insets) = render_configuration(&widget, None, &render_context);
             let old_kind = self
                 .render_live(render, "rebound render must remain live")
                 .object
@@ -1453,7 +1491,7 @@ impl WidgetTree {
             self.check_widget_child_keys(None, &widget, widget.children_refs())?;
         }
         let layers = RenderLayers::create(&mut self.compositor, widget.kind());
-        let (kind, insets) = render_context.build(|context| render_configuration(&widget, context));
+        let (kind, insets) = render_configuration(&widget, None, &render_context);
         // A new render starts out needing paint.
         self.paint_marks += 1;
         let render = self.renders.insert(RenderNode {
@@ -1748,8 +1786,7 @@ impl WidgetTree {
                         let element = self.element_live(id, "inherited consumer must remain live");
                         (element.widget.clone(), element.render_context.clone())
                     };
-                    let (new_kind, insets) =
-                        context.build(|context| render_configuration(&widget, context));
+                    let (new_kind, insets) = render_configuration(&widget, None, &context);
                     let old_kind = self
                         .render_live(render, "inherited render must remain live")
                         .object
@@ -2018,6 +2055,340 @@ impl WidgetTree {
         {
             next.adopt(previous);
         }
+        // Prevalidation already checked the sibling keys of a descriptor it
+        // cached (in either direction mode, since keys do not depend on it),
+        // and any later change to the descriptor clears that cache. Checking
+        // again would hash every key of a long keyed list twice per rebuild.
+        if !widget.validation_cached(true) {
+            self.check_widget_child_keys(Some(id), widget, widget.children_refs())?;
+        }
+        let render = self
+            .element_live(id, "retained element must remain live")
+            .render;
+        #[cfg(feature = "devtools")]
+        let property_changes = crate::devtools_props::diff_properties(old.kind(), widget.kind());
+        let own = match self.pass_update_on(id, &old, widget) {
+            ControlFlow::Break(()) => OwnChange::default(),
+            ControlFlow::Continue(lowered) => self.apply_own_change(id, &old, widget, lowered),
+        };
+        let preserve_layout_build = matches!(
+            (old.kind(), widget.kind()),
+            (
+                WidgetKind::LayoutBuilder { rebuild_key: Some(previous), .. },
+                WidgetKind::LayoutBuilder { rebuild_key: Some(next), .. },
+            ) if previous == next
+        );
+        let queue_static_child = self.tracked.batch_static_scope_updates
+            && matches!(
+                (old.kind(), widget.kind()),
+                (
+                    WidgetKind::LayoutBuilder {
+                        static_child: Some(_),
+                        ..
+                    },
+                    WidgetKind::LayoutBuilder {
+                        static_child: Some(_),
+                        ..
+                    },
+                )
+            )
+            && (self.tracked.pending_static_scope_updates.contains(&id)
+                || self
+                    .element_live(id, "updated scope remains live")
+                    .layout_builder_constraints()
+                    .is_some());
+        if matches!(widget.kind(), WidgetKind::LayoutBuilder { .. }) && !preserve_layout_build {
+            // A new descriptor may carry a different builder closure while
+            // retaining the same constraints/revision value. Force one
+            // materialization so updates cannot leave the old child mounted.
+            if let Some(element) = self.elements.get_mut(id.0) {
+                element.reset_layout_builder_state();
+            }
+            if queue_static_child {
+                // The new static child is known without constraints. The
+                // pre-layout drain will reconcile it in the usual builder
+                // context and let the child state whether geometry changed.
+                self.tracked.pending_static_scope_updates.insert(id);
+                self.mark_render_dirty(render, DirtyFlags::PAINT, false);
+            } else {
+                // An arbitrary builder still needs its normal layout
+                // visit, even when the parent would hit its geometry cache.
+                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+            }
+        }
+        self.diagnostics.rebuilds += 1;
+        #[cfg(feature = "devtools")]
+        {
+            let element = self.element_live_mut(id, "retained element must remain live");
+            element.dev.builds += 1;
+            element.dev.revision += 1;
+            element.dev.property_changes = property_changes;
+            element.dev.layout_reason = own.layout_reason;
+            element.dev.paint_reason = own.paint_reason;
+            element.dev.composite_reason = own.composite_reason;
+        }
+        // Generated children are owned by the dynamic-child protocol, not by
+        // ordinary declarative child topology. Preserve the currently mounted
+        // set across compatible descriptor updates; the next dynamic
+        // materialization validates and commits the replacement set
+        // transactionally. This applies uniformly to slivers, advanced
+        // scrolling families and LayoutBuilder.
+        if matches!(widget.kind().structure().children, WidgetChildren::Dynamic) {
+            #[cfg(feature = "devtools")]
+            self.devtools_trace_end(trace);
+            return Ok(true);
+        }
+        // Both child lists are copied out of their owners first: the old
+        // into a pooled buffer, the new onto the stack when it has at most
+        // two children, as almost every update does.
+        let mut previous = self.element_id_lists.pop().unwrap_or_default();
+        previous.extend_from_slice(
+            &self
+                .element_live(id, "retained element must remain live")
+                .children,
+        );
+        let single;
+        let pair;
+        let many: Vec<&Widget>;
+        let desired: &[&Widget] = match widget.children_refs() {
+            WidgetChildren::None | WidgetChildren::Optional(None) => &[],
+            WidgetChildren::Optional(Some(child)) | WidgetChildren::Single(child) => {
+                single = [child];
+                &single
+            }
+            WidgetChildren::Pair(first, second) => {
+                pair = [first, second];
+                &pair
+            }
+            children => {
+                many = children.into_iter().collect();
+                &many
+            }
+        };
+        let reconciled = match (old.kind(), widget.kind()) {
+            (
+                WidgetKind::Table {
+                    columns: before,
+                    explicit_row_keys: old_keys,
+                    row_decoration_slots: old_slots,
+                    sparse_grid: None,
+                    ..
+                },
+                WidgetKind::Table {
+                    columns: after,
+                    explicit_row_keys: new_keys,
+                    row_decoration_slots: new_slots,
+                    sparse_grid: None,
+                    ..
+                },
+            ) if before != after || old_keys.is_some() || new_keys.is_some() => {
+                let (old_decorations, old_cells) =
+                    previous.split_at(old_slots.as_ref().map_or(0, |slots| slots.len()));
+                let (new_decorations, new_cells) =
+                    desired.split_at(new_slots.as_ref().map_or(0, |slots| slots.len()));
+                let mut reconciled = self.reconcile_children(
+                    id,
+                    old_decorations,
+                    new_decorations,
+                    Departures::Retire,
+                    SiblingKeys::Unchecked,
+                )?;
+                reconciled.extend(self.reconcile_table_rows(
+                    id,
+                    old_cells,
+                    (*before, old_keys.as_deref().map(Vec::as_slice)),
+                    new_cells,
+                    (*after, new_keys.as_deref().map(Vec::as_slice)),
+                )?);
+                reconciled
+            }
+            _ => {
+                // A cached descriptor already had exactly these sibling keys
+                // checked by prevalidation. Tables with explicit row keys are
+                // the exception: validation checks their cells row by row,
+                // while this path compares the whole child list.
+                let keys = if widget.validation_cached(true)
+                    && !matches!(
+                        widget.kind(),
+                        WidgetKind::Table {
+                            explicit_row_keys: Some(_),
+                            ..
+                        }
+                    ) {
+                    SiblingKeys::Checked
+                } else {
+                    SiblingKeys::Unchecked
+                };
+                self.reconcile_children(id, &previous, desired, Departures::Retain, keys)?
+            }
+        };
+        let missing_table_graft = matches!(
+            widget.kind(),
+            WidgetKind::Table {
+                explicit_row_keys: Some(_),
+                ..
+            }
+        ) && reconciled.as_slice()
+            != self
+                .element_live(id, "retained table remains live")
+                .children
+                .as_slice();
+        let changed = reconciled != previous || missing_table_graft;
+        if changed {
+            let element = self.element_live_mut(id, "retained element must remain live");
+            assign_child_ids(&mut element.children, &reconciled);
+        }
+        self.recycle_element_id_list(previous);
+        self.recycle_element_id_list(reconciled);
+        if changed {
+            self.refresh_indexed_visibility(id);
+            self.sync_render_children(id);
+        } else if let Some((before, after)) = own.indexed_selection {
+            self.publish_indexed_selection(id, before, after);
+            if !own.layer_structure {
+                // Selection changes which retained layer is attached even
+                // when every child keeps its identity and position.
+                self.sync_render_children(id);
+            }
+        } else if matches!(
+            widget.kind(),
+            WidgetKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
+                ..
+            }
+        ) {
+            // The delegate can change the paint subset or order with exactly
+            // the same mounted children.
+            self.sync_render_children(id);
+        }
+        match (old.kind(), widget.kind()) {
+            (
+                WidgetKind::RawInput { kind: before, .. },
+                WidgetKind::RawInput { kind: after, .. },
+            ) if old.semantic_properties().callbacks.gesture_policy
+                != widget.semantic_properties().callbacks.gesture_policy
+                && matches!(
+                    before.as_ref(),
+                    crate::raw_input::RawInputKind::RawGestureDetector { .. }
+                )
+                && matches!(
+                    after.as_ref(),
+                    crate::raw_input::RawInputKind::RawGestureDetector { .. }
+                ) =>
+            {
+                // If the filter temporarily removes the detector's semantic
+                // node, reserve its ID. Re-exposing a gesture restores it
+                // even if the descriptor also supplied new handlers.
+                if widget
+                    .semantic_properties()
+                    .callbacks
+                    .gesture_policy
+                    .is_some()
+                    && matches!(
+                        after.as_ref(),
+                        crate::raw_input::RawInputKind::RawGestureDetector {
+                            exclude_from_semantics: false,
+                            ..
+                        }
+                    )
+                    && let Some(&semantic) = self.semantic_ids.get(&id)
+                {
+                    self.semantic_parking_candidates.insert(semantic, id);
+                }
+                // Filter-only changes must not reinitialize a factory that
+                // may still be handling a pointer.
+                if before != after || self.input.layout_gesture_factories.contains_key(&id) {
+                    self.sync_raw_input_state(id);
+                }
+            }
+            (_, WidgetKind::RawInput { .. }) => self.sync_raw_input_state(id),
+            _ => {}
+        }
+        #[cfg(feature = "devtools")]
+        self.devtools_trace_end(trace);
+        Ok(true)
+    }
+    /// Takes over a descriptor that changes nothing about the element itself:
+    /// a layout wrapper that says what it said before, only around another
+    /// child. Most elements of a rebuilt page are, and need nothing of
+    /// [`Self::apply_own_change`]. Otherwise continues with the new render
+    /// configuration, if it got as far as that.
+    fn pass_update_on(
+        &mut self,
+        id: ElementId,
+        old: &Widget,
+        widget: &Widget,
+    ) -> ControlFlow<(), Option<RenderKind>> {
+        let same_scope = match (old.kind(), widget.kind()) {
+            (
+                WidgetKind::LayoutBuilder {
+                    environment: None,
+                    environment_boundary: before,
+                    revision: old_revision,
+                    ..
+                },
+                WidgetKind::LayoutBuilder {
+                    environment: None,
+                    environment_boundary: after,
+                    revision: new_revision,
+                    ..
+                },
+            ) => before == after && old_revision.is_some() == new_revision.is_some(),
+            (
+                WidgetKind::Decorated {
+                    hit_decoration: before,
+                    ..
+                },
+                WidgetKind::Decorated {
+                    hit_decoration: after,
+                    ..
+                },
+            ) => before == after,
+            (WidgetKind::LayoutBuilder { .. }, _) => false,
+            (_, kind) => is_layout_wrapper(kind),
+        };
+        if !same_scope
+            || std::mem::discriminant(old.kind()) != std::mem::discriminant(widget.kind())
+            || widget.semantic_properties().bounds_insets.is_some()
+            || widget.is_raw_keyboard_listener() != old.is_raw_keyboard_listener()
+            || !old.same_semantic_properties(widget)
+        {
+            return ControlFlow::Continue(None);
+        }
+        let element = self.element_live(id, "retained element must remain live");
+        // The clip and picture layers of these kinds follow from the same
+        // properties as their render objects.
+        let render = self.render_live(element.render, "updated render must remain live");
+        if element.environment_override.is_some() {
+            return ControlFlow::Continue(None);
+        }
+        let kind = lower_widget(widget, Some(old), &element.render_context);
+        if *render.object.kind() != kind {
+            return ControlFlow::Continue(Some(kind));
+        }
+        if let WidgetKind::LayoutBuilder {
+            revision: Some(_), ..
+        } = widget.kind()
+        {
+            // The descriptor may bring another revision cell.
+            self.tracked.stateful_revisions_stale = true;
+        }
+        let element = self.element_live_mut(id, "retained element must remain live");
+        element.widget = widget.clone();
+        element.dirty.remove(DirtyFlags::BUILD);
+        ControlFlow::Break(())
+    }
+
+    /// Applies what an update changes about the element itself, not about its
+    /// children: the scope it provides, its render object and layers, and
+    /// what the tree keeps for widgets of its kind.
+    fn apply_own_change(
+        &mut self,
+        id: ElementId,
+        old: &Widget,
+        widget: &Widget,
+        lowered: Option<RenderKind>,
+    ) -> OwnChange {
         if let WidgetKind::SelectionListener {
             notifier: old_notifier,
             ..
@@ -2088,8 +2459,6 @@ impl WidgetTree {
                 (Some(old), Some(new)) => new.notifies_from(old),
                 _ => true,
             };
-        #[cfg(feature = "devtools")]
-        let property_changes = crate::devtools_props::diff_properties(old.kind(), widget.kind());
         debug_assert_eq!(
             old.type_(),
             widget.type_(),
@@ -2214,13 +2583,6 @@ impl WidgetTree {
             // A still pointer also needs a new cursor for config-only updates.
             self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
         }
-        // Prevalidation already checked the sibling keys of a descriptor it
-        // cached (in either direction mode, since keys do not depend on it),
-        // and any later change to the descriptor clears that cache. Checking
-        // again would hash every key of a long keyed list twice per rebuild.
-        if !widget.validation_cached(true) {
-            self.check_widget_child_keys(Some(id), widget, widget.children_refs())?;
-        }
         let render = self
             .element_live(id, "retained element must remain live")
             .render;
@@ -2233,15 +2595,16 @@ impl WidgetTree {
             .render_live(render, "updated render must remain live")
             .object
             .shared_kind();
-        let (new_kind, insets) =
-            render_context.build(|context| render_configuration(widget, context));
+        let (new_kind, insets) = match lowered {
+            // Without insets: they would have to be read for each update.
+            Some(kind) => (kind, None),
+            None => render_configuration(widget, Some(old), &render_context),
+        };
         self.check_scroll_notification_source_change(render, &new_kind);
         self.update_semantic_bounds_insets(render, insets);
         carry_replaced_transition(&old_kind, &new_kind);
         self.adopt_viewport_state(&old_kind, &new_kind);
-        #[cfg(feature = "devtools")]
-        let mut work_reasons: (Option<String>, Option<String>, Option<String>) = (None, None, None);
-        let mut layer_structure_changed = false;
+        let mut change = OwnChange::default();
         // The render object takes the new kind over, then shares it.
         let stored_kind;
         let equal_kind;
@@ -2260,7 +2623,7 @@ impl WidgetTree {
                 .object
                 .layers
                 .clone();
-            layer_structure_changed =
+            change.layer_structure =
                 layers.reconcile_structure(&mut self.compositor, widget.kind());
             self.render_live_mut(render, "updated render must remain live")
                 .object
@@ -2285,7 +2648,7 @@ impl WidgetTree {
                 .shared_kind();
             let new_kind = &*stored_kind;
             #[cfg(debug_assertions)]
-            if layer_structure_changed {
+            if change.layer_structure {
                 self.register_layer_debug_creator(id, widget);
             }
             if invalidation.contains(Invalidation::HIT_TEST) {
@@ -2324,21 +2687,21 @@ impl WidgetTree {
                 self.diagnostics.compositor_only_updates += 1;
                 #[cfg(feature = "devtools")]
                 {
-                    work_reasons.2 = Some("retained compositor property changed".into());
+                    change.composite_reason = Some("retained compositor property changed".into());
                 }
             } else if invalidation.contains(Invalidation::PAINT)
                 && !invalidation.contains(Invalidation::LAYOUT)
             {
                 #[cfg(feature = "devtools")]
                 {
-                    work_reasons.1 = Some("paint-only configuration changed".into());
+                    change.paint_reason = Some("paint-only configuration changed".into());
                 }
                 self.mark_render_dirty(render, DirtyFlags::PAINT, false);
             } else if invalidation.contains(Invalidation::LAYOUT) {
                 #[cfg(feature = "devtools")]
                 {
-                    work_reasons.0 = Some("layout-affecting configuration changed".into());
-                    work_reasons.1 = Some("layout result invalidated paint".into());
+                    change.layout_reason = Some("layout-affecting configuration changed".into());
+                    change.paint_reason = Some("layout result invalidated paint".into());
                 }
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
@@ -2424,7 +2787,7 @@ impl WidgetTree {
             element.dirty.remove(DirtyFlags::BUILD);
         }
         self.sync_detector_navigation(id);
-        self.note_updated_autofocus(id, &old, widget);
+        self.note_updated_autofocus(id, old, widget);
         self.retrack(id);
         if snapshot_descriptor_changed {
             self.sync_custom_painter_repaint(render);
@@ -2441,7 +2804,7 @@ impl WidgetTree {
                 focused: button.focused,
             });
         }
-        self.sync_action_listener(id, Some(&old));
+        self.sync_action_listener(id, Some(old));
         self.sync_edit_callbacks(id);
         // Carry hover presence across a focus-behavior swap without
         // replaying an enter event. Changes in computed focus or hover
@@ -2470,7 +2833,7 @@ impl WidgetTree {
             (RenderKind::Visibility { visible: before, .. },
              RenderKind::Visibility { visible: after, .. }) if before != after
         );
-        let indexed_selection_change = match (&*old_kind, new_kind) {
+        change.indexed_selection = match (&*old_kind, new_kind) {
             (
                 RenderKind::IndexedStack { index: before, .. },
                 RenderKind::IndexedStack { index: after, .. },
@@ -2482,7 +2845,7 @@ impl WidgetTree {
             (RenderKind::Decorated { paint_position: before, .. },
              RenderKind::Decorated { paint_position: after, .. }) if before != after
         );
-        if layer_structure_changed || visibility_changed || decoration_order_changed {
+        if change.layer_structure || visibility_changed || decoration_order_changed {
             self.sync_render_children(id);
         }
         if super::painting::is_repaint_boundary(&old_kind)
@@ -2531,242 +2894,9 @@ impl WidgetTree {
             }
             self.apply_inherited_invalidations();
         }
-        let preserve_layout_build = matches!(
-            (old.kind(), widget.kind()),
-            (
-                WidgetKind::LayoutBuilder { rebuild_key: Some(previous), .. },
-                WidgetKind::LayoutBuilder { rebuild_key: Some(next), .. },
-            ) if previous == next
-        );
-        let queue_static_child = self.tracked.batch_static_scope_updates
-            && matches!(
-                (old.kind(), widget.kind()),
-                (
-                    WidgetKind::LayoutBuilder {
-                        static_child: Some(_),
-                        ..
-                    },
-                    WidgetKind::LayoutBuilder {
-                        static_child: Some(_),
-                        ..
-                    },
-                )
-            )
-            && (self.tracked.pending_static_scope_updates.contains(&id)
-                || self
-                    .element_live(id, "updated scope remains live")
-                    .layout_builder_constraints()
-                    .is_some());
-        if matches!(widget.kind(), WidgetKind::LayoutBuilder { .. }) && !preserve_layout_build {
-            // A new descriptor may carry a different builder closure while
-            // retaining the same constraints/revision value. Force one
-            // materialization so updates cannot leave the old child mounted.
-            if let Some(element) = self.elements.get_mut(id.0) {
-                element.reset_layout_builder_state();
-            }
-            if queue_static_child {
-                // The new static child is known without constraints. The
-                // pre-layout drain will reconcile it in the usual builder
-                // context and let the child state whether geometry changed.
-                self.tracked.pending_static_scope_updates.insert(id);
-                self.mark_render_dirty(render, DirtyFlags::PAINT, false);
-            } else {
-                // An arbitrary builder still needs its normal layout
-                // visit, even when the parent would hit its geometry cache.
-                self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
-            }
-        }
-        self.diagnostics.rebuilds += 1;
-        #[cfg(feature = "devtools")]
-        {
-            let element = self.element_live_mut(id, "retained element must remain live");
-            element.dev.builds += 1;
-            element.dev.revision += 1;
-            element.dev.property_changes = property_changes;
-            element.dev.layout_reason = work_reasons.0;
-            element.dev.paint_reason = work_reasons.1;
-            element.dev.composite_reason = work_reasons.2;
-        }
-        // Generated children are owned by the dynamic-child protocol, not by
-        // ordinary declarative child topology. Preserve the currently mounted
-        // set across compatible descriptor updates; the next dynamic
-        // materialization validates and commits the replacement set
-        // transactionally. This applies uniformly to slivers, advanced
-        // scrolling families and LayoutBuilder.
-        if matches!(widget.kind().structure().children, WidgetChildren::Dynamic) {
-            #[cfg(feature = "devtools")]
-            self.devtools_trace_end(trace);
-            return Ok(true);
-        }
-        // Both child lists are copied out of their owners first: the old
-        // into a pooled buffer, the new onto the stack when it has at most
-        // two children, as almost every update does.
-        let mut previous = self.element_id_lists.pop().unwrap_or_default();
-        previous.extend_from_slice(
-            &self
-                .element_live(id, "retained element must remain live")
-                .children,
-        );
-        let single;
-        let pair;
-        let many: Vec<&Widget>;
-        let desired: &[&Widget] = match widget.children_refs() {
-            WidgetChildren::None | WidgetChildren::Optional(None) => &[],
-            WidgetChildren::Optional(Some(child)) | WidgetChildren::Single(child) => {
-                single = [child];
-                &single
-            }
-            WidgetChildren::Pair(first, second) => {
-                pair = [first, second];
-                &pair
-            }
-            children => {
-                many = children.into_iter().collect();
-                &many
-            }
-        };
-        let reconciled = match (old.kind(), widget.kind()) {
-            (
-                WidgetKind::Table {
-                    columns: before,
-                    explicit_row_keys: old_keys,
-                    row_decoration_slots: old_slots,
-                    sparse_grid: None,
-                    ..
-                },
-                WidgetKind::Table {
-                    columns: after,
-                    explicit_row_keys: new_keys,
-                    row_decoration_slots: new_slots,
-                    sparse_grid: None,
-                    ..
-                },
-            ) if before != after || old_keys.is_some() || new_keys.is_some() => {
-                let (old_decorations, old_cells) =
-                    previous.split_at(old_slots.as_ref().map_or(0, |slots| slots.len()));
-                let (new_decorations, new_cells) =
-                    desired.split_at(new_slots.as_ref().map_or(0, |slots| slots.len()));
-                let mut reconciled = self.reconcile_children(
-                    id,
-                    old_decorations,
-                    new_decorations,
-                    Departures::Retire,
-                    SiblingKeys::Unchecked,
-                )?;
-                reconciled.extend(self.reconcile_table_rows(
-                    id,
-                    old_cells,
-                    (*before, old_keys.as_deref().map(Vec::as_slice)),
-                    new_cells,
-                    (*after, new_keys.as_deref().map(Vec::as_slice)),
-                )?);
-                reconciled
-            }
-            _ => {
-                // A cached descriptor already had exactly these sibling keys
-                // checked by prevalidation. Tables with explicit row keys are
-                // the exception: validation checks their cells row by row,
-                // while this path compares the whole child list.
-                let keys = if widget.validation_cached(true)
-                    && !matches!(
-                        widget.kind(),
-                        WidgetKind::Table {
-                            explicit_row_keys: Some(_),
-                            ..
-                        }
-                    ) {
-                    SiblingKeys::Checked
-                } else {
-                    SiblingKeys::Unchecked
-                };
-                self.reconcile_children(id, &previous, desired, Departures::Retain, keys)?
-            }
-        };
-        let missing_table_graft = matches!(
-            widget.kind(),
-            WidgetKind::Table {
-                explicit_row_keys: Some(_),
-                ..
-            }
-        ) && reconciled.as_slice()
-            != self
-                .element_live(id, "retained table remains live")
-                .children
-                .as_slice();
-        let changed = reconciled != previous || missing_table_graft;
-        if changed {
-            let element = self.element_live_mut(id, "retained element must remain live");
-            assign_child_ids(&mut element.children, &reconciled);
-        }
-        self.recycle_element_id_list(previous);
-        self.recycle_element_id_list(reconciled);
-        if changed {
-            self.refresh_indexed_visibility(id);
-            self.sync_render_children(id);
-        } else if let Some((before, after)) = indexed_selection_change {
-            self.publish_indexed_selection(id, before, after);
-            if !layer_structure_changed {
-                // Selection changes which retained layer is attached even
-                // when every child keeps its identity and position.
-                self.sync_render_children(id);
-            }
-        } else if matches!(
-            widget.kind(),
-            WidgetKind::CustomLayout {
-                delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
-                ..
-            }
-        ) {
-            // The delegate can change the paint subset or order with exactly
-            // the same mounted children.
-            self.sync_render_children(id);
-        }
-        match (old.kind(), widget.kind()) {
-            (
-                WidgetKind::RawInput { kind: before, .. },
-                WidgetKind::RawInput { kind: after, .. },
-            ) if old.semantic_properties().callbacks.gesture_policy
-                != widget.semantic_properties().callbacks.gesture_policy
-                && matches!(
-                    before.as_ref(),
-                    crate::raw_input::RawInputKind::RawGestureDetector { .. }
-                )
-                && matches!(
-                    after.as_ref(),
-                    crate::raw_input::RawInputKind::RawGestureDetector { .. }
-                ) =>
-            {
-                // If the filter temporarily removes the detector's semantic
-                // node, reserve its ID. Re-exposing a gesture restores it
-                // even if the descriptor also supplied new handlers.
-                if widget
-                    .semantic_properties()
-                    .callbacks
-                    .gesture_policy
-                    .is_some()
-                    && matches!(
-                        after.as_ref(),
-                        crate::raw_input::RawInputKind::RawGestureDetector {
-                            exclude_from_semantics: false,
-                            ..
-                        }
-                    )
-                    && let Some(&semantic) = self.semantic_ids.get(&id)
-                {
-                    self.semantic_parking_candidates.insert(semantic, id);
-                }
-                // Filter-only changes must not reinitialize a factory that
-                // may still be handling a pointer.
-                if before != after || self.input.layout_gesture_factories.contains_key(&id) {
-                    self.sync_raw_input_state(id);
-                }
-            }
-            _ => self.sync_raw_input_state(id),
-        }
-        #[cfg(feature = "devtools")]
-        self.devtools_trace_end(trace);
-        Ok(true)
+        change
     }
+
     fn set_indexed_branch(&mut self, stack: ElementId, slot: usize, visible: bool) -> bool {
         let Some(child) = self
             .elements

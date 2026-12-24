@@ -727,6 +727,9 @@ a version and date when publishing.
   Removed content leaves the retained scene in one step, scopes with the same
   `MediaQuery` share one table of its values, and nothing is marked for the
   semantics tree while no assistive technology listens.
+- A rebuild passes unchanged layout widgets faster: toggling a checkbox or
+  updating a list takes 7 to 8% fewer instructions in the Material gallery.
+  Widgets that read nothing from their context no longer collect dependencies.
 
 - Icons, checks and other shapes of a page that is opened again within ten
   seconds reuse the GPU mesh of the last visit. The renderer's share of
