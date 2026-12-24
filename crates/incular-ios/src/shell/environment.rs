@@ -2,7 +2,7 @@
 //! accessibility, after Flutter's `onUserSettingsChanged` and
 //! `FlutterAccessibilityFeatures`.
 
-use super::{IncularTarget, controller, view::IncularView, with_shell};
+use super::{IncularTarget, accessibility, controller, view::IncularView, with_shell};
 use incular_config::{Brightness, Locale};
 use incular_mobile::MobileEnvironment;
 use incular_platform::canonicalize_system_locales;
@@ -66,6 +66,7 @@ pub(super) fn refresh() {
     };
     let read = settings(&view);
     with_shell(|shell| shell.update_environment(read));
+    accessibility::refresh();
 }
 
 /// What the settings say now. UIKit is asked before the engine is borrowed.

@@ -95,6 +95,12 @@ a version and date when publishing.
 - A field with autofocus takes what the user types right after an Android app
   starts. The first letters were lost when the keyboard connected twice.
 
+- VoiceOver, Switch Control, Voice Control, Speak Screen and Full Keyboard
+  Access now read and operate an iOS app, as with Flutter: elements with their
+  traits, named actions, escape gesture and adjustable values, lists that
+  scroll by page, text fields that speak what is typed, and pages announced by
+  name. UI tests find an element by its `Semantics::identifier`.
+
 - TalkBack, Switch Access and other Android accessibility services now read
   and operate an app, as with Flutter: every widget with semantics is a view
   of its own that they can visit, press, adjust, scroll and edit. Passwords
@@ -152,9 +158,10 @@ a version and date when publishing.
   user's accessibility settings, touch tolerances, folds and display corners.
   Use `..Default::default()` in struct literals.
 
-- **Breaking (`incular-android`):** `AndroidAccessibilityAdapter` is gone. The
-  shell now contains the whole bridge; a host of its own can use
-  `incular_android::accessibility::AccessibilityBridge`.
+- **Breaking (`incular-android`, `incular-ios`):** `AndroidAccessibilityAdapter`
+  and `IosAccessibilityAdapter` are gone. The shells now contain the whole
+  bridge; a host of its own can use the `AccessibilityBridge` in either
+  crate's `accessibility` module.
 
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.

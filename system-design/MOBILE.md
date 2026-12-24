@@ -109,7 +109,7 @@ android / ios -> mobile
 | `incular-desktop` | The Winit event loop, Winit → portable event translation, desktop native services. Same public role as today. |
 | `incular-mobile` (new) | The mobile embedder state machine shared by Android and iOS: engine and view registry, lifecycle mapping, vsync-driven frame pump, touch/stylus normalization, text-input client protocol, insets and keyboard animation, permission broker, plugin registry, platform-view bookkeeping, panic containment at the FFI boundary. Portable Rust, testable on the host machine. |
 | `incular-android` | JNI entry points and the Kotlin library under `crates/incular-android/android/`; `ANativeWindow` surfaces; Choreographer vsync; `AAssetManager` asset bundle; logcat; Android services (clipboard, haptics, share, URL launch, permissions, insets). `accessibility::AccessibilityBridge` describes the virtual views TalkBack reads. |
-| `incular-ios` | The C ABI used by the Swift package under `crates/incular-ios/apple/`; `CAMetalLayer` surfaces; `CADisplayLink`; `UIScene` lifecycle; `os_log`; iOS services. Keeps the existing `IosAccessibilityAdapter`. |
+| `incular-ios` | The C ABI used by the Swift package under `crates/incular-ios/apple/`; `CAMetalLayer` surfaces; `CADisplayLink`; `UIScene` lifecycle; `os_log`; iOS services. `accessibility::AccessibilityBridge` answers what VoiceOver asks. |
 | `incular-cli` (tool, `tools/incular-cli`, binary `cargo-incular`, run as `cargo incular`) | Project creation, configuration validation, native project generation, Rust cross-compilation, Gradle/Xcode invocation, device deployment, logs. Not a library dependency of apps. |
 
 The extraction of `incular-host` is the first piece of work (phase 0) and is
@@ -449,11 +449,14 @@ native side:
   for views from inside an event. Adjusted values, moved carets and new
   selections show at once, before the app answers, as in Flutter. Touch
   exploration hit-tests the semantic tree in paint order.
-- **iOS:** `IncularView` is an accessibility container
-  (`accessibilityElements`) of `UIAccessibilityElement` subclasses mirroring
-  the snapshot; scroll containers implement `accessibilityScroll`; custom
-  actions, `accessibilityIncrement/Decrement`, `UIAccessibility.post`
-  notifications for screen and layout changes.
+- **iOS:** a `UIAccessibilityElement` per node, made when UIKit first asks
+  for it, holds only the node's number and asks
+  `accessibility::AccessibilityBridge` for everything else. A node with
+  children sits in a container next to them, since UIKit does not look inside
+  an element. A list is a `UIScrollView` with the list's extent, so readers
+  know when to offer scrolling. A text field forwards `UITextInput` to the
+  view with the keyboard. After a frame the bridge decides whether a page, the
+  layout or a scroll position changed and which element the reader goes to.
 - `incular_mobile::accessibility` holds what both share: `SemanticMirror`, a
   copy of the tree the system can ask about at any time, and
   `SemanticTraits`, which reads Flutter's flags off a node.

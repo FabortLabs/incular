@@ -482,7 +482,7 @@
       "name": "incular-ios",
       "default_api_class": "backend",
       "owner": "iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter.",
-      "support": "Partial; surfaces, touch, safe areas and lifecycle run on iOS 16+. Text input, the accessibility bridge and native services follow the mobile spec phases.",
+      "support": "Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver and Full Keyboard Access run on iOS 16+. Embedded native views and permissions follow the mobile spec phases.",
       "allowed_dependencies": [
         "incular-accessibility",
         "incular-config",

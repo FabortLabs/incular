@@ -10,6 +10,7 @@
 //! engine is never borrowed while one is made: running the engine queues
 //! [`Effect`]s, which are applied once it is free.
 
+mod accessibility;
 mod clipboard;
 mod controller;
 mod environment;
@@ -23,6 +24,7 @@ mod text_input;
 mod undo;
 mod view;
 
+use crate::accessibility::ElementChanges;
 use controller::IncularViewController;
 use incular_core::time::Instant;
 use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, SystemChromeCommand};
@@ -102,6 +104,7 @@ impl IosShell {
                 .into_iter()
                 .map(Effect::TextMenu),
         );
+        effects.extend(accessibility::sync(engine));
         effects
     }
 }
@@ -119,6 +122,7 @@ enum Effect {
     TextMenu(SystemContextMenuRequest),
     /// Reads text for the focused field with the camera.
     LiveText,
+    Accessibility(ElementChanges),
 }
 
 impl Effect {
@@ -141,6 +145,7 @@ impl Effect {
             Self::Selection(request) => selection::perform(&request),
             Self::TextMenu(request) => text_input::show_menu(request),
             Self::LiveText => text_input::start_live_text(),
+            Self::Accessibility(changes) => accessibility::apply(changes),
         }
     }
 }

@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Partial; surfaces, touch, safe areas and lifecycle run on iOS 16+. Text input, the accessibility bridge and native services follow the mobile spec phases. |
+| Support | Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver and Full Keyboard Access run on iOS 16+. Embedded native views and permissions follow the mobile spec phases. |
 
 iOS platform integration for Incular.
 
@@ -17,7 +17,11 @@ iOS platform integration for Incular.
 - `IncularView` is backed by a `CAMetalLayer`, drives an
   `incular_mobile::MobileEngine` from `CADisplayLink`, and forwards touches,
   safe-area insets and scene lifecycle.
-- `IosAccessibilityAdapter` exposes the incremental mobile semantics
-  update/action contract for a UIKit or SwiftUI host.
+- VoiceOver, Switch Control, Speak Screen, Voice Control, Full Keyboard Access
+  and UI tests see the semantic tree as accessibility elements, as in Flutter.
+  What they are told is decided in the `accessibility` module, which runs on
+  any system; UIKit's objects only ask it. Lists are scroll views to them, and
+  text fields pass `UITextInput` on to the view that has the keyboard. UI tests
+  find an element by its `Semantics::identifier`.
 
 See `system-design/MOBILE.md` for the full design.

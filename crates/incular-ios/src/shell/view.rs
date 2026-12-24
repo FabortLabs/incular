@@ -1,6 +1,7 @@
 //! The Metal-backed view that shows the app.
 
-use super::{pointers::Pointers, with_shell};
+use super::{accessibility, pointers::Pointers, with_shell};
+use crate::accessibility::ROOT;
 use incular_platform::PhysicalSize;
 use objc2::{
     ClassType, DefinedClass, MainThreadOnly, define_class, msg_send,
@@ -8,10 +9,10 @@ use objc2::{
     runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
     sel,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSet, NSSize};
+use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSRect, NSSet, NSSize};
 use objc2_quartz_core::CAMetalLayer;
 use objc2_ui_kit::{
-    UICoordinateSpace, UIEvent, UIGestureRecognizer, UIGestureRecognizerDelegate,
+    UICoordinateSpace, UIEvent, UIFocusItem, UIGestureRecognizer, UIGestureRecognizerDelegate,
     UIHoverGestureRecognizer, UIPanGestureRecognizer, UIPinchGestureRecognizer, UIResponder,
     UIScreen, UIScrollView, UIScrollViewDelegate, UITouch, UIView, UIViewAutoresizing,
 };
@@ -77,6 +78,23 @@ define_class!(
             // SAFETY: forwarding to UIView's implementation.
             let _: () = unsafe { msg_send![super(self), safeAreaInsetsDidChange] };
             self.report_insets();
+        }
+
+        /// Something reads the screen. UIKit does not always say so before.
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            if self.is_shown() {
+                accessibility::start();
+            }
+            false
+        }
+
+        #[unsafe(method_id(focusItemsInRect:))]
+        fn focus_items_in_rect(
+            &self,
+            _rect: NSRect,
+        ) -> Retained<NSArray<ProtocolObject<dyn UIFocusItem>>> {
+            accessibility::focus_items(ROOT)
         }
 
         #[unsafe(method(rotationIsHalfDone:))]

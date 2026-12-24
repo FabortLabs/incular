@@ -8,7 +8,8 @@ use incular_core::Offset;
 use incular_mobile::text_mirror::TextMirror;
 use incular_platform::{
     FloatingCursorDragState, FlutterFloatingCursorPoint, PlatformEvent, SystemContextMenuEntry,
-    TextInputAction, TextInputClientId, TextInputConfiguration, TextInputState,
+    TextInputAction, TextInputClientId, TextInputConfiguration, TextInputState, TextInputTraits,
+    TextInputType,
 };
 use objc2::{
     ClassType, DefinedClass, MainThreadOnly, available, define_class, msg_send,
@@ -22,13 +23,14 @@ use objc2_foundation::{
     NSString, NSZone,
 };
 use objc2_ui_kit::{
-    NSWritingDirection, UIColor, UIInputViewController, UIKeyInput, UIKeyboardAppearance,
-    UIKeyboardType, UIPasteboard, UIResponder, UIReturnKeyType, UITextAutocapitalizationType,
-    UITextAutocorrectionType, UITextDirection, UITextField, UITextGranularity,
-    UITextInlinePredictionType, UITextInput, UITextInputDelegate, UITextInputStringTokenizer,
-    UITextInputTokenizer, UITextInputTraits, UITextInteraction, UITextInteractionMode,
-    UITextLayoutDirection, UITextPosition, UITextRange, UITextSelectionRect, UITextSmartDashesType,
-    UITextSmartQuotesType, UITextSpellCheckingType, UITextStorageDirection, UIView,
+    NSObjectUIAccessibilityFocus, NSWritingDirection, UIColor, UIInputViewController, UIKeyInput,
+    UIKeyboardAppearance, UIKeyboardType, UIPasteboard, UIResponder, UIReturnKeyType,
+    UITextAutocapitalizationType, UITextAutocorrectionType, UITextDirection, UITextField,
+    UITextGranularity, UITextInlinePredictionType, UITextInput, UITextInputDelegate,
+    UITextInputStringTokenizer, UITextInputTokenizer, UITextInputTraits, UITextInteraction,
+    UITextInteractionMode, UITextLayoutDirection, UITextPosition, UITextRange, UITextSelectionRect,
+    UITextSmartDashesType, UITextSmartQuotesType, UITextSpellCheckingType, UITextStorageDirection,
+    UIView,
 };
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -39,6 +41,9 @@ use std::{
 /// What UIKit takes as "not known yet", which keeps the candidate list away
 /// until the caret's place arrives.
 const UNKNOWN_RECT: NSRect = NSRect::new(NSPoint::new(-1.0, -1.0), NSSize::new(9999.0, 9999.0));
+
+/// Seconds until a reader may use a view that took the keyboard.
+const READABLE_DELAY: f64 = 0.5;
 
 pub(crate) struct PositionIvars {
     index: usize,
@@ -245,6 +250,8 @@ pub(crate) struct InputIvars {
     /// UIKit took the keyboard away and may give it back by itself.
     report_restore: Cell<bool>,
     resigned_by_app: Cell<bool>,
+    /// A reader may use the view, which it otherwise does not know.
+    readable: Cell<bool>,
 }
 
 define_class!(
@@ -260,6 +267,24 @@ define_class!(
         #[unsafe(method(canBecomeFirstResponder))]
         fn can_become_first_responder(&self) -> bool {
             self.ivars().client.get().is_some()
+        }
+
+        #[unsafe(method(becomeReadable:))]
+        fn become_readable(&self, _argument: Option<&AnyObject>) {
+            self.ivars().readable.set(self.isFirstResponder());
+        }
+
+        #[unsafe(method(accessibilityElementsHidden))]
+        fn accessibility_elements_hidden(&self) -> bool {
+            !self.ivars().readable.get()
+        }
+
+        /// The reader belongs on the field, not on this view.
+        #[unsafe(method(accessibilityElementDidBecomeFocused))]
+        fn accessibility_element_did_become_focused(&self) {
+            if self.accessibilityElementIsFocused(self.mtm()) {
+                super::super::accessibility::redirect_to_focused_field();
+            }
         }
 
         #[unsafe(method(becomeFirstResponder))]
@@ -792,10 +817,30 @@ impl InputView {
             floating_from: Cell::new(NSPoint::ZERO),
             report_restore: Cell::new(false),
             resigned_by_app: Cell::new(false),
+            readable: Cell::new(false),
         });
         // SAFETY: `initWithFrame:` is UIView's designated initializer.
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         view.show_to_autofill();
+        view
+    }
+
+    /// A view that only holds a text, for a reader.
+    pub(crate) fn inactive(mtm: MainThreadMarker) -> Retained<Self> {
+        let view = Self::new(
+            mtm,
+            TextInputConfiguration {
+                client: TextInputClientId::new(0),
+                input_type: TextInputType::Text,
+                action: TextInputAction::Unspecified,
+                multiline: false,
+                enabled: true,
+                read_only: false,
+                obscure_text: false,
+                traits: TextInputTraits::default(),
+            },
+        );
+        view.retire();
         view
     }
 
@@ -827,8 +872,28 @@ impl InputView {
     /// Cuts the view off from the runtime. UIKit resets an input method's
     /// state when the view changes, so each field gets its own.
     pub(super) fn retire(&self) {
+        self.ivars().readable.set(false);
         self.ivars().client.set(None);
         self.ivars().report_restore.set(false);
+    }
+
+    /// Lets VoiceOver say what is typed, for which the view needs a size. A
+    /// view that is new on a page would draw the reader's focus, so it waits.
+    pub(crate) fn make_readable(&self) {
+        self.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(1.0, 1.0)));
+        if self.ivars().readable.get() {
+            return;
+        }
+        // SAFETY: the selector takes one object argument, which may be nil,
+        // and the run loop retains the view until then.
+        unsafe {
+            let _: () = msg_send![
+                self,
+                performSelector: sel!(becomeReadable:),
+                withObject: std::ptr::null::<AnyObject>(),
+                afterDelay: READABLE_DELAY
+            ];
+        }
     }
 
     /// Forgets the text, which keeps iOS from offering to save it.
@@ -877,7 +942,7 @@ impl InputView {
 
     /// Takes the field's value after the app changed it, and tells the input
     /// method what moved.
-    pub(super) fn set_state(&self, state: &TextInputState) {
+    pub(crate) fn set_state(&self, state: &TextInputState) {
         let ivars = self.ivars();
         // UIKit sometimes clears the delegate; an interaction sets a new one.
         let lost_delegate = self.isFirstResponder() && self.inputDelegate().is_none();
