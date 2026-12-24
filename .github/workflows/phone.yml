@@ -1,0 +1,80 @@
+name: Phone
+
+# Drives the phone harness in an iOS simulator with XCTest: what the system
+# sees of an app's elements, typing on the real keyboard, turning the device
+# and the status bar. Nobody develops Incular on a Mac at the moment, so this
+# is where the iOS shell is seen working. Run it by hand with
+# `gh workflow run phone.yml`.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'crates/incular-ios/**'
+      - 'crates/incular-mobile/**'
+      - 'crates/incular-accessibility/**'
+      - 'harness/phone/**'
+      - '.github/workflows/phone.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  ios:
+    name: iOS simulator
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start booting the simulator
+        # The first boot takes minutes; it runs while the app builds.
+        run: |
+          device=$(xcrun simctl list devices available --json \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d, reverse=True) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device"
+          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
+      - name: Install Rust target
+        run: rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: phone
+      - name: Build the app
+        run: cargo run -p incular-cli --locked -- incular build ios -p incular-phone-harness
+      - name: Build the tests
+        working-directory: harness/phone/ios
+        run: |
+          xcodebuild build-for-testing -quiet -project PhoneTests.xcodeproj -scheme PhoneTests \
+            -destination "id=$SIMULATOR" -derivedDataPath "$RUNNER_TEMP/tests"
+      - name: Install the app
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          # XCTest types on the software keyboard, which a Mac's own hides.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl install "$SIMULATOR" "$(find target/incular -name phone-harness.app | head -1)"
+      - name: Run the tests
+        working-directory: harness/phone/ios
+        timeout-minutes: 25
+        run: |
+          xcodebuild test-without-building -project PhoneTests.xcodeproj -scheme PhoneTests \
+            -destination "id=$SIMULATOR" -derivedDataPath "$RUNNER_TEMP/tests" \
+            -resultBundlePath "$RUNNER_TEMP/phone.xcresult"
+      - name: Log of the app
+        if: failure()
+        run: xcrun simctl spawn "$SIMULATOR" log show --last 15m --style compact --predicate 'process == "phone-harness"' | tail -200
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phone-results
+          path: ${{ runner.temp }}/phone.xcresult
+          if-no-files-found: warn

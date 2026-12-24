@@ -1,0 +1,132 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		1C0000000000000000000001 = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 1C0000000000000000000005;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 1C0000000000000000000002;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 1C0000000000000000000009;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1C0000000000000000000004,
+			);
+		};
+		1C0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				1C0000000000000000000003,
+				1C0000000000000000000009,
+			);
+			sourceTree = "<group>";
+		};
+		1C0000000000000000000003 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PhoneTests;
+			sourceTree = "<group>";
+		};
+		1C0000000000000000000004 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1C0000000000000000000006;
+			buildPhases = (
+				1C000000000000000000000B,
+				1C000000000000000000000C,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1C0000000000000000000003,
+			);
+			name = PhoneTests;
+			productName = PhoneTests;
+			productReference = 1C000000000000000000000A;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		1C0000000000000000000005 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1C0000000000000000000007,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1C0000000000000000000006 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1C0000000000000000000008,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1C0000000000000000000007 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		1C0000000000000000000008 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_IDENTITY = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.incular.harness.phone.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1C0000000000000000000009 = {
+			isa = PBXGroup;
+			children = (
+				1C000000000000000000000A,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		1C000000000000000000000A = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = PhoneTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		1C000000000000000000000B = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1C000000000000000000000C = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+	};
+	rootObject = 1C0000000000000000000001;
+}

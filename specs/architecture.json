@@ -805,6 +805,17 @@
       ]
     },
     {
+      "name": "incular-phone-harness",
+      "path": "harness/phone",
+      "evidence": "harness/phone/README.md",
+      "default_api_class": "application",
+      "owner": "An app that UI tests drive on a phone, to check what the system sees of it.",
+      "support": "Development tool; the tests need an iOS simulator. CI runs them on macOS.",
+      "allowed_dependencies": [
+        "incular"
+      ]
+    },
+    {
       "name": "incular-window-harness",
       "path": "harness/windows",
       "evidence": "harness/windows/README.md",

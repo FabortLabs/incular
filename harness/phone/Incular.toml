@@ -1,0 +1,6 @@
+[app]
+name = "Phone Harness"
+id = "dev.incular.harness.phone"
+
+[build]
+mobile-features = ["mobile"]

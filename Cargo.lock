@@ -2831,6 +2831,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-phone-harness"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-platform"
 version = "0.1.6"
 dependencies = [

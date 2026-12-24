@@ -1,7 +1,7 @@
 [workspace]
 # Every example is its own `cargo incular` app; `examples/tests` holds the
 # support code their scenarios share.
-members = ["crates/*", "tools/*", "examples/*", "harness/incular", "harness/windows"]
+members = ["crates/*", "tools/*", "examples/*", "harness/incular", "harness/phone", "harness/windows"]
 exclude = ["examples/tests"]
 resolver = "3"
 

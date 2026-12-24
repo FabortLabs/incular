@@ -1,0 +1,28 @@
+[package]
+name = "incular-phone-harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "An app that UI tests drive on a phone, to check what the system sees of it"
+publish = false
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "phone-harness"
+path = "main.rs"
+doc = false
+test = false
+bench = false
+
+[features]
+default = ["desktop"]
+desktop = ["incular/desktop"]
+mobile = ["incular/mobile"]
+
+[dependencies]
+incular = { workspace = true, features = ["material"] }
