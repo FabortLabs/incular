@@ -1415,7 +1415,14 @@ impl WidgetTree {
                 }
                 MountWork::Finish(id) => {
                     self.refresh_indexed_visibility(id);
-                    self.sync_render_children(id);
+                    // A builder has neither content of its own nor, before
+                    // its first layout, a child.
+                    if !self.elements.get(id.0).is_some_and(|element| {
+                        element.children.is_empty()
+                            && matches!(element.widget.kind(), WidgetKind::LayoutBuilder { .. })
+                    }) {
+                        self.sync_render_children(id);
+                    }
                     self.mount_raw_input_state(id);
                     if self
                         .elements

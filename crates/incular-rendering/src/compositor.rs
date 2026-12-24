@@ -2176,6 +2176,9 @@ impl LayerTree {
             return;
         }
         let track_detachment = self.leader_layers != 0 || !self.composition_observers.is_empty();
+        if !track_detachment && self.adopt_first_children(id, children) {
+            return;
+        }
         let parent_was_attached = track_detachment && self.actually_attached(id);
         let Some(layer) = self.layers.get_mut(id.0) else {
             return;
@@ -2263,6 +2266,38 @@ impl LayerTree {
             }
         }
         self.previous_children = previous;
+    }
+
+    /// [`Self::replace_children`] for a layer without children that gets one or
+    /// two which are in no other list, as mounting does for every layer.
+    /// Returns whether it was that.
+    fn adopt_first_children(&mut self, id: LayerId, children: &[LayerId]) -> bool {
+        let Some(layer) = self.layers.get(id.0) else {
+            return false;
+        };
+        if !layer.children.is_empty()
+            || children.len() > layer.children.inline_size()
+            || matches!(children, [first, second] if first == second)
+            || !children.iter().all(|child| {
+                self.layers
+                    .get(child.0)
+                    .is_some_and(|child| child.parent.is_none())
+            })
+        {
+            return false;
+        }
+        for child in children {
+            let child = self.layers.get_mut(child.0).expect("child found above");
+            child.parent = Some(id);
+            child.repeated_in_parent = false;
+        }
+        let layer = self.layers.get_mut(id.0).expect("parent found above");
+        layer.children = LayerChildren::from_slice(children);
+        layer.generation = next_generation(&mut self.next_generation);
+        self.changed(id);
+        self.forget_leader_order();
+        self.reset_children_cull_bounds(id);
+        true
     }
 
     /// Marks one retained layer subtree as detachable presentation content.
