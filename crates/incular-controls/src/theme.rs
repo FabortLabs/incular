@@ -361,6 +361,7 @@ pub struct SliderTheme {
     pub track_height: f32,
     #[default(16.)]
     pub thumb_size: f32,
+    /// The corner radius of the track. The thumb is always round.
     #[default(3.)]
     pub radius: f32,
 }

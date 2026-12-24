@@ -6,7 +6,7 @@ use incular_core::{Color, KeyboardKey, NamedKey};
 use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticState};
 use incular_widgets::{
     Container, DragStartDetails, DragUpdateDetails, FocusNode, GestureDetector, HitTestBehavior,
-    KeyboardListener, Positioned, Semantics, Stack, TapUpDetails, Widget,
+    KeyboardListener, Positioned, Semantics, SizedBox, Stack, TapUpDetails, Widget,
 };
 use smart_default::SmartDefault;
 use std::cell::Cell;
@@ -518,54 +518,37 @@ impl Root {
         let visual: Widget = if let Some(child) = &self.child {
             child.clone()
         } else {
-            let track = if self.orientation == Axis::Horizontal {
+            // One bar of the track: the whole of it, or a filled part.
+            let bar = |extent: f32, color: Color| -> Widget {
+                let (width, height) = if self.orientation == Axis::Horizontal {
+                    (extent, track_thickness)
+                } else {
+                    (track_thickness, extent)
+                };
                 Container::new()
-                    .width(track_extent)
-                    .height(track_thickness)
-                    .color(if self.enabled {
-                        inactive_color
-                    } else {
-                        theme.colors.disabled_surface
-                    })
-            } else {
-                Container::new()
-                    .width(track_thickness)
-                    .height(track_extent)
-                    .color(if self.enabled {
-                        inactive_color
-                    } else {
-                        theme.colors.disabled_surface
-                    })
+                    .width(width)
+                    .height(height)
+                    .radius(theme.slider.radius)
+                    .color(color)
+                    .into()
             };
-            let indicator_extent = (track_extent * ratio).max(track_thickness);
-            let indicator = if self.orientation == Axis::Horizontal {
-                Container::new()
-                    .width(indicator_extent)
-                    .height(track_thickness)
-                    .color(active_color)
-            } else {
-                Container::new()
-                    .width(track_thickness)
-                    .height(indicator_extent)
-                    .color(active_color)
-            };
-            let secondary_indicator: Option<Widget> = self.secondary_value.map(|secondary| {
+            let track = bar(
+                track_extent,
+                if self.enabled {
+                    inactive_color
+                } else {
+                    theme.colors.disabled_surface
+                },
+            );
+            let indicator = bar((track_extent * ratio).max(track_thickness), active_color);
+            let secondary_indicator = self.secondary_value.map(|secondary| {
                 let secondary_ratio = ((secondary - self.range.min)
                     / (self.range.max - self.range.min).max(f32::EPSILON))
                 .clamp(0.0, 1.0);
-                if self.orientation == Axis::Horizontal {
-                    Container::new()
-                        .width((track_extent * secondary_ratio).max(track_thickness))
-                        .height(track_thickness)
-                        .color(secondary_color)
-                        .into()
-                } else {
-                    Container::new()
-                        .width(track_thickness)
-                        .height((track_extent * secondary_ratio).max(track_thickness))
-                        .color(secondary_color)
-                        .into()
-                }
+                bar(
+                    (track_extent * secondary_ratio).max(track_thickness),
+                    secondary_color,
+                )
             });
             let thumb = Container::new()
                 .width(thumb_size)
@@ -579,39 +562,57 @@ impl Root {
                         theme.colors.disabled_foreground
                     },
                 ))
-                .radius(theme.slider.radius);
+                .radius(thumb_size * 0.5);
+            // The stack is as thick as the thicker of the thumb and the track
+            // and centers both: a stack clips what sticks out of it.
+            let thickness = thumb_size.max(track_thickness);
+            let track_inset = (thickness - track_thickness) * 0.5;
+            let thumb_inset = (thickness - thumb_size) * 0.5;
+            let thumb_start = |ratio: f32| {
+                (track_extent * ratio - thumb_size * 0.5)
+                    .min(track_extent - thumb_size)
+                    .max(0.)
+            };
             if self.orientation == Axis::Horizontal {
-                let mut children = vec![Widget::from(track)];
-                if let Some(indicator) = secondary_indicator {
-                    children.push(Widget::from(if self.rtl {
-                        Positioned::new(indicator).right(0.).top(0.)
+                let fill = |indicator: Widget| {
+                    Widget::from(if self.rtl {
+                        Positioned::new(indicator).right(0.).top(track_inset)
                     } else {
-                        Positioned::new(indicator).left(0.).top(0.)
-                    }));
-                }
-                children.push(Widget::from(if self.rtl {
-                    Positioned::new(indicator).right(0.).top(0.)
-                } else {
-                    Positioned::new(indicator).left(0.).top(0.)
-                }));
-                children.push(Widget::from(
+                        Positioned::new(indicator).left(0.).top(track_inset)
+                    })
+                };
+                let mut children = vec![Positioned::new(track).left(0.).top(track_inset).into()];
+                children.extend(secondary_indicator.map(fill));
+                children.push(fill(indicator));
+                children.push(
                     Positioned::new(thumb)
-                        .left((track_extent * visual_ratio - thumb_size * 0.5).max(0.))
-                        .top((track_thickness - thumb_size) * 0.5),
-                ));
-                Stack::new(children).into()
+                        .left(thumb_start(visual_ratio))
+                        .top(thumb_inset)
+                        .into(),
+                );
+                SizedBox::new()
+                    .width(track_extent)
+                    .height(thickness)
+                    .child(Stack::new(children))
+                    .into()
             } else {
-                let mut children = vec![Widget::from(track)];
-                if let Some(indicator) = secondary_indicator {
-                    children.push(Widget::from(Positioned::new(indicator).left(0.).bottom(0.)));
-                }
-                children.push(Widget::from(Positioned::new(indicator).left(0.).bottom(0.)));
-                children.push(Widget::from(
+                let fill = |indicator: Widget| {
+                    Widget::from(Positioned::new(indicator).left(track_inset).bottom(0.))
+                };
+                let mut children = vec![fill(track)];
+                children.extend(secondary_indicator.map(fill));
+                children.push(fill(indicator));
+                children.push(
                     Positioned::new(thumb)
-                        .left((track_thickness - thumb_size) * 0.5)
-                        .bottom((track_extent * ratio - thumb_size * 0.5).max(0.)),
-                ));
-                Stack::new(children).into()
+                        .left(thumb_inset)
+                        .bottom(thumb_start(ratio))
+                        .into(),
+                );
+                SizedBox::new()
+                    .width(thickness)
+                    .height(track_extent)
+                    .child(Stack::new(children))
+                    .into()
             }
         };
         let value = self.value.clone();

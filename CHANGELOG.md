@@ -209,6 +209,10 @@ a version and date when publishing.
 - Text on Windows finds symbols such as `⚙` and `✎`, which showed as boxes, in
   Segoe UI Symbol.
 
+- `Slider` centers its track and thumb, and no longer cuts off a thumb thicker
+  than the track. The thumb is always round, and `theme.slider.radius` rounds
+  the track.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
