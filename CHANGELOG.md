@@ -691,6 +691,10 @@ a version and date when publishing.
   frame's scene. Any wrapper that draws nothing used to make the scene start
   over: replacing one of 200 rows took 53 µs and now takes 39 µs.
 
+- Scrolling a page under an app bar no longer walks every layer of the
+  window to find the app bar's annotation. Only the layers above annotated
+  ones are visited.
+
 - Repainting content inside an open anchored popup, or inside a rounded,
   oval or path clip with smooth edges, now updates just that content in the
   retained scene. It used to record the scene again: with 200 rows behind the

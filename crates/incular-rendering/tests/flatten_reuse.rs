@@ -760,6 +760,43 @@ fn a_repaint_inside_a_popup_or_a_clip_replaces_only_its_picture() {
     }
 }
 
+#[test]
+fn annotation_passes_follow_only_the_paths_to_annotated_layers() {
+    let (mut tree, list, rows) = wrapped_rows(20);
+    let bar = tree.create_annotated_region(Annotation::new(1_i32), true, row().size);
+    let page = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(page, vec![list, bar]);
+    tree.set_root(page);
+    let _ = tree.flatten();
+    assert_eq!(
+        tree.diagnostics().annotation_visits,
+        2,
+        "the page and its bar"
+    );
+
+    // Two more under one row share the path above them.
+    let marks = [2_i32, 3]
+        .map(|mark| tree.create_annotated_region(Annotation::new(mark), true, Size::new(5., 5.)));
+    let [placed, _, _, leaf] = rows[4];
+    tree.set_children(placed, vec![leaf, marks[0], marks[1]]);
+    let before = tree.diagnostics().annotation_visits;
+    let _ = tree.flatten();
+    assert_eq!(tree.diagnostics().annotation_visits - before, 6);
+    let point = Offset::new(1., 81.);
+    assert_eq!(tree.find_annotations::<i32>(point), [3, 2]);
+
+    // A path that no longer leads to one is not followed again.
+    for mark in marks {
+        tree.remove(mark);
+    }
+    tree.set_children(placed, vec![leaf]);
+    let before = tree.diagnostics().annotation_visits;
+    let _ = tree.flatten();
+    assert_eq!(tree.diagnostics().annotation_visits - before, 2);
+    assert_eq!(tree.find_annotations::<i32>(point), Vec::<i32>::new());
+    assert_eq!(tree.find_annotations::<i32>(Offset::new(1., 1.)), [1]);
+}
+
 /// `rows` placed rows in a clip that shows 40 of them, each with a picture
 /// under two identity placements, as widgets that draw nothing add them.
 /// Returns the list and, for each row, its layers from the row down.

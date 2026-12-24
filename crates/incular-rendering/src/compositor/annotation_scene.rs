@@ -197,6 +197,7 @@ pub(super) struct AnnotationScene {
     annotation_clips: Vec<AnnotationClip>,
     annotation_sites: Vec<usize>,
     projections: Vec<AnnotationProjection>,
+    visits: u64,
 }
 
 #[derive(Default)]
@@ -285,9 +286,17 @@ impl AnnotationScene {
         })
     }
 
-    pub(super) fn collect(&mut self, tree: &LayerTree, id: LayerId, world_transform: Transform) {
+    /// Returns how many layers it visited.
+    pub(super) fn collect(
+        &mut self,
+        tree: &LayerTree,
+        id: LayerId,
+        world_transform: Transform,
+    ) -> u64 {
         let world = AnnotationTransform::affine(world_transform);
+        self.visits = 0;
         with_recursive_tree_stack(|| self.collect_transformed(tree, id, &world, None, None));
+        self.visits
     }
 
     fn collect_transformed(
@@ -302,9 +311,15 @@ impl AnnotationScene {
             return tree
                 .regrow(|| self.collect_transformed(tree, id, world_transform, clip, parent_site));
         }
-        let Some((kind, children)) = tree.layer(id) else {
+        let Some(layer) = tree.layers.get(id.0) else {
             return;
         };
+        // Only publication, which walks the whole scene, marks the paths.
+        if matches!(self.space, AnnotationSpace::World) && !layer.leads_to_annotation {
+            return;
+        }
+        self.visits += 1;
+        let (kind, children) = (&layer.kind, &layer.children);
         let visit_children = |scene: &mut Self, world: &AnnotationTransform, clip, site| {
             let depth = tree.descend();
             for &child in children.iter().rev() {

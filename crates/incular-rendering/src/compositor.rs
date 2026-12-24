@@ -106,6 +106,8 @@ pub struct CompositorDiagnostics {
     pub picture_layers_repainted: u64,
     /// Whole-tree passes rebuilding published annotation geometry.
     pub annotation_passes: u64,
+    /// Layers those passes visited: the annotated ones and those above them.
+    pub annotation_visits: u64,
     pub transform_updates: u64,
     pub clip_updates: u64,
     pub layers_culled: u64,
@@ -664,6 +666,9 @@ struct Layer {
     parent: Option<LayerId>,
     /// A duplicate child has multiple output spans but only one span index.
     repeated_in_parent: bool,
+    /// Set during [`LayerTree::publish_annotations`] while this layer or one
+    /// below it is annotated.
+    leads_to_annotation: bool,
     /// Memoized local bounds of every picture in this subtree, used to cull
     /// whole subtrees during flattening.
     cull: Option<CullBounds>,
@@ -962,9 +967,9 @@ pub struct LayerTree {
     generation_memos: MemoPages<(MemoStamp, u64)>,
     /// The last pass number handed out, so a memo never outlives its walk.
     memo_passes: u64,
-    /// Live annotated-region layers; the per-frame annotation pass is
-    /// skipped entirely while there are none.
-    annotation_layers: usize,
+    /// Live annotated-region layers, usually the app bar's alone. The
+    /// per-frame annotation pass follows only the paths that lead to one.
+    annotated: FastHashSet<LayerId>,
     /// Only scenes with linked targets need publication scratch.
     leader_layers: usize,
     /// The list a layer had before the current change, kept for its storage.
@@ -1082,7 +1087,7 @@ impl LayerTree {
             bounds_memos: MemoPages::default(),
             generation_memos: MemoPages::default(),
             memo_passes: 0,
-            annotation_layers: 0,
+            annotated: FastHashSet::default(),
             leader_layers: 0,
             previous_children: Vec::new(),
             leader_pass: None,
@@ -1187,14 +1192,31 @@ impl LayerTree {
         }
         let mut annotations = std::mem::take(&mut self.annotation_scene);
         annotations.clear();
-        if self.annotation_layers > 0
+        if !self.annotated.is_empty()
             && let Some(root) = self.root
         {
             self.diagnostics.annotation_passes += 1;
-            annotations.collect(self, root, Transform::IDENTITY);
+            self.mark_annotation_paths(true);
+            self.diagnostics.annotation_visits +=
+                annotations.collect(self, root, Transform::IDENTITY);
+            self.mark_annotation_paths(false);
         }
         self.annotation_scene = annotations;
         self.annotations_dirty = false;
+    }
+
+    /// Sets [`Layer::leads_to_annotation`] on every annotated layer and the
+    /// layers above it. Each walk up ends where an earlier one has passed.
+    fn mark_annotation_paths(&mut self, leads: bool) {
+        for &id in &self.annotated {
+            let mut current = Some(id);
+            while let Some(layer) = current.and_then(|id| self.layers.get_mut(id.0))
+                && layer.leads_to_annotation != leads
+            {
+                layer.leads_to_annotation = leads;
+                current = layer.parent;
+            }
+        }
     }
 
     /// Makes the next flatten walk every layer instead of copying what the
@@ -2026,7 +2048,7 @@ impl LayerTree {
         id
     }
     fn insert(&mut self, kind: LayerKind) -> LayerId {
-        self.annotation_layers += usize::from(matches!(kind, LayerKind::AnnotatedRegion { .. }));
+        let annotated = matches!(kind, LayerKind::AnnotatedRegion { .. });
         self.leader_layers += usize::from(matches!(kind, LayerKind::Leader { .. }));
         self.invalidate_scene();
         let generation = next_generation(&mut self.next_generation);
@@ -2038,6 +2060,7 @@ impl LayerTree {
             color_filter_source_bounded: false,
             parent: None,
             repeated_in_parent: false,
+            leads_to_annotation: false,
             cull: None,
             content: None,
             changed_at: self.reuse.flattens,
@@ -2047,6 +2070,9 @@ impl LayerTree {
                 "Layer",
             ),
         }));
+        if annotated {
+            self.annotated.insert(id);
+        }
         assert_ne!(
             id.0.generation(),
             u32::MAX,
@@ -2097,8 +2123,9 @@ impl LayerTree {
             self.reuse.remove(id);
             self.followers.remove(&id);
             self.forget_leader_order();
-            self.annotation_layers -=
-                usize::from(matches!(layer.kind, LayerKind::AnnotatedRegion { .. }));
+            if matches!(layer.kind, LayerKind::AnnotatedRegion { .. }) {
+                self.annotated.remove(&id);
+            }
             self.leader_layers -= usize::from(matches!(layer.kind, LayerKind::Leader { .. }));
             // A removed leader stops resolving only when it owned the
             // publication: its shared link state would otherwise outlive it
@@ -3235,7 +3262,7 @@ impl LayerTree {
             .flatten()
             .and_then(|to_world| Some((to_world, to_world.inverse()?)));
         let mut annotations = AnnotationScene::for_subtree(origin);
-        if self.annotation_layers > 0 {
+        if !self.annotated.is_empty() {
             annotations.collect(self, layer, Transform::IDENTITY);
         }
         annotations
