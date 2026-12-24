@@ -710,6 +710,10 @@ a version and date when publishing.
   switches and checkboxes no longer keep a theme of their own, and
   `Button::build_shared` builds a button without copying it or the theme.
 
+- Building a page no longer climbs to the top of the window once for every
+  builder on it. Switching between two pages of the Material gallery takes
+  2.4% fewer instructions.
+
 - Removing a row from a list copies the rows that remain into the next
   frame's scene. Any wrapper that draws nothing used to make the scene start
   over: replacing one of 200 rows took 53 µs and now takes 39 µs.

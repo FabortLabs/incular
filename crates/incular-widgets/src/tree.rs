@@ -2359,6 +2359,8 @@ pub struct WidgetTree {
     /// marks from below stop here.
     flushing_layout_boundary: Option<RenderObjectId>,
     layout_checks: FastHashMap<RenderObjectId, layout::dependencies::Checks>,
+    /// The builders whose layout is running, outermost first.
+    builder_layouts: Vec<layout::BuilderLayout>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
     compositor_initialized: bool,

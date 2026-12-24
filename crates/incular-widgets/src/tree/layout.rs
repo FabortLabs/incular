@@ -127,6 +127,15 @@ fn wheel_band_pieces(
     )
 }
 
+/// A builder whose layout is running.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BuilderLayout {
+    render: RenderObjectId,
+    /// Marks that the builder and everything above it are known to have, up
+    /// to the root or the boundary being laid out by itself.
+    marked: DirtyFlags,
+}
+
 /// Width negotiation shared by dry and live RenderEditable layout.
 struct EditableWidthPlan {
     available: f32,
@@ -3384,11 +3393,12 @@ impl WidgetTree {
 
     /// Follows `render` and its ancestors past every node that a layout
     /// request with `flags` would leave as it is, and returns the first one
-    /// it may change or end at, or `None` past the root. `top` becomes the
-    /// last node passed.
+    /// it may change or end at, or `None` past the last one. `top` becomes
+    /// the last node passed.
     ///
     /// Building the content of a page sends one request per builder, each
     /// from below ancestors that are still marked while they are laid out.
+    /// A builder whose ancestors were passed once ends the next request.
     fn pass_marked_ancestors(
         &mut self,
         mut render: RenderObjectId,
@@ -3397,11 +3407,10 @@ impl WidgetTree {
     ) -> Option<RenderObjectId> {
         let needs_paint = flags.contains(DirtyFlags::PAINT);
         let mut node = self.renders.get(render.0)?;
+        // The innermost running builder layout this request comes from.
+        let mut innermost = None;
         loop {
-            if !node.dirty.contains(flags)
-                || (needs_paint && !node.subtree_needs_paint)
-                || self.flushing_layout_boundary == Some(render)
-            {
+            if !node.dirty.contains(flags) || (needs_paint && !node.subtree_needs_paint) {
                 return Some(render);
             }
             let kind = node.object.kind();
@@ -3415,21 +3424,72 @@ impl WidgetTree {
             let parent = node
                 .parent
                 .and_then(|id| self.renders.get(id.0).map(|parent| (id, parent)));
-            // So can a selection accessory, a builder in one of these.
-            if matches!(kind, RenderKind::LayoutBuilder)
-                && parent.is_some_and(|(_, parent)| {
+            node.measured.set(false);
+            self.paint_marks += u64::from(needs_paint);
+            if matches!(kind, RenderKind::LayoutBuilder) {
+                // So can a selection accessory, a builder in one of these.
+                if parent.is_some_and(|(_, parent)| {
                     matches!(
                         parent.object.kind(),
                         RenderKind::TextField(_) | RenderKind::Positioned { .. }
                     )
-                })
-            {
-                return Some(render);
+                }) {
+                    return Some(render);
+                }
+                let layouts =
+                    &self.builder_layouts[..innermost.unwrap_or(self.builder_layouts.len())];
+                if let Some(index) = layouts.iter().rposition(|layout| layout.render == render) {
+                    let marked = layouts[index].marked;
+                    let innermost = *innermost.get_or_insert(index);
+                    if marked.contains(flags) {
+                        debug_assert!(self.ancestors_marked(render, flags));
+                        *top = render;
+                        self.note_marked_builders(innermost, flags);
+                        return None;
+                    }
+                }
             }
-            node.measured.set(false);
-            self.paint_marks += u64::from(needs_paint);
             *top = render;
-            (render, node) = parent?;
+            match parent {
+                Some(parent) if self.flushing_layout_boundary != Some(render) => {
+                    (render, node) = parent;
+                }
+                _ => {
+                    if let Some(innermost) = innermost {
+                        self.note_marked_builders(innermost, flags);
+                    }
+                    return None;
+                }
+            }
+        }
+    }
+
+    /// Records that everything above the running builder layouts up to
+    /// `innermost` is marked with `flags`. It stays marked while they run:
+    /// only a node's own layout, which ends after theirs, clears its mark.
+    fn note_marked_builders(&mut self, innermost: usize, flags: DirtyFlags) {
+        for layout in self.builder_layouts[..=innermost].iter_mut().rev() {
+            if layout.marked.contains(flags) {
+                break;
+            }
+            layout.marked.insert(flags);
+        }
+    }
+
+    /// Whether every ancestor of `render` that a request with `flags` would
+    /// reach has those marks.
+    fn ancestors_marked(&self, mut render: RenderObjectId, flags: DirtyFlags) -> bool {
+        loop {
+            let node = self.render_live(render, "marked ancestor must remain live");
+            if !node.dirty.contains(flags)
+                || (flags.contains(DirtyFlags::PAINT) && !node.subtree_needs_paint)
+            {
+                return false;
+            }
+            match node.parent {
+                Some(parent) if self.flushing_layout_boundary != Some(render) => render = parent,
+                _ => return true,
+            }
         }
     }
 
@@ -3702,13 +3762,24 @@ impl WidgetTree {
             let render = self.render_live(id, "retained render must remain live");
             (render.constraints, render.size)
         });
-        if matches!(
+        let builder = matches!(
             self.render_live(id, "retained render must remain live")
                 .object
                 .kind(),
             RenderKind::LayoutBuilder
-        ) {
-            self.prepare_preview_layout_builder(id, constraints)?;
+        );
+        // Ends this builder's entry on every way out of its layout.
+        let outer_builders = self.builder_layouts.len();
+        if builder {
+            self.builder_layouts.push(BuilderLayout {
+                render: id,
+                marked: DirtyFlags::empty(),
+            });
+            let prepared = self.prepare_preview_layout_builder(id, constraints);
+            if prepared.is_err() {
+                self.builder_layouts.truncate(outer_builders);
+                return prepared;
+            }
         }
         if self.renders.get(id.0).is_some_and(|render| {
             matches!(
@@ -3757,7 +3828,11 @@ impl WidgetTree {
         );
         let notify_editor_layout =
             matches!(kind.as_ref(), RenderKind::TextField(_)) && previous.constraints.is_some();
-        let (size, offsets) = self.layout_kind(id, &kind, children, constraints)?;
+        let laid_out = self.layout_kind(id, &kind, children, constraints);
+        if builder {
+            self.builder_layouts.truncate(outer_builders);
+        }
+        let (size, offsets) = laid_out?;
         for (&child, offset) in children.iter().zip(offsets) {
             // The parent computes this placement after the child has completed
             // its own layout. Update the retained placement layer here rather
