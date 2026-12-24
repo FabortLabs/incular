@@ -131,6 +131,7 @@ impl WidgetTree {
             pending_layout_boundaries: FastHashSet::default(),
             flushing_layout_boundary: None,
             builder_layouts: Vec::new(),
+            marked_paths: Cell::new(1),
             layout_checks: FastHashMap::default(),
             compositor: LayerTree::new(),
             compositor_initialized: false,

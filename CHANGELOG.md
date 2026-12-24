@@ -719,7 +719,9 @@ a version and date when publishing.
 
 - Building a page no longer climbs to the top of the window once for every
   builder on it. Switching between two pages of the Material gallery takes
-  2.4% fewer instructions.
+  2.4% fewer instructions. Rebuilding a page after a change no longer climbs
+  to its scroll view for every builder either: toggling a checkbox there
+  takes 1.6% fewer.
 
 - Removing a row from a list copies the rows that remain into the next
   frame's scene. Any wrapper that draws nothing used to make the scene start

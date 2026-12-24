@@ -2361,6 +2361,11 @@ pub struct WidgetTree {
     flushing_layout_boundary: Option<RenderObjectId>,
     /// The builders whose layout is running, outermost first.
     builder_layouts: Vec<layout::BuilderLayout>,
+    /// The current period of [`RenderNode::marked_path`]. A new one starts,
+    /// ending every claim at once, when a node that carries it loses a mark,
+    /// changes parents or changes how it treats a request. Zero while no
+    /// claim can be made or used.
+    marked_paths: Cell<u32>,
     layout_checks: FastHashMap<RenderObjectId, layout::dependencies::Checks>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,

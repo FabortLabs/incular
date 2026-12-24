@@ -288,6 +288,7 @@ impl WidgetTree {
         node.parked = false;
         node.sliver_cache_only = false;
         node.parent_sliver_layers = None;
+        self.end_marked_path(render);
         // Placement is parent data, not part of the retained widget. Clear
         // it in both coordinate readers and the compositor before adoption;
         // otherwise a measurement or hit before the next layout sees the

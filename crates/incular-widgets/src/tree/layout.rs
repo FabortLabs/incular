@@ -127,6 +127,20 @@ fn wheel_band_pieces(
     )
 }
 
+/// Whether `node` is an expanding viewport under tight constraints. Nothing
+/// below it can change its parent's geometry, so it is laid out by itself.
+fn is_viewport_boundary(node: &RenderNode) -> bool {
+    matches!(node.object.kind(), RenderKind::SliverViewport { config } if !config.shrink_wrap)
+        && node.parent.is_some()
+        && node.constraints.is_some_and(|bounds| {
+            bounds.min_width() == bounds.max_width() && bounds.min_height() == bounds.max_height()
+        })
+}
+
+/// The marks a node keeps everything above it to have while it carries the
+/// current [`WidgetTree::marked_paths`] period.
+const MARKED_PATH: DirtyFlags = DirtyFlags::LAYOUT.union(DirtyFlags::PAINT);
+
 /// A builder whose layout is running.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BuilderLayout {
@@ -783,6 +797,7 @@ impl WidgetTree {
                 // An ancestor's layout already reached this boundary.
                 continue;
             }
+            self.end_marked_path(id);
             if let Some(popup) = self.popup_ancestor(id) {
                 // A tight viewport inside a popup still waits for the anchor
                 // and its new geometry, and what changed may resize the
@@ -806,6 +821,8 @@ impl WidgetTree {
             self.flushing_layout_boundary = Some(id);
             let laid_out = self.layout_render(id, constraints);
             self.flushing_layout_boundary = None;
+            // Requests during the flush ended here, below unmarked ancestors.
+            self.end_marked_path(id);
             if let Err(error) = laid_out {
                 self.pending_layout_boundaries.insert(id);
                 return Err(error);
@@ -870,6 +887,7 @@ impl WidgetTree {
         if let Some(node) = self.renders.get(id.0) {
             node.measured.set(true);
         }
+        self.end_marked_path(id);
     }
 
     /// The open popup `id` is in, if any.
@@ -2317,8 +2335,14 @@ impl WidgetTree {
         invariant: &'static str,
     ) -> Invalidation {
         let node = self.render_live_mut(render, invariant);
+        // A viewport ends requests depending on its configuration.
+        let changes_role = matches!(kind, RenderKind::SliverViewport { .. })
+            || std::mem::discriminant(node.object.kind()) != std::mem::discriminant(&kind);
         let invalidation = node.object.update_kind(kind);
         let parent = node.parent;
+        if changes_role {
+            self.end_marked_path(render);
+        }
         if invalidation.contains(Invalidation::HIT_TEST) {
             self.invalidate_child_hit_index(parent);
         }
@@ -3314,6 +3338,7 @@ impl WidgetTree {
             && self.layout_checks.is_empty()
             && self.render_measurements.get_mut().is_empty();
         while let Some(mut render) = current {
+            let passed_from = render;
             if passes_marked {
                 let Some(next) = self.pass_marked_ancestors(render, flags, &mut top) else {
                     break;
@@ -3336,6 +3361,8 @@ impl WidgetTree {
                 && self.is_selection_accessory_layout_boundary(render);
             self.paint_marks += u64::from(needs_paint);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
+            let was_marked =
+                node.dirty.contains(flags) && (!needs_paint || node.subtree_needs_paint);
             node.dirty.insert(flags);
             // Every node that receives PAINT must lead the paint pass to it.
             // The ancestor walk in `propagate_subtree_paint` stops at the
@@ -3350,19 +3377,14 @@ impl WidgetTree {
             if deferred_popup {
                 break;
             }
-            if selection_overlay
-                || (propagate_layout
-                    && needs_layout
-                    && node.parent.is_some()
-                    && matches!(node.object.kind(), RenderKind::SliverViewport { config } if !config.shrink_wrap)
-                    && node.constraints.is_some_and(|bounds| {
-                        bounds.min_width() == bounds.max_width()
-                            && bounds.min_height() == bounds.max_height()
-                    }))
-            {
+            let viewport = propagate_layout && needs_layout && is_viewport_boundary(node);
+            if selection_overlay || viewport {
                 // A zero-sized selection accessory or an expanding viewport
                 // under tight constraints cannot change parent geometry.
-                self.pending_layout_boundaries.insert(render);
+                let queued = !self.pending_layout_boundaries.insert(render);
+                if passes_marked && viewport && was_marked && queued {
+                    self.claim_marked_path(passed_from, render, flags);
+                }
                 break;
             }
             // This boundary is being laid out by itself. It finishes with its
@@ -3406,12 +3428,25 @@ impl WidgetTree {
         top: &mut RenderObjectId,
     ) -> Option<RenderObjectId> {
         let needs_paint = flags.contains(DirtyFlags::PAINT);
+        let first = render;
         let mut node = self.renders.get(render.0)?;
         // The innermost running builder layout this request comes from.
         let mut innermost = None;
         loop {
             if !node.dirty.contains(flags) || (needs_paint && !node.subtree_needs_paint) {
                 return Some(render);
+            }
+            if node.marked_path != 0
+                && node.marked_path == self.marked_paths.get()
+                && MARKED_PATH.contains(flags)
+            {
+                debug_assert!(self.ancestors_marked(render, flags));
+                *top = render;
+                if let Some(innermost) = innermost {
+                    self.note_marked_builders(innermost, flags);
+                }
+                self.claim_marked_path(first, render, flags);
+                return None;
             }
             let kind = node.object.kind();
             // An open popup or a viewport can end the request.
@@ -3458,10 +3493,54 @@ impl WidgetTree {
                     if let Some(innermost) = innermost {
                         self.note_marked_builders(innermost, flags);
                     }
+                    self.claim_marked_path(first, render, flags);
                     return None;
                 }
             }
         }
+    }
+
+    /// Lets a later request end at any node from `render` up to `top`, all of
+    /// which one with `flags` just left as they were. It ended at `top`: the
+    /// top of the tree, a node with such a claim, or a queued viewport.
+    fn claim_marked_path(
+        &mut self,
+        mut render: RenderObjectId,
+        top: RenderObjectId,
+        flags: DirtyFlags,
+    ) {
+        let period = self.marked_paths.get();
+        if period == 0 || !flags.contains(MARKED_PATH) {
+            return;
+        }
+        loop {
+            let node = self.render_live_mut(render, "passed ancestor must remain live");
+            node.marked_path = period;
+            match node.parent {
+                Some(parent) if render != top => render = parent,
+                _ => return,
+            }
+        }
+    }
+
+    /// Ends the claims of [`RenderNode::marked_path`] if `render`, which no
+    /// longer leaves a layout request as it is, was part of one.
+    pub(super) fn end_marked_path(&self, render: RenderObjectId) {
+        if let Some(node) = self.renders.get(render.0) {
+            self.end_marked_paths(node.marked_path);
+        }
+    }
+
+    /// Ends every claim if those of `period`, read from a node, still hold.
+    fn end_marked_paths(&self, period: u32) {
+        if period != 0 && period == self.marked_paths.get() {
+            self.start_marked_paths(period);
+        }
+    }
+
+    /// Starts the period after `period`.
+    pub(super) fn start_marked_paths(&self, period: u32) {
+        self.marked_paths.set(period.checked_add(1).unwrap_or(1));
     }
 
     /// Records that everything above the running builder layouts up to
@@ -3485,6 +3564,9 @@ impl WidgetTree {
                 || (flags.contains(DirtyFlags::PAINT) && !node.subtree_needs_paint)
             {
                 return false;
+            }
+            if is_viewport_boundary(node) {
+                return self.pending_layout_boundaries.contains(&render);
             }
             match node.parent {
                 Some(parent) if self.flushing_layout_boundary != Some(render) => render = parent,
@@ -3862,11 +3944,14 @@ impl WidgetTree {
             node.size = size;
             node.constraints = Some(constraints);
             node.dirty.remove(DirtyFlags::LAYOUT);
-            (
+            let marked_path = node.marked_path;
+            let placement = (
                 node.object.layers.root,
                 node.offset,
                 node.object.layers.has_box_semantic_clip(&kind),
-            )
+            );
+            self.end_marked_paths(marked_path);
+            placement
         };
         if !self.layout_checks.is_empty() {
             self.layout_checks.remove(&id);

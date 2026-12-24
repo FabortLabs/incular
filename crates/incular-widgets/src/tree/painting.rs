@@ -1136,8 +1136,11 @@ impl WidgetTree {
         let detached = self.detached_overlay_roots();
         self.release_closed_detached_overlay_layers(&detached);
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
+            // Painting clears marks all over the tree.
+            let period = self.marked_paths.replace(0);
             self.paint_render(root);
             self.compose_detached_overlay_layers(root, &detached);
+            self.start_marked_paths(period);
         }
         #[cfg(debug_assertions)]
         self.finish_image_paint_diagnostics();

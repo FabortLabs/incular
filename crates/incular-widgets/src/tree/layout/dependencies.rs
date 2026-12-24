@@ -199,6 +199,7 @@ impl WidgetTree {
                 .dirty
                 .remove(DirtyFlags::LAYOUT);
             self.pending_layout_boundaries.remove(&id);
+            self.end_marked_path(id);
         }
         Ok(())
     }

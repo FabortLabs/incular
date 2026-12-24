@@ -1482,6 +1482,7 @@ impl WidgetTree {
             object: RenderObjectPayload::new(kind, layers),
             hit_index: std::cell::OnceCell::new(),
             measured: std::cell::Cell::new(false),
+            marked_path: 0,
             parent_reads: crate::render_box::ChildReads::ALL,
         });
         if let Some(insets) = insets {
@@ -6450,10 +6451,13 @@ impl WidgetTree {
         // intermediate measurements. The final layout assigns their layers;
         // temporary reparenting would invalidate a reused scope's back links.
         let mut child_needs_paint = false;
-        for &child in &render_children {
-            let child = self.render_live_mut(child, "mounted child render must remain live");
-            child.parent = Some(render);
+        for &id in &render_children {
+            let child = self.render_live_mut(id, "mounted child render must remain live");
+            let moved = child.parent.replace(render) != Some(render);
             child_needs_paint |= child.participates_in_paint() && child.subtree_needs_paint;
+            if moved {
+                self.end_marked_path(id);
+            }
         }
         self.child_list_scratch = (render_children, previous_children);
         if children_changed {

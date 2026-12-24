@@ -888,6 +888,9 @@ pub(crate) struct RenderNode {
     /// depend on more than its size, so it cannot bound a relayout
     /// (Flutter's `RenderBox.markNeedsLayout` with non-empty caches).
     pub(crate) measured: std::cell::Cell<bool>,
+    /// The `WidgetTree::marked_paths` period in which a layout request from
+    /// here found nothing left to mark on its way to the top.
+    pub(crate) marked_path: u32,
     /// Last successful application RenderBox parent layout, including baseline queries.
     pub(crate) parent_reads: crate::render_box::ChildReads,
 }
