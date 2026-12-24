@@ -7,6 +7,8 @@ mod application_shell;
 #[cfg(target_os = "macos")]
 mod environment;
 #[cfg(target_os = "macos")]
+pub mod native_views;
+#[cfg(target_os = "macos")]
 mod owned_windows;
 #[cfg(target_os = "macos")]
 mod platform_menus;
@@ -36,6 +38,7 @@ struct MacosDesktopPlatformServices {
     activation: activation::MacosActivationState,
     menus: std::rc::Rc<platform_menus::MacosPlatformMenuDelegate>,
     environment: environment::MacosEnvironmentState,
+    native_views: native_views::WindowViews,
 }
 
 #[cfg(target_os = "macos")]
@@ -51,6 +54,22 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         Some(Box::new(|| {
             objc2_app_kit::NSBeep();
         }))
+    }
+
+    fn platform_view_compositing(&self) -> incular_platform::PlatformViewCompositing {
+        incular_platform::PlatformViewCompositing::AboveSurface
+    }
+
+    fn apply_platform_view_command_with_reply(
+        &self,
+        window: &winit::window::Window,
+        command: &incular_platform::PlatformViewCommand,
+    ) -> Option<incular_platform::PlatformViewHostEvent> {
+        self.native_views.apply(window, command)
+    }
+
+    fn window_destroyed(&self, window: &winit::window::Window) {
+        self.native_views.window_destroyed(window);
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
@@ -311,6 +330,14 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 fn appkit_window(
     window: &winit::window::Window,
 ) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    content_view(window)?.window()
+}
+
+/// The view Winit made for a window, which Incular draws into.
+#[cfg(target_os = "macos")]
+fn content_view(
+    window: &winit::window::Window,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSView>> {
     use raw_window_handle::RawWindowHandle;
 
     let RawWindowHandle::AppKit(handle) =
@@ -319,10 +346,10 @@ fn appkit_window(
         return None;
     };
     // SAFETY: raw-window-handle documents this as the live NSView owned by the
-    // Winit window. We borrow it only long enough to ask AppKit for its retained
-    // containing NSWindow.
+    // Winit window, on whose thread this runs. We borrow it only long enough
+    // to retain it.
     let view = unsafe { handle.ns_view.cast::<objc2_app_kit::NSView>().as_ref() };
-    view.window()
+    Some(objc2::Message::retain(view))
 }
 
 pub fn run_application(application: incular_runtime::Application) -> Result<(), RunError> {

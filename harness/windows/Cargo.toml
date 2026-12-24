@@ -21,3 +21,8 @@ bench = false
 
 [dependencies]
 incular = { workspace = true, features = ["desktop-minimal"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true, features = ["NSControl", "NSResponder", "NSText", "NSTextField", "NSView", "NSWindow"] }
+objc2-foundation = { workspace = true }

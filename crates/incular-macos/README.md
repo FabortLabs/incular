@@ -22,5 +22,10 @@ real ownership relationship with `NSWindow::addChildWindow:ordered:` and removes
 it before teardown. This keeps popup z-order/movement tied to the owning native
 window without leaking `NSWindow` into the shared desktop shell.
 
+An `AppKitView` widget shows a view from `native_views::register_view_factory`,
+or of the AppKit class its type names. One transparent layer per window holds
+them above the Metal layer and clips each to its slot. AppKit gives them the
+mouse and the keyboard.
+
 The adapter intentionally does not duplicate or source-include another
 platform crate's implementation.

@@ -236,8 +236,8 @@ pub trait DesktopPlatformServices {
     ) {
     }
 
-    /// How this host composites platform views. The shared host has no
-    /// native view support on any platform, so the default is
+    /// How this host composites platform views. The shared host shows none
+    /// by itself, so the default is
     /// [`incular_platform::PlatformViewCompositing::Unsupported`].
     fn platform_view_compositing(&self) -> incular_platform::PlatformViewCompositing {
         incular_platform::PlatformViewCompositing::Unsupported

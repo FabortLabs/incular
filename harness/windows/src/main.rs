@@ -9,6 +9,9 @@
 //! cargo run -p incular-window-harness
 //! ```
 
+#[cfg(target_os = "macos")]
+mod native_view;
+
 use std::{
     cell::RefCell,
     process::ExitCode,
@@ -174,6 +177,13 @@ fn below_left() -> WindowPositioner {
     WindowPositioner::default()
         .parent_anchor(Anchor::BottomLeft)
         .child_anchor(Anchor::TopLeft)
+}
+
+fn all_steps() -> Vec<Step> {
+    let steps = steps();
+    #[cfg(target_os = "macos")]
+    let steps = native_view::steps().into_iter().chain(steps).collect();
+    steps
 }
 
 fn steps() -> Vec<Step> {
@@ -539,7 +549,7 @@ fn main() -> ExitCode {
             offset: Offset::ZERO,
             closed: Rc::default(),
         },
-        steps: steps().into_iter(),
+        steps: all_steps().into_iter(),
         current: None,
         failures: 0,
     }));

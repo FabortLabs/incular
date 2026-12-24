@@ -112,6 +112,13 @@ a version and date when publishing.
   and `MobileAccessibilityProjection::with_masked_passwords` publishes an
   obscured field's length and selection without its text.
 
+- `AndroidView`, `UiKitView` and `AppKitView` show views of the system on
+  Android, iOS and macOS. Make them with a Kotlin `PlatformViewFactory`, or with
+  `register_view_factory` in `incular::ios::native_views` and
+  `incular::macos::native_views`, or name a class such as `"UISwitch"`. They
+  take part in Incular's gestures, focus and accessibility, and show above
+  everything Incular draws.
+
 - `[android] sources` and `dependencies` in `Incular.toml` add your own Kotlin
   or Java and the Maven artifacts it uses to an Android build.
 

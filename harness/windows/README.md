@@ -12,7 +12,8 @@
 
 Opens real native windows and checks what the window system made of them:
 modal dialogs, satellites that follow their parent, popups and tooltips at
-their anchor, content-sized windows, and fullscreen on a chosen display.
+their anchor, content-sized windows, fullscreen on a chosen display, and on
+macOS a native view inside a window.
 
 ```sh
 cargo run -p incular-window-harness

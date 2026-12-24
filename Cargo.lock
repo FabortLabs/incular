@@ -2683,13 +2683,16 @@ version = "0.1.6"
 dependencies = [
  "block2 0.6.2",
  "incular-config",
+ "incular-core",
  "incular-desktop",
+ "incular-host",
  "incular-platform",
  "incular-runtime",
  "incular-widgets",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "objc2-user-notifications 0.3.2",
  "raw-window-handle",
  "sys-locale",
@@ -3262,6 +3265,9 @@ name = "incular-window-harness"
 version = "0.1.6"
 dependencies = [
  "incular",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

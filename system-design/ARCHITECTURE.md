@@ -64,7 +64,7 @@ Re-exporting a type never transfers ownership.
 2. **One host core, one Winit shell.** Every shell presents through
    `incular-host`, so there is one presentation and retry path. All desktop and
    browser entry paths share one Winit event loop, input path, accessibility
-   path and teardown model. The planned Android/iOS embedder shell
+   path and teardown model. The Android/iOS embedder shell
    ([MOBILE.md](MOBILE.md)) drives the same host core instead of Winit. Browser
    differences (asynchronous GPU setup, `spawn_app`, unsupported native
    services) are target branches inside that host, not a second host.

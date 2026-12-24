@@ -59,8 +59,9 @@ is a recommendation: impact first, then how well it fits what exists.
 14. **Translations checked at compile time.** Missing keys and wrong arguments
     should not compile, and one language should load at a time.
 15. **Embedded native views.** Web views and maps are Flutter's slowest and most
-    fragile area. Only the browser host places them today;
-    [MOBILE.md](MOBILE.md) section 16.1 describes the plan for the rest.
+    fragile area. Android, iOS, macOS and browsers place them above everything
+    else today; [MOBILE.md](MOBILE.md) section 16.1 describes how to draw over
+    them, and Windows and Linux have none.
 16. **Long documents.** A Flutter editor lays out its whole text on each change,
     so large files stutter. Lay out by line and keep the text in a rope, then offer a
     code editor and a rich text editor on top.

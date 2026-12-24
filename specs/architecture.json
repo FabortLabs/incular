@@ -529,7 +529,9 @@
       "support": "Desktop adapter; macOS runtime behavior requires macOS validation.",
       "allowed_dependencies": [
         "incular-config",
+        "incular-core",
         "incular-desktop",
+        "incular-host",
         "incular-platform",
         "incular-runtime",
         "incular-widgets"

@@ -31,11 +31,14 @@ incular-widgets = { workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 incular-platform = { workspace = true }
 incular-config = { workspace = true }
+incular-core = { workspace = true }
+incular-host = { workspace = true }
 winit = { workspace = true }
 objc2 = { workspace = true }
 block2 = { workspace = true }
 objc2-foundation = { workspace = true }
 objc2-app-kit = { workspace = true }
+objc2-quartz-core = { workspace = true, features = ["CALayer", "objc2-core-foundation"] }
 objc2-user-notifications = { workspace = true }
 raw-window-handle = { workspace = true }
 sys-locale = { workspace = true }

@@ -1,0 +1,82 @@
+---
+title: Native Views
+description: Put a map, a web view or any other view of the system inside a layout.
+icon: Layers
+---
+
+`AndroidView`, `UiKitView` and `AppKitView` hold a place in the layout for a
+view of the system. They name a view type, and the app says how to make one.
+`HtmlElementView` does the same [in a browser](/docs/api/platform/web).
+
+| System | Widget | Make views with |
+| --- | --- | --- |
+| Android | `AndroidView` | A Kotlin `PlatformViewFactory` |
+| iOS | `UiKitView` | `incular::ios::native_views::register_view_factory` |
+| macOS | `AppKitView` | `incular::macos::native_views::register_view_factory` |
+| Browser | `HtmlElementView` | The `incular-web` factory registry |
+
+Windows and Linux show no native views yet: the place stays empty.
+
+A type without a factory may be the name of a class, such as
+`"android.widget.CalendarView"`, `"UISwitch"` or `"NSDatePicker"`. That is
+enough for a view that needs no setup.
+
+## iOS and macOS
+
+Register factories before `incular::run`:
+
+```rust,ignore
+use incular::ios::native_views::{GesturePolicy, register_view_factory};
+
+register_view_factory("map", GesturePolicy::Eager, |request| {
+    // `request.params` are the bytes the widget passed.
+    make_map(request.params)
+});
+
+let map = SizedBox::new().height(240.).child(UiKitView::new("map"));
+```
+
+On macOS the factory has no gesture policy: AppKit gives a view the mouse and
+the keyboard as in any other window.
+
+## Android
+
+Write the factory in Kotlin and name its directory in `Incular.toml`,
+together with any libraries it uses:
+
+```toml
+[android]
+sources = ["android"]
+dependencies = ["group:name:1.0"]
+```
+
+```kotlin
+package com.example
+
+class MapFactory : PlatformViewFactory {
+    override fun create(context: Context, viewId: Long, params: ByteArray) =
+        object : PlatformView {
+            override val view = MapView(context)
+            override fun dispose() = view.close()
+        }
+}
+```
+
+`AndroidView::new("com.example.MapFactory")` finds it by its name. To give it
+another, call `PlatformViewFactory.register("map", MapFactory())`.
+
+## What to expect
+
+- Native views show above everything Incular draws. A dialog or a menu of
+  yours cannot cover one, so hide the view while they are open.
+- They are clipped to what is visible of them, for example in a list. Rotation,
+  opacity, rounded corners and filters do not apply.
+- A scrolled view can trail the content around it by a frame.
+- Touches take part in Incular's gestures: a drag that starts on a view in a
+  list scrolls the list, and a tap goes to the view.
+- Screen readers read a native view where it is in the layout, and keyboard
+  focus moves between Incular's fields and native ones.
+- An unknown type is reported to the widget's controller as a creation error
+  and logged.
+
+Related: [`Native Host Integration`](/docs/api/platform/native-host).

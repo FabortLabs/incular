@@ -12,6 +12,7 @@
     "shortcuts-tray",
     "capabilities",
     "native-host",
+    "native-views",
     "semantics",
     "testing",
     "diagnostics",
