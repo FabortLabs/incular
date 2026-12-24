@@ -163,10 +163,7 @@ fn platform_style_reports_laid_out_line_height_after_the_media_override() {
 #[test]
 fn initial_style_wire_preserves_rtl_font_fields_and_media_bold_override() {
     use incular_text::FontWeight;
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    incular_text::register_application_font_as("Roboto", std::fs::read(font).unwrap());
+    incular_text::register_application_font_as("Roboto", incular_tests::fonts::flutter_test());
     let (before, after) = style_updates_for_direction(
         TextStyle::new()
             .font_size(20.)

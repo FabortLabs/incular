@@ -126,7 +126,7 @@ fn a_cross_axis_overflow_uses_only_the_explicit_clip_mode() {
         let root = tree.mount(scene).unwrap();
         tree.layout(Constraints::at_most(100., 100.)).unwrap();
         assert_eq!(tree.element_layout_size(root), Some(Size::new(100., 100.)));
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let clips: Vec<_> = list
             .commands()
             .iter()
@@ -153,12 +153,9 @@ fn verify_wrapping_text(axis: Axis) {
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::{RotatedBox, Text};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned Flutter Test for dry Wrap";
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FONT, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(FONT, incular_tests::fonts::flutter_test()));
     let text = Text::new("A very very very very very very very very long text")
         .style(TextStyle::new().font_family(FONT).font_size(15.))
         .text_direction(TextDirection::Ltr);
@@ -211,12 +208,9 @@ fn vertical_wrap_dry_width_reflows_a_quarter_turned_paragraph() {
 fn flutter_test_font_wrap_propagates_exact_ascent_under_the_baseline_parent() {
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::{Baseline, Center, Text};
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned Flutter Test for Wrap baselines";
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FONT, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(FONT, incular_tests::fonts::flutter_test()));
     let caption: Widget = Text::new("X")
         .text_direction(TextDirection::Ltr)
         .style(TextStyle::new().font_family(FONT).font_size(100.))
@@ -246,13 +240,10 @@ fn dry_wrap_baseline_respects_positioned_run_order_without_measuring_live_geomet
     use incular_config::VerticalDirection;
     use incular_text::{TextEngine, TextStyle};
     use incular_widgets::Text;
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned Flutter Test for dry Wrap runs";
     for (direction, expected) in [(VerticalDirection::Down, 30.), (VerticalDirection::Up, 15.)] {
         let mut engine = TextEngine::with_system_fonts(false);
-        assert!(engine.register_font_bytes_as(FONT, std::fs::read(&font).unwrap()));
+        assert!(engine.register_font_bytes_as(FONT, incular_tests::fonts::flutter_test()));
         let caption = |size| {
             Text::new("X")
                 .text_direction(TextDirection::Ltr)
@@ -329,12 +320,9 @@ fn real_pinned_font_matches_intrinsic_width_for_text_around_a_full_height_column
     use incular_widgets::{
         Center, ColoredBox, Column, Directionality, IntrinsicWidth, SizedBox, Text,
     };
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FAMILY: &str = "Pinned FlutterTest vertical Wrap";
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(FAMILY, incular_tests::fonts::flutter_test()));
     let label = |text, key| -> Widget {
         Widget::from(
             Text::new(text).style(

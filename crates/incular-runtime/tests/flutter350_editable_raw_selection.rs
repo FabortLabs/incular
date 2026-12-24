@@ -102,10 +102,8 @@ fn pinned_raw_and_combined_transcripts_edit_the_mounted_widget() {
         return;
     };
     let directory = PathBuf::from(directory);
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
-        .expect("provide the pinned FlutterTest font");
     let family = "Complete Raw Editable FlutterTest";
-    incular_text::register_application_font_as(family, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(family, incular_tests::fonts::flutter_test());
     let mut failures = Vec::new();
     for (name, platform) in [
         ("android", TargetPlatform::Android),

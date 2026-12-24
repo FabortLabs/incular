@@ -72,12 +72,8 @@ fn scene() -> Widget {
 
 #[test]
 fn colored_box_coverage_under_scale_and_rotation_compares_to_the_pinned_golden() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned embedded test font");
-        return;
-    };
     let mut text = TextEngine::with_system_fonts(false);
-    assert!(text.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
+    assert!(text.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let mut tree = WidgetTree::with_text_engine(text);
     let size = Size::new(800., 600.);
     let _ = tree.set_environment(RuntimeEnvironment {

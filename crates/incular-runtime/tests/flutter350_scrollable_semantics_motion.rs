@@ -30,13 +30,12 @@ fn scene(child: impl Into<Widget>) -> Runtime {
     .unwrap()
 }
 
-fn numbered_list() -> Option<Runtime> {
+fn numbered_list() -> Runtime {
     const FAMILY: &str = "FlutterTest scrollable semantics motion";
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
-    Some(scene(ListView::new((0..80).map(|i| {
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
+    scene(ListView::new((0..80).map(|i| {
         Text::new(i.to_string()).style(TextStyle::default().font_family(FAMILY))
-    }))))
+    })))
 }
 
 fn frame(runtime: &mut Runtime, now: Instant) {
@@ -200,9 +199,7 @@ fn implicit_scroll_and_direction_survive_a_position_deferring_dimensions() {
 
 #[test]
 fn accessibility_scroll_actions_follow_both_edges_during_repeated_touch_flings() {
-    let Some(mut runtime) = numbered_list() else {
-        return;
-    };
+    let mut runtime = numbered_list();
     let mut time = Instant::now();
     frame(&mut runtime, time);
     let id = scroll_node(&runtime).id;
@@ -223,9 +220,7 @@ fn accessibility_scroll_actions_follow_both_edges_during_repeated_touch_flings()
 
 #[test]
 fn accessibility_reports_the_exact_settled_touch_fling_position_and_range() {
-    let Some(mut runtime) = numbered_list() else {
-        return;
-    };
+    let mut runtime = numbered_list();
     let time = Instant::now();
     frame(&mut runtime, time);
     let assert_progress = |runtime: &Runtime, position, up, down| {

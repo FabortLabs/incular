@@ -10,12 +10,9 @@ use incular_widgets::{
 
 #[test]
 fn overflowing_inline_paint_sits_above_glyphs_with_or_without_a_fade() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned FlutterTest for inline paint order";
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FONT, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(FONT, incular_tests::fonts::flutter_test()));
     let mut tree = WidgetTree::with_text_engine(engine);
     let paragraph_key = GlobalKey::new();
     let inline_key = GlobalKey::new();
@@ -53,7 +50,7 @@ fn overflowing_inline_paint_sits_above_glyphs_with_or_without_a_fade() {
             14.,
             "the marker's -14px overflow reaches into the first glyph",
         );
-        let frame = tree.paint();
+        let frame = tree.paint().expanded();
         let commands = frame.commands();
         let glyphs = commands
             .iter()

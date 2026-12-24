@@ -1997,11 +1997,8 @@ fn keyboard_word_line_and_document_reversal_retain_collapsed_fragment_carets() {
 fn vertical_shift_selection_reuses_its_original_horizontal_baseline() {
     use incular_config::TargetPlatform;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest directional selection";
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let style = TextStyle::new().font_family(FONT).font_size(14.);
     for platform in [
         TargetPlatform::Android,
@@ -2054,11 +2051,8 @@ fn keyboard_selection_callbacks_report_every_content_change_across_regions() {
     use incular_widgets::SelectedContent;
     use std::{cell::RefCell, rc::Rc};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest keyboard selection callbacks";
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let style = TextStyle::new().font_family(FONT).font_size(14.);
     let mut scene = styled_keyboard_selection_scene(TargetPlatform::Linux, Some(&style));
     let received = Rc::new(RefCell::new(Vec::<Option<SelectedContent>>::new()));

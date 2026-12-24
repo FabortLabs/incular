@@ -60,20 +60,7 @@ fn page(family: &str) -> Widget {
 fn sepia_preserves_the_original_background_title_and_action_geometry() {
     let strict = std::env::var_os("INCULAR_SEPIA_REQUIRE_EXACT").is_some();
     let required = std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_some() || strict;
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular"))
-                .join("../../.tmp/FlutterTest.ttf")
-        });
-    let Ok(font) = std::fs::read(&font) else {
-        assert!(
-            !required,
-            "missing pinned FlutterTest face: {}",
-            font.display()
-        );
-        return;
-    };
+    let font = incular_tests::fonts::flutter_test();
     let family = "Pinned Flutter sepia control";
     register_application_font_as(family, font);
     let io = tokio::runtime::Builder::new_current_thread()

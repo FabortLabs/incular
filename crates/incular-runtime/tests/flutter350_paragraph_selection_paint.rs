@@ -12,11 +12,10 @@ use incular_widgets::{
 
 const EXPECTED: Color = Color::from_argb32(0xaf6694e8);
 
-fn style() -> Option<TextStyle> {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+fn style() -> TextStyle {
     const FONT: &str = "FlutterTest paragraph selection";
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
-    Some(TextStyle::new().font_family(FONT).font_size(14.))
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
+    TextStyle::new().font_family(FONT).font_size(14.)
 }
 
 fn frame(runtime: &mut Runtime) -> DisplayList {
@@ -74,7 +73,8 @@ impl Scene {
 }
 
 fn rectangles(list: &DisplayList) -> Vec<(usize, Rect, Color)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .enumerate()
         .filter_map(|(index, command)| match command {
@@ -113,7 +113,7 @@ fn a_registered_paragraph_unregisters_when_its_text_becomes_empty() {
 
 #[test]
 fn paragraph_selection_paints_the_exact_rect_and_color_before_glyphs() {
-    let Some(style) = style() else { return };
+    let style = style();
     let mut scene = Scene::new(
         Text::new("1234567")
             .text_direction(TextDirection::Ltr)
@@ -131,6 +131,7 @@ fn paragraph_selection_paints_the_exact_rect_and_color_before_glyphs() {
         );
         assert_eq!(color, EXPECTED);
         let text = list
+            .expanded()
             .commands()
             .iter()
             .position(|command| matches!(command, PaintCommand::GlyphRun { .. }))
@@ -141,7 +142,7 @@ fn paragraph_selection_paints_the_exact_rect_and_color_before_glyphs() {
 
 #[test]
 fn a_word_gesture_on_a_chinese_paragraph_paints_a_nonempty_highlight() {
-    let Some(style) = style() else { return };
+    let style = style();
     let mut scene = Scene::new(
         Text::new("你好")
             .text_direction(TextDirection::Ltr)
@@ -168,9 +169,7 @@ fn a_word_gesture_on_a_chinese_paragraph_paints_a_nonempty_highlight() {
 
 #[test]
 fn a_retained_paragraph_repaints_selection_color_by_explicit_ambient_default_priority() {
-    let Some(style) = style() else {
-        return;
-    };
+    let style = style();
     let controller = SelectionAreaController::new();
     let amber = Color::from_argb32(0xafcc8800);
     let violet = Color::from_argb32(0x901144cc);

@@ -5,23 +5,27 @@ use incular_text::{
     RichText, TextEngine, TextSpan, TextSpanGesture, TextSpanGestureKind, TextStyle, WidgetSpan,
 };
 use incular_widgets::{
-    Center, ClipRect, ColoredBox, Directionality, OverflowBox, RichParagraph, Row, Semantics,
-    SizedBox, Text, Widget,
+    Center, ClipRect, ColoredBox, Directionality, MediaQuery, OverflowBox, RichParagraph, Row,
+    Semantics, SizedBox, Text, Widget,
     internal::{Key, WidgetTree},
 };
 
 const FAMILY: &str = "FlutterTest widget span elision";
 
-fn tree() -> Option<WidgetTree> {
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
-    let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
-    let mut tree = WidgetTree::with_text_engine(engine);
-    tree.set_environment(RuntimeEnvironment {
+/// The view of `flutter_tester`: three physical pixels per logical pixel.
+fn environment() -> RuntimeEnvironment {
+    RuntimeEnvironment {
         scale_factor: 3.,
         ..Default::default()
-    });
-    Some(tree)
+    }
+}
+
+fn tree() -> WidgetTree {
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as(FAMILY, incular_tests::fonts::flutter_test()));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.set_environment(environment());
+    tree
 }
 
 fn base() -> TextStyle {
@@ -35,7 +39,8 @@ fn link(text: &str) -> TextSpan {
 }
 
 fn mount(tree: &mut WidgetTree, content: impl Into<Widget>) {
-    tree.mount(Directionality::new(TextDirection::Ltr, content).into())
+    let content = Directionality::new(TextDirection::Ltr, content);
+    tree.mount(MediaQuery::new(environment(), content).into())
         .unwrap();
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
@@ -77,7 +82,7 @@ fn compare(parts: &[&SemanticNode], expected: &[&str], link_index: usize) {
 
 #[test]
 fn a_leading_empty_widget_span_cannot_displace_a_link() {
-    let Some(mut tree) = tree() else { return };
+    let mut tree = tree();
     let span = TextSpan::new("")
         .style(base())
         .child(WidgetSpan::new(1))
@@ -102,7 +107,7 @@ fn a_leading_empty_widget_span_cannot_displace_a_link() {
 
 #[test]
 fn a_missing_first_widget_semantics_does_not_reorder_the_following_children() {
-    let Some(mut tree) = tree() else { return };
+    let mut tree = tree();
     let span = TextSpan::new("")
         .style(base())
         .child(WidgetSpan::new(1))
@@ -119,7 +124,7 @@ fn a_missing_first_widget_semantics_does_not_reorder_the_following_children() {
 
 #[test]
 fn multiple_semantics_children_keep_the_same_inline_slot() {
-    let Some(mut tree) = tree() else { return };
+    let mut tree = tree();
     let span = TextSpan::new("")
         .style(base())
         .child(WidgetSpan::new(1))
@@ -137,7 +142,7 @@ fn multiple_semantics_children_keep_the_same_inline_slot() {
 
 #[test]
 fn a_widget_span_entirely_outside_an_ancestor_clip_is_not_announced() {
-    let Some(mut tree) = tree() else { return };
+    let mut tree = tree();
     let span = TextSpan::new("")
         .style(base())
         .child(WidgetSpan::new(1))

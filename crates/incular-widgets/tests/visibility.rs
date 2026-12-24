@@ -445,12 +445,9 @@ fn offstage_toggles_the_retained_child_baseline_without_changing_its_identity() 
     use incular_widgets::internal::Key;
     use incular_widgets::{Offstage, Text};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let family = "Pinned Flutter Offstage";
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as(family, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(family, incular_tests::fonts::flutter_test()));
     let scene = |hidden| {
         Offstage::new(
             Widget::from(

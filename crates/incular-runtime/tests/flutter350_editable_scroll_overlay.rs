@@ -702,11 +702,9 @@ fn run_private_axis_drag(
         "This is a long string that should overflow the TextField."
     });
     let mut style = TextStyle::new().font_size(14.);
-    if let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") {
-        const FONT: &str = "FlutterTest editable scroll axis";
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
-        style = style.font_family(FONT);
-    }
+    const FONT: &str = "FlutterTest editable scroll axis";
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
+    style = style.font_family(FONT);
     let field_widget = EditableText::new(text.clone())
         .text_direction(TextDirection::Ltr)
         .max_lines(Some(if multiline { 2 } else { 1 }))
@@ -842,11 +840,9 @@ fn reverse_mouse_drag_follows_the_upward_endpoint_without_snapping_to_document_e
 
     let text = TextEditingController::with_text("Line 1\n".repeat(100));
     let mut style = TextStyle::new().font_size(14.);
-    if let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") {
-        const FONT: &str = "FlutterTest reverse mouse select";
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
-        style = style.font_family(FONT);
-    }
+    const FONT: &str = "FlutterTest reverse mouse select";
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
+    style = style.font_family(FONT);
     let edit = EditableText::new(text.clone())
         .text_direction(TextDirection::Ltr)
         .max_lines(None)
@@ -911,11 +907,9 @@ fn dragging_the_android_base_handle_reveals_the_base_and_not_the_stationary_exte
 
     let text = TextEditingController::with_text("Line 1\n".repeat(100));
     let mut style = TextStyle::new().font_size(14.);
-    if let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") {
-        const FONT: &str = "FlutterTest base handle reveal";
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
-        style = style.font_family(FONT);
-    }
+    const FONT: &str = "FlutterTest base handle reveal";
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
+    style = style.font_family(FONT);
     let edit = EditableText::new(text.clone())
         .text_direction(TextDirection::Ltr)
         .max_lines(None)
@@ -968,11 +962,8 @@ fn a_projected_unfocused_horizontal_editor_scrolls_in_local_pixels() {
     use incular_text::TextStyle;
     use incular_widgets::{Align, FocusNode, Transform};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FONT: &str = "Projected editable scroll Ahem";
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::ahem());
     for (coefficient, changed, transform_hits) in [
         (0., None, true),
         (0.01_f64, None, true),

@@ -12,6 +12,7 @@ const CARET: Color = Color::rgba(255, 0, 0, 255);
 
 fn painted_caret(frame: &DisplayList) -> Vec<Rect> {
     frame
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -28,10 +29,7 @@ fn painted_caret(frame: &DisplayList) -> Vec<Rect> {
 #[test]
 fn every_affinity_and_platform_reports_the_caret_it_actually_paints() {
     const FAMILY: &str = "FlutterTest cursor rectangle affinities";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let source = format!("test{}\n2nd line\n\n", " ".repeat(50));
     let viewport = Constraints::tight(Size::new(800., 600.));
     for platform in [

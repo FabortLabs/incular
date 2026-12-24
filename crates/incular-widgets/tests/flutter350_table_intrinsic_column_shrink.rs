@@ -9,10 +9,7 @@ use incular_widgets::{
 #[test]
 fn shrinking_tables_keep_minimum_width_and_reflow_the_actual_text() {
     const FAMILY: &str = "FlutterTest table intrinsic widths";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let first = Key::Value(201);
     let second = Key::Value(202);
     let cells = [

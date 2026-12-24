@@ -225,30 +225,21 @@ fn a_text_style_change_resizes_the_leaf_without_rebuilding_its_builder() {
         }
     }))
     .with_key(Key::Value(1));
-    let ahem = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH");
-    let pinned = ahem.is_some();
     let scene = |font_size| {
-        let style = TextStyle::default().font_size(font_size);
-        let style = if pinned {
-            style.font_family("Ahem LayoutBuilder")
-        } else {
-            style.height(Some(1.))
-        };
+        let style = TextStyle::default()
+            .font_size(font_size)
+            .font_family("FlutterTest LayoutBuilder");
         Widget::from(Center::new(Directionality::new(
             TextDirection::Ltr,
             DefaultTextStyle::new(style, target.clone()),
         )))
     };
-    let mut tree = if let Some(path) = ahem {
-        let mut engine = incular_text::TextEngine::with_system_fonts(false);
-        assert!(engine.register_font_bytes_as("Ahem LayoutBuilder", std::fs::read(path).unwrap()));
-        let mut tree = WidgetTree::with_text_engine(engine);
-        tree.mount(scene(10.)).unwrap();
-        frame(&mut tree);
-        tree
-    } else {
-        mount(scene(10.))
-    };
+    let mut engine = incular_text::TextEngine::with_system_fonts(false);
+    let font = incular_tests::fonts::flutter_test();
+    assert!(engine.register_font_bytes_as("FlutterTest LayoutBuilder", font));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.mount(scene(10.)).unwrap();
+    frame(&mut tree);
     let root = tree.root().unwrap();
     let first = (builds.get(), size(&tree, 1), size(&tree, 2));
     tree.update(root, scene(100.)).unwrap();
@@ -261,17 +252,10 @@ fn a_text_style_change_resizes_the_leaf_without_rebuilding_its_builder() {
     );
     assert_eq!((first.1, second.1), (first.2, second.2));
     assert_eq!((first.2.height, second.2.height), (10., 100.));
-    if pinned {
-        assert_eq!(
-            (first.2, second.2),
-            (Size::new(10., 10.), Size::new(100., 100.))
-        );
-    } else {
-        assert!(
-            second.2.width > first.2.width * 8.,
-            "same glyph scales with new inherited style"
-        );
-    }
+    assert_eq!(
+        (first.2, second.2),
+        (Size::new(10., 10.), Size::new(100., 100.))
+    );
 }
 
 #[test]

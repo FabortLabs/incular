@@ -67,18 +67,15 @@ fn showing_the_keyboard_for_a_tight_editor_sends_its_full_size_at_identity() {
     );
 }
 
-fn pinned_style() -> Option<TextStyle> {
-    let path = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+fn pinned_style() -> TextStyle {
     const FONT: &str = "FlutterTest Host Text Geometry";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
-    Some(TextStyle::new().font_family(FONT).font_size(14.))
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
+    TextStyle::new().font_family(FONT).font_size(14.)
 }
 
 #[test]
 fn changing_connection_resets_its_size_and_transform_in_both_directions() {
-    let Some(style) = pinned_style() else {
-        return;
-    };
+    let style = pinned_style();
     let field = |value, lines| {
         let field = EditableText::new(TextEditingController::with_text(value))
             .style(style.clone())
@@ -118,9 +115,7 @@ fn changing_connection_resets_its_size_and_transform_in_both_directions() {
 
 #[test]
 fn moving_the_mounted_field_sends_only_its_changed_geometry() {
-    let Some(style) = pinned_style() else {
-        return;
-    };
+    let style = pinned_style();
     let motion = TranslationController::new();
     let field = Widget::from(
         EditableText::new(TextEditingController::new())

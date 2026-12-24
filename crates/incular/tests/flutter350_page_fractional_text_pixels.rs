@@ -28,7 +28,7 @@ fn page(label: &str, family: &str) -> Center {
         Text::new(label)
             .style(
                 TextStyle::new()
-                    .font_family(family)
+                    .font_family(FAMILY)
                     .font_size(48.)
                     .font_weight(FontWeight::W900)
                     .color(Color::from_argb32(0xd0ff0000))
@@ -82,16 +82,7 @@ fn capture(runtime: &mut Runtime, renderer: &mut WgpuRenderer) -> CapturedFrame 
 /// page to isolate scale or placement changes from backend glyph coverage.
 #[test]
 fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline() {
-    let pinned_font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH").map(PathBuf::from);
-    let family = if let Some(font) = pinned_font {
-        register_application_font_as(
-            FAMILY,
-            std::fs::read(font).expect("pinned FlutterTest font"),
-        );
-        FAMILY
-    } else {
-        "monospace"
-    };
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let io = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -104,16 +95,16 @@ fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     let now = Instant::now();
-    let mut control = Runtime::new(scene(page("Third Page", family))).unwrap();
+    let mut control = Runtime::new(scene(page("Third Page", FAMILY))).unwrap();
     frame(&mut control, now);
     let static_page = capture(&mut control, &mut renderer);
 
     let controller = PageController::new();
     let third = GlobalKey::new();
     let pages = [
-        Widget::from(page("First Page", family)),
-        Widget::from(page("Second Page", family)),
-        Widget::from(page("Third Page", family)).with_key(third),
+        Widget::from(page("First Page", FAMILY)),
+        Widget::from(page("Second Page", FAMILY)),
+        Widget::from(page("Third Page", FAMILY)).with_key(third),
     ];
     let view = PageView::new(pages)
         .controller(controller.clone())
@@ -153,7 +144,7 @@ fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline
     // inherited default must not leak this ink onto an ordinary PageView.
     let explicitly_scrollable = PageController::new();
     let view =
-        PageView::new(["First Page", "Second Page", "Third Page"].map(|label| page(label, family)))
+        PageView::new(["First Page", "Second Page", "Third Page"].map(|label| page(label, FAMILY)))
             .controller(explicitly_scrollable.clone())
             .physics(ScrollPhysics::CLAMPING)
             .scroll_behavior(desktop_behavior());

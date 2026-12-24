@@ -20,11 +20,9 @@ fn editor(platform: TextShortcutPlatform, input: &str) -> (Runtime, TextEditingC
     controller.set_selection_with_affinity(TextSelection::collapsed(0), TextAffinity::Upstream);
     let focus = FocusNode::new();
     let mut style = TextStyle::new().font_size(16.);
-    if let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") {
-        const FONT: &str = "FlutterTest Apple document keys";
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
-        style = style.font_family(FONT);
-    }
+    const FONT: &str = "FlutterTest Apple document keys";
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
+    style = style.font_family(FONT);
     let field = EditableText::new(controller.clone())
         .focus_node(focus.clone())
         .autofocus(true)

@@ -255,12 +255,9 @@ fn the_banner_mask_has_the_same_owned_layer_lifetime_as_its_banner() {
 fn the_pinned_test_face_centers_the_banner_paragraph_at_the_reference_offset() {
     use incular_text::TextEngine;
     use incular_widgets::internal::WidgetTree;
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
     const FAMILY: &str = "Pinned Flutter test face for banner";
-    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as(FAMILY, incular_tests::fonts::flutter_test()));
     let mut tree = WidgetTree::with_text_engine(engine);
     let banner = Banner::new("Hello", BannerLocation::TopEnd);
     let style = banner.text_style_value().clone().font_family(FAMILY);

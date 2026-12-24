@@ -207,12 +207,9 @@ fn transient_boxes_reserve_advance_without_exposing_virtual_source_bytes() {
 
 #[test]
 fn multiline_transient_boxes_keep_first_suffix_grapheme_geometry() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     incular_text::register_application_font_as(
         "Transient multiline reference",
-        std::fs::read(path).unwrap(),
+        incular_tests::fonts::flutter_test(),
     );
     let mut engine = TextEngine::new();
     let style = TextStyle::new()

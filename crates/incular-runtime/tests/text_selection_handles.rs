@@ -460,15 +460,11 @@ fn directional_handles(
 ) -> (Runtime, TextEditingController) {
     use incular_text::{TextStyle, register_application_font_as};
 
-    let font = std::env::var_os("INCULAR_FLUTTER_RTL_FONT_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf".into());
-    let mut style = TextStyle::new().font_size(32.);
-    if let Ok(bytes) = std::fs::read(font) {
-        const FAMILY: &str = "Incular RTL handles fixture";
-        register_application_font_as(FAMILY, bytes);
-        style = style.font_family(FAMILY);
-    }
+    const FAMILY: &str = "FlutterTest RTL handles";
+    // The right-to-left letters of the texts below.
+    let font = incular_tests::fonts::flutter_test_with("مرحبالعאבגדהוזחט");
+    register_application_font_as(FAMILY, font);
+    let style = TextStyle::new().font_size(32.).font_family(FAMILY);
     let controller = TextEditingController::with_text(text);
     let node = incular_widgets::FocusNode::new();
     let field = EditableText::new(controller.clone())
@@ -606,11 +602,9 @@ fn drag_through_unmeasurable_editor_geometry(transform_collapses: bool) {
     let controller = TextEditingController::with_text(text);
     let focus = FocusNode::new();
     let mut style = TextStyle::new().font_size(14.).height(Some(1.));
-    if let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") {
-        let family = "Drag degeneracy pinned Ahem";
-        register_application_font_as(family, std::fs::read(path).unwrap());
-        style = style.font_family(family);
-    }
+    let family = "Drag degeneracy pinned Ahem";
+    register_application_font_as(family, incular_tests::fonts::ahem());
+    style = style.font_family(family);
     let scene = |scale_y, font_scale| {
         let field = EditableText::new(controller.clone())
             .focus_node(focus.clone())
@@ -812,11 +806,8 @@ fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     use incular_text::{TextStyle, register_application_font_as};
     use incular_widgets::{Align, GlobalKey, Positioned, SelectionHandleType, Stack, StackFit};
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FAMILY: &str = "Pinned editable handle relayout FlutterTest";
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let controller = TextEditingController::with_text("initial value");
     let leading_key = GlobalKey::new();
     let trailing_key = GlobalKey::new();

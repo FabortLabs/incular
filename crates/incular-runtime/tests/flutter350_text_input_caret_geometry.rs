@@ -6,10 +6,9 @@ use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_text::{TextEditingController, TextSelection, TextStyle, register_application_font_as};
 use incular_widgets::{EditableText, FocusNode};
 
-fn runtime(controller: &TextEditingController) -> Option<Runtime> {
+fn runtime(controller: &TextEditingController) -> Runtime {
     const FAMILY: &str = "Pinned IME caret Ahem";
-    let ahem = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")?;
-    register_application_font_as(FAMILY, std::fs::read(ahem).expect("read pinned Ahem"));
+    register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let mut result = Runtime::new(
         EditableText::new(controller.clone())
             .autofocus(true)
@@ -20,7 +19,7 @@ fn runtime(controller: &TextEditingController) -> Option<Runtime> {
     )
     .unwrap();
     result.set_text_shortcut_platform(TextShortcutPlatform::Android);
-    Some(result)
+    result
 }
 
 fn frame(runtime: &mut Runtime) {
@@ -45,9 +44,7 @@ fn geometry(command: &TextInputCommand) -> Option<(TextInputClientId, Rect)> {
 fn forward_and_reverse_selections_anchor_the_native_ime_at_the_same_start() {
     let controller = TextEditingController::with_text("a".repeat(100));
     controller.set_selection(TextSelection::new(10, 30));
-    let Some(mut runtime) = runtime(&controller) else {
-        return;
-    };
+    let mut runtime = runtime(&controller);
     frame(&mut runtime);
     let initial = runtime.take_text_input_commands();
     let (client, caret) = initial.iter().filter_map(geometry).next_back().unwrap();
@@ -90,9 +87,7 @@ fn forward_and_reverse_selections_anchor_the_native_ime_at_the_same_start() {
 #[test]
 fn native_ime_caret_has_the_actual_cursor_size_and_only_updates_when_needed() {
     let controller = TextEditingController::with_text("a".repeat(50));
-    let Some(mut runtime) = runtime(&controller) else {
-        return;
-    };
+    let mut runtime = runtime(&controller);
     frame(&mut runtime);
     let commands = runtime.take_text_input_commands();
     let (client, caret) = commands.iter().filter_map(geometry).next_back().unwrap();
@@ -128,10 +123,7 @@ fn native_ime_updates_the_projected_caret_without_reattaching_the_editor() {
     use incular_widgets::{Align, SizedBox, Transform, Widget};
 
     const FAMILY: &str = "Pinned projective IME Ahem";
-    let Some(ahem) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(ahem).expect("read pinned Ahem"));
+    register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let focus = FocusNode::new();
     let controller = TextEditingController::with_text("a".repeat(10));
     controller.set_selection(TextSelection::collapsed(10));
@@ -205,10 +197,7 @@ fn a_projected_glyph_touch_focuses_the_editor_at_the_correct_byte() {
     use incular_widgets::{Align, RawPointerEvent, SizedBox, Transform};
 
     const FAMILY: &str = "Pinned perspective touch Ahem";
-    let Some(ahem) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(ahem).expect("read pinned Ahem"));
+    register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let focus = FocusNode::new();
     let controller = TextEditingController::with_text("a".repeat(10));
     controller.set_selection(TextSelection::collapsed(0));

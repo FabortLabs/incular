@@ -133,11 +133,8 @@ fn focused_editor_supplies_legacy_default_items_with_an_attached_client() {
 
 #[test]
 fn ahem_menu_targets_caret_single_line_and_multiline_selection_exactly() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FAMILY: &str = "Pinned system menu Ahem";
-    register_application_font_as(FAMILY, std::fs::read(path).expect("read pinned Ahem"));
+    register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let value = TextEditingController::with_text("test\nwide");
     let focus = FocusNode::new();
     let editor = EditableText::new(value.clone())

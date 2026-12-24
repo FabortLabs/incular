@@ -103,16 +103,7 @@ fn stock_rows_inherit_text_style_and_reserve_the_flutter_label_inset() {
     };
 
     const FAMILY: &str = "Pinned TreeSliver row Ahem";
-    let font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    let Ok(bytes) = std::fs::read(font) else {
-        eprintln!("Pinned Flutter Ahem unavailable; stock-row text comparison not run.");
-        return;
-    };
+    let bytes = incular_tests::fonts::ahem();
     incular_text::register_application_font_as(FAMILY, bytes);
     for (indentation, child_x, extent) in [
         (TreeSliverIndentation::Standard, 56., 40.),
@@ -394,16 +385,7 @@ fn stock_tree_expansion_keeps_flutter_paint_order_at_each_sample() {
     };
 
     const FAMILY: &str = "Pinned TreeSliver row Ahem animation";
-    let font = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    let Ok(bytes) = std::fs::read(font) else {
-        eprintln!("Pinned Flutter Ahem unavailable; stock-row animation comparison not run.");
-        return;
-    };
+    let bytes = incular_tests::fonts::ahem();
     incular_text::register_application_font_as(FAMILY, bytes);
     let node = TreeSliverNode::new;
     let alpha = node("alpha").with_children([node("uno"), node("dos"), node("tres")]);

@@ -182,12 +182,8 @@ fn scaled_paragraph_equates_to_an_explicit_font_and_strut_size() {
         explicit.get_paragraph_style(options(TextScaler::default(), 30.))
     );
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        eprintln!("Pinned Ahem is unavailable; only style values were compared");
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Paragraph Style Ahem", std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as("Paragraph Style Ahem", incular_tests::fonts::ahem()));
     let model = |size: f32, scaler, strut_size| {
         let style = TextStyle::new()
             .font_family("Paragraph Style Ahem")

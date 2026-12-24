@@ -159,17 +159,10 @@ fn the_table_snapshot_exposes_the_nine_real_cells_and_their_paragraphs() {
         Directionality, GlobalKey, MediaQuery, Table, TableColumnWidth, TableRow, Text,
     };
 
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH");
-    let pinned_font = font.is_some();
     let labels = ["A", "B", "C", "D", "EEE", "F", "G", "H", "III"];
     let rows = std::array::from_fn::<_, 3, _>(|index| {
         TableRow::new(labels[index * 3..index * 3 + 3].iter().map(|label| {
-            let text = Text::new(*label);
-            if pinned_font {
-                text.style(incular_text::TextStyle::new().font_family("FlutterTest"))
-            } else {
-                text
-            }
+            Text::new(*label).style(incular_text::TextStyle::new().font_family("FlutterTest"))
         }))
     });
     let key = GlobalKey::new();
@@ -183,13 +176,9 @@ fn the_table_snapshot_exposes_the_nine_real_cells_and_their_paragraphs() {
         RuntimeEnvironment::default(),
         Directionality::new(TextDirection::Ltr, table),
     );
-    let mut tree = if let Some(font) = font {
-        let mut engine = incular_text::TextEngine::with_system_fonts(false);
-        assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
-        WidgetTree::with_text_engine(engine)
-    } else {
-        WidgetTree::new()
-    };
+    let mut engine = incular_text::TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
+    let mut tree = WidgetTree::with_text_engine(engine);
     tree.mount(scene.into()).unwrap();
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
@@ -233,17 +222,15 @@ fn the_table_snapshot_exposes_the_nine_real_cells_and_their_paragraphs() {
             "diagnostics must not alias two real cell renderers"
         );
         let cell = tree.element_bounds(mounted[index]).unwrap();
-        if pinned_font {
-            let column = index % 3;
-            let row = index / 3;
-            assert_eq!(
-                cell,
-                incular_core::Rect::from_origin_size(
-                    incular_core::Offset::new([0., 248., 524.][column], row as f32 * 14.),
-                    Size::new([248., 276., 276.][column], 14.),
-                )
-            );
-        }
+        let column = index % 3;
+        let row = index / 3;
+        assert_eq!(
+            cell,
+            incular_core::Rect::from_origin_size(
+                incular_core::Offset::new([0., 248., 524.][column], row as f32 * 14.),
+                Size::new([248., 276., 276.][column], 14.),
+            )
+        );
         assert!(cell.size.height > 0.);
         if index % 3 != 0 {
             let previous = tree.element_bounds(mounted[index - 1]).unwrap();

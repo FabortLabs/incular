@@ -114,11 +114,8 @@ fn row_unions_real_multiline_font_extents_and_respects_a_larger_baselineless_chi
     use incular_config::Alignment;
     use incular_widgets::{Align, Row, SizedBox};
 
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned FlutterTest for row baseline";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let text = |value, size, key| {
         Widget::from(
             Text::new(value).text_direction(TextDirection::Ltr).style(

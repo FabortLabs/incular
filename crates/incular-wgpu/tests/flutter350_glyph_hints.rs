@@ -7,10 +7,9 @@ use incular_rendering::GlyphRun;
 use incular_text::{TextAlign, TextEngine, TextStyle};
 use incular_wgpu::{GlyphAtlas, RasterizedGlyph};
 
-fn square_run(path: std::ffi::OsString, font_size: f32) -> Arc<GlyphRun> {
-    let bytes = std::fs::read(path).expect("read the embedded FlutterTest face");
+fn square_run(font: Vec<u8>, font_size: f32) -> Arc<GlyphRun> {
     let mut text = TextEngine::new();
-    assert!(text.register_font_bytes_as("FlutterTest", bytes));
+    assert!(text.register_font_bytes_as("FlutterTest", font));
     let layout = text.layout(
         "a",
         &TextStyle::new()
@@ -61,10 +60,7 @@ fn assert_phases(run: &GlyphRun, phases: [(u8, u16, u8, u8); 4]) {
 
 #[test]
 fn embedded_flutter_test_square_device_phase_control() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    let run = square_run(path, 42.);
+    let run = square_run(incular_tests::fonts::flutter_test(), 42.);
     // Vertical-only hinting runs the font program in backward-compatibility
     // mode, which leaves the edges on half rows.
     assert_phases(

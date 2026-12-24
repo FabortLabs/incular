@@ -14,10 +14,8 @@ fn capture_original_default_selection_style_scene() {
     let Some(directory) = std::env::var_os("INCULAR_ORIGINAL_SELECTION_CAPTURE_DIR") else {
         return;
     };
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")
-        .expect("pinned embedded FlutterTest face");
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(font).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
 
     let height_case = std::env::var("INCULAR_ORIGINAL_SELECTION_STYLE").as_deref() == Ok("height");
     let (source, line_height, color, top, height) = if height_case {

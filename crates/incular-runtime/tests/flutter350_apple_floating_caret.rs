@@ -17,10 +17,7 @@ const BACKGROUND: Color = Color::rgba(153, 153, 153, 255);
 #[test]
 fn the_apple_floating_caret_matches_fractional_padding_and_the_background_shape() {
     const FAMILY: &str = "FlutterTest Apple floating caret";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let view = Constraints::tight(Size::new(800., 600.));
     for platform in [TargetPlatform::Ios, TargetPlatform::MacOs] {
         let controller =
@@ -77,6 +74,7 @@ fn the_apple_floating_caret_matches_fractional_padding_and_the_background_shape(
             );
             let (frame, _) = runtime.run_frame_at(view, at).unwrap();
             let actual: Vec<_> = frame
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| match command {
@@ -115,10 +113,7 @@ fn the_apple_floating_caret_matches_fractional_padding_and_the_background_shape(
 #[test]
 fn a_retained_apple_caret_resnaps_when_the_view_pixel_ratio_changes() {
     const FAMILY: &str = "FlutterTest view pixel ratio caret";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let controller = TextEditingController::with_text("ABC");
     controller.set_selection(TextSelection::collapsed(1));
     let editor = EditableText::new(controller)
@@ -149,6 +144,7 @@ fn a_retained_apple_caret_resnaps_when_the_view_pixel_ratio_changes() {
         let focused = runtime.focused_element().unwrap();
         assert_eq!(*previous_focus.get_or_insert(focused), focused);
         let painted = frame
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {

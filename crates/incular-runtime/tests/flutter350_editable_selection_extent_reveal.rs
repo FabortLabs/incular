@@ -6,11 +6,8 @@ use incular_widgets::{EditableText, FocusNode, ScrollController, SingleChildScro
 
 #[test]
 fn horizontal_parent_reveals_the_selected_glyph_not_the_wider_caret() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const AHEM: &str = "Pinned selection extent Ahem";
-    incular_text::register_application_font_as(AHEM, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(AHEM, incular_tests::fonts::ahem());
     let editing = TextEditingController::with_text("AAAAAAAAAAAAAAAAAAAA");
     editing.set_selection(TextSelection::collapsed(0));
     let focus = FocusNode::new();

@@ -251,31 +251,11 @@ fn baseline_position_uses_the_pinned_fluttertest_fonts_real_metrics() {
     use incular_text::{TextBaseline, TextEngine, TextStyle};
     use incular_widgets::{DefaultTextStyle, Text};
 
-    let sdk = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-widgets"))
-        .join("../../.tmp/flutter");
-    let ahem = sdk.join("packages/flutter_tools/static/Ahem.ttf");
-    let source = sdk.join("engine/src/flutter/runtime/test_font_data.cc");
-    if !(ahem.is_file() && source.is_file()) {
-        eprintln!("Pinned Flutter fonts are needed for the Baseline comparison");
-        return;
-    }
-    let data = std::fs::read_to_string(source).unwrap();
-    let embedded = data
-        .split_once("static const unsigned char kFlutterTestFont[] = {")
-        .unwrap()
-        .1
-        .split_once("};")
-        .unwrap()
-        .0;
-    let font: Vec<u8> = embedded
-        .split(',')
-        .filter_map(|token| token.trim().strip_prefix("0x"))
-        .map(|byte| u8::from_str_radix(byte, 16).unwrap())
-        .collect();
-    assert_eq!(font.len(), 2984);
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("Baseline Ahem", std::fs::read(ahem).unwrap()));
-    assert!(engine.register_font_bytes_as("Baseline FlutterTest", font));
+    assert!(engine.register_font_bytes_as("Baseline Ahem", incular_tests::fonts::ahem()));
+    assert!(
+        engine.register_font_bytes_as("Baseline FlutterTest", incular_tests::fonts::flutter_test())
+    );
 
     let text = |family: &str| {
         DefaultTextStyle::new(

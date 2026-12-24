@@ -24,11 +24,8 @@ fn check_alpha(actual: (f32, Option<f32>), expected: (f32, f32)) {
 fn verify_offscreen_handles(platform: TextShortcutPlatform, explicit_selection: bool) {
     let controller = TextEditingController::with_text("XXXXX          XXXXX");
     let focus = FocusNode::new();
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let family = "Viewport handle probe Ahem";
-    incular_text::register_application_font_as(family, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(family, incular_tests::fonts::ahem());
     let style = TextStyle::new()
         .font_size(14.)
         .height(Some(1.))

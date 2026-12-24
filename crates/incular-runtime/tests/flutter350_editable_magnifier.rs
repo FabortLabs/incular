@@ -60,11 +60,8 @@ fn editable_text_has_no_default_magnifier() {
 #[test]
 fn half_scale_handle_drag_changes_the_magnifier_line_only_at_one_local_line() {
     const MAGNIFIER: &str = "neutral magnifier";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest editable magnifier";
-    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let controller = TextEditingController::with_text("hello \n world \n this \n is \n text");
     let focus = FocusNode::new();
     let infos = Rc::new(RefCell::new(Vec::<MagnifierInfo>::new()));

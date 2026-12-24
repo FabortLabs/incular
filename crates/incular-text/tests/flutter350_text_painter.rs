@@ -150,10 +150,7 @@ fn reflow_replaces_cached_metrics_instead_of_leaving_the_old_lines() {
 
 #[test]
 fn flutter_ahem_line_metrics_when_the_pinned_font_is_available() {
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    let font = std::fs::read(path).expect("pinned Ahem font");
+    let font = incular_tests::fonts::ahem();
     let mut engine = TextEngine::new();
     assert!(engine.register_font_bytes_as("Pinned Ahem", font));
     let make = |text: &str, size: f32| {
@@ -237,11 +234,8 @@ fn decomposed_korean_remains_queryable_at_a_degenerate_wrap_width() {
 fn hard_line_breaks_do_not_use_affinity_but_soft_wraps_do() {
     use incular_core::Offset;
     use incular_text::TextAffinity::{Downstream, Upstream};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Caret", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Caret", incular_tests::fonts::ahem()));
     let make = |text: &str| {
         TextSpan::new(text).style(
             TextStyle::default()
@@ -366,11 +360,8 @@ fn grapheme_internal_utf16_positions_share_a_real_cluster_end() {
 fn a_span_with_only_children_can_be_measured_and_then_cleared() {
     use incular_core::Offset;
     use incular_text::TextAffinity::Downstream;
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Caret", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Caret", incular_tests::fonts::ahem()));
     let root = |children: Vec<TextSpan>| {
         TextSpan::empty()
             .style(
@@ -421,11 +412,8 @@ fn bidi_run_leading_edge_accounts_for_caret_width_without_moving_terminal_caret(
 #[test]
 fn ahem_sizes_and_scaler_follow_the_root_or_inherited_style() {
     use incular_text::TextScaler;
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Painter", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Painter", incular_tests::fonts::ahem()));
     let default = TextStyle::default().font_family("Ahem Painter");
     let mut p = painter(TextSpan::new("x"), TextDirection::Ltr);
     p.set_default_style(default.clone());
@@ -467,11 +455,8 @@ fn ahem_sizes_and_scaler_follow_the_root_or_inherited_style() {
 #[test]
 fn adjacent_run_heights_depend_on_affinity_and_terminal_caret_uses_the_template() {
     use incular_text::TextAffinity::{Downstream, Upstream};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Height", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Height", incular_tests::fonts::ahem()));
     let span = |size: f32| {
         TextSpan::new("M").style(
             TextStyle::default()
@@ -502,11 +487,8 @@ fn adjacent_run_heights_depend_on_affinity_and_terminal_caret_uses_the_template(
 #[test]
 fn strut_sets_caret_height_even_when_the_glyph_uses_a_smaller_font() {
     use incular_text::{StrutStyle, TextAffinity::Downstream};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Strut", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Strut", incular_tests::fonts::ahem()));
     let mut p = painter(
         TextSpan::new("A").style(
             TextStyle::default()
@@ -566,11 +548,8 @@ fn static_measurement_matches_the_live_width_and_unconstrained_intrinsic() {
 
 #[test]
 fn flutter_test_font_reports_exact_line_metrics_across_hard_and_soft_breaks() {
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let span = TextSpan::new("test1\nhello line two really long for soft break\nfinal line 4");
     let mut p = painter(span.clone(), TextDirection::Ltr);
     p.set_default_style(TextStyle::default().font_family("FlutterTest"));
@@ -624,11 +603,8 @@ fn text_height_behavior_can_be_cleared_after_layout() {
 #[test]
 fn clipping_mixed_line_heights_keeps_the_retained_lines_actual_height() {
     use incular_text::{TextLayoutOptions, TextOverflow};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Clip Ahem", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Clip Ahem", incular_tests::fonts::ahem()));
     let style = TextStyle::default().font_family("Clip Ahem").font_size(10.);
     let span = TextSpan::new("small\n").children([
         TextSpan::new("big").style(style.clone().font_size(30.)),
@@ -652,11 +628,8 @@ fn clipping_mixed_line_heights_keeps_the_retained_lines_actual_height() {
 #[test]
 fn strut_leading_expands_an_empty_unstyled_span_evenly() {
     use incular_text::StrutStyle;
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let mut p = painter(TextSpan::empty(), TextDirection::Ltr);
     p.set_default_style(TextStyle::default().font_family("FlutterTest"));
     let strut = StrutStyle::new().height(10.).font_size(10.);
@@ -678,11 +651,8 @@ fn strut_leading_expands_an_empty_unstyled_span_evenly() {
 #[test]
 fn forced_strut_keeps_the_line_height_when_a_widget_is_much_taller() {
     use incular_text::{StrutStyle, WidgetSpanAlignment};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let widget =
         WidgetSpan::sized(1, Size::new(1000., 1000.)).alignment(WidgetSpanAlignment::TextBottom);
     let mut p = painter(TextSpan::empty().children([widget]), TextDirection::Ltr);
@@ -704,11 +674,8 @@ fn forced_strut_keeps_the_line_height_when_a_widget_is_much_taller() {
 fn max_lines_hides_text_without_moving_the_caret_into_an_unlaid_line() {
     use incular_core::Offset;
     use incular_text::TextAffinity::{Downstream, Upstream};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default()
         .font_family("FlutterTest")
         .font_size(10.);
@@ -800,11 +767,8 @@ fn tight_boxes_keep_natural_font_bounds_under_positive_and_negative_leading() {
     use TextLeadingDistribution::{Even, Proportional};
     use incular_core::{Offset, Rect};
     use incular_text::{TextHeightBehavior, TextLeadingDistribution, TextPainterBox};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let base = TextStyle::default().font_family("FlutterTest");
     let even = TextHeightBehavior::new(true, true, Even);
     let trimmed = TextHeightBehavior::new(false, false, Proportional);
@@ -842,11 +806,8 @@ fn tight_boxes_keep_natural_font_bounds_under_positive_and_negative_leading() {
 fn forced_strut_does_not_stretch_the_selected_glyph_box() {
     use incular_core::{Offset, Rect};
     use incular_text::{StrutStyle, TextLeadingDistribution, TextPainterBox};
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default()
         .font_family("FlutterTest")
         .font_size(20.);
@@ -881,11 +842,8 @@ fn forced_strut_does_not_stretch_the_selected_glyph_box() {
 fn terminal_caret_includes_trailing_spaces_in_both_base_directions() {
     use incular_text::TextAffinity::Downstream;
 
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::default().font_family("FlutterTest");
     let mut p = painter(TextSpan::new("a    "), TextDirection::Ltr);
     p.set_default_style(style.clone());
@@ -910,11 +868,11 @@ fn terminal_caret_includes_trailing_spaces_in_both_base_directions() {
 fn flutter_test_lam_metrics_match_exact_terminal_and_bidi_boundary_carets() {
     use incular_text::TextAffinity::Downstream;
 
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_LAM_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest Lam", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as(
+        "FlutterTest Lam",
+        incular_tests::fonts::flutter_test_with("ل")
+    ));
     let mut p = painter(TextSpan::new("ل    "), TextDirection::Rtl);
     p.set_default_style(TextStyle::default().font_family("FlutterTest Lam"));
     p.layout_with_engine(&mut engine, 1000., 1000.).unwrap();
@@ -1010,18 +968,15 @@ fn unchanged_inline_widget_dimensions_preserve_the_existing_paint_layout() {
     assert!(Arc::ptr_eq(&first, painter.shaped_layout().unwrap()));
 }
 
-fn centered_width_ahem() -> Option<(TextEngine, TextStyle)> {
-    let path = std::env::var("INCULAR_FLUTTER_AHEM_PATH").ok()?;
+fn centered_width_ahem() -> (TextEngine, TextStyle) {
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Width Ahem", std::fs::read(path).unwrap()));
-    Some((engine, TextStyle::default().font_family("Width Ahem")))
+    assert!(engine.register_font_bytes_as("Width Ahem", incular_tests::fonts::ahem()));
+    (engine, TextStyle::default().font_family("Width Ahem"))
 }
 
 #[test]
 fn centered_trailing_whitespace_offsets_caret_and_clamps_the_end() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let text = "test text with space at end   ";
     let mut painter = painter(
         TextSpan::new(text).style(style.font_size(14.)),
@@ -1046,9 +1001,7 @@ fn centered_trailing_whitespace_offsets_caret_and_clamps_the_end() {
 
 #[test]
 fn centered_infinite_layout_preserves_width_and_has_no_finite_paint_position() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let mut painter = painter(
         TextSpan::new("A").style(style.font_size(10.)),
         TextDirection::Ltr,
@@ -1086,9 +1039,7 @@ fn centered_infinite_layout_preserves_width_and_has_no_finite_paint_position() {
 
 #[test]
 fn leading_justification_stays_paintable_even_with_infinite_layout_width() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let mut painter = painter(
         TextSpan::new("A").style(style.font_size(10.)),
         TextDirection::Ltr,
@@ -1170,9 +1121,7 @@ fn assert_ltr_prefix_carets(
 
 #[test]
 fn a_combining_mark_stack_preserves_prefix_carets() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let text = "Z͉̳̺ͥͬ̾a̴͕̲̒̒͌̋ͪl̨͎̰̘͉̟ͤ̀̈̚͜g͕͔̤͖̟̒͝ͅo̵̡̡̼͚̐ͯ̅ͪ̆ͣ̚";
     let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
     assert_ltr_prefix_carets(
@@ -1185,9 +1134,7 @@ fn a_combining_mark_stack_preserves_prefix_carets() {
 
 #[test]
 fn devanagari_shaping_preserves_the_caret_at_each_supplied_cluster_boundary() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let parts = ["प्रा", "प्त", " ", "व", "र्ण", "न", " ", "प्र", "व्रु", "ति"];
     let text = parts.concat();
     let mut offset = 0;
@@ -1200,9 +1147,7 @@ fn devanagari_shaping_preserves_the_caret_at_each_supplied_cluster_boundary() {
 
 #[test]
 fn the_upstream_caret_in_thai_includes_the_final_combining_mark() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let text = "ฟห้";
     let mut painter = painter(
         TextSpan::new(text).style(style.font_size(14.)),
@@ -1258,9 +1203,7 @@ fn terminal_caret_counts_the_full_inline_widget_advance() {
 #[test]
 fn consecutive_inline_widgets_keep_distinct_carets_and_boxes_across_wrap() {
     use incular_text::{PlaceholderDimensions, TextAffinity, WidgetSpanAlignment};
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let mut children = Vec::new();
     for id in 0..14 {
         children.push(InlineSpan::from(WidgetSpan::new(id)));
@@ -1339,23 +1282,22 @@ fn consecutive_inline_widgets_keep_distinct_carets_and_boxes_across_wrap() {
     }
 }
 
-fn emoji_caret_fixture() -> Option<(TextEngine, TextStyle)> {
-    let path = std::env::var("INCULAR_FLUTTER_EMOJI_CARET_FONT_PATH").ok()?;
+fn emoji_caret_fixture() -> (TextEngine, TextStyle) {
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Flutter Emoji Caret", std::fs::read(path).unwrap()));
-    Some((
+    // The emoji and Hebrew letters of the texts below.
+    let font = incular_tests::fonts::flutter_test_with("👩👦👧👏🏽🚀\u{200d}מילים");
+    assert!(engine.register_font_bytes_as("Flutter Emoji Caret", font));
+    (
         engine,
         TextStyle::default()
             .font_family("Flutter Emoji Caret")
             .font_size(14.),
-    ))
+    )
 }
 
 #[test]
 fn family_and_modified_emoji_snap_every_utf16_caret_to_their_full_advance() {
-    let Some((mut engine, style)) = emoji_caret_fixture() else {
-        return;
-    };
+    let (mut engine, style) = emoji_caret_fixture();
     let text = "👩‍👩‍👦👩‍👩‍👧‍👧👏🏽";
     let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
     assert_ltr_prefix_carets(&mut engine, &style, text, segmenter.segment_str(text));
@@ -1387,9 +1329,7 @@ fn assert_emoji_carets_across_style_boundary(
     first: &[f32],
     second: &[f32],
 ) {
-    let Some((mut engine, style)) = emoji_caret_fixture() else {
-        return;
-    };
+    let (mut engine, style) = emoji_caret_fixture();
     let words_style = style.clone().font_weight(incular_text::FontWeight::BOLD);
     for (before, after, expected) in [
         (
@@ -1459,9 +1399,7 @@ fn rtl_emoji_and_bold_letters_share_correct_caret_boundaries() {
 #[test]
 fn forced_strut_survives_leading_trim_in_empty_and_nonempty_paragraphs() {
     use incular_text::{StrutStyle, TextHeightBehavior};
-    let Some((mut engine, font)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, font) = centered_width_ahem();
     let style = font.font_size(7.).height(Some(11.));
     let strut = StrutStyle::from_text_style(&style).force_strut_height(true);
     let mut painter = painter(TextSpan::new("x").style(style.clone()), TextDirection::Ltr);
@@ -1488,9 +1426,7 @@ fn forced_strut_survives_leading_trim_in_empty_and_nonempty_paragraphs() {
 
 #[test]
 fn an_explicit_natural_height_does_not_inherit_the_root_multiplier() {
-    let Some((mut engine, font)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, font) = centered_width_ahem();
     let span = TextSpan::empty()
         .style(font.font_size(10.).height(Some(1000.)))
         .children([InlineSpan::from(
@@ -1508,11 +1444,10 @@ fn an_explicit_natural_height_does_not_inherit_the_root_multiplier() {
 fn debug_boxes_outline_natural_text_bounds_before_painting_the_paragraph() {
     use incular_core::{Color, Offset, Rect};
     use incular_text::TextPainterPaint;
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Flutter Debug Boxes", std::fs::read(path).unwrap()));
+    assert!(
+        engine.register_font_bytes_as("Flutter Debug Boxes", incular_tests::fonts::flutter_test())
+    );
     let font = TextStyle::default().font_family("Flutter Debug Boxes");
     let span = TextSpan::new("M")
         .style(font.clone().font_size(128.))
@@ -1575,9 +1510,7 @@ fn manual_soft_hyphens_are_the_painter_default() {
 #[test]
 fn a_taken_soft_hyphen_changes_paint_width_but_not_line_or_caret_geometry() {
     use incular_text::{Hyphens, TextAffinity};
-    let Some((mut engine, font)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, font) = centered_width_ahem();
     let style = font.font_size(10.);
     let span = TextSpan::new("abc\u{00ad}de").style(style.clone());
     let mut painter = painter(span, TextDirection::Ltr);
@@ -1629,9 +1562,7 @@ fn a_taken_soft_hyphen_changes_paint_width_but_not_line_or_caret_geometry() {
 #[test]
 fn changing_soft_hyphens_invalidates_the_retained_paint_width() {
     use incular_text::Hyphens;
-    let Some((mut engine, font)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, font) = centered_width_ahem();
     let mut painter = painter(
         TextSpan::new("abc\u{00ad}de").style(font.font_size(10.)),
         TextDirection::Ltr,
@@ -1698,9 +1629,7 @@ fn position_queries_distinguish_unlaid_out_and_invalidated_geometry() {
 #[test]
 fn positions_use_the_painted_x_offset_and_line_vertical_extent() {
     use incular_core::Offset;
-    let Some((mut engine, font)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, font) = centered_width_ahem();
     let mut painter = painter(
         TextSpan::new("ABC\nDE").style(font.font_size(10.)),
         TextDirection::Ltr,
@@ -1778,11 +1707,11 @@ fn invalid_utf16_replaces_the_entire_run_and_reports_once_without_failing_layout
         "Hello😀World"
     );
 
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_REPLACEMENT_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Flutter UTF16", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as(
+        "Flutter UTF16",
+        incular_tests::fonts::flutter_test_with("\u{fffd}")
+    ));
     let style = TextStyle::default()
         .font_family("Flutter UTF16")
         .font_size(20.);
@@ -1796,9 +1725,7 @@ fn invalid_utf16_replaces_the_entire_run_and_reports_once_without_failing_layout
 
 #[test]
 fn text_caret_preserves_unicode_trailing_space_policies_at_tight_width() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     let style = style.font_size(14.);
     let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
     for source in ["A", "A\u{1f600}"] {
@@ -1924,11 +1851,8 @@ fn fixed_width_realignment_matches_fresh_geometry_without_changing_the_source_la
 fn selection_height_policies_keep_line_leading_distinct_from_strut_ink() {
     use incular_text::{BoxHeightStyle as H, BoxWidthStyle as W, StrutStyle};
 
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let style = TextStyle::new().font_family("FlutterTest").font_size(10.);
     for (force, line_height, spacing, strut_box) in [
         (None, 20., 7.5, [0., 20.]),
@@ -2004,11 +1928,8 @@ fn selection_height_policies_keep_line_leading_distinct_from_strut_ink() {
 fn strut_height_style_without_a_strut_uses_each_runs_line_height() {
     use incular_text::{BoxHeightStyle, BoxWidthStyle};
 
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::with_system_fonts(false);
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let span = TextSpan::new("a")
         .style(
             TextStyle::new()
@@ -2036,9 +1957,7 @@ fn strut_height_style_without_a_strut_uses_each_runs_line_height() {
 
 #[test]
 fn breakable_unicode_separators_keep_real_hard_and_soft_line_boundaries() {
-    let Some((mut engine, style)) = centered_width_ahem() else {
-        return;
-    };
+    let (mut engine, style) = centered_width_ahem();
     for space in ['\u{1680}', '\u{2000}', '\u{2009}'] {
         for (text, expected) in [
             (format!("A{space}"), vec![(14., true)]),
@@ -2063,11 +1982,8 @@ fn breakable_unicode_separators_keep_real_hard_and_soft_line_boundaries() {
 
 #[test]
 fn min_and_max_intrinsic_widths_use_the_shaped_ahem_breaks() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Intrinsics", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Intrinsics", incular_tests::fonts::ahem()));
     let style = TextStyle::default()
         .font_family("Ahem Intrinsics")
         .font_size(10.);
@@ -2122,11 +2038,8 @@ fn min_and_max_intrinsic_widths_use_the_shaped_ahem_breaks() {
 
 #[test]
 fn intrinsic_breaks_measure_inline_widget_width_with_the_surrounding_runs() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Inline Intrinsics", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Inline Intrinsics", incular_tests::fonts::ahem()));
     let style = TextStyle::default()
         .font_family("Ahem Inline Intrinsics")
         .font_size(10.);
@@ -2147,11 +2060,8 @@ fn intrinsic_breaks_measure_inline_widget_width_with_the_surrounding_runs() {
 
 #[test]
 fn custom_ellipsis_consumes_shaped_advance_but_does_not_extend_selection() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Marker Test", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Marker Test", incular_tests::fonts::ahem()));
     let style = TextStyle::default()
         .font_family("Ahem Marker Test")
         .font_size(10.);
@@ -2199,11 +2109,8 @@ fn custom_ellipsis_consumes_shaped_advance_but_does_not_extend_selection() {
 #[test]
 fn marker_hits_do_not_escape_the_retained_source_in_either_direction() {
     use incular_text::TextAffinity::{Downstream, Upstream};
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Marker Edges", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Marker Edges", incular_tests::fonts::ahem()));
     let style = TextStyle::default()
         .font_family("Ahem Marker Edges")
         .font_size(10.);
@@ -2270,11 +2177,8 @@ fn marker_hits_do_not_escape_the_retained_source_in_either_direction() {
 #[test]
 fn an_unpaintable_marker_keeps_first_source_cluster_carets() {
     use incular_text::TextAffinity::{Downstream, Upstream};
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Narrow Marker", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Narrow Marker", incular_tests::fonts::ahem()));
     let style = TextStyle::default()
         .font_family("Ahem Narrow Marker")
         .font_size(10.);
@@ -2341,11 +2245,8 @@ fn an_unpaintable_marker_keeps_first_source_cluster_carets() {
 
 #[test]
 fn capped_multiline_ellipsis_still_permits_intrinsic_word_breaks() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Ahem Capped Marker", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("Ahem Capped Marker", incular_tests::fonts::ahem()));
     let style = TextStyle::default()
         .font_family("Ahem Capped Marker")
         .font_size(10.);
@@ -2365,13 +2266,11 @@ fn capped_multiline_ellipsis_still_permits_intrinsic_word_breaks() {
 
 #[test]
 fn an_ellipsis_marker_is_a_shaping_boundary_not_a_ligature_suffix() {
-    let Some(path) = std::env::var_os("INCULAR_PARITY_LIGATURE_FONT") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(
-        engine.register_font_bytes_as("TextPainter Marker Serif", std::fs::read(path).unwrap())
-    );
+    assert!(engine.register_font_bytes_as(
+        "TextPainter Marker Serif",
+        incular_tests::fonts::roboto_slab()
+    ));
     let style = TextStyle::default()
         .font_family("TextPainter Marker Serif")
         .font_size(40.);
@@ -2429,11 +2328,8 @@ fn an_ellipsis_marker_is_a_shaping_boundary_not_a_ligature_suffix() {
 #[test]
 fn public_strut_line_metrics_separate_run_height_from_layout_boxes() {
     use incular_text::StrutStyle;
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as("FlutterTest", incular_tests::fonts::flutter_test()));
     let span = TextSpan::new("Hello\n")
         .style(
             TextStyle::default()

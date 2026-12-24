@@ -236,11 +236,8 @@ fn four_zero_insets_fill_a_retained_stack_and_respect_the_trailing_hit_edges() {
 
 #[test]
 fn measured_padding_relayouts_around_a_real_retained_text_baseline() {
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FAMILY: &str = "Pinned Actual Baseline Ahem";
-    incular_text::register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let scene = |inset| {
         let text = Text::new("X").text_direction(TextDirection::Ltr).style(
             incular_text::TextStyle::new()

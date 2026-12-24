@@ -17,12 +17,8 @@ const SURFACE: Color = Color::from_argb32(0xfffafafa);
 
 #[test]
 fn zero_elevation_physical_models_retain_overflow_geometry_and_capture_the_frame() {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned flutter_tester font");
-        return;
-    };
     let mut text = TextEngine::with_system_fonts(false);
-    assert!(text.register_font_bytes_as("Roboto", std::fs::read(path).unwrap()));
+    assert!(text.register_font_bytes_as("Roboto", incular_tests::fonts::flutter_test()));
     let mut tree = WidgetTree::with_text_engine(text);
     let size = Size::new(800., 600.);
     let _ = tree.set_environment(RuntimeEnvironment {

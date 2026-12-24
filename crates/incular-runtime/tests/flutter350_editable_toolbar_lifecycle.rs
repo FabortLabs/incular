@@ -145,10 +145,7 @@ fn verify_visible_selection_while_scrolling(angle: f32, platform: TextShortcutPl
     use incular_widgets::{Center, Transform};
 
     const FAMILY: &str = "Pinned rotated editor Ahem";
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
-    incular_text::register_application_font_as(FAMILY, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FAMILY, incular_tests::fonts::ahem());
     let editor = TextEditingController::with_text("line\nabcdefghijklmnop\nmore\nlines");
     let focus = FocusNode::new();
     let scroll = ScrollController::new();

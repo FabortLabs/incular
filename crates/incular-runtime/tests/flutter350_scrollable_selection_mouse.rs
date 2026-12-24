@@ -607,11 +607,8 @@ fn canceling_a_mouse_selection_drag_stops_edge_scrolling_and_clears_the_range() 
 }
 
 fn check_keyboard_selection(axis: Axis, reverse: bool, platform: TargetPlatform) {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
-        return;
-    };
     const FONT: &str = "Pinned scroll selection Ahem";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::ahem());
     let style = TextStyle::new()
         .font_family(FONT)
         .font_size(48.)
@@ -1392,11 +1389,8 @@ fn moving_region_keeps_the_same_keyboard_column() {
     use incular_widgets::{SelectedContentRange, Transform};
     use std::{cell::Cell, rc::Rc};
 
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     const FONT: &str = "FlutterTest moving selection region";
-    incular_text::register_application_font_as(FONT, std::fs::read(path).unwrap());
+    incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
     let text = Widget::from(
         Text::new("abcdefghi\njklmnopqr\nstuvwxyz0")
             .style(TextStyle::new().font_size(14.).font_family(FONT)),

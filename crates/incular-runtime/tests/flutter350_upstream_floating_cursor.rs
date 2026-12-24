@@ -15,10 +15,9 @@ fn view() -> Constraints {
     Constraints::tight(Size::new(800., 600.))
 }
 
-fn mount(deterministic: bool) -> Option<(Runtime, TextEditingController, Instant)> {
+fn mount(deterministic: bool) -> (Runtime, TextEditingController, Instant) {
     const FAMILY: &str = "FlutterTest direct floating cursor";
-    let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let controller = TextEditingController::with_text(TEXT);
     let editor = EditableText::new(controller.clone())
         .text_direction(TextDirection::Ltr)
@@ -45,7 +44,7 @@ fn mount(deterministic: bool) -> Option<(Runtime, TextEditingController, Instant
     let time = time + Duration::from_millis(32);
     runtime.run_frame_at(view(), time).unwrap();
     assert!(runtime.focused_element().is_some());
-    Some((runtime, controller, time))
+    (runtime, controller, time)
 }
 
 fn direct(runtime: &mut Runtime, state: Drag, x: f32, y: f32) {
@@ -63,9 +62,7 @@ fn finish(runtime: &mut Runtime, time: &mut Instant) {
 
 #[test]
 fn the_floating_cursor_places_at_the_exact_offset_after_reversing_from_either_edge() {
-    let Some((mut runtime, controller, mut time)) = mount(true) else {
-        return;
-    };
+    let (mut runtime, controller, mut time) = mount(true);
     controller.set_selection(TextSelection::collapsed(29));
     runtime.run_frame_at(view(), time).unwrap();
     for (coordinates, before, after) in [
@@ -84,9 +81,7 @@ fn the_floating_cursor_places_at_the_exact_offset_after_reversing_from_either_ed
 
 #[test]
 fn a_nonzero_floating_start_origin_changes_the_final_selection_only_after_settle() {
-    let Some((mut runtime, controller, mut time)) = mount(true) else {
-        return;
-    };
+    let (mut runtime, controller, mut time) = mount(true);
     controller.set_selection(TextSelection::collapsed(29));
     runtime.run_frame_at(view(), time).unwrap();
     direct(&mut runtime, Drag::Start, 20., 20.);
@@ -98,9 +93,7 @@ fn a_nonzero_floating_start_origin_changes_the_final_selection_only_after_settle
 
 #[test]
 fn a_floating_cursor_can_end_without_moving_or_changing_its_selection() {
-    let Some((mut runtime, controller, mut time)) = mount(true) else {
-        return;
-    };
+    let (mut runtime, controller, mut time) = mount(true);
     controller.set_selection(TextSelection::collapsed(29));
     runtime.run_frame_at(view(), time).unwrap();
     direct(&mut runtime, Drag::Start, 0., 0.);
@@ -110,7 +103,7 @@ fn a_floating_cursor_can_end_without_moving_or_changing_its_selection() {
 }
 
 fn caret_visible(frame: &DisplayList) -> bool {
-    frame.commands().iter().any(|command| {
+    frame.expanded().commands().iter().any(|command| {
         let color = match command {
             PaintCommand::Rect { color, .. }
             | PaintCommand::RRect {
@@ -128,9 +121,7 @@ fn caret_visible(frame: &DisplayList) -> bool {
 
 #[test]
 fn a_floating_caret_is_steady_during_drag_then_resumes_blinking() {
-    let Some((mut runtime, _, mut time)) = mount(false) else {
-        return;
-    };
+    let (mut runtime, _, mut time) = mount(false);
     let observe = |runtime: &mut Runtime, time: &mut Instant, blinking| {
         let phase = caret_visible(&runtime.run_frame_at(view(), *time).unwrap().0);
         for (step, millis) in [500, 500, 50, 500, 500].into_iter().enumerate() {
@@ -155,9 +146,7 @@ fn a_floating_caret_is_steady_during_drag_then_resumes_blinking() {
 
 #[test]
 fn a_new_floating_gesture_can_interrupt_a_previous_settle() {
-    let Some((mut runtime, controller, mut time)) = mount(true) else {
-        return;
-    };
+    let (mut runtime, controller, mut time) = mount(true);
     controller.set_selection(TextSelection::collapsed(29));
     runtime.run_frame_at(view(), time).unwrap();
     direct(&mut runtime, Drag::Start, 20., 20.);
@@ -176,10 +165,7 @@ fn a_new_floating_gesture_can_interrupt_a_previous_settle() {
 #[test]
 fn a_floating_cursor_started_at_a_local_point_paints_the_exact_bounded_rrect() {
     const FAMILY: &str = "FlutterTest local floating cursor";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     let controller = TextEditingController::with_text("ABCDEFGHIJKLMNOPQRSTUVWXYZ\n1234567890");
     controller.set_selection(TextSelection::collapsed(0));
     let editor = EditableText::new(controller.clone())
@@ -199,6 +185,7 @@ fn a_floating_cursor_started_at_a_local_point_paints_the_exact_bounded_rrect() {
         let (frame, _) = runtime.run_frame_at(view(), time).unwrap();
         let expected = incular_core::Rect::from_origin_size(Offset::new(x, y), Size::new(3., 12.));
         let rounded: Vec<_> = frame
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -248,10 +235,7 @@ fn a_floating_cursor_started_at_a_local_point_paints_the_exact_bounded_rrect() {
 #[test]
 fn floating_cursor_reset_has_the_same_path_at_every_refresh_rate() {
     const FAMILY: &str = "FlutterTest floating cursor settle";
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
-    register_application_font_as(FAMILY, std::fs::read(font).unwrap());
+    register_application_font_as(FAMILY, incular_tests::fonts::flutter_test());
     // Compare both regular and skipped frame samples to the same Flutter
     // trace, so a correct animation cannot depend on the previous sample.
     for cadence in [25, 5] {
@@ -273,6 +257,7 @@ fn floating_cursor_reset_has_the_same_path_at_every_refresh_rate() {
                 .run_frame_at(view(), time + Duration::from_millis(ms))
                 .unwrap()
                 .0
+                .expanded()
                 .commands()
                 .iter()
                 .find_map(|command| match command {

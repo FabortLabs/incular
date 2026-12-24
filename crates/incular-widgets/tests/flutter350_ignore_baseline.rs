@@ -105,11 +105,8 @@ fn check_flutter_test_font_control(surface_row: bool) {
     use incular_config::Axis;
     use incular_widgets::Flex;
 
-    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let family = "Exact RenderFlex FlutterTest baseline";
-    incular_text::register_application_font_as(family, std::fs::read(font).unwrap());
+    incular_text::register_application_font_as(family, incular_tests::fonts::flutter_test());
     let a = keyed(
         Text::new("a")
             .text_direction(TextDirection::Ltr)

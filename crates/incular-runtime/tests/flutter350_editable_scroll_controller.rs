@@ -19,15 +19,14 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(text: &str) -> Option<Self> {
-        let font = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH")?;
+    fn new(text: &str) -> Self {
         const FONT: &str = "FlutterTest editable scroll position";
-        incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
-        Some(Self {
+        incular_text::register_application_font_as(FONT, incular_tests::fonts::flutter_test());
+        Self {
             text: TextEditingController::with_text(text),
             focus: FocusNode::new(),
             style: TextStyle::new().font_size(14.).font_family(FONT),
-        })
+        }
     }
 
     fn build(
@@ -64,9 +63,7 @@ fn frame(runtime: &mut Runtime, now: Instant) {
 
 #[test]
 fn changing_the_controller_keeps_a_focused_existing_scroll_position() {
-    let Some(fixture) = Fixture::new(LONG) else {
-        return;
-    };
+    let fixture = Fixture::new(LONG);
     let first = ScrollController::new();
     let second = ScrollController::new().with_initial_scroll_offset(3.);
     let mut runtime = Runtime::new(fixture.build(Some(first.clone()), None, true)).unwrap();
@@ -134,9 +131,7 @@ fn changing_the_controller_keeps_a_focused_existing_scroll_position() {
 
 #[test]
 fn explicit_caret_reveal_clamps_an_overscrolled_editor_to_its_actual_extent() {
-    let Some(fixture) = Fixture::new(SHORT) else {
-        return;
-    };
+    let fixture = Fixture::new(SHORT);
     let scroll = ScrollController::new();
     let mut runtime = Runtime::new(fixture.build(Some(scroll.clone()), None, false)).unwrap();
     let now = Instant::now();
@@ -172,9 +167,7 @@ fn explicit_caret_reveal_clamps_an_overscrolled_editor_to_its_actual_extent() {
 fn editor_scroll_physics_can_disable_implicit_reveal_without_disabling_jumps() {
     let text =
         "Now is the time for\nall good people\nto come to the aid\nof their country.".repeat(20);
-    let Some(fixture) = Fixture::new(&text) else {
-        return;
-    };
+    let fixture = Fixture::new(&text);
     let scroll = ScrollController::new();
     let build = |physics| {
         let mut field = EditableText::new(fixture.text.clone())
@@ -238,9 +231,7 @@ fn editor_scroll_physics_can_disable_implicit_reveal_without_disabling_jumps() {
 
 #[test]
 fn a_retained_single_line_editor_accepts_replaced_removed_and_reused_controllers() {
-    let Some(fixture) = Fixture::new(&"A".repeat(1000)) else {
-        return;
-    };
+    let fixture = Fixture::new(&"A".repeat(1000));
     let first = ScrollController::new();
     let second = ScrollController::new();
     let build = |controller: Option<ScrollController>| -> Widget {
@@ -272,12 +263,8 @@ fn a_retained_single_line_editor_accepts_replaced_removed_and_reused_controllers
 #[test]
 fn a_failed_controller_claim_cannot_steal_an_existing_editor_viewport() {
     use incular_widgets::internal::TreeError;
-    let Some(first) = Fixture::new(LONG) else {
-        return;
-    };
-    let Some(second) = Fixture::new(SHORT) else {
-        return;
-    };
+    let first = Fixture::new(LONG);
+    let second = Fixture::new(SHORT);
     let scroll = ScrollController::new();
     let now = Instant::now();
     let mut owner = Runtime::new(first.build(Some(scroll.clone()), None, false)).unwrap();

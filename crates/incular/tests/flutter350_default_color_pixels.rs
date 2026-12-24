@@ -26,15 +26,11 @@ const SPOTS: [(usize, usize); 7] = [
     (799, 599),
 ];
 
-fn new_tree() -> Option<WidgetTree> {
-    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        eprintln!("Set INCULAR_FLUTTER_TEST_FONT_PATH to the pinned Flutter Ahem font");
-        return None;
-    };
-    let font = std::fs::read(path).expect("read pinned Ahem glyph data");
+fn new_tree() -> WidgetTree {
+    let font = incular_tests::fonts::flutter_test();
     let mut engine = TextEngine::with_system_fonts(false);
     assert!(engine.register_font_bytes_as("Ahem", font));
-    Some(WidgetTree::with_text_engine(engine))
+    WidgetTree::with_text_engine(engine)
 }
 
 fn label(color: Option<Color>) -> Widget {
@@ -98,7 +94,7 @@ fn verify(frame: &[u8], expected: [[u8; 4]; 7], palette: &[[u8; 4]]) {
 
 #[test]
 fn the_default_background_is_transparent_around_the_real_glyph_raster() {
-    let Some(mut tree) = new_tree() else { return };
+    let mut tree = new_tree();
     let root = mount(
         &mut tree,
         top_left(label(Some(Color::from_argb32(0xff345678)))),
@@ -113,7 +109,7 @@ fn the_default_background_is_transparent_around_the_real_glyph_raster() {
 
 #[test]
 fn unspecified_text_color_is_white_on_an_explicit_colored_background() {
-    let Some(mut tree) = new_tree() else { return };
+    let mut tree = new_tree();
     let root = mount(
         &mut tree,
         ColoredBox::new(Color::from_argb32(0xffabcdef), top_left(label(None))),
@@ -128,7 +124,7 @@ fn unspecified_text_color_is_white_on_an_explicit_colored_background() {
 
 #[test]
 fn the_default_selection_blends_over_white_without_a_permanent_highlight() {
-    let Some(mut tree) = new_tree() else { return };
+    let mut tree = new_tree();
     let root = mount(
         &mut tree,
         ColoredBox::new(

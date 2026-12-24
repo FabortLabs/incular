@@ -18,11 +18,10 @@ fn ordinary_words_keep_their_boundaries_on_both_visual_lines() {
 
 #[test]
 fn forced_wrap_between_ltr_and_rtl_preserves_distinct_caret_affinities() {
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_EMOJI_CARET_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Flutter Bidi", std::fs::read(path).unwrap()));
+    assert!(
+        engine.register_font_bytes_as("Flutter Bidi", incular_tests::fonts::flutter_test_with("א"))
+    );
     let style = TextStyle::default()
         .font_family("Flutter Bidi")
         .font_size(10.);
@@ -75,11 +74,11 @@ fn forced_wrap_between_ltr_and_rtl_preserves_distinct_caret_affinities() {
 
 #[test]
 fn even_an_empty_paragraph_has_the_root_fonts_alphabetic_baseline() {
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
-    assert!(engine.register_font_bytes_as("Flutter Empty Baseline", std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as(
+        "Flutter Empty Baseline",
+        incular_tests::fonts::flutter_test()
+    ));
     let style = TextStyle::default()
         .font_family("Flutter Empty Baseline")
         .font_size(100.)
@@ -93,12 +92,9 @@ fn even_an_empty_paragraph_has_the_root_fonts_alphabetic_baseline() {
 
 #[test]
 fn point_hits_follow_the_visual_neighbor_at_a_bidi_join_and_the_glyph_midpoint() {
-    let Ok(path) = std::env::var("INCULAR_FLUTTER_BIDI_HIT_FONT_PATH") else {
-        return;
-    };
     let mut engine = TextEngine::new();
     let font = "Flutter exact bidi hit testing";
-    assert!(engine.register_font_bytes_as(font, std::fs::read(path).unwrap()));
+    assert!(engine.register_font_bytes_as(font, incular_tests::fonts::flutter_test_with("אבגדהו")));
     let points = [
         -100., 0., 4., 5., 8., 10., 12., 28., 29.9, 30., 30.1, 32., 35., 38., 42., 58., 59.9, 60.,
         60.1, 62., 65., 88., 90., 100.,

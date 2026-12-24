@@ -7,22 +7,10 @@ use incular_widgets::{EditableText, GlobalKey, Padding, Widget};
 
 const FAMILY: &str = "RenderEditable Pinned Ahem";
 
-fn ahem_style(size: f32) -> Option<TextStyle> {
-    let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-                .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
-        });
-    if !path.is_file() {
-        eprintln!(
-            "Pinned Flutter Ahem missing at {}; geometry comparison not run",
-            path.display()
-        );
-        return None;
-    }
-    register_application_font_as(FAMILY, std::fs::read(path).unwrap());
-    Some(TextStyle::new().font_family(FAMILY).font_size(size))
+fn ahem_style(size: f32) -> TextStyle {
+    let path = incular_tests::fonts::ahem();
+    register_application_font_as(FAMILY, path);
+    TextStyle::new().font_family(FAMILY).font_size(size)
 }
 
 fn editor(text: impl Into<String>) -> EditableText {
@@ -51,9 +39,7 @@ fn an_unfocused_plain_editor_reports_default_text_input_semantics() {
 
 #[test]
 fn default_single_line_editor_reports_first_line_height_even_for_many_hard_breaks() {
-    let Some(style) = ahem_style(10.) else {
-        return;
-    };
+    let style = ahem_style(10.);
     let mut runtime = Runtime::new(editor("liiiiines\n".repeat(10)).style(style).into()).unwrap();
     frame(&mut runtime);
     let root = runtime.tree().root().unwrap();
@@ -65,9 +51,7 @@ fn default_single_line_editor_reports_first_line_height_even_for_many_hard_break
 
 #[test]
 fn a_uniform_tall_line_retains_its_full_height_in_the_default_single_line_editor() {
-    let Some(style) = ahem_style(100.) else {
-        return;
-    };
+    let style = ahem_style(100.);
     let mut runtime = Runtime::new(editor("TALL").style(style).into()).unwrap();
     frame(&mut runtime);
     let root = runtime.tree().root().unwrap();
@@ -79,9 +63,7 @@ fn a_uniform_tall_line_retains_its_full_height_in_the_default_single_line_editor
 
 #[test]
 fn translated_raw_editor_moves_its_collapsed_selection_anchor_by_the_paint_offset() {
-    let Some(style) = ahem_style(20.) else {
-        return;
-    };
+    let style = ahem_style(20.);
     let anchor = |offset: Offset| {
         let controller = TextEditingController::with_text("text");
         controller.set_selection(TextSelection::collapsed(0));
@@ -138,42 +120,18 @@ fn translated_raw_editor_moves_its_collapsed_selection_anchor_by_the_paint_offse
 
 #[test]
 fn a_mounted_caret_can_change_color_radius_width_text_scale_and_visibility() {
-    let Some(style) = ahem_style(10.) else {
-        return;
-    };
+    let style = ahem_style(10.);
     check_live_caret_configuration(style.height(Some(1.)), "test", 4);
 }
 
-fn flutter_test_style(family: &str, size: f32) -> Option<TextStyle> {
-    let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
-        .join("../../.tmp/flutter/engine/src/flutter/runtime/test_font_data.cc");
-    let Ok(source) = std::fs::read_to_string(path) else {
-        eprintln!("Pinned engine test font unavailable; ideographic font comparison not run");
-        return None;
-    };
-    // Extract only the reference engine's embedded FlutterTest font, not a
-    // system CJK font with different advances, BASE tables or fallback.
-    let encoded = source
-        .split_once("static const unsigned char kFlutterTestFont[] = {")
-        .and_then(|(_, suffix)| suffix.split_once("};"))
-        .expect("pinned engine embeds the FlutterTest font")
-        .0;
-    let font = encoded
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(|part| u8::from_str_radix(part.strip_prefix("0x").unwrap(), 16).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(font.len(), 2984);
-    register_application_font_as(family, font);
-    Some(TextStyle::new().font_family(family).font_size(size))
+fn flutter_test_style(family: &str, size: f32) -> TextStyle {
+    register_application_font_as(family, incular_tests::fonts::flutter_test());
+    TextStyle::new().font_family(family).font_size(size)
 }
 
 #[test]
 fn a_mounted_caret_uses_ideographic_glyphs_at_the_same_scaled_positions() {
-    let Some(style) = flutter_test_style("Pinned FlutterTest ideographic caret", 10.) else {
-        return;
-    };
+    let style = flutter_test_style("Pinned FlutterTest ideographic caret", 10.);
     let text = "中文测试文本是否正确";
     // Flutter's offset 4 is UTF-16; Incular stores an equivalent UTF-8
     // caret at the start of the fifth glyph.
@@ -281,9 +239,7 @@ fn the_rendered_floating_prototype_ignores_the_text_viewport_offset() {
     use incular_text::TextAffinity;
 
     const RED: Color = Color::rgba(255, 0, 0, 255);
-    let Some(style) = ahem_style(10.) else {
-        return;
-    };
+    let style = ahem_style(10.);
     let controller = TextEditingController::with_text("test");
     controller.set_selection_with_affinity(TextSelection::collapsed(4), TextAffinity::Upstream);
     let build = |show, scroll| {
@@ -355,9 +311,7 @@ fn the_rendered_floating_prototype_ignores_the_text_viewport_offset() {
 fn disabling_force_line_shrinks_the_mounted_editor_and_respects_parent_constraints() {
     use incular_text::TextAlign;
 
-    let Some(style) = ahem_style(10.) else {
-        return;
-    };
+    let style = ahem_style(10.);
     let controller = TextEditingController::with_text("A");
     controller.set_selection(TextSelection::collapsed(0));
     let build = |force_line: Option<bool>, align| {
@@ -420,9 +374,7 @@ fn disabling_force_line_shrinks_the_mounted_editor_and_respects_parent_constrain
 fn force_line_and_width_basis_keep_distinct_widths_after_soft_wraps() {
     use incular_text::TextWidthBasis;
 
-    let Some(style) = ahem_style(10.) else {
-        return;
-    };
+    let style = ahem_style(10.);
     let controller = TextEditingController::with_text("AA BB CC");
     let constraints = Constraints::loose(Size::new(50., 100.));
     for paragraphs in [false, true] {
@@ -515,9 +467,7 @@ fn mounted_editor_resolves_inherited_and_explicit_height_behavior_independently(
     use incular_text::{StrutStyle, TextHeightBehavior};
     use incular_widgets::DefaultTextHeightBehavior;
 
-    let Some(style) = flutter_test_style("Pinned FlutterTest editable height behavior", 20.) else {
-        return;
-    };
+    let style = flutter_test_style("Pinned FlutterTest editable height behavior", 20.);
     let inherited = TextHeightBehavior {
         apply_height_to_first_ascent: false,
         ..Default::default()
@@ -573,9 +523,7 @@ fn mounted_editor_resolves_inherited_and_explicit_height_behavior_independently(
 fn editable_leaders_rebind_and_retire_with_the_live_selection() {
     use incular_rendering::LayerLink;
 
-    let Some(style) = ahem_style(20.) else {
-        return;
-    };
+    let style = ahem_style(20.);
     let controller = TextEditingController::with_text("text");
     let key = GlobalKey::new();
     let first = [LayerLink::new(), LayerLink::new()];
@@ -639,9 +587,7 @@ fn editable_leaders_rebind_and_retire_with_the_live_selection() {
 fn dry_layout_recomputes_width_after_force_line_changes_without_touching_live_geometry() {
     use incular_text::TextHeightBehavior;
     use incular_widgets::Widget;
-    let Some(style) = ahem_style(10.) else {
-        return;
-    };
+    let style = ahem_style(10.);
     let controller = TextEditingController::with_text("A");
     let scene = |force| -> Widget {
         EditableText::new(controller.clone())

@@ -1,5 +1,5 @@
 //! Shared real clipboard/toolbar driver for geometry and native GPU tests.
-use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use incular_config::{Alignment, Constraints, RuntimeEnvironment, TargetPlatform, TextDirection};
 use incular_core::{
@@ -17,22 +17,13 @@ use incular_widgets::{
 const CURSOR: Color = Color::from_argb32(0xff2196f3);
 const FONT: &str = "Pinned Flutter Clipboard Cursor Fixture";
 
-fn style(path: &Path, font_size: f32) -> Option<TextStyle> {
-    if !path.is_file() {
-        eprintln!(
-            "Pinned font missing at {}; caret comparison skipped",
-            path.display()
-        );
-        return None;
-    }
-    register_application_font_as(FONT, std::fs::read(path).unwrap());
-    Some(
-        TextStyle::new()
-            .font_family(FONT)
-            .font_size(font_size)
-            .line_height_multiplier(1.)
-            .color(Color::from_argb32(0xdd000000)),
-    )
+fn style(font: Vec<u8>, font_size: f32) -> TextStyle {
+    register_application_font_as(FONT, font);
+    TextStyle::new()
+        .font_family(FONT)
+        .font_size(font_size)
+        .line_height_multiplier(1.)
+        .color(Color::from_argb32(0xdd000000))
 }
 
 fn center(rect: Rect) -> Offset {
@@ -87,9 +78,9 @@ pub(crate) fn capture_after_paste(
     height: Option<f32>,
     radius: f32,
     font_size: f32,
-    font: &Path,
-) -> Option<LayerImageScene> {
-    let style = style(font, font_size)?;
+    font: Vec<u8>,
+) -> LayerImageScene {
+    let style = style(font, font_size);
     let controller = TextEditingController::new();
     let focus = FocusNode::new();
     let changes = Rc::new(RefCell::new(Vec::new()));
@@ -247,10 +238,8 @@ pub(crate) fn capture_after_paste(
         assert!(rounded.is_none());
     }
     let root = runtime.tree().root().unwrap();
-    Some(
-        runtime
-            .tree_mut()
-            .record_repaint_boundary_for_image(root, 1.)
-            .expect("retained scene after the real clipboard paste"),
-    )
+    runtime
+        .tree_mut()
+        .record_repaint_boundary_for_image(root, 1.)
+        .expect("retained scene after the real clipboard paste")
 }
