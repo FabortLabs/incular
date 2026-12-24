@@ -100,6 +100,11 @@ pub(crate) fn tessellate_path_with_fringe(
     } else {
         AABoundary::OutsetFill
     };
+    if let Some(stroke) = stroke
+        && let Some(mesh) = forward_stroke_mesh(path.bez_path(), stroke)
+    {
+        return Some(mesh);
+    }
     let (outline, fill_rule) = match stroke {
         Some(stroke) => (
             Cow::Owned(stroke_outline(path.bez_path(), stroke)?),
@@ -247,6 +252,7 @@ fn tessellate_outline(
             ),
         )
         .ok()?;
+    drop_flat_triangles(&mut interior);
     if interior.indices.is_empty() {
         return None;
     }
@@ -275,23 +281,112 @@ fn tessellate_outline(
     mesh.indices = interior.indices;
     mesh.indices.reserve(6 * fringe);
 
-    // Fringe: a quad strip straddling every outline edge, opaque on its
-    // inner side and transparent on its outer side.
     for (contour, miters) in contours.iter().zip(&miters) {
-        let base = mesh.vertices.len() as u32;
-        for (point, miter) in contour.iter().zip(miters) {
-            mesh.push(*point, [-miter[0], -miter[1]], 1.);
-            mesh.push(*point, *miter, 0.);
-        }
-        let count = contour.len() as u32;
-        for index in 0..count {
-            let next = (index + 1) % count;
-            let (inner, outer) = (base + index * 2, base + index * 2 + 1);
-            let (next_inner, next_outer) = (base + next * 2, base + next * 2 + 1);
-            mesh.indices
-                .extend([inner, outer, next_outer, inner, next_outer, next_inner]);
-        }
+        push_fringe(&mut mesh, contour, miters);
     }
+    Some(mesh)
+}
+
+/// A quad strip straddling every edge of `contour`, opaque on its inner side
+/// and transparent on its outer side.
+fn push_fringe(mesh: &mut PathMesh, contour: &[Point], miters: &[[f32; 2]]) {
+    let base = mesh.vertices.len() as u32;
+    for (point, miter) in contour.iter().zip(miters) {
+        mesh.push(*point, [-miter[0], -miter[1]], 1.);
+        mesh.push(*point, *miter, 0.);
+    }
+    let count = contour.len() as u32;
+    for index in 0..count {
+        let next = (index + 1) % count;
+        let (inner, outer) = (base + index * 2, base + index * 2 + 1);
+        let (next_inner, next_outer) = (base + next * 2, base + next * 2 + 1);
+        mesh.indices
+            .extend([inner, outer, next_outer, inner, next_outer, next_inner]);
+    }
+}
+
+/// The mesh of a stroke that keeps going right, or left, such as a wave or a
+/// chart's line: a strip along the path. It cannot cross itself, so it needs
+/// no general tessellation, whose triangles reach along the strip and turn
+/// over when the antialiasing pulls their corners inward.
+///
+/// Returns `None` for other paths, for caps that add to the ends and for
+/// corners a strip cannot follow.
+fn forward_stroke_mesh(path: &BezPath, stroke: incular_painting::Stroke) -> Option<PathMesh> {
+    let half = f64::from(stroke.width) * 0.5;
+    let elements = path.elements();
+    if !(half.is_finite() && half > 0.)
+        || stroke.cap != LineCap::Butt
+        || elements.len() < 3
+        || elements[1..]
+            .iter()
+            .any(|element| matches!(element, PathEl::MoveTo(_) | PathEl::ClosePath))
+    {
+        return None;
+    }
+    let mut line: Vec<Point> = Vec::new();
+    kurbo::flatten(
+        elements.iter().copied(),
+        FLATTEN_TOLERANCE * 0.5,
+        |element| {
+            if let PathEl::MoveTo(point) | PathEl::LineTo(point) = element
+                && line.last().is_none_or(|last| last.distance(point) >= 1e-6)
+            {
+                line.push(point);
+            }
+        },
+    );
+    if line.len() < 3 {
+        return None;
+    }
+    let direction = (line[1].x - line[0].x).signum();
+    let forward = |delta: kurbo::Vec2| delta.x.is_finite() && delta.x * direction > 0.;
+    if !line.windows(2).all(|pair| forward(pair[1] - pair[0])) {
+        return None;
+    }
+    let count = line.len();
+    let mut contour = vec![Point::ZERO; count * 2];
+    for index in 0..count {
+        let before = (index > 0).then(|| line[index] - line[index - 1]);
+        let after = (index + 1 < count).then(|| line[index + 1] - line[index]);
+        let offset = match (before, after) {
+            (Some(before), Some(after)) => {
+                let (from, to) = (outward_normal(before), outward_normal(after));
+                let bisector = (from + to) / (from + to).hypot();
+                let cosine = bisector.dot(from);
+                // Beyond this the joins of the stroke differ from a miter.
+                if !cosine.is_finite() || half * (cosine.recip() - 1.) > FLATTEN_TOLERANCE {
+                    return None;
+                }
+                // The inner side must not fold over itself.
+                let shortening = half * (1. - cosine * cosine).max(0.).sqrt() / cosine;
+                if shortening >= before.hypot().min(after.hypot()) {
+                    return None;
+                }
+                bisector / cosine
+            }
+            (Some(only), None) | (None, Some(only)) => outward_normal(only),
+            (None, None) => return None,
+        } * half;
+        contour[index] = line[index] + offset;
+        contour[count * 2 - 1 - index] = line[index] - offset;
+    }
+    // Walking the outward side first keeps the shape on a known hand.
+    let miters = contour_miters(&contour, 1.);
+    let mut mesh = PathMesh::default();
+    mesh.vertices.reserve(contour.len() * 3);
+    mesh.extrusions.reserve(contour.len() * 3);
+    mesh.coverage.reserve(contour.len() * 3);
+    mesh.indices.reserve(contour.len() * 9);
+    for (point, miter) in contour.iter().zip(&miters) {
+        mesh.push(*point, [-miter[0], -miter[1]], 1.);
+    }
+    let last = count as u32 * 2 - 1;
+    for index in 0..count as u32 - 1 {
+        let (a, b, c, d) = (index, index + 1, last - index - 1, last - index);
+        mesh.indices.extend([a, b, c, a, c, d]);
+    }
+    push_fringe(&mut mesh, &contour, &miters);
     Some(mesh)
 }
 
@@ -559,6 +654,34 @@ fn contour_orientation(
     let left_filled = filled(midpoint + displacement);
     let is_internal = compare_two_sides && left_filled == filled(midpoint - displacement);
     (if left_filled { 1. } else { -1. }, is_internal)
+}
+
+/// Removes triangles without height, which fill nothing.
+///
+/// Edges that touch one sweep line from both sides, such as a wave's crests
+/// about its centre, are joined by them over many waves. Pulling the corners
+/// half a pixel inward gives them height and draws a solid bar.
+fn drop_flat_triangles(interior: &mut VertexBuffers<([f32; 2], [f32; 2]), u32>) {
+    let VertexBuffers { vertices, indices } = interior;
+    let mut kept = 0;
+    for start in (0..indices.len()).step_by(3) {
+        let corners = [indices[start], indices[start + 1], indices[start + 2]];
+        let [a, b, c] = corners.map(|index| {
+            let [x, y] = vertices[index as usize].0;
+            Point::new(f64::from(x), f64::from(y))
+        });
+        let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
+        let reach = [a, b, c]
+            .iter()
+            .fold(0_f64, |reach, at| reach.max(at.x.abs()).max(at.y.abs()));
+        // Heights within the rounding of the coordinates are none.
+        let flat = (b - a).cross(c - a).abs() <= 4. * f64::from(f32::EPSILON) * reach * longest;
+        if !flat {
+            indices.copy_within(start..start + 3, kept);
+            kept += 3;
+        }
+    }
+    indices.truncate(kept);
 }
 
 fn winding_number(point: Point, contours: &[Vec<Point>]) -> i32 {

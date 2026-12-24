@@ -291,6 +291,10 @@ a version and date when publishing.
 - Thin tracks and other rounded rectangles with corners of about one pixel
   have the same soft edges on every graphics driver.
 
+- Wavy text decorations at some heights no longer turn into a solid bar.
+  Strokes that keep going forward, such as waves and chart lines, are built
+  as one strip along the path.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

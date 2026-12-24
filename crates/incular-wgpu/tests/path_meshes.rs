@@ -1,8 +1,8 @@
 //! Exact meshes: hard-edged rectangles and device-pixel hairlines.
 
 use incular_core::{Offset, Rect, Size, Transform};
-use incular_rendering::{Path, Stroke};
-use incular_wgpu::{PathMesh, tessellate_hairline};
+use incular_rendering::{FillRule, Path, Stroke};
+use incular_wgpu::{PathMesh, tessellate_hairline, tessellate_path};
 
 #[test]
 fn rectangle_mesh_has_exact_corners_and_no_antialias_fringe() {
@@ -52,5 +52,52 @@ fn hairline_outline_is_one_device_pixel_under_anisotropic_scale_and_shear() {
         );
         assert!((low + 0.5).abs() < 1e-4, "{device:?}: {low}");
         assert!((high - 0.5).abs() < 1e-4, "{device:?}: {high}");
+    }
+}
+
+/// A wavy underline's crests all touch its middle line. The triangles there
+/// must not turn into a bar once the antialiasing moves their corners.
+#[test]
+fn a_wave_stroke_covers_its_own_area_wherever_it_lies() {
+    let width = 1.855_468_8;
+    for y in [0., 12., 12.03, 22.37] {
+        let mut builder = Path::builder();
+        builder.move_to(Offset::new(25., y));
+        let (mut x, mut sign) = (0., -1.);
+        while x < 270. {
+            builder.quadratic_to(
+                Offset::new(25. + x + width, y + sign * width),
+                Offset::new(25. + x + width * 2., y),
+            );
+            x += width * 2.;
+            sign = -sign;
+        }
+        let stroke = Stroke {
+            width,
+            ..Stroke::default()
+        };
+        let mesh = tessellate_path(&builder.build(), FillRule::NonZero, Some(stroke)).unwrap();
+        // Corners where the vertex stage puts them at one pixel per unit.
+        let at = |index: u32| {
+            let (vertex, by) = (
+                mesh.vertices[index as usize],
+                mesh.extrusions[index as usize],
+            );
+            Offset::new(vertex[0] + by[0] * 0.5, vertex[1] + by[1] * 0.5)
+        };
+        let area: f32 = mesh
+            .indices
+            .chunks(3)
+            .map(|corners| {
+                let (a, b, c) = (at(corners[0]), at(corners[1]), at(corners[2]));
+                ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs() * 0.5
+            })
+            .sum();
+        // The length of the wave times its width and one pixel of fringe.
+        let expected = x * 1.147_8 * (width + 1.);
+        assert!(
+            (area / expected - 1.).abs() < 0.02,
+            "{y}: {area} of {expected}"
+        );
     }
 }
