@@ -53,6 +53,12 @@ covers all results waiting for the UI thread. Drain `take_completion` until
 it returns `None` to rearm notification. No frames are merged or discarded.
 `Compositor::new` and `Compositor::from_env` still notify per submitted frame and replay failure.
 
+`NativeViewHost` keeps the native views of one window on systems where Rust
+makes them (iOS and macOS). It turns `PlatformViewCommand`s into calls of a
+`NativeViews` toolkit, answers with what the runtime waits for, and decides
+which part of a view shows. `NativeViewFactories` finds the factory of a view
+type.
+
 This crate has no Winit, raw-window-handle or operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
 ticks; see the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md)

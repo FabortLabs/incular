@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver and Full Keyboard Access run on iOS 16+. Embedded native views and permissions follow the mobile spec phases. |
+| Support | Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver, Full Keyboard Access and embedded native views run on iOS 16+. Permissions follow the mobile spec phases. |
 
 iOS platform integration for Incular.
 
@@ -23,5 +23,10 @@ iOS platform integration for Incular.
   any system; UIKit's objects only ask it. Lists are scroll views to them, and
   text fields pass `UITextInput` on to the view that has the keyboard. UI tests
   find an element by its `Semantics::identifier`.
+
+- A `UiKitView` widget shows a view from `native_views::register_view_factory`,
+  or of the UIKit class its type names. It sits above the Metal layer, clipped
+  to its slot. As in Flutter's embedder, gesture recognizers on it hold its
+  touches back until Incular's gestures have decided.
 
 See `system-design/MOBILE.md` for the full design.

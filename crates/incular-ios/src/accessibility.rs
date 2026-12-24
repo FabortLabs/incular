@@ -228,6 +228,7 @@ impl AccessibilityBridge {
             changed,
             removed,
             shown_route,
+            ..
         } = self.tree.apply(update);
         let mut notifications = Vec::new();
         let mut moved = !removed.is_empty();
@@ -336,6 +337,12 @@ impl AccessibilityBridge {
         } else {
             ElementKind::Plain
         })
+    }
+
+    /// The native view that stands for a node.
+    #[must_use]
+    pub fn platform_view(&self, id: i32) -> Option<u64> {
+        self.tree.node(id)?.state.platform_view_id
     }
 
     /// Whether a reader stops at the element.

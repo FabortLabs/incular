@@ -1031,14 +1031,16 @@ instead of failing late.
 
 ### 16.1 Platform views
 
-The platform crate already defines the commands and the honest compositing
+The platform crate defines the commands and the honest compositing
 statement. On mobile:
 
-- **Phase 3: `AboveSurface`.** Android adds the native `View` to
-  `IncularView`'s `FrameLayout` above the `SurfaceView`; iOS adds the
-  `UIView` as a sibling above the Metal layer. Touches inside the view's
-  bounds go to the native view unless an Incular gesture claims them (the
-  existing `PlatformViewPointerEvent` forwarding).
+- **`AboveSurface` (done).** Android adds the native `View` to a layer above
+  the `SurfaceView`; iOS adds the `UIView` above the Metal layer. A touch goes
+  through Incular's gesture arena first. Each `PlatformViewPointerEvent`
+  carries the `embedder_id` that the shell gave the touch, so Android replays
+  the original `MotionEvent`; iOS holds the touch back with gesture
+  recognizers, as Flutter does. Factories are Kotlin on Android
+  (`PlatformViewFactory`) and Rust on iOS (`native_views`).
 - **Later: composited platform views.** Two known techniques:
   Android *texture layer* (render the view into a `SurfaceTexture` /
   `AHardwareBuffer` and import it into WGPU as an external texture) and the

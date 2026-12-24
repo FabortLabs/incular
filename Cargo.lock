@@ -2603,6 +2603,7 @@ dependencies = [
  "incular-accessibility",
  "incular-config",
  "incular-core",
+ "incular-host",
  "incular-mobile",
  "incular-platform",
  "incular-runtime",
@@ -2835,6 +2836,9 @@ name = "incular-phone-harness"
 version = "0.1.6"
 dependencies = [
  "incular",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit 0.3.2",
 ]
 
 [[package]]

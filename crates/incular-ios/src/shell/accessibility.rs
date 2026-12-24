@@ -10,7 +10,7 @@ mod element;
 mod scroll_view;
 mod text_field;
 
-use super::{Effect, defer, text_input, view};
+use super::{Effect, defer, platform_views, text_input, view};
 use crate::accessibility::{
     AccessibilityBridge, ElementAction, ElementChanges, ElementKind, Notification, ROOT, Speech,
 };
@@ -19,7 +19,7 @@ use element::Element;
 use incular_accessibility::StringAttribute;
 use incular_mobile::MobileEngine;
 use objc2::{
-    Message,
+    Message, msg_send,
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
 };
@@ -33,7 +33,7 @@ use objc2_ui_kit::{
     UIAccessibilityIsVoiceOverRunning, UIAccessibilityLayoutChangedNotification,
     UIAccessibilityPageScrolledNotification, UIAccessibilityPostNotification,
     UIAccessibilityScreenChangedNotification, UIAccessibilitySpeechAttributeLanguage,
-    UIAccessibilitySpeechAttributeSpellOut, UICoordinateSpace, UIFocusItem, UIView,
+    UIAccessibilitySpeechAttributeSpellOut, UICoordinateSpace, UIEvent, UIFocusItem, UIView,
 };
 use scroll_view::SemanticsScrollView;
 use std::{cell::RefCell, collections::HashMap};
@@ -115,10 +115,23 @@ fn scroll_view(id: i32) -> Option<Retained<SemanticsScrollView>> {
 
 /// The object UIKit knows a node by.
 fn native(id: i32) -> Option<Retained<AnyObject>> {
+    if let Some(view) = native_view(id) {
+        return Some(view.into());
+    }
     match scroll_view(id) {
         Some(view) => Some(view.into()),
         None => element(id).map(Into::into),
     }
+}
+
+/// The embedded view that stands for a node.
+fn native_view(id: i32) -> Option<Retained<UIView>> {
+    platform_views::accessible(ask(|bridge| bridge.platform_view(id))?, id)
+}
+
+/// The container of the native view a node stands for.
+pub(super) fn holder_of(id: i32) -> Option<Retained<AnyObject>> {
+    container_of(id).map(Into::into)
 }
 
 /// What holds the object of `id`: its own container when it has children.
@@ -128,6 +141,9 @@ fn container_of(id: i32) -> Option<Retained<Container>> {
 }
 
 fn focus_item(id: i32) -> Option<Retained<ProtocolObject<dyn UIFocusItem>>> {
+    if let Some(view) = native_view(id) {
+        return Some(ProtocolObject::from_retained(view));
+    }
     match scroll_view(id) {
         Some(view) => {
             let view: Retained<UIView> = Retained::into_super(Retained::into_super(view));
@@ -162,16 +178,27 @@ fn perform(id: i32, action: ElementAction) -> bool {
 fn hit_test(point: NSPoint) -> Option<Retained<AnyObject>> {
     let view = view()?;
     let screen = view.window()?.windowScene()?.screen();
+    let on_screen = point;
     let point = view.convertPoint_fromCoordinateSpace(point, &screen.coordinateSpace());
     let scale = view.contentScaleFactor();
     let node = defer(|shell| {
-        shell.engine.semantic_node_at(
-            point.x * scale,
-            point.y * scale,
-            AccessibilityBridge::is_explored,
-        )
+        shell
+            .engine
+            .semantic_node_at(point.x * scale, point.y * scale, |node| {
+                node.state.platform_view_id.is_some() || AccessibilityBridge::is_explored(node)
+            })
     })??;
-    native(ask(|bridge| bridge.id(node))?)
+    let id = ask(|bridge| bridge.id(node))?;
+    match native_view(id) {
+        // The view knows what is in it.
+        // SAFETY: the method the elements here implement, which UIKit's views
+        // do too.
+        Some(view) => unsafe {
+            let event: Option<&UIEvent> = None;
+            msg_send![&*view, _accessibilityHitTest: on_screen, withEvent: event]
+        },
+        None => native(id),
+    }
 }
 
 /// Whether an assistive technology runs. UIKit does not tell about Voice

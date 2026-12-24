@@ -16,6 +16,7 @@ mod controller;
 mod environment;
 mod feedback;
 mod keyboard;
+mod platform_views;
 mod pointers;
 mod scene;
 mod selection;
@@ -29,8 +30,8 @@ use controller::IncularViewController;
 use incular_core::time::Instant;
 use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, SystemChromeCommand};
 use incular_platform::{
-    SystemContextMenuRequest, SystemUiOverlayStyle, TextInputCommand, TextSelectionActionRequest,
-    UndoManagerCommand,
+    PlatformViewCommand, SystemContextMenuRequest, SystemUiOverlayStyle, TextInputCommand,
+    TextSelectionActionRequest, UndoManagerCommand,
 };
 use incular_runtime::{Application, RuntimeWake};
 use objc2::rc::Retained;
@@ -41,6 +42,7 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
 use objc2_ui_kit::{UIApplication, UIScreen};
+pub(crate) use platform_views::register as register_view_factory;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -104,6 +106,13 @@ impl IosShell {
                 .into_iter()
                 .map(Effect::TextMenu),
         );
+        // Before the elements, which refer to the views.
+        effects.extend(
+            engine
+                .take_platform_view_commands()
+                .into_iter()
+                .map(Effect::NativeView),
+        );
         effects.extend(accessibility::sync(engine));
         effects
     }
@@ -122,6 +131,9 @@ enum Effect {
     TextMenu(SystemContextMenuRequest),
     /// Reads text for the focused field with the camera.
     LiveText,
+    NativeView(PlatformViewCommand),
+    /// Tells the engine when a native view took the focus.
+    NativeFocus,
     Accessibility(ElementChanges),
 }
 
@@ -145,6 +157,8 @@ impl Effect {
             Self::Selection(request) => selection::perform(&request),
             Self::TextMenu(request) => text_input::show_menu(request),
             Self::LiveText => text_input::start_live_text(),
+            Self::NativeView(command) => platform_views::apply(&command),
+            Self::NativeFocus => platform_views::report_focus(),
             Self::Accessibility(changes) => accessibility::apply(changes),
         }
     }

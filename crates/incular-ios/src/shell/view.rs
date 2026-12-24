@@ -106,22 +106,22 @@ define_class!(
 
         #[unsafe(method(touchesBegan:withEvent:))]
         fn touches_began(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
-            self.ivars().pointers.touches(self, touches, event);
+            self.forward_touches(touches, event, false);
         }
 
         #[unsafe(method(touchesMoved:withEvent:))]
         fn touches_moved(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
-            self.ivars().pointers.touches(self, touches, event);
+            self.forward_touches(touches, event, false);
         }
 
         #[unsafe(method(touchesEnded:withEvent:))]
         fn touches_ended(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
-            self.ivars().pointers.touches(self, touches, event);
+            self.forward_touches(touches, event, false);
         }
 
         #[unsafe(method(touchesCancelled:withEvent:))]
         fn touches_cancelled(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
-            self.ivars().pointers.touches(self, touches, event);
+            self.forward_touches(touches, event, true);
         }
 
         #[unsafe(method(pointerHovers:))]
@@ -200,6 +200,18 @@ impl IncularView {
         // scroll view it answers for.
         unsafe { scroll_view.setDelegate(Some(ProtocolObject::from_ref(self))) };
         self.addSubview(&scroll_view);
+    }
+
+    /// Gives touches on this view, or on a native view in it, to the engine.
+    pub(super) fn forward_touches(
+        &self,
+        touches: &NSSet<UITouch>,
+        event: Option<&UIEvent>,
+        cancelled: bool,
+    ) {
+        self.ivars()
+            .pointers
+            .touches(self, touches, event, cancelled);
     }
 
     fn screen(&self) -> Option<Retained<UIScreen>> {

@@ -65,6 +65,7 @@ pub(super) fn is_moving() -> bool {
 
 pub(super) fn changed(notification: &NSNotification) {
     let Some(view) = view() else { return };
+    super::platform_views::focus_may_have_moved();
     let Some(screen) = view.screen_bounds() else {
         return;
     };

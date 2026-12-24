@@ -16,11 +16,15 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod compositor;
+mod platform_views;
 mod retry;
 mod surface;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use compositor::{COMPOSITOR_THREAD_ENV, Completion, Compositor};
+pub use platform_views::{
+    NativeViewFactories, NativeViewHost, NativeViewRequest, NativeViewSlot, NativeViews,
+};
 pub use retry::PresentationRetry;
 pub use surface::{HostSurface, PresentOutcome, RendererGuard, ResizeOutcome};
 

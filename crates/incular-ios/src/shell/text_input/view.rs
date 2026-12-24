@@ -3,7 +3,11 @@
 //! It draws nothing. UIKit reads and edits the field through `UITextInput`;
 //! each edit goes to the runtime as the field's whole new state.
 
-use super::{super::defer, edit_menu::EditMenu, traits};
+use super::{
+    super::{defer, platform_views},
+    edit_menu::EditMenu,
+    traits,
+};
 use incular_core::Offset;
 use incular_mobile::text_mirror::TextMirror;
 use incular_platform::{
@@ -309,6 +313,9 @@ define_class!(
                     ivars.report_restore.set(!ivars.resigned_by_app.get());
                 }
                 self.send(PlatformEvent::TextInputConnectionClosed(client));
+            }
+            if was && resigned {
+                platform_views::focus_may_have_moved();
             }
             resigned
         }

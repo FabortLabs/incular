@@ -4,5 +4,7 @@
 
 #[path = "compositor.rs"]
 mod compositor;
+#[path = "platform_views.rs"]
+mod platform_views;
 #[path = "presentation_retry.rs"]
 mod presentation_retry;

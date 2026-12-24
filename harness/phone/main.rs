@@ -5,10 +5,14 @@
 use incular::material::{Checkbox, Slider, Switch, TextField};
 use incular::prelude::*;
 use incular::semantics::{CustomSemanticsAction, SemanticRole};
+#[cfg(target_os = "ios")]
+use incular::widgets::UiKitView;
 use incular::widgets::internal::TextEditingController;
 use incular::widgets::{GestureDetector, LayoutBuilder, Semantics};
 
 fn main() {
+    #[cfg(target_os = "ios")]
+    register_native_field();
     let page = Page::default();
     let taps = page.status_bar_taps.clone();
     let app = Application::new(move |_| {
@@ -95,13 +99,17 @@ impl Page {
                 self.status_bar_taps.get()
             ))),
         ];
+        // A switch and a field of the system's own.
+        #[cfg(target_os = "ios")]
+        rows.extend([
+            line(native("UISwitch", 34.)),
+            line(native("native field", 34.)),
+        ]);
         rows.push(
             SizedBox::new()
                 .width(300.)
                 .height(200.)
-                .child(ListView::builder(100, |index| {
-                    line(black(format!("Row {index}")))
-                }))
+                .child(ListView::builder(100, row))
                 .into(),
         );
         let page = Container::new()
@@ -121,4 +129,35 @@ fn line(widget: impl Into<Widget>) -> Widget {
         .padding(EdgeInsets::all(4.))
         .child(widget.into())
         .into()
+}
+
+fn row(index: usize) -> Widget {
+    match index {
+        #[cfg(target_os = "ios")]
+        3 => line(native("UIButton", 40.)),
+        _ => line(black(format!("Row {index}"))),
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn native(view_type: &str, height: f32) -> SizedBox {
+    SizedBox::new()
+        .width(300.)
+        .height(height)
+        .child(UiKitView::new(view_type))
+}
+
+#[cfg(target_os = "ios")]
+fn register_native_field() {
+    use incular::ios::native_views::{GesturePolicy, register_view_factory};
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_foundation::NSString;
+    use objc2_ui_kit::UITextField;
+
+    let mtm = MainThreadMarker::new().expect("main runs on the main thread");
+    register_view_factory("native field", GesturePolicy::default(), move |_| {
+        let field = UITextField::new(mtm);
+        field.setText(Some(&NSString::from_str("native")));
+        Retained::into_super(Retained::into_super(field))
+    });
 }

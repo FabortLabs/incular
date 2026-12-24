@@ -41,7 +41,7 @@ final class PhoneTests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["Count 0"].exists)
         XCTAssertTrue(app.buttons["Add one"].exists)
-        XCTAssertEqual(app.switches.count, 2, "a switch and a checkbox")
+        XCTAssertEqual(app.switches.count, 3, "a switch, a checkbox and a native switch")
         XCTAssertGreaterThan(app.scrollViews.count, 0)
     }
 
@@ -66,6 +66,42 @@ final class PhoneTests: XCTestCase {
             .matching(NSPredicate(format: "value == 'hello you'")).firstMatch
         XCTAssertTrue(typed.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.debugDescription.contains("s3cret"), "the password shows")
+    }
+
+    func testNativeViewsTakeTheirTouches() {
+        let native = app.switches.element(boundBy: 2)
+        XCTAssertEqual(native.value as? String, "0")
+        native.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let on = NSPredicate(format: "value == '1'")
+        wait(for: [expectation(for: on, evaluatedWith: native)], timeout: 10)
+        XCTAssertEqual(app.switches.element(boundBy: 0).value as? String, "0")
+    }
+
+    func testANativeFieldTakesTheKeyboard() {
+        let field = app.textFields.matching(NSPredicate(format: "value == 'native'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        app.typeText(" text")
+        let typed = app.textFields.matching(NSPredicate(format: "value == 'native text'"))
+        XCTAssertTrue(typed.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        // Back to a field of the app, which takes the keyboard over.
+        let name = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value == 'hello'")).firstMatch
+        name.tap()
+        app.typeText("!")
+        let edited = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value == 'hello!'")).firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    func testTheListScrollsFromANativeView() {
+        expect("Row 0")
+        let start = element("Row 2").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5))
+        start.press(
+            forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)))
+        let gone = NSPredicate(format: "exists == false")
+        wait(for: [expectation(for: gone, evaluatedWith: element("Row 0"))], timeout: 10)
     }
 
     func testTheListScrolls() {

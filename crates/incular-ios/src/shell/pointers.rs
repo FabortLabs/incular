@@ -122,6 +122,7 @@ impl Pointers {
         view: &IncularView,
         touches: &NSSet<UITouch>,
         event: Option<&UIEvent>,
+        cancelled: bool,
     ) {
         let scale = view.contentScaleFactor();
         let uptime = uptime();
@@ -130,6 +131,7 @@ impl Pointers {
         for touch in touches {
             let location = touch.locationInView(Some(view));
             let phase = match touch.phase() {
+                _ if cancelled => PointerPhase::Cancel,
                 UITouchPhase::Began => PointerPhase::Down,
                 UITouchPhase::Moved | UITouchPhase::Stationary => PointerPhase::Move,
                 UITouchPhase::Ended => PointerPhase::Up,
@@ -177,9 +179,9 @@ impl Pointers {
                 button,
                 stylus,
                 age: Duration::try_from_secs_f64(uptime - touch.timestamp()).unwrap_or_default(),
+                embedder_id: 0,
             };
             samples.push(sample);
-                embedder_id: 0,
             // The mouse is told by its hover again once the press is over.
             if mouse && matches!(phase, PointerPhase::Up | PointerPhase::Cancel) {
                 samples.push(TouchSample {
@@ -251,9 +253,9 @@ impl Pointers {
             button: None,
             stylus: None,
             age: Duration::ZERO,
+            embedder_id: 0,
         };
         let stops_page = rests
-            embedder_id: 0,
             && uptime() > self.rest_from.get()
             && !NSProcessInfo::processInfo().isiOSAppOnMac();
         with_shell(|shell| {
@@ -356,9 +358,9 @@ impl Pointers {
                 synthesized: false,
             }),
             time,
+            embedder_id: 0,
         };
         with_shell(|shell| shell.engine.platform_event(event));
-            embedder_id: 0,
     }
 
     /// Stops a coasting page when the fingers touch the trackpad again.
