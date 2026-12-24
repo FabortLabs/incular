@@ -1175,8 +1175,24 @@ impl DisplayList {
         if other.is_empty() {
             return;
         }
+        if other.slots.is_some() {
+            // Slot numbers mean nothing outside the scene that owns the table.
+            let mut placed = other.expanded();
+            self.append_commands(&mut placed);
+            return;
+        }
         self.command_flags |= other.command_flags;
         self.commands_mut().extend_from_slice(other.commands());
+    }
+
+    /// This list as part of another scene, whose slot table does not know
+    /// the slots of this one: they are applied where they stand now.
+    pub(crate) fn into_nested(self) -> Self {
+        if self.slots.is_some() {
+            self.expanded()
+        } else {
+            self
+        }
     }
 
     /// Appends `other`'s commands in `range`, returning false (and
@@ -1327,7 +1343,10 @@ impl DisplayList {
         parent
             .retired_opacity_sources
             .clone_from(&self.retired_opacity_sources);
+        // Every part keeps the slot numbers of the scene it was cut from.
+        parent.slots.clone_from(&self.slots);
         for child in detached.values_mut() {
+            child.slots.clone_from(&self.slots);
             child
                 .retired_opacity_sources
                 .clone_from(&self.retired_opacity_sources);

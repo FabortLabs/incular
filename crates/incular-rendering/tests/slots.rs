@@ -1012,3 +1012,54 @@ fn retiring_an_animation_spike_leaves_only_the_new_layers_animation() {
         Offset::ZERO
     );
 }
+
+#[test]
+fn a_scene_nested_in_another_keeps_the_place_of_its_slots() {
+    let mut list = List::new();
+    let _ = list.tree.flatten();
+    for y in [5., 10., 25.] {
+        let _ = list.scroll_to(y);
+    }
+    let moved = list.scroll_to(30.);
+    assert!(moved.slot_table().is_some());
+    let expected = expanded_rects(&moved);
+
+    let bounds = rect(0., 0., 100., 100.);
+    let mut outer = LayerTree::new();
+    let picture = outer.create_picture(moved.clone(), bounds);
+    let updated = outer.create_picture(DisplayList::new(), bounds);
+    outer.update_picture(updated, moved.clone(), bounds);
+    let compared = outer.create_picture(DisplayList::new(), bounds);
+    assert!(outer.update_picture_if_changed(compared, &moved, bounds));
+    assert!(!outer.update_picture_if_changed(compared, &moved, bounds));
+    for layer in [picture, updated, compared] {
+        outer.set_root(layer);
+        assert_eq!(expanded_rects(&outer.flatten()), expected);
+    }
+
+    let mut canvas = Canvas::default();
+    canvas.draw_picture(&moved);
+    assert_eq!(expanded_rects(&canvas.finish()), expected);
+}
+
+#[test]
+fn a_scene_split_for_a_popup_window_keeps_its_slots_moving() {
+    let mut list = List::new();
+    let popup = SurfacePartitionId::from_parts(7, 0);
+    let partition = list.tree.create_transform(Transform::IDENTITY);
+    list.tree.set_surface_partition(partition, Some(popup));
+    let content = row_picture(&mut list.tree, 0);
+    list.tree.set_children(partition, vec![content]);
+    let root = list.tree.root().expect("root");
+    list.tree.set_children(root, vec![list.clip, partition]);
+    let _ = list.tree.flatten();
+    for y in [5., 10., 25.] {
+        let _ = list.scroll_to(y);
+    }
+    let moved = list.scroll_to(30.);
+    assert!(moved.slot_table().is_some());
+    let (parent, detached) = moved.detach_surface_partitions(&[popup].into());
+    assert_eq!(parent.slot_table(), moved.slot_table());
+    assert_eq!(expanded_rects(&parent)[0], Offset::new(0., -30.));
+    assert_eq!(expanded_rects(&detached[&popup]), [Offset::ZERO]);
+}

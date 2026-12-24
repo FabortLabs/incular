@@ -1499,7 +1499,7 @@ impl LayerTree {
         let display_list = if display_list.is_untouched() {
             Arc::clone(&self.empty_picture)
         } else {
-            Arc::new(display_list)
+            Arc::new(display_list.into_nested())
         };
         self.insert(LayerKind::Picture {
             display_list,
@@ -2300,7 +2300,7 @@ impl LayerTree {
         self.partitions_touched = true;
     }
     pub fn update_picture(&mut self, id: LayerId, display_list: DisplayList, bounds: Rect) {
-        self.replace_picture(id, display_list, bounds);
+        self.replace_picture(id, display_list.into_nested(), bounds);
     }
 
     fn replace_picture(&mut self, id: LayerId, picture: impl Into<Arc<DisplayList>>, bounds: Rect) {
@@ -2339,6 +2339,9 @@ impl LayerTree {
         display_list: &DisplayList,
         bounds: Rect,
     ) -> bool {
+        if display_list.slot_table().is_some() {
+            return self.update_picture_if_changed(id, &display_list.expanded(), bounds);
+        }
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
         };

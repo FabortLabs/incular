@@ -237,6 +237,17 @@ a version and date when publishing.
 - An error that every frame repeats is reported once instead of filling the
   console.
 
+- A layout that refreshes part of the tree on its own no longer leaves the
+  widgets above it waiting for layout. `RepaintBoundary` images failed to
+  record in that state, and the next frame laid out again for nothing.
+
+- The child of a `FittedBox` appears as soon as it gets an area, instead of
+  staying hidden when only its own size changed.
+
+- Content that moves or fades in a window keeps moving while a native popup
+  of that window is open, and a scene drawn inside another `LayerTree` keeps
+  its place.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
