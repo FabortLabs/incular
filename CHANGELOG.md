@@ -285,6 +285,9 @@ a version and date when publishing.
 - In a browser, an application that panics while it is created says why in
   the console. It used to say only `unreachable`.
 
+- Password managers see a form that takes the place of another widget. When
+  that was a Material text field, for example, they were offered no fields.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

@@ -2408,6 +2408,7 @@ fn gesture_callbacks_eq(left: &GestureCallbacks, right: &GestureCallbacks) -> bo
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WidgetType {
+    AutofillGroup,
     CustomSingleChildLayout,
     CustomMultiChildLayout,
     SlottedRenderObjectWidget,
@@ -2525,6 +2526,7 @@ pub(crate) enum WidgetType {
 impl WidgetType {
     pub(crate) const fn name(self) -> &'static str {
         match self {
+            Self::AutofillGroup => "AutofillGroup",
             Self::Box => "Box",
             Self::Shape => "Shape",
             Self::CustomPaint => "CustomPaint",

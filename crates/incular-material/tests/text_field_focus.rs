@@ -3,10 +3,11 @@
 use incular_config::Constraints;
 use incular_core::{Code, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Size};
 use incular_material::TextField;
-use incular_runtime::Runtime;
+use incular_runtime::{Runtime, Signal};
 use incular_text::TextEditingController;
 use incular_widgets::{
-    Column, Directionality, FocusNode, StateSetter, StatefulBuilder, TextDirection, Widget,
+    AutofillGroup, Builder, Column, Directionality, EditableText, FocusNode, StateSetter,
+    StatefulBuilder, TextDirection, Widget,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -142,4 +143,36 @@ fn a_tap_from_an_accessibility_tool_starts_editing() {
     assert_eq!(text.text(), "a");
     assert!(!tap(TextField::new(TextEditingController::new()).read_only(true)).0);
     assert!(!tap(TextField::new(TextEditingController::new()).enabled(false)).0);
+}
+
+#[test]
+fn a_form_that_takes_the_place_of_a_text_field_is_seen_by_autofill() {
+    let page = Signal::new(0_u32);
+    let focus = FocusNode::new();
+    let body = {
+        let (page, focus) = (page.clone(), focus.clone());
+        let [name, password]: [_; 2] = std::array::from_fn(|_| TextEditingController::new());
+        Builder::new(move |_| {
+            let body: Widget = if page.get() == 0 {
+                TextField::new(name.clone()).into()
+            } else {
+                AutofillGroup::new(Column::new([
+                    EditableText::new(name.clone())
+                        .focus_node(focus.clone())
+                        .autofill_hints(Some(["username"])),
+                    EditableText::new(password.clone()).autofill_hints(Some(["password"])),
+                ]))
+                .into()
+            };
+            Directionality::new(TextDirection::Ltr, body).into()
+        })
+    };
+    let limits = Constraints::tight(Size::new(400., 600.));
+    let mut runtime = Runtime::new(body.into()).unwrap();
+    runtime.run_frame(limits).unwrap();
+    page.set(1);
+    runtime.run_frame(limits).unwrap();
+    focus.request_focus();
+    runtime.run_frame(limits).unwrap();
+    assert_eq!(runtime.autofill_fields().len(), 2);
 }

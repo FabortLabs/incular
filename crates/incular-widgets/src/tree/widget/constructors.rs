@@ -2753,16 +2753,18 @@ impl Widget {
     /// Flutter's `Widget.canUpdate`: the same widget type and key, so an
     /// element can take the other descriptor.
     pub(crate) fn can_update(&self, other: &Self) -> bool {
-        let ty = self.type_();
-        ty == other.type_()
-            && self.key() == other.key()
-            && (ty != WidgetType::LayoutBuilder
-                || self.autofill_action().is_some() == other.autofill_action().is_some())
+        self.type_() == other.type_() && self.key() == other.key()
     }
     pub(in crate::tree) fn type_(&self) -> WidgetType {
         let cache = &self.node.widget_type;
         cache.get().unwrap_or_else(|| {
-            let widget_type = self.kind().structure().widget_type;
+            // A group registers its fields from its mount to its disposal, so
+            // it never shares an element with another scope.
+            let widget_type = if self.autofill_action().is_some() {
+                WidgetType::AutofillGroup
+            } else {
+                self.kind().structure().widget_type
+            };
             cache.set(Some(widget_type));
             widget_type
         })
