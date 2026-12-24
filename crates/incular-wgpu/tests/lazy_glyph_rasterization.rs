@@ -2,7 +2,7 @@
 //! The unhinted references bound vertical-only hinting. The phase coverage
 //! of hinted outlines is covered by `flutter350_glyph_hints`.
 use incular_text::{TextAlign, TextEngine, TextStyle};
-use incular_wgpu::GlyphAtlas;
+use incular_wgpu::{GlyphAtlas, GlyphHinting};
 use std::collections::HashSet;
 
 /// Inter has TrueType hints, like the system's fonts, but the same outlines
@@ -124,8 +124,8 @@ fn fractional_origins_move_ink_without_changing_area_and_warm_the_bounded_cache(
 
 #[test]
 fn on_demand_masks_preserve_em_scale_baseline_and_antialiased_coverage() {
-    // Roboto Slab has no glyph hints. The reference rasterizer ignores hints,
-    // so only an unhinted font gives both the same outlines.
+    // The reference rasterizer does not hint, so only unhinted outlines are
+    // the same in both. Each platform's hinting has its own tests.
     let mut text = TextEngine::with_system_fonts(false);
     assert!(text.register_font_bytes_as("Roboto Slab", incular_tests::fonts::roboto_slab()));
     let layout = text.layout(
@@ -134,7 +134,7 @@ fn on_demand_masks_preserve_em_scale_baseline_and_antialiased_coverage() {
         None,
         TextAlign::Start,
     );
-    let mut atlas = GlyphAtlas::new();
+    let mut atlas = GlyphAtlas::new().with_hinting(GlyphHinting::None);
     for run in layout.lines.iter().flat_map(|line| line.runs.iter()) {
         // Independent, previous production rasterizer. Compare masks in common
         // baseline coordinates, allowing one-pixel conservative outline bounds.
