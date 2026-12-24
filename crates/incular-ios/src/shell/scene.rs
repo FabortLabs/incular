@@ -117,9 +117,10 @@ define_class!(
                 current.get_or_insert_with(|| controller.clone());
             });
             window.setRootViewController(Some(&controller));
+            // Before the window shows: UIKit asks the delegate for it.
+            self.ivars().replace(Some(window.clone()));
             window.makeKeyAndVisible();
             environment::refresh();
-            *self.ivars().borrow_mut() = Some(window);
         }
 
         #[unsafe(method(sceneDidBecomeActive:))]
@@ -174,7 +175,8 @@ define_class!(
 
         #[unsafe(method(setWindow:))]
         fn set_window(&self, window: Option<&UIWindow>) {
-            *self.ivars().borrow_mut() = window.map(|window| window.retain());
+            // Letting the old window go calls back here, so not while borrowed.
+            drop(self.ivars().replace(window.map(|window| window.retain())));
         }
     }
 );

@@ -151,6 +151,9 @@ pub struct MobileEngine {
     /// A new or resized surface must be painted even when no retained
     /// state changed.
     force_frame: bool,
+    /// Nobody sees the app. iOS ends the GPU work of an app in the
+    /// background, so even a forced frame waits.
+    hidden: bool,
     /// The platform clipboard, installed on the window when it arrives.
     clipboard: Option<Box<dyn Clipboard>>,
     feedback: Rc<RefCell<Vec<MobileFeedback>>>,
@@ -181,6 +184,7 @@ impl MobileEngine {
             environment: MobileEnvironment::default(),
             metrics: WindowMetrics::new(PhysicalSize::new(0, 0), 1.0),
             force_frame: false,
+            hidden: false,
             clipboard: None,
             feedback: Rc::default(),
             android_handwriting: None,
@@ -312,6 +316,10 @@ impl MobileEngine {
     /// Enters the Flutter lifecycle state reported by the shell. Pausing
     /// saves restoration data before this returns.
     pub fn app_lifecycle(&mut self, state: AppLifecycleState) {
+        self.hidden = !matches!(
+            state,
+            AppLifecycleState::Resumed | AppLifecycleState::Inactive
+        );
         self.application.handle_app_lifecycle(state);
     }
 
@@ -652,6 +660,9 @@ impl MobileEngine {
     pub fn frame(&mut self, now: Instant) -> bool {
         self.application.process_simulation_requests();
         self.apply_window_commands();
+        if self.hidden {
+            return false;
+        }
         let Some(window) = self.window.as_mut() else {
             return false;
         };
@@ -700,16 +711,17 @@ impl MobileEngine {
     /// Whether the runtime has work for the next frame callback.
     #[must_use]
     pub fn wants_frame(&self) -> bool {
-        self.window.as_ref().is_some_and(|window| {
-            window.surface.is_some()
-                && (self.force_frame || self.application.frame_requested(window.id))
-        })
+        !self.hidden
+            && self.window.as_ref().is_some_and(|window| {
+                window.surface.is_some()
+                    && (self.force_frame || self.application.frame_requested(window.id))
+            })
     }
 
     /// Earliest delayed frame for the currently attached native surface.
     #[must_use]
     pub fn frame_deadline(&self) -> Option<Instant> {
-        let window = self.window.as_ref()?;
+        let window = self.window.as_ref().filter(|_| !self.hidden)?;
         window.surface.as_ref()?;
         self.application.frame_deadline(window.id)
     }

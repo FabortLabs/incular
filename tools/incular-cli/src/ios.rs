@@ -84,6 +84,9 @@ pub fn build(
     Ok(app)
 }
 
+const ORIENTATIONS: &str = "UISupportedInterfaceOrientations";
+const IPAD_ORIENTATIONS: &str = "UISupportedInterfaceOrientations~ipad";
+
 /// The bundle's `Info.plist`: the keys every Incular app needs, then
 /// `[ios.info]`, whose entries replace generated ones with the same key.
 #[must_use]
@@ -115,8 +118,18 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
             "<array><string>arm64</string><string>metal</string></array>".to_owned(),
         ),
         (
-            "UISupportedInterfaceOrientations",
+            ORIENTATIONS,
             "<array><string>UIInterfaceOrientationPortrait</string>\
+             <string>UIInterfaceOrientationLandscapeLeft</string>\
+             <string>UIInterfaceOrientationLandscapeRight</string></array>"
+                .to_owned(),
+        ),
+        // An iPad app shares the screen with others, and the App Store takes
+        // it, only when it turns every way.
+        (
+            IPAD_ORIENTATIONS,
+            "<array><string>UIInterfaceOrientationPortrait</string>\
+             <string>UIInterfaceOrientationPortraitUpsideDown</string>\
              <string>UIInterfaceOrientationLandscapeLeft</string>\
              <string>UIInterfaceOrientationLandscapeRight</string></array>"
                 .to_owned(),
@@ -160,7 +173,11 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
     });
     let entries = generated
         .into_iter()
-        .filter(|(key, _)| !config.ios.info.contains_key(*key))
+        .filter(|(key, _)| {
+            // The app's own orientations are for both kinds of device.
+            let shadowed = *key == IPAD_ORIENTATIONS && config.ios.info.contains_key(ORIENTATIONS);
+            !shadowed && !config.ios.info.contains_key(*key)
+        })
         .chain(configured);
     for (key, value) in entries {
         // Writing to a `String` can't fail.

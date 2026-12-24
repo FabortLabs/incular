@@ -70,6 +70,7 @@ define_class!(
         fn layout_subviews(&self) {
             // SAFETY: forwarding to UIView's implementation.
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
+            self.follow_screen_scale();
             self.report_size();
         }
 
@@ -249,6 +250,17 @@ impl IncularView {
     /// Whether the application is shown in this view.
     fn is_shown(&self) -> bool {
         super::view().is_some_and(|view| std::ptr::eq(&*view, self))
+    }
+
+    /// UIKit leaves a view that has a Metal layer at one pixel per point,
+    /// which would show the app stretched and blurred.
+    fn follow_screen_scale(&self) {
+        if let Some(screen) = self.screen() {
+            let scale = screen.scale();
+            if self.contentScaleFactor() != scale {
+                self.setContentScaleFactor(scale);
+            }
+        }
     }
 
     fn report_insets(&self) {

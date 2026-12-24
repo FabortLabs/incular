@@ -125,3 +125,22 @@ fn info_plist_is_generated_and_overridden() {
         ios::info_plist(&config, "demo", Destination::Device).contains("<string>iPhoneOS</string>")
     );
 }
+
+#[test]
+fn an_ipad_app_turns_every_way_unless_the_app_says_otherwise() {
+    let ipad = "<key>UISupportedInterfaceOrientations~ipad</key>";
+    let app = "[app]\nname = \"A\"\nid = \"com.example.app\"\n";
+    let plist = ios::info_plist(&config(app), "demo", Destination::Device);
+    let (_, orientations) = plist.split_once(ipad).expect("the iPad has its own list");
+    let orientations = orientations.split("</array>").next().unwrap_or_default();
+    assert_eq!(orientations.matches("<string>").count(), 4);
+
+    let portrait =
+        "[ios.info]\nUISupportedInterfaceOrientations = [\"UIInterfaceOrientationPortrait\"]\n";
+    let plist = ios::info_plist(
+        &config(&format!("{app}{portrait}")),
+        "demo",
+        Destination::Device,
+    );
+    assert!(!plist.contains(ipad));
+}
