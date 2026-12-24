@@ -475,6 +475,22 @@ impl BannerShadowLayers {
     }
 }
 
+/// The layers around a text's glyph picture.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ParagraphLayers {
+    shadow: Option<LayerId>,
+    fade: Option<Rc<ParagraphFadeLayers>>,
+    clip: Option<LayerId>,
+    handle_leaders: Option<Rc<Vec<(incular_rendering::LayerLink, LayerId)>>>,
+}
+
+/// The layers an editor adds to its pictures.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EditableLayers {
+    handles: [Option<LayerId>; 2],
+    inline: Option<EditableInlineLayers>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum LayerAttachment {
     Direct,
@@ -502,16 +518,10 @@ pub(crate) enum LayerAttachment {
         layer: LayerId,
     },
     BannerShadow(Rc<BannerShadowLayers>),
-    Paragraph {
-        shadow: Option<LayerId>,
-        fade: Option<Rc<ParagraphFadeLayers>>,
-        clip: Option<LayerId>,
-        handle_leaders: Option<Rc<Vec<(incular_rendering::LayerLink, LayerId)>>>,
-    },
-    Editable {
-        handles: [Option<LayerId>; 2],
-        inline: Option<EditableInlineLayers>,
-    },
+    /// Boxed, like `Editable`: every render object holds an attachment, and
+    /// most text needs none of these layers.
+    Paragraph(Option<Box<ParagraphLayers>>),
+    Editable(Box<EditableLayers>),
     ColorFilter {
         layer: LayerId,
     },
@@ -540,7 +550,7 @@ pub(crate) enum LayerAttachment {
 impl LayerAttachment {
     pub(crate) fn primary_layer(&self) -> Option<LayerId> {
         match self {
-            Self::Direct | Self::Paragraph { .. } | Self::Editable { .. } => None,
+            Self::Direct | Self::Paragraph(_) | Self::Editable(_) => None,
             Self::BannerShadow(layers) => Some(layers.transform),
             Self::RasterEffects(layers) => layers.blend.or(layers.opacity).or(layers.filter),
             Self::ImageFilterChain(layers) => layers.borrow().outer(),
@@ -826,24 +836,22 @@ impl RenderLayers {
                 ),
                 _ => LayerAttachment::Direct,
             },
-            WidgetKind::Text { style, .. } => LayerAttachment::Paragraph {
+            WidgetKind::Text { style, .. } => LayerAttachment::Paragraph(
                 // The optional shadow still isolates just the glyph picture.
-                shadow: crate::utilities::layered_text_shadow(&style.shadows).map(|shadow| {
-                    compositor.create_drop_shadow(text_shadow_effect(shadow).glyph_clear_mask(
+                crate::utilities::layered_text_shadow(&style.shadows).map(|shadow| {
+                    let shadow = text_shadow_effect(shadow).glyph_clear_mask(
                         style.effective_foreground_blend()
                             == incular_text::TextForegroundBlend::Clear,
-                    ))
+                    );
+                    Box::new(ParagraphLayers {
+                        shadow: Some(compositor.create_drop_shadow(shadow)),
+                        ..ParagraphLayers::default()
+                    })
                 }),
-                fade: None,
-                clip: None,
-                handle_leaders: None,
-            },
+            ),
             WidgetKind::TextField(_) => {
                 compositor.set_children(root, picture.as_slice());
-                LayerAttachment::Editable {
-                    handles: [None; 2],
-                    inline: None,
-                }
+                LayerAttachment::Editable(Box::default())
             }
             WidgetKind::ImageFilterChain {
                 stages, enabled, ..
@@ -1009,10 +1017,10 @@ impl RenderLayers {
                 style: layers.style,
                 blurred: layers.blur.is_some(),
             },
-            LayerAttachment::Paragraph { shadow, .. } => AttachmentSpec::Paragraph {
-                shadow: shadow.is_some(),
+            LayerAttachment::Paragraph(_) => AttachmentSpec::Paragraph {
+                shadow: self.shadow().is_some(),
             },
-            LayerAttachment::Editable { .. } => AttachmentSpec::Editable,
+            LayerAttachment::Editable(_) => AttachmentSpec::Editable,
             LayerAttachment::ColorFilter { .. } => AttachmentSpec::ColorFilter,
             LayerAttachment::ImageFilterChain(_) => AttachmentSpec::ImageFilterChain,
             LayerAttachment::Blend { .. } => AttachmentSpec::Blend,
@@ -1043,20 +1051,15 @@ impl RenderLayers {
     }
 
     pub(crate) fn owned_ids(&self) -> [Option<LayerId>; 8] {
-        if let LayerAttachment::Paragraph {
-            shadow,
-            ref fade,
-            clip,
-            ..
-        } = self.attachment
-        {
+        if let Some(layers) = self.paragraph() {
+            let fade = layers.fade.as_ref();
             return [
                 Some(self.root),
                 self.picture,
-                shadow,
-                fade.as_ref().map(|fade| fade.mask),
-                fade.as_ref().map(|fade| fade.clip).or(clip),
-                fade.as_ref().map(|fade| fade.selection),
+                layers.shadow,
+                fade.map(|fade| fade.mask),
+                fade.map(|fade| fade.clip).or(layers.clip),
+                fade.map(|fade| fade.selection),
                 None,
                 None,
             ];
@@ -1073,7 +1076,8 @@ impl RenderLayers {
                 None,
             ];
         }
-        if let LayerAttachment::Editable { handles, inline } = self.attachment {
+        if let LayerAttachment::Editable(layers) = &self.attachment {
+            let EditableLayers { handles, inline } = **layers;
             return [
                 Some(self.root),
                 self.picture,
@@ -1205,7 +1209,8 @@ impl RenderLayers {
         match std::mem::replace(&mut self.attachment, LayerAttachment::Direct) {
             LayerAttachment::Direct => {}
             LayerAttachment::BannerShadow(layers) => layers.remove(compositor),
-            LayerAttachment::Editable { handles, inline } => {
+            LayerAttachment::Editable(layers) => {
+                let EditableLayers { handles, inline } = *layers;
                 if let Some(inline) = inline {
                     if let Some(clip) = inline.clip {
                         compositor.remove(clip);
@@ -1220,12 +1225,14 @@ impl RenderLayers {
                 compositor.remove(content);
                 compositor.remove(clip);
             }
-            LayerAttachment::Paragraph {
-                shadow,
-                fade,
-                clip,
-                handle_leaders,
-            } => {
+            LayerAttachment::Paragraph(None) => {}
+            LayerAttachment::Paragraph(Some(layers)) => {
+                let ParagraphLayers {
+                    shadow,
+                    fade,
+                    clip,
+                    handle_leaders,
+                } = *layers;
                 for (_, handle) in handle_leaders.as_deref().into_iter().flatten() {
                     compositor.remove(*handle);
                 }
@@ -1412,7 +1419,15 @@ impl RenderLayers {
     pub(crate) fn shadow(&self) -> Option<LayerId> {
         match self.attachment {
             LayerAttachment::DropShadow { layer } => Some(layer),
-            LayerAttachment::Paragraph { shadow, .. } => shadow,
+            LayerAttachment::Paragraph(Some(ref layers)) => layers.shadow,
+            _ => None,
+        }
+    }
+
+    /// The layers around a text's picture, if it has any.
+    fn paragraph(&self) -> Option<&ParagraphLayers> {
+        match &self.attachment {
+            LayerAttachment::Paragraph(layers) => layers.as_deref(),
             _ => None,
         }
     }
@@ -1424,9 +1439,10 @@ impl RenderLayers {
         compositor: &mut LayerTree,
         geometry: Option<(Offset, Option<(Rect, Clip)>)>,
     ) -> bool {
-        let LayerAttachment::Editable { inline, .. } = &mut self.attachment else {
+        let LayerAttachment::Editable(layers) = &mut self.attachment else {
             return false;
         };
+        let inline = &mut layers.inline;
         let Some((offset, clip)) = geometry else {
             if let Some(layers) = inline.take() {
                 if let Some(clip) = layers.clip {
@@ -1471,11 +1487,11 @@ impl RenderLayers {
         links: Option<&[incular_rendering::LayerLink; 2]>,
         positions: [Option<Offset>; 2],
     ) -> bool {
-        let LayerAttachment::Editable { handles, .. } = &mut self.attachment else {
+        let LayerAttachment::Editable(layers) = &mut self.attachment else {
             return false;
         };
         let mut reconnect = false;
-        for (index, (layer, position)) in handles.iter_mut().zip(positions).enumerate() {
+        for (index, (layer, position)) in layers.handles.iter_mut().zip(positions).enumerate() {
             let pair = links.map(|links| &links[index]).zip(position);
             match (*layer, pair) {
                 (Some(id), Some((link, position))) => {
@@ -1498,10 +1514,9 @@ impl RenderLayers {
     }
 
     pub(crate) fn paragraph_handle_layer_ids(&self) -> impl Iterator<Item = LayerId> + '_ {
-        let handles = match &self.attachment {
-            LayerAttachment::Paragraph { handle_leaders, .. } => handle_leaders.as_deref(),
-            _ => None,
-        };
+        let handles = self
+            .paragraph()
+            .and_then(|layers| layers.handle_leaders.as_deref());
         handles.into_iter().flatten().map(|(_, layer)| *layer)
     }
 
@@ -1510,9 +1525,13 @@ impl RenderLayers {
         compositor: &mut LayerTree,
         endpoints: Vec<(incular_rendering::LayerLink, Offset)>,
     ) -> bool {
-        let LayerAttachment::Paragraph { handle_leaders, .. } = &mut self.attachment else {
+        let LayerAttachment::Paragraph(layers) = &mut self.attachment else {
             return false;
         };
+        if layers.is_none() && endpoints.is_empty() {
+            return false;
+        }
+        let handle_leaders = &mut layers.get_or_insert_default().handle_leaders;
         let previous = handle_leaders.as_deref().map_or(&[][..], Vec::as_slice);
         if previous.len() == endpoints.len()
             && previous
@@ -1548,12 +1567,8 @@ impl RenderLayers {
     }
 
     pub(crate) fn paragraph_selection_picture(&self) -> Option<LayerId> {
-        match &self.attachment {
-            LayerAttachment::Paragraph {
-                fade: Some(fade), ..
-            } => Some(fade.selection),
-            _ => None,
-        }
+        let fade = self.paragraph()?.fade.as_ref()?;
+        Some(fade.selection)
     }
 
     /// Changes the retained clip for glyphs, shadows, and inline children.
@@ -1566,9 +1581,13 @@ impl RenderLayers {
         brush: Option<Brush>,
         size: Size,
     ) -> bool {
-        let LayerAttachment::Paragraph { fade, clip, .. } = &mut self.attachment else {
+        let LayerAttachment::Paragraph(layers) = &mut self.attachment else {
             return false;
         };
+        if layers.is_none() && !needs_clip && brush.is_none() {
+            return false;
+        }
+        let ParagraphLayers { fade, clip, .. } = &mut **layers.get_or_insert_default();
         let bounds = Rect::from_origin_size(Offset::ZERO, size);
         let Some(brush) = brush else {
             let mut reconnect = false;
@@ -1709,17 +1728,14 @@ impl RenderLayers {
                         .shadow_only(*shadow_only),
                 );
             }
-            (
-                LayerAttachment::Paragraph {
-                    shadow: Some(layer),
-                    ..
-                },
-                RenderKind::Text { style, .. },
-            ) => {
+            (LayerAttachment::Paragraph(Some(layers)), RenderKind::Text { style, .. }) => {
+                let Some(layer) = layers.shadow else {
+                    return;
+                };
                 // The resolved style may have dropped the blurred shadow the
                 // widget declared; a transparent effect then draws nothing.
                 compositor.update_drop_shadow(
-                    *layer,
+                    layer,
                     crate::utilities::layered_text_shadow(&style.shadows).map_or_else(
                         || DropShadowEffect::asymmetric(Offset::ZERO, 0.0, 0.0, Color::TRANSPARENT),
                         |shadow| {
@@ -2000,10 +2016,8 @@ impl RenderLayers {
                 // separately retained inline children.
                 layers.insert(0, picture);
             }
-            if let LayerAttachment::Paragraph {
-                fade: Some(fade), ..
-            } = &self.attachment
-            {
+            let paragraph = self.paragraph();
+            if let Some(fade) = paragraph.and_then(|layers| layers.fade.as_ref()) {
                 compositor.set_children(fade.clip, layers);
                 compositor.set_children(fade.mask, [fade.clip]);
                 compositor.set_children(
@@ -2013,14 +2027,11 @@ impl RenderLayers {
                         .chain(self.paragraph_handle_layer_ids())
                         .collect::<LayerList>(),
                 );
-            } else if let LayerAttachment::Paragraph {
-                clip: Some(clip), ..
-            } = &self.attachment
-            {
-                compositor.set_children(*clip, layers);
+            } else if let Some(clip) = paragraph.and_then(|layers| layers.clip) {
+                compositor.set_children(clip, layers);
                 compositor.set_children(
                     self.root,
-                    std::iter::once(*clip)
+                    std::iter::once(clip)
                         .chain(self.paragraph_handle_layer_ids())
                         .collect::<LayerList>(),
                 );
@@ -2045,10 +2056,10 @@ impl RenderLayers {
                 child_layers.clear();
                 compositor.set_children(self.root, child_layers);
             }
-            LayerAttachment::Direct | LayerAttachment::Editable { .. } => {
-                let (handles, inline) = match self.attachment {
-                    LayerAttachment::Editable { handles, inline } => (handles, inline),
-                    _ => ([None; 2], None),
+            LayerAttachment::Direct | LayerAttachment::Editable(_) => {
+                let EditableLayers { handles, inline } = match &self.attachment {
+                    LayerAttachment::Editable(layers) => **layers,
+                    _ => EditableLayers::default(),
                 };
                 if let Some(inline) = inline {
                     // Portals are viewport accessories, not inline spans:

@@ -776,6 +776,18 @@ impl FeatureClass {
     }
 }
 
+/// `kind` as a render object keeps it. A builder's kind holds nothing and about
+/// a fifth of a page's render objects are builders, so they share one.
+fn retained_kind(kind: RenderKind) -> Rc<RenderKind> {
+    thread_local! {
+        static LAYOUT_BUILDER: Rc<RenderKind> = Rc::new(RenderKind::LayoutBuilder);
+    }
+    match kind {
+        RenderKind::LayoutBuilder => LAYOUT_BUILDER.with(Rc::clone),
+        kind => Rc::new(kind),
+    }
+}
+
 /// One typed payload owned by a retained render node.
 pub(crate) struct RenderObjectPayload {
     /// Shared so layout can hold the configuration while mutating the tree
@@ -791,7 +803,7 @@ impl RenderObjectPayload {
     pub(crate) fn new(kind: RenderKind, layers: RenderLayers) -> Self {
         let feature = RenderFeatureState::for_kind(&kind);
         Self {
-            kind: Rc::new(kind),
+            kind: retained_kind(kind),
             feature,
             layers,
             #[cfg(debug_assertions)]
@@ -828,7 +840,7 @@ impl RenderObjectPayload {
             state.set_paragraph_handle_bindings(None);
         }
         self.feature.reconcile_for_kind(&kind);
-        self.kind = Rc::new(kind);
+        self.kind = retained_kind(kind);
     }
 }
 
