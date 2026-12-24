@@ -165,7 +165,9 @@ fn worth_keeping(commands: &[PaintCommand]) -> bool {
 fn replayable(batches: &[DrawBatch]) -> bool {
     batches.iter().all(|batch| match batch {
         DrawBatch::Rectangles { clip, .. } | DrawBatch::Glyphs { clip, .. } => plain_clip(*clip),
-        DrawBatch::Images { clip, filter, .. } => filter.is_none() && plain_clip(*clip),
+        DrawBatch::Images { clip, binding, .. } => {
+            matches!(binding, ImageBinding::Cached) && plain_clip(*clip)
+        }
         DrawBatch::RoundedRects { clip, gradient, .. } => gradient.is_none() && plain_clip(*clip),
         _ => false,
     })
@@ -263,14 +265,16 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32, tables
                 sampling,
                 clip,
                 instances,
-                filter: None,
+                binding: ImageBinding::Cached,
                 bounds: cached,
             } => append_all(
                 batches,
                 instances,
                 |batches, instance| {
                     if !tables || !crate::image_tables::extend(batches, *clip, *image, instance) {
-                        append_image(batches, *clip, *image, *sampling, instance, None, |_| None);
+                        append_image(batches, *clip, *image, *sampling, instance, None, || {
+                            Some(ImageBinding::Cached)
+                        });
                     }
                 },
                 |last, rest| match last {
@@ -280,7 +284,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32, tables
                         sampling: old_sampling,
                         clip: old_clip,
                         instances,
-                        filter: None,
+                        binding: ImageBinding::Cached,
                         bounds,
                     } if old_image == image && old_sampling == sampling && old_clip == clip => {
                         bounds.extend(cached);

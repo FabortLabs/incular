@@ -1113,7 +1113,7 @@ impl WgpuRenderer {
                 table: None,
                 image,
                 sampling,
-                filter: None,
+                binding: ImageBinding::Cached,
                 ..
             } = batch
             {
@@ -1181,7 +1181,7 @@ impl WgpuRenderer {
         self.source_filter_bind_group_bytes(view, sampler, bytemuck::bytes_of(&params))
     }
 
-    fn source_filter_bind_group_bytes(
+    pub(super) fn source_filter_bind_group_bytes(
         &self,
         view: &wgpu::TextureView,
         sampler: &wgpu::Sampler,

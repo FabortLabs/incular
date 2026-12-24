@@ -64,6 +64,7 @@ impl BatchPlan {
                 | PaintCommand::CanvasShader { .. }
                 | PaintCommand::TintedAtlasSprite { .. }
                 | PaintCommand::LayerImage { .. }
+                | PaintCommand::ExternalTexture { .. }
                 | PaintCommand::ClipBacking { .. }
                 | PaintCommand::PushSurfacePartition { .. }
                 | PaintCommand::PushSlot { .. }

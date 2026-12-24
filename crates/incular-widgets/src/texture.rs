@@ -3,19 +3,23 @@
 use crate::{CustomPaint, CustomPainter, RepaintBoundary, Widget};
 use incular_core::{Offset, Rect, Size, reactivity::DependencySource};
 use incular_image::ImageHandle;
-use incular_rendering::{Canvas, DisplayList, FilterQuality};
+use incular_rendering::{
+    Canvas, DisplayList, ExternalTexture, ExternalTextureFrame, FilterQuality,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     rc::{Rc, Weak},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// Host-owned texture IDs for one presentation scope.
 ///
-/// A producer publishes immutable image frames on the UI thread; the
-/// renderer uploads them through its ordinary wgpu image path. Use a
-/// distinct registry for each view. A lookup stays in its nearest scope;
-/// dropping a registration makes that ID blank until registered again.
+/// A producer either publishes immutable CPU images, which the renderer
+/// uploads, or sets an [`ExternalTexture`] whose frames already live on the
+/// GPU and says when a new one is available. Use a distinct registry for
+/// each view. A lookup stays in its nearest scope; dropping a registration
+/// makes that ID blank until registered again.
 #[derive(Clone, Default)]
 pub struct TextureRegistry(Rc<RegistryState>);
 
@@ -24,14 +28,75 @@ struct RegistryState {
     slots: RefCell<BTreeMap<u64, Weak<TextureSlot>>>,
 }
 
+/// What a producer currently shows.
+#[derive(Clone)]
+enum Content {
+    Image(ImageHandle),
+    External(ExternalTexture),
+}
+
+/// What a mounted texture painted last.
+enum Painted {
+    Image(ImageHandle),
+    External(ExternalTextureFrame),
+}
+
+impl Painted {
+    fn newest(content: &Content) -> Self {
+        match content {
+            Content::Image(image) => Self::Image(image.clone()),
+            Content::External(texture) => Self::External(texture.latest()),
+        }
+    }
+
+    /// Whether a frozen texture can go on showing this. A GPU frame that no
+    /// renderer drew yet, or whose device is gone, holds nothing.
+    fn holds_frame(&self) -> bool {
+        match self {
+            Self::Image(_) => true,
+            Self::External(frame) => frame.has_frame(),
+        }
+    }
+
+    /// This frame, safe from what its producer does next.
+    fn held(&self) -> Self {
+        match self {
+            Self::Image(image) => Self::Image(image.clone()),
+            Self::External(frame) => Self::External(frame.hold()),
+        }
+    }
+}
+
+thread_local! {
+    /// Producers of this UI thread that a [`TextureFrameNotifier`] can name.
+    static NOTIFIED: RefCell<BTreeMap<u64, Weak<TextureSlot>>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
 struct TextureSlot {
     registry: Weak<RegistryState>,
     id: u64,
     live: Cell<bool>,
     generation: Cell<u64>,
-    frame: RefCell<Option<ImageHandle>>,
+    /// Key of the live producer's notifiers, once it handed one out.
+    notifier: Cell<Option<u64>>,
+    content: RefCell<Option<Content>>,
     live_repaint: DependencySource,
     frozen_repaint: DependencySource,
+}
+
+impl TextureSlot {
+    fn mark_frame_available(&self) -> bool {
+        let Some(Content::External(texture)) = self.content.borrow().clone() else {
+            return false;
+        };
+        texture.advance();
+        self.live_repaint.notify();
+        if !texture.has_frame() {
+            self.frozen_repaint.notify();
+        }
+        true
+    }
 }
 
 impl Drop for TextureSlot {
@@ -65,7 +130,8 @@ impl TextureRegistry {
             id,
             live: Cell::new(false),
             generation: Cell::new(0),
-            frame: RefCell::new(None),
+            notifier: Cell::new(None),
+            content: RefCell::new(None),
             live_repaint: DependencySource::default(),
             frozen_repaint: DependencySource::default(),
         });
@@ -112,24 +178,70 @@ impl TextureRegistration {
         if decoded.width() == 0 || decoded.height() == 0 {
             return false;
         }
-        let first = {
-            let mut frame = self.0.frame.borrow_mut();
-            if frame.as_ref().is_some_and(|old| old.id() == image.id()) {
-                return false;
-            }
-            frame.replace(image).is_none()
+        if let Some(Content::Image(old)) = &*self.0.content.borrow()
+            && old.id() == image.id()
+        {
+            return false;
+        }
+        self.show(Content::Image(image));
+        true
+    }
+
+    /// Shows the frames of a GPU producer from now on, in place of anything
+    /// published before. Its first frame counts as available at once; call
+    /// [`Self::mark_frame_available`] for every later one.
+    ///
+    /// The renderer asks the producer for its texture when it draws, so no
+    /// pixels pass through CPU memory. Frozen consumers keep what they show.
+    pub fn set_external_texture(&self, texture: ExternalTexture) {
+        self.show(Content::External(texture));
+    }
+
+    /// Says that the [`ExternalTexture`] has a new frame (Flutter's
+    /// `markTextureFrameAvailable`). Repaints the textures showing it,
+    /// without a rebuild or layout; frozen ones only while they have no
+    /// frame to hold. Returns false when this producer shows no external
+    /// texture.
+    pub fn mark_frame_available(&self) -> bool {
+        self.0.mark_frame_available()
+    }
+
+    /// A handle that a producer on another thread can take along. It only
+    /// works back on this thread, for example inside `UiDispatcher::dispatch`.
+    #[must_use]
+    pub fn notifier(&self) -> TextureFrameNotifier {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let key = self.0.notifier.get().unwrap_or_else(|| {
+            let key = NEXT.fetch_add(1, Ordering::Relaxed);
+            self.0.notifier.set(Some(key));
+            NOTIFIED.with_borrow_mut(|slots| slots.insert(key, Rc::downgrade(&self.0)));
+            key
+        });
+        TextureFrameNotifier(key)
+    }
+
+    fn show(&self, content: Content) {
+        let old = self.0.content.borrow_mut().replace(content);
+        // Frozen textures may have nothing to hold on to yet.
+        let blank = match &old {
+            None => true,
+            Some(Content::Image(_)) => false,
+            Some(Content::External(texture)) => !texture.has_frame(),
         };
         self.0.live_repaint.notify();
-        if first {
+        if blank {
             self.0.frozen_repaint.notify();
         }
-        true
     }
 }
 
 impl Drop for TextureRegistration {
     fn drop(&mut self) {
         self.0.live.set(false);
+        if let Some(key) = self.0.notifier.take() {
+            // The thread may be exiting, and its map already gone.
+            let _ = NOTIFIED.try_with(|slots| slots.borrow_mut().remove(&key));
+        }
         self.0.generation.set(
             self.0
                 .generation
@@ -137,11 +249,37 @@ impl Drop for TextureRegistration {
                 .checked_add(1)
                 .expect("texture generation exhausted"),
         );
-        let had_frame = self.0.frame.borrow_mut().take().is_some();
-        if had_frame {
+        let had_content = self.0.content.borrow_mut().take().is_some();
+        if had_content {
             self.0.live_repaint.notify();
             self.0.frozen_repaint.notify();
         }
+    }
+}
+
+/// Names a [`TextureRegistration`] across threads.
+///
+/// ```ignore
+/// let notifier = registration.notifier();
+/// let dispatcher = cx.dispatcher();
+/// std::thread::spawn(move || {
+///     while decode_next_frame() {
+///         dispatcher.dispatch(move |_| {
+///             notifier.mark_frame_available();
+///         });
+///     }
+/// });
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextureFrameNotifier(u64);
+
+impl TextureFrameNotifier {
+    /// [`TextureRegistration::mark_frame_available`] on the UI thread of the
+    /// registration. Returns false, doing nothing, on any other thread and
+    /// once the registration was dropped.
+    pub fn mark_frame_available(self) -> bool {
+        let slot = NOTIFIED.with_borrow(|slots| slots.get(&self.0).and_then(Weak::upgrade));
+        slot.is_some_and(|slot| slot.mark_frame_available())
     }
 }
 
@@ -199,7 +337,7 @@ impl Texture {
 struct PresentedFrame {
     slot: Weak<TextureSlot>,
     generation: u64,
-    frame: Option<ImageHandle>,
+    painted: Option<Painted>,
 }
 
 #[derive(Default)]
@@ -224,7 +362,7 @@ struct TexturePainter {
 impl CustomPainter for TexturePainter {
     fn paint(&self, size: Size) -> DisplayList {
         let Some(slot) = &self.slot else {
-            self.presented.0.borrow_mut().frame = None;
+            self.presented.0.borrow_mut().painted = None;
             return DisplayList::default();
         };
         let mut presented = self.presented.0.borrow_mut();
@@ -233,26 +371,34 @@ impl CustomPainter for TexturePainter {
             .upgrade()
             .is_some_and(|last| Rc::ptr_eq(&last, slot))
             || presented.generation != slot.generation.get();
-        if changed_source || !self.config.freeze || presented.frame.is_none() {
+        let holds = presented.painted.as_ref().is_some_and(Painted::holds_frame);
+        if changed_source || !self.config.freeze || !holds {
             presented.slot = Rc::downgrade(slot);
             presented.generation = slot.generation.get();
-            presented.frame = slot.frame.borrow().clone();
+            presented.painted = slot.content.borrow().as_ref().map(Painted::newest);
         }
-        let Some(image) = &presented.frame else {
+        if self.config.freeze {
+            presented.painted = presented.painted.as_ref().map(Painted::held);
+        }
+        let Some(painted) = &presented.painted else {
             return DisplayList::default();
         };
-        let frame = image.decoded();
-        let source = Rect::from_origin_size(
-            Offset::ZERO,
-            Size::new(frame.width() as f32, frame.height() as f32),
-        );
+        let destination = Rect::from_origin_size(Offset::ZERO, size);
+        let sampling = self.config.filter_quality.sampling();
         let mut canvas = Canvas::default();
-        canvas.image_with_sampling(
-            image.clone(),
-            source,
-            Rect::from_origin_size(Offset::ZERO, size),
-            self.config.filter_quality.sampling(),
-        );
+        match painted {
+            Painted::Image(image) => {
+                let decoded = image.decoded();
+                let source = Rect::from_origin_size(
+                    Offset::ZERO,
+                    Size::new(decoded.width() as f32, decoded.height() as f32),
+                );
+                canvas.image_with_sampling(image.clone(), source, destination, sampling);
+            }
+            Painted::External(frame) => {
+                canvas.external_texture(frame.clone(), destination, sampling);
+            }
+        }
         canvas.finish()
     }
 

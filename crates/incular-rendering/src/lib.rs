@@ -9,6 +9,7 @@ mod compositor;
 mod debug_paint;
 mod display_list;
 mod effects;
+mod external_texture;
 mod geometry;
 mod glyphs;
 mod gradients;
@@ -55,6 +56,7 @@ pub use effects::{
     gaussian_kernel_weights, linear_to_srgb, normalize_sigma, premultiplied_shadow_sample,
     srgb_to_linear,
 };
+pub use external_texture::{ExternalTexture, ExternalTextureBackend, ExternalTextureFrame};
 pub use geometry::{CornerRadii, RRect, RSuperellipse};
 pub use glyphs::{GlyphPosition, GlyphRun};
 pub use gradients::{

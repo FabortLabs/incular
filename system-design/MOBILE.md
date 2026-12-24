@@ -1056,10 +1056,20 @@ statement. On mobile:
 ### 16.2 External textures
 
 Video, camera preview and some plugins produce frames on the GPU or in shared
-memory. A new `ExternalTextureId` contract in `incular-rendering`, executed by
-`incular-wgpu` (imported `AHardwareBuffer` on Android through Vulkan's
-external memory extension; `CVPixelBuffer`/`IOSurface` → `MTLTexture` on iOS),
-with a widget that paints it. This touches the vendored WGPU and is phase 3.
+memory.
+
+- **The contract (done, every shell).** `incular_rendering::ExternalTexture`
+  is an opaque producer that a paint command names. `incular-wgpu` makes one
+  from a `GpuTextureSource`, which it asks for a texture on the renderer's
+  device while it draws. The `Texture` widget paints it, and
+  `TextureRegistration::mark_frame_available` repaints that picture only.
+  The same code runs on Android and iOS; neither was tried on a device.
+- **Handles without a copy (open).** An embedder can already wrap a platform
+  texture with `wgpu`'s `create_texture_from_hal` and pass it to
+  `GpuDevice::import_texture`. Missing are helpers like the Windows
+  `open_shared_texture`: `AHardwareBuffer` through Vulkan's external memory
+  extension, including its YUV formats, and `CVPixelBuffer`/`IOSurface` as an
+  `MTLTexture`. They need hardware to test.
 
 ### 16.3 Devtools and hot reload
 

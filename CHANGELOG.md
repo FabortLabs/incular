@@ -175,6 +175,13 @@ a version and date when publishing.
 
 - Screen readers read a slider's place as a percentage.
 
+- `Texture` shows textures that already live on the GPU, such as video or
+  camera frames, without a copy through memory. Register one with
+  `TextureRegistration::set_external_texture(external_texture(source))` and
+  call `mark_frame_available`, or `notifier()` from another thread. On Windows
+  `GpuDevice::open_shared_texture` opens a DXGI shared handle. sRGB textures do
+  not work on WebGL2. See the new `external_texture` example.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
@@ -255,6 +262,10 @@ a version and date when publishing.
   `time` of the sample instead of its `age`, so a fling keeps its speed when
   the page is slow to handle the samples before it. An embedder passes
   `sample_time(now, age)`, or `Instant::now()` where it passed zero.
+
+- **Breaking (`incular-rendering`, `incular-wgpu`):** `PaintCommand` has the
+  new variant `ExternalTexture`, and `RendererError` has `ExternalTexture` and
+  `DeviceLost`. Add an arm to exhaustive matches.
 
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.

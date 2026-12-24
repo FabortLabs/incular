@@ -34,6 +34,14 @@ impl std::hash::Hash for Texture {
     }
 }
 impl TextureView {
+    pub(super) fn sampled(texture: Texture, srv: Option<ID3D11ShaderResourceView>) -> Self {
+        Self {
+            texture,
+            srv,
+            rtv: None,
+            dsv: None,
+        }
+    }
     pub(crate) fn texture(&self) -> &Texture {
         &self.texture
     }
@@ -50,6 +58,24 @@ impl Texture {
         };
         texture.target = texture.create_view(&Default::default()).rtv;
         texture
+    }
+    pub(super) fn imported(
+        raw: ID3D11Texture2D,
+        width: u32,
+        height: u32,
+        format: TextureFormat,
+    ) -> Self {
+        Self {
+            raw,
+            width,
+            height,
+            format,
+            usage: TextureUsages::TEXTURE_BINDING,
+            target: None,
+        }
+    }
+    pub(crate) const fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
     }
     pub fn create_view(&self, _: &::wgpu::TextureViewDescriptor<'_>) -> TextureView {
         let mut v = TextureView {

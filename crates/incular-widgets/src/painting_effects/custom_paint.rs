@@ -270,6 +270,7 @@ fn canvas_scope_violation(list: &DisplayList) -> Option<ScopeViolation> {
             | PaintCommand::Image { .. }
             | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
+            | PaintCommand::ExternalTexture { .. }
             | PaintCommand::GlyphRun { .. }
             | PaintCommand::ClearGlyphRun { .. }
             // A shared picture is balanced: it opens no scope it does not close.

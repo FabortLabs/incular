@@ -109,7 +109,9 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
     let mut index = 0;
     while let Some(command) = commands.get(index) {
         match command {
-            PaintCommand::Image { .. } | PaintCommand::TintedAtlasSprite { .. } => sources += 1,
+            PaintCommand::Image { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
+            | PaintCommand::ExternalTexture { .. } => sources += 1,
             PaintCommand::PushBackdropFilter {
                 effect,
                 enabled,
@@ -454,6 +456,9 @@ fn composition_bounds(
                 destination: rect, ..
             }
             | PaintCommand::LayerImage {
+                destination: rect, ..
+            }
+            | PaintCommand::ExternalTexture {
                 destination: rect, ..
             } => add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect)),
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {

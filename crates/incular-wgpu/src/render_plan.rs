@@ -94,6 +94,24 @@ pub(crate) struct ImagePaintFilter {
     pub(crate) params: GpuImageColorParams,
     pub(crate) binding: wgpu::BindGroup,
 }
+/// What an image batch binds.
+#[derive(Clone, Debug)]
+pub(crate) enum ImageBinding {
+    /// The renderer's own upload of a decoded image.
+    Cached,
+    /// A texture its producer made, kept until the batch is gone.
+    External(crate::GpuTexture),
+    /// Either of them with a paint's color filter.
+    Filtered(std::sync::Arc<ImagePaintFilter>),
+}
+impl ImageBinding {
+    pub(crate) fn filter(&self) -> Option<&GpuImageColorParams> {
+        match self {
+            Self::Filtered(filter) => Some(&filter.params),
+            Self::Cached | Self::External(_) => None,
+        }
+    }
+}
 /// Prepared children for a backdrop layer restored with an isolated blend.
 #[derive(Clone, Debug)]
 pub(crate) struct BackdropRestoreGroup {
@@ -146,7 +164,7 @@ pub(crate) enum DrawBatch {
         sampling: ImageSampling,
         clip: ClipState,
         instances: Vec<GpuImageInstance>,
-        filter: Option<std::sync::Arc<ImagePaintFilter>>,
+        binding: ImageBinding,
         bounds: BatchBounds,
     },
     RoundedRects {
@@ -1152,6 +1170,9 @@ pub(crate) fn append_glyph(
         });
     }
 }
+/// Adds an image draw to the last batch it can join. `image` names the
+/// pixels, so equal names and filters mean equal bindings; `make_binding`
+/// runs for a new batch only.
 pub(crate) fn append_image(
     batches: &mut Vec<DrawBatch>,
     clip: ClipState,
@@ -1159,7 +1180,7 @@ pub(crate) fn append_image(
     sampling: ImageSampling,
     instance: GpuImageInstance,
     filter_params: Option<GpuImageColorParams>,
-    make_binding: impl FnOnce(GpuImageColorParams) -> Option<wgpu::BindGroup>,
+    make_binding: impl FnOnce() -> Option<ImageBinding>,
 ) {
     let device = quad_bounds(instance.rect, instance.affine, &instance.translation);
     let joined = joined_batch(
@@ -1175,12 +1196,12 @@ pub(crate) fn append_image(
                     image: old_image,
                     sampling: old_sampling,
                     clip: old_clip,
-                    filter,
+                    binding,
                     ..
                 } if *old_image == image
                     && *old_sampling == sampling
                     && *old_clip == clip
-                    && filter.as_ref().map(|filter| filter.params) == filter_params
+                    && binding.filter() == filter_params.as_ref()
             )
         },
     );
@@ -1191,13 +1212,8 @@ pub(crate) fn append_image(
         bounds.add(device, instance.draw_slot());
         instances.push(instance);
     } else {
-        let filter = if let Some(params) = filter_params {
-            let Some(binding) = make_binding(params) else {
-                return;
-            };
-            Some(std::sync::Arc::new(ImagePaintFilter { params, binding }))
-        } else {
-            None
+        let Some(binding) = make_binding() else {
+            return;
         };
         batches.push(DrawBatch::Images {
             table: None,
@@ -1205,7 +1221,7 @@ pub(crate) fn append_image(
             sampling,
             clip,
             instances: crate::batch_vecs::images(instance),
-            filter,
+            binding,
             bounds: BatchBounds::new(device, instance.draw_slot()),
         });
     }
@@ -2772,6 +2788,23 @@ impl GpuImageInstance {
         }
     }
 
+    /// What the texels' alpha means to the single-image shaders. Mips and
+    /// table indices use the same field, so this is for draws without either.
+    pub(crate) fn with_texture_alpha(mut self, alpha: crate::TextureAlpha) -> Self {
+        self.translation[3] = match alpha {
+            crate::TextureAlpha::Straight => 0.,
+            crate::TextureAlpha::Premultiplied => 1.,
+            crate::TextureAlpha::Opaque => 2.,
+        };
+        self
+    }
+
+    /// Width and height of the quad in device pixels.
+    pub(crate) fn device_size(&self) -> [f32; 2] {
+        let [a, b, c, d] = self.affine;
+        [a.hypot(b) * self.rect[2], c.hypot(d) * self.rect[3]]
+    }
+
     pub(crate) fn with_source_clamp(mut self, clamp: bool) -> Self {
         self.flags = (self.flags & !1) | u16::from(clamp);
         self
@@ -2806,15 +2839,12 @@ impl GpuImageInstance {
 
 pub(crate) fn image_instance(
     destination: Rect,
-    source: Rect,
-    image: &ImageHandle,
+    uv: [f32; 4],
     width: f32,
     height: f32,
     scale: f32,
     transform: Transform,
 ) -> GpuImageInstance {
-    let image_width = image.decoded().width() as f32;
-    let image_height = image.decoded().height() as f32;
     let (affine, translation) = physical_affine(transform, scale);
     GpuImageInstance {
         slot: 0,
@@ -2829,15 +2859,22 @@ pub(crate) fn image_instance(
         extent: target_extent(width, height),
         flags: 0,
         fade: 0.,
-        // Decoders and wgpu texture uploads both use top-to-bottom rows, while
-        // the quad is Y-down in NDC, so UV Y is intentionally not flipped.
-        uv: [
-            source.origin.x / image_width,
-            source.origin.y / image_height,
-            (source.origin.x + source.size.width) / image_width,
-            (source.origin.y + source.size.height) / image_height,
-        ],
+        uv,
     }
+}
+
+/// Left, top, right and bottom of `source` in texture coordinates.
+pub(crate) fn image_uv(source: Rect, image: &ImageHandle) -> [f32; 4] {
+    let width = image.decoded().width() as f32;
+    let height = image.decoded().height() as f32;
+    // Decoders and wgpu texture uploads both use top-to-bottom rows, while
+    // the quad is Y-down in NDC, so UV Y is intentionally not flipped.
+    [
+        source.origin.x / width,
+        source.origin.y / height,
+        (source.origin.x + source.size.width) / width,
+        (source.origin.y + source.size.height) / height,
+    ]
 }
 pub(crate) fn logical_instance(
     instance: RectangleInstance,

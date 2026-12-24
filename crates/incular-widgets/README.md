@@ -199,6 +199,17 @@ for sibling framework crates and are not part of the application Widgets API.
 `BoxDecoration::clip_path` and `hit_test` expose the outline and local hit
 geometry without painting. Circles are inscribed in the shortest side.
 
+## Host textures
+
+`Texture` paints the frames that a `TextureRegistration` of the nearest
+`TextureRegistry` scope provides: immutable CPU images through `publish`, or
+GPU frames through `set_external_texture` and `mark_frame_available`. Each new
+frame repaints the texture's own picture without a build or layout. A frozen
+texture holds the frame shown last; a GPU frame that no renderer drew yet, or
+whose device was lost, holds nothing, so the next frame replaces it.
+Registrations belong to the UI thread. Producers on other threads take a
+`TextureFrameNotifier` along and use it in a `UiDispatcher` callback.
+
 ## Sliver viewport cache extents
 
 `Viewport::scroll_cache_extent` and `CustomScrollView::scroll_cache_extent`

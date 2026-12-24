@@ -164,6 +164,9 @@ impl WgpuRenderer {
         &mut self,
         scene: &incular_painting::LayerImageScene,
     ) -> Result<LayerGpuImage, String> {
+        if self.shared.inner.gpu.is_lost() {
+            return Err(RendererError::DeviceLost.to_string());
+        }
         let (width, height) = scene.physical_size();
         let scale = scene.pixel_ratio() as f32;
         if !scale.is_finite() || scale <= 0. {

@@ -781,6 +781,10 @@ impl WgpuRenderer {
         scale_factor: f64,
         budget: PrefetchBudget<'_>,
     ) -> Result<FrameOutcome, RendererError> {
+        if self.shared.inner.gpu.is_lost() {
+            // Recording on it would only collect validation errors.
+            return Err(RendererError::DeviceLost);
+        }
         let _recording = self.shared.start_recording();
         let prior = self.counters.frames;
         let result = self.with_batch_scratch(|renderer| {

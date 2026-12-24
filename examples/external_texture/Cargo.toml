@@ -1,0 +1,44 @@
+[package]
+name = "incular-external-texture-example"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "A wgpu render pass drawn into a Texture widget, without passing through the CPU"
+publish = false
+license.workspace = true
+repository.workspace = true
+# `tests/` holds scenarios that the workspace test binary (`incular-tests`)
+# mounts, not test targets of this package.
+autotests = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "external_texture"
+path = "main.rs"
+doc = false
+test = false
+bench = false
+
+[features]
+default = ["desktop", "material"]
+# The native desktop runner (Windows, macOS and Linux). `dx12` makes the
+# Windows renderer use wgpu instead of Direct3D 11; other systems ignore it.
+desktop = ["incular/desktop", "incular/dx12"]
+# The Android and iOS embedders, which `cargo incular` turns on for mobile
+# builds (build.mobile-features in Incular.toml).
+mobile = ["incular/mobile"]
+# The browser host: build for wasm32-unknown-unknown with default features off.
+web = ["incular/web"]
+# Live code patching under `cargo incular hot-run`.
+hot-reload = ["incular/hot-reload"]
+controls = ["incular/controls"]
+material = ["controls", "incular/material"]
+
+[dependencies]
+incular = { workspace = true }
+# The renderer's own wgpu, with the shader language this example is written in.
+wgpu = { workspace = true, features = ["wgsl"] }
+

@@ -71,6 +71,7 @@ mod diagnostics;
 mod driver_workarounds;
 #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
 mod dx12_compiler;
+mod external_texture;
 mod geometry;
 mod glyph_position;
 mod glyph_rasterizer;
@@ -92,11 +93,18 @@ mod renderer;
 mod resources;
 mod surface;
 
+/// The `wgpu` this renderer uses, whose types [`GpuDevice`] lends out. A build
+/// that renders through native Direct3D 11 has none.
+#[cfg(not(incular_d3d11))]
+pub use ::wgpu;
 pub use batching::{BatchPlan, RectangleBatch, RectangleInstance};
 pub use diagnostics::{
     AcquisitionDisposition, CapturedFrame, DrawCallBreakdown, DrawSource, FrameOutcome,
     FrameSkipReason, GpuCounters, GpuFrameTimings, RenderStats, RendererError,
     SurfaceAcquisitionStatus, unsupported_effect,
+};
+pub use external_texture::{
+    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, external_texture,
 };
 pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
 pub use glyphs::{

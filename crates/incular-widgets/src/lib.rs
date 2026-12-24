@@ -614,7 +614,9 @@ pub use text_selection_handles::{
     TextSelectionHandleLayout, TextSelectionHandleViewport, TextSelectionHandles,
     TextSelectionHandlesBuilder, TextSelectionHandlesState,
 };
-pub use texture::{Texture, TextureAlreadyRegistered, TextureRegistration, TextureRegistry};
+pub use texture::{
+    Texture, TextureAlreadyRegistered, TextureFrameNotifier, TextureRegistration, TextureRegistry,
+};
 pub use transient::{
     OverlayChildLayoutInfo, TransientAlignment, TransientDismissPolicy, TransientDismissReason,
     TransientPlacement, TransientPlacementInput, TransientPlacementMode, TransientPlacementResult,

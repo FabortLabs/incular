@@ -4467,7 +4467,8 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {
                 Some(rrect.rect)
             }
-            PaintCommand::LayerImage { destination, .. } => Some(*destination),
+            PaintCommand::LayerImage { destination, .. }
+            | PaintCommand::ExternalTexture { destination, .. } => Some(*destination),
             PaintCommand::FillPath { path, .. }
             | PaintCommand::HardEdgePath {
                 path, stroke: None, ..

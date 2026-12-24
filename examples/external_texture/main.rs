@@ -1,0 +1,221 @@
+//! A wgpu render pass shown by a [`Texture`] widget. The application draws on
+//! the renderer's own device, so no pixels pass through the CPU, and a new
+//! frame repaints the texture without rebuilding a widget.
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicU32, Ordering},
+};
+
+use incular::{
+    controls_prelude::Button,
+    platform::PhysicalSize,
+    prelude::*,
+    wgpu::{GpuDevice, GpuTexture, GpuTextureSource, external_texture},
+};
+
+const SHADER: &str = "
+@group(0) @binding(0) var<uniform> time: vec4<f32>;
+
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex fn vs_main(@builtin(vertex_index) index: u32) -> Out {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    return Out(vec4<f32>(uv * vec2<f32>(2., -2.) + vec2<f32>(-1., 1.), 0., 1.), uv);
+}
+
+@fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
+    let p = input.uv * 6. - 3.;
+    let t = time.x;
+    let v = sin(p.x + t) + sin(p.y * 1.3 - t * 0.7) + sin(length(p) * 2. - t * 1.6);
+    return vec4<f32>(0.5 + 0.5 * cos(vec3<f32>(0., 2.1, 4.2) + v), 1.);
+}
+";
+
+/// Draws the plasma whenever the renderer wants a new frame of it.
+struct Plasma {
+    /// Seconds, as the bits of an `f32`. The UI thread sets it.
+    time: Arc<AtomicU32>,
+    pass: Mutex<Option<PlasmaPass>>,
+}
+
+/// What belongs to one device. A new device gets a new one.
+struct PlasmaPass {
+    gpu: GpuDevice,
+    pipeline: wgpu::RenderPipeline,
+    time: wgpu::Buffer,
+    bindings: wgpu::BindGroup,
+    target: Option<GpuTexture>,
+}
+
+impl PlasmaPass {
+    fn new(gpu: &GpuDevice) -> Self {
+        let device = gpu.device();
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("plasma"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("plasma"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: None,
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: None,
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let time = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("plasma time"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("plasma"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: time.as_entire_binding(),
+            }],
+        });
+        Self {
+            gpu: gpu.clone(),
+            pipeline,
+            time,
+            bindings,
+            target: None,
+        }
+    }
+
+    fn draw(&mut self, size: PhysicalSize, time: f32) -> Option<GpuTexture> {
+        if self.target.as_ref().is_none_or(|old| old.size() != size) {
+            let created = self.gpu.create_texture(&wgpu::TextureDescriptor {
+                label: Some("plasma"),
+                size: wgpu::Extent3d {
+                    width: size.width,
+                    height: size.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            match created {
+                Ok(texture) => self.target = Some(texture),
+                Err(error) => {
+                    eprintln!("no plasma: {error}");
+                    return None;
+                }
+            }
+        }
+        let target = self.target.clone()?;
+        let view = target.texture().create_view(&Default::default());
+        let (device, queue) = (self.gpu.device(), self.gpu.queue());
+        let uniform: Vec<u8> = [time, 0., 0., 0.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        queue.write_buffer(&self.time, 0, &uniform);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("plasma"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations::default(),
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bindings, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        queue.submit([encoder.finish()]);
+        Some(target)
+    }
+}
+
+impl GpuTextureSource for Plasma {
+    fn texture(&self, gpu: &GpuDevice, size: PhysicalSize) -> Option<GpuTexture> {
+        let mut pass = self.pass.lock().unwrap_or_else(PoisonError::into_inner);
+        if pass.as_ref().is_none_or(|pass| pass.gpu != *gpu) {
+            *pass = Some(PlasmaPass::new(gpu));
+        }
+        let time = f32::from_bits(self.time.load(Ordering::Relaxed));
+        pass.as_mut()?.draw(size, time)
+    }
+}
+
+const PLASMA: u64 = 1;
+const DEMO_CANVAS: Color = Color::rgba(18, 18, 26, 255);
+const DEMO_TEXT: Color = Color::rgba(240, 238, 250, 255);
+
+#[path = "../tests/support/mod.rs"]
+pub(crate) mod example_support;
+#[path = "tests/simulations.rs"]
+pub(crate) mod simulations;
+
+fn main() {
+    let textures = TextureRegistry::new();
+    let registration = textures.register(PLASMA).expect("a free texture ID");
+    let time = Arc::new(AtomicU32::new(0));
+    registration.set_external_texture(external_texture(Plasma {
+        time: Arc::clone(&time),
+        pass: Mutex::default(),
+    }));
+    // Announces a frame per display frame. Nothing is rebuilt for it.
+    let ticker = Ticker::new(move |elapsed| {
+        time.store(elapsed.as_secs_f32().to_bits(), Ordering::Relaxed);
+        registration.mark_frame_available();
+    });
+    let _running = ticker.start();
+    let frozen = Signal::new(false);
+    let app = Application::new(move |_| -> Widget {
+        let freeze = frozen.get();
+        let toggle = frozen.clone();
+        let content = Column::new(Vec::<Widget>::from([
+            Text::new("A wgpu pass in a Texture widget").into(),
+            SizedBox::new()
+                .width(480.)
+                .height(270.)
+                .child(ClipRRect::new(24., Texture::new(PLASMA).freeze(freeze)))
+                .into(),
+            Button::new(if freeze { "Resume" } else { "Freeze" })
+                .on_click(move || toggle.update(|frozen| *frozen = !*frozen))
+                .into(),
+        ]))
+        .spacing(16.)
+        .cross_axis_alignment(CrossAxisAlignment::Start);
+        let root = Container::new()
+            .background(DEMO_CANVAS)
+            .padding(EdgeInsets::all(24.))
+            .alignment(Alignment::TOP_LEFT)
+            .child(DefaultTextStyle::new(
+                TextStyle::new().color(DEMO_TEXT),
+                content,
+            ));
+        Directionality::new(TextDirection::Ltr, textures.scope(root)).into()
+    })
+    .expect("valid application");
+    example_support::spawn_if_requested(app.simulation(), simulations::run);
+    incular::run(app).expect("native external texture application");
+}

@@ -532,6 +532,13 @@ pub enum RendererError {
     OffscreenTargetTooLarge { width: u32, height: u32, limit: u32 },
     #[error("could not rasterize a retained layer image: {0}")]
     RetainedLayerImage(String),
+    /// The device was reset, removed or destroyed. This renderer and every
+    /// other one of its [`crate::SharedGpuContext`] stay unusable.
+    #[error("the GPU device was lost")]
+    DeviceLost,
+    /// An external texture cannot be drawn on this renderer's device.
+    #[error("could not draw an external texture: {0}")]
+    ExternalTexture(#[from] crate::GpuTextureError),
     #[error("GPU surface ran out of memory")]
     OutOfMemory,
     #[error("GPU profiler initialization failed: {0}")]

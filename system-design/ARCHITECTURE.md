@@ -40,7 +40,10 @@ Re-exporting a type never transfers ownership.
 - **segmenter**: ICU word and line segmenters whose dictionaries unpack on
   first use; shared by text and the vendored `parley_engine`.
 - **rendering**: display lists, paint commands and compositor structures.
-- **wgpu**: GPU device/resource ownership and command execution.
+- **wgpu**: GPU device/resource ownership and command execution. Textures that
+  an application makes on the renderer's device cross `rendering` as opaque
+  producers (`ExternalTexture`); only this crate looks inside, and it asks
+  them for their texture while it draws.
 - **semantics**: platform-neutral accessibility tree and actions.
 - **accessibility**: projection into native/mobile accessibility systems.
 - **widgets**: neutral retained UI, reconciliation, layout/paint/input/semantics.

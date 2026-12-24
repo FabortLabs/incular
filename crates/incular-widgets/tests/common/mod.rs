@@ -90,6 +90,7 @@ pub(super) fn rect_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::Image { .. }
             | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
+            | PaintCommand::ExternalTexture { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
             | PaintCommand::SolidVertices { .. }
@@ -155,6 +156,7 @@ pub(super) fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
             | PaintCommand::Image { .. }
             | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
+            | PaintCommand::ExternalTexture { .. }
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
             | PaintCommand::SolidVertices { .. }

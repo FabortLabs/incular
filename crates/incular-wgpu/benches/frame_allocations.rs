@@ -16,10 +16,10 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_platform::PhysicalSize;
 use incular_rendering::{
-    Brush, DisplayList, FillRule, GlyphRun, LayerTree, PaintCommand, Path, RRect,
+    Brush, DisplayList, FillRule, GlyphRun, ImageSampling, LayerTree, PaintCommand, Path, RRect,
 };
 use incular_text::{TextAlign, TextEngine, TextStyle};
-use incular_wgpu::WgpuRenderer;
+use incular_wgpu::{GpuDevice, WgpuRenderer, external_texture};
 
 struct Count;
 static CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -161,4 +161,52 @@ fn main() {
         }
         println!("{metric}={}", (CALLS.load(Relaxed) - before) / FRAMES);
     }
+    external_texture_frames(&mut gpu);
+}
+
+/// Frames of a texture its producer keeps and announces every time.
+fn external_texture_frames(gpu: &mut WgpuRenderer) {
+    let texture = gpu
+        .shared_context()
+        .gpu()
+        .create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::empty(),
+            view_formats: &[],
+        })
+        .expect("texture");
+    let external = external_texture(move |_: &GpuDevice, _| Some(texture.clone()));
+    let scenes: Vec<_> = (0..2 * FRAMES)
+        .map(|_| {
+            external.advance();
+            let mut list = DisplayList::new();
+            list.push(PaintCommand::ExternalTexture {
+                frame: external.latest(),
+                destination: Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH, WIDTH)),
+                sampling: ImageSampling::Linear,
+            });
+            list
+        })
+        .collect();
+    let (warm_up, measured) = scenes.split_at(FRAMES);
+    for scene in warm_up {
+        gpu.render(scene, 1.).expect("warm-up frame");
+    }
+    let before = CALLS.load(Relaxed);
+    for scene in measured {
+        std::hint::black_box(gpu.render(scene, 1.).expect("frame"));
+    }
+    println!(
+        "external_texture_frame_allocations={}",
+        (CALLS.load(Relaxed) - before) / FRAMES
+    );
 }

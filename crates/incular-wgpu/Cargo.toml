@@ -31,7 +31,10 @@ path = "src/lib.rs"
 # platforms that cannot use it; at least one must be enabled.
 default = ["dx12", "metal", "vulkan", "gl"]
 d3d11 = ["dep:windows", "dep:naga-d3d11"]
-dx12 = ["wgpu/dx12", "dep:windows", "windows/Win32_System_Performance"]
+dx12 = [
+    "wgpu/dx12", "dep:windows", "windows/Win32_Graphics_Direct3D12",
+    "windows/Win32_System_Performance",
+]
 # Links DXC into the binary so DX12 compiles shaders fast on any machine,
 # without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC.
 static-dxc = ["dx12", "wgpu/static-dxc"]
@@ -87,6 +90,10 @@ naga-d3d11 = { package = "naga", version = "22.1", optional = true, features = [
 naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "hlsl-out", "msl-out"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+# Makes the shared handles its external texture tests open.
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_Security"] }
 
 [dev-dependencies]
 wgpu = { workspace = true, features = ["wgsl"] }

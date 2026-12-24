@@ -25,6 +25,8 @@ mod devtools_playground;
 mod effects;
 #[path = "../../../examples/environment/tests/example_tests.rs"]
 mod environment;
+#[path = "../../../examples/external_texture/tests/example_tests.rs"]
+mod external_texture;
 #[path = "../../../examples/flutter_widgets_gallery/tests/example_tests.rs"]
 mod flutter_widgets_gallery;
 #[path = "../../../examples/gesture_gallery/tests/example_tests.rs"]

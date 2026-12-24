@@ -14,6 +14,7 @@
     "text-layout",
     "image",
     "image-providers",
+    "texture",
     "icon"
   ]
 }

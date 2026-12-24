@@ -1834,8 +1834,7 @@ impl WgpuRenderer {
                     };
                     let instance = image_instance(
                         *destination,
-                        *source,
-                        image,
+                        image_uv(*source, image),
                         self.target_width as f32,
                         self.target_height as f32,
                         scale,
@@ -1868,27 +1867,7 @@ impl WgpuRenderer {
                     } else {
                         *sampling
                     };
-                    let filter_params =
-                        (tint.is_some() || self.image_paint_filter.is_some()).then(|| {
-                            let filter = self
-                                .image_paint_filter
-                                .unwrap_or_else(ColorFilter::identity);
-                            let ([stage, mode], color) = filter.stage().encoded();
-                            let (atlas_mode, atlas_color) = tint.unwrap_or((0, [0.; 4]));
-                            GpuImageColorParams {
-                                paint: GpuColorMatrixParams {
-                                    matrix: filter.to_matrix(),
-                                    stage: [
-                                        stage,
-                                        mode,
-                                        self.content_opacity.to_bits(),
-                                        atlas_mode,
-                                    ],
-                                    color,
-                                },
-                                atlas_color,
-                            }
-                        });
+                    let filter_params = self.image_filter_params(tint);
                     let mut instance = instance
                         .with_image_sampling(if precise { *sampling } else { sampler }, mip_lod);
                     if let Some((_, row)) = page {
@@ -1921,8 +1900,37 @@ impl WgpuRenderer {
                             sampler,
                             instance,
                             filter_params,
-                            |params| self.filtered_image_bind_group(image.id(), sampler, params),
+                            || {
+                                let Some(params) = filter_params else {
+                                    return Some(ImageBinding::Cached);
+                                };
+                                let binding =
+                                    self.filtered_image_bind_group(image.id(), sampler, params)?;
+                                Some(ImageBinding::Filtered(Arc::new(ImagePaintFilter {
+                                    params,
+                                    binding,
+                                })))
+                            },
                         );
+                    }
+                }
+                PaintCommand::ExternalTexture {
+                    frame,
+                    destination,
+                    sampling,
+                } => {
+                    if clip != ClipState::Empty {
+                        self.lower_external_texture(
+                            frame,
+                            *destination,
+                            *sampling,
+                            Placement {
+                                transform,
+                                scale,
+                                clip,
+                            },
+                            batches,
+                        )?;
                     }
                 }
                 PaintCommand::PushOpacity {

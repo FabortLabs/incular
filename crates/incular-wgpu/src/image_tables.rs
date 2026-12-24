@@ -49,7 +49,7 @@ pub(crate) fn extend(
         table,
         instances,
         bounds,
-        filter: None,
+        binding: ImageBinding::Cached,
         ..
     }) = batches.last_mut()
     else {

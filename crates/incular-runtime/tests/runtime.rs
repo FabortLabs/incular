@@ -294,6 +294,7 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::ClipBacking { .. }
             | PaintCommand::TintedAtlasSprite { .. }
             | PaintCommand::LayerImage { .. }
+            | PaintCommand::ExternalTexture { .. }
             | PaintCommand::ClearGlyphRun { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition

@@ -139,8 +139,9 @@ Multi-window platform code creates one `SharedGpuContext` from the first
 window's owned `WindowSurfaceTarget`, then calls
 `SharedGpuContext::create_renderer` (or `WgpuRenderer::new_with_shared`) for
 each later window. A zero-sized surface is deliberately not configured or
-presented. Surface loss and resize are window-local; device loss is a future
-shared-context generation boundary.
+presented. Surface loss and resize are window-local. After a device
+loss every frame returns `RendererError::DeviceLost`. No host recovers from it
+yet, which takes a new `SharedGpuContext`; external textures are ready for that.
 
 Every renderer is created with an explicit `TransparencyMode` plus an independent
 scene `background_color`. WGPU's
@@ -199,6 +200,35 @@ physical size and quarter-pixel origin, then stores them in retained page-growin
 Changing a window from 1x to 2x therefore requests new 2x masks without
 reshaping the logical paragraph. Integer device-pixel movement reuses masks;
 fractional movement selects one of at most 16 phase variants per size and glyph.
+
+## External textures
+
+`external_texture` turns a `GpuTextureSource` (or a closure) into the
+`ExternalTexture` that `PaintCommand::ExternalTexture` draws and a `Texture`
+widget shows. The renderer pulls: while it lowers such a command it asks the
+source for its texture, with the `GpuDevice` in use and the size in device
+pixels, when a frame was announced, the size changed or the device is a new
+one. The call runs on the rendering thread. `SharedGpuContext::gpu` gives the
+same `GpuDevice` outside of it.
+
+- A `GpuTexture` comes from `GpuDevice::create_texture` or `import_texture`,
+  which check it and bind it once. It carries its device, so the renderer
+  tells a texture of another device apart: a live one fails the frame with
+  `RendererError::ExternalTexture`, a lost one draws nothing.
+- It is drawn by the image pipelines, through a view without the sRGB suffix.
+  The single-image shaders turn premultiplied or opaque texels into the
+  straight color they work with; `sampling.y` says which it is. Draws keep the
+  texture alive and never join image tables or kept picture batches.
+- Every announced frame gets a new `ImageId`, so batches and the backdrop
+  cache see changed content even when the texture is the same one.
+- `ExternalTextureFrame::hold` copies the texture on the GPU when it is next
+  drawn, for frozen widgets.
+- On Windows, `open_shared_texture` opens a Direct3D NT handle without a copy,
+  with the DX12 and the native D3D11 renderer. Vulkan and GL return
+  `SharedHandlesUnsupported`. The native D3D11 build has no `wgpu` device; it
+  offers `d3d11_device` and `import_d3d11_texture` instead.
+
+`frame_allocations` counts what a frame of a kept texture allocates.
 
 ## Parallel CPU preparation
 

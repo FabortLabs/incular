@@ -1,0 +1,152 @@
+---
+title: Texture
+description: Show video, camera frames or your own wgpu rendering inside the widget tree.
+icon: Clapperboard
+---
+
+`Texture` shows the frames of a producer that a `TextureRegistry` knows by an
+ID. A new frame repaints the texture and nothing else: no build, no layout.
+Clips, transforms, opacity and color filters apply as they do to an
+[`Image`](/docs/api/content/image).
+
+## Props
+
+<TypeTable
+  type={{
+    texture_id: {
+      description: 'ID the producer registered in the nearest TextureRegistry scope',
+      type: 'u64',
+      default: 'required',
+    },
+    freeze: {
+      description: 'Keep the frame shown last while the producer goes on',
+      type: 'bool',
+      default: 'false',
+    },
+    filter_quality: {
+      description: 'Sampling when the texture is scaled',
+      type: <a className="underline" href="/docs/api/painting/canvas">FilterQuality</a>,
+      default: 'Low',
+    },
+  }}
+/>
+
+An ID without a producer, or without a frame yet, paints nothing. Dropping the
+`TextureRegistration` removes the producer.
+
+## Frames from the CPU
+
+`publish` takes an `ImageHandle`, which the renderer uploads:
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let textures = TextureRegistry::new();
+    let camera = textures.register(1)?;
+    let frame = ImageHandle::from_rgba8(1, 1, vec![40, 120, 220, 255])?;
+    camera.publish(frame);
+    let app = Application::new(move |_cx| {
+        textures.scope(SizedBox::new().width(320.).height(180.).child(Texture::new(1)))
+    })?;
+    incular::run(app)?;
+    drop(camera);
+    Ok(())
+}
+```
+
+## Frames from the GPU
+
+`set_external_texture` takes a source of GPU textures instead. The renderer
+asks it for the texture while it draws and passes its own device, so the
+pixels never leave the GPU. After that, `mark_frame_available` announces each
+new frame.
+
+```rust ignore
+use incular::wgpu::{GpuDevice, external_texture, wgpu};
+
+let player = textures.register(2)?;
+player.set_external_texture(external_texture(
+    move |gpu: &GpuDevice, size: PhysicalSize| {
+        // Keep the texture and draw into it again while `gpu` and `size` stay.
+        let texture = gpu
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("player"),
+                size: wgpu::Extent3d {
+                    width: size.width,
+                    height: size.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .ok()?;
+        draw_frame(gpu.device(), gpu.queue(), texture.texture());
+        Some(texture)
+    },
+));
+// Later, for every new frame:
+player.mark_frame_available();
+```
+
+The `external_texture` example is a complete version with a shader.
+
+- **When it is asked.** For a frame that was announced since the last call,
+  when the size in device pixels changed, and for a new device. It runs on the
+  thread that renders the window, so it must not wait for the UI thread. It
+  may return a texture made elsewhere; keep a clone of the `GpuDevice` for that.
+- **Updating.** Return the same `GpuTexture` with new contents, or another
+  one. Work submitted to `gpu.queue()` runs in order with the renderer's.
+- **A lost device.** `GpuDevice::is_lost` turns true and its textures are no
+  longer drawn. A source that compares the device it is given with the one it
+  kept makes new textures when they differ.
+- **Freezing** copies the texture once, so a frozen `Texture` keeps its frame
+  even when the producer writes over it.
+- **From another thread,** give the producer `registration.notifier()` and a
+  [`UiDispatcher`](/docs/api/state/tasks), and call
+  `notifier.mark_frame_available()` in the dispatched callback.
+
+### Formats, alpha and cropping
+
+Textures are 2D, with one layer and one sample, in `Rgba8Unorm`, `Bgra8Unorm`
+or their sRGB variants. Colors are shown as they are encoded: an sRGB texture
+is not converted twice. That takes a view in another format, which GL and
+WebGL2 lack, so use a format without `Srgb` there. The first row is the top.
+
+`GpuTexture::with_alpha` says what the alpha channel means: `Premultiplied`
+(the default, as rendering leaves it), `Opaque` to ignore it, or `Straight`.
+`GpuTexture::cropped` shows a part of the texture, for example without a
+decoder's padding. Textures have one mip level here, so
+`FilterQuality::Medium` looks like `Low`.
+
+A texture that cannot be drawn gives a `GpuTextureError`. If a source returns
+a texture of another live device, the frame fails with
+`RendererError::ExternalTexture`, and the next frame is tried as usual.
+
+### Textures from outside `wgpu`
+
+`GpuDevice::open_shared_texture` opens the NT handle of a Direct3D 11 or 12
+texture without copying, which is how Windows decoders and capture APIs share
+frames. It works with the Direct3D 12 and Direct3D 11 renderers. Finish the
+producer's GPU work before you announce the frame.
+
+For other systems, wrap the platform's texture with
+`wgpu::Device::create_texture_from_hal` on `gpu.device()` (an `IOSurface` as a
+Metal texture, an `AHardwareBuffer` or a dma-buf as a Vulkan image) and pass
+it to `GpuDevice::import_texture`. Incular has no helper for these yet.
+
+### Which renderer
+
+Windows apps render with Direct3D 11 unless a feature asks for more. That
+build has no `wgpu` device: enable the `dx12` feature of `incular` to get one,
+or use `GpuDevice::d3d11_device` and `import_d3d11_texture`. Everything else
+renders with `wgpu`. `incular::wgpu::wgpu` is the version in use; add the same
+version to your `Cargo.toml` to turn on its features, such as `wgsl`.
+
+Related: [`Image`](/docs/api/content/image),
+[`Canvas`](/docs/api/painting/canvas),
+[Native views](/docs/api/platform/native-views).

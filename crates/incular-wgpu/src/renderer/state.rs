@@ -383,14 +383,12 @@ impl WgpuRenderer {
     }
     /// Creates an offscreen-only renderer for retained layer images. It
     /// does not open a native window or configure a swapchain.
-    #[cfg(not(incular_d3d11))]
     pub async fn new_headless() -> Result<Self, RendererError> {
         Self::new_headless_with_shared(SharedGpuContext::new_headless().await?).await
     }
 
     /// Creates an offscreen renderer sharing a device and its caches with
     /// other surfaces or offscreen renderers.
-    #[cfg(not(incular_d3d11))]
     pub async fn new_headless_with_shared(shared: SharedGpuContext) -> Result<Self, RendererError> {
         let device = shared.inner.device.clone();
         let queue = shared.inner.queue.clone();
@@ -405,7 +403,12 @@ impl WgpuRenderer {
         // Scene shaders already emit encoded working-space color. Unlike a
         // constrained surface, headless rendering can always avoid a second
         // sRGB encode by choosing the ordinary unorm attachment.
-        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let format = if cfg!(incular_d3d11) {
+            // The only format its readback knows.
+            wgpu::TextureFormat::Bgra8Unorm
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
         let alpha_plan = SurfaceAlphaPlan::select(
             TransparencyMode::Transparent,
             &[wgpu::CompositeAlphaMode::PreMultiplied],

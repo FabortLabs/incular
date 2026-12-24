@@ -249,7 +249,8 @@
       "incular-ios"
     ],
     "wgpu": [
-      "incular-wgpu"
+      "incular-wgpu",
+      "incular-external-texture-example"
     ],
     "winit": [
       "incular-desktop",

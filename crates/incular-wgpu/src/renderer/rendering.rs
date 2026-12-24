@@ -703,14 +703,14 @@ impl WgpuRenderer {
                     let _ = (clip, instances);
                     self.glyph_pipeline(*clear, *snapped)
                 }
-                DrawBatch::Images { filter, table, .. } => {
+                DrawBatch::Images { binding, table, .. } => {
                     if table.is_some() {
                         &self
                             .table_pipeline
                             .as_ref()
                             .expect("table supported")
                             .pipeline
-                    } else if filter.is_some() {
+                    } else if binding.filter().is_some() {
                         &self.filtered_image_pipeline
                     } else {
                         &self.image_pipeline
@@ -1013,7 +1013,7 @@ impl WgpuRenderer {
                     image,
                     sampling,
                     instances,
-                    filter,
+                    binding,
                     ..
                 } if !instances.is_empty() => {
                     let start = image_offset;
@@ -1051,14 +1051,23 @@ impl WgpuRenderer {
                         } else {
                             self.counters.fixed_image_draws += 1;
                         }
-                    } else if let Some(filter) = filter {
-                        pass.set_pipeline(self.filtered_image_pipeline.get_for(stenciled)?);
-                        pass.set_bind_group(0, &filter.binding, &[]);
                     } else {
-                        let Some(bind_group) = self.image_bind_group(*image, *sampling) else {
+                        let (pipeline, bind_group) = match binding {
+                            ImageBinding::Filtered(filter) => {
+                                (&self.filtered_image_pipeline, Some(&filter.binding))
+                            }
+                            ImageBinding::External(texture) => {
+                                (&self.image_pipeline, Some(texture.bind_group(*sampling)))
+                            }
+                            ImageBinding::Cached => (
+                                &self.image_pipeline,
+                                self.image_bind_group(*image, *sampling),
+                            ),
+                        };
+                        let Some(bind_group) = bind_group else {
                             continue;
                         };
-                        pass.set_pipeline(self.image_pipeline.get_for(stenciled)?);
+                        pass.set_pipeline(pipeline.get_for(stenciled)?);
                         pass.set_bind_group(0, bind_group, &[]);
                     }
                     if !quad_bound {

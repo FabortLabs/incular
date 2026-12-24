@@ -416,7 +416,7 @@ impl WgpuRenderer {
                 sampling,
                 clip,
                 instances,
-                filter,
+                binding,
                 ..
             } if visible(*clip) => {
                 let mut header = batch_header(2, *clip);
@@ -427,9 +427,10 @@ impl WgpuRenderer {
                             image.hash(hasher);
                             table.hash(hasher);
                             sampling.hash(hasher);
+                            let filter = binding.filter();
                             filter.is_some().hash(hasher);
-                            if let Some(filter) = filter {
-                                hasher.write(bytemuck::bytes_of(&filter.params));
+                            if let Some(params) = filter {
+                                hasher.write(bytemuck::bytes_of(params));
                             }
                         }
                         let mut draw = hasher.clone();

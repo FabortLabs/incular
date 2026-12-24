@@ -258,6 +258,7 @@ pub mod prelude {
         WindowLevel, WindowLifecycle, WindowObservedState, WindowOperation, WindowOptions,
         WindowOptionsError, WindowPlacement, WindowRequestedState,
     };
+    pub use incular_rendering::ExternalTexture;
     pub use incular_rendering::{
         ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush,
         Canvas, CanvasImagePaint, CanvasLayerPaint, ClipOp, ColorFilter, ColorMatrix, CornerRadii,
@@ -329,6 +330,7 @@ pub mod prelude {
     };
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;
     pub use incular_widgets::Property;
+    pub use incular_widgets::TextureFrameNotifier;
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::extensions::ExternalDropTarget;
     pub use incular_widgets::{

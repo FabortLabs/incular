@@ -36,6 +36,8 @@ mod driver_workarounds;
 mod effect_sampling;
 #[path = "elliptical_rrect_clip.rs"]
 mod elliptical_rrect_clip;
+#[path = "external_texture.rs"]
+mod external_texture;
 #[path = "flutter350_backdrop_source_layer.rs"]
 mod flutter350_backdrop_source_layer;
 #[path = "flutter350_canvas_arc.rs"]

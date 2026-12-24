@@ -55,6 +55,9 @@ The newer visual integration galleries are:
 
 - `canvas_layers` — direct `Canvas` commands, clips, transforms, generated
   images, paths, gradients, and a retained `CustomPaint` boundary.
+- `external_texture` — a wgpu render pass on the renderer's own device, shown
+  by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
+  Windows renderer uses wgpu.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.

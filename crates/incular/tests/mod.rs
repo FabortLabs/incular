@@ -14,6 +14,8 @@ mod control_interaction;
 mod direct_property_pixels;
 #[path = "external_data_transfer.rs"]
 mod external_data_transfer;
+#[path = "external_texture_widget.rs"]
+mod external_texture_widget;
 #[path = "facade_surface.rs"]
 mod facade_surface;
 #[path = "file_dialogs.rs"]

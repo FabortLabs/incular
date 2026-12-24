@@ -3,6 +3,7 @@ use crate::compositor::LayerId;
 use crate::effects::{
     BlendMode, BlurProfile, ColorFilter, DropShadowEffect, GaussianBlur, Morphology,
 };
+use crate::external_texture::ExternalTextureFrame;
 use crate::geometry::{RRect, RSuperellipse, RSuperellipsePrimitive};
 use crate::glyphs::GlyphRun;
 use crate::gradients::Brush;
@@ -237,6 +238,13 @@ pub enum PaintCommand {
     LayerImage {
         image: Arc<crate::LayerImageScene>,
         destination: Rect,
+    },
+    /// Draws the whole of a frame that already lives on the GPU. The
+    /// renderer asks its producer for the pixels when it draws.
+    ExternalTexture {
+        frame: ExternalTextureFrame,
+        destination: Rect,
+        sampling: ImageSampling,
     },
     GlyphRun {
         run: Arc<GlyphRun>,
@@ -2609,6 +2617,20 @@ impl Canvas {
             sampling,
             is_anti_alias,
             opacity,
+        });
+    }
+
+    /// Draws a frame that already lives on the GPU over `destination`.
+    pub fn external_texture(
+        &mut self,
+        frame: ExternalTextureFrame,
+        destination: Rect,
+        sampling: ImageSampling,
+    ) {
+        self.list.push(PaintCommand::ExternalTexture {
+            frame,
+            destination,
+            sampling,
         });
     }
     pub fn glyph_run(&mut self, run: Arc<GlyphRun>, color: Color) {

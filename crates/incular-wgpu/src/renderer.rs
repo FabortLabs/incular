@@ -10,6 +10,8 @@ use clip_coverage::StencilPass;
 pub(crate) use clip_coverage::WindowStencil;
 mod effect_damage;
 mod effects;
+mod external_textures;
+use external_textures::Placement;
 mod frame;
 mod frame_budget;
 mod frame_commands;

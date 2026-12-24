@@ -66,6 +66,12 @@ with the source opacity. Interpolation is premultiplied per vertex.
 those colors. `draw_linear_gradient_vertices` is the linear shortcut. Add per-vertex shader coordinates with `with_texture_coordinates`;
 otherwise the vertex positions are used.
 
+`PaintCommand::ExternalTexture` draws a frame that already lives on the GPU.
+Its `ExternalTexture` is an opaque producer: this crate only passes the
+renderer's `ExternalTextureBackend` through and counts announced frames. The
+renderer asks the producer for its pixels when it draws the command, so a new
+frame needs a new recording of that picture and nothing else.
+
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and
 clips change independently, and flattening produces only the transient ordered

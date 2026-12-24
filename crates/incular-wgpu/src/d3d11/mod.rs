@@ -175,5 +175,6 @@ impl Device {
 }
 
 mod capture;
+mod external;
 
 pub(crate) mod shaders;

@@ -2518,6 +2518,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-external-texture-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "wgpu",
+]
+
+[[package]]
 name = "incular-flutter-widgets-gallery-example"
 version = "0.1.6"
 dependencies = [

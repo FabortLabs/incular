@@ -1110,6 +1110,8 @@ pub(crate) struct SharedGpuContextInner {
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
+    /// The same device as external texture sources see it.
+    pub(crate) gpu: crate::GpuDevice,
     pub(crate) device_generation: u64,
     /// Shared pipeline sets by surface format: one entry per configured
     /// format, created once on first renderer init and never evicted.
@@ -1143,6 +1145,12 @@ pub(crate) struct SharedGpuContextInner {
     /// Bytes written for retained device-level textures (images, gradient
     /// LUTs). These uploads happen once per resource rather than per frame.
     pub(crate) texture_upload_bytes: std::sync::atomic::AtomicU64,
+}
+impl Drop for SharedGpuContextInner {
+    fn drop(&mut self) {
+        // Every renderer of the device is gone.
+        self.gpu.retire();
+    }
 }
 pub(crate) struct SharedGpuResources {
     governor: governor::Governor,
@@ -1457,6 +1465,12 @@ impl SharedGpuContext {
         Ok(Self::from_device(instance, adapter, device, queue))
     }
 
+    #[cfg(incular_d3d11)]
+    pub(crate) async fn new_headless() -> Result<Self, RendererError> {
+        let (instance, adapter, device, queue) = crate::d3d11::open_device()?;
+        Ok(Self::from_device(instance, adapter, device, queue))
+    }
+
     /// A GPU context for offscreen recording without a native display surface.
     #[cfg(not(incular_d3d11))]
     pub(crate) async fn new_headless() -> Result<Self, RendererError> {
@@ -1581,6 +1595,7 @@ impl SharedGpuContext {
                 renderer_tickets: Arc::new(()),
                 instance,
                 adapter,
+                gpu: crate::GpuDevice::new(&device, &queue),
                 device,
                 queue,
                 device_generation: 1,
@@ -1604,6 +1619,13 @@ impl SharedGpuContext {
             }),
         }
     }
+    /// The device and queue of this context, as sources of external textures
+    /// are given them.
+    #[must_use]
+    pub fn gpu(&self) -> &crate::GpuDevice {
+        &self.inner.gpu
+    }
+
     /// Creates a renderer for one additional native surface without creating a
     /// second device context.
     pub async fn create_renderer(

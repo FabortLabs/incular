@@ -271,6 +271,7 @@ impl ClipRun {
                 | PaintCommand::Border { .. }
                 | PaintCommand::Image { .. }
                 | PaintCommand::LayerImage { .. }
+                | PaintCommand::ExternalTexture { .. }
                 | PaintCommand::TintedAtlasSprite { .. }
                 | PaintCommand::GlyphRun { .. }
                 | PaintCommand::ClearGlyphRun { .. }
