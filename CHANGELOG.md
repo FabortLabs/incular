@@ -312,6 +312,29 @@ a version and date when publishing.
   have Flutter's colours, centred labels clipped to their node, and a disc
   where the pointer went down.
 
+- `incular-runtime`: debug builds, and release builds with `devtools`, answer
+  Flutter's named service extensions through
+  `Application::call_service_extension`. `on_service_event` reports their
+  changes, and `register_service_extension` adds an application's own. With
+  `devtools`, `Application::widget_inspector_service` and the `inspector.*`
+  extensions browse, select and edit the live widget tree.
+- `Application::reassemble` is available in debug and `devtools` builds, not only
+  with `hot-reload`.
+- `incular-widgets`: debug dumps of the element, render and layer trees in
+  Flutter's layout. Size diagnostics (`set_debug_paint_size`) draw the green
+  axis guides of every visible sliver.
+- `incular-core`: `FlutterError::set_error_presenter`, `DiagnosticsNode::name`
+  and `DiagnosticsNode::is_filtered`.
+- `incular-image`: `ImageStreamCompleter::fail_with_stack` and
+  `ImageStream::error_stack`. `precache_image` passes the stack trace to its
+  error handler, or to the framework report.
+- Password fields on phones show the last typed character for a moment unless the
+  system turns that off, now also on iOS and in phone browsers. Turning it off
+  hides a visible character at the next cursor tick.
+- `WindowRegistry` implements `Default`: a registry without windowing, which
+  lists no windows and refuses to open one with `WindowOpenError::Unsupported`.
+- `PlatformViewController::dispose` returns `false` if the view was already gone.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
@@ -401,6 +424,29 @@ a version and date when publishing.
   `DeviceLost`. A shell then calls `HostSurface::detach` for every window,
   drops its `SharedGpuContext`, and gives each window a renderer of a new one
   with `HostSurface::attach`.
+
+- **Breaking (`incular-widgets`):** a `View` below another explicit `View`
+  reports a framework build error instead of being accepted as a scope. Open a
+  side view with `ViewAnchor::with_view`, or drop the inner `View`. Debug
+  builds also reject a `CompositedTransformFollower` between an
+  `OverlayPortal::overlay_child_layout_builder` portal and its overlay, with
+  `TreeError::LayoutDiagnostics`: move the follower out of that path, or
+  position the overlay from the layout info.
+- **Breaking (`incular-widgets`, `incular-semantics`):** the semantic node of a
+  text editor no longer lists `SemanticActionKind::Focus`; Material's text
+  field offers it instead, as in Flutter. Assistive technology can still focus
+  a bare editor. Check with `SemanticNode::supports_action` instead of reading
+  `actions`. `SemanticState` has the new public field `implicit_focus`.
+- **Breaking (`incular-image`):** `ImageErrorListener` and the closures given to
+  `set_unhandled_error_reporter` take the stack trace of the failure as a
+  second argument, `Option<Rc<str>>`. Change `|error| …` to `|error, _| …`.
+- **Breaking (`incular-mobile`):** `MobileEnvironment::briefly_show_password` is
+  an `Option<bool>`; `None` means that the system has no such setting. Change
+  `true` to `Some(true)` and `false` to `Some(false)`.
+- **Breaking (`incular-devtools-protocol`):** the protocol version is 6, with the
+  new `RequestMethod::CallServiceExtension`, `ResponsePayload::ServiceExtension`
+  and `TargetEvent::ServiceEvent`. Add arms for them to exhaustive matches, and
+  update the application and DevTools together.
 
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.
