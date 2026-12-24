@@ -1148,6 +1148,7 @@ impl DesktopHost {
         self.windows.insert(
             native_id,
             NativeWindowState {
+                last_frame_error: None,
                 presentation_visible: options.visible,
                 transient_bounds_published: false,
                 scene_beside_popups: incular_rendering::DisplayList::default(),
@@ -1801,6 +1802,7 @@ impl DesktopHost {
                 let Some(state) = self.windows.get_mut(&native_id) else {
                     return;
                 };
+                state.last_frame_error = None;
                 // Nor is an unchanged owner drawn again with its popups.
                 let parent_list = if shows_popups {
                     let scene = parent_list.published_after(&state.scene_beside_popups);
@@ -1837,17 +1839,24 @@ impl DesktopHost {
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
-                eprintln!("Incular runtime error: {error:?}");
-                self.application
-                    .fail_simulation_frame(id, format!("{error:?}"));
-                #[cfg(feature = "devtools")]
-                let _ =
-                    self.devtools_state
-                        .push_frame(incular_devtools_protocol::TargetEvent::Log {
+                let message = format!("{error:?}");
+                self.application.fail_simulation_frame(id, message.clone());
+                // The frame is tried again and fails the same way until the
+                // application changes, so say so once.
+                let repeated = self.windows.get_mut(&native_id).is_some_and(|state| {
+                    state.last_frame_error.replace(message.clone()).as_ref() == Some(&message)
+                });
+                if !repeated {
+                    eprintln!("Incular runtime error: {message}");
+                    #[cfg(feature = "devtools")]
+                    let _ = self.devtools_state.push_frame(
+                        incular_devtools_protocol::TargetEvent::Log {
                             level: "error".into(),
                             target: "incular::runtime".into(),
-                            message: format!("{error:?}"),
-                        });
+                            message,
+                        },
+                    );
+                }
             }
         }
         self.sync_window_accessibility(id, native_id);

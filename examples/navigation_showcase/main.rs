@@ -2,7 +2,10 @@
 use incular::material::RawMaterialButton;
 use incular::prelude::*;
 use incular::time::Instant;
-use incular::widgets::internal::{OpacityController, TranslationController};
+use incular::widgets::{
+    StackFit,
+    internal::{OpacityController, TranslationController},
+};
 use std::time::Duration;
 
 fn page(title: &str, color: Color) -> Widget {

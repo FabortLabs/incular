@@ -19,6 +19,10 @@ ImageMagick's `import` on the X display in `$DISPLAY` (Xvfb in CI) for Linux,
 needs `swiftc` and the Screen Recording permission). Browser screenshots come
 from scripts/web-smoke.py.
 
+An example fails when it exits, shows a blank window, panics or logs an error
+report of the framework. Without `--release` the framework also checks its
+debug assertions and reports layouts that overflow.
+
 Screenshots and logs land in `--out` (default
 target/incular/screenshots/<platform>). Every example is attempted; the exit
 status is non-zero when any failed, and a Markdown summary is appended to
@@ -107,6 +111,10 @@ print(window[kCGWindowNumber as String]!)
 # Log lines that name a failure. "terminating app" is AppKit's line with an
 # uncaught NSException's name and reason.
 PROBLEM_WORDS = ("panicked", "fatal", "error", "unsatisfiedlink", "terminating app")
+# What a report from the framework starts with. The app survives these, and
+# often shows a normal first frame, so the log is the only sign. Most are
+# checked only in builds with debug assertions.
+REPORTS = ("Exception caught by", "Another exception was thrown", "Incular runtime error")
 # Prefixes the lines run_desktop appends to an example's log.
 RUNNER_NOTE = "screenshots.py:"
 # Prefixes the line describing the captured windows, reported for blank
@@ -208,6 +216,21 @@ def first_problem(log: Path) -> str | None:
             return line.strip()[:240]
     notes = [line for line in lines if line.startswith(RUNNER_NOTE)]
     return notes[-1][:240] if notes else None
+
+
+def framework_report(log: Path) -> str | None:
+    """What the framework reported in the log, if anything: the line with
+    the marker and the ones that say what happened."""
+    if not log.is_file():
+        return None
+    lines = [
+        line.strip(" \u2550\u2561\u255e")
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
+    ]
+    for index, line in enumerate(lines):
+        if any(report.lower() in line.lower() for report in REPORTS):
+            return " ".join(lines[index : index + 3])[:240]
+    return None
 
 
 def escape(message: str) -> str:
@@ -384,6 +407,8 @@ def main() -> int:
         # frame, alive.
         if outcome == "ok" and "panicked" in problem:
             outcome = "panicked"
+        if outcome == "ok" and (report := framework_report(log)):
+            outcome, problem = "reported an error", report
         if colors >= 0:
             outcome += f" ({colors} colors)"
         results.append((name, outcome, time.monotonic() - started, problem))

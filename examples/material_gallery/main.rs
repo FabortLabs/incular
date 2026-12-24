@@ -21,7 +21,7 @@ use incular::prelude::{
     ListView, MainAxisSize, Positioned, Row, Signal, Size, SizedBox, Stack, Text, Widget,
     WindowOptions,
 };
-use incular::widgets::internal::TextEditingController;
+use incular::widgets::{Wrap, internal::TextEditingController};
 
 fn heading(text: impl Into<String>, theme: &ThemeData) -> Widget {
     Text::new(text)
