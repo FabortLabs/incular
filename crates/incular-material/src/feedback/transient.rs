@@ -152,7 +152,6 @@ impl SnackBarAction {
 
 impl From<SnackBarAction> for Widget {
     fn from(value: SnackBarAction) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&current_control_theme(context))
         }))
@@ -349,7 +348,6 @@ impl SnackBar {
 
 impl From<SnackBar> for Widget {
     fn from(value: SnackBar) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&current_control_theme(context))
         }))
@@ -721,7 +719,6 @@ impl Tooltip {
 
 impl From<Tooltip> for Widget {
     fn from(value: Tooltip) -> Self {
-        let value = Rc::new(value);
         Widget::stateful_builder(value.controller.revision.clone(), move |context| {
             let platform = crate::material_theme::Theme::of_shared(context)
                 .map(|theme| theme.core().platform)

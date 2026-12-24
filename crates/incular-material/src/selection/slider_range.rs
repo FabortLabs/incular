@@ -402,9 +402,8 @@ impl Slider {
 
 impl From<Slider> for Widget {
     fn from(value: Slider) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
-            let value = value.as_ref().clone();
+            let value = value.clone();
             let step = value
                 .divisions
                 .map(|divisions| (value.max - value.min) / divisions.max(1) as f32)

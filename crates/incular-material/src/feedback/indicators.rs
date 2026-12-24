@@ -154,7 +154,6 @@ impl LinearProgressIndicator {
 
 impl From<LinearProgressIndicator> for Widget {
     fn from(value: LinearProgressIndicator) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(context, &current_control_theme(context))
         }))

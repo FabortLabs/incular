@@ -4,7 +4,6 @@ use crate::{ControlTheme, progress};
 use incular_semantics::{Role as SemanticRole, SemanticState};
 use incular_widgets::{Widget, internal::ExplicitSemantics};
 use smart_default::SmartDefault;
-use std::rc::Rc;
 use typed_builder::TypedBuilder;
 
 #[derive(Clone, TypedBuilder, SmartDefault)]
@@ -140,7 +139,6 @@ impl Root {
 
 impl From<Root> for Widget {
     fn from(value: Root) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)

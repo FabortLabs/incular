@@ -150,7 +150,6 @@ const BADGE_LARGE_SIZE: f32 = 16.0;
 
 impl From<Badge> for Widget {
     fn from(value: Badge) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let surfaces = context.depend_on_shared::<SurfaceComponentThemes>();
             value.build_with_theme(
@@ -476,7 +475,6 @@ impl ListTile {
 
 impl From<ListTile> for Widget {
     fn from(value: ListTile) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let content = context.depend_on_shared::<ContentComponentThemes>();
             value.build_with_theme(
@@ -601,7 +599,6 @@ macro_rules! toggle_list_tile {
 
         impl From<$name> for Widget {
             fn from(value: $name) -> Self {
-                let value = Rc::new(value);
                 Widget::from(incular_widgets::Builder::new(move |context| {
                     value.build(&current_control_theme(context))
                 }))
@@ -811,7 +808,6 @@ impl<T: PartialEq + Clone + 'static> RadioListTile<T> {
 
 impl<T: PartialEq + Clone + 'static> From<RadioListTile<T>> for Widget {
     fn from(value: RadioListTile<T>) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&current_control_theme(context))
         }))

@@ -105,19 +105,19 @@ impl IconButton {
 
     #[must_use]
     pub fn style(mut self, value: ButtonStyle) -> Self {
-        self.spec = self.spec.clone().style(value);
+        self.spec = self.spec.style(value);
         self
     }
 
     #[must_use]
     pub fn enabled(mut self, value: bool) -> Self {
-        self.spec = self.spec.clone().enabled(value);
+        self.spec = self.spec.enabled(value);
         self
     }
 
     #[must_use]
     pub fn on_click(mut self, callback: impl Fn() + 'static) -> Self {
-        self.spec = self.spec.clone().on_click(callback);
+        self.spec = self.spec.on_click(callback);
         self
     }
 
@@ -128,13 +128,13 @@ impl IconButton {
 
     #[must_use]
     pub fn focusable_when_disabled(mut self, value: bool) -> Self {
-        self.spec = self.spec.clone().focusable_when_disabled(value);
+        self.spec = self.spec.focusable_when_disabled(value);
         self
     }
 
     #[must_use]
     pub fn loading(mut self, value: bool) -> Self {
-        self.spec = self.spec.clone().loading(value);
+        self.spec = self.spec.loading(value);
         self
     }
 }
@@ -296,7 +296,7 @@ impl FloatingActionButton {
 
     #[must_use]
     pub fn style(mut self, value: ButtonStyle) -> Self {
-        self.spec = self.spec.clone().style(value);
+        self.spec = self.spec.style(value);
         self
     }
 
@@ -314,13 +314,13 @@ impl FloatingActionButton {
 
     #[must_use]
     pub fn enabled(mut self, value: bool) -> Self {
-        self.spec = self.spec.clone().enabled(value);
+        self.spec = self.spec.enabled(value);
         self
     }
 
     #[must_use]
     pub fn on_click(mut self, callback: impl Fn() + 'static) -> Self {
-        self.spec = self.spec.clone().on_click(callback);
+        self.spec = self.spec.on_click(callback);
         self
     }
 
@@ -331,13 +331,13 @@ impl FloatingActionButton {
 
     #[must_use]
     pub fn focusable_when_disabled(mut self, value: bool) -> Self {
-        self.spec = self.spec.clone().focusable_when_disabled(value);
+        self.spec = self.spec.focusable_when_disabled(value);
         self
     }
 
     #[must_use]
     pub fn loading(mut self, value: bool) -> Self {
-        self.spec = self.spec.clone().loading(value);
+        self.spec = self.spec.loading(value);
         self
     }
 

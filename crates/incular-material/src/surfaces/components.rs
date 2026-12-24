@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use super::Material;
 use crate::material_theme::{
     ComponentThemeData, SurfaceComponentThemes, helpers::finite_non_negative,
@@ -318,7 +316,6 @@ impl Card {
 
 impl From<Card> for Widget {
     fn from(value: Card) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let surfaces = context.depend_on_shared::<SurfaceComponentThemes>();
             value.build(
@@ -426,7 +423,6 @@ impl Default for Divider {
 
 impl From<Divider> for Widget {
     fn from(value: Divider) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let surfaces = context.depend_on_shared::<SurfaceComponentThemes>();
             value.build(
@@ -532,7 +528,6 @@ impl Default for VerticalDivider {
 
 impl From<VerticalDivider> for Widget {
     fn from(value: VerticalDivider) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let surfaces = context.depend_on_shared::<SurfaceComponentThemes>();
             value.build(

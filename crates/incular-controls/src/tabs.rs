@@ -177,7 +177,6 @@ impl Tab {
 }
 impl From<Tab> for Widget {
     fn from(value: Tab) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             tab_with_context(context, &value)
         }))

@@ -117,7 +117,6 @@ impl Switch {
 
 impl From<Switch> for Widget {
     fn from(value: Switch) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let (theme, selection) = super::resolved_control_theme(context);
             let inherited = selection.as_ref().map(|selection| &selection.switch_theme);

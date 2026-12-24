@@ -345,7 +345,6 @@ impl Default for BottomAppBar {
 
 impl From<BottomAppBar> for Widget {
     fn from(value: BottomAppBar) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let navigation = context.depend_on_shared::<NavigationComponentThemes>();
             value.build_with_theme(

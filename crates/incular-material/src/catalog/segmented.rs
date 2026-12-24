@@ -319,7 +319,6 @@ impl ToggleButtons {
 
 impl From<ToggleButtons> for Widget {
     fn from(buttons: ToggleButtons) -> Self {
-        let buttons = Rc::new(buttons);
         incular_widgets::Builder::new(move |context| {
             let theme = theme_of(context);
             let scheme = &theme.core().color_scheme;

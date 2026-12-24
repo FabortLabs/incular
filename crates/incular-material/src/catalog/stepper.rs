@@ -129,7 +129,6 @@ impl Stepper {
 
 impl From<Stepper> for Widget {
     fn from(stepper: Stepper) -> Self {
-        let stepper = Rc::new(stepper);
         incular_widgets::Builder::new(move |context| {
             let theme = theme_of(context);
             match stepper.stepper_type {

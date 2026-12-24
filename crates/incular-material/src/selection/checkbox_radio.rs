@@ -372,7 +372,6 @@ impl<T: Clone + PartialEq + 'static> From<Radio<T>> for Widget {
                 )
             });
         }
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let (theme, selection) = super::resolved_control_theme(context);
             value.build_with_group(

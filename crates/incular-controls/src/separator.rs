@@ -4,7 +4,6 @@
 use crate::ControlTheme;
 use incular_widgets::{Container, Widget};
 use smart_default::SmartDefault;
-use std::rc::Rc;
 use typed_builder::TypedBuilder;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,7 +64,6 @@ impl Separator {
 }
 impl From<Separator> for Widget {
     fn from(value: Separator) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)

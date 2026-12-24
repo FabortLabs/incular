@@ -99,7 +99,6 @@ pub(crate) fn editable_query_surface(
 
 impl From<Root> for Widget {
     fn from(value: Root) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&crate::theme::current_control_theme(context))
         }))

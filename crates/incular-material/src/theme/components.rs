@@ -397,21 +397,21 @@ impl TextTheme {
 
     #[must_use]
     pub fn merge(mut self, other: &Self) -> Self {
-        self.display_large = self.display_large.clone().merge(&other.display_large);
-        self.display_medium = self.display_medium.clone().merge(&other.display_medium);
-        self.display_small = self.display_small.clone().merge(&other.display_small);
-        self.headline_large = self.headline_large.clone().merge(&other.headline_large);
-        self.headline_medium = self.headline_medium.clone().merge(&other.headline_medium);
-        self.headline_small = self.headline_small.clone().merge(&other.headline_small);
-        self.title_large = self.title_large.clone().merge(&other.title_large);
-        self.title_medium = self.title_medium.clone().merge(&other.title_medium);
-        self.title_small = self.title_small.clone().merge(&other.title_small);
-        self.body_large = self.body_large.clone().merge(&other.body_large);
-        self.body_medium = self.body_medium.clone().merge(&other.body_medium);
-        self.body_small = self.body_small.clone().merge(&other.body_small);
-        self.label_large = self.label_large.clone().merge(&other.label_large);
-        self.label_medium = self.label_medium.clone().merge(&other.label_medium);
-        self.label_small = self.label_small.clone().merge(&other.label_small);
+        self.display_large = self.display_large.merge(&other.display_large);
+        self.display_medium = self.display_medium.merge(&other.display_medium);
+        self.display_small = self.display_small.merge(&other.display_small);
+        self.headline_large = self.headline_large.merge(&other.headline_large);
+        self.headline_medium = self.headline_medium.merge(&other.headline_medium);
+        self.headline_small = self.headline_small.merge(&other.headline_small);
+        self.title_large = self.title_large.merge(&other.title_large);
+        self.title_medium = self.title_medium.merge(&other.title_medium);
+        self.title_small = self.title_small.merge(&other.title_small);
+        self.body_large = self.body_large.merge(&other.body_large);
+        self.body_medium = self.body_medium.merge(&other.body_medium);
+        self.body_small = self.body_small.merge(&other.body_small);
+        self.label_large = self.label_large.merge(&other.label_large);
+        self.label_medium = self.label_medium.merge(&other.label_medium);
+        self.label_small = self.label_small.merge(&other.label_small);
         self
     }
 

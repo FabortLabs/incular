@@ -256,9 +256,8 @@ impl<T> DropdownButton<T> {
 
 impl<T: Clone + PartialEq + 'static> From<DropdownButton<T>> for Widget {
     fn from(value: DropdownButton<T>) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
-            let value: &DropdownButton<T> = value.as_ref();
+            let value = &value;
             let enabled = value.on_changed.is_some() && !value.items.is_empty();
             let selected = value.value.as_ref().and_then(|selected| {
                 value
@@ -754,7 +753,6 @@ impl<T> DropdownMenu<T> {
 
 impl<T: Clone + PartialEq + 'static> From<DropdownMenu<T>> for Widget {
     fn from(value: DropdownMenu<T>) -> Self {
-        let value = Rc::new(value);
         Widget::stateful_builder(value.revision.clone(), move |context| value.build(context))
     }
 }

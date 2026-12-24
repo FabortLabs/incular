@@ -192,7 +192,6 @@ impl Default for SearchBar {
 
 impl From<SearchBar> for Widget {
     fn from(bar: SearchBar) -> Self {
-        let bar = Rc::new(bar);
         incular_widgets::Builder::new(move |context| {
             let theme = theme_of(context);
             let scheme = &theme.core().color_scheme;
@@ -370,7 +369,6 @@ impl SearchAnchor {
 
 impl From<SearchAnchor> for Widget {
     fn from(anchor: SearchAnchor) -> Self {
-        let anchor = Rc::new(anchor);
         Widget::stateful_builder(anchor.controller.revision.cell(), move |context| {
             let controller = anchor.controller.clone();
             let theme = theme_of(context);

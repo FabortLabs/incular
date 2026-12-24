@@ -327,7 +327,6 @@ impl DataTable {
 
 impl From<DataTable> for Widget {
     fn from(table: DataTable) -> Self {
-        let table = Rc::new(table);
         incular_widgets::Builder::new(move |context| build_table(&table, &theme_of(context))).into()
     }
 }

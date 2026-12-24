@@ -142,6 +142,14 @@ impl Button {
         self
     }
 
+    /// Like [`Self::on_click`] for a callback that is shared already.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn on_click_shared(mut self, on_click: Rc<dyn Fn()>) -> Self {
+        self.on_click = Some(on_click);
+        self
+    }
+
     /// Builds the styled widget tree using the provided or default theme.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
@@ -247,7 +255,7 @@ impl Button {
         &self,
         theme: &ControlTheme,
         state: ControlState,
-        ink: &InkFade,
+        ink: &Rc<InkFade>,
         splashes: &InkSplashes,
         events: Vec<ActionInkEvent>,
     ) -> Widget {
@@ -757,55 +765,48 @@ preset_button!(
         .height(28.0)
 );
 
+/// The key of a button's content in its ink stack.
+const CONTENT_KEY: u64 = 0;
+
 /// The fade of a button's ink overlay: Flutter's `InkHighlight` alpha
 /// animation. It runs on a frame-scheduler [`Ticker`] only while a fade is in
 /// progress and rebuilds the presentation through the interaction revision,
 /// so a resting button adds nothing to a frame.
-/// The key of a button's content in its ink stack.
-const CONTENT_KEY: u64 = 0;
-
 struct InkFade {
     /// The color the last build asked for.
     target: Cell<Option<Color>>,
-    fade: Rc<FadeState>,
-    ticker: Rc<RefCell<Option<Ticker>>>,
-}
-
-struct FadeState {
     from: Cell<Color>,
     to: Cell<Color>,
     current: Cell<Color>,
     duration: Cell<Duration>,
     revision: Rc<Cell<u64>>,
+    ticker: RefCell<Option<Ticker>>,
 }
 
 impl InkFade {
-    fn new(revision: Rc<Cell<u64>>) -> Self {
-        Self {
+    fn new(revision: Rc<Cell<u64>>) -> Rc<Self> {
+        Rc::new(Self {
             target: Cell::new(None),
-            fade: Rc::new(FadeState {
-                from: Cell::new(Color::TRANSPARENT),
-                to: Cell::new(Color::TRANSPARENT),
-                current: Cell::new(Color::TRANSPARENT),
-                duration: Cell::new(Duration::ZERO),
-                revision,
-            }),
-            ticker: Rc::new(RefCell::new(None)),
-        }
+            from: Cell::new(Color::TRANSPARENT),
+            to: Cell::new(Color::TRANSPARENT),
+            current: Cell::new(Color::TRANSPARENT),
+            duration: Cell::new(Duration::ZERO),
+            revision,
+            ticker: RefCell::new(None),
+        })
     }
 
     /// The overlay to paint this build while fading towards `target` over
     /// `duration`. The first build shows the target at once.
-    fn follow(&self, target: Color, duration: Duration) -> Color {
-        let fade = &self.fade;
+    fn follow(self: &Rc<Self>, target: Color, duration: Duration) -> Color {
         match self.target.replace(Some(target)) {
-            None => fade.current.set(target),
+            None => self.current.set(target),
             Some(previous) if previous != target => {
-                fade.from.set(fade.current.get());
-                fade.to.set(target);
-                fade.duration.set(duration);
+                self.from.set(self.current.get());
+                self.to.set(target);
+                self.duration.set(duration);
                 if duration.is_zero() || incular_widgets::disable_animations() {
-                    fade.current.set(target);
+                    self.current.set(target);
                     self.stop();
                 } else {
                     self.start();
@@ -813,15 +814,14 @@ impl InkFade {
             }
             Some(_) => {}
         }
-        fade.current.get()
+        self.current.get()
     }
 
     /// Starts (or restarts) the fade from the next frame.
-    fn start(&self) {
+    fn start(self: &Rc<Self>) {
         let mut slot = self.ticker.borrow_mut();
         let ticker = slot.get_or_insert_with(|| {
-            let fade = Rc::downgrade(&self.fade);
-            let own = Rc::downgrade(&self.ticker);
+            let fade = Rc::downgrade(self);
             Ticker::new(move |elapsed| {
                 let Some(fade) = fade.upgrade() else {
                     return;
@@ -835,8 +835,7 @@ impl InkFade {
                 fade.current.set(fade.from.get().lerp(&fade.to.get(), t));
                 fade.revision.set(fade.revision.get().wrapping_add(1));
                 if t >= 1.0
-                    && let Some(own) = own.upgrade()
-                    && let Ok(slot) = own.try_borrow()
+                    && let Ok(slot) = fade.ticker.try_borrow()
                     && let Some(ticker) = slot.as_ref()
                 {
                     ticker.stop();

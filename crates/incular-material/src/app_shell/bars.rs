@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use super::vocabulary::K_TOOLBAR_HEIGHT;
 use crate::material_theme::{
     ComponentThemeData, NavigationComponentThemes, Theme, ThemeData, helpers::finite_non_negative,
@@ -392,7 +390,6 @@ impl AppBar {
 
 impl From<AppBar> for Widget {
     fn from(value: AppBar) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let navigation = context.depend_on_shared::<NavigationComponentThemes>();
             let theme_data = Theme::of_shared(context);
@@ -742,7 +739,6 @@ impl Default for SliverAppBar {
 
 impl From<SliverAppBar> for Widget {
     fn from(value: SliverAppBar) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&current_control_theme(context))
         }))
@@ -1053,7 +1049,6 @@ impl MultiChildLayoutDelegate for ScaffoldLayoutDelegate {
 
 impl From<Scaffold> for Widget {
     fn from(value: Scaffold) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(context, &current_control_theme(context))
         }))

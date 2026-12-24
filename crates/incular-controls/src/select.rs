@@ -161,7 +161,6 @@ impl Item {
 }
 impl From<Item> for Widget {
     fn from(value: Item) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             item_with_context(context, &value)
         }))

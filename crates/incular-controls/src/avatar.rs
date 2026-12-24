@@ -5,7 +5,6 @@ use incular_config::Alignment;
 use incular_semantics::{Role as SemanticRole, SemanticState};
 use incular_widgets::internal::ExplicitSemantics;
 use incular_widgets::{Border, BorderRadius, BoxDecoration, ClipOval, Container, Text, Widget};
-use std::rc::Rc;
 use typed_builder::TypedBuilder;
 
 #[derive(Clone, Default, TypedBuilder)]
@@ -112,7 +111,6 @@ impl Root {
 
 impl From<Root> for Widget {
     fn from(value: Root) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)

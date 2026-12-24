@@ -3,7 +3,7 @@
 use super::input::{InputDecoration, InputDecorationThemeData, InputDecorator};
 use crate::{IconAndInputThemes, TextInputAction, TextInputType};
 use incular_config::TextDirection;
-use incular_controls::{ControlTheme, TextFieldStyle};
+use incular_controls::{ControlTheme, TextFieldStyle, current_control_theme};
 use incular_core::{Color, Size};
 use incular_text::{TextAlign, TextEditingValue, TextSelection, TextStyle};
 use incular_widgets::internal::{SelectionAreaController, TextEditingController, observe_taps};
@@ -880,7 +880,7 @@ impl From<TextField> for Widget {
         // A field without a node of the application keeps its own for as long as
         // it is mounted, so a parent that rebuilds it does not take its focus.
         Widget::with_mounted_value(FocusNode::new, move |own_node, context| {
-            let theme = context.depend_on::<ControlTheme>().unwrap_or_default();
+            let theme = current_control_theme(context);
             let node = value.focus_node.as_ref().unwrap_or(own_node);
             value.build(context, &theme, node)
         })

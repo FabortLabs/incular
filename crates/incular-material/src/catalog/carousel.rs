@@ -124,7 +124,6 @@ impl CarouselView {
 impl From<CarouselView> for Widget {
     fn from(view: CarouselView) -> Self {
         view.controller.item_extent.set(view.item_extent);
-        let view = Rc::new(view);
         incular_widgets::Builder::new(move |context| {
             let theme = theme_of(context);
             let scheme = &theme.core().color_scheme;

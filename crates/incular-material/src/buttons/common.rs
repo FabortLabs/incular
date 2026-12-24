@@ -16,6 +16,7 @@ pub(super) struct ButtonSpec {
     pub(super) label: Option<String>,
     pub(super) icon: Option<Widget>,
     pub(super) child: Option<Widget>,
+    /// Replaces the visible label for assistive technology.
     pub(super) semantic_label: Option<String>,
     pub(super) style: incular_controls::ButtonStyle,
     pub(super) enabled: bool,
@@ -26,11 +27,10 @@ pub(super) struct ButtonSpec {
 
 impl ButtonSpec {
     pub(super) fn label(kind: ButtonKind, label: impl Into<String>) -> Self {
-        let label = label.into();
         Self {
             kind,
-            semantic_label: Some(label.clone()),
-            label: Some(label),
+            semantic_label: None,
+            label: Some(label.into()),
             icon: None,
             child: None,
             style: incular_controls::ButtonStyle::new(),
@@ -57,11 +57,10 @@ impl ButtonSpec {
     }
 
     pub(super) fn set_label(mut self, label: impl Into<String>) -> Self {
-        let label = label.into();
-        self.label = Some(label.clone());
+        self.label = Some(label.into());
         self.child = None;
         self.icon = None;
-        self.semantic_label = Some(label);
+        self.semantic_label = None;
         self
     }
 
@@ -106,6 +105,11 @@ impl ButtonSpec {
     pub(super) fn on_click(mut self, callback: impl Fn() + 'static) -> Self {
         self.on_click = Some(Rc::new(callback));
         self
+    }
+
+    /// The label assistive technology reads.
+    pub(super) fn spoken_label(&self) -> Option<&String> {
+        self.semantic_label.as_ref().or(self.label.as_ref())
     }
 
     fn resolve_style(&self, theme: &ThemeData) -> incular_controls::ButtonStyle {
@@ -186,11 +190,11 @@ impl ButtonSpec {
             .loading(self.loading);
 
         if let Some(callback) = self.on_click.clone() {
-            button = button.on_click(move || callback());
+            button = button.on_click_shared(callback);
         }
 
         let mut widget = button.build_shared(controls_theme);
-        if let Some(label) = self.semantic_label.as_ref() {
+        if let Some(label) = self.spoken_label() {
             widget = widget.accessibility_label(label.clone());
         }
         match constraints {
@@ -202,18 +206,17 @@ impl ButtonSpec {
     }
 
     pub(super) fn into_widget(self) -> Widget {
-        let spec = Rc::new(self);
-        let semantic_label = spec
-            .semantic_label
-            .clone()
+        let semantic_label = self
+            .spoken_label()
             .filter(|label| !label.trim().is_empty())
-            .or_else(|| spec.child.as_ref().and_then(Widget::semantic_text));
+            .cloned()
+            .or_else(|| self.child.as_ref().and_then(Widget::semantic_text));
         let widget = Widget::from(incular_widgets::Builder::new(move |context| {
             let _ = context.depend_on_shared::<CoreThemeData>();
             let _ = context.depend_on_shared::<ButtonComponentThemes>();
             let theme = Theme::find_shared(context).unwrap_or_else(ThemeData::light_shared);
             let controls_theme = current_control_theme(context);
-            spec.build(&theme, controls_theme)
+            self.build(&theme, controls_theme)
         }));
         match semantic_label {
             Some(label) => widget.accessibility_label(label),

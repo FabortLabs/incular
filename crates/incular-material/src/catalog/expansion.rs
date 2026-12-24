@@ -370,7 +370,6 @@ impl ExpansionPanelList {
 
 impl From<ExpansionPanelList> for Widget {
     fn from(list: ExpansionPanelList) -> Self {
-        let list = Rc::new(list);
         incular_widgets::Builder::new(move |context| {
             let theme = theme_of(context);
             let scheme = &theme.core().color_scheme;

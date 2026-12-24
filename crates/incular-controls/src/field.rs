@@ -127,7 +127,6 @@ impl Root {
 }
 impl From<Root> for Widget {
     fn from(value: Root) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let inherited_disabled = context
                 .depend_on::<crate::fieldset::FieldsetScope>()

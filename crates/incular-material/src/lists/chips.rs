@@ -392,7 +392,6 @@ impl RawChip {
 
 impl From<RawChip> for Widget {
     fn from(value: RawChip) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let surfaces = context.depend_on_shared::<SurfaceComponentThemes>();
             value.build_with_theme(
@@ -458,43 +457,43 @@ impl ActionChip {
 
     #[must_use]
     pub fn on_pressed(mut self, callback: impl Fn() + 'static) -> Self {
-        self.raw = self.raw.clone().on_pressed(callback);
+        self.raw = self.raw.on_pressed(callback);
         self
     }
 
     #[must_use]
     pub fn avatar(mut self, avatar: impl Into<Widget>) -> Self {
-        self.raw = self.raw.clone().avatar(avatar);
+        self.raw = self.raw.avatar(avatar);
         self
     }
 
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
-        self.raw = self.raw.clone().enabled(enabled);
+        self.raw = self.raw.enabled(enabled);
         self
     }
 
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
-        self.raw = self.raw.clone().color(color);
+        self.raw = self.raw.color(color);
         self
     }
 
     #[must_use]
     pub fn elevation(mut self, elevation: f32) -> Self {
-        self.raw = self.raw.clone().elevation(elevation);
+        self.raw = self.raw.elevation(elevation);
         self
     }
 
     #[must_use]
     pub fn padding(mut self, padding: EdgeInsets) -> Self {
-        self.raw = self.raw.clone().padding(padding);
+        self.raw = self.raw.padding(padding);
         self
     }
 
     #[must_use]
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
-        self.raw = self.raw.clone().semantic_label(label);
+        self.raw = self.raw.semantic_label(label);
         self
     }
 
@@ -562,43 +561,43 @@ impl ChoiceChip {
 
     #[must_use]
     pub fn selected(mut self, selected: bool) -> Self {
-        self.raw = self.raw.clone().selected(selected);
+        self.raw = self.raw.selected(selected);
         self
     }
 
     #[must_use]
     pub fn on_selected(mut self, callback: impl Fn(bool) + 'static) -> Self {
-        self.raw = self.raw.clone().on_selected(callback);
+        self.raw = self.raw.on_selected(callback);
         self
     }
 
     #[must_use]
     pub fn avatar(mut self, avatar: impl Into<Widget>) -> Self {
-        self.raw = self.raw.clone().avatar(avatar);
+        self.raw = self.raw.avatar(avatar);
         self
     }
 
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
-        self.raw = self.raw.clone().enabled(enabled);
+        self.raw = self.raw.enabled(enabled);
         self
     }
 
     #[must_use]
     pub fn selected_color(mut self, color: Color) -> Self {
-        self.raw = self.raw.clone().selected_color(color);
+        self.raw = self.raw.selected_color(color);
         self
     }
 
     #[must_use]
     pub fn show_checkmark(mut self, show_checkmark: bool) -> Self {
-        self.raw = self.raw.clone().show_checkmark(show_checkmark);
+        self.raw = self.raw.show_checkmark(show_checkmark);
         self
     }
 
     #[must_use]
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
-        self.raw = self.raw.clone().semantic_label(label);
+        self.raw = self.raw.semantic_label(label);
         self
     }
 
@@ -669,43 +668,43 @@ impl FilterChip {
 
     #[must_use]
     pub fn selected(mut self, selected: bool) -> Self {
-        self.raw = self.raw.clone().selected(selected);
+        self.raw = self.raw.selected(selected);
         self
     }
 
     #[must_use]
     pub fn on_selected(mut self, callback: impl Fn(bool) + 'static) -> Self {
-        self.raw = self.raw.clone().on_selected(callback);
+        self.raw = self.raw.on_selected(callback);
         self
     }
 
     #[must_use]
     pub fn on_deleted(mut self, callback: impl Fn() + 'static) -> Self {
-        self.raw = self.raw.clone().on_deleted(callback);
+        self.raw = self.raw.on_deleted(callback);
         self
     }
 
     #[must_use]
     pub fn delete_icon(mut self, icon: impl Into<Widget>) -> Self {
-        self.raw = self.raw.clone().delete_icon(icon);
+        self.raw = self.raw.delete_icon(icon);
         self
     }
 
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
-        self.raw = self.raw.clone().enabled(enabled);
+        self.raw = self.raw.enabled(enabled);
         self
     }
 
     #[must_use]
     pub fn selected_color(mut self, color: Color) -> Self {
-        self.raw = self.raw.clone().selected_color(color);
+        self.raw = self.raw.selected_color(color);
         self
     }
 
     #[must_use]
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
-        self.raw = self.raw.clone().semantic_label(label);
+        self.raw = self.raw.semantic_label(label);
         self
     }
 
@@ -782,49 +781,49 @@ impl InputChip {
 
     #[must_use]
     pub fn selected(mut self, selected: bool) -> Self {
-        self.raw = self.raw.clone().selected(selected);
+        self.raw = self.raw.selected(selected);
         self
     }
 
     #[must_use]
     pub fn on_pressed(mut self, callback: impl Fn() + 'static) -> Self {
-        self.raw = self.raw.clone().on_pressed(callback);
+        self.raw = self.raw.on_pressed(callback);
         self
     }
 
     #[must_use]
     pub fn on_selected(mut self, callback: impl Fn(bool) + 'static) -> Self {
-        self.raw = self.raw.clone().on_selected(callback);
+        self.raw = self.raw.on_selected(callback);
         self
     }
 
     #[must_use]
     pub fn on_deleted(mut self, callback: impl Fn() + 'static) -> Self {
-        self.raw = self.raw.clone().on_deleted(callback);
+        self.raw = self.raw.on_deleted(callback);
         self
     }
 
     #[must_use]
     pub fn avatar(mut self, avatar: impl Into<Widget>) -> Self {
-        self.raw = self.raw.clone().avatar(avatar);
+        self.raw = self.raw.avatar(avatar);
         self
     }
 
     #[must_use]
     pub fn delete_icon(mut self, icon: impl Into<Widget>) -> Self {
-        self.raw = self.raw.clone().delete_icon(icon);
+        self.raw = self.raw.delete_icon(icon);
         self
     }
 
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
-        self.raw = self.raw.clone().enabled(enabled);
+        self.raw = self.raw.enabled(enabled);
         self
     }
 
     #[must_use]
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
-        self.raw = self.raw.clone().semantic_label(label);
+        self.raw = self.raw.semantic_label(label);
         self
     }
 

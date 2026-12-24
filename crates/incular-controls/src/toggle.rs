@@ -225,7 +225,6 @@ impl Toggle {
 }
 impl From<Toggle> for Widget {
     fn from(value: Toggle) -> Self {
-        let value = Rc::new(value);
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
             let theme = crate::theme::current_control_theme(context);

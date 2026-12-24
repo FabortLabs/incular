@@ -349,7 +349,6 @@ impl Checkbox {
 
 impl From<Checkbox> for Widget {
     fn from(value: Checkbox) -> Self {
-        let value = Rc::new(value);
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -558,7 +557,6 @@ impl<T: PartialEq + Clone + 'static> Radio<T> {
 
 impl<T: PartialEq + Clone + 'static> From<Radio<T>> for Widget {
     fn from(value: Radio<T>) -> Self {
-        let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)
@@ -821,7 +819,6 @@ impl Switch {
 
 impl From<Switch> for Widget {
     fn from(value: Switch) -> Self {
-        let value = Rc::new(value);
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
             let theme = crate::theme::current_control_theme(context);
