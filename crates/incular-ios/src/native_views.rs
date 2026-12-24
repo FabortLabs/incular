@@ -1,6 +1,6 @@
 //! Native views inside an Incular layout.
 //!
-//! A `UiKitView` widget names a view type. [`register_view_factory`] says
+//! A `UiKitView` widget names a view type. `register_view_factory` says
 //! how to make one; without a factory the type may also be the name of a
 //! UIKit class, such as `"UIDatePicker"`, that needs nothing but a frame.
 //!
