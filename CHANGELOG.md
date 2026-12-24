@@ -163,6 +163,18 @@ a version and date when publishing.
 - An iOS app no longer crashes when VoiceOver, Voice Control or a UI test
   first asks for its elements.
 
+- On iOS, pages are drawn at the screen's scale instead of enlarged from a
+  smaller picture, nothing is drawn in the background, and iPad apps rotate
+  every way.
+
+- On Android, the keyboard comes back after the system recreates the
+  activity, pages follow the keyboard as it slides, and a changed display size
+  applies at once. System bars and orientation survive recreation, accents
+  typed on a hardware keyboard combine, and a paste leaves the caret after the
+  text.
+
+- Screen readers read a slider's place as a percentage.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
