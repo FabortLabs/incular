@@ -244,6 +244,7 @@ pub struct Application {
     pub(crate) hub: PerformanceHub,
     pub(crate) scheduler_counters: ApplicationSchedulerCounters,
     /// Absent until a tool calls a service extension.
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     pub(crate) service_extensions: Option<Box<crate::service_extensions::ServiceExtensions>>,
 }
 impl Drop for Application {
@@ -550,6 +551,7 @@ impl Application {
             timing_callbacks: None,
             hub,
             scheduler_counters: ApplicationSchedulerCounters::default(),
+            #[cfg(any(debug_assertions, feature = "devtools"))]
             service_extensions: None,
         })
     }
@@ -2251,11 +2253,12 @@ impl Application {
     pub fn set_window_environment(
         &mut self,
         window_id: WindowId,
-        mut environment: RuntimeEnvironment,
+        environment: RuntimeEnvironment,
     ) -> bool {
         use crate::window_environment_observers::WindowEnvironmentObservers;
 
-        environment.brightness = self.overridden_brightness(window_id, environment.brightness);
+        #[cfg(any(debug_assertions, feature = "devtools"))]
+        let environment = self.with_overridden_brightness(window_id, environment);
 
         let observe = self.window_environment_observers.has_live_observers();
         let publication = self.with_window_mut(window_id, |record| {
@@ -2872,6 +2875,7 @@ impl Application {
     ) -> Result<Option<(DisplayList, FrameStats)>, TreeError> {
         self.begin_launch(true);
         self.dispatch_pending_platform_menu_intents();
+        #[cfg(any(debug_assertions, feature = "devtools"))]
         self.apply_service_extension_switches(window_id);
         let mut sensitivity_update = None;
         let mut content_size_request = None;
@@ -3001,6 +3005,7 @@ impl Application {
                 self.scheduler_counters.frames_started.wrapping_add(1);
             self.settle_restoration_frames(Some(window_id));
             self.settle_ui_cache(window_id.generation());
+            #[cfg(any(debug_assertions, feature = "devtools"))]
             self.note_service_extension_frame(window_id);
         } else if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
             self.settle_restoration_frames(None);

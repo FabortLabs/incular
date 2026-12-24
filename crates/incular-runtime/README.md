@@ -299,7 +299,8 @@ string parameters and replies with a JSON object; `reassemble`,
 the result. `on_service_event` delivers `Flutter.ServiceExtensionStateChanged`
 for each write, and `register_service_extension` adds an application's own.
 With `devtools`, the `inspector.*` extensions browse, select and edit the live
-widget tree. An application pays nothing for any of it until a tool calls.
+widget tree. An application pays nothing for any of it until a tool calls, and
+other release builds do not contain it: they register and answer nothing.
 
 Native hosts request semantics per window. An application or inspector can
 call `Application::ensure_semantics(window)` and keep the returned handle to
