@@ -1,5 +1,8 @@
 //! Mounted SnapshotWidget comparisons on real WGPU output.
-#![cfg(all(any(feature = "vulkan", feature = "gl"), target_os = "linux"))]
+#![cfg(all(
+    any(feature = "vulkan", feature = "gl"),
+    any(target_os = "linux", target_os = "windows")
+))]
 
 use std::sync::Arc;
 
@@ -80,6 +83,7 @@ fn pixel(frame: &CapturedFrame, x: u32, y: u32) -> [u8; 4] {
 }
 
 fn raster(list: &DisplayList) -> Option<Arc<LayerImageScene>> {
+    let list = list.expanded();
     let mut images = list.commands().iter().filter_map(|command| match command {
         PaintCommand::LayerImage { image, .. } => Some(image.clone()),
         _ => None,
@@ -116,7 +120,7 @@ fn enabled_snapshot_freezes_yellow_until_clear_then_paints_live_when_disabled() 
     let output = frame(&mut tree);
     let first = raster(&output).unwrap();
     assert!(
-        output.commands().iter().all(|command| matches!(
+        output.expanded().commands().iter().all(|command| matches!(
             command,
             PaintCommand::PushTransform { .. }
                 | PaintCommand::PopTransform

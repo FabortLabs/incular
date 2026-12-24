@@ -1,5 +1,5 @@
 //! Actual wgpu raster of the tiny track and oversized corner radii.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(all(any(target_os = "linux", target_os = "windows"), feature = "vulkan"))]
 
 use incular_animation::{AlwaysStoppedAnimation, DoubleAnimation};
 use incular_config::{Axis, AxisDirection, Constraints, TextDirection};

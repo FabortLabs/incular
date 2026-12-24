@@ -1,5 +1,5 @@
 //! Actual WGPU readback of mounted directional DecoratedBox painter changes.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(all(any(target_os = "linux", target_os = "windows"), feature = "vulkan"))]
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Size, time::Instant};

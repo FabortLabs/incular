@@ -1,5 +1,5 @@
 //! Vulkan comparison for the constant-hue triangle in Flutter's default logo.
-#![cfg(target_os = "linux")]
+#![cfg(all(not(incular_d3d11), any(target_os = "linux", target_os = "windows")))]
 
 use std::{path::PathBuf, sync::Arc};
 

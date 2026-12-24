@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(all(not(incular_d3d11), any(target_os = "linux", target_os = "windows")))]
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{Canvas, FillRule, GradientStops, LayerTree, LinearGradient, PathBuilder};

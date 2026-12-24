@@ -1,5 +1,5 @@
 //! Pinned widgets/image_filter_quality_test.dart using production WGPU readback.
-#![cfg(all(target_os = "linux", feature = "vulkan"))]
+#![cfg(all(any(target_os = "linux", target_os = "windows"), feature = "vulkan"))]
 
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::{Size, time::Instant};
@@ -60,6 +60,7 @@ fn frame(
         .unwrap();
     let sampling = retained
         .display_list()
+        .expanded()
         .commands()
         .iter()
         .find_map(|op| match op {

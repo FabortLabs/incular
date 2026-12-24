@@ -1,5 +1,8 @@
 //! Mounted WGPU comparison of text paint through a zero-area transform box.
-#![cfg(all(target_os = "linux", any(feature = "gl", feature = "vulkan")))]
+#![cfg(all(
+    any(target_os = "linux", target_os = "windows"),
+    any(feature = "gl", feature = "vulkan")
+))]
 
 use incular_config::{Alignment, Clip, Constraints, TextDirection};
 use incular_core::{Color, Offset, Rect, Size, time::Instant};
@@ -50,6 +53,7 @@ fn capture(
     tree.update_compositor(Instant::now()).unwrap();
     let list = tree.try_paint().unwrap();
     let has_glyphs = list
+        .expanded()
         .commands()
         .iter()
         .any(|cmd| matches!(cmd, PaintCommand::GlyphRun { color: INK, .. }));

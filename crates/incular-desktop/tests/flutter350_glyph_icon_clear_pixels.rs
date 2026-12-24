@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(all(not(incular_d3d11), any(target_os = "linux", target_os = "windows")))]
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Offset, Rect, Size, Transform};
@@ -78,7 +78,7 @@ fn direct_glyph_clear_matches_destination_out_and_glyph_coverage_on_wgpu() {
         rect: bounds,
         color: BACKGROUND,
     });
-    for command in normal.commands() {
+    for command in normal.expanded().commands() {
         if let PaintCommand::GlyphRun { run, .. } = command {
             direct.push(PaintCommand::ClearGlyphRun { run: run.clone() });
         } else {

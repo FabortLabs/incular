@@ -1,5 +1,9 @@
 //! Pinned Flutter 3.50.0, widgets/magnifier_test.dart:45.
-#![cfg(all(target_os = "linux", feature = "vulkan", debug_assertions))]
+#![cfg(all(
+    any(target_os = "linux", target_os = "windows"),
+    feature = "vulkan",
+    debug_assertions
+))]
 
 use incular_config::{Clip, Constraints, StackFit};
 use incular_core::{Color, Offset, Size, time::Instant};

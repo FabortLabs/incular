@@ -1,4 +1,4 @@
-#![cfg(all(debug_assertions, target_os = "linux"))]
+#![cfg(all(debug_assertions, any(target_os = "linux", target_os = "windows")))]
 
 use std::{
     cell::RefCell,
@@ -123,7 +123,7 @@ fn a_missing_asset_reports_before_repainting_the_debug_placeholder() {
             drop(seen);
 
             tree.layout(bounds).unwrap();
-            let commands = tree.paint();
+            let commands = tree.paint().expanded();
             assert!(commands.commands().iter().any(|command| {
                 matches!(command, PaintCommand::StrokePath { brush: incular_rendering::Brush::Solid(color), stroke, .. }
                     if *color == Color::rgba(141, 2, 31, 207) && stroke.width == 2.)
