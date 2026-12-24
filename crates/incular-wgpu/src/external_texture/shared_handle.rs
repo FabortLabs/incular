@@ -116,14 +116,8 @@ impl GpuDevice {
             self.device().create_texture_from_hal::<Dx12>(
                 texture,
                 &wgpu::TextureDescriptor {
-                    label: Some("incular shared texture"),
-                    size,
                     mip_level_count: mips,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: super::REQUIRED_USAGES,
-                    view_formats: &[],
+                    ..super::imported_descriptor(size, format)
                 },
                 wgpu::TextureUses::PRESENT,
             )

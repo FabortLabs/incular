@@ -1064,12 +1064,12 @@ memory.
   device while it draws. The `Texture` widget paints it, and
   `TextureRegistration::mark_frame_available` repaints that picture only.
   The same code runs on Android and iOS; neither was tried on a device.
-- **Handles without a copy (open).** An embedder can already wrap a platform
-  texture with `wgpu`'s `create_texture_from_hal` and pass it to
-  `GpuDevice::import_texture`. Missing are helpers like the Windows
-  `open_shared_texture`: `AHardwareBuffer` through Vulkan's external memory
-  extension, including its YUV formats, and `CVPixelBuffer`/`IOSurface` as an
-  `MTLTexture`. They need hardware to test.
+- **Handles without a copy (done, except YUV).**
+  `GpuDevice::open_hardware_buffer` takes an `AHardwareBuffer` with the Vulkan
+  renderer, `open_io_surface` the `IOSurface` of a `CVPixelBuffer`. Only 8-bit
+  RGBA and BGRA can be drawn. The YUV formats that cameras and decoders prefer
+  need a conversion in the image shaders and, on Android, a Vulkan sampler
+  that knows the vendor's format.
 
 ### 16.3 Devtools and hot reload
 

@@ -1538,6 +1538,11 @@ impl SharedGpuContext {
         {
             required_features |= wgpu::Features::TIMESTAMP_QUERY;
         }
+        // Costs nothing until an application imports a texture.
+        #[cfg(target_os = "linux")]
+        {
+            required_features |= adapter_features & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
+        }
         // Built-in pipelines pass precompiled DXIL or Metal libraries to the
         // driver.
         #[cfg(incular_precompiled)]
@@ -1552,48 +1557,51 @@ impl SharedGpuContext {
             .and_then(|value| value.parse::<u32>().ok())
             .filter(|value| *value > 0)
             .unwrap_or(8_192);
+        let descriptor = wgpu::DeviceDescriptor {
+            label: Some("incular shared device"),
+            required_features,
+            // DX12 eagerly allocates this descriptor heap. The WGPU
+            // default reserves one million live non-sampler bindings,
+            // far beyond retained UI caches, and costs substantial iGPU
+            // system RAM even when almost all descriptors are unused.
+            // A higher opt-in limit keeps unusually large applications
+            // supported while ordinary windows reserve less memory.
+            // Browser adapters (WebGL2 in particular) are below WGPU's
+            // native defaults; request exactly what the adapter offers.
+            required_limits: if cfg!(target_arch = "wasm32") {
+                adapter.limits()
+            } else {
+                // Some native adapters sit just below WGPU's defaults
+                // (the iOS simulator allows 15 inter-stage variables,
+                // not 16); never request more than the adapter has.
+                wgpu::Limits {
+                    max_non_sampler_bindings,
+                    max_binding_array_elements_per_shader_stage: if indexed { views } else { 0 },
+                    ..Default::default()
+                }
+                .or_worse_values_from(&adapter.limits())
+            },
+            // Fixed 4 MiB suballocation blocks, WGPU's smallest. Anything
+            // larger (layer targets, big images) gets a dedicated block of
+            // exactly its size that is returned the moment it is freed.
+            // Growing blocks (up to 64 MiB) left a UI's few large,
+            // short-lived targets scattered over mostly empty blocks:
+            // about 100 MiB reserved beyond what was allocated. This is
+            // a block-size hint, not a cap on app resources.
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: GPU_MEMORY_BLOCK_BYTES
+                    ..GPU_MEMORY_BLOCK_BYTES,
+            },
+            ..Default::default()
+        };
+        #[cfg(all(target_os = "android", feature = "vulkan"))]
+        if let Some(device) =
+            crate::external_texture::hardware_buffer::request_device(adapter, &descriptor)
+        {
+            return device.map_err(RendererError::Device);
+        }
         adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("incular shared device"),
-                required_features,
-                // DX12 eagerly allocates this descriptor heap. The WGPU
-                // default reserves one million live non-sampler bindings,
-                // far beyond retained UI caches, and costs substantial iGPU
-                // system RAM even when almost all descriptors are unused.
-                // A higher opt-in limit keeps unusually large applications
-                // supported while ordinary windows reserve less memory.
-                // Browser adapters (WebGL2 in particular) are below WGPU's
-                // native defaults; request exactly what the adapter offers.
-                required_limits: if cfg!(target_arch = "wasm32") {
-                    adapter.limits()
-                } else {
-                    // Some native adapters sit just below WGPU's defaults
-                    // (the iOS simulator allows 15 inter-stage variables,
-                    // not 16); never request more than the adapter has.
-                    wgpu::Limits {
-                        max_non_sampler_bindings,
-                        max_binding_array_elements_per_shader_stage: if indexed {
-                            views
-                        } else {
-                            0
-                        },
-                        ..Default::default()
-                    }
-                    .or_worse_values_from(&adapter.limits())
-                },
-                // Fixed 4 MiB suballocation blocks, WGPU's smallest. Anything
-                // larger (layer targets, big images) gets a dedicated block of
-                // exactly its size that is returned the moment it is freed.
-                // Growing blocks (up to 64 MiB) left a UI's few large,
-                // short-lived targets scattered over mostly empty blocks:
-                // about 100 MiB reserved beyond what was allocated. This is
-                // a block-size hint, not a cap on app resources.
-                memory_hints: wgpu::MemoryHints::Manual {
-                    suballocated_device_memory_block_size: GPU_MEMORY_BLOCK_BYTES
-                        ..GPU_MEMORY_BLOCK_BYTES,
-                },
-                ..Default::default()
-            })
+            .request_device(&descriptor)
             .await
             .map_err(RendererError::Device)
     }
@@ -1645,14 +1653,6 @@ impl SharedGpuContext {
         &self.inner.gpu
     }
 
-    /// Creates a renderer for one additional native surface without creating a
-    /// second device context.
-    pub async fn create_renderer(
-        &self,
-        target: WindowSurfaceTarget,
-        size: PhysicalSize,
-        transparency_mode: TransparencyMode,
-        background_color: Color,
     /// Whether the device draws on the CPU, for want of a GPU that works.
     #[must_use]
     pub fn is_software(&self) -> bool {
@@ -1662,6 +1662,14 @@ impl SharedGpuContext {
         return self.inner.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
     }
 
+    /// Creates a renderer for one additional native surface without creating a
+    /// second device context.
+    pub async fn create_renderer(
+        &self,
+        target: WindowSurfaceTarget,
+        size: PhysicalSize,
+        transparency_mode: TransparencyMode,
+        background_color: Color,
     ) -> Result<WgpuRenderer, RendererError> {
         WgpuRenderer::new_with_shared(
             self.clone(),

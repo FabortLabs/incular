@@ -38,8 +38,8 @@ dx12 = [
 # Links DXC into the binary so DX12 compiles shaders fast on any machine,
 # without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC.
 static-dxc = ["dx12", "wgpu/static-dxc"]
-metal = ["wgpu/metal"]
-vulkan = ["wgpu/vulkan"]
+metal = ["wgpu/metal", "dep:objc2-io-surface", "dep:objc2-metal"]
+vulkan = ["wgpu/vulkan", "dep:ash", "dep:ndk"]
 gl = ["wgpu/gles"]
 # Browser backends for the wasm32 web host. Each is ignored on native targets.
 webgpu = ["wgpu/webgpu"]
@@ -76,6 +76,12 @@ wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2 = { workspace = true }
+objc2-io-surface = { workspace = true, optional = true }
+objc2-metal = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ash = { workspace = true, optional = true }
+ndk = { workspace = true, optional = true, features = ["api-level-26"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, optional = true, features = [

@@ -775,3 +775,207 @@ mod shared_handles {
         ));
     }
 }
+
+/// Memory an Apple framework hands out, as a video decoder does.
+#[cfg(target_os = "macos")]
+mod io_surfaces {
+    use super::*;
+    use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
+    use objc2_io_surface::{
+        IOSurfaceLockOptions, IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight,
+        kIOSurfacePixelFormat, kIOSurfaceWidth,
+    };
+
+    fn surface(format: &[u8; 4]) -> CFRetained<IOSurfaceRef> {
+        // SAFETY: constants of the framework, and values of the types the
+        // keys ask for.
+        unsafe {
+            let values = [4, 2, 4, i32::from_be_bytes(*format)].map(CFNumber::new_i32);
+            let properties = CFDictionary::<CFString, CFNumber>::from_slices(
+                &[
+                    kIOSurfaceWidth,
+                    kIOSurfaceHeight,
+                    kIOSurfaceBytesPerElement,
+                    kIOSurfacePixelFormat,
+                ],
+                &values.each_ref().map(|value| &**value),
+            );
+            IOSurfaceRef::new(properties.as_opaque()).expect("an IOSurface")
+        }
+    }
+
+    fn fill(surface: &IOSurfaceRef, texel: Pixel) {
+        // SAFETY: the surface is locked for writing, and the rows lie within
+        // its allocation.
+        unsafe {
+            let options = IOSurfaceLockOptions::empty();
+            assert_eq!(surface.lock(options, std::ptr::null_mut()), 0);
+            let start = surface.base_address().cast::<u8>().as_ptr();
+            for y in 0..surface.height() {
+                let row = start.add(y * surface.bytes_per_row()).cast::<Pixel>();
+                std::slice::from_raw_parts_mut(row, surface.width()).fill(texel);
+            }
+            assert_eq!(surface.unlock(options, std::ptr::null_mut()), 0);
+        }
+    }
+
+    #[test]
+    fn an_io_surface_shows_without_a_copy() {
+        let Some(mut renderer) = renderer() else {
+            return;
+        };
+        let gpu = renderer.shared_context().gpu().clone();
+        for (format, red, blue) in [(b"BGRA", BLUE, RED), (b"RGBA", RED, BLUE)] {
+            let surface = surface(format);
+            fill(&surface, red);
+            let opened = gpu.open_io_surface(&surface).expect("Metal opens it");
+            assert_eq!(opened.size(), PhysicalSize::new(4, 2));
+            let texture = fixed(opened);
+            let shown =
+                |renderer: &mut WgpuRenderer| row(renderer, &texture, 3, ImageSampling::Linear);
+            assert_eq!(shown(&mut renderer), [RED; 3]);
+            fill(&surface, blue);
+            texture.advance();
+            assert_eq!(shown(&mut renderer), [BLUE; 3]);
+        }
+        assert!(matches!(
+            gpu.open_io_surface(&surface(b"L565")),
+            Err(GpuTextureError::UnsupportedFormat(_))
+        ));
+    }
+}
+
+/// Memory another Linux process or device exports.
+#[cfg(target_os = "linux")]
+mod dma_bufs {
+    use super::*;
+    use incular_wgpu::DmaBuf;
+    use std::{
+        fs::File,
+        io,
+        os::{
+            fd::{AsRawFd, FromRawFd, OwnedFd},
+            unix::fs::FileExt,
+        },
+    };
+
+    const WIDTH: u32 = 64;
+    const HEIGHT: u32 = 16;
+    const LINEAR: u64 = 0;
+
+    fn buffer(fd: OwnedFd, format: &[u8; 4]) -> DmaBuf {
+        DmaBuf {
+            fd,
+            width: WIDTH,
+            height: HEIGHT,
+            format: u32::from_le_bytes(*format),
+            modifier: LINEAR,
+            stride: 4 * WIDTH,
+            offset: 0,
+        }
+    }
+
+    /// Ordinary memory exported as a dma-buf by the `udmabuf` driver.
+    fn exported(texel: Pixel) -> io::Result<OwnedFd> {
+        #[repr(C)]
+        struct Create {
+            memfd: u32,
+            flags: u32,
+            offset: u64,
+            size: u64,
+        }
+        /// `_IOW('u', 0x42, struct udmabuf_create)`
+        const UDMABUF_CREATE: u32 = 0x4018_7542;
+
+        fn check(result: i32) -> io::Result<i32> {
+            (result >= 0)
+                .then_some(result)
+                .ok_or_else(io::Error::last_os_error)
+        }
+
+        let driver = File::options()
+            .read(true)
+            .write(true)
+            .open("/dev/udmabuf")?;
+        // SAFETY: the name is terminated, every descriptor is open, and the
+        // argument has the layout the driver reads.
+        unsafe {
+            let memory = check(libc::memfd_create(
+                c"incular test".as_ptr(),
+                libc::MFD_ALLOW_SEALING,
+            ))?;
+            let memory = File::from_raw_fd(memory);
+            let texels = texel.repeat((WIDTH * HEIGHT) as usize);
+            memory.set_len(texels.len() as u64)?;
+            memory.write_all_at(&texels, 0)?;
+            check(libc::fcntl(
+                memory.as_raw_fd(),
+                libc::F_ADD_SEALS,
+                libc::F_SEAL_SHRINK,
+            ))?;
+            let create = Create {
+                memfd: memory.as_raw_fd() as u32,
+                flags: 0,
+                offset: 0,
+                size: texels.len() as u64,
+            };
+            let fd = check(libc::ioctl(
+                driver.as_raw_fd(),
+                UDMABUF_CREATE as _,
+                &raw const create,
+            ))?;
+            Ok(OwnedFd::from_raw_fd(fd))
+        }
+    }
+
+    #[test]
+    fn a_dma_buf_shows_without_a_copy() {
+        let Some(mut renderer) = renderer() else {
+            return;
+        };
+        let gpu = renderer.shared_context().gpu().clone();
+        if !gpu.supports_dma_bufs() {
+            eprintln!("Not tested: this driver opens no dma-bufs");
+            return;
+        }
+        // Premultiplied red at half alpha, in the byte order of each format.
+        for (format, texel, expected) in [
+            (b"AR24", [0, 0, 128, 128], [128, 0, 0, 128]),
+            (b"AB24", [128, 0, 0, 128], [128, 0, 0, 128]),
+            (b"XB24", [255, 0, 0, 0], RED),
+        ] {
+            let memory = match exported(texel) {
+                Ok(memory) => memory,
+                Err(error) => {
+                    eprintln!("Not tested: no dma-buf to open: {error}");
+                    return;
+                }
+            };
+            let opened = gpu.open_dma_buf(buffer(memory, format)).expect("it opens");
+            let texture = fixed(opened);
+            assert_eq!(
+                row(&mut renderer, &texture, 3, ImageSampling::Linear),
+                [expected; 3]
+            );
+        }
+    }
+
+    #[test]
+    fn unusable_dma_bufs_are_refused() {
+        let Some(renderer) = renderer() else {
+            return;
+        };
+        let gpu = renderer.shared_context().gpu().clone();
+        let not_one = || OwnedFd::from(File::open("/dev/null").unwrap());
+        let refused = |format| gpu.open_dma_buf(buffer(not_one(), format)).unwrap_err();
+        if gpu.supports_dma_bufs() {
+            assert!(matches!(
+                refused(b"NV12"),
+                GpuTextureError::UnsupportedFormat(_)
+            ));
+            assert!(matches!(refused(b"AR24"), GpuTextureError::Rejected(_)));
+        } else {
+            assert_eq!(refused(b"AR24"), GpuTextureError::SharedHandlesUnsupported);
+        }
+    }
+}

@@ -137,10 +137,19 @@ texture without copying, which is how Windows decoders and capture APIs share
 frames. It works with the Direct3D 12 and Direct3D 11 renderers. Finish the
 producer's GPU work before you announce the frame.
 
-For other systems, wrap the platform's texture with
-`wgpu::Device::create_texture_from_hal` on `gpu.device()` (an `IOSurface` as a
-Metal texture, an `AHardwareBuffer` or a dma-buf as a Vulkan image) and pass
-it to `GpuDevice::import_texture`. Incular has no helper for these yet.
+The other systems have a call each:
+
+| System | Call | Takes |
+| --- | --- | --- |
+| macOS, iOS | `open_io_surface` | the `IOSurface` of a `CVPixelBuffer` in `BGRA` |
+| Android | `open_hardware_buffer` | an `AHardwareBuffer` in `R8G8B8A8_UNORM`, for example from an `ImageReader` |
+| Linux | `open_dma_buf` | a dma-buf with one plane, as GBM, PipeWire and VA-API export |
+
+Android and Linux need the Vulkan renderer and a driver with the extensions;
+`supports_hardware_buffers` and `supports_dma_bufs` tell. YUV frames cannot be
+drawn, so ask the camera or decoder for RGB. For anything else, wrap the
+texture with `wgpu::Device::create_texture_from_hal` and pass it to
+`GpuDevice::import_texture`.
 
 ### Which renderer
 

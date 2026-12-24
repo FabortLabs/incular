@@ -178,9 +178,18 @@ a version and date when publishing.
 - `Texture` shows textures that already live on the GPU, such as video or
   camera frames, without a copy through memory. Register one with
   `TextureRegistration::set_external_texture(external_texture(source))` and
-  call `mark_frame_available`, or `notifier()` from another thread. On Windows
-  `GpuDevice::open_shared_texture` opens a DXGI shared handle. sRGB textures do
-  not work on WebGL2. See the new `external_texture` example.
+  call `mark_frame_available`, or `notifier()` from another thread.
+  `GpuDevice` opens the textures of other APIs: `open_shared_texture` a DXGI
+  handle on Windows, `open_io_surface` an `IOSurface` on macOS and iOS,
+  `open_dma_buf` a dma-buf on Linux, and `open_hardware_buffer` an
+  `AHardwareBuffer` on Android. They must be 8-bit RGBA or BGRA, not YUV. sRGB
+  textures do not work on WebGL2. See the new `external_texture` example.
+
+- Applications go on after the GPU device was lost, because a driver was
+  updated, reset or crashed, or a browser took the context away. Every window
+  gets a new renderer and keeps its state. They used to stay frozen or blank.
+  `GpuTextureSource::release` tells a texture source to let go of the device,
+  and `GpuDevice::lose` tries a loss out.
 
 - `TextDocumentLayout::lines_between` returns only the lines near the requested
   span, plus one on each side. It returned every line of each paragraph that the
@@ -313,6 +322,11 @@ a version and date when publishing.
   new variant `ExternalTexture`, and `RendererError` has `ExternalTexture` and
   `DeviceLost`. Add an arm to exhaustive matches.
 
+- **Breaking (`incular-host`):** `PresentOutcome` has the new variant
+  `DeviceLost`. A shell then calls `HostSurface::detach` for every window,
+  drops its `SharedGpuContext`, and gives each window a renderer of a new one
+  with `HostSurface::attach`.
+
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.
   A custom painter whose single command changes updates about 20% faster.
@@ -322,11 +336,6 @@ a version and date when publishing.
   contexts come from different roots.
 
 - A desktop window with a running animation no longer keeps a processor core
-- **Breaking (`incular-host`):** `PresentOutcome` has the new variant
-  `DeviceLost`. A shell then calls `HostSurface::detach` for every window,
-  drops its `SharedGpuContext`, and gives each window a renderer of a new one
-  with `HostSurface::attach`.
-
   busy between frames: a page with only a progress indicator took about 16 ms
   of CPU time per frame and takes 1 to 1.5 ms now.
 

@@ -224,9 +224,14 @@ same `GpuDevice` outside of it.
 - `ExternalTextureFrame::hold` copies the texture on the GPU when it is next
   drawn, for frozen widgets.
 - On Windows, `open_shared_texture` opens a Direct3D NT handle without a copy,
-  with the DX12 and the native D3D11 renderer. Vulkan and GL return
-  `SharedHandlesUnsupported`. The native D3D11 build has no `wgpu` device; it
-  offers `d3d11_device` and `import_d3d11_texture` instead.
+  with the DX12 and the native D3D11 renderer. The native D3D11 build has no
+  `wgpu` device; it offers `d3d11_device` and `import_d3d11_texture` instead.
+- `open_io_surface` (Metal), `open_dma_buf` and `open_hardware_buffer`
+  (Vulkan) do the same on Apple systems, Linux and Android. The renderer turns
+  the needed Vulkan extensions on when the driver has them. Other backends
+  return `SharedHandlesUnsupported`.
+- `GpuTextureSource::release` is called when the device is lost or given up.
+  Hosts watch `GpuDevice::is_lost` and make a new `SharedGpuContext`.
 
 `frame_allocations` counts what a frame of a kept texture allocates.
 

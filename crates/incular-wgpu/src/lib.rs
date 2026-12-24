@@ -103,6 +103,8 @@ pub use diagnostics::{
     FrameSkipReason, GpuCounters, GpuFrameTimings, RenderStats, RendererError,
     SurfaceAcquisitionStatus, unsupported_effect,
 };
+#[cfg(all(target_os = "linux", feature = "vulkan"))]
+pub use external_texture::DmaBuf;
 pub use external_texture::{
     GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, external_texture,
 };
