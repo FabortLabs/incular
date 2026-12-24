@@ -10,7 +10,11 @@ use accesskit::{
     NodeId, Rect as AccessKitRect, Role as AccessKitRole, TextPosition,
     TextSelection as AccessKitSelection, Toggled, Tree, TreeId, TreeUpdate,
 };
-use incular_core::{Offset, Rect, Size, fast_hash::FastHashMap};
+use incular_core::{
+    Offset, Rect, Size,
+    fast_hash::FastHashMap,
+    time::{Duration, Instant},
+};
 use std::{
     borrow::Cow,
     collections::{HashSet, hash_map::Entry},
@@ -509,7 +513,9 @@ impl MobileAccessibilityProjection {
                 self.diagnostics.stale_actions_rejected.wrapping_add(1);
             return None;
         };
-        if !supports(semantic, action.kind())
+        // Reader focus is a report, which needs no handler on the node.
+        let is_report = action.kind().is_accessibility_focus_notification();
+        if (!is_report && !supports(semantic, action.kind()))
             || matches!(
                 &action,
                 SemanticAction::Custom(id)
@@ -805,7 +811,21 @@ pub struct AccessKitProjection {
     synced_removals: u64,
     next_native_id: u64,
     force_full_update: bool,
+    announcement: Option<Announcement>,
     diagnostics: AccessibilityDiagnostics,
+}
+
+/// How long an announcement stays in the tree at least. A reader asks for its
+/// text after the event; Flutter's web engine found this to be enough.
+const ANNOUNCEMENT_DURATION: Duration = Duration::from_millis(300);
+
+/// AccessKit has no announcements, but its adapters announce a live node that
+/// joins the tree.
+struct Announcement {
+    node: NodeId,
+    text: String,
+    live: Live,
+    published: Option<Instant>,
 }
 
 impl Default for AccessKitProjection {
@@ -827,7 +847,31 @@ impl AccessKitProjection {
             synced_removals: 0,
             next_native_id: 1,
             force_full_update: true,
+            announcement: None,
             diagnostics: AccessibilityDiagnostics::default(),
+        }
+    }
+
+    /// Has the reader say `text` with the next sync. An assertive
+    /// announcement interrupts what it is saying.
+    pub fn announce(&mut self, text: impl Into<String>, assertive: bool) {
+        let text = text.into();
+        // Every announcement is a new node: the same text may come twice.
+        let Some(next) = self.next_native_id.checked_add(1) else {
+            return;
+        };
+        if !text.is_empty() {
+            self.announcement = Some(Announcement {
+                node: NodeId(self.next_native_id),
+                text,
+                live: if assertive {
+                    Live::Assertive
+                } else {
+                    Live::Polite
+                },
+                published: None,
+            });
+            self.next_native_id = next;
         }
     }
 
@@ -900,6 +944,10 @@ impl AccessKitProjection {
         } else {
             1.0
         };
+        let announces = self
+            .announcement
+            .as_ref()
+            .is_some_and(|announcement| announcement.published.is_none());
         let revision = tree.revision();
         let rescaled = self
             .host
@@ -912,6 +960,7 @@ impl AccessKitProjection {
         if !self.force_full_update
             && !rescaled
             && !visibility_changed
+            && !announces
             && self.synced_revision == Some(revision)
         {
             self.diagnostics.semantic_updates_skipped_unchanged = self
@@ -970,8 +1019,15 @@ impl AccessKitProjection {
         // The semantic graph is a forest under layout-only widgets: every
         // root must hang off the window node, or AccessKit rejects the
         // update for publishing nodes unreachable from the tree root.
+        let was_said = self.announcement.take_if(|announcement| {
+            announcement
+                .published
+                .is_some_and(|at| at.elapsed() >= ANNOUNCEMENT_DURATION)
+        });
         let host_changed = full
             || visibility_changed
+            || announces
+            || was_said.is_some()
             || self.host.as_ref().is_none_or(|host| {
                 host.roots != tree.roots()
                     || host.bounds != host_bounds
@@ -998,6 +1054,17 @@ impl AccessKitProjection {
             };
             nodes.push((HOST_NODE_ID, self.host_node(&host)));
             self.host = Some(host);
+            if let Some(announcement) = &mut self.announcement
+                && (announces || full)
+            {
+                announcement.published.get_or_insert_with(Instant::now);
+                let mut node = Node::new(AccessKitRole::Label);
+                // Which of the two a reader says depends on the system.
+                node.set_label(announcement.text.as_str());
+                node.set_value(announcement.text.as_str());
+                node.set_live(announcement.live);
+                nodes.push((announcement.node, node));
+            }
         }
         // Native ids are unique per node, so an unstable sort is deterministic here.
         changed.sort_unstable_by_key(|&(native_id, _)| native_id.0);
@@ -1235,6 +1302,7 @@ impl AccessKitProjection {
             host.roots
                 .iter()
                 .filter_map(|id| self.semantic_to_native.get(id).copied())
+                .chain(self.announcement.as_ref().map(|said| said.node))
                 .collect::<Vec<_>>(),
         );
         if let Some(bounds) = host.bounds {

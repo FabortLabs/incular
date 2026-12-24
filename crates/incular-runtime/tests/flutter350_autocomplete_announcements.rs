@@ -6,7 +6,7 @@ use incular_core::{
     Size,
     standard_message_codec::{MessageCodecError, MessageValue, StandardMessageCodec},
 };
-use incular_platform::{AccessibilityMessenger, SemanticsService};
+use incular_platform::{AccessibilityMessenger, SemanticsEvent, SemanticsService};
 use incular_runtime::Runtime;
 use incular_text::{TextEditingController, TextEditingValue, TextSelection};
 use incular_widgets::{
@@ -230,4 +230,48 @@ fn a_nonprimary_view_announces_on_its_own_id_not_the_primary_view() {
     );
     assert_eq!(secondary_traffic.borrow().len(), 1);
     assert!(errors.borrow().is_empty());
+}
+
+#[test]
+fn without_a_host_of_its_own_the_window_announces() {
+    let controller = TextEditingController::new();
+    let focus = FocusNode::new();
+    let field = RawAutocomplete::new(["chameleon"], |value| (*value).to_owned())
+        .text_editing_controller(controller.clone())
+        .focus_node(focus.clone())
+        .options_builder(|value| {
+            ["chameleon"]
+                .into_iter()
+                .filter(|name| name.contains(value.text.as_str()))
+                .collect()
+        })
+        .field_view_builder(|_, editing, focus, _| {
+            EditableText::new(editing.clone())
+                .focus_node(focus.clone())
+                .size(Size::new(800., 30.))
+                .into()
+        })
+        .options_view_builder(|_, _, _| SizedBox::expand().into());
+    let mut runtime = Runtime::new(WidgetsApp::new(field).into()).unwrap();
+    runtime.set_environment(RuntimeEnvironment {
+        supports_announce: true,
+        viewport: Size::new(800., 600.),
+        ..Default::default()
+    });
+    let said = Rc::new(RefCell::new(Vec::new()));
+    runtime.set_semantics_event_handler(Some(Rc::new({
+        let said = said.clone();
+        move |node, event| {
+            if let SemanticsEvent::Announce(announcement) = event {
+                assert_eq!(node, None);
+                said.borrow_mut().push(announcement.message);
+            }
+        }
+    })));
+    frame(&mut runtime);
+    focus.request_focus();
+    frame(&mut runtime);
+    edit(&controller, "zebra");
+    frame(&mut runtime);
+    assert_eq!(said.borrow().last().unwrap(), "No results found");
 }

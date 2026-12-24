@@ -4,6 +4,8 @@
 
 #[path = "accessibility.rs"]
 mod accessibility;
+#[path = "announcements.rs"]
+mod announcements;
 #[path = "custom_action_projection.rs"]
 mod custom_action_projection;
 #[path = "forest.rs"]

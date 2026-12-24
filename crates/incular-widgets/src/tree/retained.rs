@@ -1244,6 +1244,15 @@ impl WidgetTree {
         *self.semantic_events.0.borrow_mut() = handler;
     }
 
+    #[doc(hidden)]
+    pub fn emit_semantics_event(
+        &self,
+        node: Option<SemanticNodeId>,
+        event: incular_platform::SemanticsEvent,
+    ) {
+        self.semantic_events.emit(node, event);
+    }
+
     /// Deliver a window-global down after hit listeners have marked their
     /// own anchor downs, without consuming a target's ordinary input.
     pub(super) fn notify_tooltips_of_pointer_down(&self, event: incular_gestures::RawPointerEvent) {

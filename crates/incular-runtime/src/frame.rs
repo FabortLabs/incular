@@ -24,13 +24,13 @@ use crate::undo::{UndoHistoryController, UndoHistoryState};
 use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
 use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfiguration};
-use incular_core::IdGenerator;
 use incular_core::fast_hash::{FastHashMap, FastHashSet};
 use incular_core::time::Instant;
 use incular_core::{
     Code, HardwareKeyOrigin, ImeEvent, InputEvent, KeyboardEvent, Offset, PRIMARY_POINTER_BUTTON,
     PointerPhase, PointerSampleMetadata, Rect, Size,
 };
+use incular_core::{IdGenerator, ValueNotifier};
 use incular_platform::{
     AppLifecycleBinding, AppLifecycleError, AppLifecycleState, AppLifecycleStateChange,
     BackGestureEvent, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
@@ -546,6 +546,7 @@ pub struct Runtime {
     /// Which platform's `DefaultTextEditingShortcuts` table applies.
     pub(crate) text_shortcut_platform: TextShortcutPlatform,
     text_target_platform: TargetPlatform,
+    accessibility_focus: ValueNotifier<Option<SemanticNodeId>>,
     briefly_show_password: bool,
     browser_selection: Option<Box<dyn incular_platform::BrowserSelection>>,
     browser_selection_region: Option<ElementId>,
@@ -952,6 +953,7 @@ impl Runtime {
             editing_diagnostics: EditingDiagnostics::default(),
             text_shortcut_platform: TextShortcutPlatform::current(),
             text_target_platform: TargetPlatform::current(),
+            accessibility_focus: ValueNotifier::new(None),
             briefly_show_password: false,
             browser_selection: None,
             browser_selection_region: None,
@@ -1624,6 +1626,18 @@ impl Runtime {
         handler: Option<Rc<dyn Fn(incular_platform::HapticFeedbackType)>>,
     ) {
         self.tree.set_haptic_feedback_handler(handler);
+    }
+
+    /// The node a screen reader reads, or read last: Flutter's
+    /// `ServicesBinding.accessibilityFocus`. It has nothing to do with
+    /// keyboard focus, and stays when the reader leaves the window.
+    #[must_use]
+    pub fn accessibility_focus(&self) -> &ValueNotifier<Option<SemanticNodeId>> {
+        &self.accessibility_focus
+    }
+
+    pub(crate) fn text_target_platform(&self) -> TargetPlatform {
+        self.text_target_platform
     }
 
     /// Installs a nonblocking window-local sink for accessibility events,
@@ -2535,6 +2549,9 @@ impl Runtime {
         self.sync_semantics_activation();
         if !self.semantics_enabled() {
             return false;
+        }
+        if action == SemanticAction::DidGainAccessibilityFocus {
+            self.accessibility_focus.set_value(Some(node));
         }
         if let Some(gesture) = self.tree.semantic_paragraph_gesture(node, action.kind()) {
             if let Some(bounds) = self.tree.semantics().node(node).map(|node| node.bounds) {

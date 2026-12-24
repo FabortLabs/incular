@@ -3,8 +3,12 @@
 //! retained tree only after a native accessibility client activates it.
 use incular::material::{RawMaterialButton, TextField};
 use incular::{
+    platform::Assertiveness,
     prelude::*,
-    widgets::internal::{ExplicitSemantics, TextEditingController, WidgetTree},
+    widgets::{
+        Builder, SemanticsAnnouncer,
+        internal::{ExplicitSemantics, TextEditingController, WidgetTree},
+    },
 };
 
 fn state(checked: Option<bool>, enabled: bool) -> SemanticState {
@@ -59,8 +63,8 @@ fn dashboard() -> Widget {
             },
         )
         .accessibility_label(format!("Device {index}"))
-    })
-    .into();
+    });
+    let list = SizedBox::new().height(96.).child(list).into();
 
     let modal_banner = Widget::box_(Size::new(400., 120.), Color::rgba(40, 20, 60, 255))
         .semantics(
@@ -115,9 +119,15 @@ fn dashboard() -> Widget {
         list,
         modal_demo,
         Widget::from(Row::new(Vec::<Widget>::from([
-            RawMaterialButton::new("Save")
-                .on_press(|| println!("save activated"))
-                .into(),
+            Builder::new(|cx| {
+                let announcer = SemanticsAnnouncer::of(cx);
+                RawMaterialButton::new("Save")
+                    .on_press(move || {
+                        announcer.announce("Saved", TextDirection::Ltr, Assertiveness::Polite);
+                    })
+                    .into()
+            })
+            .into(),
             RawMaterialButton::new("Dismiss")
                 .color(Color::rgba(112, 76, 156, 255))
                 .on_press(|| println!("dismiss activated"))
@@ -140,7 +150,7 @@ fn main() {
     tree.update_semantics();
     println!("{}", tree.semantics_debug_dump());
     println!(
-        "Inc﻿ular semantics diagnostics: {:?}",
+        "Incular semantics diagnostics: {:?}",
         tree.semantics_diagnostics()
     );
     println!("Native adapter diagnostics are per window and activate lazily when AT connects.");

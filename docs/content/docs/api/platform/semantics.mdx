@@ -81,6 +81,43 @@ TalkBack and VoiceOver on phones spell out and switch voices by them; on other
 platforms the metadata is published without changing the speech.
 
 
+## Announcements
+
+`Semantics::live_region(true)` makes a reader say text on the screen whenever
+it changes. For something that is not on the screen, a callback can keep the
+announcer of its build context:
+
+```rust
+use incular::platform::Assertiveness;
+use incular::prelude::*;
+use incular::widgets::SemanticsAnnouncer;
+
+fn main() {
+    let app = Application::new(|cx| {
+        let announcer = SemanticsAnnouncer::of(cx);
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new("Save")).on_tap(move || {
+                announcer.announce("Saved", TextDirection::Ltr, Assertiveness::Polite);
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Windows, macOS, Linux, iOS and browsers say it through the window it came
+from. `Assertive` interrupts what the reader is saying. Android advises against
+announcements, so `cx.supports_announce()` is false there; forms and
+autocomplete then stay silent, while your own calls still reach TalkBack.
+`SemanticsAnnouncementHost` sends those of its subtree somewhere else.
+
+On phones the reader goes back to the item it was on when a page closes.
+`Runtime::accessibility_focus` tells which node it is on.
+
+
 
 [`CheckedState`](/docs/api/platform/semantics): `Unchecked` (default) / `Checked` / `Indeterminate`;
 `is_checked()`, `From<bool>`, displays `"false"` / `"true"` / `"mixed"`.

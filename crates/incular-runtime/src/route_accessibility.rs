@@ -7,57 +7,62 @@ use std::{
     time::Duration,
 };
 
-use incular_core::reactivity::Subscription;
+use incular_config::TargetPlatform;
+use incular_core::{ValueNotifier, reactivity::Subscription};
 use incular_navigation::{NavigationEvent, Navigator, NavigatorObserver, RouteId};
-use incular_platform::AccessibilityFocus;
+use incular_platform::SemanticsEvent;
+use incular_semantics::SemanticNodeId;
 
 use crate::Runtime;
 
 /// Android waits for its system refocus to finish before requesting the
 /// previous target. Flutter starts this delay after the route disposes.
-pub(crate) const ANDROID_REFOCUS_DELAY: Duration = Duration::from_millis(300);
+const ANDROID_REFOCUS_DELAY: Duration = Duration::from_millis(300);
 
 pub(crate) struct FocusDelivery {
-    sender: Weak<dyn Fn(i64)>,
     owner: Weak<RefCell<State>>,
     generation: u64,
     route: RouteId,
-    node: i64,
-    delay: Duration,
+    node: SemanticNodeId,
 }
 
 impl FocusDelivery {
+    /// Only phones move their reader back, as in Flutter.
     pub(crate) fn deliver(self, runtime: &mut Runtime) {
-        if self.delay.is_zero() {
-            self.send_if_current();
-            return;
+        match runtime.text_target_platform() {
+            TargetPlatform::Ios => self.send_if_current(runtime),
+            TargetPlatform::Android => {
+                runtime.spawner().spawn_into_in(
+                    &runtime.window_task_scope(),
+                    crate::executor::sleep(ANDROID_REFOCUS_DELAY),
+                    move |result, runtime| {
+                        if result.is_ok() {
+                            self.send_if_current(runtime);
+                        }
+                    },
+                );
+            }
+            _ => {}
         }
-        runtime.spawner().spawn_into_in(
-            &runtime.window_task_scope(),
-            crate::executor::sleep(self.delay),
-            move |result, runtime| {
-                if result.is_ok() && !runtime.browser_text_input {
-                    self.send_if_current();
-                }
-            },
-        );
     }
 
-    fn send_if_current(self) {
+    fn send_if_current(self, runtime: &Runtime) {
         let eligible = self.owner.upgrade().is_some_and(|owner| {
             let state = owner.borrow();
             state.delivery_generation == self.generation
                 && state.by_route.get(&self.route) == Some(&self.node)
         });
-        if eligible && let Some(send) = self.sender.upgrade() {
-            send(self.node);
+        if eligible && !runtime.browser_text_input {
+            runtime
+                .tree()
+                .emit_semantics_event(Some(self.node), SemanticsEvent::Focus);
         }
     }
 }
 
 #[derive(Default)]
 struct State {
-    by_route: HashMap<RouteId, i64>,
+    by_route: HashMap<RouteId, SemanticNodeId>,
     popped: HashSet<RouteId>,
     pending: Option<(RouteId, RouteId)>,
     pruned_revision: Option<u64>,
@@ -66,8 +71,6 @@ struct State {
 
 pub(crate) struct RouteAccessibility {
     state: Rc<RefCell<State>>,
-    send: Rc<dyn Fn(i64)>,
-    delay: Duration,
     _focus: Subscription,
     _navigation: NavigatorObserver,
 }
@@ -75,9 +78,7 @@ pub(crate) struct RouteAccessibility {
 impl RouteAccessibility {
     pub(crate) fn new(
         navigator: &Navigator,
-        focus: &AccessibilityFocus,
-        delay: Duration,
-        send: impl Fn(i64) + 'static,
+        focus: &ValueNotifier<Option<SemanticNodeId>>,
     ) -> Self {
         let state = Rc::new(RefCell::new(State::default()));
         let navigation = navigator.observe({
@@ -119,7 +120,7 @@ impl RouteAccessibility {
             let focus = focus.clone();
             move || {
                 if let Some(route) = navigator.current()
-                    && let Some(node) = focus.node_id()
+                    && let Some(node) = focus.value()
                 {
                     state.borrow_mut().by_route.insert(route.id, node);
                 }
@@ -127,8 +128,6 @@ impl RouteAccessibility {
         });
         Self {
             state,
-            send: Rc::new(send),
-            delay,
             _focus: listener,
             _navigation: navigation,
         }
@@ -160,12 +159,10 @@ impl RouteAccessibility {
         }
         state.pending = None;
         Some(FocusDelivery {
-            sender: Rc::downgrade(&self.send),
             owner: Rc::downgrade(&self.state),
             generation: state.delivery_generation,
             route: incoming,
             node: *state.by_route.get(&incoming)?,
-            delay: self.delay,
         })
     }
 }

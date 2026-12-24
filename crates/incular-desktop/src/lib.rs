@@ -63,14 +63,14 @@ use incular_core::Offset;
 use incular_core::WindowResizeDirection;
 use incular_core::time::Instant;
 use incular_platform::{
-    ApplicationActivation, CapabilitySupport, ContentSensitivityBackend,
+    ApplicationActivation, Assertiveness, CapabilitySupport, ContentSensitivityBackend,
     ContentSensitivityNoOpReason, ContentSensitivityOutcome, CursorGrabMode, Fullscreen,
     NativeOperationCompletion, NativeWindowSystem, NoopContentSensitivityBackend,
     PhysicalScreenPosition, PhysicalSize, PlatformCapabilities, PlatformEvent, PlatformLifecycle,
-    PlatformOperationError, PlatformOperationErrorKind, UserAttentionType, WindowCommand,
-    WindowEvent as IncularWindowEvent, WindowIcon, WindowId as IncularWindowId, WindowKind,
-    WindowLevel, WindowLifecycle, WindowMetrics, WindowObservedState, WindowOperation,
-    WindowOptions,
+    PlatformOperationError, PlatformOperationErrorKind, SemanticsAnnouncement, SemanticsEvent,
+    UserAttentionType, WindowCommand, WindowEvent as IncularWindowEvent, WindowIcon,
+    WindowId as IncularWindowId, WindowKind, WindowLevel, WindowLifecycle, WindowMetrics,
+    WindowObservedState, WindowOperation, WindowOptions,
 };
 use incular_runtime::{
     Application, NativeApplicationShellCompletion, NativeApplicationShellEvent,
@@ -79,6 +79,7 @@ use incular_runtime::{
 use incular_wgpu::{ReclaimStaleTextures, SharedGpuContext, SharedImageMaintenance};
 use incular_widgets::{PlatformMenuDelegate, ShortcutModifiers, internal::ActionId};
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
@@ -470,6 +471,7 @@ pub fn run_application_with_services(
         application,
         windows: HashMap::new(),
         native_ids: HashMap::new(),
+        announcements: Rc::default(),
         window_id_scratch: Vec::new(),
         transient_windows: HashMap::new(),
         transient_native_ids: HashMap::new(),
@@ -520,6 +522,7 @@ struct DesktopHost {
     application: Application,
     windows: HashMap<NativeWindowId, NativeWindowState>,
     native_ids: HashMap<IncularWindowId, NativeWindowId>,
+    announcements: Rc<RefCell<Vec<(NativeWindowId, SemanticsAnnouncement)>>>,
     // An owned snapshot keeps registry borrows out of native callbacks.
     window_id_scratch: Vec<IncularWindowId>,
     transient_windows: HashMap<NativeWindowId, NativeTransientState>,
@@ -1106,6 +1109,15 @@ impl DesktopHost {
             let _ = self.application.record_platform_operation_error(id, error);
         }
         let native_id = window.id();
+        let announcements = Rc::downgrade(&self.announcements);
+        self.application
+            .set_window_semantics_event_handler(id, move |_, event| {
+                if let SemanticsEvent::Announce(announcement) = event
+                    && let Some(announcements) = announcements.upgrade()
+                {
+                    announcements.borrow_mut().push((native_id, announcement));
+                }
+            });
         let environment = DesktopEnvironmentProvider::new(
             &window,
             self.platform_services.system_environment_preferences(),
@@ -1889,7 +1901,27 @@ impl DesktopHost {
         }
     }
 
+    fn deliver_announcements(&mut self) {
+        let announcements = std::mem::take(&mut *self.announcements.borrow_mut());
+        for (native_id, announcement) in announcements {
+            let Some(state) = self.windows.get_mut(&native_id) else {
+                continue;
+            };
+            self.platform_services
+                .announce(&state.window, &announcement);
+            if state.accessibility.active {
+                let id = state.surface.id();
+                state.accessibility.projection.announce(
+                    announcement.message,
+                    announcement.assertiveness == Assertiveness::Assertive,
+                );
+                self.sync_window_accessibility(id, native_id);
+            }
+        }
+    }
+
     fn drain_platform_semantics(&mut self) {
+        self.deliver_announcements();
         for (native_id, event) in self.platform_services.take_semantics_events() {
             let Some(state) = self.windows.get_mut(&native_id) else {
                 continue;

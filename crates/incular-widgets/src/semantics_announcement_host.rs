@@ -3,9 +3,9 @@
 use std::{fmt, future::Future, pin::Pin, rc::Rc};
 
 use incular_config::{Locale, LocaleResolver, LocalizationCatalog, TextDirection};
-use incular_platform::SemanticsAnnouncement;
+use incular_platform::{Assertiveness, SemanticsAnnouncement, SemanticsEvent};
 
-use crate::{BuildContext, View, ViewId, Widget};
+use crate::{BuildContext, View, ViewId, Widget, tree::SemanticEventSink};
 
 type Delivery = Pin<Box<dyn Future<Output = Result<(), String>>>>;
 type Send = dyn Fn(SemanticsAnnouncement) -> Delivery;
@@ -27,11 +27,9 @@ pub struct SemanticsAnnouncementError {
     pub context: &'static str,
 }
 
-/// Installs an accessibility announcement transport for this subtree.
-///
-/// The embedder can route events to its accessibility bridge or to
-/// `incular_platform::SemanticsService`. Announcing is opt-in and also
-/// respects the current view's `MediaQuery.supportsAnnounce` capability.
+/// Replaces the way announcements of this subtree reach the screen reader,
+/// for a host of its own or to record them. Without one they go to the
+/// window's host.
 pub struct SemanticsAnnouncementHost {
     bindings: AnnouncementBindings,
     child: Widget,
@@ -82,40 +80,76 @@ impl From<SemanticsAnnouncementHost> for Widget {
     }
 }
 
+/// Makes a screen reader say something the user cannot find on the screen,
+/// Flutter's `SemanticsService.sendAnnouncement`.
+///
+/// Prefer a live region ([`Semantics::live_region`](crate::Semantics)) for
+/// text that is visible. Android discourages announcements for that reason;
+/// [`BuildContext::supports_announce`] is false there, and the widgets of the
+/// framework stay silent.
 #[derive(Clone)]
-pub(crate) struct AnnouncementTarget {
-    bindings: AnnouncementBindings,
+pub struct SemanticsAnnouncer {
+    transport: Transport,
     view_id: i64,
 }
 
-impl AnnouncementTarget {
-    pub(crate) fn for_context(context: &BuildContext<'_>) -> Option<Self> {
-        if !context.supports_announce() {
-            return None;
-        }
-        let bindings = context.depend_on::<AnnouncementBindings>()?;
+#[derive(Clone)]
+enum Transport {
+    Installed(AnnouncementBindings),
+    Window(SemanticEventSink),
+}
+
+impl SemanticsAnnouncer {
+    /// The announcer of the view around `context`. It is silent while no
+    /// host listens.
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> Self {
+        let bindings = context.depend_on::<AnnouncementBindings>();
         let view = View::maybe_of(context)
             .map(|data| data.id)
-            .or(bindings.fallback_view)
+            .or(bindings
+                .as_ref()
+                .and_then(|bindings| bindings.fallback_view))
             .unwrap_or(ViewId::PRIMARY);
-        let view_id = i64::try_from(view.get()).ok()?;
-        Some(Self { bindings, view_id })
+        let transport = match bindings {
+            Some(bindings) => Transport::Installed(bindings),
+            None => Transport::Window(context.depend_on::<SemanticEventSink>().unwrap_or_default()),
+        };
+        Self {
+            transport,
+            // Flutter's view IDs are signed.
+            view_id: view.get().cast_signed(),
+        }
     }
 
-    pub(crate) fn announce(
+    /// For widgets that announce without being asked to.
+    pub(crate) fn if_supported(context: &BuildContext<'_>) -> Option<Self> {
+        context.supports_announce().then(|| Self::of(context))
+    }
+
+    /// Announces `message`. [`Assertiveness::Assertive`] interrupts what is
+    /// being said.
+    pub fn announce(
         &self,
-        message: String,
+        message: impl Into<String>,
         direction: TextDirection,
-        assertiveness: incular_platform::Assertiveness,
+        assertiveness: Assertiveness,
     ) {
         let announcement = SemanticsAnnouncement::new(self.view_id, message, direction)
             .assertiveness(assertiveness);
-        let bindings = self.bindings.clone();
+        let transport = self.transport.clone();
         // Dispatch after the build/validation so a host may schedule more
         // work without reentering the scoped widget or registry.
         use incular_animation::scheduler::{Priority, schedule_async_task};
         drop(schedule_async_task(
             move || async move {
+                let bindings = match transport {
+                    Transport::Installed(bindings) => bindings,
+                    Transport::Window(sink) => {
+                        sink.emit(None, SemanticsEvent::Announce(announcement));
+                        return;
+                    }
+                };
                 if let Err(detail) = (bindings.send)(announcement.clone()).await {
                     let report = SemanticsAnnouncementError {
                         announcement,
@@ -136,7 +170,7 @@ impl AnnouncementTarget {
 }
 
 pub(crate) fn announce_autocomplete_results(context: &BuildContext<'_>, available: bool) {
-    let Some(target) = AnnouncementTarget::for_context(context) else {
+    let Some(target) = SemanticsAnnouncer::if_supported(context) else {
         return;
     };
     let (key, fallback) = if available {
@@ -159,5 +193,5 @@ pub(crate) fn announce_autocomplete_results(context: &BuildContext<'_>, availabl
                 })
         })
         .unwrap_or_else(|| (fallback.to_owned(), TextDirection::Ltr));
-    target.announce(message, direction, incular_platform::Assertiveness::Polite);
+    target.announce(message, direction, Assertiveness::Polite);
 }

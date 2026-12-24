@@ -260,7 +260,7 @@ impl RegisteredFormField {
 }
 
 type FormAnnouncementTarget = (
-    crate::semantics_announcement_host::AnnouncementTarget,
+    crate::semantics_announcement_host::SemanticsAnnouncer,
     incular_config::TextDirection,
 );
 
@@ -950,7 +950,7 @@ impl From<Form> for Widget {
             |_| MountedForm::default(),
             move |mounted, context| {
                 let target =
-                    crate::semantics_announcement_host::AnnouncementTarget::for_context(context);
+                    crate::semantics_announcement_host::SemanticsAnnouncer::if_supported(context);
                 let can_announce = target.is_some();
                 mounted.pop.update(context, &pop);
                 mounted.announcement.replace(target.map(|target| {

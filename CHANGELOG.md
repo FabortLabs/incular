@@ -230,18 +230,6 @@ a version and date when publishing.
   `SemanticState::hit_test_children_outside_bounds` is gone. Popups are found
   outside the box of their anchor without it.
 
-- Recorded pictures take fewer allocations: a picture's only command is kept
-  inside its list, and a picture that only changes size keeps its recording.
-  A custom painter whose single command changes updates about 20% faster.
-
-- Every element takes one allocation less, 10 of about 80 for a button.
-  `BuildContext::moved_to` now also panics in release builds when the two
-  contexts come from different roots.
-
-- A desktop window with a running animation no longer keeps a processor core
-  busy between frames: a page with only a progress indicator took about 16 ms
-  of CPU time per frame and takes 1 to 1.5 ms now.
-
 - **Breaking (`incular-runtime`, `incular-platform`):** `RouteOutlet` follows
   the screen reader by itself, so `bind_ios_accessibility_focus`,
   `bind_android_accessibility_focus` and `unbind_accessibility_focus` are
@@ -255,6 +243,18 @@ a version and date when publishing.
   `time` of the sample instead of its `age`, so a fling keeps its speed when
   the page is slow to handle the samples before it. An embedder passes
   `sample_time(now, age)`, or `Instant::now()` where it passed zero.
+
+- Recorded pictures take fewer allocations: a picture's only command is kept
+  inside its list, and a picture that only changes size keeps its recording.
+  A custom painter whose single command changes updates about 20% faster.
+
+- Every element takes one allocation less, 10 of about 80 for a button.
+  `BuildContext::moved_to` now also panics in release builds when the two
+  contexts come from different roots.
+
+- A desktop window with a running animation no longer keeps a processor core
+  busy between frames: a page with only a progress indicator took about 16 ms
+  of CPU time per frame and takes 1 to 1.5 ms now.
 
 - An open menu or other popup costs much less while something beside it
   animates. It is measured only when it changes, and a popup in a window of

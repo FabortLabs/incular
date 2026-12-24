@@ -425,7 +425,13 @@ fn a_node_scrolled_away_has_no_place_but_can_be_shown() {
     assert!(!page.bridge.responds_to_user(id));
     assert_eq!(
         page.act(id, ElementAction::GainFocus),
-        (true, vec![SemanticAction::ShowOnScreen])
+        (
+            true,
+            vec![
+                SemanticAction::ShowOnScreen,
+                SemanticAction::DidGainAccessibilityFocus
+            ]
+        )
     );
     page.bridge.set_enabled(false);
     assert_eq!(page.bridge.kind(id), None);

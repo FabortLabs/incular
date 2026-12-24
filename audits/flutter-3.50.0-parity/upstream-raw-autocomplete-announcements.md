@@ -17,12 +17,12 @@ through `SemanticsService` to an injected platform messenger.
   with exactly that view ID, while the primary view's transport stays
   silent. Focusing the primary view then independently produces ID 0.
 
-Native hosts install `SemanticsAnnouncementHost` and select their
-transport. The scope resolves the nearest explicit `View`, or the
-embedder's fallback view ID for native windows without that widget.
-It can use the application catalog for translated messages, and delivers
+Announcements go to the window's host: UIKit's announcement on iOS, an
+AccessKit live node on desktop and a live region in a browser. A
+`SemanticsAnnouncementHost` replaces that for its subtree, and resolves
+the nearest explicit `View` or its fallback view ID. It can use the application catalog for translated messages, and delivers
 asynchronously after the retained build. This verifies emitted events, not
-physical speech from a screen reader or a default platform bridge.
+physical speech from a screen reader.
 Thirty-three focused native tests passed across announcements, focus and
 asynchronous options.
 

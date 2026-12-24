@@ -6110,8 +6110,8 @@ packages/flutter/test/services/use_platform_channel_without_initialization_test.
 packages/flutter/test/widgets/editable_text_test.dart	7957	keyboard text selection works (RawKeyEvent)	paired-match	upstream-editable-raw-selection.md
 packages/flutter/test/widgets/editable_text_test.dart	7972	keyboard text selection works (ui.KeyData then RawKeyEvent)	paired-match	upstream-editable-raw-selection.md
 packages/flutter/test/widgets/editable_text_test.dart	13179	ignore key event from web platform	paired-match	upstream-editable-web-action-ownership.md
-packages/flutter/test/widgets/navigator_test.dart	5227	Send semantic event to move a11y focus to the last focused item when pop next page	partial-match	upstream-navigator-accessibility-focus.md
-packages/flutter/test/widgets/navigator_test.dart	6432	Navigator focus restoration reports error to FlutterError	partial-match	upstream-navigator-accessibility-focus.md#explicit-ios-embedder-binding
+packages/flutter/test/widgets/navigator_test.dart	5227	Send semantic event to move a11y focus to the last focused item when pop next page	paired-match	upstream-navigator-accessibility-focus.md
+packages/flutter/test/widgets/navigator_test.dart	6432	Navigator focus restoration reports error to FlutterError	partial-match	upstream-navigator-accessibility-focus.md#incular
 packages/flutter/test/widgets/platform_view_test.dart	50	Focus change reports error when channel fails	paired-match	upstream-darwin-platform-view-focus.md
 packages/flutter/test/widgets/platform_view_test.dart	2310	UiKitView can take input focus	paired-match	upstream-darwin-platform-view-focus.md
 packages/flutter/test/widgets/platform_view_test.dart	2360	UiKitView sends TextInput.setPlatformViewClient when focused	paired-match	upstream-darwin-platform-view-focus.md

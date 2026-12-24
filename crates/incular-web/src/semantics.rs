@@ -103,6 +103,7 @@ struct NodeElement {
 
 /// Starts presenting semantics for a window's canvas once enabled.
 pub(crate) fn register(window: WindowId, canvas: web_sys::HtmlCanvasElement) {
+    crate::announcements::prepare();
     let enabled = PAGE.with_borrow_mut(|page| {
         page.windows.insert(
             window,

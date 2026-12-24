@@ -1106,10 +1106,19 @@ fn accessibility_focus_notifications_survive_user_action_blocking_without_steali
     frame(&mut runtime);
     mobile.sync(runtime.tree().semantics());
     assert_eq!(node(&runtime, "focus controls").id, id);
-    for action in lifecycle.into_iter().chain([SemanticAction::Focus]) {
-        assert!(mobile.translate_action(native, action.clone()).is_none());
-        assert!(!runtime.dispatch_semantic_action(id, action));
+    assert!(
+        mobile
+            .translate_action(native, SemanticAction::Focus)
+            .is_none()
+    );
+    assert!(!runtime.dispatch_semantic_action(id, SemanticAction::Focus));
+    // The runtime still learns where the reader is.
+    runtime.accessibility_focus().set_value(None);
+    for action in lifecycle {
+        let report = mobile.translate_action(native, action).unwrap();
+        assert!(!runtime.dispatch_semantic_action(report.node, report.action));
     }
+    assert_eq!(runtime.accessibility_focus().value(), Some(id));
     assert!(calls.borrow().is_empty());
 }
 

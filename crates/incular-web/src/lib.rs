@@ -12,6 +12,8 @@
 //! loop and the application keeps running in browser callbacks.
 
 #[cfg(target_arch = "wasm32")]
+mod announcements;
+#[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom_view_placement;
@@ -424,6 +426,14 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         update: incular_accessibility::MobileAccessibilityUpdate,
     ) {
         semantics::publish(window.id(), update);
+    }
+
+    fn announce(
+        &self,
+        _window: &winit::window::Window,
+        announcement: &incular_platform::SemanticsAnnouncement,
+    ) {
+        announcements::announce(&announcement.message, announcement.assertiveness);
     }
 
     fn take_semantics_events(

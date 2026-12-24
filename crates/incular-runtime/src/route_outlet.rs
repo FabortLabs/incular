@@ -79,7 +79,7 @@ use super::{
 };
 use crate::{
     RouteOutletObservers, RouteTaskBinding, UiDispatcher,
-    route_accessibility::{ANDROID_REFOCUS_DELAY, FocusDelivery, RouteAccessibility},
+    route_accessibility::{FocusDelivery, RouteAccessibility},
     route_focus::RouteFocusState,
 };
 
@@ -471,7 +471,7 @@ pub struct RouteOutlet {
     barrier_driver: BarrierDriver,
     barrier_owner: RefCell<Option<BarrierOwner>>,
     focus: RouteFocusState,
-    accessibility: Option<RouteAccessibility>,
+    accessibility: RefCell<Option<RouteAccessibility>>,
     bindings: HashMap<RouteId, RouteTaskBinding>,
     tags: Rc<RefCell<HashMap<RouteId, Key>>>,
     route_focus_scopes: RefCell<HashMap<RouteId, MountedRouteFocusScope>>,
@@ -633,7 +633,7 @@ impl RouteOutlet {
             barrier_driver,
             barrier_owner: RefCell::new(Some(BarrierOwner(initial_barrier_owner))),
             focus,
-            accessibility: None,
+            accessibility: RefCell::new(None),
             bindings: HashMap::new(),
             tags,
             route_focus_scopes: RefCell::default(),
@@ -838,6 +838,10 @@ impl RouteOutlet {
     /// leftover. Callers verify conflicts first.
     fn claim_driver(&self, runtime: &Runtime) {
         if self.live_driver() != Some(runtime.id()) {
+            self.accessibility.replace(Some(RouteAccessibility::new(
+                &self.navigator,
+                runtime.accessibility_focus(),
+            )));
             // First mounting may record callbacks before attach. Activate
             // that lease in place; a different owner needs a fresh lease
             // so a callback left in the old tree cannot target it.
@@ -918,46 +922,6 @@ impl RouteOutlet {
     /// commits a rebuild and a malformed route fails it atomically.
     pub fn set_modal_route_scopes(&mut self, enabled: bool) {
         self.modal_route_scopes = enabled;
-    }
-
-    /// Connects this outlet to the iOS embedder's screen-reader focus
-    /// binding. The host closure requests focus for the projected node ID,
-    /// after the covering route has left a successfully presented frame.
-    /// This never changes the retained keyboard focus or simulates a host
-    /// focus-gained notification. Web does not deliver these requests.
-    pub fn bind_ios_accessibility_focus(
-        &mut self,
-        focus: &incular_platform::AccessibilityFocus,
-        request_focus: impl Fn(i64) + 'static,
-    ) {
-        self.accessibility = Some(RouteAccessibility::new(
-            &self.navigator,
-            focus,
-            std::time::Duration::ZERO,
-            request_focus,
-        ));
-    }
-
-    /// Connects an Android screen-reader host. Like iOS, the request waits
-    /// for route disposal; it then waits 300 ms for Android system focus
-    /// to settle. The timer wakes at its deadline rather than requesting
-    /// animation frames while waiting.
-    pub fn bind_android_accessibility_focus(
-        &mut self,
-        focus: &incular_platform::AccessibilityFocus,
-        request_focus: impl Fn(i64) + 'static,
-    ) {
-        self.accessibility = Some(RouteAccessibility::new(
-            &self.navigator,
-            focus,
-            ANDROID_REFOCUS_DELAY,
-            request_focus,
-        ));
-    }
-
-    /// Drops this outlet's focus reports and any unissued return request.
-    pub fn unbind_accessibility_focus(&mut self) {
-        self.accessibility = None;
     }
 
     #[must_use]
@@ -2711,7 +2675,7 @@ impl RouteOutlet {
         if let Some(notice) = self.navigation_notice(runtime) {
             notices.push(notice);
         }
-        if let Some(accessibility) = &self.accessibility
+        if let Some(accessibility) = &*self.accessibility.borrow()
             && let Some(delivery) = accessibility.ready(
                 &self.navigator,
                 self.consumed.as_ref().and_then(|attempt| attempt.active),

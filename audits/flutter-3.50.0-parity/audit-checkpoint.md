@@ -1142,7 +1142,7 @@ rows that stay open because the behavior itself differs.
 
 ## 2026-12-08: application render boxes
 
-Incular: 8,671 of 8,856 original Flutter cases compared (97.91%); 8,109 match.
+Incular: 8,671 of 8,856 original Flutter cases compared (97.91%); 8,110 match.
 
 Applications can now write a `RenderBox` and mount it with a leaf,
 single-child or multi-child `RenderObjectWidget`. The box is created once

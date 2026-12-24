@@ -143,6 +143,7 @@ impl DesktopEnvironmentProvider {
             brightness: self.brightness.unwrap_or(defaults.brightness),
             window_focused: self.focused,
             window_occluded: self.occluded,
+            supports_announce: true,
             ..defaults
         };
         self.preferences.apply_to(&mut environment);

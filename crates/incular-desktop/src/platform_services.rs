@@ -2,7 +2,8 @@ use incular_config::TransientRole;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
-    PlatformLifecycle, PlatformOperationResult, SystemEnvironmentPreferences, WindowKind,
+    PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
+    SystemEnvironmentPreferences, WindowKind,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
@@ -289,6 +290,10 @@ pub trait DesktopPlatformServices {
         _update: incular_accessibility::MobileAccessibilityUpdate,
     ) {
     }
+
+    /// Makes a screen reader say something. AccessKit does it where it has an
+    /// adapter.
+    fn announce(&self, _window: &Window, _announcement: &SemanticsAnnouncement) {}
 
     /// Semantics requests that arrived outside Winit, in order, for the
     /// windows they target. The service wakes the host through its
