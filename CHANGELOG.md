@@ -197,6 +197,10 @@ a version and date when publishing.
 - Material's `TextField` is one Tab stop. It took two: one for the field and one
   for the editor inside it.
 
+- iOS: the app waits for submitted GPU work when it enters the background, where
+  the system ends an app that still draws. `SharedGpuContext::wait_for_submitted_work`
+  and `MobileEngine::finish_gpu_work` do that for other hosts.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

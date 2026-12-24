@@ -323,6 +323,20 @@ impl MobileEngine {
         self.application.handle_app_lifecycle(state);
     }
 
+    /// Waits for the GPU to finish the frames it was given. iOS ends an app
+    /// whose GPU work runs on in the background, so its shell calls this when
+    /// the app gets there, after [`Self::app_lifecycle`] stopped new frames.
+    pub fn finish_gpu_work(&self) {
+        // The system gives the app about five seconds, and restoration data is
+        // already saved. A frame takes milliseconds.
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+        if let Some(shared) = &self.shared_gpu
+            && !shared.wait_for_submitted_work(LIMIT)
+        {
+            tracing::warn!("the GPU was still busy when the app left the screen");
+        }
+    }
+
     /// Replaces the system-provided environment (insets, text scale,
     /// brightness, locales) and republishes it to the runtime.
     pub fn set_environment(&mut self, environment: MobileEnvironment) {

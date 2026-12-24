@@ -1276,6 +1276,25 @@ pub(crate) struct SharedGpuAtlasPage {
     pub(crate) generation: u64,
 }
 impl SharedGpuContext {
+    /// Waits for the submitted work of every window, at most `timeout`.
+    /// Returns whether all of it finished. The Direct3D 11 renderer cannot
+    /// wait and always returns false.
+    pub fn wait_for_submitted_work(&self, timeout: std::time::Duration) -> bool {
+        #[cfg(incular_d3d11)]
+        {
+            let _ = timeout;
+            false
+        }
+        #[cfg(not(incular_d3d11))]
+        self.inner
+            .device
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(timeout),
+            })
+            .is_ok()
+    }
+
     /// Creates the one device context to be shared by every desktop window in
     /// an application. The owned target and transparency mode select an adapter
     /// that satisfies the first window's presentation contract. The temporary

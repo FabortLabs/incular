@@ -142,7 +142,10 @@ define_class!(
 
         #[unsafe(method(sceneDidEnterBackground:))]
         fn did_enter_background(&self, scene: &UIScene) {
-            lifecycle(AppLifecycleState::Paused);
+            with_shell(|shell| {
+                shell.engine.app_lifecycle(AppLifecycleState::Paused);
+                shell.engine.finish_gpu_work();
+            });
             mark_left_in_background(&scene.session());
         }
 

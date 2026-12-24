@@ -80,9 +80,11 @@ fn object<T: Message>(
     }
     let view = view()?;
     let made = make(MainThreadMarker::new()?, &view);
-    OBJECTS.with_borrow_mut(|objects| {
-        *find(objects.entry(id).or_default()) = Some(made.clone());
-    });
+    // UIKit may have asked for the same object while this one was made. Letting
+    // that one go can call back here, so not while borrowed.
+    let earlier = OBJECTS
+        .with_borrow_mut(|objects| find(objects.entry(id).or_default()).replace(made.clone()));
+    drop(earlier);
     Some(made)
 }
 
