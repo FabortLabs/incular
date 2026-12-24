@@ -16,6 +16,8 @@ mod document_editor;
 mod migrated_tests;
 #[path = "resize_rebuilds.rs"]
 mod resize_rebuilds;
+#[path = "slider_thumb.rs"]
+mod slider_thumb;
 #[path = "theme_defaults.rs"]
 mod theme_defaults;
 #[path = "w7_compound_controls.rs"]
