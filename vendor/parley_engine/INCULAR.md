@@ -4,7 +4,7 @@ This is `parley_engine` 0.12.0 from crates.io, archive SHA-256
 `b74c0d373e462e504ad4436710a39f099e18e848e1ee711f70cd2dcd5a69b290`.
 The upstream dual-license texts are retained.
 
-There are three source changes.
+There are four source changes.
 
 The first is the classification in `shape/cluster.rs` that routes
 Flutter's breakable Unicode space separators through Parley's hanging-space
@@ -30,3 +30,9 @@ without dictionaries. Break opportunities are the same as ICU's compiled
 dictionary segmenters. Without the feature the analyzer uses ICU's
 segmenters without dictionaries. Drop the patch if upstream can take
 dictionaries from a data provider.
+
+The fourth is in `calculate_coverage` (`shape/cluster.rs`): a font without
+a non-breaking space, or without another of the spaces that HarfBuzz
+replaces with U+0020, still counts as covering it. Otherwise the character
+came from a fallback font and got that font's width, while Flutter keeps
+the first font. Drop the patch if upstream does the same.

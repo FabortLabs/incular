@@ -265,6 +265,10 @@ a version and date when publishing.
   or solid blur, blend the way they do in Flutter. Their colors could be one
   step too dark.
 
+- A no-break space, or another Unicode space that the font lacks, takes the
+  width of that font's own space, as in Flutter. It used to come from a
+  fallback font.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new

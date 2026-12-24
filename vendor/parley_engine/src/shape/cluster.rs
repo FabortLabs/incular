@@ -342,6 +342,13 @@ impl CharCluster {
         covers: impl Fn(char) -> bool,
         analysis_data_sources: &AnalysisDataSources,
     ) -> Coverage {
+        // The shaper draws a space that the font lacks as its U+0020 with the
+        // width the character asks for, so the font covers these as well.
+        let covers = |ch| {
+            covers(ch)
+                || matches!(ch, '\u{a0}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
+                    && covers(' ')
+        };
         let len = self.len();
         let mut best_coverage = Mapper {
             chars: &self.chars[..len],
