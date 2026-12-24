@@ -24,7 +24,7 @@ use crate::undo::{UndoHistoryController, UndoHistoryState};
 use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
 use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfiguration};
-use incular_core::fast_hash::{FastHashMap, FastHashSet};
+use incular_core::fast_hash::{FastHashMap, FastHashSet, remove_rare};
 use incular_core::time::Instant;
 use incular_core::{
     Code, HardwareKeyOrigin, ImeEvent, InputEvent, KeyboardEvent, Offset, PRIMARY_POINTER_BUTTON,
@@ -8059,17 +8059,7 @@ impl Runtime {
         if awaiting_editor.is_none() {
             self.adopt_external_focus_change();
         }
-        for id in self.tree.take_unmounted() {
-            self.handlers_stale = true;
-            self.builders.remove(&id);
-            self.reactive.borrow_mut().forget(id);
-            if let Some(scope) = self.owner_scopes.remove(&id) {
-                scope.cancel();
-            }
-            if awaiting_editor != Some(id) {
-                self.text_histories.remove(&id);
-            }
-        }
+        self.forget_unmounted(awaiting_editor);
         self.reconcile_focus_and_selection_captures(awaiting_editor.is_some());
         if awaiting_editor.is_none() {
             self.validate_ime_composition();
@@ -8108,15 +8098,7 @@ impl Runtime {
         // Lazy viewport expiry occurs during layout, after the ordinary dirty
         // queue drain above. Release those builder subscriptions and callbacks
         // in the same frame rather than retaining one stale cache generation.
-        for id in self.tree.take_unmounted() {
-            self.handlers_stale = true;
-            self.builders.remove(&id);
-            self.reactive.borrow_mut().forget(id);
-            if let Some(scope) = self.owner_scopes.remove(&id) {
-                scope.cancel();
-            }
-            self.text_histories.remove(&id);
-        }
+        self.forget_unmounted(None);
         self.reconcile_focus_and_selection_captures(false);
         self.validate_ime_composition();
         if let Some(retired) = awaiting_editor {
@@ -8392,6 +8374,24 @@ impl Runtime {
         }
         self.frame_requested |= handled;
         handled
+    }
+
+    /// Releases what the runtime holds for the elements that went away.
+    /// `awaiting_editor` keeps its undo history until its replacement mounts.
+    fn forget_unmounted(&mut self, awaiting_editor: Option<ElementId>) {
+        let removed = self.tree.take_unmounted();
+        for id in &removed {
+            self.handlers_stale = true;
+            remove_rare(&mut self.builders, id);
+            self.reactive.borrow_mut().forget(*id);
+            if let Some(scope) = remove_rare(&mut self.owner_scopes, id) {
+                scope.cancel();
+            }
+            if awaiting_editor != Some(*id) {
+                remove_rare(&mut self.text_histories, id);
+            }
+        }
+        self.tree.recycle_unmounted(removed);
     }
 
     fn prune_handlers(&mut self) {

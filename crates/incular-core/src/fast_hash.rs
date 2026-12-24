@@ -93,3 +93,18 @@ impl BuildHasher for FastBuildHasher {
 pub type FastHashMap<K, V> = HashMap<K, V, FastBuildHasher>;
 /// A [`HashSet`] hashed with [`FastHasher`].
 pub type FastHashSet<K> = HashSet<K, FastBuildHasher>;
+
+/// Removes `key` from a table that is empty most of the time, such as one
+/// for a rare kind of state per element or layer. An empty table would still
+/// hash the key and probe for it, which adds up when a whole page leaves.
+#[inline]
+pub fn remove_rare<K: Eq + std::hash::Hash, V>(
+    table: &mut FastHashMap<K, V>,
+    key: &K,
+) -> Option<V> {
+    if table.is_empty() {
+        None
+    } else {
+        table.remove(key)
+    }
+}

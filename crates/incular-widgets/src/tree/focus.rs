@@ -145,8 +145,10 @@ impl FocusSemanticsBindings {
     }
 
     pub(super) fn unbind(&mut self, element: ElementId) {
-        self.observers.remove(&element);
-        self.dirty.borrow_mut().remove(&element);
+        // Only a mounted observer can be waiting for its update.
+        if self.observers.remove(&element).is_some() {
+            self.dirty.borrow_mut().remove(&element);
+        }
     }
 }
 

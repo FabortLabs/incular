@@ -15,7 +15,7 @@ use crate::gradients::Brush;
 use crate::paint::FillRule;
 use crate::paths::{Path, fallback_tolerance, rect_as_path, rrect_as_path};
 use incular_config::Axis;
-use incular_core::fast_hash::{FastHashMap, FastHashSet};
+use incular_core::fast_hash::{FastHashMap, FastHashSet, remove_rare};
 use incular_core::finite_or_zero;
 use incular_core::recursion::{stack_is_short, with_new_stack_segment, with_recursive_tree_stack};
 use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
@@ -2094,9 +2094,9 @@ impl LayerTree {
             self.composition_observers.clear_layer(id);
             #[cfg(debug_assertions)]
             self.debug_creators.remove(&id);
-            self.matrix_stages.remove(&id);
-            self.clip_paths.remove(&id);
-            self.annotation_options.remove(&id);
+            remove_rare(&mut self.matrix_stages, &id);
+            remove_rare(&mut self.clip_paths, &id);
+            remove_rare(&mut self.annotation_options, &id);
             self.slots.remove(id);
             self.invalidate_scene();
             // The published scene must stop holding what the layer shared
@@ -2121,7 +2121,9 @@ impl LayerTree {
             // Removal still needed this layer's published span to blank its
             // commands. Release the slot only after that lookup.
             self.reuse.remove(id);
-            self.followers.remove(&id);
+            if !self.followers.is_empty() {
+                self.followers.remove(&id);
+            }
             self.forget_leader_order();
             if matches!(layer.kind, LayerKind::AnnotatedRegion { .. }) {
                 self.annotated.remove(&id);

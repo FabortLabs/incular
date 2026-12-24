@@ -5906,7 +5906,7 @@ impl WidgetTree {
                     self.forget_flex_overflow(render_id);
                     self.forget_explicit_scrollbar(render_id);
                     remove_rare(&mut self.layout_checks, &render_id);
-                    self.render_measurements.get_mut().remove(&render_id);
+                    remove_rare(self.render_measurements.get_mut(), &render_id);
                     if !self.precise_sliver_placements.is_empty() {
                         self.precise_sliver_placements.remove(&render_id);
                     }

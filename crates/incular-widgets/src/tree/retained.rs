@@ -2334,6 +2334,18 @@ impl WidgetTree {
             .prune_unmounted(&removed, |id| self.elements.contains(id.0));
         removed
     }
+    /// Takes back the list [`Self::take_unmounted`] returned, so the next
+    /// page that leaves does not have to grow one again.
+    pub fn recycle_unmounted(&mut self, mut removed: Vec<ElementId>) {
+        const MAX_KEPT: usize = 1024;
+        if self.unmounted.is_empty()
+            && removed.capacity() > self.unmounted.capacity()
+            && removed.capacity() <= MAX_KEPT
+        {
+            removed.clear();
+            self.unmounted = removed;
+        }
+    }
     #[must_use]
     pub fn element_exists(&self, id: ElementId) -> bool {
         self.elements.contains(id.0)

@@ -139,7 +139,7 @@ use crate::selection::{
     SelectableChildPolicy, SelectionAreaController, SelectionContainerDelegate,
     SelectionListenerNotifier,
 };
-use incular_core::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet};
+use incular_core::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet, remove_rare};
 
 mod autofill;
 mod back_route;
@@ -1881,16 +1881,6 @@ struct ActiveExternalDrop {
     element: ElementId,
     operation: incular_platform::TransferOperation,
     last_event: incular_platform::ExternalDragEvent,
-}
-
-/// Removes `key` from a table of rare per-element state. Most of these are
-/// empty, and an empty table still hashes and probes for the key.
-fn remove_rare<K: Eq + std::hash::Hash, V>(table: &mut FastHashMap<K, V>, key: &K) -> Option<V> {
-    if table.is_empty() {
-        None
-    } else {
-        table.remove(key)
-    }
 }
 
 fn disposition_for(

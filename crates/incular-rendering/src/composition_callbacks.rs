@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::LayerId;
-use incular_core::fast_hash::FastHashMap;
+use incular_core::fast_hash::{FastHashMap, remove_rare};
 
 struct Callback {
     active: Cell<bool>,
@@ -152,12 +152,12 @@ impl CompositionObservers {
     }
 
     pub(crate) fn clear_layer(&mut self, layer: LayerId) {
-        if let Some(entries) = self.entries.remove(&layer) {
+        if let Some(entries) = remove_rare(&mut self.entries, &layer) {
             for entry in entries.iter().filter_map(Weak::upgrade) {
                 entry.active.set(false);
             }
         }
-        self.flutter.remove(&layer);
+        remove_rare(&mut self.flutter, &layer);
     }
 
     pub(crate) fn notify(&self, layer: LayerId) {
