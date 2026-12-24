@@ -2708,8 +2708,9 @@ pub(crate) fn glyph_instance(
         return GpuGlyphInstance {
             slot: 0,
             rect: [
-                origin.x.floor() + f32::from(entry.bearing_x),
-                origin.y.floor() - f32::from(entry.bearing_y) - f32::from(entry.height),
+                crate::glyph_position::floor(origin.x) + f32::from(entry.bearing_x),
+                // Already a whole pixel (see `glyph_position::device_origin`).
+                origin.y - f32::from(entry.bearing_y) - f32::from(entry.height),
                 f32::from(entry.width),
                 f32::from(entry.height),
             ],

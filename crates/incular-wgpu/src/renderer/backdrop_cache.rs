@@ -312,8 +312,10 @@ impl WgpuRenderer {
             if let Some([left, top, right, bottom]) =
                 bounds.filter(|b| b.iter().all(|x| x.is_finite()))
             {
-                let x = (left - BOUNDS_PAD).floor() as u32;
-                let y = (top - BOUNDS_PAD).floor() as u32;
+                // Casting rounds down here: it truncates, and clamps
+                // negative edges to the target's.
+                let x = (left - BOUNDS_PAD) as u32;
+                let y = (top - BOUNDS_PAD) as u32;
                 let width = ((right + BOUNDS_PAD).ceil() as u32).saturating_sub(x);
                 let height = ((bottom + BOUNDS_PAD).ceil() as u32).saturating_sub(y);
                 rect = intersect(

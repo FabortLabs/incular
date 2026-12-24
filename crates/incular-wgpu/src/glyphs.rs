@@ -37,7 +37,7 @@ mod visible;
 pub(crate) use visible::VisibleMasks;
 
 /// Raster key for a font face at its default axis location.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlyphCacheKey {
     pub font: FontId,
     pub glyph: u16,
@@ -47,6 +47,28 @@ pub struct GlyphCacheKey {
     /// Fractional device origin in quarter pixels (each component is 0..=3).
     pub phase: [u8; 2],
 }
+
+/// Every drawn glyph hashes its key, so everything but the font goes to the
+/// hasher as one word instead of field by field.
+impl std::hash::Hash for GlyphCacheKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.font.hash(state);
+        let [glyph_low, glyph_high] = self.glyph.to_le_bytes();
+        let [size_low, size_high] = self.physical_size.to_le_bytes();
+        let [phase_x, phase_y] = self.phase;
+        state.write_u64(u64::from_le_bytes([
+            glyph_low,
+            glyph_high,
+            size_low,
+            size_high,
+            self.fractional_size,
+            phase_x,
+            phase_y,
+            0,
+        ]));
+    }
+}
+
 /// Exact raster identity for a glyph at a shaped font location. The base key
 /// remains available for callers that only work with default-face instances.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -696,6 +718,10 @@ impl GlyphAtlas {
             .collect()
     }
 
+    pub(crate) const fn has_retired_keys(&self) -> bool {
+        !self.retired_keys.is_empty()
+    }
+
     pub fn take_retired_instance_keys(&mut self) -> Vec<GlyphInstanceKey> {
         std::mem::take(&mut self.retired_keys)
     }
@@ -809,6 +835,16 @@ impl GlyphAtlas {
         if self.over_budget {
             self.enforce_budget(protected);
         }
+        // Most prefetched glyphs are resident already. They change no
+        // counter, so they skip saving and restoring all of them below.
+        if self.max_pages() != 0
+            && request.supported
+            && self
+                .serve_resident(&GlyphInstanceKey::for_run(request, run, glyph, phase))
+                .is_some()
+        {
+            return GlyphPrefetch::Cached;
+        }
         let frame_counters = self.counters;
         self.prefetching = true;
         let raster = self.lookup_or_rasterize_request(run, request, glyph, phase, protected);
@@ -863,6 +899,33 @@ impl GlyphAtlas {
         self.lookup_prepared(run, request, glyph, phase, protected, None)
     }
 
+    /// The live placement of `key`, marking its page and font used.
+    ///
+    /// The slot may have been evicted and reused for different content since
+    /// the placement resolved, so its generation is checked: a mismatch must
+    /// rasterize again instead of sampling replacement glyphs through stale
+    /// coordinates.
+    fn serve_resident(&mut self, key: &GlyphInstanceKey) -> Option<AtlasEntry> {
+        let entry = *self.entries.get(key)?;
+        let page = self
+            .pages
+            .get_mut(usize::from(entry.page))
+            .filter(|page| page.resident && page.generation == entry.generation)?;
+        self.tick = self.tick.saturating_add(1);
+        page.last_use = self.tick;
+        // Retention recency without parsing: an already-cached glyph never
+        // parses its font merely to be served. If the font is still retained
+        // its recency refreshes; if it was evicted earlier, nothing happens
+        // and the hit still serves.
+        if self.newest_font != Some(key.base.font) {
+            if let Some(parsed) = self.fonts.get_mut(&key.base.font) {
+                parsed.last_use = self.tick;
+            }
+            self.newest_font = Some(key.base.font);
+        }
+        Some(entry)
+    }
+
     pub(crate) fn lookup_prepared(
         &mut self,
         run: &GlyphRun,
@@ -889,41 +952,18 @@ impl GlyphAtlas {
             return None;
         }
         let key = GlyphInstanceKey::for_run(request, run, glyph, phase);
-        if let Some(entry) = self.entries.get(&key).copied() {
-            // Generation validation: the slot may have been evicted and
-            // reused for different content since this placement resolved. A
-            // mismatch re-rasterizes below instead of sampling replacement
-            // glyphs through the stale coordinates.
-            let live = self
-                .pages
-                .get(usize::from(entry.page))
-                .is_some_and(|page| page.resident && page.generation == entry.generation);
-            if live {
-                self.tick = self.tick.saturating_add(1);
-                let tick = self.tick;
-                if let Some(page) = self.pages.get_mut(usize::from(entry.page)) {
-                    page.last_use = tick;
-                }
-                // Retention recency without parsing: an already-cached
-                // glyph never parses its font merely to be served. If the
-                // font is still retained its recency refreshes; if it was
-                // evicted earlier, nothing happens and the hit still serves.
-                if self.newest_font != Some(key.base.font) {
-                    if let Some(parsed) = self.fonts.get_mut(&key.base.font) {
-                        parsed.last_use = tick;
-                    }
-                    self.newest_font = Some(key.base.font);
-                }
-                self.counters.glyph_cache_hits += 1;
-                if entry.atlas_class == GlyphAtlasClass::Oversize {
-                    self.counters.oversize_cache_hits += 1;
-                }
-                return Some(RasterizedGlyph {
-                    entry,
-                    bitmap: None,
-                });
+        if let Some(entry) = self.serve_resident(&key) {
+            self.counters.glyph_cache_hits += 1;
+            if entry.atlas_class == GlyphAtlasClass::Oversize {
+                self.counters.oversize_cache_hits += 1;
             }
-            self.entries.remove(&key);
+            return Some(RasterizedGlyph {
+                entry,
+                bitmap: None,
+            });
+        }
+        // What is left under this key names a slot reused since.
+        if self.entries.remove(&key).is_some() {
             self.counters.glyph_stale_refreshes += 1;
         }
         if self.prefetching && !self.prefetch_room() {

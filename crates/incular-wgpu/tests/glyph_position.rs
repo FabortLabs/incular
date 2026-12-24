@@ -57,3 +57,27 @@ fn rotated_scaled_and_skewed_text_keeps_affine_sampling() {
     }
     assert_eq!(glyph_position::phase(None), [0, 0]);
 }
+
+#[test]
+fn floor_matches_the_standard_library() {
+    let whole = 8_388_608_f32;
+    let mut values = vec![
+        0.,
+        -0.,
+        f32::MIN_POSITIVE,
+        -f32::MIN_POSITIVE,
+        whole.next_down(),
+        -whole.next_down(),
+        whole,
+        -whole,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    values.extend((-4096..4096).map(|step| step as f32 * 0.123));
+    values.extend((-64..64).map(|step| step as f32 * 0.25));
+    for value in values {
+        assert_eq!(glyph_position::floor(value), value.floor(), "{value}");
+    }
+    assert!(glyph_position::floor(f32::NAN).is_nan());
+}

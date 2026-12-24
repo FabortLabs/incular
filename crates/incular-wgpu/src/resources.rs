@@ -2230,8 +2230,11 @@ pub fn retire_glyph_page_resources<T>(
     slots: &mut [Option<T>],
     last_revision: &mut u64,
 ) -> usize {
-    for key in atlas.take_retired_instance_keys() {
-        registry.remove_glyph_instance(&key);
+    // Every resolved glyph asks, and hardly any retired a placement.
+    if atlas.has_retired_keys() {
+        for key in atlas.take_retired_instance_keys() {
+            registry.remove_glyph_instance(&key);
+        }
     }
     if *last_revision == atlas.eviction_revision() {
         return 0;
