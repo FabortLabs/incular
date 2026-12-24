@@ -34,10 +34,18 @@ fn sweep_angle(p: vec2<f32>, basis: vec2<f32>) -> f32 {
     return fract(atan2(projected_y, projected_x) / 6.2831853) * 6.2831853;
 }
 fn gradient_sample(p: vec2<f32>, kind: f32, g: vec4<f32>, ext: vec4<f32>) -> vec4<f32> { var t=0.; var valid=true; if(kind==1.) { let d=g.zw-g.xy; t=dot(p-g.xy,d)/max(dot(d,d),.0001); } else if(kind==2.) { t=length(p-g.xy)/max(g.z,.0001); } else if(kind==3.) { t=fract((atan2(p.y-g.y,p.x-g.x)-g.z)/6.2831853); } else if(kind==4.) { let r=conical(p,ext.yz,ext.w,g.xy,g.z); t=r.x; valid=r.y>0.; } else if(kind==5.) { let angle=sweep_angle(p - g.xy, ext.yz); let span=g.w-g.z; if(span>0.) { t=(angle-g.z)/span; } else { t=select(-1.,2.,angle>=g.z); } } if(kind!=3.) { valid=valid && !(ext.x==3. && (t<0. || t>1.)); t=tile(t,ext.x); } return select(vec4(0.),lookup(t),valid); }
-// Signed distance in device pixels along the local normal. Use the
-// derivative of the outer contour for both edges of a concentric stroke.
-fn normal_pixel_size(d: f32) -> f32 {
-    return max(length(vec2(dpdx(d), dpdy(d))), 1e-4);
+// How much `rounded_distance` grows over a device pixel along the normal of the
+// outer contour, which both edges of a concentric stroke use. The slope of the
+// distance itself, taken from a neighboring pixel, is wrong in a corner of a
+// pixel or two and depends on the driver. `local` is linear, so its is exact.
+fn normal_pixel_size(p: vec2<f32>, size: vec2<f32>, r: vec4<f32>) -> f32 {
+    let q = p - size * .5;
+    let d = abs(q) - (size * .5 - vec2(radius_at(p, size, r)));
+    let corner = max(d, vec2(0.));
+    let side = select(vec2(0., 1.), vec2(1., 0.), d.x > d.y);
+    let normal = select(side, corner, all(corner > vec2(0.))) * select(vec2(-1.), vec2(1.), q >= vec2(0.));
+    let slope = vec2(dot(normal, dpdx(p)), dot(normal, dpdy(p)));
+    return max(length(slope) / length(normal), 1e-4);
 }
 fn ring_coverage(outer: f32, inner: f32) -> f32 {
     let width = max(inner - outer, 0.);
@@ -65,7 +73,7 @@ fn draw_color(i: Out) -> vec4<f32> {
         axis_coverage(i.local.y - width, inner_size.y, unit);
 
     let outer_d = rounded_distance(i.local, size, i.radii);
-    let normal_unit = normal_pixel_size(outer_d);
+    let normal_unit = normal_pixel_size(i.local, size, i.radii);
     let outer = outer_d / normal_unit;
     var edge = clamp(.5 - outer, 0., 1.);
     if (width > 0. && all(inner_size > vec2(0.))) {

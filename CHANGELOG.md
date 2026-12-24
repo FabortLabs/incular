@@ -288,6 +288,9 @@ a version and date when publishing.
 - Password managers see a form that takes the place of another widget. When
   that was a Material text field, for example, they were offered no fields.
 
+- Thin tracks and other rounded rectangles with corners of about one pixel
+  have the same soft edges on every graphics driver.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
