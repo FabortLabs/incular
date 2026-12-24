@@ -17,12 +17,14 @@ use incular_semantics::{
 };
 use std::{borrow::Cow, collections::hash_map::Entry, rc::Rc};
 
+pub(super) mod absorb;
 pub(super) mod child_configurations;
 mod graft;
 pub(super) mod paragraph;
 pub(super) mod table;
 mod traversal;
 mod viewport;
+use absorb::AbsorbScratch;
 use traversal::TraversalItem;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -605,6 +607,7 @@ pub(super) struct SemanticsScratch {
     /// The semantic node of each edge's child.
     edge_ids: Vec<SemanticNodeId>,
     attached: AttachedNodes,
+    absorb: AbsorbScratch,
     /// Synthetic nodes created by tables and rich paragraph ranges.
     synthetic_changes: SyntheticSemanticChanges,
     /// Pane-relevant state changes from the current collection pass.
@@ -964,13 +967,15 @@ impl WidgetTree {
             || !self.measured_overlay_slots.is_empty();
         // Opted-in cross-branch names can affect a physically unrelated
         // subtree. Ordinary semantic updates retain their incremental path.
-        self.collect_semantics(
-            root,
-            full || has_traversal_links
-                || scratch.traversal_links_last_pass
-                || assemble_child_owners,
-            &mut scratch,
-        );
+        let full = full
+            || has_traversal_links
+            || scratch.traversal_links_last_pass
+            || assemble_child_owners;
+        self.collect_semantics(root, full, &mut scratch);
+        if !self.absorb_compatible_semantics(&mut scratch, full) {
+            self.collect_semantics(root, true, &mut scratch);
+            self.absorb_compatible_semantics(&mut scratch, true);
+        }
         // Marks made from here on describe changes after this pass.
         self.semantics_pass = self.semantics_pass.wrapping_add(1);
         #[cfg(debug_assertions)]
@@ -1144,7 +1149,8 @@ impl WidgetTree {
                     .render_live(render, "semantic render must remain live")
                     .semantics_dirty
                     .has_descendant_content()
-                && self.shares_descendant_content(element, entry, visit.subtree_focus_blocked);
+                && (self.absorbed_semantics.absorbs(element)
+                    || self.shares_descendant_content(element, entry, visit.subtree_focus_blocked));
             let merges_inline = entry.widget.semantic_properties().merge_inline_paragraph;
             let node = self.render_live_mut(render, "semantic render must remain live");
             let dirty = node.semantics_dirty;
@@ -1440,6 +1446,7 @@ impl WidgetTree {
             changed_viewport_children,
             detached,
             named_traversal_detached,
+            absorb,
             top_level_retained,
             sibling_orders,
             reordered,
@@ -1531,6 +1538,7 @@ impl WidgetTree {
         synthetic_changes.clear();
         detached.clear();
         detached.append(named_traversal_detached);
+        detached.append(&mut absorb.gone);
         let mut cursor = 0;
         // Collection builds fresh values each pass, so moving them into the
         // retained graph avoids a second copy of every label and action list.
@@ -2307,7 +2315,9 @@ impl WidgetTree {
                 set_size,
             });
         }
-        if transparent && !retained {
+        // The node of another element has this one's semantics, and they stand.
+        let absorbed = !scope.content && self.absorbed_semantics.owner(element).is_some();
+        if (transparent || absorbed) && !retained {
             visit_children(
                 work,
                 ChildVisits {
@@ -2458,17 +2468,7 @@ impl WidgetTree {
                 )
             }
             kind @ (WidgetKind::Gesture { .. } | WidgetKind::RawInput { .. }) => {
-                let policy = entry.widget.semantic_properties().callbacks.gesture_policy;
-                let actions: Vec<_> = GestureSemanticPolicy::ACTIONS
-                    .into_iter()
-                    .filter(|&action| {
-                        gesture_semantic_callbacks(kind)
-                            .is_some_and(|cb| gesture_supports(cb, policy, action))
-                            || self
-                                .raw_default_gesture_callbacks(element, entry, action)
-                                .is_some()
-                    })
-                    .collect();
+                let actions: Vec<_> = self.gesture_actions(element, entry, kind).collect();
                 (
                     (!actions.is_empty()).then_some(SemanticRole::GenericContainer),
                     None,
@@ -2647,9 +2647,24 @@ impl WidgetTree {
                 default_label = explicit.label.clone().or(default_label);
                 value = explicit.value.clone().or(value);
                 let enabled = explicit.state.enabled_state().or(state.enabled_state());
+                // Focus lives in the retained control, not in its description.
+                let focused = state.focused;
                 state = explicit.state.clone();
                 state.set_enabled_state(enabled);
-                actions = actions_with_room(&explicit.actions);
+                if state.declared_focused.is_none() {
+                    state.focused |= focused;
+                }
+                // A built-in control's annotation replaces what it does. A
+                // detector's callbacks stand beside the role around them.
+                let detected =
+                    std::mem::replace(&mut actions, actions_with_room(&explicit.actions));
+                if is_label_gesture_detector(entry.widget.kind()) {
+                    for action in detected {
+                        if !actions.contains(&action) {
+                            actions.push(action);
+                        }
+                    }
+                }
             }
         }
         apply_routed_semantic_value(merged.routed_value.take(), &mut value, &mut state);
@@ -3055,7 +3070,7 @@ impl WidgetTree {
                         .explicit
                         .as_ref()
                         .and_then(|semantics| semantics.label.clone())
-                        .or_else(|| entry.widget.semantic_properties().label.clone())
+                        .or_else(|| annotated_label(entry).map(str::to_owned))
                         .or(default_label)
                 }),
                 value,
@@ -4196,6 +4211,13 @@ impl WidgetTree {
                         }
             }
             None => {
+                // Only text goes up by these policies, which would lose the
+                // action. The node itself can still go into its parent's.
+                if is_label_gesture_detector(kind)
+                    && self.gesture_actions(element, entry, kind).next().is_some()
+                {
+                    return false;
+                }
                 !self.focus_semantics_boundary(element, entry)
                     // A native header owner merges only the header flag,
                     // so a labelled descendant keeps its own node.
@@ -4941,7 +4963,9 @@ impl WidgetTree {
         if !merged_editor_action(action) {
             return None;
         }
-        let node = self.semantics.node(*self.semantic_ids.get(&element)?)?;
+        let node = self
+            .semantics
+            .node(self.semantic_node_for_element(element)?)?;
         if !matches!(node.role, SemanticRole::TextField | SemanticRole::TextArea)
             || !node.actions.contains(&action)
         {
@@ -5006,7 +5030,7 @@ impl WidgetTree {
         element: ElementId,
         action: CustomSemanticsActionId,
     ) -> Option<Rc<dyn Fn() + 'static>> {
-        let node = *self.semantic_ids.get(&element)?;
+        let node = self.semantic_node_for_element(element)?;
         if self
             .semantics
             .node(node)?
@@ -5240,13 +5264,28 @@ impl WidgetTree {
             .or_else(|| accept(semantic, Some(element)).then_some(node))
     }
 
+    /// A popup is placed in the owning view and can lie outside the box of
+    /// every node it is mounted below. Other children stay clipped.
     fn semantic_portal_children_at(
         &self,
         semantic: &SemanticNode,
         position: Offset,
         accept: &AcceptSemanticNode<'_>,
     ) -> Option<SemanticNodeId> {
-        if !semantic.state.hit_test_children_outside_bounds {
+        if self.tracked.transient_portals.is_empty() {
+            return None;
+        }
+        let element = self.element_for_semantic_node(semantic.id)?;
+        let has_popup = self
+            .transient_portal_entries()
+            .iter()
+            .any(|&(_, _, _, _, _, popup)| {
+                std::iter::successors(Some(popup), |id| {
+                    self.elements.get(id.0).and_then(|entry| entry.parent)
+                })
+                .any(|id| id == element)
+            });
+        if !has_popup {
             return None;
         }
         self.semantic_node_in_children(Some(semantic.id), &semantic.children, position, accept)
@@ -5523,6 +5562,13 @@ fn scroll_edge_actions(
     actions
 }
 
+/// The label set on the widget itself. A builder's only tells what it is going
+/// to say before it is built; what it builds says it.
+fn annotated_label(entry: &Element) -> Option<&str> {
+    let label = entry.widget.semantic_properties().label.as_deref();
+    label.filter(|_| !matches!(entry.widget.kind(), WidgetKind::LayoutBuilder { .. }))
+}
+
 /// The label an element declares for itself, without its descendants.
 /// Borrowed from the element except for a button's gathered text.
 fn element_own_label(entry: &Element) -> Option<Cow<'_, str>> {
@@ -5531,7 +5577,7 @@ fn element_own_label(entry: &Element) -> Option<Cow<'_, str>> {
         .explicit
         .as_ref()
         .and_then(|explicit| explicit.label.as_deref())
-        .or(properties.label.as_deref())
+        .or_else(|| annotated_label(entry))
         .map(Cow::Borrowed)
         .or_else(|| match entry.widget.kind() {
             WidgetKind::Text { .. } if properties.paragraph_parts.is_some() => None,
@@ -5724,6 +5770,25 @@ struct RawGestureAction<'a> {
 /// Looks up a semantic gesture against the live descriptor, even if a stale
 /// accessibility projection is still showing a formerly available direction.
 impl WidgetTree {
+    /// The actions a gesture detector offers assistive technology.
+    fn gesture_actions<'a>(
+        &'a self,
+        element: ElementId,
+        entry: &'a Element,
+        kind: &'a WidgetKind,
+    ) -> impl Iterator<Item = SemanticActionKind> + 'a {
+        let policy = entry.widget.semantic_properties().callbacks.gesture_policy;
+        GestureSemanticPolicy::ACTIONS
+            .into_iter()
+            .filter(move |&action| {
+                gesture_semantic_callbacks(kind)
+                    .is_some_and(|cb| gesture_supports(cb, policy, action))
+                    || self
+                        .raw_default_gesture_callbacks(element, entry, action)
+                        .is_some()
+            })
+    }
+
     fn raw_default_gesture_callbacks(
         &self,
         element: ElementId,

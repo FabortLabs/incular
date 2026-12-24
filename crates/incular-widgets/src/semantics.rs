@@ -1246,12 +1246,14 @@ impl From<Semantics> for Widget {
                     || value.state.explicit_child_nodes
                     || widget.has_explicit_semantics()
                     || widget.excludes_semantics_subtree()
+                    || (value.label.is_some() && matches!(widget.kind(), WidgetKind::Text { .. }))
                     || conflicts_with_child_focus))
         {
             // Keep an explicit container's identity separate from its
             // child's type and from changes to explicitChildNodes. A
             // direct BlockSemantics is already the owning sibling boundary.
             // An excluded child must not exclude its parent's annotation.
+            // A label is read before the child's text, and not instead of it.
             // Keep the same owning annotation across explicit exclusion or
             // container toggles. A fused default annotation need not allocate
             // a proxy solely for unspecified container behavior.

@@ -716,6 +716,8 @@ mod flutter350_media_query_display_metadata;
 mod flutter350_media_query_from_view;
 #[path = "flutter350_memory_pressure_observers.rs"]
 mod flutter350_memory_pressure_observers;
+#[path = "flutter350_merged_semantic_actions.rs"]
+mod flutter350_merged_semantic_actions;
 #[path = "flutter350_modal_route_dependencies.rs"]
 mod flutter350_modal_route_dependencies;
 #[path = "flutter350_monodrag_arbitration.rs"]

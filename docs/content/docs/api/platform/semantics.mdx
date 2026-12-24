@@ -61,6 +61,14 @@ fn main() {
 `label` names the node; [`MergeSemantics`](/docs/api/platform/semantics) fuses a subtree; [`ExcludeSemantics`](/docs/api/platform/semantics)
 hides one — all exercised in the runnable program above.
 
+A screen reader stops once at annotations that belong together: a label around
+a switch goes into the switch's node, and so does the tap of a
+`GestureDetector` around text. Two that say the same kind of thing, such as two
+buttons in a labelled row, keep a node each. Use `container(true)` to give an
+annotation a node of its own, `explicit_child_nodes(true)` to keep everything
+below apart, and `exclude_semantics(true)` when a label stands in for what is
+below it.
+
 `Semantics::text_direction` sets the accessible label's reading direction
 independently of visual layout. When labels merge, a phrase in the
 opposing direction keeps its direction. For labels assembled directly

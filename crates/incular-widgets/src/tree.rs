@@ -2398,6 +2398,8 @@ pub struct WidgetTree {
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,
     semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
+    /// Elements whose semantics went into the node of another.
+    absorbed_semantics: semantics::absorb::AbsorbedSemantics,
     /// Reserved identities for temporarily unpublished, still-mounted nodes.
     parked_mounted_semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
     /// Mounted nodes whose identities may need to survive this semantic pass.

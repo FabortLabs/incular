@@ -122,6 +122,17 @@ a version and date when publishing.
 - `[android] sources` and `dependencies` in `Incular.toml` add your own Kotlin
   or Java and the Maven artifacts it uses to an Android build.
 
+- Screen readers get one node for annotations that belong together, by
+  Flutter's rule. A labelled switch, a `GestureDetector` around a button or a
+  text field in a labelled wrapper was two or three stops and is one, with
+  every action still going to the widget that offers it. Annotations stay
+  apart if both say the same kind of thing, such as two tap actions, or if
+  one is a `container`, has an `identifier` or sits in a popup.
+
+- A focused button, switch, checkbox or radio button tells screen readers
+  that it has the focus. A role around a `GestureDetector` no longer hides
+  its tap, and a button in `MergeSemantics` says its text once.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
@@ -177,6 +188,17 @@ a version and date when publishing.
   `PlatformViewPointerEvent` and `TouchSample` have the new field `embedder_id`,
   the host's own number for the native event. Pass 0 if the host does not number
   its events.
+
+- **Breaking (`incular-widgets`):** nested `Semantics` merge into one node
+  where they are compatible, and a label on a `Semantics` around a `Text` is
+  read before the text and not instead of it. Set `container(true)` on what
+  needs a node of its own, and `exclude_semantics(true)` where the label
+  replaces what is below. `Simulation` also finds a node by one line of its
+  merged label.
+
+- **Breaking (`incular-semantics`):**
+  `SemanticState::hit_test_children_outside_bounds` is gone. Popups are found
+  outside the box of their anchor without it.
 
 - Recorded pictures take fewer allocations: a picture's only command is kept
   inside its list, and a picture that only changes size keeps its recording.

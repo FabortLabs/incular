@@ -3,7 +3,7 @@ use incular_config::{Constraints, Locale, TextDirection};
 use incular_core::Size;
 use incular_runtime::Runtime;
 use incular_semantics::{SemanticAnnotationFlag, SemanticNode, SemanticNodeId, StringAttribute};
-use incular_widgets::{Directionality, SelectableRegion, Semantics, Text, Widget};
+use incular_widgets::{Directionality, SelectableRegion, Semantics, SizedBox, Text, Widget};
 
 fn scene(widget: impl Into<Widget>) -> Widget {
     Directionality::new(TextDirection::Ltr, widget).into()
@@ -197,7 +197,7 @@ fn locale_range_uses_utf16_and_metadata_can_be_replaced_and_removed() {
 fn desktop_does_not_promote_a_partial_range_to_the_whole_node() {
     use incular_semantics::AttributedString;
 
-    let text = Semantics::new(Text::new("😀A")).attributed_label(
+    let text = Semantics::new(SizedBox::square(10.)).attributed_label(
         AttributedString::try_with_attributes("😀A", [StringAttribute::locale(0..2, "ja-JP")])
             .unwrap(),
     );

@@ -126,7 +126,14 @@ fn semantic_node_ids_survive_reorder_and_prune_removal() {
     let labeled = |key: u64, label: &str| {
         Widget::from(Text::new(label).text_direction(incular_widgets::TextDirection::Ltr))
             .with_key(key)
-            .semantics(ExplicitSemantics::new(SemanticRole::Group).label(label.to_owned()))
+            .semantics(
+                ExplicitSemantics::new(SemanticRole::Group)
+                    .label(label.to_owned())
+                    .state(incular_semantics::SemanticState {
+                        container: true,
+                        ..incular_semantics::SemanticState::default()
+                    }),
+            )
     };
     let key_for = |label: &str| match label {
         "a" => 1,

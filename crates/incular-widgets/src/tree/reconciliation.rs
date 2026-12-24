@@ -5763,6 +5763,7 @@ impl WidgetTree {
                     if !self.semantic_bounds_insets.is_empty() {
                         self.semantic_bounds_insets.remove(&render);
                     }
+                    self.absorbed_semantics.remove(id);
                     if let Some(semantic) = remove_rare(&mut self.parked_mounted_semantic_ids, &id)
                     {
                         let _ = self.semantics.remove(semantic);

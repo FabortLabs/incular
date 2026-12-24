@@ -159,12 +159,10 @@ fn frame_widget(frame: &PreviewDiagnosticFrame, editor: Option<&EditorNavigation
             Semantics::new(
                 GestureDetector::new(text)
                     .behavior(HitTestBehavior::Opaque)
-                    .on_tap(activate.clone()),
+                    .on_tap(activate),
             )
             .role(Role::Link)
-            .label(frame.text.as_str())
             .link_url(source.uri.as_str())
-            .on_tap(activate)
             .into()
         }
         _ => text.into(),

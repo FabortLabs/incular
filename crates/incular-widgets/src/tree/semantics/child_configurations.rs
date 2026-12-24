@@ -25,6 +25,15 @@ pub(in crate::tree) struct ChildConfigurationRoutes {
 }
 
 impl ChildConfigurationRoutes {
+    /// Whether a delegate decides where the semantics of `element`, or of its
+    /// children, go.
+    pub(super) fn routes(&self, element: ElementId) -> bool {
+        !self.delegates.is_empty()
+            && (self.dispositions.contains_key(&element)
+                || self.delegates.contains_key(&element)
+                || self.group_members.contains_key(&element))
+    }
+
     pub(super) fn omitted(&self, element: ElementId) -> bool {
         self.dispositions.get(&element) == Some(&Disposition::Omitted)
     }

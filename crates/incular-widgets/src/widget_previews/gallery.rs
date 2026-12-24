@@ -109,15 +109,12 @@ impl PreviewGallery {
         let url = self.documentation_url;
         let label = chrome_label(url.as_ref(), self.chrome_text_color);
         let link = if let Some(open) = self.on_open_documentation {
-            let gesture_url = url.clone();
-            let gesture_open = open.clone();
-            let action_url = url.clone();
+            let url = url.clone();
             Semantics::new(
                 GestureDetector::new(label)
                     .behavior(HitTestBehavior::Opaque)
-                    .on_tap(move || gesture_open(&gesture_url)),
+                    .on_tap(move || open(&url)),
             )
-            .on_tap(move || open(&action_url))
         } else {
             Semantics::new(label)
         };
@@ -128,10 +125,7 @@ impl PreviewGallery {
                 self.chrome_text_color,
             )
             .into(),
-            link.role(Role::Link)
-                .label(url.as_ref())
-                .link_url(url.as_ref())
-                .into(),
+            link.role(Role::Link).link_url(url.as_ref()).into(),
         ])
         .main_axis_size(MainAxisSize::Min)
         .into()

@@ -199,15 +199,11 @@ fn a_named_traversal_parent_inside_the_physical_child_is_a_reported_frame_error(
     runtime.schedule_update(root, scene(false)).unwrap();
     frame(&mut runtime);
     let tree = runtime.tree();
+    // Without the names nothing keeps the two annotations apart.
     assert!(
         tree.semantics()
             .iter()
-            .any(|(_, node)| node.label.as_deref() == Some("child_node"))
+            .any(|(_, node)| node.label.as_deref() == Some("child_node\nparent_node\nButton Text"))
     );
-    assert!(tree.semantics().iter().any(|(_, node)| {
-        node.label
-            .as_deref()
-            .is_some_and(|label| label.starts_with("parent_node"))
-    }));
     tree.verify_invariants().unwrap();
 }

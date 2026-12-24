@@ -147,6 +147,7 @@ impl WidgetTree {
             #[cfg(debug_assertions)]
             semantic_role_issues: Vec::new(),
             semantic_ids: FastHashMap::default(),
+            absorbed_semantics: Default::default(),
             parked_mounted_semantic_ids: FastHashMap::default(),
             semantic_parking_candidates: FastHashMap::default(),
             semantic_reveal_bounds: FastHashMap::default(),
@@ -2244,8 +2245,11 @@ impl WidgetTree {
     pub fn semantics_diagnostics(&self) -> SemanticsDiagnostics {
         self.semantics.diagnostics()
     }
+    /// The node that has the semantics of `element`, its own or one that
+    /// absorbed them.
     #[must_use]
     pub fn semantic_node_for_element(&self, element: ElementId) -> Option<SemanticNodeId> {
+        let element = self.absorbed_semantics.owner(element).unwrap_or(element);
         self.viewport_semantic_panes
             .get(&element)
             .or_else(|| self.semantic_ids.get(&element))

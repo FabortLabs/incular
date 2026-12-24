@@ -5,7 +5,6 @@ use crate::{IconAndInputThemes, TextInputAction, TextInputType};
 use incular_config::TextDirection;
 use incular_controls::{ControlTheme, TextFieldStyle};
 use incular_core::{Color, Size};
-use incular_semantics::Role as SemanticRole;
 use incular_text::{TextAlign, TextEditingValue, TextSelection, TextStyle};
 use incular_widgets::internal::{SelectionAreaController, TextEditingController, observe_taps};
 use incular_widgets::{
@@ -830,28 +829,19 @@ impl TextField {
         if let Some(node) = self.focus_node.as_ref() {
             node.set_can_request_focus(self.can_request_focus);
         }
-        let value = self.controller.text();
-        let mut semantics = Semantics::new(content)
-            .role(SemanticRole::TextField)
-            .label(
-                self.semantic_label
-                    .clone()
-                    .unwrap_or_else(|| self.placeholder.clone()),
-            )
-            .value(value)
-            .enabled(self.enabled)
-            .read_only(self.read_only)
-            .obscured(self.obscure_text)
-            .multiline(multiline);
-        if let Some(node) = self.focus_node.clone() {
-            semantics = Semantics::new(
-                incular_widgets::Focus::new(semantics)
-                    .node(node)
-                    .autofocus(self.autofocus),
-            )
-            .role(SemanticRole::TextField);
+        // The editor itself says what it is, holds and can do.
+        let label = self.semantic_label.as_ref().unwrap_or(&self.placeholder);
+        if !label.is_empty() {
+            content = Semantics::new(content).label(label.clone()).into();
         }
-        semantics.into()
+        if let Some(node) = self.focus_node.clone() {
+            content = incular_widgets::Focus::new(content)
+                .node(node)
+                .autofocus(self.autofocus)
+                .include_semantics(false)
+                .into();
+        }
+        content
     }
 
     fn label_text(&self) -> Option<&str> {

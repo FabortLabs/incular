@@ -2544,6 +2544,7 @@ impl Runtime {
             }
             return handled;
         };
+        let element = self.tree.semantic_action_element(element, &action);
         // A native adapter may still hold a node ID announced before the
         // mask changed. Reject that request without invoking callbacks or
         // synthesizing a TapRegion event.

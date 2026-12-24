@@ -723,6 +723,23 @@ impl WidgetTree {
         )
     }
 
+    /// Where the paragraph that shows `text` is inside `within`. Test
+    /// automation aims at it where a node's label is of several parts.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn text_bounds_within(&self, within: ElementId, text: &str) -> Option<Rect> {
+        let mut pending = vec![within];
+        while let Some(id) = pending.pop() {
+            let entry = self.elements.get(id.0)?;
+            if matches!(entry.widget.kind(), WidgetKind::Text { text: shown, .. } if shown == text)
+            {
+                return self.element_bounds(id);
+            }
+            pending.extend(entry.children.iter().rev().copied());
+        }
+        None
+    }
+
     /// The placeholder (hint) text of a text field, when it has one. Test
     /// automation finds fields by it, the way a user reads an empty field.
     #[must_use]

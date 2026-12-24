@@ -1440,9 +1440,14 @@ fn span_text_widget(
         properties.merge_inline_paragraph = merge_inline;
         widget
     } else if let Some(pronunciation) = pronunciation {
-        crate::Semantics::new(widget)
+        // It stands for the text, so it goes on the paragraph itself.
+        match crate::Semantics::default()
             .attributed_label(pronunciation)
-            .into()
+            .explicit()
+        {
+            Some(spoken) => widget.semantics(spoken),
+            None => widget,
+        }
     } else if let Some(label) = label {
         widget.accessibility_label(label)
     } else {

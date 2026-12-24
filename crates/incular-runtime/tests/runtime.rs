@@ -1335,8 +1335,7 @@ fn native_transient_keeps_semantic_identity_tree_membership_and_actionability() 
     assert_ne!(native_semantic.bounds, overlay_semantic.1);
     assert!(native_semantic.bounds.origin.x > 100.0);
 
-    let root = semantics.root().expect("semantic root");
-    let mut reachable = vec![root];
+    let mut reachable = semantics.roots().to_vec();
     let mut saw_popup = false;
     while let Some(id) = reachable.pop() {
         if id == native_semantic_id {

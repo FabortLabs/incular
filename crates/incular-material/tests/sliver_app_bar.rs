@@ -680,6 +680,7 @@ fn natural_stretch_uses_wrapped_text_height_and_tracks_cross_resize() {
         Semantics::new(Text::new(long).text_direction(incular_widgets::TextDirection::Ltr))
             .role(incular_semantics::Role::Group)
             .label("Bottom")
+            .exclude_semantics(true)
             .into()
     };
     let controller = ScrollController::new();
@@ -1446,6 +1447,7 @@ fn text_style_change_reflows_bottom_through_render_updates() {
         Semantics::new(Text::new(long).text_direction(incular_widgets::TextDirection::Ltr))
             .role(incular_semantics::Role::Group)
             .label("Bottom")
+            .exclude_semantics(true)
             .into()
     };
     // A font-size change reflows wrapping text: the render-kind inherited

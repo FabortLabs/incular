@@ -3439,6 +3439,16 @@ impl WidgetTree {
         if is_editor && self.semantics_enabled() {
             self.mark_merged_editor_semantics(id);
         }
+        if scope.own_content()
+            && !self.absorbed_semantics.is_empty()
+            && let Some(owner) = self
+                .element_for_render(id)
+                .and_then(|element| self.absorbed_semantics.owner(element))
+                .and_then(|owner| self.elements.get(owner.0))
+                .map(|owner| owner.render)
+        {
+            self.mark_render_semantics(owner, SemanticsDirty::Subtree);
+        }
     }
 
     /// Marks `id` and its ancestors as leading to a pending paint. An

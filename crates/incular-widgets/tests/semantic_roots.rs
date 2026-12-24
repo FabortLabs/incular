@@ -53,6 +53,7 @@ fn dump_nests_descendants_without_duplication() {
                     Text::new("inner").text_direction(incular_widgets::TextDirection::Ltr),
                 )]))
                 .role(SemanticRole::Group)
+                .explicit_child_nodes(true)
                 .label("group"),
             ),
             Widget::from(Text::new("solo").text_direction(incular_widgets::TextDirection::Ltr)),

@@ -1196,9 +1196,10 @@ impl Application {
         Ok(())
     }
 
-    /// Resolves `label` to a visible semantic node: an exact label match,
-    /// or a text field whose placeholder matches. Nodes that activate win
-    /// over static ones (a button over its own text). Only controls carry an
+    /// Resolves `label` to a visible semantic node: an exact label match, a
+    /// node that merged a part with this label, or a text field whose
+    /// placeholder matches. Nodes that activate win over static ones (a
+    /// button over its own text), and whole labels over parts. Only controls carry an
     /// enabled state; plain text, images and headings are never "disabled",
     /// so a card is found by the title text inside it.
     fn simulation_label_target(
@@ -1216,39 +1217,45 @@ impl Application {
             .ok_or(SimulationError::WindowNotFound(window_id))?;
         let result = self.registry.borrow().get(window_id).and_then(|record| {
             let tree = record.runtime.tree();
-            let mut fallback = None;
-            tree.semantics()
-                .iter()
-                .find_map(|(id, node)| {
-                    let matches = node.label.as_deref() == Some(label)
-                        || tree
-                            .element_for_semantic_node(id)
-                            .and_then(|element| tree.text_field_placeholder(element))
-                            == Some(label);
-                    if !matches || (!node.state.enabled && carries_enabled_state(node.role)) {
-                        return None;
-                    }
-                    // Semantic trees can retain children just outside a
-                    // viewport (especially sliver children). Resolve a
-                    // pointer target only from the visible intersection so a
-                    // simulation never reports a click that the pointer
-                    // pipeline cannot receive.
-                    let visible_bounds = node.bounds.intersection(viewport)?;
-                    if visible_bounds.size.width <= 0.0 || visible_bounds.size.height <= 0.0 {
-                        return None;
-                    }
-                    let target = LabelTarget {
-                        node: id,
-                        bounds: visible_bounds,
-                        focusable: node.actions.contains(&SemanticActionKind::Focus),
-                    };
-                    if node.actions.contains(&SemanticActionKind::Activate) {
-                        return Some(target);
-                    }
-                    fallback.get_or_insert(target);
-                    None
-                })
-                .or(fallback)
+            // By rank: whole label or part, and whether it activates.
+            let mut found = [const { None }; 4];
+            for (id, node) in tree.semantics().iter() {
+                let own = node.label.as_deref().unwrap_or_default();
+                let whole = own == label
+                    || tree
+                        .element_for_semantic_node(id)
+                        .and_then(|element| tree.text_field_placeholder(element))
+                        == Some(label);
+                let matches = whole || own.split('\n').any(|part| part == label);
+                if !matches || (!node.state.enabled && carries_enabled_state(node.role)) {
+                    continue;
+                }
+                // Semantic trees can retain children just outside a
+                // viewport (especially sliver children). Resolve a
+                // pointer target only from the visible intersection so a
+                // simulation never reports a click that the pointer
+                // pipeline cannot receive.
+                // A detector may answer only where its content is.
+                let bounds = (!whole || node.role == incular_semantics::Role::GenericContainer)
+                    .then(|| tree.element_for_semantic_node(id))
+                    .flatten()
+                    .and_then(|element| tree.text_bounds_within(element, label))
+                    .unwrap_or(node.bounds);
+                let Some(visible_bounds) = bounds.intersection(viewport) else {
+                    continue;
+                };
+                if visible_bounds.size.width <= 0.0 || visible_bounds.size.height <= 0.0 {
+                    continue;
+                }
+                let activates = node.actions.contains(&SemanticActionKind::Activate);
+                let rank = usize::from(!activates) + 2 * usize::from(!whole);
+                found[rank].get_or_insert(LabelTarget {
+                    node: id,
+                    bounds: visible_bounds,
+                    focusable: node.actions.contains(&SemanticActionKind::Focus),
+                });
+            }
+            found.into_iter().flatten().next()
         });
         result.ok_or_else(|| SimulationError::ElementNotFound(label.to_owned()))
     }

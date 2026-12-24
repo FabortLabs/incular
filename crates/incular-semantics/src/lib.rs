@@ -665,10 +665,6 @@ pub struct SemanticState {
     /// The host's embedded view identifier, if an acknowledged native
     /// subtree is represented by this framework semantic boundary.
     pub platform_view_id: Option<u64>,
-    /// Lets a layout-only semantic group traverse its popup descendants
-    /// outside its anchor geometry. Ordinary semantic parents still clip
-    /// point-action lookup to their own box.
-    pub hit_test_children_outside_bounds: bool,
     pub selected: bool,
     /// Whether selection was explicitly reported, even when false.
     pub has_selected_state: bool,
@@ -906,7 +902,6 @@ impl Default for SemanticState {
             blocked_user_actions: BlockedSemanticActions::default(),
             hit_test_behavior: SemanticsHitTestBehavior::Defer,
             platform_view_id: None,
-            hit_test_children_outside_bounds: false,
             selected: false,
             has_selected_state: false,
             checked: None,

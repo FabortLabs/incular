@@ -54,7 +54,9 @@ fn label_count(runtime: &Runtime, label: &str) -> usize {
         .tree()
         .semantics()
         .iter()
-        .filter(|(_, node)| node.label.as_deref() == Some(label))
+        // The gesture detector's node has the text of both readers.
+        .flat_map(|(_, node)| node.label.as_deref().unwrap_or_default().split('\n'))
+        .filter(|part| *part == label)
         .count()
 }
 
