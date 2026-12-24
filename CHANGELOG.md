@@ -225,6 +225,9 @@ a version and date when publishing.
   does, so the console and error handlers get them. They only showed as a
   striped pattern before.
 
+- An error that every frame repeats is reported once instead of filling the
+  console.
+
 - **Breaking (`incular-platform`):** `WindowOptions` has the new fields
   `parent` and `placement`, `WindowObservedState` has `offset_from_parent`,
   and `Fullscreen`, `WindowOperation` and `WindowOptionsError` have new
