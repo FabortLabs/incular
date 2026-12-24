@@ -22,8 +22,8 @@ fn awaiting_a_route_result_wakes_pending_callers_and_keeps_completion_terminal()
     struct NotClone(&'static str);
     let result = RouteResult::new();
     let producer = result.clone();
-    let mut first = Box::pin(result.wait());
-    let mut second = Box::pin(result.wait());
+    let mut first = std::pin::pin!(result.wait());
+    let mut second = std::pin::pin!(result.wait());
     let count = Arc::new(WakeCount::default());
     let waker = Waker::from(count.clone());
     let mut context = Context::from_waker(&waker);
@@ -73,8 +73,8 @@ fn one_panicking_waker_does_not_strand_other_route_waiters() {
     }
 
     let result = RouteResult::new();
-    let mut first = Box::pin(result.wait());
-    let mut second = Box::pin(result.wait());
+    let mut first = std::pin::pin!(result.wait());
+    let mut second = std::pin::pin!(result.wait());
     let count = Arc::new(WakeCount::default());
     let bad_waker = Waker::from(Arc::new(PanicWake));
     let good_waker = Waker::from(count.clone());
@@ -111,7 +111,7 @@ fn a_wrong_result_type_never_removes_or_completes_a_route() {
     assert_eq!(navigator.current().unwrap().id, pending.id());
     assert!(!pending.is_complete());
     assert!(navigator.remove_route(pending.id()).is_some());
-    let mut waited = Box::pin(pending.wait());
+    let mut waited = std::pin::pin!(pending.wait());
     assert_eq!(
         waited
             .as_mut()
@@ -138,7 +138,7 @@ fn the_result_is_already_bound_when_a_push_observer_reenters_to_remove_the_route
     let pending = navigator.push_with_result::<u32>(Route::new("reentrant", SizedBox::shrink()));
     assert!(pending.is_complete());
     assert!(navigator.current().is_none());
-    let mut waited = Box::pin(pending.wait());
+    let mut waited = std::pin::pin!(pending.wait());
     assert_eq!(
         waited
             .as_mut()
@@ -250,7 +250,7 @@ fn a_typed_pop_only_retires_the_original_candidate_with_a_valid_result() {
 
     navigator.clear_pop_guard();
     assert!(navigator.pop_with_result(true).is_ok());
-    let mut future = Box::pin(awaited.wait());
+    let mut future = std::pin::pin!(awaited.wait());
     assert_eq!(
         future
             .as_mut()
@@ -341,7 +341,7 @@ fn a_local_pop_does_not_steal_the_value_intended_for_the_final_popped_route() {
             .is_none()
     );
     assert!(!entry.is_attached());
-    let mut awaited = Box::pin(active.wait());
+    let mut awaited = std::pin::pin!(active.wait());
     assert_eq!(
         awaited
             .as_mut()
@@ -451,7 +451,7 @@ fn retirement_reads_the_current_fallback_and_explicit_results_bypass_it() {
                     fallback.get()
                 }
             });
-        let mut result = Box::pin(pending.wait());
+        let mut result = std::pin::pin!(pending.wait());
         let mut context = Context::from_waker(Waker::noop());
         assert_eq!(result.as_mut().poll(&mut context), Poll::Pending);
         assert_eq!(reads.get(), 0);
@@ -492,7 +492,7 @@ fn a_panicking_default_cannot_keep_the_removed_route_pending() {
     assert!(error.is_err());
     assert!(navigator.current().is_none());
     assert!(result.is_complete());
-    let mut awaited = Box::pin(result.wait());
+    let mut awaited = std::pin::pin!(result.wait());
     assert_eq!(
         awaited
             .as_mut()

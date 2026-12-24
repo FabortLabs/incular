@@ -109,7 +109,7 @@ fn compare(animated: bool) {
         } else {
             [0, 0, 255, 255]
         };
-        for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 800, i / 800);
             let expected = if value == 1. && y < 20 {
                 ink
@@ -117,7 +117,7 @@ fn compare(animated: bool) {
                 [255, 0, 0, 255]
             };
             assert_eq!(
-                pixel, expected,
+                *pixel, expected,
                 "animated={animated}, phase {phase}, ({x}, {y})"
             );
         }

@@ -162,7 +162,7 @@ fn a_legacy_veto_delays_the_platform_reply_and_only_a_later_allow_calls_the_host
     let mut context = Context::from_waker(Waker::noop());
     for allow in [false, true] {
         let calls = Calls::default();
-        let mut request = Box::pin(app.handle_flutter_navigation_message(
+        let mut request = std::pin::pin!(app.handle_flutter_navigation_message(
             window,
             "flutter/navigation",
             &payload,

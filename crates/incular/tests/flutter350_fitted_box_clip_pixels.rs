@@ -41,7 +41,7 @@ fn contain_cover_and_none_preserve_the_exact_fitted_box_ink() {
         assert_eq!((image.width, image.height), (160, 160));
         let left = ((160. - visible.width) * 0.5) as usize;
         let top = ((160. - visible.height) * 0.5) as usize;
-        for (i, color) in image.rgba8.chunks_exact(4).enumerate() {
+        for (i, color) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 160, i / 160);
             let ink = (left..left + visible.width as usize).contains(&x)
                 && (top..top + visible.height as usize).contains(&y);

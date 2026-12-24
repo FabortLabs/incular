@@ -56,8 +56,10 @@ fn desktop_automatic_scrollbar_paints_no_ink_before_scrolling() {
     };
     let changed = |bytes: &[u8]| {
         bytes
-            .chunks_exact(4)
-            .filter(|&pixel| pixel != [255, 0, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&pixel| *pixel != [255, 0, 0, 255])
             .count()
     };
     for ms in [0, 16, 216, 716] {
@@ -71,7 +73,7 @@ fn desktop_automatic_scrollbar_paints_no_ink_before_scrolling() {
     assert!(scroll.jump_to(20.));
     sample(&mut runtime, 717);
     let assert_thumb = |active: Vec<u8>, left| {
-        for (i, pixel) in active.chunks_exact(4).enumerate() {
+        for (i, pixel) in active.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 80, i / 80);
             let in_thumb = if left { x < 6 } else { x >= 74 };
             let expected = match (in_thumb, y) {
@@ -79,7 +81,7 @@ fn desktop_automatic_scrollbar_paints_no_ink_before_scrolling() {
                 (true, 23) => [250, 15, 15, 255],
                 _ => [255, 0, 0, 255],
             };
-            assert_eq!(pixel, expected, "square thumb left={left} at ({x}, {y})");
+            assert_eq!(*pixel, expected, "square thumb left={left} at ({x}, {y})");
         }
     };
     assert_thumb(sample(&mut runtime, 1117), false);

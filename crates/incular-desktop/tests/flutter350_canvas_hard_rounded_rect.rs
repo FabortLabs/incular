@@ -94,7 +94,9 @@ fn hard_rounded_rects_and_conic_paths_match_pinned_corners() {
             );
             let mismatches = image
                 .rgba8
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .zip(mask)
                 .enumerate()
                 .filter_map(|(i, (actual, &alpha))| {
@@ -103,7 +105,7 @@ fn hard_rounded_rects_and_conic_paths_match_pinned_corners() {
                     } else {
                         [19, 157, 225, 255]
                     };
-                    (actual != expected).then_some((i % physical, i / physical, actual[3], alpha))
+                    (*actual != expected).then_some((i % physical, i / physical, actual[3], alpha))
                 })
                 .collect::<Vec<_>>();
             if !mismatches.is_empty() {

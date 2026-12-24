@@ -34,12 +34,19 @@ fn assert_pixels(renderer: &mut WgpuRenderer, scene: &LayerImageScene, expected:
     let raster = renderer.capture_layer_image(scene).unwrap();
     assert_eq!((raster.width, raster.height), (16, 16));
     assert!(
-        raster.rgba8.chunks_exact(4).all(|pixel| pixel == expected),
+        raster
+            .rgba8
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == expected),
         "expected the entire frame to be {expected:?}; first differing chunk: {:?}",
         raster
             .rgba8
-            .chunks_exact(4)
-            .find(|&pixel| pixel != expected),
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .find(|&pixel| *pixel != expected),
     );
 }
 

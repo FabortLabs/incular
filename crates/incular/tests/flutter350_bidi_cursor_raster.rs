@@ -65,11 +65,11 @@ fn switching_bidi_affinity_moves_only_the_two_cursor_columns() {
                 .unwrap();
             let pixels = renderer.capture_layer_image(&scene).unwrap();
             assert_eq!((pixels.width, pixels.height), (120, 20));
-            for (i, actual) in pixels.rgba8.chunks_exact(4).enumerate() {
+            for (i, actual) in pixels.rgba8.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i % 120, i / 120);
                 let inside = (expected_x..expected_x + 2).contains(&x) && (1..17).contains(&y);
                 assert_eq!(
-                    actual,
+                    *actual,
                     if inside {
                         [255, 0, 0, 255]
                     } else {

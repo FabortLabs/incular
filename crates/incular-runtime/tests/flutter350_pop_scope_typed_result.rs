@@ -95,7 +95,7 @@ fn a_loose_scope_reads_a_narrow_route_result_without_changing_its_type() {
     let mut hosted = Hosted::mount(&nav);
     let pending = nav.push_with_result::<i32>(PageRouteBuilder::new("/detail", scope).build());
     let id = pending.id();
-    let mut future = Box::pin(pending.wait());
+    let mut future = std::pin::pin!(pending.wait());
     let mut cx = Context::from_waker(Waker::noop());
     hosted.draw();
 
@@ -135,7 +135,7 @@ fn a_panicking_scope_cannot_break_the_accepted_typed_result_delivery() {
         }),
     ));
     *lifetime.borrow_mut() = nav.lifetime_of(pending.id());
-    let mut future = Box::pin(pending.wait());
+    let mut future = std::pin::pin!(pending.wait());
     hosted.draw();
     let result = catch_unwind(AssertUnwindSafe(|| {
         nav.maybe_pop_with_result("confirmed".to_owned())
@@ -198,7 +198,7 @@ mod form_navigation {
         });
         let route = nav.push_with_result::<i32>(PageRouteBuilder::new("/draft", scene).build());
         let id = route.id();
-        let mut answer = Box::pin(route.wait());
+        let mut answer = std::pin::pin!(route.wait());
         hosted.draw();
         let element = hosted.runtime.tree().element_with_key(&field_key).unwrap();
         let registered = field.id().unwrap();
@@ -269,7 +269,7 @@ mod form_navigation {
         hosted.draw();
         let mut cx = Context::from_waker(Waker::noop());
         for allow in [false, true] {
-            let mut request = Box::pin(nav.maybe_pop_async());
+            let mut request = std::pin::pin!(nav.maybe_pop_async());
             assert!(request.as_mut().poll(&mut cx).is_pending());
             assert_eq!(nav.current().unwrap().id, detail);
             tickets.borrow().last().unwrap().set(Some(allow));

@@ -71,14 +71,14 @@ fn automatic_scrollbar_respects_nearest_media_padding() {
             .record_repaint_boundary_for_image(root, 1.)
             .unwrap();
         let frame = renderer.capture_layer_image(&scene).unwrap();
-        for (i, actual) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (i, actual) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 80, i / 80);
             let expected = if (left..left + 6).contains(&x) && (top..top + 18).contains(&y) {
                 [228, 75, 75, 255]
             } else {
                 [255, 0, 0, 255]
             };
-            assert_eq!(actual, expected, "pixel ({x}, {y})");
+            assert_eq!(*actual, expected, "pixel ({x}, {y})");
         }
     };
     expect_thumb(&mut runtime, 68, 37);

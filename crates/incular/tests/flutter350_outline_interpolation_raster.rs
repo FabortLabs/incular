@@ -97,7 +97,7 @@ fn a_mounted_linear_border_never_leaves_an_endpoint_line_in_the_middle() {
         let image = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((image.width, image.height), (200, 120));
         // At 2× all four half-logical-pixel endpoints land on device pixels.
-        for (index, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+        for (index, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (index % 200, index / 200);
             let painted = (y < 6 && (25..175).contains(&x)) || (y >= 114 && (75..125).contains(&x));
             assert_eq!(

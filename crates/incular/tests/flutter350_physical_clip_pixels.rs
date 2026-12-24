@@ -90,8 +90,10 @@ fn compare_original(path: bool, mode: Option<Clip>, pixels: &[u8]) -> Option<Str
     let mut max = 0;
     let mut sum = 0;
     for (i, (actual, expected)) in pixels
-        .chunks_exact(4)
-        .zip(expected.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.as_chunks::<4>().0.iter())
         .enumerate()
     {
         if actual == expected {
@@ -183,7 +185,15 @@ fn physical_clip_modes_have_the_pinned_corner_and_center_pixels() {
                     [0, 0, 0, 255],
                     "{path} {rotation} {mode:?}"
                 );
-                color_bleed.push(pixels.rgba8.chunks_exact(4).filter(|p| p[0] > p[1]).count());
+                color_bleed.push(
+                    pixels
+                        .rgba8
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|p| p[0] > p[1])
+                        .count(),
+                );
             }
             let [_, _, aa, isolated] = *color_bleed.as_slice() else {
                 unreachable!()
@@ -250,7 +260,7 @@ fn elevated_physical_surfaces_mask_the_backing_once_and_still_cast_a_real_shadow
         .into()
     };
     let bounds = Constraints::tight(view);
-    let contains_red = |pixels: &[u8]| pixels.chunks_exact(4).any(|p| p[0] > p[1]);
+    let contains_red = |pixels: &[u8]| pixels.as_chunks::<4>().0.iter().any(|p| p[0] > p[1]);
     for kind in [Surface::Path, Surface::Oval, Surface::Rounded] {
         let mut tree = WidgetTree::new();
         let boundary = tree

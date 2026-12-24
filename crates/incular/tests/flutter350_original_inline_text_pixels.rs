@@ -180,7 +180,7 @@ fn capture_inline_alignment_goldens_on_the_retained_widget_tree() {
             _ => [255, 0, 0, 255],
         };
         assert!(
-            pixels.rgba8.chunks_exact(4).any(|p| p == marker),
+            pixels.rgba8.as_chunks::<4>().0.contains(&marker),
             "marker is visible in {name}"
         );
         std::fs::write(directory.join(format!("incular.{name}.rgba")), pixels.rgba8).unwrap();

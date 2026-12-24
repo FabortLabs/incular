@@ -107,7 +107,7 @@ fn opting_in_covers_only_pixels_touching_the_rotated_edge() {
 }
 
 fn assert_reference_rotated_image(image: &[u8], reference: &[u8; 120 * 120]) {
-    for (i, pixel) in image.chunks_exact(4).enumerate() {
+    for (i, pixel) in image.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (i % 800, i / 800);
         let alpha = if (340..460).contains(&x) && (240..360).contains(&y) {
             reference[(y - 240) * 120 + (x - 340)]
@@ -115,7 +115,7 @@ fn assert_reference_rotated_image(image: &[u8], reference: &[u8; 120 * 120]) {
             0
         };
         let expected = [0, 0, if alpha == 0 { 0 } else { 255 }, alpha];
-        assert_eq!(pixel, expected, "pixel ({x},{y})");
+        assert_eq!(*pixel, expected, "pixel ({x},{y})");
     }
 }
 
@@ -142,7 +142,9 @@ fn nine_slice_does_not_enable_geometric_antialiasing_at_its_patch_edges() {
     assert_eq!(hard, requested);
     assert!(
         requested
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .all(|px| px[3] == 0 || px[3] == 255)
     );
     assert_eq!(requested[(300 * 800 + 400) * 4 + 3], 255);
@@ -463,8 +465,10 @@ fn a_source_filter_cannot_paint_a_halo_around_a_rotated_fitted_image() {
     ));
     let filtered = rotated(&mut renderer, box_with(image));
     for (index, (plain, colored)) in ordinary
-        .chunks_exact(4)
-        .zip(filtered.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(filtered.as_chunks::<4>().0.iter())
         .enumerate()
     {
         let expected = match plain[3] {
@@ -472,7 +476,7 @@ fn a_source_filter_cannot_paint_a_halo_around_a_rotated_fitted_image() {
             255 => [0, 255, 0, 255],
             alpha => panic!("hard-edged control pixel {index} had alpha {alpha}"),
         };
-        assert_eq!(colored, expected, "pixel {index}");
+        assert_eq!(*colored, expected, "pixel {index}");
     }
 }
 
@@ -505,12 +509,17 @@ fn a_source_color_filter_preserves_rotated_image_geometric_coverage() {
     let mut original_fringe = 0;
     let mut filtered_fringe = 0;
     let mut mismatches = 0;
-    for (before, after) in plain.chunks_exact(4).zip(filtered.chunks_exact(4)) {
+    for (before, after) in plain
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(filtered.as_chunks::<4>().0.iter())
+    {
         let alpha = before[3];
         original_fringe += usize::from(alpha > 0 && alpha < 255);
         filtered_fringe += usize::from(after[3] > 0 && after[3] < 255);
         let expected = [0, if alpha == 0 { 0 } else { 255 }, 0, alpha];
-        mismatches += usize::from(after != expected);
+        mismatches += usize::from(*after != expected);
     }
     assert!(original_fringe > 0);
     assert_eq!(
@@ -525,8 +534,10 @@ fn a_source_color_filter_preserves_rotated_image_geometric_coverage() {
     );
     assert_eq!(&faded[(300 * 800 + 400) * 4..][..4], &[0, 255, 0, 128]);
     for (index, (colored, faded)) in filtered
-        .chunks_exact(4)
-        .zip(faded.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(faded.as_chunks::<4>().0.iter())
         .enumerate()
     {
         let expected = f32::from(colored[3]) * 128. / 255.;
@@ -596,7 +607,13 @@ fn raw_image_tint_and_image_opacity_do_not_change_geometric_coverage() {
     let source = ImageHandle::from_rgba8(20, 20, [0, 0, 255, 255].repeat(400)).unwrap();
     let base = RawImage::new().image(source).is_anti_alias(true);
     let original = rotated(&mut renderer, base.clone());
-    assert!(original.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255));
+    assert!(
+        original
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 0 && p[3] < 255)
+    );
     let mut differences = Vec::new();
     for opacity in [1., 0.5, 0.] {
         let changed = rotated(
@@ -607,15 +624,17 @@ fn raw_image_tint_and_image_opacity_do_not_change_geometric_coverage() {
                 .opacity(opacity),
         );
         let mismatches = changed
-            .chunks_exact(4)
-            .zip(original.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(original.as_chunks::<4>().0.iter())
             .filter(|(actual, blue)| {
                 let expected = if blue[3] == 0 {
                     [0; 4]
                 } else {
                     [0, 255, 0, blue[3]]
                 };
-                *actual != expected
+                **actual != expected
             })
             .count();
         differences.push((opacity, mismatches));
@@ -629,13 +648,18 @@ fn raw_image_tint_and_image_opacity_do_not_change_geometric_coverage() {
             .opacity(0.)
             .invert_colors(true),
     );
-    for (got, blue) in white.chunks_exact(4).zip(original.chunks_exact(4)) {
+    for (got, blue) in white
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(original.as_chunks::<4>().0.iter())
+    {
         let expected = if blue[3] == 0 {
             [0; 4]
         } else {
             [255, 255, 255, blue[3]]
         };
-        assert_eq!(got, expected);
+        assert_eq!(*got, expected);
     }
     for invisible in [
         Widget::from(base.clone().opacity(0.)),
@@ -678,8 +702,10 @@ fn raw_image_tint_and_image_opacity_do_not_change_geometric_coverage() {
         assert!(
             frame
                 .rgba8
-                .chunks_exact(4)
-                .all(|pixel| pixel == [255, 0, 0, 255])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| *pixel == [255, 0, 0, 255])
         );
     }
 }
@@ -769,7 +795,7 @@ fn zero_opacity_child_does_not_block_snapshot_or_lose_its_reveal_paint() {
                 [0, 0, 255, 255]
             };
             assert_eq!((image.width, image.height), (800, 600));
-            for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+            for (i, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i % 800, i / 800);
                 let expected = if visible && (390..410).contains(&x) && (290..310).contains(&y) {
                     ink
@@ -777,7 +803,7 @@ fn zero_opacity_child_does_not_block_snapshot_or_lose_its_reveal_paint() {
                     red
                 };
                 assert_eq!(
-                    pixel, expected,
+                    *pixel, expected,
                     "animated={animated}, phase {phase}, ({x}, {y})"
                 );
             }
@@ -835,7 +861,7 @@ fn affine_image_coverage_matches_pinned_diagonal_translated_and_sheared_rects() 
                 let mut tree = WidgetTree::new();
                 let boundary = tree.mount(scene.into()).unwrap();
                 let image = capture(&mut renderer, &mut tree, boundary);
-                for (i, pixel) in image.chunks_exact(4).enumerate() {
+                for (i, pixel) in image.as_chunks::<4>().0.iter().enumerate() {
                     let (x, y) = (i % 800, i / 800);
                     let a = if (368..432).contains(&x) && (268..332).contains(&y) {
                         CROPS[(index + if aa { 0 } else { 3 }) * 4096 + (y - 268) * 64 + (x - 368)]
@@ -844,7 +870,7 @@ fn affine_image_coverage_matches_pinned_diagonal_translated_and_sheared_rects() 
                     };
                     let expected = [0, 0, if a == 0 { 0 } else { 255 }, a];
                     assert_eq!(
-                        pixel, expected,
+                        *pixel, expected,
                         "case {index}, aa={aa}, {sampling:?}, pixel ({x},{y})"
                     );
                 }
@@ -1029,7 +1055,7 @@ fn check_canvas_quads(
                     "affine hard quad {index} should reuse the bounded scan"
                 );
             }
-            for (i, pixel) in image.chunks_exact(4).enumerate() {
+            for (i, pixel) in image.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i % w, i / w);
                 let alpha =
                     if (x0..x0 + crop_width).contains(&x) && (y0..y0 + crop_width).contains(&y) {
@@ -1038,15 +1064,8 @@ fn check_canvas_quads(
                         0
                     };
                 let expected = [0, 0, if alpha == 0 { 0 } else { 255 }, alpha];
-                if pixel != expected {
-                    differences.push((
-                        index,
-                        kind,
-                        x,
-                        y,
-                        <[u8; 4]>::try_from(pixel).unwrap(),
-                        expected,
-                    ));
+                if *pixel != expected {
+                    differences.push((index, kind, x, y, *pixel, expected));
                 }
             }
         }

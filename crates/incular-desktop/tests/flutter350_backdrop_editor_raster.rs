@@ -67,7 +67,7 @@ fn changing_a_grouped_backdrop_keeps_its_pixels_inside_the_same_clip() {
         let render = tree.record_repaint_boundary_for_image(root, 1.).unwrap();
         let frame = renderer.capture_layer_image(&render).unwrap();
         assert_eq!((frame.width, frame.height), (60, 20));
-        for (i, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 60, i / 60);
             let expected = if x < 30 || (active && (30..35).contains(&x) && (3..17).contains(&y)) {
                 [255, 0, 0, 255]
@@ -75,7 +75,7 @@ fn changing_a_grouped_backdrop_keeps_its_pixels_inside_the_same_clip() {
                 [0, 0, 255, 255]
             };
             assert_eq!(
-                pixel, expected,
+                *pixel, expected,
                 "grouped={grouped}, active={active}, ({x}, {y})"
             );
         }
@@ -149,7 +149,7 @@ fn a_shared_backdrop_key_reuses_one_capture_and_does_not_double_filter_overlap()
             if shared { 900 } else { 1800 },
             "share the full source capture, not just a numeric key",
         );
-        for (i, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 45, i / 45);
             let covered = (5..if overlap { 35 } else { 45 }).contains(&x) && (3..17).contains(&y);
             let twice = overlap && (15..25).contains(&x);
@@ -161,7 +161,7 @@ fn a_shared_backdrop_key_reuses_one_capture_and_does_not_double_filter_overlap()
                 120
             };
             assert_eq!(
-                pixel,
+                *pixel,
                 [expected, 32, 16, 255],
                 "shared={shared}, ({x}, {y})"
             );

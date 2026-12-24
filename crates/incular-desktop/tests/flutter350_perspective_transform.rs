@@ -112,7 +112,7 @@ fn cylindrical_projection_rasters_identically_with_or_without_a_child_boundary()
             "the child boundary really mounted at {angle}"
         );
         assert!(
-            layered.rgba8.chunks_exact(4).any(|p| p == [255, 0, 0, 255]),
+            layered.rgba8.as_chunks::<4>().0.contains(&[255, 0, 0, 255]),
             "visible red at {angle}"
         );
         // Compare all pixels, including the antialiased edge and clear
@@ -238,7 +238,7 @@ fn projected_editor_handles_rasterize_at_their_view_space_tips() {
         ] {
             let divisor = 1. + tip.y * coefficient as f32;
             let (x0, y0) = (tip.x / divisor, tip.y / divisor);
-            for (index, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+            for (index, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
                 let x = (index % 240) as f32 + 0.5;
                 let y = (index / 240) as f32 + 0.5;
                 // Fractional rectangle edges contribute partial coverage.
@@ -250,7 +250,7 @@ fn projected_editor_handles_rasterize_at_their_view_space_tips() {
                     !(x0 - 0.5..=x0 + 20.5).contains(&x) || !(y0 - 0.5..=y0 + 20.5).contains(&y);
                 if inside || outside {
                     assert_eq!(
-                        pixel == rgba,
+                        *pixel == rgba,
                         inside,
                         "coefficient {coefficient}: ({x}, {y}); got {pixel:?}, marker {rgba:?}"
                     );

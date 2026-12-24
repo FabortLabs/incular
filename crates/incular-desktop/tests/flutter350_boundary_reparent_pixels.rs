@@ -24,11 +24,11 @@ fn capture(renderer: &mut WgpuRenderer, tree: &mut WidgetTree, frame: ElementId)
 }
 
 fn check(pixels: &[u8], origin: u32, expected: [u8; 4]) {
-    for (index, actual) in pixels.chunks_exact(4).enumerate() {
+    for (index, actual) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = ((index % 120) as u32, (index / 120) as u32);
         let in_box = (origin..origin + SIDE).contains(&x) && (origin..origin + SIDE).contains(&y);
         assert_eq!(
-            actual,
+            *actual,
             if in_box { expected } else { [0; 4] },
             "pixel ({x}, {y})"
         );

@@ -38,11 +38,7 @@ fn capture(runtime: &mut Runtime, renderer: &mut WgpuRenderer) -> Vec<[u8; 4]> {
         .unwrap();
     let captured = renderer.capture_layer_image(&image).unwrap();
     assert_eq!((captured.width, captured.height), (4, 2));
-    captured
-        .rgba8
-        .chunks_exact(4)
-        .map(|pixel| pixel.try_into().unwrap())
-        .collect()
+    captured.rgba8.as_chunks::<4>().0.to_vec()
 }
 
 #[test]

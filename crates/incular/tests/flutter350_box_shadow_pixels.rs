@@ -184,8 +184,10 @@ fn wide_shifted_shadows_are_within_one_channel_of_flutter() {
         let mut maximum_delta = 0;
         for (index, (actual, expected)) in pixels
             .rgba8
-            .chunks_exact(4)
-            .zip(expected.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<4>().0.iter())
             .enumerate()
         {
             let delta = actual
@@ -310,8 +312,10 @@ fn all_small_shadow_styles_match_the_pinned_flutter_pixels() {
             assert_eq!(pixels.rgba8.len(), reference.len());
             let mismatch = pixels
                 .rgba8
-                .chunks_exact(4)
-                .zip(reference.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(reference.as_chunks::<4>().0.iter())
                 .enumerate()
                 .find(|(_, (actual, expected))| actual != expected);
             if let Some((index, (actual, expected))) = mismatch {

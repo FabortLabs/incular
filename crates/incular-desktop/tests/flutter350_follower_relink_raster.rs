@@ -66,7 +66,7 @@ fn a_relinked_follower_never_leaves_pixels_at_a_retired_anchor() {
         let capture = renderer.capture_layer_image(&recorded).unwrap();
         assert_eq!((capture.width, capture.height), (40, 20));
         let expected_box = target.map(|origin| Rect::from_origin_size(origin + delta, size));
-        for (index, pixel) in capture.rgba8.chunks_exact(4).enumerate() {
+        for (index, pixel) in capture.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (index % 40, index / 40);
             let center = Offset::new(x as f32 + 0.5, y as f32 + 0.5);
             let expected = if expected_box.is_some_and(|rect| rect.contains(center)) {
@@ -74,7 +74,7 @@ fn a_relinked_follower_never_leaves_pixels_at_a_retired_anchor() {
             } else {
                 [0; 4]
             };
-            assert_eq!(pixel, expected, "target={target:?}, ({x}, {y})");
+            assert_eq!(*pixel, expected, "target={target:?}, ({x}, {y})");
         }
     }
 }

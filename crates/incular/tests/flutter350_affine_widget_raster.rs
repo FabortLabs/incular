@@ -124,7 +124,7 @@ fn real_affine_pixels_follow_the_original_quarter_turns_and_offsets() {
         let capture = tree.record_repaint_boundary_for_image(root, 1.).unwrap();
         let image = renderer.capture_layer_image(&capture).unwrap();
         assert_eq!((image.width, image.height), (800, 600));
-        for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let x = (i % 800) as f32 + 0.5;
             let y = (i / 800) as f32 + 0.5;
             let color = expected

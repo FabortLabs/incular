@@ -116,8 +116,10 @@ fn check_rgba(
     let mut max_by_cell = [[0u8; 4]; 42];
     let cell_width = (24. * scale) as usize;
     for (index, (wanted, actual)) in expected
-        .chunks_exact(4)
-        .zip(frame.rgba8.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(frame.rgba8.as_chunks::<4>().0.iter())
         .enumerate()
     {
         let (x, y) = (index % width, index / width);

@@ -181,7 +181,12 @@ fn full_default_logo_golden_matches_pinned_flutter_pixels() {
     let mut changed = 0;
     let mut coverage_changed = 0;
     let mut opaque_color_changed = 0;
-    for (expected, observed) in expected.chunks_exact(4).zip(image.rgba8.chunks_exact(4)) {
+    for (expected, observed) in expected
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(image.rgba8.as_chunks::<4>().0.iter())
+    {
         changed += usize::from(expected != observed);
         coverage_changed += usize::from((expected[3] == 0) != (observed[3] == 0));
         opaque_color_changed +=
@@ -224,7 +229,7 @@ fn mounted_logo_over_light_and_dark_mattes() {
         let image = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((image.width, image.height), (800, 600));
         assert_eq!(image.rgba8[..4], [matte.red, matte.green, matte.blue, 255]);
-        assert!(image.rgba8.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(image.rgba8.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         let pixel = |x: usize, y: usize| {
             let i = (y * 800 + x) * 4;
             &image.rgba8[i..i + 4]
@@ -243,8 +248,10 @@ fn mounted_logo_over_light_and_dark_mattes() {
             let expected = std::fs::read(file).unwrap();
             assert_eq!(expected.len(), image.rgba8.len());
             let different = expected
-                .chunks_exact(4)
-                .zip(image.rgba8.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(image.rgba8.as_chunks::<4>().0.iter())
                 .filter(|(a, b)| a != b)
                 .count();
             assert_eq!(different, 0, "{name} matte full-frame comparison");

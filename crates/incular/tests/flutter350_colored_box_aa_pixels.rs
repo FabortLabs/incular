@@ -121,8 +121,10 @@ fn colored_box_coverage_under_scale_and_rotation_compares_to_the_pinned_golden()
 
     for (i, (actual, pinned)) in native
         .rgba8
-        .chunks_exact(4)
-        .zip(reference.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(reference.as_chunks::<4>().0.iter())
         .enumerate()
     {
         let (x, y) = (i % width, i / width);
@@ -138,7 +140,11 @@ fn colored_box_coverage_under_scale_and_rotation_compares_to_the_pinned_golden()
         fractional[band] += usize::from((1..255).contains(&actual[3]));
 
         if band < 2 {
-            assert_eq!(actual == orange, pinned == orange, "opaque gap at {x},{y}");
+            assert_eq!(
+                *actual == orange,
+                *pinned == orange,
+                "opaque gap at {x},{y}"
+            );
             if band == 0 {
                 // Both renderers antialias these same scaled edges. Which
                 // alpha bytes they use within that fringe can differ.
@@ -193,7 +199,7 @@ fn a_translucent_container_captures_uniform_straight_rgba_on_a_clear_surface() {
     let native = renderer.capture_layer_image(&retained).unwrap();
     assert_eq!((native.width, native.height), (800, 600));
     assert_eq!(native.rgba8.len(), 800 * 600 * 4);
-    for (index, pixel) in native.rgba8.chunks_exact(4).enumerate() {
-        assert_eq!(pixel, [246, 17, 68, 175], "reference pixel {index}");
+    for (index, pixel) in native.rgba8.as_chunks::<4>().0.iter().enumerate() {
+        assert_eq!(*pixel, [246, 17, 68, 175], "reference pixel {index}");
     }
 }

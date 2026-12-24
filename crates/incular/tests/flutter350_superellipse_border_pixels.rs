@@ -230,7 +230,7 @@ fn compare_raster(mut archive: &[u8], pixel_ratio: f32, cases: std::ops::Range<u
         let mut wrong = 0;
         let mut alpha_delta = 0usize;
         let mut first = None;
-        for (i, got) in actual.rgba8.chunks_exact(4).enumerate() {
+        for (i, got) in actual.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % width, i / width);
             let wanted = pixel(x, y);
             alpha_delta += usize::from(wanted[3].abs_diff(got[3]));

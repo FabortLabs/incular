@@ -81,7 +81,7 @@ fn canvas_vector_antialias_is_retained_per_draw() {
         assert!(alpha > 0 && alpha < 255, "default AA: {alpha}");
         tree.update(node, scene(Some(false))).unwrap();
         let hard = capture(&mut tree);
-        for (i, actual) in hard.chunks_exact(4).enumerate() {
+        for (i, actual) in hard.as_chunks::<4>().0.iter().enumerate() {
             let x = i % 16;
             let y = i / 16;
             let at = Offset::new(x as f32 + 0.5, y as f32 + 0.5);
@@ -91,7 +91,7 @@ fn canvas_vector_antialias_is_retained_per_draw() {
                 Shape::Rectangle => outer.contains(at),
             };
             assert_eq!(
-                actual,
+                *actual,
                 if inside { [19, 157, 225, 255] } else { [0; 4] },
                 "shape={shape:?}, blend={blend:?}, ({x}, {y})"
             );
@@ -164,9 +164,11 @@ fn hard_vector_device_ties_take_the_higher_coordinate() {
                 };
                 if let Some((i, pixel)) = image
                     .rgba8
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .enumerate()
-                    .find(|(i, pixel)| *pixel != expected(i % 16, i / 16))
+                    .find(|(i, pixel)| **pixel != expected(i % 16, i / 16))
                 {
                     let (x, y) = (i % 16, i / 16);
                     mismatches.push((scale, phase, shape, x, y, pixel[3], expected(x, y)[3]));

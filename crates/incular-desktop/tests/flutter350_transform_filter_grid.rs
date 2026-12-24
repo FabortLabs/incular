@@ -79,8 +79,10 @@ fn the_transform_filter_grid_matches_fill_positions_and_reports_raster_edges() {
     let mut max_alpha = [0u8; 6];
     for (index, (a, b)) in image
         .rgba8
-        .chunks_exact(4)
-        .zip(expected.pixels().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(expected.pixels().as_chunks::<4>().0.iter())
         .enumerate()
     {
         let cell = ((index % 800) * 3 / 800) + if index / 800 >= 267 { 3 } else { 0 };
@@ -182,7 +184,7 @@ fn check_filter_updates<const N: usize>(
         let capture = renderer.capture_layer_image(&scene).unwrap();
         let left = if enabled && translates { 24 } else { 0 };
         assert_eq!((capture.width, capture.height), (60, 40));
-        for (index, pixel) in capture.rgba8.chunks_exact(4).enumerate() {
+        for (index, pixel) in capture.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let x = index % 60;
             let y = index / 60;
             let expected = if !(enabled && collapses) && y < 10 && (left..left + 12).contains(&x) {
@@ -194,7 +196,7 @@ fn check_filter_updates<const N: usize>(
             } else {
                 [0; 4]
             };
-            assert_eq!(pixel, expected, "enabled={enabled}, ({x}, {y})");
+            assert_eq!(*pixel, expected, "enabled={enabled}, ({x}, {y})");
         }
     }
 }

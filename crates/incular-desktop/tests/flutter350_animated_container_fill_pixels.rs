@@ -45,8 +45,10 @@ fn a_childless_animated_container_fills_every_pixel_without_an_edge() {
         assert_eq!((pixels.width, pixels.height), (800, 600));
         if let Some(pixel) = pixels
             .rgba8
-            .chunks_exact(4)
-            .position(|color| color != expected)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|color| *color != expected)
         {
             assert_eq!(
                 &pixels.rgba8[pixel * 4..][..4],

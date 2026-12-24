@@ -66,7 +66,7 @@ fn deep_fixed_sliver_rows_paint_without_one_pixel_gaps_or_overlap() {
                 .unwrap();
             let frame = renderer.capture_layer_image(&scene).unwrap();
             assert_eq!(Size::new(frame.width as f32, frame.height as f32), viewport);
-            for (i, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+            for (i, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i as u32 % frame.width, i as u32 / frame.width);
                 let local_scroll = if axis.is_horizontal() {
                     frame.width - 1 - x
@@ -74,7 +74,7 @@ fn deep_fixed_sliver_rows_paint_without_one_pixel_gaps_or_overlap() {
                     y
                 };
                 let expected = colors[(((position + local_scroll) / 9) % 2) as usize];
-                assert_eq!(pixel, expected, "{axis:?} at {position}: ({x}, {y})");
+                assert_eq!(*pixel, expected, "{axis:?} at {position}: ({x}, {y})");
             }
         }
     }

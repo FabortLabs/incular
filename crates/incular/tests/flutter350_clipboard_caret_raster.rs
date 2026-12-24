@@ -83,8 +83,10 @@ fn paste_retains_focus_and_paints_the_original_caret_bounds() {
         let mut first_difference = None;
         for (i, (a, e)) in native
             .rgba8
-            .chunks_exact(4)
-            .zip(expected.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<4>().0.iter())
             .enumerate()
         {
             if a == e || (a[3] == 0 && e[3] == 0) {

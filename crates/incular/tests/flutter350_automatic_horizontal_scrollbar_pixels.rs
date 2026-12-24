@@ -75,7 +75,7 @@ fn horizontal_desktop_thumb_follows_direction_and_live_padding() {
             .unwrap();
         let frame = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!(frame.rgba8.len(), 96 * 80 * 4);
-        for (i, actual) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (i, actual) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 96, i / 96);
             let expected = if (top..top + 6).contains(&y) {
                 if x == edge || x == edge + 18 {
@@ -88,7 +88,7 @@ fn horizontal_desktop_thumb_follows_direction_and_live_padding() {
             } else {
                 [255, 0, 0, 255]
             };
-            assert_eq!(actual, expected, "pixel ({x}, {y})");
+            assert_eq!(*actual, expected, "pixel ({x}, {y})");
         }
     };
 

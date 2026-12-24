@@ -67,12 +67,12 @@ fn reversed_open_ends_keep_every_row_in_its_pixel_band() {
             (frame.width as usize, frame.height as usize),
             (WIDTH, HEIGHT)
         );
-        for (i, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (i, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % WIDTH, i / WIDTH);
             let logical = WIDTH as f32 - (x as f32 + 0.5) + offset;
             let side = usize::from(logical >= 0.);
             let index = (logical.abs() / 40.).floor() as usize;
-            assert_eq!(pixel, RGBA[side][index % 2], "offset {offset}: ({x}, {y})");
+            assert_eq!(*pixel, RGBA[side][index % 2], "offset {offset}: ({x}, {y})");
         }
     }
 }

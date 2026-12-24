@@ -35,12 +35,9 @@ fn signed_edges_survive_actual_wgpu_paint_in_tight_boxes() {
         .points(4.)
         .squash(1.)
         .side(BorderSide::solid(red, 20.));
-    let fixture: [(
-        &dyn ShapeBorder,
-        Size,
-        TextDirection,
-        &[(usize, usize, bool)],
-    ); 3] = [
+    /// Pixels by column and row, and whether the border covers each.
+    type Samples<'a> = &'a [(usize, usize, bool)];
+    let fixture: [(&dyn ShapeBorder, Size, TextDirection, Samples<'_>); 3] = [
         (
             &line,
             Size::new(30., 10.),

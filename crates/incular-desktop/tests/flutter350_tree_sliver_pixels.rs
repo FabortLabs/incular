@@ -61,11 +61,11 @@ fn tree_row_pixels_match_pinned_header_and_scrolled_reference() {
             .unwrap();
         let frame = renderer.capture_layer_image(&record).unwrap();
         assert_eq!((frame.width, frame.height), (20, 20));
-        for (index, pixel) in frame.rgba8.chunks_exact(4).enumerate() {
+        for (index, pixel) in frame.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let y = index / 20;
             let active = if pinned { y >= 10 } else { y < 5 };
             let expected = if active { [244, 67, 54, 255] } else { [0; 4] };
-            assert_eq!(pixel, expected, "pinned={pinned} ({}, {y})", index % 20);
+            assert_eq!(*pixel, expected, "pinned={pinned} ({}, {y})", index % 20);
         }
     }
 }

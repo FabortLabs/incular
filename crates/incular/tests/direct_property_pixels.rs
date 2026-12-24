@@ -82,7 +82,7 @@ fn retained_property_sequence_matches_cold_static_pixels() {
             "first differing byte in frame {i}"
         );
         assert_eq!(
-            pixels.chunks_exact(4).any(|p| p[3] != 0),
+            pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
             !matches!(i, 4 | 5 | 7 | 8),
             "paint visibility in frame {i}"
         );

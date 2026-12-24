@@ -64,7 +64,7 @@ fn exit_response(binding: &AppLifecycleBinding) -> Value {
         arguments: Value::Null,
     };
     let mut request =
-        Box::pin(binding.handle_app_exit_request(&call, |_| panic!("unexpected failure")));
+        std::pin::pin!(binding.handle_app_exit_request(&call, |_| panic!("unexpected failure")));
     let Poll::Ready(Some(FlutterJsonMethodResult::Success(response))) = request
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))

@@ -132,8 +132,10 @@ fn overscroll_stretch_paints_the_pinned_flutter_bands_in_all_physical_directions
             let mut lines = std::collections::BTreeSet::new();
             for (i, (a, e)) in pixels
                 .rgba8
-                .chunks_exact(4)
-                .zip(expected.pixels().chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(expected.pixels().as_chunks::<4>().0.iter())
                 .enumerate()
             {
                 if a[3] == 0 && e[3] == 0 {
@@ -350,7 +352,7 @@ fn standalone_stretch_rasterizes_the_original_short_strip_full_viewport_scene() 
         )
         .unwrap();
     assert_eq!((first.width, first.height), (800, 600));
-    for (index, pixel) in first.rgba8.chunks_exact(4).enumerate() {
+    for (index, pixel) in first.rgba8.as_chunks::<4>().0.iter().enumerate() {
         let expected = if index / 800 < 141 {
             [255, 0, 0, 255]
         } else {
@@ -371,7 +373,7 @@ fn standalone_stretch_rasterizes_the_original_short_strip_full_viewport_scene() 
         )
         .unwrap();
     assert_eq!((resized.width, resized.height), (800, 320));
-    for (index, pixel) in resized.rgba8.chunks_exact(4).enumerate() {
+    for (index, pixel) in resized.rgba8.as_chunks::<4>().0.iter().enumerate() {
         let expected = if index / 800 < 132 {
             [255, 0, 0, 255]
         } else {
@@ -600,8 +602,10 @@ fn overscroll_indicator_drives_the_shader_and_drops_its_stage_after_release() {
         let count_red = |image: &incular_wgpu::CapturedFrame| {
             image
                 .rgba8
-                .chunks_exact(800 * 4)
-                .filter(|row| &row[4 * 400..4 * 401] == [255, 0, 0, 255])
+                .as_chunks::<{ 800 * 4 }>()
+                .0
+                .iter()
+                .filter(|row| row[4 * 400..4 * 401] == [255, 0, 0, 255])
                 .count()
         };
         let rest = capture(&mut tree);
@@ -659,8 +663,10 @@ fn overscroll_indicator_drives_the_shader_and_drops_its_stage_after_release() {
         let pulled = run(single_child, automatic, clip);
         assert_eq!(explicit.len(), pulled.len());
         let differences = explicit
-            .chunks_exact(4)
-            .zip(pulled.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(pulled.as_chunks::<4>().0.iter())
             .filter(|(a, b)| a != b)
             .count();
         assert_eq!(

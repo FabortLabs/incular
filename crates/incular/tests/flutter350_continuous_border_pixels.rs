@@ -136,7 +136,7 @@ fn seven_continuous_border_fills_match_the_pinned_flutter_raster() {
         let mut worst = None;
         let mut first = None;
         let mut alpha_error = 0usize;
-        for (i, got) in readback.rgba8.chunks_exact(4).enumerate() {
+        for (i, got) in readback.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let x = i % WIDTH;
             let y = i / WIDTH;
             alpha_error += usize::from(expected[i].abs_diff(got[3]));
@@ -144,7 +144,7 @@ fn seven_continuous_border_fills_match_the_pinned_flutter_raster() {
                 stable += 1;
                 let wanted = if alpha == 0 { [0; 4] } else { expected_color };
                 let surface_edge = x == 0 || y == 0 || x + 1 == WIDTH || y + 1 == HEIGHT;
-                if got != wanted {
+                if *got != wanted {
                     // The two antialias kernels can disagree on the outer
                     // row or column. On that row only, corroborate the
                     // accepted native alpha with analytic pixel-area samples.
@@ -164,7 +164,7 @@ fn seven_continuous_border_fills_match_the_pinned_flutter_raster() {
                         if worst.is_none_or(|(old, _, _, _, _)| gap > old) {
                             worst = Some((gap, x, y, area_alpha, got[3]));
                         }
-                        first.get_or_insert((x, y, wanted, <[u8; 4]>::try_from(got).unwrap()));
+                        first.get_or_insert((x, y, wanted, *got));
                     }
                 }
             }

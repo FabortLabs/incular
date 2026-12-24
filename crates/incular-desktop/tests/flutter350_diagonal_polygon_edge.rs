@@ -341,7 +341,9 @@ fn compound_diagonal_strokes_keep_their_scan_phase_and_crossing_union() {
         if matches!(name, "separated" | "parallel" | "parallel-reversed") {
             let mismatches = image
                 .rgba8
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .zip(mask)
                 .enumerate()
                 .filter_map(|(i, (pixel, &alpha))| {

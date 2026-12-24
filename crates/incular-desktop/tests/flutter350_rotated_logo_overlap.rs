@@ -82,8 +82,11 @@ fn rotated_logo_overlap_rectangle_and_polygon_readbacks() {
                 let reference = std::fs::read(path).unwrap();
                 assert_eq!(reference.len(), image.rgba8.len());
                 let (mut mismatches, mut worst) = (0, 0);
-                for (reference, actual) in
-                    reference.chunks_exact(4).zip(image.rgba8.chunks_exact(4))
+                for (reference, actual) in reference
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(image.rgba8.as_chunks::<4>().0.iter())
                 {
                     let delta = reference[3].abs_diff(actual[3]);
                     mismatches += usize::from(delta != 0);

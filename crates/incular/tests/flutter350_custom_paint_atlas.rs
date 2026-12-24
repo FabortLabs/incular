@@ -41,10 +41,10 @@ fn custom_paint_preserves_atlas_scope_and_texture_source_color() {
     let mut renderer = executor.block_on(WgpuRenderer::new_headless()).unwrap();
     let image = renderer.capture_layer_image(&scene).unwrap();
     assert_eq!((image.width, image.height), (12, 10));
-    for (i, actual) in image.rgba8.chunks_exact(4).enumerate() {
+    for (i, actual) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
         let covered = (3..7).contains(&(i % 12)) && (4..8).contains(&(i / 12));
         assert_eq!(
-            actual,
+            *actual,
             if covered { [0, 0, 255, 128] } else { [0; 4] },
             "pixel {i}"
         );

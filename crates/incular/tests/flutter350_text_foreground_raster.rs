@@ -122,7 +122,7 @@ fn merged_and_animated_foregrounds_keep_the_chosen_glyph_color() {
             assert_eq!((image.width, image.height), (48, 48));
             let mut opaque = 0;
             let mut coverage = Vec::new();
-            for (i, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+            for (i, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
                 coverage.push(pixel[3]);
                 if pixel[3] == 0 {
                     continue;

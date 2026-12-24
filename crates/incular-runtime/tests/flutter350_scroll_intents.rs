@@ -202,12 +202,10 @@ fn a_scroll_calculator_receives_the_live_metrics_for_line_and_page_actions() {
         let increment = increment.clone();
         move |details| {
             all.borrow_mut().push(details);
-            increment
-                .get()
-                .unwrap_or_else(|| match details.increment_type {
-                    ScrollIncrementType::Line => 37.,
-                    ScrollIncrementType::Page => details.metrics.viewport_dimension / 3.,
-                })
+            increment.get().unwrap_or(match details.increment_type {
+                ScrollIncrementType::Line => 37.,
+                ScrollIncrementType::Page => details.metrics.viewport_dimension / 3.,
+            })
         }
     });
     let mut runtime =

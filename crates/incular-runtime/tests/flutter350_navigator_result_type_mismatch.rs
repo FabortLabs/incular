@@ -119,7 +119,7 @@ fn verify_mismatch(maybe: bool, detailed: bool) {
 
     let pending = pending.borrow_mut().take().unwrap();
     let detail = pending.id();
-    let mut caller = Box::pin(pending.wait());
+    let mut caller = std::pin::pin!(pending.wait());
     let key = "wrong type".into();
     let mounted = runtime.tree().element_with_key(&key).unwrap();
     tap(&mut runtime);

@@ -66,7 +66,13 @@ fn isolated_beams_resolve_their_outer_edge_coverage() {
                 .unwrap();
             let image = renderer.capture_layer_image(&scene).unwrap();
             assert_eq!((image.width, image.height), (800, 600));
-            let alpha: Vec<u8> = image.rgba8.chunks_exact(4).map(|pixel| pixel[3]).collect();
+            let alpha: Vec<u8> = image
+                .rgba8
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| pixel[3])
+                .collect();
             assert_eq!(alpha[0], 0);
             assert!(alpha.contains(&255));
             assert!(alpha.iter().any(|a| *a > 0 && *a < 255));

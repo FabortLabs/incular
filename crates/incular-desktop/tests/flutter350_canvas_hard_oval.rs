@@ -87,7 +87,9 @@ fn hard_ovals_and_oval_paths_match_pinned_device_masks() {
             );
             let mismatches = image
                 .rgba8
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .zip(mask)
                 .enumerate()
                 .filter_map(|(index, (actual, &expected))| {
@@ -96,7 +98,7 @@ fn hard_ovals_and_oval_paths_match_pinned_device_masks() {
                     } else {
                         [19, 157, 225, 255]
                     };
-                    (actual != pixel).then_some((
+                    (*actual != pixel).then_some((
                         index % physical,
                         index / physical,
                         actual[3],

@@ -91,12 +91,12 @@ fn check_focus_surface(renderer: &mut WgpuRenderer, centered: bool, top: usize) 
         let pixels = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((pixels.width, pixels.height), (96, 64));
         let mut red = Vec::new();
-        for (i, rgba) in pixels.rgba8.chunks_exact(4).enumerate() {
+        for (i, rgba) in pixels.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (i % 96, i / 96);
-            if rgba == [255, 0, 0, 255] {
+            if *rgba == [255, 0, 0, 255] {
                 red.push((x, y));
             } else {
-                assert_eq!(rgba, [255; 4], "unexpected ink at ({x}, {y})");
+                assert_eq!(*rgba, [255; 4], "unexpected ink at ({x}, {y})");
             }
         }
         red

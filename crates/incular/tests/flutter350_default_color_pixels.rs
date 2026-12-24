@@ -85,10 +85,7 @@ fn verify(frame: &[u8], expected: [[u8; 4]; 7], palette: &[[u8; 4]]) {
         <[u8; 4]>::try_from(&frame[start..start + 4]).unwrap()
     });
     assert_eq!(actual, expected, "reference coordinates: {SPOTS:?}");
-    let found: std::collections::BTreeSet<_> = frame
-        .chunks_exact(4)
-        .map(|rgba| <[u8; 4]>::try_from(rgba).unwrap())
-        .collect();
+    let found: std::collections::BTreeSet<_> = frame.as_chunks::<4>().0.iter().copied().collect();
     assert_eq!(found, palette.iter().copied().collect());
 }
 

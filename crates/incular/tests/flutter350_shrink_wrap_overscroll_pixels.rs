@@ -49,7 +49,12 @@ fn capture(renderer: &mut WgpuRenderer, runtime: &mut Runtime, scale: u32) -> Ve
 }
 
 fn check_pixels(renderer: &mut WgpuRenderer, runtime: &mut Runtime, upper: usize, bouncing: bool) {
-    for (index, rgba) in capture(renderer, runtime, 1).chunks_exact(4).enumerate() {
+    for (index, rgba) in capture(renderer, runtime, 1)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+    {
         let (x, y) = (index % 800, index / 800);
         let tile_is_visible = if bouncing { y >= 200 } else { y < 240 };
         let expected = if y < 100 || (upper..upper + 100).contains(&y) {
@@ -207,7 +212,7 @@ fn original_shrink_wrap_goldens_preserve_the_text_ink_at_the_clip_edge() {
             .unwrap();
         }
         let mut diff = 0;
-        for (index, rgba) in pixels.chunks_exact(4).enumerate() {
+        for (index, rgba) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (index % 2400, index / 2400);
             // Exact runs from the PNGs emitted by the two unchanged Flutter tests.
             let expected = if y < 300 || (clip_bottom..clip_bottom + 300).contains(&y) {
@@ -219,7 +224,7 @@ fn original_shrink_wrap_goldens_preserve_the_text_ink_at_the_clip_edge() {
             } else {
                 [244, 67, 54, 255]
             };
-            if rgba != expected {
+            if *rgba != expected {
                 diff += 1;
                 // The existing FlutterTest hinting gap changes the top row of
                 // each white glyph, not the painted extent or viewport clip.
@@ -229,7 +234,7 @@ fn original_shrink_wrap_goldens_preserve_the_text_ink_at_the_clip_edge() {
                     _ => None,
                 };
                 assert!(
-                    expected == [255; 4] && known_edge.is_some_and(|edge| rgba == edge),
+                    expected == [255; 4] && known_edge.is_some_and(|edge| *rgba == edge),
                     "unexpected difference at ({x}, {y}) bottom={clip_bottom}: {rgba:?} != {expected:?}"
                 );
             }

@@ -129,7 +129,7 @@ fn custom_linked_selection_handles_only_paint_the_two_expected_rectangles() {
             .unwrap();
         let image = renderer.capture_layer_image(&scene).unwrap();
         assert_eq!((image.width, image.height), (800, 600));
-        for (index, pixel) in image.rgba8.chunks_exact(4).enumerate() {
+        for (index, pixel) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (index % 800, index / 800);
             let artwork = handles
                 && (350..372).contains(&y)
@@ -363,7 +363,7 @@ fn custom_secondary_menu_paints_only_the_supplied_rectangle_and_clears_it() {
     let empty = capture(&mut runtime);
     assert!(empty.iter().all(|&channel| channel == 0));
     click(&mut runtime, 100);
-    for (index, pixel) in capture(&mut runtime).chunks_exact(4).enumerate() {
+    for (index, pixel) in capture(&mut runtime).as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (index % 800, index / 800);
         let inside = (366..390).contains(&x) && (294..310).contains(&y);
         assert_eq!(

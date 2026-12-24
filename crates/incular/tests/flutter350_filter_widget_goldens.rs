@@ -11,6 +11,8 @@ use incular_widgets::{
     SizedBox, Widget,
     internal::{Key, WidgetTree},
 };
+/// A pixel position and its color.
+type PixelSample = ((u32, u32), [u8; 4]);
 
 fn boundary_image(widget: Widget, scale: f64) -> (u32, u32, Vec<u8>) {
     let mut tree = WidgetTree::new();
@@ -44,8 +46,10 @@ fn capture(name: &str, widget: Widget, scale: f64, png: &[u8]) {
     let mut paint_support_different = 0;
     let mut max_diffs = [0; 4];
     for (actual, expected) in actual
-        .chunks_exact(4)
-        .zip(reference.pixels().chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(reference.pixels().as_chunks::<4>().0.iter())
     {
         different += usize::from(actual != expected);
         alpha_different += usize::from(actual[3] != expected[3]);
@@ -59,45 +63,46 @@ fn capture(name: &str, widget: Widget, scale: f64, png: &[u8]) {
         "{name}: {w}x{h}, {different} differences; alpha {alpha_different}; paint support {paint_support_different}; max {max_diffs:?}"
     );
 
-    let (max_pixels, max_alpha, max_support, samples): (_, _, _, &[((u32, u32), [u8; 4])]) =
-        match name {
-            "red" => {
-                assert_eq!(max_diffs[0], 0);
-                assert!(max_diffs[1] <= 2 && max_diffs[2] <= 2);
-                (3_000, 0, 0, &[((400, 100), [255, 0, 0, 255])])
-            }
-            "saturation" => {
-                assert!(
-                    actual
-                        .chunks_exact(4)
-                        .all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255)
-                );
-                assert!(max_diffs.iter().all(|&value| value <= 34));
-                (
-                    4_200,
-                    0,
-                    0,
-                    &[
-                        ((0, 0), [255, 255, 255, 255]),
-                        ((460, 40), [177, 177, 177, 255]),
-                        ((480, 480), [74, 74, 74, 255]),
-                        ((380, 360), [157, 157, 157, 255]),
-                    ],
-                )
-            }
-            "logo" => (
-                27_000,
-                9_000,
-                1_500,
+    let (max_pixels, max_alpha, max_support, samples): (_, _, _, &[PixelSample]) = match name {
+        "red" => {
+            assert_eq!(max_diffs[0], 0);
+            assert!(max_diffs[1] <= 2 && max_diffs[2] <= 2);
+            (3_000, 0, 0, &[((400, 100), [255, 0, 0, 255])])
+        }
+        "saturation" => {
+            assert!(
+                actual
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255)
+            );
+            assert!(max_diffs.iter().all(|&value| value <= 34));
+            (
+                4_200,
+                0,
+                0,
                 &[
-                    ((0, 0), [0, 0, 0, 0]),
-                    ((1360, 100), [84, 197, 248, 255]),
-                    ((1540, 1400), [1, 87, 155, 255]),
-                    ((1160, 1040), [41, 182, 246, 255]),
+                    ((0, 0), [255, 255, 255, 255]),
+                    ((460, 40), [177, 177, 177, 255]),
+                    ((480, 480), [74, 74, 74, 255]),
+                    ((380, 360), [157, 157, 157, 255]),
                 ],
-            ),
-            _ => unreachable!(),
-        };
+            )
+        }
+        "logo" => (
+            27_000,
+            9_000,
+            1_500,
+            &[
+                ((0, 0), [0, 0, 0, 0]),
+                ((1360, 100), [84, 197, 248, 255]),
+                ((1540, 1400), [1, 87, 155, 255]),
+                ((1160, 1040), [41, 182, 246, 255]),
+            ],
+        ),
+        _ => unreachable!(),
+    };
     assert!(
         different <= max_pixels,
         "{name}: {different} different pixels"
@@ -209,8 +214,8 @@ fn paint_inversion_pixels_compare_with_the_existing_color_filter_pipeline() {
         assert_eq!((width, height), (reference.width(), reference.height()));
         let pixels = reference.pixels();
         let expected = &pixels[..4];
-        assert!(pixels.chunks_exact(4).all(|p| p == expected));
-        let differences = actual.chunks_exact(4).filter(|p| *p != expected).count();
+        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p == expected));
+        let differences = actual.as_chunks::<4>().0.iter().filter(|p| *p != expected).count();
         eprintln!("pinned {expected:?}, native {:?}, differences {differences}", &actual[..4]);
         assert_eq!(actual.len(), pixels.len());
         assert_eq!(differences, 0);

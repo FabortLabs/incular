@@ -60,7 +60,7 @@ fn original_padded_opacity_keeps_all_ten_stripes_at_exact_pixels() {
         .unwrap();
     let image = renderer.capture_layer_image(&scene).unwrap();
     assert_eq!((image.width, image.height), (800, 600));
-    for (i, color) in image.rgba8.chunks_exact(4).enumerate() {
+    for (i, color) in image.rgba8.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (i % 800, i / 800);
         let expected = if (5..795).contains(&x) && (5..55).contains(&(y % 60)) {
             [0, 0, 255, 128]
@@ -180,7 +180,7 @@ fn overlapping_opacity_group_matches_flutter_premultiplied_bytes() {
         "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/backdrop-source-layer/opacity_restore_rounding.rgba"
     );
     let mut differences = Vec::new();
-    for (case, expected) in expected.chunks_exact(4).enumerate() {
+    for (case, expected) in expected.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = ((case % 5) * 16 + 9, (case / 5) * 16 + 6);
         let pos = (y * image.width as usize + x) * 4;
         let actual = &image.rgba8[pos..pos + 4];
@@ -192,7 +192,7 @@ fn overlapping_opacity_group_matches_flutter_premultiplied_bytes() {
             associated(actual[2]),
             actual[3],
         ];
-        if premul != expected {
+        if premul != *expected {
             differences.push((case, premul, expected));
         }
     }

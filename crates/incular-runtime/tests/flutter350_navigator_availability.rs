@@ -331,7 +331,7 @@ fn mounted_legacy_vetoes_await_in_order_and_keep_the_owned_result_on_rejection()
     );
     drop(accepted);
     view.draw(3);
-    let mut delivered = Box::pin(result.wait());
+    let mut delivered = std::pin::pin!(result.wait());
     assert_eq!(
         delivered.as_mut().poll(&mut context),
         Poll::Ready(Some("explicit result".to_owned()))

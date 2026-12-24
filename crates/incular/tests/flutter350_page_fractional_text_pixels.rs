@@ -128,8 +128,10 @@ fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline
     }
     let differences = settled
         .rgba8
-        .chunks_exact(4)
-        .zip(static_page.rgba8.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(static_page.rgba8.as_chunks::<4>().0.iter())
         .enumerate()
         .filter(|(_, (animated, still))| animated != still)
         .collect::<Vec<_>>();
@@ -143,7 +145,7 @@ fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline
     // An explicit local behavior can still opt into the thumb. The
     // inherited default must not leak this ink onto an ordinary PageView.
     let explicitly_scrollable = PageController::new();
-    let view = PageView::new(["First Page", "Second Page", "Third Page"].map(|label| page(label)))
+    let view = PageView::new(["First Page", "Second Page", "Third Page"].map(page))
         .controller(explicitly_scrollable.clone())
         .physics(ScrollPhysics::CLAMPING)
         .scroll_behavior(desktop_behavior());
@@ -162,7 +164,9 @@ fn fractional_page_animation_does_not_rescale_the_rendered_text_or_its_underline
     );
     assert!(
         opted_in.rgba8[lower_edge..]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[3] != 0)
     );
 }

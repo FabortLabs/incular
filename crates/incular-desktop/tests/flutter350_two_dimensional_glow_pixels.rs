@@ -79,8 +79,10 @@ fn each_glow_changes_only_pixels_along_its_own_grid_edge() {
             let lit = capture(&mut renderer, &mut tree, frame);
             let mut changed = 0;
             for (index, (before, after)) in baseline
-                .chunks_exact(4)
-                .zip(lit.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(lit.as_chunks::<4>().0.iter())
                 .enumerate()
             {
                 if before == after {
@@ -295,8 +297,10 @@ fn compare_automatic_and_explicit_wgpu_stretch(shader: bool, mixed: bool) {
             let released = capture(&mut renderer, &mut tree, frame);
             if released != baseline {
                 let difference = baseline
-                    .chunks_exact(4)
-                    .zip(released.chunks_exact(4))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(released.as_chunks::<4>().0.iter())
                     .enumerate()
                     .filter(|(_, (a, b))| a != b)
                     .collect::<Vec<_>>();
@@ -323,8 +327,10 @@ fn compare_automatic_and_explicit_wgpu_stretch(shader: bool, mixed: bool) {
             frames.push(pulled);
         }
         let differences = frames[0]
-            .chunks_exact(4)
-            .zip(frames[1].chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(frames[1].as_chunks::<4>().0.iter())
             .filter(|(explicit, automatic)| explicit != automatic)
             .count();
         assert_eq!(differences, 0, "automatic clip/stretch pixels on {axis:?}");

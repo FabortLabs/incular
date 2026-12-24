@@ -89,9 +89,11 @@ fn zero_elevation_physical_models_retain_overflow_geometry_and_capture_the_frame
     }
     let label_pixels: Vec<_> = image
         .rgba8
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
-        .filter_map(|(i, rgba)| (rgba == [144, 0, 0, 255]).then_some((i % 2400, i / 2400)))
+        .filter_map(|(i, rgba)| (*rgba == [144, 0, 0, 255]).then_some((i % 2400, i / 2400)))
         .collect();
     assert!(
         !label_pixels.is_empty(),
