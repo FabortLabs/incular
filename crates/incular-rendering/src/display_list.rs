@@ -1132,7 +1132,13 @@ impl DisplayList {
         if range.is_empty() {
             return true;
         }
-        self.commands_mut()[range].fill(PaintCommand::PopSurfacePartition);
+        // Removing a subtree from its leaves up blanks the inner commands
+        // again with every layer around them: those are only read.
+        for command in &mut self.commands_mut()[range] {
+            if !matches!(command, PaintCommand::PopSurfacePartition) {
+                *command = PaintCommand::PopSurfacePartition;
+            }
+        }
         true
     }
     /// Makes room for `total` commands in one allocation, for a recording

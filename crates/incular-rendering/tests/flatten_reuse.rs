@@ -759,3 +759,94 @@ fn a_repaint_inside_a_popup_or_a_clip_replaces_only_its_picture() {
         assert_eq!(placements, tree.flattened_pictures(), "{name}");
     }
 }
+
+/// `rows` placed rows in a clip that shows 40 of them, each with a picture
+/// under two identity placements, as widgets that draw nothing add them.
+/// Returns the list and, for each row, its layers from the row down.
+fn wrapped_rows(rows: usize) -> (LayerTree, LayerId, Vec<[LayerId; 4]>) {
+    let mut tree = LayerTree::new();
+    let layers: Vec<_> = (0..rows)
+        .map(|index| {
+            let leaf = tree.create_picture(picture(Color::rgba(index as u8, 0, 0, 255)), row());
+            let inner = tree.create_transform(Transform::IDENTITY);
+            tree.set_children(inner, vec![leaf]);
+            let outer = tree.create_transform(Transform::IDENTITY);
+            tree.set_children(outer, vec![inner]);
+            let place = Transform::translation(Offset::new(0., index as f32 * 20.));
+            let placed = tree.create_transform(place);
+            tree.set_children(placed, vec![outer]);
+            [placed, outer, inner, leaf]
+        })
+        .collect();
+    let list = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(list, layers.iter().map(|row| row[0]).collect::<Vec<_>>());
+    let viewport =
+        tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(100., 800.)));
+    tree.set_children(viewport, vec![list]);
+    tree.set_root(viewport);
+    (tree, list, layers)
+}
+
+#[test]
+fn removing_rows_copies_the_rows_that_remain() {
+    // Widgets remove a subtree from its leaves up; other owners remove only
+    // the top of one. The last row lies outside the viewport.
+    for (name, removed, leaves_first) in [
+        ("shown, leaves first", 3, true),
+        ("shown, from the top", 3, false),
+        ("culled, leaves first", 59, true),
+        ("culled, from the top", 59, false),
+    ] {
+        let (mut tree, list, mut rows) = wrapped_rows(60);
+        let _ = tree.flatten();
+        let leaf = rows[removed][3];
+        let Some((LayerKind::Picture { display_list, .. }, _)) = tree.layer(leaf) else {
+            panic!("a picture leaf")
+        };
+        let resource = Arc::downgrade(display_list);
+        let mut layers = rows.remove(removed);
+        if leaves_first {
+            layers.reverse();
+        }
+        for layer in layers {
+            tree.remove(layer);
+        }
+        assert!(
+            resource.upgrade().is_none(),
+            "{name}: the published scene lets go of a removed picture"
+        );
+        tree.set_children(list, rows.iter().map(|row| row[0]).collect::<Vec<_>>());
+        let before = tree.diagnostics().layers_reused;
+        let scene = tree.flatten();
+        let copied = tree.diagnostics().layers_reused - before;
+        let placements = tree.flattened_pictures().to_vec();
+        assert!(placements.len() >= 39, "{name}");
+        assert!(
+            copied >= placements.len() as u64,
+            "{name}: every row still drawn is copied"
+        );
+        tree.forget_flatten_reuse();
+        assert_eq!(scene, tree.flatten(), "{name}");
+        assert_eq!(placements, tree.flattened_pictures(), "{name}");
+    }
+}
+
+#[test]
+fn a_child_that_outlives_its_wrapper_is_drawn_in_its_place() {
+    for depth in [1, 2] {
+        let (mut tree, _, rows) = wrapped_rows(8);
+        let _ = tree.flatten();
+        let [placed, outer, inner, _] = rows[2];
+        // The kept layer lands in the parent its commands were found in.
+        let kept = rows[2][depth + 1];
+        tree.remove(outer);
+        if depth == 2 {
+            tree.remove(inner);
+        }
+        tree.set_children(placed, vec![kept]);
+        let scene = tree.flatten();
+        assert_eq!(tree.flattened_pictures().len(), 8, "depth {depth}");
+        tree.forget_flatten_reuse();
+        assert_eq!(scene, tree.flatten(), "depth {depth}");
+    }
+}

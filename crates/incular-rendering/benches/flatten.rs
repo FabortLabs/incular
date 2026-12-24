@@ -517,5 +517,57 @@ fn cards(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench, repaints, slots, leaders, anchored, cards);
+/// A row leaves the middle of a list and a new one takes its place in the
+/// next frame. Every row has the identity placement of a widget that draws
+/// nothing itself.
+fn replaced_rows(c: &mut Criterion) {
+    fn row(tree: &mut LayerTree, shade: u8) -> [LayerId; 3] {
+        let content = tree.create_picture(picture(shade), row_rect());
+        let wrapper = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(wrapper, vec![content]);
+        let at = Offset::new(0., f32::from(shade) * 40.);
+        let row = tree.create_transform(Transform::translation(at));
+        tree.set_children(row, vec![wrapper]);
+        [row, wrapper, content]
+    }
+    let mut group = c.benchmark_group("replaced_rows");
+    for count in [10, 200] {
+        let mut tree = LayerTree::new();
+        let mut rows: Vec<_> = (0..count)
+            .map(|index| row(&mut tree, index as u8))
+            .collect();
+        let mut children: Vec<_> = rows.iter().map(|row| row[0]).collect();
+        let root = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(root, &children);
+        tree.set_root(root);
+        let _ = tree.flatten();
+        let middle = count / 2;
+        group.bench_function(BenchmarkId::from_parameter(count), |b| {
+            b.iter(|| {
+                for layer in rows[middle].into_iter().rev() {
+                    tree.remove(layer);
+                }
+                children.remove(middle);
+                tree.set_children(root, &children);
+                let without = tree.flatten();
+                rows[middle] = row(&mut tree, middle as u8);
+                children.insert(middle, rows[middle][0]);
+                tree.set_children(root, &children);
+                (without, tree.flatten())
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench,
+    repaints,
+    slots,
+    leaders,
+    anchored,
+    cards,
+    replaced_rows
+);
 criterion_main!(benches);

@@ -158,6 +158,8 @@ pub(super) struct FlattenReuse {
     matched: Option<u32>,
     /// Depth of [`LayerTree::begin_unrecorded`] parts the walk is inside.
     unrecorded: u32,
+    /// Whether the last output may hold layers that no span places.
+    unplaced: bool,
     /// Blocks are 32 bits so that spans stay small; long before they run
     /// out, [`Self::renew_blocks`] starts over.
     next_block: u32,
@@ -187,6 +189,7 @@ impl Default for FlattenReuse {
             matched: Some(0),
             next_block: 1,
             unrecorded: 0,
+            unplaced: false,
             floor: 0,
             spans: Vec::new(),
             sparse: Vec::new(),
@@ -392,6 +395,41 @@ impl LayerTree {
         Some(start..start + span.commands.1 as usize)
     }
 
+    /// Makes the published scene let go of what `id`, a layer just taken out
+    /// of the arena, and its `children` recorded in it. Returns false when
+    /// the spans cannot tell where that is.
+    ///
+    /// A layer without a published span recorded nothing itself. It was
+    /// passed over as an identity placement, whose child can still have
+    /// one, or lies in a culled subtree.
+    pub(super) fn blank_published(&mut self, id: LayerId, children: &[LayerId]) -> bool {
+        if self.reuse.published == 0 || self.reuse.unplaced {
+            return false;
+        }
+        if let Some(range) = self.published_commands(id) {
+            return self.flatten_published.blank_range(range);
+        }
+        // The scene may name a culled picture to prepare ahead.
+        self.flatten_published.set_prefetch_pictures(None);
+        let mut pending = smallvec::SmallVec::<[LayerId; 8]>::from_slice(children);
+        while let Some(id) = pending.pop() {
+            let Some(layer) = self.layers.get(id.0) else {
+                continue;
+            };
+            if let Some(range) = self.published_commands(id) {
+                if !self.flatten_published.blank_range(range) {
+                    return false;
+                }
+                // The layer lives on. Placed in the same parent again it
+                // would be found, and copied from the blanked commands.
+                self.reuse.remove(id);
+            } else {
+                pending.extend_from_slice(&layer.children);
+            }
+        }
+        true
+    }
+
     /// Something other than a stable repaint changed.
     pub(super) fn forget_repaints(&mut self) {
         self.reuse.repaints.clear();
@@ -511,6 +549,8 @@ impl LayerTree {
         self.flattened_pictures.clear();
         self.reuse.renew_blocks();
         let published = std::mem::take(&mut self.reuse.published);
+        // Copied content keeps what an earlier walk left unplaced in it.
+        self.reuse.unplaced &= published != 0;
         self.reuse.culled = self.diagnostics.layers_culled;
         self.reuse.elided = self.diagnostics.identity_placements_elided;
         self.reuse.active = true;
@@ -552,7 +592,11 @@ impl LayerTree {
         // Content an effect records in raster axes (a rotated filter), and
         // placements a projection rewrites once recorded, depend on more
         // than the key: neither is recorded nor copied.
-        if !self.reuse.active || self.reuse.unrecorded > 0 || self.raster_to_world.is_some() {
+        if !self.reuse.active {
+            return SpanStart::Walk(None);
+        }
+        if self.reuse.unrecorded > 0 || self.raster_to_world.is_some() {
+            self.reuse.unplaced = true;
             return SpanStart::Walk(None);
         }
         let outer = self.reuse.outer;

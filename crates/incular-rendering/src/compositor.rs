@@ -2074,7 +2074,7 @@ impl LayerTree {
             self.slots.remove(id);
             self.invalidate_scene();
             // The published scene must stop holding what the layer shared
-            // with it now, not at the next flatten. Where the spans place
+            // with it now, not at the next flatten. While the spans place
             // its commands, only those are blanked: the next flatten walks
             // the parent that may still list the layer, and every other
             // span stays, so a row leaving a list copies the rows that
@@ -2083,10 +2083,7 @@ impl LayerTree {
                 .parent
                 .is_some_and(|parent| !self.layers.contains(parent.0));
             if !parent_gone {
-                let blanked = self
-                    .published_commands(id)
-                    .is_some_and(|range| self.flatten_published.blank_range(range));
-                if blanked {
+                if self.blank_published(id, &layer.children) {
                     if let Some(parent) = layer.parent {
                         self.note_change(parent);
                     }

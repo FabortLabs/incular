@@ -687,6 +687,10 @@ a version and date when publishing.
 - An unchanged frame showing a retained layer image, as a snapshot widget
   draws, is no longer rendered and presented again.
 
+- Removing a row from a list copies the rows that remain into the next
+  frame's scene. Any wrapper that draws nothing used to make the scene start
+  over: replacing one of 200 rows took 53 µs and now takes 39 µs.
+
 - Repainting content inside an open anchored popup, or inside a rounded,
   oval or path clip with smooth edges, now updates just that content in the
   retained scene. It used to record the scene again: with 200 rows behind the
