@@ -10,7 +10,7 @@ use incular_assets::{FontBytes, FontLocation};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::outline::{
     DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, OutlineGlyph,
-    OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen, SmoothMode, Target,
+    OutlineGlyphCollection, OutlineGlyphFormat, SmoothMode, Target, pen::PathElement,
 };
 use skrifa::raw::{TableProvider, tables::gasp::GaspRangeBehavior};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
@@ -72,7 +72,7 @@ pub(crate) struct RasterFont {
     /// Bounded hinting state by device size and normalized location.
     hinters: Mutex<Vec<RetainedHinter>>,
     /// Outline segment buffer reused across glyph rasterizations.
-    scratch: Mutex<Vec<Segment>>,
+    scratch: Mutex<Vec<PathElement>>,
 }
 
 struct RetainedHinter {
@@ -153,16 +153,6 @@ pub(crate) struct RasterMetrics {
     pub ymin: i32,
 }
 
-/// Collects outline segments in device pixels, y down, offset by the
-/// subpixel phase.
-struct SegmentPen {
-    dx: f32,
-    dy: f32,
-    segments: Vec<Segment>,
-    start: Point,
-    current: Point,
-}
-
 #[derive(Clone, Copy)]
 enum Segment {
     Line(Point, Point),
@@ -170,51 +160,53 @@ enum Segment {
     Cubic(Point, Point, Point, Point),
 }
 
-impl SegmentPen {
-    fn at(&self, x: f32, y: f32) -> Point {
-        point(x + self.dx, self.dy - y)
-    }
-}
-
-impl OutlinePen for SegmentPen {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.start = self.at(x, y);
-        self.current = self.start;
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        let next = self.at(x, y);
-        self.segments.push(Segment::Line(self.current, next));
-        self.current = next;
-    }
-    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-        let next = self.at(x, y);
-        self.segments
-            .push(Segment::Quad(self.current, self.at(cx0, cy0), next));
-        self.current = next;
-    }
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-        let next = self.at(x, y);
-        self.segments.push(Segment::Cubic(
-            self.current,
-            self.at(cx0, cy0),
-            self.at(cx1, cy1),
-            next,
-        ));
-        self.current = next;
-    }
-    fn close(&mut self) {
-        if self.current != self.start {
-            self.segments.push(Segment::Line(self.current, self.start));
+/// The segments of an outline in device pixels, y down, offset by the
+/// subpixel phase. Open contours end with a line to their start.
+fn segments(outline: &[PathElement], phase: [u8; 2]) -> impl Iterator<Item = Segment> {
+    let (dx, dy) = (f32::from(phase[0]) / 4., f32::from(phase[1]) / 4.);
+    let at = move |x: f32, y: f32| point(x + dx, dy - y);
+    let mut start = point(0., 0.);
+    let mut current = start;
+    outline.iter().filter_map(move |element| {
+        let from = current;
+        match *element {
+            PathElement::MoveTo { x, y } => {
+                start = at(x, y);
+                current = start;
+                None
+            }
+            PathElement::LineTo { x, y } => {
+                current = at(x, y);
+                Some(Segment::Line(from, current))
+            }
+            PathElement::QuadTo { cx0, cy0, x, y } => {
+                current = at(x, y);
+                Some(Segment::Quad(from, at(cx0, cy0), current))
+            }
+            PathElement::CurveTo {
+                cx0,
+                cy0,
+                cx1,
+                cy1,
+                x,
+                y,
+            } => {
+                current = at(x, y);
+                Some(Segment::Cubic(from, at(cx0, cy0), at(cx1, cy1), current))
+            }
+            PathElement::Close => {
+                current = start;
+                (from != start).then_some(Segment::Line(from, start))
+            }
         }
-        self.current = self.start;
-    }
+    })
 }
 
 fn draw_unhinted(
     outline: &OutlineGlyph<'_>,
     ppem: f32,
     location: &FontLocation,
-    pen: &mut SegmentPen,
+    pen: &mut Vec<PathElement>,
 ) -> Option<()> {
     let coordinates = normalized_coords(location);
     let settings = DrawSettings::unhinted(Size::new(ppem), LocationRef::new(&coordinates));
@@ -236,22 +228,22 @@ impl RasterFont {
             })
     }
 
-    fn take_scratch(&self) -> Vec<Segment> {
-        let mut segments = std::mem::take(
+    fn take_scratch(&self) -> Vec<PathElement> {
+        let mut elements = std::mem::take(
             &mut *self
                 .scratch
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
         );
-        segments.clear();
-        segments
+        elements.clear();
+        elements
     }
 
-    fn put_scratch(&self, segments: Vec<Segment>) {
+    fn put_scratch(&self, elements: Vec<PathElement>) {
         *self
             .scratch
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = segments;
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = elements;
     }
 
     /// Draws the fitted outline into `pen`; returns whether edges between
@@ -261,7 +253,7 @@ impl RasterFont {
         glyph: u16,
         ppem: f32,
         location: &FontLocation,
-        pen: &mut SegmentPen,
+        pen: &mut Vec<PathElement>,
     ) -> Option<bool> {
         let font = self.font.borrow_dependent();
         let outlines = font.outline_glyphs();
@@ -329,7 +321,7 @@ impl RasterFont {
             None => false,
         };
         if !drawn {
-            pen.segments.clear();
+            pen.clear();
             draw_unhinted(&outline, ppem, location, pen)?;
         }
         Some(smooth_rows)
@@ -343,31 +335,23 @@ impl RasterFont {
         location: &FontLocation,
         max_pixels: usize,
     ) -> Option<(RasterMetrics, Vec<u8>)> {
-        let mut pen = SegmentPen {
-            dx: f32::from(phase[0]) / 4.,
-            dy: f32::from(phase[1]) / 4.,
-            segments: self.take_scratch(),
-            start: point(0., 0.),
-            current: point(0., 0.),
-        };
-        let rasterized = self
-            .outline(glyph, ppem, location, &mut pen)
-            .and_then(|smooth_rows| {
-                Self::rasterize_segments(&pen.segments, smooth_rows, max_pixels)
-            });
-        self.put_scratch(pen.segments);
+        let mut elements = self.take_scratch();
+        let rasterized =
+            self.outline(glyph, ppem, location, &mut elements)
+                .and_then(|smooth_rows| {
+                    Self::rasterize_outline(&elements, phase, smooth_rows, max_pixels)
+                });
+        self.put_scratch(elements);
         rasterized
     }
 
-    /// Coverage bitmap for one glyph's device-pixel outline segments.
-    fn rasterize_segments(
-        segments: &[Segment],
+    /// Coverage bitmap for one glyph's outline.
+    fn rasterize_outline(
+        outline: &[PathElement],
+        phase: [u8; 2],
         smooth_rows: bool,
         max_pixels: usize,
     ) -> Option<(RasterMetrics, Vec<u8>)> {
-        if segments.is_empty() {
-            return Some((RasterMetrics::default(), Vec::new()));
-        }
         // Rasterize at a multiple of the size; a sub-pixel counts as inside
         // when its centre is, which an area coverage of one half matches.
         let (columns, rows) = if smooth_rows {
@@ -383,13 +367,14 @@ impl RasterFont {
             max_x = max_x.max(p.x);
             max_y = max_y.max(p.y);
         };
-        for segment in segments {
-            match *segment {
+        for segment in segments(outline, phase) {
+            match segment {
                 Segment::Line(a, b) => [a, b].into_iter().for_each(&mut grow),
                 Segment::Quad(a, b, c) => [a, b, c].into_iter().for_each(&mut grow),
                 Segment::Cubic(a, b, c, d) => [a, b, c, d].into_iter().for_each(&mut grow),
             }
         }
+        // Also an outline without segments.
         if !(min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite()) {
             return Some((RasterMetrics::default(), Vec::new()));
         }
@@ -419,8 +404,8 @@ impl RasterFont {
             )
         };
         let mut raster = Rasterizer::new(metrics.width * columns, metrics.height * rows);
-        for segment in segments {
-            match *segment {
+        for segment in segments(outline, phase) {
+            match segment {
                 Segment::Line(a, b) => raster.draw_line(fine(a), fine(b)),
                 Segment::Quad(a, b, c) => raster.draw_quad(fine(a), fine(b), fine(c)),
                 Segment::Cubic(a, b, c, d) => {

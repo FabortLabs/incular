@@ -4,41 +4,27 @@ use std::ops::Range;
 use incular_core::Offset;
 use incular_rendering::{GlyphRun, Path, PathBuilder};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
-use skrifa::outline::{DrawSettings, OutlinePen};
+use skrifa::outline::{DrawSettings, pen::PathElement};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
-struct PositionedPen<'a> {
-    builder: &'a mut PathBuilder,
-    origin: Offset,
-}
-
-impl PositionedPen<'_> {
-    fn point(&self, x: f32, y: f32) -> Offset {
-        self.origin + Offset::new(x, -y)
-    }
-}
-
-impl OutlinePen for PositionedPen<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.builder.move_to(self.point(x, y));
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.builder.line_to(self.point(x, y));
-    }
-
-    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        self.builder
-            .quadratic_to(self.point(cx, cy), self.point(x, y));
-    }
-
-    fn curve_to(&mut self, c0x: f32, c0y: f32, c1x: f32, c1y: f32, x: f32, y: f32) {
-        self.builder
-            .cubic_to(self.point(c0x, c0y), self.point(c1x, c1y), self.point(x, y));
-    }
-
-    fn close(&mut self) {
-        self.builder.close();
+/// Adds the outline of one glyph to `builder`, with its origin at `origin`.
+fn append_outline(builder: &mut PathBuilder, elements: &[PathElement], origin: Offset) {
+    let at = |x: f32, y: f32| origin + Offset::new(x, -y);
+    for element in elements {
+        match *element {
+            PathElement::MoveTo { x, y } => builder.move_to(at(x, y)),
+            PathElement::LineTo { x, y } => builder.line_to(at(x, y)),
+            PathElement::QuadTo { cx0, cy0, x, y } => builder.quadratic_to(at(cx0, cy0), at(x, y)),
+            PathElement::CurveTo {
+                cx0,
+                cy0,
+                cx1,
+                cy1,
+                x,
+                y,
+            } => builder.cubic_to(at(cx0, cy0), at(cx1, cy1), at(x, y)),
+            PathElement::Close => builder.close(),
+        };
     }
 }
 
@@ -58,17 +44,19 @@ pub fn glyph_outline(run: &GlyphRun, glyphs: Range<usize>) -> Option<Path> {
         .collect();
     let outlines = face.outline_glyphs();
     let mut builder = Path::builder();
+    let mut elements = Vec::<PathElement>::new();
     for glyph in glyphs {
         let Some(outline) = outlines.get(GlyphId::new(u32::from(glyph.id))) else {
             continue;
         };
-        let mut pen = PositionedPen {
-            builder: &mut builder,
-            origin: run.origin + Offset::new(glyph.offset.x, -glyph.offset.y),
-        };
         let settings =
             DrawSettings::unhinted(Size::new(run.font_size), LocationRef::new(&coordinates));
-        outline.draw(settings, &mut pen).ok()?;
+        // Every caller in the workspace draws into this pen: skrifa compiles
+        // its outline code, about 40 KB, once for each type of pen.
+        elements.clear();
+        outline.draw(settings, &mut elements).ok()?;
+        let origin = run.origin + Offset::new(glyph.offset.x, -glyph.offset.y);
+        append_outline(&mut builder, &elements, origin);
     }
     let path = builder.build();
     path.bounds()?;

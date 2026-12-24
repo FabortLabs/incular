@@ -18,7 +18,7 @@ use skrifa::bitmap::{BitmapData, BitmapStrikes, Origin};
 use skrifa::color::{Brush, ColorPainter, ColorStop, CompositeMode, Extend, Transform};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::metrics::BoundingBox;
-use skrifa::outline::{DrawSettings, OutlineGlyphCollection, OutlinePen};
+use skrifa::outline::{DrawSettings, OutlineGlyphCollection, pen::PathElement};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 /// A `CPAL` entry that stands for the color of the text.
@@ -526,17 +526,18 @@ impl ColorPainter for Painter<'_> {
     }
 
     fn push_clip_glyph(&mut self, glyph: GlyphId) {
-        let mut pen = LinePen::new(self.transform());
+        let mut lines = Vec::new();
         if let Some(outline) = self.outlines.get(glyph) {
             let settings = DrawSettings::unhinted(Size::unscaled(), self.location);
+            let mut elements = Vec::<PathElement>::new();
             // An outline that cannot be read covers nothing.
-            if outline.draw(settings, &mut pen).is_err() {
-                pen.lines.clear();
+            if outline.draw(settings, &mut elements).is_ok() {
+                lines = OutlineLines::flatten(self.transform(), &elements);
             }
         }
-        let area = Area::around(pen.lines.iter().flatten().copied()).intersect(self.clip_area());
+        let area = Area::around(lines.iter().flatten().copied()).intersect(self.clip_area());
         let mask = (!self.layers.is_empty() && !area.is_empty()).then(|| {
-            let mut mask = coverage(&pen.lines, area);
+            let mut mask = coverage(&lines, area);
             if let Some(outer) = self.clips.last().filter(|clip| clip.mask.is_some()) {
                 let width = area.width();
                 for (index, value) in mask.iter_mut().enumerate() {
@@ -754,23 +755,41 @@ const fn blend_mode(mode: CompositeMode) -> BlendMode {
     }
 }
 
-/// Flattens an outline in font units to device-space lines.
-struct LinePen {
+/// An outline in font units being flattened to device-space lines.
+struct OutlineLines {
     transform: Matrix,
     lines: Vec<[Point; 2]>,
     start: Point,
     current: Point,
 }
 
-impl LinePen {
-    fn new(transform: Matrix) -> Self {
+impl OutlineLines {
+    /// The lines of an outline in font units after `transform`.
+    fn flatten(transform: Matrix, elements: &[PathElement]) -> Vec<[Point; 2]> {
         let origin = point(0., 0.);
-        Self {
+        let mut outline = Self {
             transform,
             lines: Vec::new(),
             start: origin,
             current: origin,
+        };
+        for element in elements {
+            match *element {
+                PathElement::MoveTo { x, y } => outline.move_to(x, y),
+                PathElement::LineTo { x, y } => outline.line(transform.apply(x, y)),
+                PathElement::QuadTo { cx0, cy0, x, y } => outline.quad_to(cx0, cy0, x, y),
+                PathElement::CurveTo {
+                    cx0,
+                    cy0,
+                    cx1,
+                    cy1,
+                    x,
+                    y,
+                } => outline.curve_to(cx0, cy0, cx1, cy1, x, y),
+                PathElement::Close => outline.close(),
+            }
         }
+        outline.lines
     }
 
     fn line(&mut self, to: Point) {
@@ -796,15 +815,11 @@ fn between(a: Point, b: Point, t: f32) -> Point {
     point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-impl OutlinePen for LinePen {
+impl OutlineLines {
     fn move_to(&mut self, x: f32, y: f32) {
         self.close();
         self.start = self.transform.apply(x, y);
         self.current = self.start;
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.line(self.transform.apply(x, y));
     }
 
     fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
