@@ -25,3 +25,41 @@ fn one_source_fits_inline_and_larger_sets_deduplicate_and_unsubscribe() {
     context.clear_dependencies();
     assert!(sources.iter().all(|source| source.subscriber_count() == 0));
 }
+
+/// A build may start another for its own consumer, which begins afresh. Both
+/// may read nothing, and the outer one may read before or after it.
+#[test]
+fn a_build_inside_a_build_of_the_same_consumer_leaves_what_was_read_last() {
+    let root = BuildContext::new();
+    root.insert(1_u8);
+    root.insert(2_u16);
+    root.insert(3_u32);
+    let context = root.child();
+
+    context.build(|context| context.build(|_| ()));
+    assert_eq!(context.dependency_count(), 0);
+
+    context.build(|context| {
+        context.build(|context| context.depend::<u8>());
+        let _ = context.depend::<u16>();
+    });
+    assert_eq!(context.dependency_count(), 2);
+    root.insert(10_u8);
+    assert!(context.is_dirty());
+
+    context.build(|context| {
+        let _ = context.depend::<u32>();
+        context.build(|_| ());
+    });
+    assert_eq!(context.dependency_count(), 0);
+
+    context.build(|context| {
+        context.build(|_| ());
+        let _ = context.depend::<u32>();
+    });
+    assert_eq!(context.dependency_count(), 1);
+    root.insert(20_u16);
+    assert!(!context.is_dirty());
+    root.insert(30_u32);
+    assert!(context.is_dirty());
+}

@@ -137,6 +137,9 @@ struct Collection {
     read: usize,
     /// Unread registrations moved out when the list became a table.
     unread: Vec<SourceRegistration>,
+    /// Whether the consumer had registrations when the build started or got
+    /// one during it. Most builds have none and end without a lookup.
+    registered: bool,
 }
 
 /// Ends the innermost [`Collection`] of `consumer`, on unwinding too.
@@ -293,10 +296,13 @@ impl TrackerInner {
             }
         });
         let mut collections = self.collections.borrow_mut();
-        let open = collections
+        let mut open = collections
             .iter_mut()
             .rev()
             .find(|open| open.consumer == consumer);
+        if let Some(open) = &mut open {
+            open.registered = true;
+        }
         subscriptions
             .sources
             .record(&source, &subscriptions.observer, open);
@@ -353,17 +359,16 @@ impl TrackerInner {
     fn recollect(self: &Rc<Self>, consumer: ConsumerId) -> CollectionGuard<'_> {
         self.take_dirty(consumer);
         self.clear_projections(consumer);
-        let table = {
+        let (registered, table) = {
             let mut dependencies = self.dependencies.borrow_mut();
-            let is_table = |group: &mut ConsumerSubscriptions| {
+            let is_table = dependencies.get_mut(&consumer).map(|group| {
                 group.observer.renew();
                 matches!(group.sources, ObservedSources::Many(_))
-            };
-            dependencies
-                .get_mut(&consumer)
-                .is_some_and(is_table)
+            });
+            let table = (is_table == Some(true))
                 .then(|| dependencies.remove(&consumer))
-                .flatten()
+                .flatten();
+            (is_table.is_some(), table)
         };
         if let Some(subscriptions) = table {
             self.release_sources(subscriptions);
@@ -372,6 +377,7 @@ impl TrackerInner {
             consumer,
             read: 0,
             unread: Vec::new(),
+            registered,
         });
         let guard = CollectionGuard {
             tracker: self,
@@ -390,6 +396,16 @@ impl TrackerInner {
 
     /// Drops the registrations the finished build did not read again.
     fn finish_collection(&self, consumer: ConsumerId) {
+        {
+            let mut collections = self.collections.borrow_mut();
+            if collections
+                .last()
+                .is_some_and(|open| open.consumer == consumer && !open.registered)
+            {
+                collections.pop();
+                return;
+            }
+        }
         let mut unread = smallvec::SmallVec::<[SourceRegistration; 4]>::new();
         {
             let mut collections = self.collections.borrow_mut();
@@ -418,6 +434,7 @@ impl TrackerInner {
             for outer in &mut *collections {
                 if outer.consumer == consumer {
                     outer.read = read;
+                    outer.registered = true;
                     unread.extend(outer.unread.drain(..));
                 }
             }
