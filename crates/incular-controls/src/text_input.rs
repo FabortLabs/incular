@@ -197,6 +197,7 @@ impl TextField {
             .center_single_line_vertically(true)
             .platform_tap_selection(true)
             .selection_color(crate::EDITOR_SELECTION_COLOR)
+            .cursor_color(fg)
             .size(self.size)
             .content_padding(EdgeInsets::all(FIELD_TEXT_INSET))
             .multiline(multiline)

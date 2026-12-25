@@ -5,6 +5,30 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular-material`, `incular-controls`):** `Slider`,
+  `RangeSlider`, `LinearProgressIndicator`, `Progress` and `Meter` fill the
+  width their parent gives them, as in Flutter, instead of being 180 px wide
+  (or at most 480 for `RangeSlider`). Give them a width with `width` or
+  `track_extent`, or put them in a `SizedBox`, to keep the old size.
+
+- Indeterminate `LinearProgressIndicator` and `CircularProgressIndicator` move
+  as Flutter's do, and repaint for it without a rebuild or a layout. The
+  linear track is secondaryContainer. The circular one has no track unless it
+  is given a color, and its stroke is centered on the edge of its box.
+
+- An open controls `Drawer` dims the page behind it, takes its panel color
+  from the theme, and keeps the page's state when it opens or closes.
+
+- The caret of a controls `TextField` or `TextArea` has the color of its text
+  instead of always being white, which light themes hid.
+
+- The field inside a Material `InputDecorator` takes all the width that the
+  icons and texts beside it leave.
+
+- `DefaultTextStyle` takes one element instead of two, and a button, a
+  `ListTile` or an `AppBar` one for its text style and its icon theme
+  together.
+
 - The icons built-in controls draw (check, close, plus, minus and the
   chevrons) have Material's thin shapes and the space its 24 px grid leaves
   around them. `ControlIcon::icon` gives the bare `Icon`, and

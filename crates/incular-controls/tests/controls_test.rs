@@ -5,7 +5,7 @@ use incular_controls::prelude::*;
 use incular_controls::{
     alert_dialog, avatar, checkbox, drawer, meter, progress, scroll_area, tabs, toast,
 };
-use incular_core::{Offset, Size};
+use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{Brush, PaintCommand};
 use incular_widgets::{
     Directionality, MouseCursor, TextDirection, Widget,
@@ -451,5 +451,50 @@ fn button_grows_with_multi_line_content() {
         (theme.button.height..theme.button.height + 1.0).contains(&bounds.size.height),
         "short button height {}",
         bounds.size.height
+    );
+}
+
+#[test]
+fn an_open_drawer_dims_the_whole_page_and_keeps_it() {
+    let theme = ControlTheme::light();
+    let page = Widget::from(ControlThemeScope::new(
+        theme.clone(),
+        drawer::Root::new()
+            .width(100.0)
+            .child(Widget::box_(Size::new(400.0, 300.0), Color::WHITE))
+            .panel(Widget::box_(Size::new(50.0, 50.0), Color::BLACK))
+            .open(true),
+    ));
+    let mut tree = WidgetTree::new();
+    tree.mount(page).expect("mount");
+    tree.layout(Constraints::tight(Size::new(400.0, 300.0)))
+        .expect("layout");
+    let filled: Vec<(Rect, Color)> = tree
+        .paint()
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { rect, color, .. } => Some((*rect, *color)),
+            PaintCommand::RRect {
+                rrect,
+                brush: Brush::Solid(color),
+            } => Some((rrect.rect, *color)),
+            _ => None,
+        })
+        .collect();
+    let has = |x, width, height, color| {
+        filled.contains(&(
+            Rect::from_origin_size(Offset::new(x, 0.0), Size::new(width, height)),
+            color,
+        ))
+    };
+    assert!(
+        has(0.0, 400.0, 300.0, Color::rgba(0, 0, 0, 138)),
+        "the barrier covers the page: {filled:?}"
+    );
+    assert!(
+        has(300.0, 100.0, 300.0, theme.colors.surface_elevated),
+        "the panel takes the theme's color: {filled:?}"
     );
 }

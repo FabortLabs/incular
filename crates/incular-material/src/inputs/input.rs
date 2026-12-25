@@ -4,6 +4,7 @@ use incular_config::{Constraints, EdgeInsets};
 use incular_controls::TextFieldStyle;
 use incular_core::{Color, Size};
 use incular_text::TextStyle;
+use incular_widgets::internal::Expanded;
 use incular_widgets::{
     Border, BorderRadius, BorderSide, BoxDecoration, Column, Container, Padding, Row, SizedBox,
     Text, Widget,
@@ -897,7 +898,8 @@ impl InputDecorator {
                     .into(),
             );
         }
-        row.push(self.child);
+        // The editor takes the width that the slots around it leave.
+        row.push(Expanded::new(self.child).into());
         if let Some(text) = decoration.suffix_text {
             row.push(
                 Text::new(text)
