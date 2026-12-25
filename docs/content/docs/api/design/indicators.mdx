@@ -47,17 +47,17 @@ fn main() {
 | `min` / `max` | `f32` | `0.0` / `1.0` |
 | `low` / `high` / `optimum` | `Option<f32>` | Zones unset |
 
-`width`, `child`, and `normalized_value()` round out the API — see the
-runnable program above.
+A meter is as wide as its parent lets it be unless it has a `width`. `child`
+and `normalized_value()` round out the API; see the runnable program above.
 
 Semantics role [`Meter`](/docs/api/design/indicators) with `"N%"` value text.
 
 ## Progress
 
-`indeterminate(true)` uses a NaN sentinel with an auto-animating 1200ms
-ticker; `value = None`/NaN also means indeterminate. Semantics role
-`ProgressBar` with `busy` flag and numeric metadata — exercised in the
-runnable program above.
+A progress bar is as wide as its parent lets it be unless it has a `width`.
+`indeterminate(true)` moves two lines along the track every 1.8 seconds, as
+Flutter's `LinearProgressIndicator` does, and only repaints for it. Its
+semantics have the `ProgressBar` role, the `busy` flag and the numeric range.
 
 `value = None`/NaN means indeterminate. Semantics role `ProgressBar` with
 `busy` flag and numeric metadata.

@@ -1,15 +1,17 @@
-//! Progress indicators with a small, retained-friendly visual composition.
+//! Progress indicators drawn by one painter.
 //!
-//! Progress deliberately owns only value and visual policy. Animation belongs
-//! to the runtime/compositor; an indeterminate indicator is still a real
-//! track/indicator subtree rather than an empty placeholder.
+//! A bar is one render object: the track and what is done of it. An
+//! indeterminate one repaints that picture as its controller ticks, without a
+//! rebuild or a layout.
 
 use crate::theme::ControlTheme;
-use incular_core::Color;
+use incular_config::Constraints;
+use incular_core::{Color, Offset, Rect, Size, TextDirection, reactivity::DependencySource};
+use incular_rendering::{Canvas, DisplayList, RRect};
 use incular_semantics::{Role as SemanticRole, SemanticState};
 use incular_widgets::internal::{AnimationRetargetBridge, ExplicitSemantics};
 use incular_widgets::{
-    AnimationController, BorderRadius, BoxDecoration, Container, Positioned, Stack, Widget,
+    AnimationController, AnimationSource, ConstrainedBox, Curve, CustomPaint, CustomPainter, Widget,
 };
 use smart_default::SmartDefault;
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -25,9 +27,8 @@ pub struct Root {
     #[default(1.)]
     #[builder(default = 1.)]
     max: f32,
-    #[default(180.)]
-    #[builder(default = 180., setter(transform = |width: f32| width.max(0.)))]
-    width: f32,
+    #[builder(default, setter(transform = |width: f32| Some(width.max(0.))))]
+    width: Option<f32>,
     #[builder(default, setter(transform = |height: f32| Some(height.max(0.))))]
     height: Option<f32>,
     #[builder(default, setter(strip_option, into))]
@@ -72,9 +73,10 @@ impl Root {
         self
     }
 
+    /// Fixes the width. A bar without one fills the width it may have.
     #[must_use]
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width.max(0.);
+        self.width = Some(width.max(0.));
         self
     }
 
@@ -115,58 +117,18 @@ impl Root {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_phase(theme, 0.0)
-    }
-
-    fn build_with_phase(&self, theme: &ControlTheme, phase: f32) -> Widget {
-        let visual: Widget = if let Some(child) = &self.child {
-            child.clone()
-        } else {
-            let height = self
-                .height
-                .unwrap_or(theme.progress.height)
-                .max(1.)
-                .min(self.width.max(1.));
-            let width = self.width.max(1.);
-            let radius = theme.progress.radius.max(0.);
-            let track_color = with_alpha(theme.colors.border, theme.progress.track_alpha);
-            let determinate = self.normalized_value();
-            let indicator_width = width * determinate.unwrap_or(0.33);
-            let indicator_left = if determinate.is_none() {
-                (width - indicator_width).max(0.0) * phase.clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let track: Widget = Container::new()
-                .width(width)
-                .height(height)
-                .decoration(
-                    BoxDecoration::new()
-                        .color(track_color)
-                        .border_radius(BorderRadius::circular(radius)),
-                )
-                .into();
-            let mut children = vec![track];
-            if indicator_width > 0.0 {
-                let indicator: Widget = Container::new()
-                    .width(indicator_width.min(width))
-                    .height(height)
-                    .decoration(
-                        BoxDecoration::new()
-                            .color(theme.colors.accent)
-                            .border_radius(BorderRadius::circular(radius)),
-                    )
-                    .into();
-                children.push(
-                    Positioned::new(indicator)
-                        .left(indicator_left)
-                        .top(0.)
-                        .into(),
-                );
+        let visual = self.child.clone().unwrap_or_else(|| {
+            Bar {
+                value: self.normalized_value(),
+                width: self.width,
+                height: self.height.unwrap_or(theme.progress.height).max(1.),
+                radius: theme.progress.radius.max(0.),
+                track: with_alpha(theme.colors.border, theme.progress.track_alpha),
+                indicator: theme.colors.accent,
+                direction: TextDirection::Ltr,
             }
-            Stack::new(children).into()
-        };
-
+            .into()
+        });
         let value_text = self
             .normalized_value()
             .map(|value| format!("{:.0}%", value * 100.))
@@ -188,34 +150,138 @@ impl Root {
 
 impl From<Root> for Widget {
     fn from(value: Root) -> Self {
-        let value = Rc::new(value);
-        if value.is_indeterminate() && value.child.is_none() {
-            const CYCLE: Duration = Duration::from_millis(1200);
-            let controller = AnimationController::new(CYCLE);
-            let revision = Rc::new(Cell::new(0_u64));
-            let value_for_build = value.clone();
-            let controller_for_build = controller.clone();
-            let animated = Widget::stateful_builder(revision.clone(), move |context| {
-                let theme = crate::theme::current_control_theme(context);
-                value_for_build.build_with_phase(&theme, controller_for_build.value())
-            });
-            let replacement = controller.clone();
-            let bridge =
-                AnimationRetargetBridge::new(Rc::new(controller.clone()), move |previous| {
-                    replacement.adopt_timeline_from(previous);
-                });
-            return Widget::animation_ticker_repeating_with_retarget(
-                controller,
-                true,
-                revision,
-                Some(bridge),
-                animated,
-            );
-        }
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)
         }))
+    }
+}
+
+/// The bar of a progress indicator, as Flutter's `LinearProgressIndicator`
+/// draws and moves it. It fills the width it may have.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    /// How much is done, from 0 to 1. `None` keeps moving.
+    pub value: Option<f32>,
+    pub width: Option<f32>,
+    pub height: f32,
+    pub radius: f32,
+    pub track: Color,
+    pub indicator: Color,
+    pub direction: TextDirection,
+}
+
+impl From<Bar> for Widget {
+    fn from(bar: Bar) -> Self {
+        let paint = |motion| {
+            // A preferred width of zero, which the constraints below raise.
+            let paint = CustomPaint::from_painter(Size::ZERO, BarPainter { bar, motion });
+            let width = bar.width.unwrap_or(f32::INFINITY);
+            ConstrainedBox::new(
+                Constraints::new(width, width, bar.height, bar.height),
+                paint,
+            )
+            .into()
+        };
+        match bar.value {
+            Some(_) => paint(None),
+            None => repainted_forever(BAR_CYCLE, |motion| paint(Some(motion))),
+        }
+    }
+}
+
+/// Runs a controller from 0 to 1 every `cycle` for the painter of `child`,
+/// which repaints on its ticks. The controller of a rebuilt widget goes on
+/// where the one before it was.
+#[doc(hidden)]
+pub fn repainted_forever(
+    cycle: Duration,
+    child: impl FnOnce(AnimationController) -> Widget,
+) -> Widget {
+    let controller = AnimationController::new(cycle);
+    let replacement = controller.clone();
+    let bridge = AnimationRetargetBridge::new(Rc::new(controller.clone()), move |previous| {
+        replacement.adopt_timeline_from(previous);
+    });
+    Widget::animation_ticker_repeating_with_retarget(
+        controller.clone(),
+        false,
+        Rc::new(Cell::new(0)),
+        Some(bridge),
+        child(controller),
+    )
+}
+
+/// Flutter's `_kIndeterminateLinearDuration`.
+const BAR_CYCLE: Duration = Duration::from_millis(1800);
+
+/// The start and end of the two lines that run along an indeterminate bar,
+/// at `t` of a cycle: `_LinearProgressIndicatorPainter`'s four intervals.
+fn moving_lines(t: f32) -> [(f32, f32); 2] {
+    let at = |begin: f32, length: f32, x1, y1, x2, y2| {
+        let t = ((t * 1800. - begin) / length).clamp(0., 1.);
+        Curve::CubicBezier { x1, y1, x2, y2 }.transform(t)
+    };
+    [
+        (
+            at(333., 750., 0.4, 0., 1., 1.),
+            at(0., 750., 0.2, 0., 0.8, 1.),
+        ),
+        (
+            at(1267., 533., 0.1, 0., 0.45, 1.),
+            at(1000., 567., 0., 0., 0.65, 1.),
+        ),
+    ]
+}
+
+struct BarPainter {
+    bar: Bar,
+    motion: Option<AnimationController>,
+}
+
+impl CustomPainter for BarPainter {
+    fn paint(&self, size: Size) -> DisplayList {
+        let bar = self.bar;
+        let mut canvas = Canvas::default();
+        let mut line = |start: f32, end: f32, color: Color| {
+            if end <= start || color.alpha == 0 {
+                return;
+            }
+            let left = match bar.direction {
+                TextDirection::Ltr => start,
+                TextDirection::Rtl => 1. - end,
+            };
+            canvas.rrect(
+                RRect::uniform(
+                    Rect::from_origin_size(
+                        Offset::new(left * size.width, 0.),
+                        Size::new((end - start) * size.width, size.height),
+                    ),
+                    bar.radius,
+                ),
+                color,
+            );
+        };
+        line(0., 1., bar.track);
+        match (bar.value, &self.motion) {
+            (Some(value), _) => line(0., value.clamp(0., 1.), bar.indicator),
+            (None, Some(motion)) => {
+                for (start, end) in moving_lines(motion.value()) {
+                    line(start, end, bar.indicator);
+                }
+            }
+            (None, None) => {}
+        }
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self.bar != old.bar || self.motion.is_some()
+    }
+
+    fn repaint_source(&self) -> Option<DependencySource> {
+        self.motion.as_ref().map(AnimationSource::changes)
     }
 }
 

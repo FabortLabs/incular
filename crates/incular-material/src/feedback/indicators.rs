@@ -1,21 +1,25 @@
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
+use std::time::Duration;
 
-use crate::feedback::current_progress_indicator_theme;
-use crate::material_theme::helpers::{finite_non_negative, normalized, with_alpha};
-use incular_controls::{ControlTheme, ControlThemeScope, current_control_theme};
-use incular_core::{Color, Offset, Size};
-use incular_rendering::{Canvas, LineCap, LineJoin, Path, Stroke};
+use crate::feedback::{ProgressIndicatorStrokeCap, current_progress_indicator_theme};
+use crate::material_theme::{
+    CoreThemeData,
+    helpers::{finite_non_negative, normalized, with_alpha},
+};
+use incular_config::Constraints;
+use incular_controls::{ControlTheme, current_control_theme, progress};
+use incular_core::{Color, Offset, Rect, Size, TextDirection, reactivity::DependencySource};
+use incular_rendering::{Canvas, DisplayList, LineCap, LineJoin, Paint, Stroke};
 use incular_semantics::{Role as SemanticRole, SemanticState};
-use incular_widgets::internal::{AnimationRetargetBridge, ExplicitSemantics};
-use incular_widgets::{AnimationController, Container, Widget};
+use incular_widgets::internal::ExplicitSemantics;
+use incular_widgets::{
+    AnimationController, AnimationSource, Builder, Container, Curve, CustomPaint, CustomPainter,
+    Directionality, Widget,
+};
 use typed_builder::TypedBuilder;
 
 /// Material linear progress indicator.
 ///
-/// `None` is represented as an indeterminate indicator.  The actual retained
-/// track/indicator composition is shared with the controls crate so value
-/// clamping, sizing, and accessibility remain consistent with Incular's
-/// existing progress implementation.
+/// It is indeterminate without a value, and as wide as its parent lets it be.
 #[derive(Clone, TypedBuilder)]
 pub struct LinearProgressIndicator {
     #[builder(default, setter(strip_option))]
@@ -24,8 +28,8 @@ pub struct LinearProgressIndicator {
     min: f32,
     #[builder(default = 1.0)]
     max: f32,
-    #[builder(default = 180.0, setter(transform = |value: f32| finite_non_negative(value)))]
-    width: f32,
+    #[builder(default, setter(transform = |value: f32| Some(finite_non_negative(value))))]
+    width: Option<f32>,
     #[builder(default, setter(transform = |value: f32| Some(finite_non_negative(value))))]
     height: Option<f32>,
     #[builder(default, setter(strip_option, into))]
@@ -46,7 +50,7 @@ impl LinearProgressIndicator {
             value: None,
             min: 0.0,
             max: 1.0,
-            width: 180.0,
+            width: None,
             height: None,
             label: None,
         }
@@ -86,9 +90,10 @@ impl LinearProgressIndicator {
         self
     }
 
+    /// Fixes the width. An indicator without one fills the width it may have.
     #[must_use]
     pub fn width(mut self, width: f32) -> Self {
-        self.width = finite_non_negative(width);
+        self.width = Some(finite_non_negative(width));
         self
     }
 
@@ -111,59 +116,60 @@ impl LinearProgressIndicator {
         theme: &ControlTheme,
     ) -> Widget {
         let indicator_theme = current_progress_indicator_theme(context).unwrap_or_default();
-        let mut controls_theme = theme.clone();
-        if let Some(color) = indicator_theme.color {
-            controls_theme.colors.accent = color;
-        }
-        if let Some(track_color) = indicator_theme.linear_track_color {
-            controls_theme.colors.border = track_color;
-        }
-        let mut progress = incular_controls::progress::Root::new()
-            .range(self.min, self.max)
-            .width(self.width);
-        // `_LinearProgressIndicatorDefaultsM3Year2023.linearMinHeight` is 4
-        // and the bar's corners are square unless a border radius is given.
-        progress = progress.height(
-            self.height
+        let track = indicator_theme.linear_track_color.unwrap_or_else(|| {
+            context.depend_on_shared::<CoreThemeData>().map_or_else(
+                || with_alpha(theme.colors.border, theme.progress.track_alpha),
+                |core| core.color_scheme.secondary_container,
+            )
+        });
+        let value = normalized(self.value, self.min, self.max);
+        // `_LinearProgressIndicatorDefaultsM3Year2023`: a height of 4, and
+        // corners that are square unless a border radius is given.
+        let bar = progress::Bar {
+            value,
+            width: self.width,
+            height: self
+                .height
                 .or(indicator_theme.linear_track_height)
                 .unwrap_or(4.0),
-        );
-        controls_theme.progress.radius = indicator_theme.border_radius.map_or(0.0, |radius| {
-            radius.top_left.x.max(radius.top_left.y).max(0.0)
-        });
-        if let Some(label) = self.label.as_ref() {
-            progress = progress.label(label.clone());
-        }
-        progress = match self.value {
-            Some(value) => progress.value(value),
-            None => progress.indeterminate(true),
+            radius: indicator_theme.border_radius.map_or(0.0, |radius| {
+                radius.top_left.x.max(radius.top_left.y).max(0.0)
+            }),
+            track,
+            indicator: indicator_theme.color.unwrap_or(theme.colors.accent),
+            direction: Directionality::maybe_of(context).unwrap_or(TextDirection::Ltr),
         };
-        let mut widget: Widget =
-            ControlThemeScope::new(controls_theme, Widget::from(progress)).into();
+        let mut widget = Widget::from(bar);
         if let Some(padding) = indicator_theme.padding {
             widget = Container::with_child(widget).padding(padding).into();
         }
         if let Some(size) = indicator_theme.constraints {
             widget = Container::with_child(widget)
-                .constraints(incular_config::Constraints::tight(size))
+                .constraints(Constraints::tight(size))
                 .into();
         }
-        widget
+        widget.semantics(progress_semantics(
+            self.label.as_deref(),
+            self.value,
+            value,
+            self.min,
+            self.max,
+        ))
     }
 }
 
 impl From<LinearProgressIndicator> for Widget {
     fn from(value: LinearProgressIndicator) -> Self {
-        Widget::from(incular_widgets::Builder::new(move |context| {
+        Widget::from(Builder::new(move |context| {
             value.build(context, &current_control_theme(context))
         }))
     }
 }
 
-/// A retained circular progress indicator. The ring is lowered to the shared
-/// renderer path/display-list primitives so determinate values paint the
-/// actual progress arc while indeterminate values still expose a stable
-/// Material-sized visual without a continuously scheduled frame.
+/// Material circular progress indicator, indeterminate without a value.
+///
+/// As in Flutter, the stroke is centered on the edge of the box, and there is
+/// a track only if a background color is given.
 #[derive(Clone, TypedBuilder)]
 pub struct CircularProgressIndicator {
     #[builder(default, setter(strip_option))]
@@ -274,153 +280,163 @@ impl CircularProgressIndicator {
         context: &incular_widgets::BuildContext<'_>,
         theme: &ControlTheme,
     ) -> Widget {
-        self.build_with_phase(context, theme, 0.0)
-    }
-
-    fn build_with_phase(
-        &self,
-        context: &incular_widgets::BuildContext<'_>,
-        theme: &ControlTheme,
-        phase: f32,
-    ) -> Widget {
         let indicator_theme = current_progress_indicator_theme(context).unwrap_or_default();
-        let size = self.size.max(1.0);
-        let stroke = self
-            .stroke_width
-            .or(indicator_theme.stroke_width)
-            // `_CircularProgressIndicatorDefaultsM3Year2023.strokeWidth`.
-            .unwrap_or(4.0)
-            .min(size * 0.5)
-            .max(0.1);
-        let line_cap = match indicator_theme.stroke_cap.unwrap_or_default() {
-            crate::feedback::ProgressIndicatorStrokeCap::Butt => LineCap::Butt,
-            crate::feedback::ProgressIndicatorStrokeCap::Round => LineCap::Round,
-            crate::feedback::ProgressIndicatorStrokeCap::Square => LineCap::Square,
-        };
-        let track = self
-            .background_color
-            .or(indicator_theme.circular_track_color)
-            .unwrap_or_else(|| with_alpha(theme.colors.border, 96));
-        let progress = self
-            .color
-            .or(indicator_theme.color)
-            .unwrap_or(theme.colors.accent);
-        let ratio = normalized(self.value, self.min, self.max);
-        let center = Offset::new(size * 0.5, size * 0.5);
-        let radius = (size - stroke) * 0.5;
-        let mut canvas = Canvas::default();
-        let track_path = Arc::new(circle_arc(center, radius, 0.0, std::f32::consts::TAU));
-        canvas.stroke_path(
-            track_path,
-            track,
-            Stroke {
-                width: stroke,
-                cap: line_cap,
-                join: LineJoin::Round,
-                miter_limit: 4.0,
+        let value = normalized(self.value, self.min, self.max);
+        // `_CircularProgressIndicatorDefaultsM3Year2023`.
+        let ring = Ring {
+            value,
+            width: self
+                .stroke_width
+                .or(indicator_theme.stroke_width)
+                .unwrap_or(4.0),
+            align: indicator_theme.stroke_align.unwrap_or(0.0),
+            cap: match (indicator_theme.stroke_cap, value) {
+                (Some(ProgressIndicatorStrokeCap::Square), _) | (None, None) => LineCap::Square,
+                (Some(ProgressIndicatorStrokeCap::Round), _) => LineCap::Round,
+                (Some(ProgressIndicatorStrokeCap::Butt), _) | (None, Some(_)) => LineCap::Butt,
             },
-        );
-        let progress_start = ratio.map_or_else(
-            || -std::f32::consts::FRAC_PI_2 + phase.clamp(0.0, 1.0) * std::f32::consts::TAU,
-            |_| -std::f32::consts::FRAC_PI_2,
-        );
-        let progress_end = ratio.map_or(progress_start + std::f32::consts::TAU * 0.72, |value| {
-            progress_start + value * std::f32::consts::TAU
-        });
-        if ratio.is_none_or(|value| value > 0.0) {
-            let progress_path = Arc::new(circle_arc(center, radius, progress_start, progress_end));
-            canvas.stroke_path(
-                progress_path,
-                progress,
-                Stroke {
-                    width: stroke,
-                    cap: line_cap,
-                    join: LineJoin::Round,
-                    miter_limit: 4.0,
-                },
-            );
-        }
-        let mut visual: Widget =
-            incular_widgets::CustomPaint::new(Size::new(size, size), canvas.finish()).into();
+            track: self
+                .background_color
+                .or(indicator_theme.circular_track_color),
+            color: self
+                .color
+                .or(indicator_theme.color)
+                .unwrap_or(theme.colors.accent),
+        };
+        let paint = |motion| {
+            CustomPaint::from_painter(
+                Size::new(self.size, self.size),
+                RingPainter { ring, motion },
+            )
+            .into()
+        };
+        let mut visual: Widget = match value {
+            Some(_) => paint(None),
+            None => progress::repainted_forever(RING_CYCLE, |motion| paint(Some(motion))),
+        };
         if let Some(padding) = indicator_theme.padding {
             visual = Container::with_child(visual).padding(padding).into();
         }
         if let Some(constraints) = indicator_theme.constraints {
             visual = Container::with_child(visual)
-                .constraints(incular_config::Constraints::tight(constraints))
+                .constraints(Constraints::tight(constraints))
                 .into();
         }
-        let value_text = ratio
-            .map(|value| format!("{:.0}%", value * 100.0))
-            .unwrap_or_else(|| "In progress".to_owned());
-        visual.semantics(
-            ExplicitSemantics::new(SemanticRole::ProgressBar)
-                .label(self.label.clone().unwrap_or_else(|| "Progress".to_owned()))
-                .value(value_text)
-                .state(SemanticState {
-                    enabled: true,
-                    busy: ratio.is_none(),
-                    numeric_value: self.value.filter(|value| value.is_finite()).map(f64::from),
-                    numeric_min: Some(f64::from(self.min)),
-                    numeric_max: Some(f64::from(self.max)),
-                    ..SemanticState::default()
-                }),
-        )
+        visual.semantics(progress_semantics(
+            self.label.as_deref(),
+            self.value,
+            value,
+            self.min,
+            self.max,
+        ))
     }
-}
-
-fn circle_arc(center: Offset, radius: f32, start: f32, end: f32) -> Path {
-    let span = (end - start).abs().max(0.001);
-    let steps = ((span / (std::f32::consts::TAU / 48.0)).ceil() as usize).clamp(2, 96);
-    let direction = if end >= start { 1.0 } else { -1.0 };
-    let mut builder = Path::builder();
-    for index in 0..=steps {
-        let t = index as f32 / steps as f32;
-        let angle = start + direction * span * t;
-        let point = Offset::new(
-            center.x + radius * angle.cos(),
-            center.y + radius * angle.sin(),
-        );
-        if index == 0 {
-            builder.move_to(point);
-        } else {
-            builder.line_to(point);
-        }
-    }
-    builder.build()
 }
 
 impl From<CircularProgressIndicator> for Widget {
     fn from(value: CircularProgressIndicator) -> Self {
-        let value = Rc::new(value);
-        if value.value.is_none() {
-            const CYCLE: Duration = Duration::from_millis(1100);
-            let controller = AnimationController::new(CYCLE);
-            let revision = Rc::new(Cell::new(0_u64));
-            let value_for_build = value.clone();
-            let controller_for_build = controller.clone();
-            let animated = Widget::stateful_builder(revision.clone(), move |context| {
-                value_for_build.build_with_phase(
-                    context,
-                    &current_control_theme(context),
-                    controller_for_build.value(),
-                )
-            });
-            let replacement = controller.clone();
-            let bridge =
-                AnimationRetargetBridge::new(Rc::new(controller.clone()), move |previous| {
-                    replacement.adopt_timeline_from(previous);
-                });
-            return Widget::animation_ticker_repeating_with_retarget(
-                controller,
-                false,
-                revision,
-                Some(bridge),
-                animated,
-            );
+        Builder::new(move |context| value.build(context, &current_control_theme(context))).into()
+    }
+}
+
+fn progress_semantics(
+    label: Option<&str>,
+    value: Option<f32>,
+    normalized: Option<f32>,
+    min: f32,
+    max: f32,
+) -> ExplicitSemantics {
+    ExplicitSemantics::new(SemanticRole::ProgressBar)
+        .label(label.unwrap_or("Progress"))
+        .value(normalized.map_or_else(
+            || "In progress".to_owned(),
+            |value| format!("{:.0}%", value * 100.0),
+        ))
+        .state(SemanticState {
+            enabled: true,
+            busy: normalized.is_none(),
+            numeric_value: value.filter(|value| value.is_finite()).map(f64::from),
+            numeric_min: Some(f64::from(min)),
+            numeric_max: Some(f64::from(max)),
+            ..SemanticState::default()
+        })
+}
+
+/// What a circular indicator looks like.
+#[derive(Clone, Copy, PartialEq)]
+struct Ring {
+    value: Option<f32>,
+    width: f32,
+    align: f32,
+    cap: LineCap,
+    track: Option<Color>,
+    color: Color,
+}
+
+/// Flutter's `_CircularProgressIndicatorPainter`.
+struct RingPainter {
+    ring: Ring,
+    motion: Option<AnimationController>,
+}
+
+/// The arc of an indeterminate ring grows and shrinks in this time.
+const ARC_MILLIS: f64 = 1333.0;
+/// The ring turns once in this time.
+const TURN_MILLIS: f64 = 2222.0;
+/// Flutter's `_kIndeterminateCircularDuration`, in which both come out even.
+const RING_CYCLE: Duration = Duration::from_millis((ARC_MILLIS * TURN_MILLIS) as u64);
+
+/// Where the arc of an indeterminate ring starts, clockwise from the right,
+/// and how far it sweeps.
+fn moving_arc(cycle: f64) -> (f32, f32) {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let millis = cycle * ARC_MILLIS * TURN_MILLIS;
+    let arc = (millis / ARC_MILLIS).fract() as f32;
+    let turn = (millis / TURN_MILLIS).fract() as f32;
+    let head = Curve::FastOutSlowIn.transform((arc * 2.0).min(1.0));
+    let tail = Curve::FastOutSlowIn.transform((arc * 2.0 - 1.0).max(0.0));
+    let start = -FRAC_PI_2 + tail * 1.5 * PI + turn * TAU + arc * FRAC_PI_2;
+    (start, ((head - tail) * 1.5 * PI).max(0.001))
+}
+
+impl CustomPainter for RingPainter {
+    fn paint(&self, size: Size) -> DisplayList {
+        const FULL_SWEEP: f32 = std::f32::consts::TAU - 0.001;
+        let ring = self.ring;
+        let inset = -ring.align * ring.width * 0.5;
+        let oval = Rect::from_origin_size(
+            Offset::new(inset, inset),
+            Size::new(
+                (size.width - inset * 2.0).max(0.0),
+                (size.height - inset * 2.0).max(0.0),
+            ),
+        );
+        let stroke = |color, cap| {
+            Paint::new().stroke().color(color).stroke_settings(Stroke {
+                width: ring.width,
+                cap,
+                join: LineJoin::Miter,
+                miter_limit: 4.0,
+            })
+        };
+        let mut canvas = Canvas::default();
+        if let Some(track) = ring.track {
+            canvas.draw_arc(oval, 0.0, FULL_SWEEP, false, &stroke(track, LineCap::Butt));
         }
-        Widget::from(incular_widgets::Builder::new(move |context| {
-            value.build(context, &current_control_theme(context))
-        }))
+        let (start, sweep) = match (ring.value, &self.motion) {
+            (Some(value), _) => (-std::f32::consts::FRAC_PI_2, value * FULL_SWEEP),
+            (None, motion) => {
+                moving_arc(motion.as_ref().map_or(0.0, AnimationController::value_f64))
+            }
+        };
+        canvas.draw_arc(oval, start, sweep, false, &stroke(ring.color, ring.cap));
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self.ring != old.ring || self.motion.is_some()
+    }
+
+    fn repaint_source(&self) -> Option<DependencySource> {
+        self.motion.as_ref().map(AnimationSource::changes)
     }
 }

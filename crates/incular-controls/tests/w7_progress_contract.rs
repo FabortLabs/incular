@@ -60,19 +60,18 @@ fn indeterminate_progress_moves_on_retained_ticks_and_stops_after_unmount() {
     let constraints = Constraints::loose(Size::new(240.0, 40.0));
     tree.layout(constraints).expect("layout progress");
     let before = tree.diagnostics();
+    let first = tree.paint().expanded().commands().to_vec();
 
     let now = Instant::now();
     let (_, active) = tree.update_compositor(now).expect("start progress ticker");
     assert!(active);
     tree.update_compositor(now + Duration::from_millis(600))
         .expect("advance progress ticker");
-    tree.layout(constraints).expect("rebuild moving segment");
+    tree.layout(constraints).expect("layout moving segment");
     let after = tree.diagnostics();
     assert!(after.animation_ticks > before.animation_ticks);
-    assert!(
-        after.rebuilds > before.rebuilds,
-        "retained phase changes must rebuild the positioned segment"
-    );
+    assert_eq!(after.rebuilds, before.rebuilds, "a tick only repaints");
+    assert_ne!(tree.paint().expanded().commands(), first.as_slice());
 
     tree.mount(Widget::box_(Size::new(1.0, 1.0), Color::TRANSPARENT))
         .expect("replace progress");

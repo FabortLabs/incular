@@ -692,9 +692,10 @@ impl From<RangeSlider> for Widget {
         let model_for_build = model.clone();
         Widget::stateful_layout_builder(revision, move |context, constraints| {
             let track_width = if constraints.max_width().is_finite() {
-                constraints.max_width().clamp(1.0, 480.0)
+                constraints.max_width().max(1.0)
             } else {
-                180.0
+                // `_minPreferredTrackWidth`.
+                144.0
             };
             let (theme, selection) = super::resolved_control_theme(context);
             let track_height = theme.slider.track_height.max(1.0);

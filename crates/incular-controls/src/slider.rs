@@ -6,7 +6,7 @@ use incular_core::{Color, KeyboardKey, NamedKey};
 use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticState};
 use incular_widgets::{
     Container, DragStartDetails, DragUpdateDetails, FocusNode, GestureDetector, HitTestBehavior,
-    KeyboardListener, Positioned, Semantics, SizedBox, Stack, TapUpDetails, Widget,
+    KeyboardListener, LayoutBuilder, Positioned, Semantics, SizedBox, Stack, TapUpDetails, Widget,
 };
 use smart_default::SmartDefault;
 use std::cell::Cell;
@@ -329,6 +329,11 @@ pub struct Root {
     )]
     on_change_end: Option<Rc<dyn Fn(f32) + 'static>>,
 }
+
+/// The length of a track that nothing bounds: `_RenderSlider`'s
+/// `_minPreferredTrackWidth`.
+const UNBOUNDED_TRACK_EXTENT: f32 = 144.;
+
 impl Default for Root {
     fn default() -> Self {
         Self::builder().build()
@@ -429,9 +434,8 @@ impl Root {
         self
     }
 
-    /// Sets a preferred logical track extent.  An omitted extent keeps the
-    /// controls default, while Material can provide a theme/layout-specific
-    /// value without forking slider interaction.
+    /// Fixes the length of the track. A slider without one is as long as its
+    /// parent lets it be.
     #[must_use]
     pub fn track_extent(mut self, value: f32) -> Self {
         self.track_extent = Some(value.max(1.0));
@@ -490,6 +494,29 @@ impl Root {
     /// while retaining the descriptor's value and callback policy.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        if let Some(extent) = self.track_extent {
+            return self.build_track(theme, extent);
+        }
+        if self.child.is_some() {
+            return self.build_track(theme, UNBOUNDED_TRACK_EXTENT);
+        }
+        let (slider, theme) = (self.clone(), theme.clone());
+        LayoutBuilder::new(move |_, constraints| {
+            let available = match slider.orientation {
+                Axis::Horizontal => constraints.max_width(),
+                Axis::Vertical => constraints.max_height(),
+            };
+            let extent = if available.is_finite() {
+                available.max(1.)
+            } else {
+                UNBOUNDED_TRACK_EXTENT
+            };
+            slider.build_track(&theme, extent)
+        })
+        .into()
+    }
+
+    fn build_track(&self, theme: &ControlTheme, track_extent: f32) -> Widget {
         let current_value = self.range.clamp(self.value.get());
         self.value.set(current_value);
         let ratio = ((current_value - self.range.min)
@@ -500,7 +527,6 @@ impl Root {
         } else {
             ratio
         };
-        let track_extent = self.track_extent.unwrap_or(180.0);
         let track_thickness = theme.slider.track_height.max(1.);
         let thumb_size = theme.slider.thumb_size.max(track_thickness);
         let inactive_color = self
