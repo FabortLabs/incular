@@ -1,4 +1,4 @@
-package dev.incular.video
+package dev.incular.media
 
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14

@@ -31,7 +31,7 @@ use crate::simulation::{self, Simulation};
 use crate::system_assets::SystemEventObservers;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
-use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle};
+use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle, UiDispatcher};
 use crate::transient_presentation::{
     ResolvedTransientPresentation, TransientPresentationResolution,
 };
@@ -1792,6 +1792,13 @@ impl Application {
         self.scheduler.borrow().tokio_handle()
     }
 
+    /// Runs callbacks on this thread for others, before and while the
+    /// application runs.
+    #[must_use]
+    pub fn dispatcher(&self) -> UiDispatcher {
+        tasks::TaskScheduler::spawner(&self.scheduler).dispatcher()
+    }
+
     fn dispatch_pending_platform_menu_intents(&mut self) {
         let events = std::mem::take(&mut *self.manager.pending_platform_menu_intents.borrow_mut());
         for (owner, intent) in events {
@@ -2194,7 +2201,7 @@ impl Application {
                 });
             }
             self.app_lifecycle.transition_to(step);
-            incular_widgets::internal::video_players_follow_app_lifecycle(step);
+            incular_widgets::internal::media_players_follow_app_lifecycle(step);
         }
     }
 

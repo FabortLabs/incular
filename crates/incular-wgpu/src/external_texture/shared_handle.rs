@@ -13,6 +13,25 @@ fn rejected(error: windows::core::Error) -> GpuTextureError {
 }
 
 impl GpuDevice {
+    /// The adapter's `LUID`, to make another Direct3D device on the same GPU:
+    /// textures are shared within one only. `None` for other backends.
+    #[must_use]
+    pub fn adapter_luid(&self) -> Option<windows::Win32::Foundation::LUID> {
+        #[cfg(incular_d3d11)]
+        {
+            use windows::{Win32::Graphics::Dxgi::IDXGIDevice, core::Interface as _};
+            let device: IDXGIDevice = self.d3d11_device().cast().ok()?;
+            // SAFETY: queries of a live device.
+            unsafe { Some(device.GetAdapter().ok()?.GetDesc().ok()?.AdapterLuid) }
+        }
+        #[cfg(not(incular_d3d11))]
+        // SAFETY: the guard only lends the device.
+        unsafe {
+            let device = self.device().as_hal::<wgpu::hal::api::Dx12>()?;
+            Some(device.raw_device().GetAdapterLuid())
+        }
+    }
+
     /// Opens a texture another Direct3D 11 or 12 device shares through an NT
     /// handle, without copying it. Works with the Direct3D 12 and Direct3D 11
     /// renderers.

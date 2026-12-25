@@ -1,4 +1,5 @@
-//! `VideoPlayerController`, `VideoPlayer` and `VideoProgressIndicator` over a
+//! `VideoPlayerController`, `VideoPlayer`, `VideoProgressIndicator` and
+//! `AudioPlayer` over a
 //! player that only writes down what it is told.
 
 use std::{
@@ -15,10 +16,10 @@ use incular_platform::AppLifecycleState;
 use incular_rendering::PaintCommand;
 use incular_runtime::{Application, Runtime};
 use incular_widgets::{
-    Builder, ColoredBox, Column, DurationRange, SizedBox, VideoEvent, VideoEvents, VideoPicture,
-    VideoPlayer, VideoPlayerBackend, VideoPlayerController, VideoPlayerError, VideoPlayerOptions,
-    VideoPlayerPlatform, VideoPlayerRequest, VideoProgressIndicator, VideoSource, Widget,
-    set_video_player_platform,
+    AudioPlayer, Builder, ColoredBox, Column, DurationRange, MediaError, MediaEvent, MediaEvents,
+    MediaKind, MediaOptions, MediaPlayerBackend, MediaPlayerPlatform, MediaRequest, MediaSource,
+    SizedBox, VideoPicture, VideoPlayer, VideoPlayerController, VideoProgressIndicator, Widget,
+    set_media_player_platform,
 };
 
 const URL: &str = "https://example.com/bee.mp4";
@@ -27,9 +28,10 @@ const PICTURE: Color = Color::rgba(1, 2, 3, 255);
 #[derive(Default)]
 struct Log {
     calls: RefCell<Vec<String>>,
-    requests: RefCell<Vec<VideoPlayerRequest>>,
-    events: RefCell<Option<VideoEvents>>,
+    requests: RefCell<Vec<MediaRequest>>,
+    events: RefCell<Option<MediaEvents>>,
     fail: Cell<bool>,
+    pictures: Cell<u32>,
 }
 
 impl Log {
@@ -41,13 +43,13 @@ impl Log {
         self.calls.take()
     }
 
-    fn send(&self, event: VideoEvent) {
+    fn send(&self, event: MediaEvent) {
         let events = self.events.borrow().clone();
         events.expect("a player was created").send(event);
     }
 
     fn ready(&self) {
-        self.send(VideoEvent::Initialized {
+        self.send(MediaEvent::Initialized {
             duration: Duration::from_secs(10),
             size: Size::new(160., 90.),
         });
@@ -56,15 +58,15 @@ impl Log {
 
 struct Platform(Rc<Log>);
 
-impl VideoPlayerPlatform for Platform {
+impl MediaPlayerPlatform for Platform {
     fn create(
         &self,
-        request: &VideoPlayerRequest,
-        events: VideoEvents,
-    ) -> Result<Box<dyn VideoPlayerBackend>, VideoPlayerError> {
+        request: &MediaRequest,
+        events: MediaEvents,
+    ) -> Result<Box<dyn MediaPlayerBackend>, MediaError> {
         self.0.requests.borrow_mut().push(request.clone());
         if self.0.fail.get() {
-            return Err(VideoPlayerError::Playback("no".into()));
+            return Err(MediaError::Playback("no".into()));
         }
         self.0.events.replace(Some(events));
         Ok(Box::new(Player(self.0.clone())))
@@ -73,8 +75,9 @@ impl VideoPlayerPlatform for Platform {
 
 struct Player(Rc<Log>);
 
-impl VideoPlayerBackend for Player {
+impl MediaPlayerBackend for Player {
     fn picture(&self) -> VideoPicture {
+        self.0.pictures.set(self.0.pictures.get() + 1);
         VideoPicture::Widget(ColoredBox::new(PICTURE, SizedBox::expand()).into())
     }
 
@@ -111,7 +114,7 @@ impl Drop for Player {
 
 fn install() -> Rc<Log> {
     let log = Rc::new(Log::default());
-    set_video_player_platform(Rc::new(Platform(log.clone())));
+    set_media_player_platform(Rc::new(Platform(log.clone())));
     log
 }
 
@@ -138,9 +141,9 @@ fn what_is_asked_before_a_video_is_ready_happens_then() {
     let log = install();
     let video = VideoPlayerController::network_url(URL)
         .http_headers([("Referer", "https://example.com/")])
-        .options(VideoPlayerOptions {
+        .options(MediaOptions {
             mix_with_others: true,
-            ..VideoPlayerOptions::default()
+            ..MediaOptions::default()
         });
     video.set_looping(true);
     video.set_volume(3.);
@@ -149,7 +152,7 @@ fn what_is_asked_before_a_video_is_ready_happens_then() {
     video.play();
     assert!(!poll(&mut ready));
     let request = log.requests.borrow()[0].clone();
-    assert_eq!(request.source, VideoSource::Network(URL.into()));
+    assert_eq!(request.source, MediaSource::Network(URL.into()));
     assert_eq!(request.http_headers["Referer"], "https://example.com/");
     assert!(request.options.mix_with_others);
     log.take();
@@ -181,8 +184,8 @@ fn a_paused_video_hears_of_its_speed_when_it_plays() {
 fn the_end_stops_playback_and_play_starts_over() {
     let (log, video) = ready_video();
     video.play();
-    log.send(VideoEvent::Position(Duration::from_secs(9)));
-    log.send(VideoEvent::Completed);
+    log.send(MediaEvent::Position(Duration::from_secs(9)));
+    log.send(MediaEvent::Completed);
     let value = video.value();
     assert!(value.is_completed && !value.is_playing);
     assert_eq!(value.position, value.duration);
@@ -206,14 +209,11 @@ fn failures_reach_the_value_and_the_future_and_can_be_retried() {
     let video = VideoPlayerController::file("/missing.mp4");
     let mut failed = video.initialize();
     assert!(poll(&mut failed));
-    assert_eq!(
-        video.value().error,
-        Some(VideoPlayerError::Playback("no".into()))
-    );
+    assert_eq!(video.value().error, Some(MediaError::Playback("no".into())));
     log.fail.set(false);
     let mut ready = video.initialize();
     assert!(!video.value().has_error());
-    log.send(VideoEvent::Failed("broken file".into()));
+    log.send(MediaEvent::Failed("broken file".into()));
     assert!(poll(&mut ready));
     assert!(video.value().has_error());
     // The broken player goes before its successor comes.
@@ -237,7 +237,7 @@ fn the_player_goes_with_the_last_controller_or_on_dispose() {
     video.dispose();
     assert_eq!(log.take(), ["drop"]);
     video.play();
-    log.send(VideoEvent::Playing(true));
+    log.send(MediaEvent::Playing(true));
     assert!(!video.value().is_playing);
     assert!(poll(&mut video.initialize()));
     assert!(log.take().is_empty());
@@ -247,9 +247,9 @@ fn the_player_goes_with_the_last_controller_or_on_dispose() {
 fn videos_pause_while_the_app_is_away() {
     let mut application = Application::new(|_| SizedBox::expand().into()).unwrap();
     let (log, video) = ready_video();
-    let background = VideoPlayerController::network_url(URL).options(VideoPlayerOptions {
+    let background = VideoPlayerController::network_url(URL).options(MediaOptions {
         allow_background_playback: true,
-        ..VideoPlayerOptions::default()
+        ..MediaOptions::default()
     });
     drop(background.initialize());
     log.ready();
@@ -306,7 +306,7 @@ fn playing_does_not_rebuild_the_picture() {
     log.ready();
     video.play();
     assert_eq!(boxes(&mut runtime).last().unwrap().1, PICTURE);
-    log.send(VideoEvent::Position(Duration::from_secs(1)));
+    log.send(MediaEvent::Position(Duration::from_secs(1)));
     assert!(!runtime.frame_requested());
     assert_eq!(builds.get(), 1);
     video.dispose();
@@ -316,11 +316,11 @@ fn playing_does_not_rebuild_the_picture() {
 #[test]
 fn the_progress_bar_shows_and_sets_the_position() {
     let (log, video) = ready_video();
-    log.send(VideoEvent::Buffered(vec![DurationRange {
+    log.send(MediaEvent::Buffered(vec![DurationRange {
         start: Duration::ZERO,
         end: Duration::from_secs(5),
     }]));
-    log.send(VideoEvent::Position(Duration::from_millis(2500)));
+    log.send(MediaEvent::Position(Duration::from_millis(2500)));
     let bar = VideoProgressIndicator::new(&video).allow_scrubbing(true);
     let mut runtime = Runtime::new(Column::new([Widget::from(bar)]).into()).unwrap();
     let bars = boxes(&mut runtime);
@@ -370,5 +370,31 @@ fn a_running_app_without_a_player_says_so() {
     drop(video.initialize());
     assert!(!video.value().has_error());
     application.handle_app_lifecycle(AppLifecycleState::Resumed);
-    assert_eq!(video.value().error, Some(VideoPlayerError::Unsupported));
+    assert_eq!(video.value().error, Some(MediaError::Unsupported));
+}
+
+#[test]
+fn a_sound_loads_when_it_plays_and_has_no_picture() {
+    let log = install();
+    let sound = AudioPlayer::bytes([1, 2, 3]);
+    assert!(log.requests.borrow().is_empty());
+    sound.play();
+    {
+        let requests = log.requests.borrow();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].kind, MediaKind::Audio);
+        assert_eq!(requests[0].source, MediaSource::Bytes([1, 2, 3].into()));
+        assert!(requests[0].options.allow_background_playback);
+    }
+    log.ready();
+    let calls = log.take();
+    assert!(calls.contains(&"play".to_owned()), "{calls:?}");
+    assert_eq!(log.pictures.get(), 0);
+
+    sound.stop();
+    let calls = log.take();
+    assert_eq!(calls, ["pause", "seek 0"]);
+    sound.restart();
+    let calls = log.take();
+    assert_eq!(calls[..2], ["seek 0", "play"], "{calls:?}");
 }

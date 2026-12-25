@@ -316,7 +316,7 @@ fn cargo_tree_lines_name_packages_and_their_features() {
     };
     assert_eq!(
         package("incular-android v0.1.6 (/a b/incular-android)\tdefault,video (*)"),
-        Some(("incular-android", "0.1.6", vec!["default", "video"]))
+        Some(("incular-android", "0.1.6", vec!["default", "media"]))
     );
     assert_eq!(
         package("libc v0.2.189\t"),
@@ -329,7 +329,7 @@ fn cargo_tree_lines_name_packages_and_their_features() {
 fn a_plugin_adds_the_parts_of_enabled_features() {
     let plugin: AndroidPlugin = toml::from_str(
         "sources = ['kotlin']\n\
-         [features.video]\nsources = ['video']\ndependencies = ['a:b:1']\n\
+         [features.media]\nsources = ['video']\ndependencies = ['a:b:1']\n\
          [features.camera]\nsources = ['camera']\n",
     )
     .unwrap();
@@ -342,7 +342,7 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
     };
     assert_eq!(sources(&["default"]), [Path::new("kotlin")]);
     assert_eq!(
-        sources(&["default", "video"]),
-        [Path::new("kotlin"), Path::new("video")]
+        sources(&["default", "media"]),
+        [Path::new("kotlin"), Path::new("media")]
     );
 }

@@ -45,12 +45,12 @@ use crate::{
 mod accessibility;
 mod feedback;
 mod java;
+#[cfg(feature = "media")]
+mod media;
 mod platform_views;
 mod system_chrome;
 mod text_input;
 mod text_services;
-#[cfg(feature = "video")]
-mod video;
 
 use java::method;
 
@@ -467,8 +467,8 @@ extern "system" fn native_create(
         Some(files_dir) => _ = incular_platform::set_application_data_root(files_dir.into()),
         None => eprintln!("Incular: cannot read the app's files directory"),
     }
-    #[cfg(feature = "video")]
-    video::install();
+    #[cfg(feature = "media")]
+    media::install();
     // SAFETY: the app binary's C `main` runs its Rust `main` on this (main)
     // thread; std accepts an empty argument vector.
     unsafe { main(0, std::ptr::null()) };
@@ -912,8 +912,8 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         if !java::NATIVE.load(env, c"dev/incular/IncularNative", &methods) {
             return JNI_ERR;
         }
-        #[cfg(feature = "video")]
-        if !video::register(env) {
+        #[cfg(feature = "media")]
+        if !media::register(env) {
             return JNI_ERR;
         }
     }

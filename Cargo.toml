@@ -91,6 +91,7 @@ wgpu-profiler = "0.28"
 # `adwaita-decorations` feature (on through the facade's `desktop`) adds it.
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 raw-window-handle = "0.6"
+libloading = "0.8"
 x11-dl = "2.21"
 regex = "1"
 bytemuck = { version = "1.23", features = ["derive"] }
@@ -211,7 +212,7 @@ objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", 
 objc2-quartz-core = "0.3.2"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }
-objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "objc2", "objc2-io-surface"] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2", "objc2-io-surface"] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef", "libc", "objc2"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
 # The version wgpu-hal uses, whose Vulkan objects are its types.

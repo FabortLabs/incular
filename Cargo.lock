@@ -2280,6 +2280,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-audio-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-base-ui-controls-example"
 version = "0.1.6"
 dependencies = [
@@ -2659,15 +2666,20 @@ version = "0.1.6"
 dependencies = [
  "ashpd",
  "futures-util",
+ "incular-core",
  "incular-desktop",
+ "incular-host",
  "incular-platform",
  "incular-runtime",
+ "incular-wgpu",
  "incular-widgets",
  "ksni",
+ "libloading",
  "notify-rust",
  "pollster",
  "raw-window-handle",
  "sys-locale",
+ "tracing",
  "winit",
  "x11-dl",
 ]
@@ -3194,10 +3206,12 @@ dependencies = [
  "incular-platform",
  "incular-runtime",
  "incular-text",
+ "incular-wgpu",
  "incular-widgets",
  "js-sys",
  "serde_json",
  "thiserror 2.0.20",
+ "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -3296,13 +3310,16 @@ dependencies = [
  "incular-config",
  "incular-core",
  "incular-desktop",
+ "incular-host",
  "incular-platform",
  "incular-runtime",
+ "incular-wgpu",
  "incular-widgets",
  "minidump-writer",
  "raw-window-handle",
  "sys-locale",
  "tauri-winrt-notification 0.8.1",
+ "tracing",
  "windows 0.62.2",
  "windows-sys 0.52.0",
  "winit",

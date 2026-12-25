@@ -1,0 +1,82 @@
+---
+title: Audio
+description: Play music, speech and sound effects with the system's own player.
+icon: Volume2
+---
+
+An `AudioPlayer` plays one sound. It works like a
+[`VideoPlayerController`](/docs/api/content/video) without a picture, on the same
+player of each system: Android, iOS, macOS, Windows, Linux and the web.
+
+Turn on the `media` feature of `incular`:
+
+```toml
+[dependencies]
+incular = { version = "0.1", features = ["media"] }
+```
+
+## Play a sound
+
+```rust
+use incular::{material::FilledButton, prelude::*};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let music = AudioPlayer::network_url("https://example.com/song.mp3");
+    music.set_looping(true);
+    let app = Application::new(move |_cx| {
+        let music = music.clone();
+        Builder::new(move |_| {
+            let playing = music.value().is_playing;
+            let toggle = music.clone();
+            FilledButton::new(if playing { "Pause" } else { "Play" })
+                .on_click(move || if playing { toggle.pause() } else { toggle.play() })
+                .into()
+        })
+        .into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+- `network_url` plays a file or a stream such as a radio station's, `file` a file
+  on the device, and `bytes` one in memory. WAV, MP3 and AAC play everywhere.
+- `play` loads the sound if `initialize` did not yet. `pause` keeps the place,
+  `stop` goes back to the start, and `restart` plays from there.
+- `value()` has the duration, position and state. A build that reads it runs
+  again about ten times a second while the sound plays.
+- The sound stops when the last clone of its player is gone, or with `dispose`.
+
+## Sound effects
+
+Load an effect once and call `restart` each time:
+
+```rust
+use incular::{material::FilledButton, prelude::*};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let click = AudioPlayer::file("sounds/click.wav");
+    click.initialize();
+    let app = Application::new(move |_cx| {
+        let click = click.clone();
+        FilledButton::new("Click").on_click(move || click.restart()).into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+Any number of players sound together. One player starts over, so an effect that
+overlaps itself needs a few of them.
+
+## In the background
+
+A sound goes on when the app leaves the screen, unlike a video. Pass
+`MediaOptions::default()` to `options` to pause it there. For long playback the
+systems ask for more: the background mode `audio` on iOS, and a foreground
+service on Android.
+
+What the page on videos says about
+[Linux](/docs/api/content/video#linux), [the web](/docs/api/content/video#web),
+[plain HTTP](/docs/api/content/video#plain-http) and
+[your own player](/docs/api/content/video#your-own-player) holds for sounds too.

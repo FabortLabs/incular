@@ -12,26 +12,30 @@
 //! they finish.
 //!
 //! Nothing here touches Winit, raw window handles or OS APIs, except for the
-//! `video` feature's player that iOS and macOS share. Shells hand in an
+//! `media` feature's player that iOS and macOS share. Shells hand in an
 //! [`incular_wgpu::WindowSurfaceTarget`] and portable runtime events.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod compositor;
+#[cfg(feature = "media")]
+mod media;
 mod platform_views;
 mod retry;
 mod surface;
-#[cfg(all(feature = "video", any(target_os = "macos", target_os = "ios")))]
-mod video;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use compositor::{COMPOSITOR_THREAD_ENV, Completion, Compositor};
+#[cfg(all(feature = "media", any(target_os = "macos", target_os = "ios")))]
+pub use media::install_media_player;
+#[cfg(all(feature = "media", unix))]
+pub use media::upload_frame;
+#[cfg(feature = "media")]
+pub use media::{MediaEventSender, MediaFile, MediaLink};
 pub use platform_views::{
     NativeViewFactories, NativeViewHost, NativeViewRequest, NativeViewSlot, NativeViews,
 };
 pub use retry::PresentationRetry;
 pub use surface::{HostSurface, PresentOutcome, RendererGuard, ResizeOutcome};
-#[cfg(all(feature = "video", any(target_os = "macos", target_os = "ios")))]
-pub use video::install_video_player;
 
 use incular_platform::PhysicalSize;
 use incular_runtime::{GpuResourceSummary, RenderFrameMetrics};

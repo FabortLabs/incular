@@ -22,8 +22,9 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
   ([mobile spec](system-design/MOBILE.md), phases 0–4).
 - Draw YUV video and camera frames without a copy. External textures take only
   8-bit RGBA and BGRA, so a producer has to convert; Android's video player
-  does it with a GL pass per frame.
-- Video: captions, videos from the app's assets, and a player for the web.
+  does it with a GL pass per frame, and GStreamer on Linux on the CPU.
+- Video: captions, and HTTP headers for plain files on Windows.
+- Audio: recording, and samples made while they play.
 - `cargo incular`: sign and package iOS apps for devices and the App Store, and
   an app icon in `Incular.toml` (Android takes one from `platform/android`).
 - Present mobile and popup windows on the compositor thread too

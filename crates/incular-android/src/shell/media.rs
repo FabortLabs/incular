@@ -1,5 +1,5 @@
-//! `VideoPlayerController`'s videos, played by the ExoPlayers of Kotlin's
-//! `dev.incular.video.VideoPlayers`.
+//! Videos and sounds, played by the ExoPlayers of Kotlin's
+//! `dev.incular.media.MediaPlayers`.
 //!
 //! Kotlin draws each frame into a surface of an [`ImageReader`] made here. The
 //! renderer takes the newest image when it draws, on its own thread, and shows
@@ -19,8 +19,8 @@ use incular_wgpu::{
     },
 };
 use incular_widgets::{
-    DurationRange, VideoEvent, VideoEvents, VideoFormat, VideoPicture, VideoPlayerBackend,
-    VideoPlayerError, VideoPlayerPlatform, VideoPlayerRequest, VideoSource,
+    DurationRange, MediaError, MediaEvent, MediaEvents, MediaFormat, MediaKind, MediaPlayerBackend,
+    MediaPlayerPlatform, MediaRequest, MediaSource, VideoPicture,
 };
 use jni_sys::{JNIEnv, jclass, jint, jlong, jstring};
 use ndk::{
@@ -38,7 +38,7 @@ use std::{
 
 static PLAYERS: JavaClass = JavaClass::new();
 
-/// Registers the natives of `VideoPlayers`; false when the class is missing.
+/// Registers the natives of `MediaPlayers`; false when the class is missing.
 ///
 /// # Safety
 ///
@@ -50,11 +50,11 @@ pub(super) unsafe fn register(env: *mut JNIEnv) -> bool {
         native_event as *mut c_void,
     )];
     // SAFETY: guaranteed by the caller; the signature is `native_event`'s.
-    unsafe { PLAYERS.load(env, c"dev/incular/video/VideoPlayers", &methods) }
+    unsafe { PLAYERS.load(env, c"dev/incular/media/MediaPlayers", &methods) }
 }
 
 pub(super) fn install() {
-    incular_widgets::internal::install_video_player_platform(Rc::new(ExoPlayers));
+    incular_widgets::internal::install_media_player_platform(Rc::new(ExoPlayers));
 }
 
 thread_local! {
@@ -65,28 +65,29 @@ thread_local! {
 /// What the events of a player need.
 #[derive(Clone)]
 struct Live {
-    events: VideoEvents,
+    events: MediaEvents,
     frames: Frames,
     size: Rc<Cell<Size>>,
 }
 
 struct ExoPlayers;
 
-impl VideoPlayerPlatform for ExoPlayers {
+impl MediaPlayerPlatform for ExoPlayers {
     fn create(
         &self,
-        request: &VideoPlayerRequest,
-        events: VideoEvents,
-    ) -> Result<Box<dyn VideoPlayerBackend>, VideoPlayerError> {
+        request: &MediaRequest,
+        events: MediaEvents,
+    ) -> Result<Box<dyn MediaPlayerBackend>, MediaError> {
         let uri = match &request.source {
-            VideoSource::Network(uri) | VideoSource::ContentUri(uri) => uri.clone(),
+            MediaSource::Network(uri) | MediaSource::ContentUri(uri) => uri.clone(),
             // ExoPlayer takes a bare path for a file, whatever is in it.
-            VideoSource::File(path) => path.to_string_lossy().into_owned(),
+            MediaSource::File(path) => path.to_string_lossy().into_owned(),
+            MediaSource::Bytes(bytes) => data_uri(bytes),
         };
         let mut headers = String::new();
         for text in request.http_headers.iter().flat_map(|(k, v)| [k, v]) {
             if text.contains(['\n', '\r']) {
-                return Err(VideoPlayerError::Playback(
+                return Err(MediaError::Playback(
                     "a line break in an HTTP header".into(),
                 ));
             }
@@ -96,10 +97,10 @@ impl VideoPlayerPlatform for ExoPlayers {
             headers.push_str(text);
         }
         let mime_type = match request.format_hint {
-            Some(VideoFormat::Dash) => Some("application/dash+xml"),
-            Some(VideoFormat::Hls) => Some("application/x-mpegURL"),
-            Some(VideoFormat::SmoothStreaming) => Some("application/vnd.ms-sstr+xml"),
-            Some(VideoFormat::Other) | None => None,
+            Some(MediaFormat::Dash) => Some("application/dash+xml"),
+            Some(MediaFormat::Hls) => Some("application/x-mpegURL"),
+            Some(MediaFormat::SmoothStreaming) => Some("application/vnd.ms-sstr+xml"),
+            Some(MediaFormat::Other) | None => None,
         };
         let id = NEXT_ID.replace(NEXT_ID.get() + 1);
         let frames = Frames::default();
@@ -115,7 +116,7 @@ impl VideoPlayerPlatform for ExoPlayers {
         });
         PLAYERS.call_void(
             c"create",
-            c"(Landroid/content/Context;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V",
+            c"(Landroid/content/Context;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ)V",
             &[
                 Arg::Object(ndk_context::android_context().context().cast()),
                 Arg::Long(id),
@@ -123,10 +124,31 @@ impl VideoPlayerPlatform for ExoPlayers {
                 Arg::Str(&headers),
                 Arg::OptionalStr(mime_type),
                 Arg::Bool(request.options.mix_with_others),
+                Arg::Bool(request.kind == MediaKind::Video),
             ],
         );
         Ok(Box::new(Player { id, frames }))
     }
+}
+
+/// ExoPlayer tells the format from the contents, whatever the type is.
+fn data_uri(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const START: &str = "data:application/octet-stream;base64,";
+    let mut uri = String::with_capacity(START.len() + bytes.len().div_ceil(3) * 4);
+    uri.push_str(START);
+    for group in bytes.chunks(3) {
+        let byte = |index| u32::from(group.get(index).copied().unwrap_or(0));
+        let bits = byte(0) << 16 | byte(1) << 8 | byte(2);
+        for index in 0..4 {
+            uri.push(if index <= group.len() {
+                char::from(DIGITS[(bits >> (18 - 6 * index) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    uri
 }
 
 struct Player {
@@ -140,7 +162,7 @@ impl Player {
     }
 }
 
-impl VideoPlayerBackend for Player {
+impl MediaPlayerBackend for Player {
     fn picture(&self) -> VideoPicture {
         VideoPicture::Texture(external_texture(self.frames.clone()))
     }
@@ -194,7 +216,7 @@ impl Drop for Player {
     }
 }
 
-/// An event of Kotlin's `VideoPlayer`, whose companion documents the numbers.
+/// An event of Kotlin's `MediaPlayer`, whose companion documents the numbers.
 /// It comes from the main looper, never from inside a call to Kotlin.
 extern "system" fn native_event(
     env: *mut JNIEnv,
@@ -211,7 +233,7 @@ extern "system" fn native_event(
     };
     let elapsed = Duration::from_millis(u64::try_from(time).unwrap_or(0));
     let event = match event {
-        0 => VideoEvent::Initialized {
+        0 => MediaEvent::Initialized {
             duration: elapsed,
             size: live.size.get(),
         },
@@ -219,28 +241,28 @@ extern "system" fn native_event(
             let size = Size::new(width as f32, height as f32);
             live.size.set(size);
             open_output(id, &live.frames, (width, height), time);
-            VideoEvent::Resized(size)
+            MediaEvent::Resized(size)
         }
         2 => {
             if live.frames.wants_pixels() {
                 let size = live.frames.lock().size;
                 set_output(id, &live.frames, size, true);
             }
-            VideoEvent::Frame
+            MediaEvent::Frame
         }
-        3 => VideoEvent::Position(elapsed),
-        4 => VideoEvent::Buffered(vec![DurationRange {
+        3 => MediaEvent::Position(elapsed),
+        4 => MediaEvent::Buffered(vec![DurationRange {
             start: Duration::ZERO,
             end: elapsed,
         }]),
-        5 => VideoEvent::Buffering(true),
-        6 => VideoEvent::Buffering(false),
-        7 => VideoEvent::Playing(true),
-        8 => VideoEvent::Playing(false),
-        9 => VideoEvent::Completed,
+        5 => MediaEvent::Buffering(true),
+        6 => MediaEvent::Buffering(false),
+        7 => MediaEvent::Playing(true),
+        8 => MediaEvent::Playing(false),
+        9 => MediaEvent::Completed,
         // SAFETY: JNI passes a valid env and a local `String` reference.
         10 => {
-            VideoEvent::Failed(unsafe { java::string_from_java(env, message) }.unwrap_or_default())
+            MediaEvent::Failed(unsafe { java::string_from_java(env, message) }.unwrap_or_default())
         }
         _ => return,
     };

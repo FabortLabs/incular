@@ -43,3 +43,6 @@ active. If native or dependency code reaches Windows stack-overflow exception
 `0xC00000FD` before Incular's frame guards can report it, the handler writes a
 minidump to `%LOCALAPPDATA%\Incular\CrashReports` (or
 `INCULAR_CRASH_REPORT_DIR`).
+
+The `media` feature plays videos and sounds with `Windows.Media.Playback`. Frames
+are copied on the GPU into textures that the renderer shares.

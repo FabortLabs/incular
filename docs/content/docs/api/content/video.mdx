@@ -8,18 +8,23 @@ icon: CirclePlay
 in Flutter's `video_player`. The frames stay on the GPU, and a new one repaints
 the picture without building or laying out anything.
 
-Turn on the `video` feature of `incular` for the system's player:
+Turn on the `media` feature of `incular` for the system's player:
 
 ```toml
 [dependencies]
-incular = { version = "0.1", features = ["video"] }
+incular = { version = "0.1", features = ["media"] }
 ```
+
+The same code plays on every system, each time with the player that the system
+brings. [`AudioPlayer`](/docs/api/content/audio) uses them too.
 
 | System | Player |
 | --- | --- |
 | Android | Media3's ExoPlayer; `cargo incular` adds it to the app |
 | iOS, macOS | AVPlayer |
-| Windows, Linux, web | none; [bring your own](#your-own-player) |
+| Windows | `Windows.Media.Playback.MediaPlayer` |
+| Linux | GStreamer 1.x, [installed by the user](#linux) |
+| Web | a `<video>` element, [read by the page](#web) |
 
 ## Play a video
 
@@ -48,6 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - `network_url`, `file` and, on Android, `content_uri` name the video.
+  `VideoPlayerController::new(MediaSource::Bytes(..))` plays one in memory, such
+  as an asset.
   `http_headers`, `format_hint` and `options` go before `initialize`.
 - `initialize` starts loading at once. Await what it returns, or watch
   `value()`: `is_initialized` and `error` tell the same.
@@ -61,11 +68,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   `dispose`.
 
 Playback pauses while the app is off the screen and resumes on return.
-`VideoPlayerOptions::allow_background_playback` keeps it going, and
+`MediaOptions::allow_background_playback` keeps it going, and
 `mix_with_others` leaves other apps' sound on.
 
 The `video` example adds a full screen that
 [Android's Back](/docs/api/navigation/back-dispatch) leaves first.
+
+### Linux
+
+Nothing links to GStreamer: applications build without it, and it is loaded when
+the first video opens. Desktops usually have it. Name these packages as
+dependencies of yours, here by their Debian names:
+
+- `gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`
+- `gstreamer1.0-libav` for H.264, H.265 and AAC
+
+Without them `initialize` fails, and the error says what is missing.
+
+### Web
+
+The renderer reads the frames, so widgets can cover, clip and turn the picture.
+A browser allows that for the page's own files, and for another site's when it
+sends `Access-Control-Allow-Origin`. The video of a site that does not is shown
+as an element above the canvas: it plays, but widgets cannot cover or clip it.
+
+Browsers play sound only after a click or a key. A `play` before that is
+refused, and `is_playing` turns false again. A page cannot send `http_headers`.
 
 ### Plain HTTP
 
@@ -82,27 +110,28 @@ user enters.
 
 ## Your own player
 
-`set_video_player_platform` puts another player behind the same controller and
+`set_media_player_platform` puts another player behind the same controller and
 widgets, on any system: FFmpeg, mpv, or one for a format the system does not
-know. It implements `VideoPlayerPlatform`, whose `create` returns a
-`VideoPlayerBackend`:
+know. It implements `MediaPlayerPlatform`, whose `create` returns a
+`MediaPlayerBackend`:
 
-- Report to the `VideoEvents` it gets, on the UI thread:
-  `VideoEvent::Initialized` first, then `Position` about ten times a second,
+- Report to the `MediaEvents` it gets, on the UI thread:
+  `MediaEvent::Initialized` first, then `Position` about ten times a second,
   `Buffering`, `Completed` and so on. From another thread, dispatch there with a
   [`UiDispatcher`](/docs/api/state/tasks).
 - `picture` returns `VideoPicture::Texture` for
   [GPU frames](/docs/api/content/texture#frames-from-the-gpu), each announced
-  with `VideoEvent::Frame`, or `VideoPicture::Widget` for a widget that shows the
+  with `MediaEvent::Frame`, or `VideoPicture::Widget` for a widget that shows the
   picture by itself, such as a [native view](/docs/api/platform/native-views).
 - Dropping the backend stops the player.
 
-Without a player `initialize` fails with `VideoPlayerError::Unsupported`.
+Without a player `initialize` fails with `MediaError::Unsupported`.
 
 ## Differences from Flutter
 
+- Windows sends `http_headers` for HLS, DASH and Smooth Streaming only.
 - Captions are not read or shown yet.
 - On Android the screen stays on while a video with a picture plays.
-- There is no `asset` constructor. Write a bundled video to a file first.
+- There is no `asset` constructor: pass an asset's bytes.
 - Without `mix_with_others` a video on Android pauses for a phone call or
   another app's sound, and lowers its volume for a notification.

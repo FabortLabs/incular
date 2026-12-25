@@ -165,7 +165,7 @@ incular-host = { workspace = true }
 incular-image = { workspace = true, features = ["jpeg", "webp", "gif"] }
 incular-ios = { workspace = true }
 incular-layout = { workspace = true }
-incular-linux = { workspace = true, features = ["tray", "notifications"] }
+incular-linux = { workspace = true, features = ["media", "tray", "notifications"] }
 incular-macos = { workspace = true }
 incular-material = { workspace = true }
 incular-material-icons = { workspace = true }

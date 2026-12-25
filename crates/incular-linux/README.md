@@ -30,3 +30,6 @@ lifecycle behavior.
 
 The adapter intentionally does not duplicate or source-include the shared
 desktop implementation.
+
+The `media` feature plays videos and sounds with GStreamer. It is loaded when the
+first one opens: building needs no headers, and an application starts without it.

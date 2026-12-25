@@ -1,4 +1,4 @@
-//! `VideoPlayerController`'s videos on iOS and macOS, played by `AVPlayer`.
+//! Videos and sounds on iOS and macOS, played by `AVPlayer`.
 //!
 //! A timer on the main run loop asks the player for its state and its newest
 //! frame, instead of a dozen observers that each tell a part of it. The frames
@@ -7,10 +7,13 @@
 use block2::RcBlock;
 use incular_core::Size;
 use incular_platform::PhysicalSize;
-use incular_wgpu::{GpuDevice, GpuTexture, GpuTextureSource, TextureAlpha, external_texture};
+use incular_wgpu::{
+    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, external_texture,
+    wgpu::TextureFormat,
+};
 use incular_widgets::{
-    DurationRange, VideoEvent, VideoEvents, VideoPicture, VideoPlayerBackend, VideoPlayerError,
-    VideoPlayerPlatform, VideoPlayerRequest, VideoSource,
+    DurationRange, MediaError, MediaEvent, MediaEvents, MediaKind, MediaPlayerBackend,
+    MediaPlayerPlatform, MediaRequest, MediaSource, VideoPicture,
 };
 use objc2::{AnyThread, MainThreadMarker, rc::Retained, runtime::AnyObject};
 use objc2_av_foundation::{
@@ -21,8 +24,11 @@ use objc2_av_foundation::{
 use objc2_core_foundation::{CFString, CGAffineTransform};
 use objc2_core_media::CMTime;
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferGetIOSurface, kCVPixelBufferIOSurfacePropertiesKey,
-    kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
+    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferGetHeight, CVPixelBufferGetIOSurface, CVPixelBufferGetWidth,
+    CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey,
+    kCVPixelFormatType_32BGRA, kCVReturnSuccess,
 };
 use objc2_foundation::{
     NSDictionary, NSNumber, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, NSURL,
@@ -34,10 +40,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Plays this thread's videos with `AVPlayer`. `wake` is called after the
+/// Plays this thread's videos and sounds with `AVPlayer`. `wake` is called after the
 /// events of a player, which may have changed what a window shows.
-pub fn install_video_player(wake: impl Fn() + 'static) {
-    incular_widgets::internal::install_video_player_platform(Rc::new(AvPlayers {
+pub fn install_media_player(wake: impl Fn() + 'static) {
+    incular_widgets::internal::install_media_player_platform(Rc::new(AvPlayers {
         wake: Rc::new(wake),
     }));
 }
@@ -46,23 +52,30 @@ struct AvPlayers {
     wake: Rc<dyn Fn()>,
 }
 
-impl VideoPlayerPlatform for AvPlayers {
+impl MediaPlayerPlatform for AvPlayers {
     fn create(
         &self,
-        request: &VideoPlayerRequest,
-        events: VideoEvents,
-    ) -> Result<Box<dyn VideoPlayerBackend>, VideoPlayerError> {
-        let failed = |message: &str| VideoPlayerError::Playback(message.into());
+        request: &MediaRequest,
+        events: MediaEvents,
+    ) -> Result<Box<dyn MediaPlayerBackend>, MediaError> {
+        let failed = |message: &str| MediaError::Playback(message.into());
         let main =
             MainThreadMarker::new().ok_or_else(|| failed("videos play on the main thread only"))?;
+        let mut file = None;
+        let file_url = |path: &std::path::Path| {
+            NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
+        };
         let url = match &request.source {
-            VideoSource::Network(url) => {
+            MediaSource::Network(url) => {
                 NSURL::URLWithString(&NSString::from_str(url)).ok_or_else(|| failed("not a URL"))?
             }
-            VideoSource::File(path) => {
-                NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
+            MediaSource::File(path) => file_url(path),
+            MediaSource::Bytes(bytes) => {
+                let bytes = super::MediaFile::new(bytes)
+                    .map_err(|error| MediaError::Playback(error.to_string()))?;
+                file_url(file.insert(bytes).path())
             }
-            VideoSource::ContentUri(_) => {
+            MediaSource::ContentUri(_) => {
                 return Err(failed("content: addresses are for Android only"));
             }
         };
@@ -109,6 +122,8 @@ impl VideoPlayerPlatform for AvPlayers {
             (player, item, output)
         };
         let state = Rc::new(PlayerState {
+            kind: request.kind,
+            _file: file,
             player,
             item,
             output,
@@ -146,19 +161,22 @@ struct Told {
 }
 
 struct PlayerState {
+    kind: MediaKind,
+    /// Deleted after the player.
+    _file: Option<super::MediaFile>,
     player: Retained<AVPlayer>,
     item: Retained<AVPlayerItem>,
     output: Retained<AVPlayerItemVideoOutput>,
-    events: VideoEvents,
+    events: MediaEvents,
     wake: Rc<dyn Fn()>,
     frames: Frames,
     timer: RefCell<Option<Retained<NSTimer>>>,
     /// A paused player is watched until here, for the frame of a seek and for
     /// what is still loading.
     busy_until: Cell<Instant>,
-    /// Since when a paused player owes the frame of its position, and whether
-    /// the log says so already.
-    awaits_frame: Cell<Option<(Instant, bool)>>,
+    /// Since when a paused player owes the frame of its position, and how often
+    /// it was asked again.
+    awaits_frame: Cell<Option<(Instant, u32)>>,
     told: RefCell<Told>,
     looping: Cell<bool>,
     playing: Cell<bool>,
@@ -168,6 +186,9 @@ struct PlayerState {
 const WATCH_INTERVAL: f64 = 1. / 120.;
 const POSITION_INTERVAL: Duration = Duration::from_millis(100);
 const BUSY: Duration = Duration::from_secs(5);
+/// How long to wait for the first frame before asking again, and how often.
+const RETRY: Duration = Duration::from_millis(500);
+const RETRIES: u32 = 5;
 
 impl PlayerState {
     /// Looks at the player until it is idle.
@@ -217,7 +238,7 @@ impl PlayerState {
         true
     }
 
-    fn changes(&self) -> Vec<VideoEvent> {
+    fn changes(&self) -> Vec<MediaEvent> {
         let mut events = Vec::new();
         let mut told = self.told.borrow_mut();
         let told = &mut *told;
@@ -227,7 +248,7 @@ impl PlayerState {
                 if !told.failed {
                     told.failed = true;
                     let reason = self.item.error();
-                    events.push(VideoEvent::Failed(reason.map_or_else(
+                    events.push(MediaEvent::Failed(reason.map_or_else(
                         || "unknown error".to_owned(),
                         |error| error.localizedDescription().to_string(),
                     )));
@@ -239,32 +260,43 @@ impl PlayerState {
             }
             let size = self.item.presentationSize();
             #[expect(clippy::cast_possible_truncation, reason = "sizes are small")]
-            let size = Size::new(size.width as f32, size.height as f32);
+            let size = match self.kind {
+                MediaKind::Video => Size::new(size.width as f32, size.height as f32),
+                MediaKind::Audio => Size::ZERO,
+            };
             if !told.ready {
                 told.ready = true;
                 told.size = size;
-                self.turn_upright();
-                // An output that was added earlier may never give a frame.
-                self.item.addOutput(&self.output);
-                self.await_frame(size);
-                events.push(VideoEvent::Initialized {
+                if self.kind == MediaKind::Video {
+                    self.turn_upright();
+                    // An output that was added earlier may never give a frame.
+                    self.item.addOutput(&self.output);
+                    self.await_frame(size);
+                }
+                events.push(MediaEvent::Initialized {
                     duration: duration(self.item.duration()),
                     size,
                 });
             } else if size != told.size {
                 told.size = size;
-                events.push(VideoEvent::Resized(size));
+                events.push(MediaEvent::Resized(size));
             }
 
             if let Some(buffer) = self.new_frame() {
                 self.frames.lock().newest = Some(buffer);
                 self.awaits_frame.set(None);
-                events.push(VideoEvent::Frame);
-            } else if let Some((since, false)) = self.awaits_frame.get()
-                && since.elapsed() > BUSY
+                events.push(MediaEvent::Frame);
+            } else if let Some((since, asked)) = self.awaits_frame.get()
+                && since.elapsed() > RETRY * (asked + 1)
             {
-                self.awaits_frame.set(Some((since, true)));
-                tracing::warn!("a video of {size:?} still has no picture to show");
+                // A seek makes a paused player decode once more.
+                self.awaits_frame
+                    .set((asked < RETRIES).then_some((since, asked + 1)));
+                if asked < RETRIES {
+                    self.seek(duration(self.player.currentTime()));
+                } else {
+                    tracing::warn!("a video of {size:?} has no picture to show");
+                }
             }
 
             let position = duration(self.player.currentTime());
@@ -278,12 +310,12 @@ impl PlayerState {
                         self.player.play();
                     } else {
                         self.playing.set(false);
-                        events.push(VideoEvent::Completed);
+                        events.push(MediaEvent::Completed);
                     }
                 } else {
                     // A phone call, or headphones that were pulled out.
                     self.playing.set(false);
-                    events.push(VideoEvent::Playing(false));
+                    events.push(MediaEvent::Playing(false));
                 }
             } else if position != told.position
                 && (!playing
@@ -293,14 +325,14 @@ impl PlayerState {
             {
                 told.position = position;
                 told.position_at = Some(Instant::now());
-                events.push(VideoEvent::Position(position));
+                events.push(MediaEvent::Position(position));
             }
 
             let buffering = self.player.timeControlStatus()
                 == AVPlayerTimeControlStatus::WaitingToPlayAtSpecifiedRate;
             if buffering != told.buffering {
                 told.buffering = buffering;
-                events.push(VideoEvent::Buffering(buffering));
+                events.push(MediaEvent::Buffering(buffering));
             }
             let loaded = self.item.loadedTimeRanges();
             let loaded: Vec<_> = loaded
@@ -316,7 +348,7 @@ impl PlayerState {
                 .collect();
             if loaded != told.buffered {
                 told.buffered.clone_from(&loaded);
-                events.push(VideoEvent::Buffered(loaded));
+                events.push(MediaEvent::Buffered(loaded));
             }
         }
         events
@@ -326,7 +358,7 @@ impl PlayerState {
     /// has none.
     fn await_frame(&self, size: Size) {
         if size.width > 0. && size.height > 0. {
-            self.awaits_frame.set(Some((Instant::now(), false)));
+            self.awaits_frame.set(Some((Instant::now(), 0)));
         }
     }
 
@@ -420,7 +452,7 @@ struct Player(Rc<PlayerState>);
 
 // SAFETY of the calls below: a controller stays on the thread that made it,
 // which `create` checked to be the main thread.
-impl VideoPlayerBackend for Player {
+impl MediaPlayerBackend for Player {
     fn picture(&self) -> VideoPicture {
         VideoPicture::Texture(external_texture(self.0.frames.clone()))
     }
@@ -490,6 +522,8 @@ struct FrameState {
     /// The one `texture` shows.
     shown: Option<Buffer>,
     texture: Option<GpuTexture>,
+    /// `texture`, if it holds a copy.
+    copied: Option<GpuTexture>,
 }
 
 impl Frames {
@@ -513,9 +547,14 @@ impl GpuTextureSource for Frames {
             }
         }
         if state.texture.is_none() {
-            let surface = CVPixelBufferGetIOSurface(Some(&state.shown.as_ref()?.0))?;
-            match gpu.open_io_surface(&surface) {
-                Ok(texture) => state.texture = Some(texture.with_alpha(TextureAlpha::Opaque)),
+            let kept = state.copied.take();
+            let shown = open_frame(gpu, &state.shown.as_ref()?.0, kept);
+            match shown {
+                Ok((texture, is_copy)) => {
+                    // Written again for the next frame, unlike a surface.
+                    state.copied = is_copy.then(|| texture.clone());
+                    state.texture = Some(texture);
+                }
                 Err(error) => tracing::warn!("cannot show a video frame: {error}"),
             }
         }
@@ -523,7 +562,59 @@ impl GpuTextureSource for Frames {
     }
 
     fn release(&self, _gpu: &GpuDevice) {
-        self.lock().texture = None;
+        let mut state = self.lock();
+        state.texture = None;
+        state.copied = None;
+    }
+}
+
+/// Shows the surface of a buffer, or a copy of its pixels where the GPU cannot
+/// use it, as in the iOS simulator. Tells whether it is a copy.
+fn open_frame(
+    gpu: &GpuDevice,
+    buffer: &CVPixelBuffer,
+    kept: Option<GpuTexture>,
+) -> Result<(GpuTexture, bool), GpuTextureError> {
+    if let Some(surface) = CVPixelBufferGetIOSurface(Some(buffer))
+        && let Ok(texture) = gpu.open_io_surface(&surface)
+    {
+        return Ok((texture.with_alpha(TextureAlpha::Opaque), false));
+    }
+    if kept.is_none() {
+        tracing::info!("the GPU cannot use the frames of a video, so they are copied");
+    }
+    let refused = || GpuTextureError::Rejected("the frame has no pixels".into());
+    let (width, height) = (
+        CVPixelBufferGetWidth(buffer),
+        CVPixelBufferGetHeight(buffer),
+    );
+    let stride = CVPixelBufferGetBytesPerRow(buffer);
+    let small = |length: usize| u32::try_from(length).map_err(|_| refused());
+    let read_only = CVPixelBufferLockFlags::ReadOnly;
+    // SAFETY: the pixels are read between a lock that succeeded and its
+    // unlock, and are `height` rows of `stride` bytes.
+    unsafe {
+        if CVPixelBufferLockBaseAddress(buffer, read_only) != kCVReturnSuccess {
+            return Err(refused());
+        }
+        let pixels = CVPixelBufferGetBaseAddress(buffer).cast::<u8>();
+        let texture = if pixels.is_null() {
+            Err(refused())
+        } else {
+            let pixels = std::slice::from_raw_parts(pixels, stride * height);
+            small(width).and_then(|width| {
+                super::upload_frame(
+                    gpu,
+                    kept,
+                    (width, small(height)?),
+                    TextureFormat::Bgra8Unorm,
+                    small(stride)?,
+                    pixels,
+                )
+            })
+        };
+        CVPixelBufferUnlockBaseAddress(buffer, read_only);
+        texture.map(|texture| (texture, true))
     }
 }
 

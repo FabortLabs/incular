@@ -1,4 +1,4 @@
-package dev.incular.video
+package dev.incular.media
 
 import android.content.Context
 import android.os.Handler
@@ -21,15 +21,15 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.incular.IncularNative
 
 /**
- * The players behind `VideoPlayerController`, called by `incular-android` (`src/shell/video.rs`) on
+ * The players behind `VideoPlayerController` and `AudioPlayer`, called by `incular-android` (`src/shell/media.rs`) on
  * the main thread. Times are milliseconds.
  */
-internal object VideoPlayers {
-    private val players = HashMap<Long, VideoPlayer>()
+internal object MediaPlayers {
+    private val players = HashMap<Long, MediaPlayer>()
 
     /** [headers] has a name and a value per line, in turn. */
-    @JvmStatic fun create(context: Context, id: Long, uri: String, headers: String, mimeType: String?, mixWithOthers: Boolean) {
-        players[id] = VideoPlayer(context, id, uri, headers, mimeType, mixWithOthers)
+    @JvmStatic fun create(context: Context, id: Long, uri: String, headers: String, mimeType: String?, mixWithOthers: Boolean, isVideo: Boolean) {
+        players[id] = MediaPlayer(context, id, uri, headers, mimeType, mixWithOthers, isVideo)
     }
 
     /** Where to draw the picture, [width] by [height] pixels large. */
@@ -63,23 +63,25 @@ internal object VideoPlayers {
         IncularNative.input?.keepScreenOn = players.values.any { it.player.isPlaying && it.hasPicture }
     }
 
-    /** [event] is one of [VideoPlayer]'s; it uses the other arguments as documented there. */
+    /** [event] is one of [MediaPlayer]'s; it uses the other arguments as documented there. */
     @JvmStatic external fun nativeEvent(id: Long, event: Int, time: Long, width: Int, height: Int, message: String?)
 }
 
 @OptIn(UnstableApi::class)
-private class VideoPlayer(
+private class MediaPlayer(
     context: Context,
     private val id: Long,
     uri: String,
     headers: String,
     mimeType: String?,
     mixWithOthers: Boolean,
+    isVideo: Boolean,
 ) : Player.Listener {
     val player: ExoPlayer
     var hasPicture = false
         private set
-    val picture = VideoTexture { VideoPlayers.nativeEvent(id, FRAME, 0, 0, 0, null) }
+    /** None for a sound. */
+    val picture = if (isVideo) VideoTexture { MediaPlayers.nativeEvent(id, FRAME, 0, 0, 0, null) } else null
 
     private val handler = Handler(Looper.getMainLooper())
     private val screen = context.resources.displayMetrics
@@ -102,11 +104,17 @@ private class VideoPlayer(
         player = ExoPlayer.Builder(context).setMediaSourceFactory(sources).build()
         val audio = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .setContentType(if (isVideo) C.AUDIO_CONTENT_TYPE_MOVIE else C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         player.setAudioAttributes(audio, !mixWithOthers)
         player.addListener(this)
-        player.setVideoSurface(picture.input)
+        if (picture != null) {
+            player.setVideoSurface(picture.input)
+        } else {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                .build()
+        }
         player.setMediaItem(MediaItem.Builder().setUri(uri).setMimeType(mimeType).build())
         player.prepare()
     }
@@ -114,12 +122,12 @@ private class VideoPlayer(
     fun release() {
         handler.removeCallbacksAndMessages(null)
         player.release()
-        picture.release()
+        picture?.release()
     }
 
     /** Posted, as the player may tell of a change while Rust is still in the call that made it. */
     private fun send(event: Int, time: Long = 0, width: Int = 0, height: Int = 0, message: String? = null) {
-        handler.post { VideoPlayers.nativeEvent(id, event, time, width, height, message) }
+        handler.post { MediaPlayers.nativeEvent(id, event, time, width, height, message) }
     }
 
     private fun reportPosition() {
@@ -160,7 +168,7 @@ private class VideoPlayer(
     override fun onVideoSizeChanged(size: VideoSize) {
         if (size.width > 0 && size.height > 0) {
             hasPicture = true
-            VideoPlayers.keepScreenOn()
+            MediaPlayers.keepScreenOn()
             val width = Math.round(size.width * size.pixelWidthHeightRatio)
             send(SIZE, time = maxOf(screen.widthPixels, screen.heightPixels).toLong(), width = width, height = size.height)
         }
@@ -173,7 +181,7 @@ private class VideoPlayer(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        VideoPlayers.keepScreenOn()
+        MediaPlayers.keepScreenOn()
         handler.removeCallbacks(report)
         if (isPlaying) handler.post(report) else if (initialized) reportPosition()
     }
@@ -194,7 +202,7 @@ private class VideoPlayer(
         }
     }
 
-    /** `Event` in `src/shell/video.rs`. */
+    /** `Event` in `src/shell/media.rs`. */
     private companion object {
         /** Ready to play, [time] long. */
         const val INITIALIZED = 0

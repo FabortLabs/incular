@@ -9,7 +9,7 @@ use incular_platform::{
 use incular_runtime::TokioHandle;
 use incular_runtime::{
     NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellRequest,
+    NativeApplicationShellRequest, UiDispatcher,
 };
 use incular_widgets::{NoopPlatformMenuDelegate, PlatformMenuDelegate};
 use std::{rc::Rc, sync::Arc};
@@ -62,6 +62,10 @@ pub trait DesktopPlatformServices {
         _wake: Arc<dyn Fn() + Send + Sync>,
     ) {
     }
+
+    /// Installs the system's video player, once, before the first window
+    /// opens. Players report from their threads through `dispatcher`.
+    fn install_media_player(&self, _dispatcher: UiDispatcher) {}
 
     /// Adjusts attributes for an application window before it is created,
     /// for example to bind a browser canvas. Transient popups use

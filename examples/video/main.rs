@@ -1,5 +1,5 @@
-//! A video from the network in the system's player: Media3 on Android, AVPlayer
-//! on iOS and macOS. Other systems have none, and the page says so.
+//! A video from the network in the system's player: Media3, AVPlayer, Windows'
+//! MediaPlayer, GStreamer or the browser, all behind one controller.
 //!
 //! Full screen is a flag here, not a route. A [`PopScope`] makes Android's Back
 //! leave it before it leaves the app.

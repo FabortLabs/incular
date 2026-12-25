@@ -5,7 +5,7 @@
 //! functions use Java's modified UTF-8, which encodes emoji as surrogate
 //! pairs that are not valid UTF-8.
 
-#[cfg(feature = "video")]
+#[cfg(feature = "media")]
 use jni_sys::jobject;
 use jni_sys::{
     JNI_OK, JNI_VERSION_1_6, JNIEnv, JNINativeMethod, JavaVM, jboolean, jbyteArray, jclass, jint,
@@ -55,10 +55,10 @@ pub(super) enum Arg<'a> {
     Str(&'a str),
     OptionalStr(Option<&'a str>),
     Bytes(&'a [u8]),
-    #[cfg(feature = "video")]
+    #[cfg(feature = "media")]
     Float(f32),
     /// A live reference.
-    #[cfg(feature = "video")]
+    #[cfg(feature = "media")]
     Object(jobject),
 }
 
@@ -116,7 +116,7 @@ impl JavaClass {
         true
     }
 
-    #[cfg(feature = "video")]
+    #[cfg(feature = "media")]
     pub(super) fn call_void(&self, name: &CStr, signature: &CStr, args: &[Arg<'_>]) {
         let _ = call(self, name, signature, args, Returns::Void);
     }
@@ -169,9 +169,9 @@ fn call(
                 Arg::Bool(value) => jvalue {
                     z: jboolean::from(value),
                 },
-                #[cfg(feature = "video")]
+                #[cfg(feature = "media")]
                 Arg::Float(value) => jvalue { f: value },
-                #[cfg(feature = "video")]
+                #[cfg(feature = "media")]
                 Arg::Object(value) => jvalue { l: value },
                 Arg::OptionalStr(None) => jvalue {
                     l: std::ptr::null_mut(),

@@ -29,7 +29,7 @@ Android platform integration for Incular.
   they panic on the first request. When the crate is in the dependency
   graph, `cargo incular build android` adds its Kotlin component to the generated
   Gradle project.
-- The `video` feature (`incular/video`) plays `VideoPlayerController`'s videos
+- The `media` feature (`incular/media`) plays videos and sounds
   with Media3's ExoPlayer, which `cargo incular build android` then adds. A GL
   thread turns the decoder's frames into RGB in an `ImageReader`, and the
   Vulkan renderer shows its hardware buffers without copying them. The OpenGL

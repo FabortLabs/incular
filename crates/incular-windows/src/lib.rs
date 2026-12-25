@@ -5,6 +5,8 @@ mod application_shell;
 mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
+#[cfg(all(feature = "media", target_os = "windows"))]
+mod media;
 #[cfg(target_os = "windows")]
 mod owned_windows;
 #[cfg(target_os = "windows")]
@@ -85,6 +87,11 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
             } else {
                 incular_platform::CapabilitySupport::Unsupported
             };
+    }
+
+    #[cfg(feature = "media")]
+    fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
+        media::install(dispatcher);
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {

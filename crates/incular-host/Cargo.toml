@@ -35,10 +35,10 @@ incular-platform = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-wgpu = { workspace = true }
+incular-widgets = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 block2 = { workspace = true, optional = true }
-incular-widgets = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
 objc2-av-foundation = { workspace = true, optional = true }
 objc2-core-foundation = { workspace = true, features = ["CFCGTypes"], optional = true }
@@ -48,8 +48,9 @@ objc2-foundation = { workspace = true, features = ["NSDictionary", "NSError", "N
 tracing = { workspace = true, optional = true }
 
 [features]
-# Plays `VideoPlayerController`'s videos with AVPlayer on macOS and iOS.
-video = [
+# What the shells' players of videos and sounds share: AVPlayer on
+# macOS and iOS, and the way of events between threads elsewhere.
+media = [
     "dep:block2",
     "dep:incular-widgets",
     "dep:objc2",

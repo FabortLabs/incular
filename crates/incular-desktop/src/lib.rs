@@ -403,6 +403,7 @@ pub fn run_application_with_services(
         .start_system_environment_watch(&|| application.tokio_handle(), environment_wake);
     #[cfg(target_arch = "wasm32")]
     platform_services.start_system_environment_watch(environment_wake);
+    platform_services.install_media_player(application.dispatcher());
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
         let _ = activation_proxy.send_event(RuntimeWakeEvent::ApplicationActivation(activation));

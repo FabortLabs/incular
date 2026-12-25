@@ -35,6 +35,8 @@ thiserror = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 incular-accessibility = { workspace = true }
 incular-platform = { workspace = true }
+incular-wgpu = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 winit = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
@@ -85,6 +87,16 @@ web-sys = { workspace = true, features = [
 # Disable it to ship only the fonts the application registers itself.
 default = ["default-font"]
 default-font = []
+# Plays videos and sounds in `<video>` elements.
+media = [
+    "dep:incular-wgpu",
+    "dep:tracing",
+    "web-sys/HtmlMediaElement",
+    "web-sys/HtmlVideoElement",
+    "web-sys/MediaError",
+    "web-sys/TimeRanges",
+    "web-sys/Url",
+]
 
 [package.metadata.docs.rs]
 all-features = true

@@ -27,7 +27,7 @@ or of the AppKit class its type names. One transparent layer per window holds
 them above the Metal layer and clips each to its slot. AppKit gives them the
 mouse and the keyboard.
 
-The `video` feature plays `VideoPlayerController`'s videos with `AVPlayer`.
+The `media` feature plays videos and sounds with `AVPlayer`.
 
 The adapter intentionally does not duplicate or source-include another
 platform crate's implementation.

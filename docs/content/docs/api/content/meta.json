@@ -16,6 +16,7 @@
     "image-providers",
     "texture",
     "video",
+    "audio",
     "icon"
   ]
 }

@@ -154,7 +154,9 @@ pub use toggleable::{
     DEFAULT_TOGGLE_REACTION_DURATION, Toggleable, ToggleablePainter, ToggleableRadialReaction,
     ToggleableState,
 };
+mod audio;
 mod deferred_localizations;
+mod media;
 mod unique_widget;
 mod utilities;
 mod video;
@@ -164,14 +166,15 @@ pub use deferred_localizations::{DeferredLocalizations, LocalizationCatalogFutur
 mod localizations_resolver;
 pub use localizations_resolver::LocalizationsResolver;
 mod widgets_localizations;
+pub use audio::AudioPlayer;
+pub use media::{
+    DurationRange, MediaError, MediaEvent, MediaEvents, MediaFormat, MediaInitialization,
+    MediaKind, MediaOptions, MediaPlayerBackend, MediaPlayerPlatform, MediaPlayerValue,
+    MediaRequest, MediaSource, VideoPicture, set_media_player_platform,
+};
 pub use undo_history::{UndoHistory, UndoHistoryOptions};
 pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
-pub use video::{
-    DurationRange, VideoEvent, VideoEvents, VideoFormat, VideoInitialization, VideoPicture,
-    VideoPlayer, VideoPlayerBackend, VideoPlayerController, VideoPlayerError, VideoPlayerOptions,
-    VideoPlayerPlatform, VideoPlayerRequest, VideoPlayerValue, VideoProgressColors,
-    VideoProgressIndicator, VideoSource, set_video_player_platform,
-};
+pub use video::{VideoPlayer, VideoPlayerController, VideoProgressColors, VideoProgressIndicator};
 pub use widget_state::{
     WidgetState, WidgetStateBorderSide, WidgetStateColor, WidgetStateDiagnostic, WidgetStateMapper,
     WidgetStateMouseCursor, WidgetStateOutlinedBorder, WidgetStateProperty, WidgetStatePropertyAll,

@@ -37,5 +37,5 @@ controls = ["incular/controls"]
 material = ["controls", "incular/material"]
 
 [dependencies]
-incular = { workspace = true, features = ["video"] }
+incular = { workspace = true, features = ["media"] }
 

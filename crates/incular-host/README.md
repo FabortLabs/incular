@@ -66,8 +66,10 @@ makes them (iOS and macOS). It turns `PlatformViewCommand`s into calls of a
 which part of a view shows. `NativeViewFactories` finds the factory of a view
 type.
 
-With the `video` feature, `install_video_player` plays the videos of
-`VideoPlayerController` with `AVPlayer` on iOS and macOS.
+With the `media` feature, `install_media_player` plays videos and sounds with
+`AVPlayer` on iOS and macOS. The players of the other systems use `MediaLink`,
+which takes events from their threads to the controller, and `MediaFile`, which
+keeps a sound from memory in a temporary file.
 
 Apart from that player, this crate has no Winit, raw-window-handle or
 operating-system dependency.

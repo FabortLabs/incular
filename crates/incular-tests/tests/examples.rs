@@ -5,6 +5,8 @@
 mod animation;
 #[path = "../../../examples/async_runtime/tests/example_tests.rs"]
 mod async_runtime;
+#[path = "../../../examples/audio/tests/example_tests.rs"]
+mod audio;
 #[path = "../../../examples/base_ui_controls/tests/example_tests.rs"]
 mod base_ui_controls;
 #[path = "../../../examples/canvas_layers/tests/example_tests.rs"]

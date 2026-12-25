@@ -533,10 +533,11 @@ pub mod prelude {
         ValueListenable, ValueListenableBuilder,
     };
     pub use incular_widgets::{
-        DurationRange, VideoEvent, VideoEvents, VideoFormat, VideoInitialization, VideoPicture,
-        VideoPlayer, VideoPlayerBackend, VideoPlayerController, VideoPlayerError,
-        VideoPlayerOptions, VideoPlayerPlatform, VideoPlayerRequest, VideoPlayerValue,
-        VideoProgressColors, VideoProgressIndicator, VideoSource, set_video_player_platform,
+        AudioPlayer, DurationRange, MediaError, MediaEvent, MediaEvents, MediaFormat,
+        MediaInitialization, MediaKind, MediaOptions, MediaPlayerBackend, MediaPlayerPlatform,
+        MediaPlayerValue, MediaRequest, MediaSource, VideoPicture, VideoPlayer,
+        VideoPlayerController, VideoProgressColors, VideoProgressIndicator,
+        set_media_player_platform,
     };
 }
 

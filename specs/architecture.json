@@ -517,9 +517,12 @@
       "owner": "Linux desktop entry and native services over the shared desktop host.",
       "support": "Desktop adapter; Linux runtime behavior requires Linux validation.",
       "allowed_dependencies": [
+        "incular-core",
         "incular-desktop",
+        "incular-host",
         "incular-platform",
         "incular-runtime",
+        "incular-wgpu",
         "incular-widgets"
       ],
       "path": "crates/incular-linux",
@@ -719,6 +722,7 @@
         "incular-platform",
         "incular-runtime",
         "incular-text",
+        "incular-wgpu",
         "incular-widgets"
       ],
       "path": "crates/incular-web",
@@ -772,8 +776,10 @@
         "incular-config",
         "incular-core",
         "incular-desktop",
+        "incular-host",
         "incular-platform",
         "incular-runtime",
+        "incular-wgpu",
         "incular-widgets"
       ],
       "path": "crates/incular-windows",

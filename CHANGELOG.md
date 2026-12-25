@@ -51,13 +51,20 @@ a version and date when publishing.
   that returns its content straight from `Application::new`. They did nothing
   there, so Android's Back left the app.
 - `VideoPlayerController`, `VideoPlayer` and `VideoProgressIndicator`: Flutter's
-  `video_player`. The new `video` feature of `incular` plays with Media3 on
-  Android and AVPlayer on iOS and macOS, and `set_video_player_platform` puts
-  your own player, such as FFmpeg or mpv, behind the same widgets on any system.
+  `video_player`. The new `media` feature of `incular` plays with each system's
+  own player: Media3 on Android, AVPlayer on iOS and macOS, `MediaPlayer` on
+  Windows, GStreamer on Linux and a `<video>` element on the web.
+  `set_media_player_platform` puts your own player, such as FFmpeg or mpv, behind
+  the same widgets.
+- `AudioPlayer` plays music and sound effects from an address, a file or memory,
+  with the same players.
 - Android apps are built against and target API level 36, which Media3 needs. The
   first build downloads the platform if the SDK lacks it, and Gradle has to be
   8.11.1 or newer. On tablets, Android 16 ignores the preferred orientations of
   such apps.
+- `cargo incular run android` replaces a copy of the app that was signed with
+  another key, such as another computer's debug key, as Flutter does. It failed
+  with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 - `cargo incular build android --release` builds a release. It ran Gradle's debug
   task, so the APK was debuggable, which makes Android check every JNI call and
   leave the Kotlin shell unoptimized. The release type also drops unused Kotlin

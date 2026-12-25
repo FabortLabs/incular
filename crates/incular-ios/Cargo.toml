@@ -44,8 +44,8 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [features]
-# Plays `VideoPlayerController`'s videos with AVPlayer.
-video = ["incular-host/video"]
+# Plays videos and sounds with AVPlayer.
+media = ["incular-host/media"]
 
 [package.metadata.docs.rs]
 all-features = true
