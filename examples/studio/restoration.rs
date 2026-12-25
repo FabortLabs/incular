@@ -26,16 +26,16 @@ pub struct RestorationData {
 impl Default for RestorationData {
     fn default() -> Self {
         Self {
-            sidebar_width: 260.0,
-            inspector_width: 280.0,
-            bottom_panel_height: 200.0,
+            sidebar_width: 232.0,
+            inspector_width: 248.0,
+            bottom_panel_height: 176.0,
             sidebar_visible: true,
             inspector_visible: true,
-            bottom_panel_visible: false,
+            bottom_panel_visible: true,
             active_tab_index: 0,
             theme_mode: "Dark".to_owned(),
             locale_code: "en-US".to_owned(),
-            editor_font_size: 14.0,
+            editor_font_size: 13.0,
             word_wrap: false,
             tab_size: 4,
             auto_save: true,

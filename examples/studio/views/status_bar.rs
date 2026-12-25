@@ -1,70 +1,82 @@
-//! Bottom status bar for Incular Studio.
+//! The bar under the panes: the project, the caret and the file format.
 
-use super::super::{localization::StudioLocale, state::StudioState, theme::StudioTheme};
+use super::super::{
+    highlight::Language,
+    icons,
+    state::{BottomTab, Severity},
+};
+use super::components::View;
 use incular::prelude::*;
 
 #[must_use]
-pub fn build_status_bar(state: &StudioState, theme: &StudioTheme, locale: &StudioLocale) -> Widget {
-    let strings = locale.strings();
-    let status_msg = state.status_message.get();
-    let doc = state.active_document();
-    let theme_mode = state.theme_mode.get();
-    let tab_size = state.settings.tab_size.get();
-
-    let (line, col) = doc.map_or((1, 1), |d| (d.cursor_line.get(), d.cursor_col.get()));
-
-    let left_items: Vec<Widget> = vec![
-        Text::new("⚡")
-            .style(TextStyle::new().font_size(11.0))
-            .into(),
-        SizedBox::new().width(4.0).into(),
-        Text::new(&status_msg)
-            .style(TextStyle::new().font_size(11.0).color(theme.text_secondary))
-            .into(),
-    ];
-    let status_left: Widget = Row::new(left_items)
-        .alignment(CrossAxisAlignment::Center)
-        .into();
-
-    let right_items: Vec<Widget> = vec![
-        Text::new(format!(
-            "{}: {line}, {}: {col}",
-            strings.line, strings.column
-        ))
-        .style(TextStyle::new().font_size(11.0).color(theme.text_secondary))
-        .into(),
-        SizedBox::new().width(12.0).into(),
-        Text::new(format!("Spaces: {tab_size}"))
-            .style(TextStyle::new().font_size(11.0).color(theme.text_secondary))
-            .into(),
-        SizedBox::new().width(12.0).into(),
-        Text::new("UTF-8")
-            .style(TextStyle::new().font_size(11.0).color(theme.text_secondary))
-            .into(),
-        SizedBox::new().width(12.0).into(),
-        Text::new(locale.code())
-            .style(TextStyle::new().font_size(11.0).color(theme.accent))
-            .into(),
-        SizedBox::new().width(12.0).into(),
-        Text::new(format!("{theme_mode:?}"))
-            .style(TextStyle::new().font_size(11.0).color(theme.text_muted))
-            .into(),
-    ];
-    let status_right: Widget = Row::new(right_items)
-        .alignment(CrossAxisAlignment::Center)
-        .into();
-
-    Container::new()
-        .height(24.0)
-        .padding(EdgeInsets::symmetric(8.0, 0.0))
-        .decoration(
-            BoxDecoration::new()
-                .color(theme.surface)
-                .border(Border::new(1.0, theme.border)),
+pub fn build(view: &View) -> Widget {
+    let state = &view.state;
+    let theme = &view.theme;
+    let count = |severity| {
+        let problems = state.problems.iter();
+        problems
+            .filter(|problem| problem.severity == severity)
+            .count()
+    };
+    let counter = |icon, severity| {
+        Widget::from(
+            Row::new([
+                icons::icon(icon, 13.0, theme.text_muted),
+                view.small(count(severity).to_string(), theme.text_secondary)
+                    .into(),
+            ])
+            .main_axis_size(MainAxisSize::Min)
+            .spacing(4.0),
         )
-        .child(
-            Row::new([status_left, Spacer::new().into(), status_right])
-                .alignment(CrossAxisAlignment::Center),
+    };
+    let problems = Row::new([
+        counter(icons::ALERT, Severity::Warning),
+        counter(icons::INFO, Severity::Info),
+    ])
+    .main_axis_size(MainAxisSize::Min)
+    .spacing(10.0);
+    let show = state.clone();
+    let mut items = vec![
+        icons::icon(icons::GIT_BRANCH, 13.0, theme.text_muted),
+        view.small("main", theme.text_secondary).into(),
+        view.row(problems, false, 22.0, move || {
+            show.show_panel(BottomTab::Problems);
+        }),
+        Spacer::new().into(),
+    ];
+    if let Some(document) = state.active_document() {
+        items.push(caret(view, document.caret.clone()));
+        if !view.compact {
+            items.extend(
+                [
+                    format!("{}: {}", view.strings.tab_size, state.tab_size.get()),
+                    "UTF-8".to_owned(),
+                    Language::of(&document.path).name().to_owned(),
+                ]
+                .map(|text| view.small(text, theme.text_secondary).into()),
+            );
+        }
+    }
+    items.push(view.small(view.locale.code(), theme.text_secondary).into());
+    Container::new()
+        .height(26.0)
+        .padding(EdgeInsets::symmetric(12.0, 0.0))
+        .color(theme.surface)
+        .child(Row::new(items).spacing(if view.compact { 6.0 } else { 14.0 }))
+        .into()
+}
+
+/// The caret position, which rebuilds alone while the caret moves.
+fn caret(view: &View, caret: Signal<(usize, usize)>) -> Widget {
+    let view = view.clone();
+    Builder::new(move |_| {
+        let (line, column) = caret.get();
+        let strings = &view.strings;
+        view.small(
+            format!("{} {line}, {} {column}", strings.line, strings.column),
+            view.theme.text_secondary,
         )
         .into()
+    })
+    .into()
 }

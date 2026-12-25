@@ -1,267 +1,178 @@
-//! Dockable bottom panel for Incular Studio containing Search, Problems, Output, and Canvas.
+//! The panel under the editor: problems, search, output and the canvas.
 
 use super::super::{
-    localization::StudioLocale,
-    state::{BottomTab, ProblemSeverity, SearchResult, StudioState},
-    theme::StudioTheme,
-    views::interactive_canvas::build_interactive_canvas,
+    icons,
+    state::{BottomTab, Severity},
 };
-use incular::controls::TextField;
-use incular::material::RawMaterialButton;
+use super::{components::View, interactive_canvas};
 use incular::prelude::*;
+use incular::widgets::EditableText;
+
+const ROW_HEIGHT: f32 = 26.0;
 
 #[must_use]
-pub fn build_bottom_panel(
-    state: &StudioState,
-    theme: &StudioTheme,
-    locale: &StudioLocale,
-) -> Widget {
-    let strings = locale.strings();
-    let current_tab = state.bottom_tab.get();
-    let bottom_tab_sig = state.bottom_tab.clone();
-
-    // Tab Headers
-    let make_tab_btn = |tab: BottomTab, label: &str| {
-        let is_active = current_tab == tab;
-        let tab_sig = bottom_tab_sig.clone();
-        RawMaterialButton::with_child(
-            Container::new()
-                .padding(EdgeInsets::symmetric(10.0, 4.0))
-                .decoration(
-                    BoxDecoration::new()
-                        .color(if is_active {
-                            theme.surface_elevated
-                        } else {
-                            Color::TRANSPARENT
-                        })
-                        .border_radius(BorderRadius::all(Radius::circular(4.0))),
-                )
-                .child(
-                    Text::new(label).style(
-                        TextStyle::new()
-                            .font_size(11.0)
-                            .font_weight(if is_active {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .color(if is_active {
-                                theme.accent
-                            } else {
-                                theme.text_secondary
-                            }),
-                    ),
-                ),
-        )
-        .on_click(move || {
-            tab_sig.set(tab);
-        })
-    };
-
-    let problems_count = state.problems.get().len();
-    let header_tabs: Vec<Widget> = vec![
-        make_tab_btn(BottomTab::Search, strings.search).into(),
-        SizedBox::new().width(4.0).into(),
-        make_tab_btn(
+pub fn build(view: &View) -> Widget {
+    let state = &view.state;
+    let strings = &view.strings;
+    let current = state.bottom_tab.get();
+    let tab = |tab, label: String| panel_tab(view, tab, label, tab == current);
+    let close = state.clone();
+    let tabs = Row::new([
+        tab(
             BottomTab::Problems,
-            &format!("{} ({problems_count})", strings.problems),
-        )
+            format!("{}  {}", strings.problems, state.problems.len()),
+        ),
+        tab(BottomTab::Search, strings.search.to_owned()),
+        tab(BottomTab::Output, strings.output.to_owned()),
+        tab(BottomTab::Canvas, strings.canvas_preview.to_owned()),
+    ])
+    .main_axis_size(MainAxisSize::Min)
+    .spacing(2.0);
+    let header = Row::new([
+        Expanded::new(Align::new(
+            AlignmentDirectional::CENTER_START,
+            SingleChildScrollView::new(SizedBox::new().height(36.0).child(tabs))
+                .scroll_direction(Axis::Horizontal),
+        ))
         .into(),
-        SizedBox::new().width(4.0).into(),
-        make_tab_btn(BottomTab::Output, strings.output).into(),
-        SizedBox::new().width(4.0).into(),
-        make_tab_btn(BottomTab::Canvas, strings.canvas_preview).into(),
-    ];
-    let header_bar = Container::new()
-        .height(30.0)
-        .padding(EdgeInsets::symmetric(6.0, 0.0))
-        .decoration(
-            BoxDecoration::new()
-                .color(theme.surface)
-                .border(Border::new(1.0, theme.border)),
-        )
-        .child(Row::new(header_tabs).alignment(CrossAxisAlignment::Center));
-
-    // Tab Contents
-    let body: Widget = match current_tab {
-        BottomTab::Search => build_search_view(state, theme, strings.search_placeholder),
-        BottomTab::Problems => build_problems_view(state, theme),
-        BottomTab::Output => build_output_view(state, theme),
-        BottomTab::Canvas => build_interactive_canvas(state, theme),
+        view.sized_icon_button(icons::CLOSE, 15.0, 24.0, "Close panel", false, move || {
+            close.bottom_panel_visible.set(false);
+        }),
+    ]);
+    let body = match current {
+        BottomTab::Problems => problems(view),
+        BottomTab::Search => search(view),
+        BottomTab::Output => output(view),
+        BottomTab::Canvas => interactive_canvas::build(view),
     };
-
-    let main_items: Vec<Widget> = vec![header_bar.into(), Expanded::new(body).into()];
-
     Container::new()
-        .color(theme.background)
-        .child(Column::new(main_items))
+        .color(view.theme.surface)
+        .child(
+            Column::new([
+                Widget::from(
+                    Container::new()
+                        .height(36.0)
+                        .padding(EdgeInsets::symmetric(8.0, 0.0))
+                        .child(header),
+                ),
+                Expanded::new(body).into(),
+            ])
+            .cross_axis_alignment(CrossAxisAlignment::Stretch),
+        )
         .into()
 }
 
-fn build_search_view(state: &StudioState, theme: &StudioTheme, placeholder: &str) -> Widget {
-    let query = state.search.query.get();
-    let results = state.search.results.get();
-    let query_sig = state.search.query.clone();
-    let results_sig = state.search.results.clone();
-    let docs = state.editor.documents.get();
-
-    let search_row_items: Vec<Widget> = vec![
-        Text::new("🔍")
-            .style(TextStyle::new().font_size(12.0))
-            .into(),
-        SizedBox::new().width(6.0).into(),
-        Expanded::new(
-            TextField::new(state.search.controller.clone())
-                .placeholder(placeholder)
-                .on_submit(move |new_q| {
-                    query_sig.set(new_q.clone());
-                    let lower = new_q.to_lowercase();
-                    let mut found = Vec::new();
-                    if !lower.is_empty() {
-                        for doc in &docs {
-                            let text = doc.controller.text();
-                            for (line_idx, line) in text.lines().enumerate() {
-                                if line.to_lowercase().contains(&lower) {
-                                    found.push(SearchResult {
-                                        file: doc.title.clone(),
-                                        line_number: line_idx + 1,
-                                        match_text: new_q.clone(),
-                                        preview: line.trim().to_owned(),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    results_sig.set(found);
-                }),
-        )
-        .into(),
-    ];
-
-    let search_input = Container::new()
-        .padding(EdgeInsets::symmetric(8.0, 4.0))
-        .decoration(
-            BoxDecoration::new()
-                .color(theme.surface_elevated)
-                .border(Border::new(1.0, theme.border))
-                .border_radius(BorderRadius::all(Radius::circular(4.0))),
-        )
-        .child(Row::new(search_row_items).alignment(CrossAxisAlignment::Center));
-
-    let total_results = results.len();
-    let results_list: Widget = if total_results == 0 {
-        Center::new(
-            Text::new(if query.is_empty() {
-                "Enter search term above"
-            } else {
-                "No matches found"
-            })
-            .style(TextStyle::new().font_size(12.0).color(theme.text_muted)),
-        )
-        .into()
+fn panel_tab(view: &View, tab: BottomTab, label: String, active: bool) -> Widget {
+    let state = view.state.clone();
+    let ink = if active {
+        view.theme.text_primary
     } else {
-        let theme_clone = theme.clone();
-        ListView::builder(total_results, move |idx| -> Widget {
-            let res = &results[idx];
-            let res_row_items: Vec<Widget> = vec![
-                Text::new(format!("{}:{}", res.file, res.line_number))
-                    .style(
-                        TextStyle::new()
-                            .font_size(11.0)
-                            .font_weight(FontWeight::BOLD)
-                            .color(theme_clone.accent),
-                    )
-                    .into(),
-                SizedBox::new().width(12.0).into(),
-                Expanded::new(
-                    Text::new(&res.preview).style(
-                        TextStyle::new()
-                            .font_size(11.0)
-                            .color(theme_clone.text_primary),
-                    ),
-                )
-                .into(),
-            ];
-
-            Container::new()
-                .padding(EdgeInsets::symmetric(8.0, 4.0))
-                .decoration(BoxDecoration::new().border(Border::new(1.0, theme_clone.divider)))
-                .child(Row::new(res_row_items).alignment(CrossAxisAlignment::Center))
-                .into()
-        })
-        .into()
+        view.theme.text_muted
     };
-
-    let search_panel_items: Vec<Widget> = vec![
-        search_input.into(),
-        SizedBox::new().height(6.0).into(),
-        Expanded::new(results_list).into(),
-    ];
-
-    Container::new()
-        .padding(EdgeInsets::all(8.0))
-        .child(Column::new(search_panel_items))
-        .into()
+    view.row(view.small(label, ink), active, 24.0, move || {
+        state.bottom_tab.set(tab);
+    })
 }
 
-fn build_problems_view(state: &StudioState, theme: &StudioTheme) -> Widget {
-    let problems = state.problems.get();
-    if problems.is_empty() {
-        return Center::new(
-            Text::new("No problems detected in workspace.")
-                .style(TextStyle::new().font_size(12.0).color(theme.text_muted)),
-        )
-        .into();
-    }
-
-    let theme_clone = theme.clone();
-    ListView::builder(problems.len(), move |idx| -> Widget {
-        let prob = &problems[idx];
-        let (icon, color) = match prob.severity {
-            ProblemSeverity::Error => ("❌", theme_clone.error),
-            ProblemSeverity::Warning => ("⚠️", theme_clone.warning),
-            ProblemSeverity::Info => ("ℹ️", theme_clone.info),
+fn problems(view: &View) -> Widget {
+    let count = view.state.problems.len();
+    let view = view.clone();
+    ListView::builder(count, move |index| {
+        let problem = &view.state.problems[index];
+        let (icon, color) = match problem.severity {
+            Severity::Warning => (icons::ALERT, view.theme.warning),
+            Severity::Info => (icons::INFO, view.theme.info),
         };
-
-        let prob_items: Vec<Widget> = vec![
-            Text::new(icon)
-                .style(TextStyle::new().font_size(11.0))
-                .into(),
-            SizedBox::new().width(6.0).into(),
-            Text::new(&prob.message)
-                .style(TextStyle::new().font_size(11.0).color(color))
-                .into(),
-            Spacer::new().into(),
-            Text::new(format!("{}:{}", prob.file, prob.line))
-                .style(
-                    TextStyle::new()
-                        .font_size(11.0)
-                        .color(theme_clone.text_muted),
-                )
-                .into(),
-        ];
-
-        Container::new()
-            .padding(EdgeInsets::symmetric(8.0, 4.0))
-            .child(Row::new(prob_items).alignment(CrossAxisAlignment::Center))
-            .into()
+        location_row(
+            &view,
+            icons::icon(icon, 15.0, color),
+            view.text(&problem.message, view.theme.text_primary),
+            &problem.path,
+            problem.line,
+        )
     })
+    .padding(EdgeInsets::only(8.0, 0.0, 8.0, 8.0))
     .into()
 }
 
-fn build_output_view(state: &StudioState, theme: &StudioTheme) -> Widget {
-    let lines = state.output_lines.get();
-    let text = lines.join("\n");
+/// A row that opens `path` at `line`.
+fn location_row(view: &View, icon: Widget, text: Text, path: &str, line: usize) -> Widget {
+    let location = view.small(format!("{path}:{line}"), view.theme.text_muted);
+    let content = Row::new([
+        icon,
+        Expanded::new(text).into(),
+        if view.compact {
+            SizedBox::shrink().into()
+        } else {
+            location.into()
+        },
+    ])
+    .spacing(10.0);
+    let state = view.state.clone();
+    let path = path.to_owned();
+    view.row(content, false, ROW_HEIGHT, move || {
+        state.open_at(&path, line);
+    })
+}
 
-    SingleChildScrollView::new(
-        Container::new().padding(EdgeInsets::all(8.0)).child(
-            Text::new(text).style(
-                TextStyle::new()
-                    .font_size(11.0)
-                    .line_height(Some(1.4))
-                    .color(theme.text_secondary),
-            ),
-        ),
-    )
+fn search(view: &View) -> Widget {
+    let state = &view.state;
+    let results = state.search_results.get();
+    let query = state.search_query.get();
+    let search = state.clone();
+    let input = view.field(
+        icons::SEARCH,
+        EditableText::new(state.search_input.clone())
+            .placeholder(view.strings.search_placeholder)
+            .focus_node(state.search_focus.clone())
+            .on_changed(move |query| search.search(query)),
+    );
+    let summary = match (query.is_empty(), results.len()) {
+        (true, _) => String::new(),
+        (false, 0) => view.strings.no_results.to_owned(),
+        (false, count) => format!("{count} lines"),
+    };
+    let row_view = view.clone();
+    let list = ListView::builder(results.len(), move |index| {
+        let result = &results[index];
+        let theme = &row_view.theme;
+        let line = row_view
+            .text(&result.preview, theme.text_primary)
+            .style(row_view.code_style(12.0, theme.text_primary));
+        location_row(
+            &row_view,
+            row_view.file_icon(&result.path, 15.0),
+            line,
+            &result.path,
+            result.line,
+        )
+    })
+    .padding(EdgeInsets::only(8.0, 4.0, 8.0, 8.0));
+    let header = Row::new([
+        Widget::from(Flexible::new(ConstrainedBox::new(
+            Constraints::new(0.0, 420.0, 0.0, f32::INFINITY),
+            input,
+        ))),
+        view.small(summary, view.theme.text_muted).into(),
+    ])
+    .spacing(12.0);
+    Column::new([
+        Widget::from(Padding::symmetric(12.0, 2.0, header)),
+        Expanded::new(list).into(),
+    ])
+    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+    .into()
+}
+
+fn output(view: &View) -> Widget {
+    let style = view
+        .code_style(12.0, view.theme.text_secondary)
+        .line_height_multiplier(1.7);
+    let log = Text::new(view.state.output.get().join("\n")).style(style);
+    SingleChildScrollView::new(Padding::symmetric(
+        16.0,
+        4.0,
+        Align::new(AlignmentDirectional::TOP_START, log).height_factor(1.0),
+    ))
     .into()
 }

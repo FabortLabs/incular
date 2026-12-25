@@ -1,178 +1,106 @@
-//! Virtualized file/project tree explorer for Incular Studio.
-//! Supports tens of thousands of logical nodes with bounded O(visible) materialization.
+//! The explorer: a lazy list over the project's folders and files.
+//!
+//! Only the visible rows are built, so it stays fast with 100,000 nodes
+//! (`INCULAR_STUDIO_STRESS_TREE=100000`).
 
-use super::super::{
-    localization::StudioLocale,
-    state::{DocumentTab, StudioState},
-    theme::StudioTheme,
-};
-use incular::material::RawMaterialButton;
+use super::super::{icons, state::StudioState};
+use super::components::View;
 use incular::prelude::*;
 
+const ROW_HEIGHT: f32 = 26.0;
+
 #[must_use]
-pub fn build_project_tree(
-    state: &StudioState,
-    theme: &StudioTheme,
-    locale: &StudioLocale,
-) -> Widget {
-    let strings = locale.strings();
-    let expanded = state.project.expanded_nodes.get();
-    let selected = state.project.selected_node.get();
-    let filter = state.project.filter_query.get().to_lowercase();
-    let all_nodes = state.project.nodes.clone();
-
-    // Compute visible flattened items based on expansion state and filter
-    let mut visible_indices: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while i < all_nodes.len() {
-        let node = &all_nodes[i];
-        let matches_filter = filter.is_empty() || node.name.to_lowercase().contains(&filter);
-
-        if matches_filter {
-            visible_indices.push(i);
-        }
-
-        // If it's a directory and not expanded and no filter active, skip its children
-        if node.is_dir && !expanded.contains(&node.id) && filter.is_empty() {
-            let current_depth = node.depth;
-            i += 1;
-            while i < all_nodes.len() && all_nodes[i].depth > current_depth {
-                i += 1;
-            }
-        } else {
-            i += 1;
-        }
-    }
-
-    let total_visible = visible_indices.len();
-    let expanded_sig = state.project.expanded_nodes.clone();
-    let selected_sig = state.project.selected_node.clone();
-    let documents_sig = state.editor.documents.clone();
-    let active_tab_sig = state.editor.active_tab_index.clone();
-    let theme_clone = theme.clone();
-
-    let tree_list = ListView::builder(total_visible, move |idx| {
-        let node_idx = visible_indices[idx];
-        let node = &all_nodes[node_idx];
-        let is_expanded = expanded.contains(&node.id);
-        let is_selected = selected.as_deref() == Some(&node.id);
-
-        let chevron = if node.is_dir {
-            if is_expanded { "▼ " } else { "▶ " }
-        } else {
-            "  "
-        };
-
-        let node_id = node.id.clone();
-        let node_name = node.name.clone();
-        let node_path = node.path.clone();
-        let is_dir = node.is_dir;
-
-        let expanded_sig_item = expanded_sig.clone();
-        let selected_sig_item = selected_sig.clone();
-        let docs_sig_item = documents_sig.clone();
-        let active_sig_item = active_tab_sig.clone();
-
-        let row_items: Vec<Widget> = vec![
-            SizedBox::new().width(node.depth as f32 * 14.0).into(),
-            Text::new(chevron)
-                .style(
-                    TextStyle::new()
-                        .font_size(10.0)
-                        .color(theme_clone.text_muted),
-                )
-                .into(),
-            Text::new(node.icon)
-                .style(TextStyle::new().font_size(13.0))
-                .into(),
-            SizedBox::new().width(6.0).into(),
-            Text::new(&node.name)
-                .style(TextStyle::new().font_size(13.0).color(if is_selected {
-                    theme_clone.accent
-                } else {
-                    theme_clone.text_primary
-                }))
-                .into(),
-        ];
-        let row_content = Row::new(row_items).alignment(CrossAxisAlignment::Center);
-
-        let item_container = Container::new()
-            .height(26.0)
-            .padding(EdgeInsets::symmetric(8.0, 2.0))
-            .decoration(
-                BoxDecoration::new()
-                    .color(if is_selected {
-                        theme_clone.surface_active
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .border_radius(BorderRadius::all(Radius::circular(4.0))),
-            )
-            .child(row_content);
-
-        let btn: Widget = RawMaterialButton::with_child(item_container)
-            .on_click(move || {
-                selected_sig_item.set(Some(node_id.clone()));
-                if is_dir {
-                    let mut exp = expanded_sig_item.get();
-                    if exp.contains(&node_id) {
-                        exp.remove(&node_id);
-                    } else {
-                        exp.insert(node_id.clone());
-                    }
-                    expanded_sig_item.set(exp);
-                } else {
-                    // Open in editor
-                    let mut docs = docs_sig_item.get();
-                    if let Some(pos) = docs.iter().position(|d| d.path == node_path) {
-                        active_sig_item.set(pos);
-                    } else {
-                        let new_doc = DocumentTab::new(
-                            &node_id,
-                            &node_name,
-                            &node_path,
-                            &format!(
-                                "// Contents of {}\n\npub fn {}() {{\n    // File loaded\n}}\n",
-                                node_path,
-                                node_name.replace('.', "_")
-                            ),
-                        );
-                        docs.push(new_doc);
-                        active_sig_item.set(docs.len() - 1);
-                        docs_sig_item.set(docs);
-                    }
-                }
-            })
-            .into();
-        btn
-    });
-
-    let header_label: Widget = Text::new(strings.project_tree)
-        .style(
-            TextStyle::new()
-                .font_size(11.0)
-                .font_weight(FontWeight::BOLD)
-                .color(theme.text_muted),
-        )
-        .into();
-
-    let total_nodes_count = state.project.nodes.len();
-    let header_items: Vec<Widget> = vec![
-        header_label,
-        Spacer::new().into(),
-        Text::new(format!("{total_nodes_count} nodes"))
-            .style(TextStyle::new().font_size(10.0).color(theme.text_muted))
-            .into(),
-    ];
-
+pub fn build(view: &View) -> Widget {
+    let state = &view.state;
+    let rows = visible_rows(state);
+    let count = rows.len();
+    let active = state.active_document().map(|document| document.path);
+    let row_view = view.clone();
+    let list = ListView::builder(count, move |index| {
+        build_row(&row_view, rows[index], active.as_deref())
+    })
+    .controller(state.tree_scroll.clone())
+    .padding(EdgeInsets::only(6.0, 0.0, 6.0, 8.0));
     let header = Container::new()
-        .padding(EdgeInsets::all(8.0))
-        .child(Row::new(header_items).alignment(CrossAxisAlignment::Center));
-
-    let tree_col: Vec<Widget> = vec![header.into(), Expanded::new(tree_list).into()];
-
+        .height(36.0)
+        .padding(EdgeInsets::symmetric(14.0, 0.0))
+        .child(Row::new([view.section_title(view.strings.project_tree)]));
     Container::new()
-        .color(theme.surface)
-        .child(Column::new(tree_col))
+        .color(view.theme.surface)
+        .child(Column::new([
+            Widget::from(header),
+            Expanded::new(list).into(),
+        ]))
         .into()
+}
+
+/// The indices of the nodes outside collapsed folders.
+fn visible_rows(state: &StudioState) -> Vec<usize> {
+    let collapsed = state.collapsed.get();
+    let mut rows = Vec::new();
+    let mut hidden_below = usize::MAX;
+    for (index, node) in state.nodes.iter().enumerate() {
+        if node.depth > hidden_below {
+            continue;
+        }
+        rows.push(index);
+        hidden_below = if node.is_dir && collapsed.contains(&node.path) {
+            node.depth
+        } else {
+            usize::MAX
+        };
+    }
+    rows
+}
+
+fn build_row(view: &View, index: usize, active: Option<&str>) -> Widget {
+    let theme = &view.theme;
+    let node = &view.state.nodes[index];
+    let selected = active == Some(&node.path);
+    let open = !view.state.collapsed.get().contains(&node.path);
+    let marker = |icon| icons::icon(icon, 14.0, theme.text_muted);
+    let (chevron, icon) = if node.is_dir {
+        let (chevron, folder) = if open {
+            (icons::CHEVRON_DOWN, icons::FOLDER_OPEN)
+        } else {
+            (icons::CHEVRON_RIGHT, icons::FOLDER)
+        };
+        (marker(chevron), icons::icon(folder, 16.0, theme.info))
+    } else {
+        (
+            SizedBox::new().width(14.0).into(),
+            view.file_icon(&node.path, 16.0),
+        )
+    };
+    let ink = if selected || node.is_dir {
+        theme.text_primary
+    } else {
+        theme.text_secondary
+    };
+    let content = Row::new([
+        SizedBox::new().width(node.depth as f32 * 12.0).into(),
+        chevron,
+        SizedBox::new().width(4.0).into(),
+        icon,
+        SizedBox::new().width(8.0).into(),
+        Expanded::new(view.text(&node.name, ink)).into(),
+    ]);
+
+    let state = view.state.clone();
+    let compact = view.compact;
+    view.row(content, selected, ROW_HEIGHT, move || {
+        let node = &state.nodes[index];
+        if node.is_dir {
+            state.collapsed.update(|collapsed| {
+                if !collapsed.remove(&node.path) {
+                    collapsed.insert(node.path.clone());
+                }
+            });
+        } else {
+            state.open(&node.path);
+            if compact {
+                state.sidebar_visible.set(false);
+            }
+        }
+    })
 }

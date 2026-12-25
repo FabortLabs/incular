@@ -1,8 +1,8 @@
 [workspace]
 # Every example is its own `cargo incular` app; `examples/tests` holds the
-# support code their scenarios share.
+# support code their scenarios share, `examples/ui` the look and the icons.
 members = ["crates/*", "tools/*", "examples/*", "harness/incular", "harness/phone", "harness/windows"]
-exclude = ["examples/tests", "vendor"]
+exclude = ["examples/tests", "examples/ui", "vendor"]
 resolver = "3"
 
 [profile.dev]
