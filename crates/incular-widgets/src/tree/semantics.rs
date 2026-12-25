@@ -6715,28 +6715,22 @@ pub(super) fn semantic_action_is_executable(
 }
 
 pub(super) fn widget_text(widget: &Widget) -> Option<String> {
-    // Fragments join with one space in tree order. The common single
-    // fragment is one clone with no scratch buffers.
-    fn gather(widget: &Widget, joined: &mut Option<String>) {
+    // Fragments join with one space in tree order, in one allocation.
+    fn gather<'a>(widget: &'a Widget, fragments: &mut smallvec::SmallVec<[&'a str; 8]>) {
         match widget.kind() {
-            WidgetKind::Text { text, .. } | WidgetKind::SelectableText { text, .. } => match joined
-            {
-                Some(joined) => {
-                    joined.push(' ');
-                    joined.push_str(text);
-                }
-                None => *joined = Some(text.clone()),
-            },
+            WidgetKind::Text { text, .. } | WidgetKind::SelectableText { text, .. } => {
+                fragments.push(text);
+            }
             _ => {
                 with_recursive_tree_stack(|| {
                     for child in widget.children_refs() {
-                        gather(child, joined);
+                        gather(child, fragments);
                     }
                 });
             }
         }
     }
-    let mut joined = None;
-    gather(widget, &mut joined);
-    joined
+    let mut fragments = smallvec::SmallVec::new();
+    gather(widget, &mut fragments);
+    (!fragments.is_empty()).then(|| fragments.join(" "))
 }

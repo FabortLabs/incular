@@ -225,6 +225,40 @@ mod button_tests {
     }
 
     #[test]
+    fn button_child_text_labels_every_build() {
+        let button = Widget::from(Button::with_child(incular_widgets::Column::new([
+            incular_widgets::Text::new("Fix the build"),
+            incular_widgets::Text::new("ISS-7"),
+        ])));
+        assert_eq!(
+            button.semantic_text().as_deref(),
+            Some("Fix the build ISS-7")
+        );
+        let themed = |theme| {
+            Widget::from(incular_widgets::Directionality::new(
+                incular_widgets::TextDirection::Ltr,
+                incular_controls::ControlThemeScope::new(theme, button.clone()),
+            ))
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(themed(ControlTheme::light())).expect("mount");
+        // The second theme builds the same button again.
+        for theme in [ControlTheme::light(), ControlTheme::dark()] {
+            tree.update(root, themed(theme)).expect("update");
+            tree.layout(Constraints::loose(Size::new(400.0, 300.0)))
+                .expect("layout");
+            tree.update_semantics();
+            assert!(
+                tree.semantics().iter().any(|(_, node)| {
+                    node.role == incular_semantics::Role::Button
+                        && node.label.as_deref() == Some("Fix the build ISS-7")
+                }),
+                "the button is announced by its text"
+            );
+        }
+    }
+
+    #[test]
     fn primary_button_has_no_decorative_default_border() {
         let mut tree = WidgetTree::new();
         let scope = super::mount_ltr(&mut tree, PrimaryButton::new("Save"));

@@ -215,9 +215,15 @@ pub enum ActionInkEvent {
 #[doc(hidden)]
 #[derive(Clone, Default)]
 pub struct ActionInteractionController {
-    state: Rc<Cell<ActionInteractionState>>,
+    surface: Rc<ActionInteraction>,
     revision: Rc<Cell<u64>>,
-    ink: Rc<std::cell::RefCell<Vec<ActionInkEvent>>>,
+}
+
+/// What an action surface tells its observers.
+#[derive(Default)]
+struct ActionInteraction {
+    state: Cell<ActionInteractionState>,
+    ink: std::cell::RefCell<Vec<ActionInkEvent>>,
 }
 
 impl ActionInteractionController {
@@ -228,7 +234,7 @@ impl ActionInteractionController {
 
     #[must_use]
     pub fn state(&self) -> ActionInteractionState {
-        self.state.get()
+        self.surface.state.get()
     }
 
     #[must_use]
@@ -239,16 +245,16 @@ impl ActionInteractionController {
     /// The ink events since the last call, oldest first.
     #[must_use]
     pub fn take_ink_events(&self) -> Vec<ActionInkEvent> {
-        std::mem::take(&mut *self.ink.borrow_mut())
+        std::mem::take(&mut *self.surface.ink.borrow_mut())
     }
 
     pub(crate) fn push_ink(&self, event: ActionInkEvent) {
-        self.ink.borrow_mut().push(event);
+        self.surface.ink.borrow_mut().push(event);
         self.revision.set(self.revision.get().wrapping_add(1));
     }
 
     pub(crate) fn update(&self, next: ActionInteractionState) {
-        if self.state.replace(next) != next {
+        if self.surface.state.replace(next) != next {
             self.revision.set(
                 self.revision
                     .get()
@@ -261,7 +267,7 @@ impl ActionInteractionController {
 
 impl PartialEq for ActionInteractionController {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.state, &other.state) && Rc::ptr_eq(&self.revision, &other.revision)
+        Rc::ptr_eq(&self.surface, &other.surface) && Rc::ptr_eq(&self.revision, &other.revision)
     }
 }
 
@@ -387,6 +393,13 @@ impl ActionSurface {
     #[must_use]
     pub fn on_click(self, callback: impl Fn() + 'static) -> Self {
         self.on_press(callback)
+    }
+
+    /// Like [`Self::on_click`] for a callback that is shared already.
+    #[must_use]
+    pub fn on_click_shared(mut self, callback: Rc<dyn Fn()>) -> Self {
+        self.callback = Some(callback);
+        self
     }
 
     #[must_use]

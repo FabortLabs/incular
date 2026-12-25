@@ -161,10 +161,23 @@ impl Button {
     /// moves over it.
     #[must_use]
     pub fn build_shared(self, theme: Rc<ControlTheme>) -> Widget {
-        Rc::new(self).build_retained(theme)
+        let semantic_label = self.semantic_label();
+        Rc::new(self).build_retained(theme, semantic_label)
     }
 
-    fn build_retained(self: &Rc<Self>, theme: Rc<ControlTheme>) -> Widget {
+    /// The label assistive technology reads: the button's own, or the text
+    /// in its child.
+    fn semantic_label(&self) -> Option<String> {
+        self.label
+            .clone()
+            .or_else(|| self.child.as_ref().and_then(Widget::semantic_text))
+    }
+
+    fn build_retained(
+        self: &Rc<Self>,
+        theme: Rc<ControlTheme>,
+        semantic_label: Option<String>,
+    ) -> Widget {
         let effective_enabled = self.enabled && !self.loading;
         let interaction = ActionInteractionController::new();
         let ink = InkFade::new(interaction.revision());
@@ -209,15 +222,10 @@ impl Button {
         if let Some(cb) = self.on_click.clone()
             && effective_enabled
         {
-            raw = raw.on_click(move || cb());
+            raw = raw.on_click_shared(cb);
         }
-        let semantic_label = self
-            .label
-            .clone()
-            .or_else(|| self.child.as_ref().and_then(Widget::semantic_text))
-            .unwrap_or_default();
         let mut semantics = ExplicitSemantics::new(SemanticRole::Button)
-            .label(semantic_label)
+            .label(semantic_label.unwrap_or_default())
             .state(SemanticState {
                 enabled: effective_enabled,
                 focusable: self.enabled || self.focusable_when_disabled || self.loading,
@@ -646,14 +654,18 @@ fn has_visible_border(border: &Border) -> bool {
 impl From<Button> for Widget {
     fn from(value: Button) -> Self {
         let value = Rc::new(value);
-        let semantic_label = value
-            .label
-            .clone()
-            .or_else(|| value.child.as_ref().and_then(Widget::semantic_text));
+        let semantic_label = value.semantic_label();
+        // Most buttons build once: the first build takes the label gathered
+        // here, a later one gathers it again.
+        let gathered = Cell::new(semantic_label.clone());
         let widget = Widget::from(incular_widgets::Builder::new(move |context| {
-            value.build_retained(crate::theme::current_control_theme(context))
+            let semantic_label = gathered.take().or_else(|| value.semantic_label());
+            value.build_retained(crate::theme::current_control_theme(context), semantic_label)
         }));
-        semantic_label.map_or(widget.clone(), |label| widget.accessibility_label(label))
+        match semantic_label {
+            Some(label) => widget.accessibility_label(label),
+            None => widget,
+        }
     }
 }
 

@@ -302,7 +302,7 @@ impl RawChip {
                     .disabled_color(Color::TRANSPARENT)
                     .enabled(self.enabled);
                 if self.enabled {
-                    action = action.on_click(move || callback());
+                    action = action.on_click_shared(callback);
                 }
                 action.into()
             } else {
@@ -365,7 +365,7 @@ impl RawChip {
             .enabled(self.enabled);
         if self.enabled {
             if let Some(callback) = self.on_pressed.clone() {
-                surface = surface.on_click(move || callback());
+                surface = surface.on_click_shared(callback);
             } else if let Some(callback) = self.on_selected.clone() {
                 let next = !self.selected;
                 surface = surface.on_click(move || callback(next));

@@ -448,7 +448,7 @@ impl ListTile {
             .enabled(self.enabled)
             .autofocus(self.autofocus && self.enabled);
         if let Some(callback) = self.on_tap.clone() {
-            surface = surface.on_click(move || callback());
+            surface = surface.on_click_shared(callback);
         }
         let raw: Widget = surface.into();
         let raw = if let Some(callback) = self.on_long_press.clone() {

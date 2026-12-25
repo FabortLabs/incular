@@ -119,7 +119,7 @@ impl From<InkWell> for Widget {
             .hover_color(value.overlay_color)
             .pressed_color(value.overlay_color);
         if let Some(callback) = value.on_tap {
-            surface = surface.on_click(move || callback());
+            surface = surface.on_click_shared(callback);
         }
         surface.into()
     }

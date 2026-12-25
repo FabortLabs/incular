@@ -215,7 +215,8 @@ impl ButtonSpec {
         }
 
         let mut widget = button.build_shared(controls_theme);
-        if let Some(label) = self.spoken_label() {
+        // The control says its own label.
+        if let Some(label) = &self.semantic_label {
             widget = widget.accessibility_label(label.clone());
         }
         match constraints {

@@ -1134,6 +1134,9 @@ a version and date when publishing.
   5% fewer; a page step, where every row changes, is unchanged
   (`benches/scroll_frame.rs`, callgrind).
 
+- A page of buttons with composed labels takes 12% fewer allocations to build:
+  the text in a button is gathered once and joined in one allocation.
+
 ## 0.1.6 — 2026-12-12
 
 This release adds custom `RenderBox` support, improves Flutter widget parity,

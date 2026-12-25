@@ -566,7 +566,7 @@ impl SimpleDialogOption {
         if let Some(callback) = self.on_pressed.clone()
             && self.enabled
         {
-            surface = surface.on_click(move || callback());
+            surface = surface.on_click_shared(callback);
         }
         let mut semantics = Semantics::new(surface)
             .role(SemanticRole::Button)
