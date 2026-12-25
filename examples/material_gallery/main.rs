@@ -488,9 +488,11 @@ fn text_fields(gallery: &Gallery, ui: &Ui) -> Widget {
         "Text fields",
         [
             TextField::new(gallery.project.clone())
+                .cursor_color(ui.colors.primary)
                 .input_decoration(InputDecoration::new().label("Project name"))
                 .into(),
             TextField::new(gallery.email.clone())
+                .cursor_color(ui.colors.primary)
                 .input_decoration(InputDecoration::new().hint("name@example.com"))
                 .into(),
         ],

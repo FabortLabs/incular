@@ -15,17 +15,19 @@
 pub mod icons;
 
 use incular::material::{
-    ColorScheme, ComponentThemeData, InputBorder, InputDecorationThemeData, Theme, ThemeData,
-    ThemeDataPatch,
+    ColorScheme, ComponentThemeData, InputBorder, InputDecorationThemeData, TextField,
+    TextFieldStyle, Theme, ThemeData, ThemeDataPatch,
 };
 use incular::prelude::*;
-use incular::widgets::IntrinsicHeight;
+use incular::widgets::{IntrinsicHeight, internal::TextEditingController};
 use std::rc::Rc;
 
 /// Overrides the system brightness with `light` or `dark`, for screenshots.
 const THEME_ENV: &str = "INCULAR_EXAMPLE_THEME";
 /// Windows narrower than this get phone margins and stacked rows.
 const COMPACT_WIDTH: f32 = 600.0;
+/// Two cards sit side by side when they have at least this much room.
+const PAIR_WIDTH: f32 = 680.0;
 
 /// Fills for diagrams and samples, readable under white text.
 pub const BLUE: Color = Color::rgba(43, 98, 227, 255);
@@ -182,19 +184,28 @@ impl Ui {
     }
 
     /// Two cards of the same height side by side, or one above the other when
-    /// the window is narrow.
+    /// there is little room.
     pub fn pair(&self, left: Widget, right: Widget) -> Widget {
-        if self.compact {
-            return Column::new([left, right])
+        let gap = if self.compact { 12.0 } else { 16.0 };
+        LayoutBuilder::new(move |_, space| {
+            let cards = [left.clone(), right.clone()];
+            if space.max_width() < PAIR_WIDTH {
+                return Column::new(cards)
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .spacing(gap)
+                    .into();
+            }
+            // Fixed widths rather than `Expanded`: `IntrinsicHeight` measures
+            // an expanded child that holds a button at the width of the row.
+            let width = (space.max_width() - gap) / 2.0;
+            let row = Row::new(cards.map(|card| SizedBox::new().width(width).child(card)))
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .spacing(12.0)
-                .into();
-        }
-        IntrinsicHeight::new(
-            Row::new([left, right].map(Expanded::new))
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .spacing(16.0),
-        )
+                .spacing(gap);
+            Align::new(Alignment::TOP_LEFT, IntrinsicHeight::new(row))
+                .height_factor(1.0)
+                .into()
+        })
         .into()
     }
 
@@ -213,6 +224,52 @@ impl Ui {
                     .border_radius(BorderRadius::circular(6.0)),
             )
             .child(self.text(text, 12.0, FontWeight::W500, ink))
+            .into()
+    }
+
+    /// A label at the start and its value at the end of a line.
+    pub fn fact(&self, label: impl Into<String>, value: impl Into<String>) -> Widget {
+        Row::new([
+            Expanded::new(self.muted(label)).into(),
+            Widget::from(self.strong(value)),
+        ])
+        .spacing(16.0)
+        .into()
+    }
+
+    /// A text field whose caret and border show the accent while it has focus.
+    pub fn field(&self, controller: &TextEditingController, focus: &FocusNode) -> TextField {
+        let border = if focus.has_focus() {
+            self.colors.primary
+        } else {
+            self.colors.outline
+        };
+        TextField::new(controller.clone())
+            .focus_node(focus.clone())
+            .cursor_color(self.colors.primary)
+            .decoration(TextFieldStyle {
+                border: Some(Border::new(1.0, border)),
+                border_radius: Some(8.0),
+                padding: Some(EdgeInsets::symmetric(4.0, 2.0)),
+                ..TextFieldStyle::default()
+            })
+    }
+
+    /// Buttons, tags or other small widgets that wrap onto further lines.
+    pub fn flow(&self, children: impl IntoIterator<Item = Widget>) -> Widget {
+        Wrap::new(children)
+            .spacing(8.0)
+            .run_spacing(8.0)
+            .cross_axis_alignment(WrapCrossAlignment::Center)
+            .into()
+    }
+
+    /// Widgets below each other, as wide as the column.
+    pub fn stack(&self, children: impl IntoIterator<Item = Widget>) -> Widget {
+        Column::new(children)
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .spacing(12.0)
             .into()
     }
 
