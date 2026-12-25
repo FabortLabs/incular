@@ -734,6 +734,12 @@ a version and date when publishing.
   and the GPU device open. The Counter example shows its window 12 ms earlier
   on a Linux machine with 119 fonts and a software GPU; before, reading them
   was 70% of the CPU work up to the first frame.
+- Switching pages in the Material gallery takes 4% fewer instructions and 12%
+  fewer allocations: inherited values are tracked without hash tables, Material
+  buttons and chips copy less, and render objects with equal paddings,
+  constraints, alignments and backgrounds share one configuration. The
+  renderer's share takes 17% fewer instructions, with half as many queue
+  writes and new bind groups.
 
 - Icons, checks and other shapes of a page that is opened again within ten
   seconds reuse the GPU mesh of the last visit. The renderer's share of
