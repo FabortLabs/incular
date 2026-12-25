@@ -10,6 +10,10 @@ a version and date when publishing.
   around them. `ControlIcon::icon` gives the bare `Icon`, and
   `ControlIcon::DropDown` is the triangle of a drop-down button.
 
+- `DropdownButton` and `DropdownMenu` show Flutter's 24 px drop-down
+  triangle, and a `DropdownButton` centers its value or hint beside it. Its
+  `style` also applies when it has an item height.
+
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
   open each kind: a dialog with a parent is modal and centered on it (a

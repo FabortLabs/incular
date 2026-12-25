@@ -1,0 +1,120 @@
+//! What widgets paint without any styling, compared with Flutter's
+//! Material 3 defaults.
+
+use incular_config::{Constraints, TextDirection};
+use incular_controls::ControlIcon;
+use incular_core::{Color, Offset, Rect, Size};
+use incular_material::{Card, ColorScheme, Theme, ThemeData};
+use incular_rendering::{Brush, PaintCommand};
+use incular_text::TextEditingController;
+use incular_widgets::{
+    Directionality, IconTheme, Row, SizedBox, Text, Widget, Wrap, internal::WidgetTree,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Text,
+    Icon,
+    Fill,
+    Border,
+}
+
+/// Everything `widget` paints in a 400 x 600 window with loose constraints,
+/// in window coordinates. A text's box is its advance width by its font size,
+/// above the baseline.
+fn painted(widget: impl Into<Widget>) -> Vec<(Kind, Color, Rect)> {
+    let themed = Theme::new(ThemeData::light(), widget);
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, themed).into())
+        .expect("mount");
+    tree.layout(Constraints::loose(Size::new(400., 600.)))
+        .expect("layout");
+    let solid = |brush: &Brush| match brush {
+        Brush::Solid(color) => *color,
+        _ => panic!("gradient"),
+    };
+    let mut stack = vec![Offset::ZERO];
+    let mut found = Vec::new();
+    for command in tree.paint().expanded().commands() {
+        let origin = *stack.last().unwrap();
+        let mut push = |kind, color, rect: Rect| {
+            found.push((
+                kind,
+                color,
+                Rect::from_origin_size(origin + rect.origin, rect.size),
+            ));
+        };
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                stack.push(transform.transform_point(origin));
+            }
+            PaintCommand::PopTransform => {
+                stack.pop();
+            }
+            PaintCommand::GlyphRun { run, color, .. } => {
+                let (first, last) = (run.glyphs.first(), run.glyphs.last());
+                if let (Some(first), Some(last)) = (first, last) {
+                    let size =
+                        Size::new(last.offset.x + last.advance - first.offset.x, run.font_size);
+                    // Glyph offsets point up from the run's origin.
+                    let top = Offset::new(
+                        run.origin.x + first.offset.x,
+                        run.origin.y - first.offset.y - run.font_size,
+                    );
+                    push(Kind::Text, *color, Rect::from_origin_size(top, size));
+                }
+            }
+            PaintCommand::FillPath { path, brush, .. } => {
+                push(Kind::Icon, solid(brush), path.bounds().expect("bounds"));
+            }
+            PaintCommand::RRect { rrect, brush } => push(Kind::Fill, solid(brush), rrect.rect),
+            PaintCommand::Rect { rect, color } => push(Kind::Fill, *color, *rect),
+            PaintCommand::Border { rrect, border } => push(Kind::Border, border.color, rrect.rect),
+            _ => {}
+        }
+    }
+    found
+}
+
+fn one(painted: &[(Kind, Color, Rect)], kind: Kind) -> (Color, Rect) {
+    painted
+        .iter()
+        .find(|(found, ..)| *found == kind)
+        .map(|&(_, color, rect)| (color, rect))
+        .unwrap_or_else(|| panic!("{kind:?} in {painted:?}"))
+}
+
+fn center_y(rect: Rect) -> f32 {
+    rect.origin.y + rect.size.height / 2.
+}
+
+fn right(rect: Rect) -> f32 {
+    rect.origin.x + rect.size.width
+}
+
+fn bottom(rect: Rect) -> f32 {
+    rect.origin.y + rect.size.height
+}
+
+fn scheme() -> ColorScheme {
+    ThemeData::light().core().color_scheme.clone()
+}
+
+#[test]
+fn a_dropdown_button_centers_its_hint_and_triangle() {
+    use incular_material::{DropdownButton, DropdownMenuItem};
+    let painted = painted(
+        DropdownButton::new([DropdownMenuItem::label("One").value(1)])
+            .hint(Text::new("Choose"))
+            .on_changed(|_| {}),
+    );
+    let (_, text) = one(&painted, Kind::Text);
+    let (color, arrow) = one(&painted, Kind::Icon);
+    // `Icons.arrow_drop_down` at 24 px covers 10 x 5.
+    assert_eq!(arrow.size, Size::new(10., 5.));
+    assert_eq!(color, scheme().on_surface_variant);
+    assert!((center_y(arrow) - 24.5).abs() < 1., "{painted:?}");
+    // The em box above the baseline sits a little below the line's center.
+    assert!((center_y(text) - 24.).abs() < 4., "{painted:?}");
+    assert!(right(arrow) < 200., "{painted:?}");
+}

@@ -9,12 +9,14 @@ use super::{
 use crate::inputs::{InputDecoration, InputDecorationThemeData};
 use crate::material_theme::MenuComponentThemes;
 use crate::{DropdownMenuCloseBehavior, TextField};
-use incular_config::{Alignment, CrossAxisAlignment, EdgeInsets};
+use incular_config::{Alignment, CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_controls::{ButtonStyle, ControlIcon, ControlTheme, current_control_theme};
 use incular_core::{Color, Size};
 use incular_text::TextEditingController;
 use incular_widgets::internal::ActionSurface;
-use incular_widgets::{Column, Container, Form, Row, SizedBox, Text, TransientPlacement, Widget};
+use incular_widgets::{
+    Align, Column, Expanded, Form, RotatedBox, Row, SizedBox, Text, TransientPlacement, Widget,
+};
 use typed_builder::TypedBuilder;
 
 type DropdownValidator<T> = Rc<dyn Fn(Option<&T>) -> Option<String> + 'static>;
@@ -120,7 +122,7 @@ pub struct DropdownButton<T> {
     menu_style: Option<MenuStyle>,
     #[builder(default, setter(strip_option))]
     padding: Option<EdgeInsets>,
-    #[builder(default = Alignment::TOP_LEFT)]
+    #[builder(default = Alignment::CENTER_LEFT)]
     alignment: Alignment,
     #[builder(default)]
     autofocus: bool,
@@ -270,25 +272,32 @@ impl<T: Clone + PartialEq + 'static> From<DropdownButton<T>> for Widget {
                 .or_else(|| value.hint.clone())
                 .or_else(|| value.disabled_hint.clone())
                 .unwrap_or_else(|| Text::new("Select").into());
-            let mut selected_widget =
-                Container::with_child(selected_widget).alignment(value.alignment);
-            if value.is_expanded {
+            // Flutter aligns the value within an `IndexedStack` as tall as it
+            // needs, which the row then centers beside the arrow.
+            let selected_widget = Align::new(value.alignment, selected_widget).height_factor(1.0);
+            let selected_widget: Widget = if value.is_expanded {
                 // An expanded dropdown consumes the width offered by its parent;
                 // the menu itself keeps its independent width/height constraints.
-                selected_widget = selected_widget.width(f32::INFINITY);
-            }
-            let mut content =
-                Row::new([selected_widget]).cross_axis_alignment(CrossAxisAlignment::Center);
-            if let Some(icon) = value.icon.clone() {
-                content = Row::new([content.into(), icon]).spacing(8.0);
+                Expanded::new(selected_widget).into()
             } else {
-                content = Row::new([
-                    content.into(),
-                    ControlIcon::ChevronDown
-                        .widget(20.0, current_control_theme(context).colors.foreground),
-                ])
-                .spacing(8.0);
-            }
+                selected_widget.width_factor(1.0).into()
+            };
+            // Flutter's `_DropdownButtonState.build`: the value and the 24 px
+            // `Icons.arrow_drop_down` side by side, as wide as they need.
+            let icon = value.icon.clone().unwrap_or_else(|| {
+                let colors = &current_control_theme(context).colors;
+                ControlIcon::DropDown.widget(
+                    24.0,
+                    if enabled {
+                        colors.foreground_muted
+                    } else {
+                        colors.foreground_disabled
+                    },
+                )
+            });
+            let content = Row::new([selected_widget, icon])
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Center);
             let mut popup = PopupMenuButton::from_items(value.items.clone())
                 .child(content)
                 .enabled(enabled)
@@ -317,9 +326,16 @@ impl<T: Clone + PartialEq + 'static> From<DropdownButton<T>> for Widget {
             menu_style.menu_width = value.menu_width;
             menu_style.menu_max_height = value.menu_max_height;
             if let Some(height) = value.item_height {
-                let mut item_style = ButtonStyle::new().height(height);
+                // `titleMedium`, the text style of `_DropdownButtonState`.
+                let text_style = current_control_theme(context).typography.body.clone();
+                let mut item_style = ButtonStyle::new()
+                    .height(height)
+                    .text_style(text_style.font_size(16.0));
                 if value.is_dense {
                     item_style = item_style.padding(EdgeInsets::symmetric(8.0, 2.0));
+                }
+                if let Some(style) = &value.style {
+                    item_style = item_style.merge(style);
                 }
                 popup = popup.menu_style(menu_style).style(item_style);
             } else {
@@ -871,15 +887,16 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         if let Some(icon) = self.leading_icon.clone() {
             decoration = decoration.prefix_icon(icon);
         }
+        // `_DropdownMenuState.build`: `Icons.arrow_drop_down`, or
+        // `arrow_drop_up` (the same triangle turned over) while open.
+        let drop_down_icon = || ControlIcon::DropDown.widget(24.0, theme.colors.foreground_muted);
         let trailing = if open.get() {
             self.selected_trailing_icon
                 .clone()
                 .or_else(|| self.trailing_icon.clone())
-                .unwrap_or_else(|| ControlIcon::ChevronUp.widget(20.0, theme.colors.foreground))
+                .unwrap_or_else(|| RotatedBox::new(2, drop_down_icon()).into())
         } else {
-            self.trailing_icon
-                .clone()
-                .unwrap_or_else(|| ControlIcon::ChevronDown.widget(20.0, theme.colors.foreground))
+            self.trailing_icon.clone().unwrap_or_else(drop_down_icon)
         };
         if self.show_trailing_icon {
             decoration = decoration.suffix_icon(trailing);

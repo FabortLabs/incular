@@ -105,7 +105,7 @@ fn a_dropdown_button_opens_with_limits_on_its_menu() {
     .menu_max_height(60.)
     .on_changed(|_| {});
     let mut runtime = mount(button);
-    click(&mut runtime, Offset::new(20., 15.));
+    click(&mut runtime, Offset::new(200., 15.));
     let menu = runtime
         .tree()
         .semantics()
@@ -189,7 +189,7 @@ fn an_animation_beside_an_open_menu_leaves_the_menu_unchanged() {
         incular_material::CircularProgressIndicator::new().into(),
     ]);
     let mut runtime = mount(page);
-    click(&mut runtime, Offset::new(20., 15.));
+    click(&mut runtime, Offset::new(200., 15.));
     assert!(shows(&runtime, "Entry 1"));
     let mut now = std::time::Instant::now();
     let mut split = |runtime: &mut Runtime| -> (DisplayList, DisplayList) {
