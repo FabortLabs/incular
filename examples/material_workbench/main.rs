@@ -6,15 +6,15 @@
 
 use incular::material::{
     AlertDialog, AppBar, CheckboxListTile, Drawer, ElevatedButton, FilledButton,
-    FloatingActionButton, IconButton, InputDecoration, MaterialApp, MenuAnchor, MenuController,
-    MenuItemButton, NavigationBar, NavigationDestination, NavigationDrawer,
-    NavigationDrawerDestination, RangeSlider, RangeValues, Scaffold, ScaffoldMessenger,
-    ScaffoldMessengerController, Slider, SnackBar, SnackBarAction, SubmenuButton, SwitchListTile,
-    Tab, TabBar, TabBarView, TabController, TextField, ThemeMode,
+    FloatingActionButton, IconButton, Icons, InputDecoration, MaterialApp, MaterialIcon,
+    MenuAnchor, MenuController, MenuItemButton, NavigationBar, NavigationDestination,
+    NavigationDrawer, NavigationDrawerDestination, RangeSlider, RangeValues, Scaffold,
+    ScaffoldMessenger, ScaffoldMessengerController, Slider, SnackBar, SnackBarAction,
+    SubmenuButton, SwitchListTile, Tab, TabBar, TabBarView, TabController, TextField, ThemeMode,
 };
 use incular::prelude::*;
 use std::{rc::Rc, time::Duration};
-use ui::{Ui, icons};
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
@@ -26,10 +26,10 @@ mod ui;
 /// Windows at least this wide show the cards in two columns.
 const TWO_COLUMNS: f32 = 820.0;
 
-const PLACES: [(&str, &str); 3] = [
-    ("Home", icons::HOME),
-    ("Search", icons::SEARCH),
-    ("Settings", icons::SETTINGS),
+const PLACES: [(&str, MaterialIcon, MaterialIcon); 3] = [
+    ("Home", Icons::HOME_OUTLINED, Icons::HOME),
+    ("Search", Icons::SEARCH_OUTLINED, Icons::SEARCH),
+    ("Settings", Icons::SETTINGS_OUTLINED, Icons::SETTINGS),
 ];
 
 struct Workbench {
@@ -87,16 +87,19 @@ impl Workbench {
 
         let dark = ui.is_dark();
         let mode = self.dark.clone();
-        let toggle =
-            IconButton::with_child(icons::themed(if dark { icons::SUN } else { icons::MOON }))
-                .tooltip(if dark {
-                    "Use light theme"
-                } else {
-                    "Use dark theme"
-                })
-                .on_click(move || {
-                    mode.set(Some(!dark));
-                });
+        let toggle = IconButton::new(if dark {
+            Icons::LIGHT_MODE
+        } else {
+            Icons::DARK_MODE
+        })
+        .tooltip(if dark {
+            "Use light theme"
+        } else {
+            "Use dark theme"
+        })
+        .on_click(move || {
+            mode.set(Some(!dark));
+        });
         let drawer = self.drawer_open.clone();
         let app_bar = AppBar::new(
             Text::new("Workbench").style(
@@ -107,7 +110,7 @@ impl Workbench {
         )
         .center_title(false)
         .leading(
-            IconButton::with_child(icons::themed(icons::MENU))
+            IconButton::new(Icons::MENU)
                 .tooltip("Open drawer")
                 .on_click(move || {
                     drawer.set(true);
@@ -237,9 +240,8 @@ impl Workbench {
     }
 
     fn project(&self, ui: &Ui) -> Widget {
-        let places = PLACES.map(|(label, icon)| {
-            NavigationDestination::new(icons::themed(icon), label)
-                .selected_icon(icons::themed(icon).brush(ui.colors.primary))
+        let places = PLACES.map(|(label, icon, selected)| {
+            NavigationDestination::new(icon, label).selected_icon(selected)
         });
         ui.section(
             "Form and navigation",
@@ -259,9 +261,8 @@ impl Workbench {
 
     /// `page` with the drawer that slides over it.
     fn drawer(&self, ui: &Ui, page: Widget) -> Widget {
-        let places = PLACES.map(|(label, icon)| {
-            NavigationDrawerDestination::new(icons::themed(icon), label)
-                .selected_icon(icons::themed(icon).brush(ui.colors.primary))
+        let places = PLACES.map(|(label, icon, selected)| {
+            NavigationDrawerDestination::new(icon, label).selected_icon(selected)
         });
         Drawer::new()
             .open(self.drawer_open.get())

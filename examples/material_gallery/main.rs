@@ -7,17 +7,18 @@
 use incular::material::{
     ActionChip, AlertDialog, AppBar, Badge, Card, CheckboxListTile, ChoiceChip,
     CircularProgressIndicator, DropdownButton, DropdownMenuItem, ElevatedButton, FilledButton,
-    FilterChip, FloatingActionButton, IconButton, InputChip, InputDecoration,
-    LinearProgressIndicator, ListTile, MaterialApp, MenuAnchor, MenuController, MenuItemButton,
-    NavigationBar, NavigationDestination, NavigationDrawer, NavigationDrawerDestination,
-    NavigationRail, NavigationRailDestination, OutlinedButton, PopupMenuButton, PopupMenuItem,
-    RadioListTile, RangeSlider, RangeValues, Scaffold, ScaffoldMessenger,
-    ScaffoldMessengerController, Slider, SnackBar, SnackBarAction, SwitchListTile, Tab, TabBar,
-    TabBarView, TabController, TextButton, TextField, ThemeMode, Tooltip,
+    FilterChip, FloatingActionButton, IconButton, Icons, InputChip, InputDecoration,
+    LinearProgressIndicator, ListTile, MaterialApp, MaterialIcon, MenuAnchor, MenuController,
+    MenuItemButton, NavigationBar, NavigationDestination, NavigationDrawer,
+    NavigationDrawerDestination, NavigationRail, NavigationRailDestination, OutlinedButton,
+    PopupMenuButton, PopupMenuItem, RadioListTile, RangeSlider, RangeValues, Scaffold,
+    ScaffoldMessenger, ScaffoldMessengerController, Slider, SnackBar, SnackBarAction,
+    SwitchListTile, Tab, TabBar, TabBarView, TabController, TextButton, TextField, ThemeMode,
+    Tooltip,
 };
 use incular::prelude::*;
 use std::rc::Rc;
-use ui::{Ui, icons};
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
@@ -29,12 +30,16 @@ mod ui;
 /// Windows at least this wide show the cards in two columns.
 const TWO_COLUMNS: f32 = 940.0;
 
-const GROUPS: [(&str, &str); 5] = [
-    ("All", icons::GRID),
-    ("Actions", icons::BOLT),
-    ("Selection", icons::CIRCLE_CHECK),
-    ("Inputs", icons::EDIT),
-    ("Navigation", icons::MENU),
+const GROUPS: [(&str, MaterialIcon, MaterialIcon); 5] = [
+    ("All", Icons::GRID_VIEW_OUTLINED, Icons::GRID_VIEW),
+    ("Actions", Icons::BOLT_OUTLINED, Icons::BOLT),
+    (
+        "Selection",
+        Icons::CHECK_CIRCLE_OUTLINED,
+        Icons::CHECK_CIRCLE,
+    ),
+    ("Inputs", Icons::EDIT_OUTLINED, Icons::EDIT),
+    ("Navigation", Icons::MENU_OUTLINED, Icons::MENU),
 ];
 
 #[derive(Clone)]
@@ -149,8 +154,8 @@ fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
         (3, sliders(gallery, ui)),
         (4, tabs(gallery, ui)),
         (3, menus(gallery)),
-        (4, navigation_bar(gallery, ui)),
-        (4, navigation_drawer(gallery, ui)),
+        (4, navigation_bar(gallery)),
+        (4, navigation_drawer(gallery)),
     ]
     .into_iter()
     .filter(|(of, _)| group == 0 || group == *of)
@@ -180,17 +185,21 @@ fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
     let body: Widget = if ui.compact {
         scroll.into()
     } else {
-        Row::new([rail(gallery, ui, group), Expanded::new(scroll).into()])
+        Row::new([rail(gallery, group), Expanded::new(scroll).into()])
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .into()
     };
 
     let mode = gallery.dark.clone();
-    let toggle = IconButton::with_child(icons::themed(if dark { icons::SUN } else { icons::MOON }))
-        .tooltip(if dark { "Light theme" } else { "Dark theme" })
-        .on_click(move || {
-            mode.set(Some(!dark));
-        });
+    let toggle = IconButton::new(if dark {
+        Icons::LIGHT_MODE
+    } else {
+        Icons::DARK_MODE
+    })
+    .tooltip(if dark { "Light theme" } else { "Dark theme" })
+    .on_click(move || {
+        mode.set(Some(!dark));
+    });
     let created = gallery.clone();
     let mut scaffold = Scaffold::new(body)
         .app_bar(
@@ -205,7 +214,7 @@ fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
             .action(toggle),
         )
         .floating_action_button(
-            FloatingActionButton::new(icons::themed(icons::PLUS))
+            FloatingActionButton::new(Icons::ADD)
                 .tooltip("Create")
                 .on_click(move || created.say("Project created")),
         );
@@ -222,10 +231,9 @@ fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
     Stack::new(layers).into()
 }
 
-fn rail(gallery: &Gallery, ui: &Ui, group: usize) -> Widget {
-    NavigationRail::new(GROUPS.map(|(label, icon)| {
-        NavigationRailDestination::new(icons::themed(icon), label)
-            .selected_icon(icons::themed(icon).brush(ui.colors.primary))
+fn rail(gallery: &Gallery, group: usize) -> Widget {
+    NavigationRail::new(GROUPS.map(|(label, icon, selected)| {
+        NavigationRailDestination::new(icon, label).selected_icon(selected)
     }))
     .extended(true)
     .min_extended_width(164.0)
@@ -291,33 +299,33 @@ fn buttons(gallery: &Gallery) -> Widget {
                     .into(),
             ]),
             wrap([
-                FilledButton::icon(icons::themed(icons::SEND), "Send")
+                FilledButton::icon(Icons::SEND, "Send")
                     .on_click(say("Message sent"))
                     .into(),
-                FilledButton::tonal_icon(icons::themed(icons::DOWNLOAD), "Download")
+                FilledButton::tonal_icon(Icons::DOWNLOAD, "Download")
                     .on_click(say("Download started"))
                     .into(),
                 TextButton::new("Text").on_click(say("Text button")).into(),
             ]),
             wrap([
                 Widget::from(
-                    FloatingActionButton::small(icons::themed(icons::PLUS))
+                    FloatingActionButton::small(Icons::ADD)
                         .tooltip("Add item")
                         .on_click(say("Item added")),
                 ),
-                FloatingActionButton::new(icons::themed(icons::EDIT))
+                FloatingActionButton::new(Icons::EDIT)
                     .tooltip("Edit")
                     .on_click(say("Editing"))
                     .into(),
-                IconButton::with_child(icons::themed(icons::HEART))
+                IconButton::new(Icons::FAVORITE_BORDER)
                     .tooltip("Favorite")
                     .on_click(say("Added to favorites"))
                     .into(),
-                IconButton::with_child(icons::themed(icons::SHARE))
+                IconButton::new(Icons::SHARE)
                     .tooltip("Share")
                     .on_click(say("Link copied"))
                     .into(),
-                IconButton::with_child(icons::themed(icons::MORE))
+                IconButton::new(Icons::MORE_VERT)
                     .tooltip("More")
                     .on_click(say("No more actions"))
                     .into(),
@@ -413,9 +421,9 @@ fn progress(gallery: &Gallery, ui: &Ui) -> Widget {
             .into(),
             ui.divider(),
             ListTile::new(Text::new("Material list tile"))
-                .leading(icons::themed(icons::IMAGE))
+                .leading(Icons::IMAGE_OUTLINED)
                 .subtitle(Text::new("Updated 5 minutes ago"))
-                .trailing(icons::themed(icons::CHEVRON_RIGHT))
+                .trailing(Icons::CHEVRON_RIGHT)
                 .on_tap(move || opened.say("List tile"))
                 .into(),
         ],
@@ -515,7 +523,7 @@ fn feedback(gallery: &Gallery, ui: &Ui) -> Widget {
             Tooltip::new("Three unread messages", {
                 Badge::new("3").child(Padding::all(
                     6.0,
-                    icons::icon(icons::MAIL, 22.0, ui.colors.on_surface_variant),
+                    Icon::new(Icons::MAIL_OUTLINED).brush(ui.colors.on_surface_variant),
                 ))
             })
             .into(),
@@ -575,16 +583,15 @@ fn tabs(gallery: &Gallery, ui: &Ui) -> Widget {
     )
 }
 
-const PAGES: [(&str, &str); 3] = [
-    ("Home", icons::HOME),
-    ("Saved", icons::BOOKMARK),
-    ("Account", icons::USER),
+const PAGES: [(&str, MaterialIcon, MaterialIcon); 3] = [
+    ("Home", Icons::HOME_OUTLINED, Icons::HOME),
+    ("Saved", Icons::BOOKMARK_OUTLINED, Icons::BOOKMARK),
+    ("Account", Icons::PERSON_OUTLINED, Icons::PERSON),
 ];
 
-fn navigation_bar(gallery: &Gallery, ui: &Ui) -> Widget {
-    let destinations = PAGES.map(|(label, icon)| {
-        NavigationDestination::new(icons::themed(icon), label)
-            .selected_icon(icons::themed(icon).brush(ui.colors.primary))
+fn navigation_bar(gallery: &Gallery) -> Widget {
+    let destinations = PAGES.map(|(label, icon, selected)| {
+        NavigationDestination::new(icon, label).selected_icon(selected)
     });
     card(
         "Navigation bar",
@@ -595,10 +602,9 @@ fn navigation_bar(gallery: &Gallery, ui: &Ui) -> Widget {
     )
 }
 
-fn navigation_drawer(gallery: &Gallery, ui: &Ui) -> Widget {
-    let destinations = PAGES.map(|(label, icon)| {
-        NavigationDrawerDestination::new(icons::themed(icon), label)
-            .selected_icon(icons::themed(icon).brush(ui.colors.primary))
+fn navigation_drawer(gallery: &Gallery) -> Widget {
+    let destinations = PAGES.map(|(label, icon, selected)| {
+        NavigationDrawerDestination::new(icon, label).selected_icon(selected)
     });
     let drawer = NavigationDrawer::new(destinations)
         .width(280.0)
