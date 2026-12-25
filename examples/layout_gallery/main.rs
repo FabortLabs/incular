@@ -1,197 +1,158 @@
-//! A visual gallery for the retained layout primitives.
+//! The layout widgets, each in a card with a real use for it.
+
 use incular::prelude::*;
-use incular::widgets::internal::ScrollView;
-
-const SURFACE: Color = DEMO_SURFACE;
-const MUTED: Color = DEMO_MUTED;
-
-fn text(value: impl Into<String>, size: f32, color: Color) -> Widget {
-    Text::new(value)
-        .style(TextStyle {
-            inherit: false,
-            size,
-            color,
-            ..TextStyle::default()
-        })
-        .into()
-}
-
-fn heading(value: &str) -> Widget {
-    Padding::all(8., text(value, 20., Color::WHITE)).into()
-}
-
-fn card(child: impl Into<Widget>) -> Widget {
-    DecoratedBox::new(Padding::all(12., child))
-        .background(SURFACE)
-        .border(Border::new(1., DEMO_BORDER))
-        .radius(10.)
-        .into()
-}
-
-fn chip(label: &str, color: Color) -> Widget {
-    DecoratedBox::new(Padding::all(8., text(label, 15., Color::WHITE)))
-        .background(color)
-        .radius(14.)
-        .into()
-}
-
-// Local lagoon palette.
-const DEMO_CANVAS: Color = Color::rgba(14, 32, 33, 255);
-const DEMO_SURFACE: Color = Color::rgba(24, 49, 49, 255);
-const DEMO_BORDER: Color = Color::rgba(65, 104, 99, 255);
-const DEMO_TEXT: Color = Color::rgba(235, 247, 236, 255);
-const DEMO_MUTED: Color = Color::rgba(167, 197, 182, 255);
-const DEMO_ACCENT: Color = Color::rgba(125, 224, 188, 255);
+use ui::{BLUE, ROSE, SLATE, TEAL, TONES, Ui};
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
 fn main() {
-    let controller = ScrollController::new();
-    let app = Application::new(move |_| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                ScrollView::vertical(
-                    controller.clone(),
-                    Padding::all(
-                        16.,
-                        Column::new([
-                            text("Incular layout gallery", 30., DEMO_ACCENT),
-                            text(
-                                "Scroll through concrete retained layout primitives",
-                                16.,
-                                MUTED,
-                            ),
-                            heading("Wrap · flowing tags"),
-                            card(
-                                Wrap::new([
-                                    chip("layout", Color::rgba(32, 111, 89, 255)),
-                                    chip("painting", Color::rgba(139, 67, 100, 255)),
-                                    chip("semantics", Color::rgba(51, 125, 92, 255)),
-                                    chip("animation", Color::rgba(181, 78, 67, 255)),
-                                    chip("native", Color::rgba(146, 97, 34, 255)),
-                                    chip("widgets", Color::rgba(45, 111, 137, 255)),
-                                ])
-                                .spacing(8.)
-                                .run_spacing(8.),
-                            ),
-                            heading("Table · measured grid"),
-                            card(
-                                Table::new(
-                                    3,
-                                    [
-                                        text("Primitive", 16., Color::WHITE),
-                                        text("Purpose", 16., Color::WHITE),
-                                        text("Status", 16., Color::WHITE),
-                                        text("Stack", 15., MUTED),
-                                        text("Layering", 15., MUTED),
-                                        text("Ready", 15., Color::rgba(110, 225, 168, 255)),
-                                        text("AspectRatio", 15., MUTED),
-                                        text("Proportions", 15., MUTED),
-                                        text("Ready", 15., Color::rgba(110, 225, 168, 255)),
-                                    ],
-                                )
-                                .column_spacing(26.)
-                                .row_spacing(10.),
-                            ),
-                            heading("Stack · overlay paint order"),
-                            card(
-                                SizedBox::from_size(Size::new(360., 150.)).child(
-                                    Stack::new([
-                                        DecoratedBox::new(Widget::box_(
-                                            Size::new(300., 112.),
-                                            Color::TRANSPARENT,
-                                        ))
-                                        .background(Color::rgba(32, 111, 89, 255))
-                                        .radius(20.)
-                                        .into(),
-                                        Align::new(
-                                            Alignment::TOP_LEFT,
-                                            Padding::all(18., text("top-left", 15., Color::WHITE)),
-                                        )
-                                        .into(),
-                                        Align::new(
-                                            Alignment::BOTTOM_RIGHT,
-                                            Padding::all(
-                                                18.,
-                                                text("front-most", 15., Color::WHITE),
-                                            ),
-                                        )
-                                        .into(),
-                                        text("Stack", 30., Color::WHITE),
-                                    ])
-                                    .alignment(Alignment::CENTER),
-                                ),
-                            ),
-                            heading("Fractional sizing + AspectRatio"),
-                            card(
-                                SizedBox::from_size(Size::new(400., 140.)).child(
-                                    FractionallySizedBox::new(AspectRatio::new(
-                                        16. / 9.,
-                                        DecoratedBox::new(Center::new(text(
-                                            "16 : 9",
-                                            28.,
-                                            Color::WHITE,
-                                        )))
-                                        .background(Color::rgba(139, 67, 100, 255))
-                                        .radius(12.),
-                                    ))
-                                    .width_factor(0.70)
-                                    .height_factor(0.90),
-                                ),
-                            ),
-                            heading("Baseline + constraints"),
-                            card(Row::new(vec![
-                                Widget::from(Baseline::new(
-                                    38.,
-                                    text("Baseline", 28., Color::rgba(255, 203, 102, 255)),
-                                )),
-                                Widget::from(Baseline::new(
-                                    38.,
-                                    text("aligned", 16., Color::WHITE),
-                                )),
-                                Widget::from(ConstrainedBox::new(
-                                    Constraints::tight(Size::new(112., 44.)),
-                                    DecoratedBox::new(Center::new(text(
-                                        "tight",
-                                        15.,
-                                        Color::WHITE,
-                                    )))
-                                    .background(Color::rgba(37, 126, 111, 255))
-                                    .radius(8.),
-                                )),
-                            ])),
-                            heading("UnconstrainedBox + Visibility"),
-                            card(Row::new(vec![
-                                Widget::from(UnconstrainedBox::new(
-                                    DecoratedBox::new(text("natural width", 16., Color::WHITE))
-                                        .background(Color::rgba(154, 73, 39, 255))
-                                        .radius(8.),
-                                )),
-                                Widget::from(
-                                    Visibility::new(text("This stays hidden", 16., Color::WHITE))
-                                        .visible(false),
-                                ),
-                                text("Hidden sibling omitted", 16., MUTED),
-                            ])),
-                        ]),
-                    ),
-                )
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::TOP_LEFT)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    content,
-                ))
-                .into()
-        };
-        Directionality::new(TextDirection::Ltr, root).into()
+    let mut options = WindowOptions::new("Layout gallery");
+    options.initial_logical_size = Size::new(960.0, 760.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        ui.page(
+            "Layout",
+            "Rows that wrap, tables, layers, proportions and constraints.",
+            [
+                ui.pair(wrap(&ui), table(&ui)),
+                ui.pair(stack(&ui), proportions(&ui)),
+                ui.pair(baseline(&ui), visibility(&ui)),
+            ],
+        )
     })
     .expect("valid layout gallery application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native layout gallery application");
+}
+
+/// A filled box with a label, to show where a widget ends up.
+fn tile(ui: &Ui, label: &str, color: Color) -> Widget {
+    Container::new()
+        .decoration(
+            BoxDecoration::new()
+                .color(color)
+                .border_radius(BorderRadius::circular(8.0)),
+        )
+        .alignment(Alignment::CENTER)
+        .child(ui.strong(label).color(Color::WHITE))
+        .into()
+}
+
+fn wrap(ui: &Ui) -> Widget {
+    let labels = [
+        "layout",
+        "painting",
+        "accessibility",
+        "animation",
+        "text",
+        "input",
+        "desktop",
+        "mobile",
+        "web",
+        "performance",
+    ];
+    let tags = labels
+        .into_iter()
+        .zip(TONES.into_iter().cycle())
+        .map(|(label, tone)| ui.tag(label, tone));
+    ui.section(
+        "Wrap",
+        "Starts a new line when the tags no longer fit.",
+        Wrap::new(tags).spacing(8.0).run_spacing(8.0),
+    )
+}
+
+fn table(ui: &Ui) -> Widget {
+    let mut cells: Vec<Widget> = vec![
+        ui.label("Widget").into(),
+        ui.label("Purpose").into(),
+        ui.label("Children").into(),
+    ];
+    for (name, purpose, children) in [
+        ("Stack", "Layers", "Many"),
+        ("AspectRatio", "Proportions", "One"),
+        ("Wrap", "Flowing lines", "Many"),
+    ] {
+        cells.push(ui.strong(name).into());
+        cells.push(ui.body(purpose).into());
+        cells.push(ui.muted(children).into());
+    }
+    ui.section(
+        "Table",
+        "Keeps the cells of every column in line.",
+        Table::new(3, cells).column_spacing(24.0).row_spacing(10.0),
+    )
+}
+
+fn stack(ui: &Ui) -> Widget {
+    let place = |alignment, child: Widget| -> Widget {
+        Align::new(alignment, Padding::all(12.0, child)).into()
+    };
+    let front = SizedBox::from_size(Size::new(140.0, 64.0)).child(tile(ui, "In front", TEAL));
+    // Later children are painted over earlier ones.
+    let layers = Stack::new([
+        tile(ui, "", BLUE),
+        place(Alignment::TOP_LEFT, ui.tag("Top left", Color::WHITE)),
+        place(Alignment::CENTER_RIGHT, front.into()),
+        place(Alignment::BOTTOM_LEFT, ui.tag("Bottom left", Color::WHITE)),
+    ]);
+    ui.section(
+        "Stack",
+        "Puts its children on top of each other.",
+        SizedBox::new().height(150.0).child(layers),
+    )
+}
+
+fn proportions(ui: &Ui) -> Widget {
+    let shape = FractionallySizedBox::new(AspectRatio::new(16.0 / 9.0, tile(ui, "16 : 9", ROSE)))
+        .width_factor(0.7);
+    ui.section(
+        "FractionallySizedBox and AspectRatio",
+        "70% of the width, and the height that gives 16 : 9.",
+        shape,
+    )
+}
+
+fn baseline(ui: &Ui) -> Widget {
+    let baseline = |child: Text| -> Widget { Baseline::new(30.0, child).into() };
+    let sizes = Row::new([
+        baseline(ui.heading("Large")),
+        baseline(ui.body("and small text")),
+        baseline(ui.label("on one line")),
+    ])
+    .cross_axis_alignment(CrossAxisAlignment::Start)
+    .spacing(8.0);
+    let tight = ConstrainedBox::new(
+        Constraints::tight(Size::new(120.0, 36.0)),
+        tile(ui, "120 × 36", SLATE),
+    );
+    ui.section(
+        "Baseline and ConstrainedBox",
+        "Lines up text of different sizes, or fixes a size.",
+        Column::new([sizes.into(), Widget::from(tight)])
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(12.0),
+    )
+}
+
+fn visibility(ui: &Ui) -> Widget {
+    let natural = UnconstrainedBox::new(ui.tag("As wide as its text", BLUE));
+    let hidden = Visibility::new(ui.body("Hidden")).visible(false);
+    ui.section(
+        "UnconstrainedBox and Visibility",
+        "Lets a child choose its own size, or leaves it out.",
+        Column::new([
+            Widget::from(natural),
+            hidden.into(),
+            ui.muted("A hidden sibling sits between these two lines.")
+                .into(),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .spacing(12.0),
+    )
 }

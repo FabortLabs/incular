@@ -22,6 +22,7 @@ pub const BRACES: &str = "M9 4 C6 4 7 7 7 9 C7 11 6 12 4.5 12 C6 12 7 13 7 15 C7
 pub const BUG: &str = "M8 9 H16 V14 A4 5 0 0 1 8 14 Z M9.5 9 A2.5 2.5 0 0 1 14.5 9 \
     M8 12.5 H4 M16 12.5 H20 M8.5 16 L5 18.5 M15.5 16 L19 18.5 M8 9.5 L5.5 7 M16 9.5 L18.5 7";
 pub const CALENDAR: &str = "M4 6 H20 V20 H4 Z M4 10.5 H20 M8.5 3.5 V7.5 M15.5 3.5 V7.5";
+pub const CHART: &str = "M5 20 V12 M12 20 V4.5 M19 20 V9";
 pub const CHECK: &str = "M5 12.5 L10 17.5 L19 7";
 pub const CHEVRON_DOWN: &str = "M6.5 9.5 L12 15 L17.5 9.5";
 pub const CHEVRON_RIGHT: &str = "M9.5 6.5 L15 12 L9.5 17.5";
@@ -72,7 +73,7 @@ pub const MENU: &str = "M4 7 H20 M4 12 H20 M4 17 H20";
 pub const MESSAGE: &str = "M4 5 H20 V16.5 H11 L7 20 V16.5 H4 Z";
 pub const MINUS: &str = "M5 12 H19";
 pub const MOON: &str = "M19.5 14 A8 8 0 1 1 10 4.5 A6.5 6.5 0 0 0 19.5 14 Z";
-pub const MORE: &str = "M5.5 12 V12.1 M12 12 V12.1 M18.5 12 V12.1";
+pub const MORE: &str = "M5 11.6 V12.4 M12 11.6 V12.4 M19 11.6 V12.4";
 pub const MOVE: &str = "M12 3.5 V20.5 M3.5 12 H20.5 M9.5 6 L12 3.5 L14.5 6 M9.5 18 L12 20.5 L14.5 18 \
     M6 9.5 L3.5 12 L6 14.5 M18 9.5 L20.5 12 L18 14.5";
 pub const PALETTE: &str = "M12 3.5 A8.5 8.5 0 1 0 12 20.5 C14.5 20.5 13 17.5 14 16.5 C15.5 15 20.5 17 20.5 12 \
@@ -93,6 +94,8 @@ pub const SETTINGS: &str = "M4 7 H12.5 M17.5 7 H20 M4 17 H6.5 M11.5 17 H20 \
     M17.5 7 A2.5 2.5 0 1 1 12.5 7 A2.5 2.5 0 1 1 17.5 7 Z \
     M11.5 17 A2.5 2.5 0 1 1 6.5 17 A2.5 2.5 0 1 1 11.5 17 Z";
 pub const SHARE: &str = "M12 15 V4 M7.5 8 L12 3.5 L16.5 8 M5 12 V20 H19 V12";
+pub const SLIDERS: &str = "M4 8 H11 M15 8 H20 M4 16 H7 M11 16 H20 \
+    M13 6 A2 2 0 1 0 13 10 A2 2 0 1 0 13 6 Z M9 14 A2 2 0 1 0 9 18 A2 2 0 1 0 9 14 Z";
 pub const SPARKLE: &str = "M12 4 L13.8 10.2 L20 12 L13.8 13.8 L12 20 L10.2 13.8 L4 12 L10.2 10.2 Z";
 pub const STAR: &str = "M12 3.5 L14.6 9 L20.5 9.8 L16.2 13.9 L17.3 19.8 L12 16.9 L6.7 19.8 L7.8 13.9 \
     L3.5 9.8 L9.4 9 Z";
@@ -108,22 +111,20 @@ pub const USERS: &str = "M12.5 8 A3.5 3.5 0 1 1 5.5 8 A3.5 3.5 0 1 1 12.5 8 Z M2
 
 /// The icon drawn from `data`, one of the constants above, as an outline.
 pub fn icon(data: &'static str, size: f32, color: Color) -> Widget {
-    icon_stroke(data, size, color, 1.75)
+    themed(data).size(size).brush(color).into()
 }
 
-/// [`icon`] with an explicit line width, in units of the 24 x 24 grid.
-pub fn icon_stroke(data: &'static str, size: f32, color: Color, width: f32) -> Widget {
+/// An [`icon`] that takes its color and size from the nearest `IconTheme`,
+/// such as the one of the button around it.
+pub fn themed(data: &'static str) -> Icon {
     Icon::new(path(data))
         .view_box(Rect::from_origin_size(Offset::ZERO, Size::new(24.0, 24.0)))
         .stroke(Stroke {
-            width,
+            width: 1.75,
             cap: LineCap::Round,
             join: LineJoin::Round,
             ..Stroke::default()
         })
-        .brush(color)
-        .size(size)
-        .into()
 }
 
 thread_local! {
