@@ -2,11 +2,12 @@
 
 use crate::theme::ControlTheme;
 use incular_config::Axis;
-use incular_core::{Color, KeyboardKey, NamedKey};
+use incular_core::{Color, KeyboardKey, NamedKey, Offset, Rect, Size};
+use incular_rendering::{Border, Canvas, DisplayList, RRect};
 use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticState};
 use incular_widgets::{
-    Container, DragStartDetails, DragUpdateDetails, FocusNode, GestureDetector, HitTestBehavior,
-    KeyboardListener, LayoutBuilder, Positioned, Semantics, SizedBox, Stack, TapUpDetails, Widget,
+    CustomPaint, CustomPainter, DragStartDetails, DragUpdateDetails, FocusNode, GestureDetector,
+    HitTestBehavior, KeyboardListener, LimitedBox, Semantics, SizedBox, TapUpDetails, Widget,
 };
 use smart_default::SmartDefault;
 use std::cell::Cell;
@@ -334,6 +335,94 @@ pub struct Root {
 /// `_minPreferredTrackWidth`.
 const UNBOUNDED_TRACK_EXTENT: f32 = 144.;
 
+/// What the default slider looks like.
+#[derive(Clone, Copy)]
+struct Look {
+    ratio: f32,
+    secondary_ratio: Option<f32>,
+    rtl: bool,
+    thickness: f32,
+    radius: f32,
+    thumb_size: f32,
+    thumb_border: Border,
+    inactive_color: Color,
+    active_color: Color,
+    secondary_color: Color,
+    thumb_color: Color,
+}
+
+/// Paints the default slider, and tells the gestures how long the slider is.
+struct SliderPainter {
+    orientation: Axis,
+    /// `None` if the application draws the slider.
+    track: Option<Look>,
+    laid_out: Rc<Cell<f32>>,
+}
+
+impl SliderPainter {
+    /// The rectangle from `start` to `end` along the slider, which is
+    /// `thickness` wide in the middle of it. Vertical sliders start at the
+    /// bottom.
+    fn along(&self, size: Size, start: f32, end: f32, thickness: f32) -> Rect {
+        match self.orientation {
+            Axis::Horizontal => Rect::from_origin_size(
+                Offset::new(start, (size.height - thickness) * 0.5),
+                Size::new(end - start, thickness),
+            ),
+            Axis::Vertical => Rect::from_origin_size(
+                Offset::new((size.width - thickness) * 0.5, size.height - end),
+                Size::new(thickness, end - start),
+            ),
+        }
+    }
+}
+
+impl CustomPainter for SliderPainter {
+    fn paint(&self, size: Size) -> DisplayList {
+        let extent = match self.orientation {
+            Axis::Horizontal => size.width,
+            Axis::Vertical => size.height,
+        };
+        self.laid_out.set(extent.max(1.));
+        let Some(track) = &self.track else {
+            return DisplayList::default();
+        };
+        let rtl = track.rtl && self.orientation == Axis::Horizontal;
+        let mut canvas = Canvas::default();
+        let mut bar = |ratio: f32, color| {
+            let length = (extent * ratio).max(track.thickness).min(extent);
+            let (start, end) = if rtl {
+                (extent - length, extent)
+            } else {
+                (0., length)
+            };
+            let rect = self.along(size, start, end, track.thickness);
+            canvas.rrect(RRect::uniform(rect, track.radius), color);
+        };
+        bar(1., track.inactive_color);
+        if let Some(ratio) = track.secondary_ratio {
+            bar(ratio, track.secondary_color);
+        }
+        bar(track.ratio, track.active_color);
+        let ratio = if rtl { 1. - track.ratio } else { track.ratio };
+        let start = (extent * ratio - track.thumb_size * 0.5)
+            .min(extent - track.thumb_size)
+            .max(0.);
+        let rect = self.along(size, start, start + track.thumb_size, track.thumb_size);
+        let thumb = RRect::uniform(rect, track.thumb_size * 0.5);
+        canvas.rrect(thumb, track.thumb_color);
+        if track.thumb_border.width > 0. {
+            canvas.border(thumb, track.thumb_border);
+        }
+        canvas.finish()
+    }
+
+    /// A rebuilt slider has a new cell to fill in.
+    fn should_repaint(&self, _old: &Self) -> bool {
+        true
+    }
+}
+
 impl Default for Root {
     fn default() -> Self {
         Self::builder().build()
@@ -494,151 +583,74 @@ impl Root {
     /// while retaining the descriptor's value and callback policy.
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        if let Some(extent) = self.track_extent {
-            return self.build_track(theme, extent);
-        }
-        if self.child.is_some() {
-            return self.build_track(theme, UNBOUNDED_TRACK_EXTENT);
-        }
-        let (slider, theme) = (self.clone(), theme.clone());
-        LayoutBuilder::new(move |_, constraints| {
-            let available = match slider.orientation {
-                Axis::Horizontal => constraints.max_width(),
-                Axis::Vertical => constraints.max_height(),
-            };
-            let extent = if available.is_finite() {
-                available.max(1.)
-            } else {
-                UNBOUNDED_TRACK_EXTENT
-            };
-            slider.build_track(&theme, extent)
-        })
-        .into()
-    }
-
-    fn build_track(&self, theme: &ControlTheme, track_extent: f32) -> Widget {
         let current_value = self.range.clamp(self.value.get());
         self.value.set(current_value);
-        let ratio = ((current_value - self.range.min)
-            / (self.range.max - self.range.min).max(f32::EPSILON))
-        .clamp(0., 1.);
-        let visual_ratio = if self.rtl && self.orientation == Axis::Horizontal {
-            1.0 - ratio
-        } else {
-            ratio
+        let part = |value: f32| {
+            ((value - self.range.min) / (self.range.max - self.range.min).max(f32::EPSILON))
+                .clamp(0., 1.)
         };
-        let track_thickness = theme.slider.track_height.max(1.);
-        let thumb_size = theme.slider.thumb_size.max(track_thickness);
-        let inactive_color = self
-            .inactive_track_color
-            .unwrap_or(theme.colors.border_strong);
-        let active_color = self.active_track_color.unwrap_or(if self.enabled {
-            theme.colors.accent
-        } else {
-            theme.colors.disabled_foreground
-        });
-        let secondary_color = self
-            .secondary_track_color
-            .unwrap_or(theme.colors.accent_active);
-        let thumb_color = self.thumb_color.unwrap_or(theme.colors.surface);
-        let visual: Widget = if let Some(child) = &self.child {
-            child.clone()
-        } else {
-            // One bar of the track: the whole of it, or a filled part.
-            let bar = |extent: f32, color: Color| -> Widget {
-                let (width, height) = if self.orientation == Axis::Horizontal {
-                    (extent, track_thickness)
-                } else {
-                    (track_thickness, extent)
-                };
-                Container::new()
-                    .width(width)
-                    .height(height)
-                    .radius(theme.slider.radius)
-                    .color(color)
-                    .into()
-            };
-            let track = bar(
-                track_extent,
+        let laid_out = Rc::new(Cell::new(
+            self.track_extent.unwrap_or(UNBOUNDED_TRACK_EXTENT),
+        ));
+        let track = self.child.is_none().then(|| Look {
+            ratio: part(current_value),
+            secondary_ratio: self.secondary_value.map(part),
+            rtl: self.rtl,
+            thickness: theme.slider.track_height.max(1.),
+            radius: theme.slider.radius,
+            thumb_size: theme.slider.thumb_size.max(theme.slider.track_height),
+            thumb_border: Border::new(
+                theme.button.border_width,
                 if self.enabled {
-                    inactive_color
+                    self.inactive_track_color
+                        .unwrap_or(theme.colors.border_strong)
                 } else {
-                    theme.colors.disabled_surface
+                    theme.colors.disabled_foreground
                 },
-            );
-            let indicator = bar((track_extent * ratio).max(track_thickness), active_color);
-            let secondary_indicator = self.secondary_value.map(|secondary| {
-                let secondary_ratio = ((secondary - self.range.min)
-                    / (self.range.max - self.range.min).max(f32::EPSILON))
-                .clamp(0.0, 1.0);
-                bar(
-                    (track_extent * secondary_ratio).max(track_thickness),
-                    secondary_color,
-                )
-            });
-            let thumb = Container::new()
-                .width(thumb_size)
-                .height(thumb_size)
-                .color(thumb_color)
-                .border(incular_widgets::Border::new(
-                    theme.button.border_width,
-                    if self.enabled {
-                        inactive_color
-                    } else {
-                        theme.colors.disabled_foreground
-                    },
-                ))
-                .radius(thumb_size * 0.5);
-            // The stack is as thick as the thicker of the thumb and the track
-            // and centers both: a stack clips what sticks out of it.
-            let thickness = thumb_size.max(track_thickness);
-            let track_inset = (thickness - track_thickness) * 0.5;
-            let thumb_inset = (thickness - thumb_size) * 0.5;
-            let thumb_start = |ratio: f32| {
-                (track_extent * ratio - thumb_size * 0.5)
-                    .min(track_extent - thumb_size)
-                    .max(0.)
-            };
-            if self.orientation == Axis::Horizontal {
-                let fill = |indicator: Widget| {
-                    Widget::from(if self.rtl {
-                        Positioned::new(indicator).right(0.).top(track_inset)
-                    } else {
-                        Positioned::new(indicator).left(0.).top(track_inset)
-                    })
-                };
-                let mut children = vec![Positioned::new(track).left(0.).top(track_inset).into()];
-                children.extend(secondary_indicator.map(fill));
-                children.push(fill(indicator));
-                children.push(
-                    Positioned::new(thumb)
-                        .left(thumb_start(visual_ratio))
-                        .top(thumb_inset)
-                        .into(),
-                );
-                SizedBox::new()
-                    .width(track_extent)
-                    .height(thickness)
-                    .child(Stack::new(children))
-                    .into()
+            ),
+            inactive_color: if self.enabled {
+                self.inactive_track_color
+                    .unwrap_or(theme.colors.border_strong)
             } else {
-                let fill = |indicator: Widget| {
-                    Widget::from(Positioned::new(indicator).left(track_inset).bottom(0.))
+                theme.colors.disabled_surface
+            },
+            active_color: self.active_track_color.unwrap_or(if self.enabled {
+                theme.colors.accent
+            } else {
+                theme.colors.disabled_foreground
+            }),
+            secondary_color: self
+                .secondary_track_color
+                .unwrap_or(theme.colors.accent_active),
+            thumb_color: self.thumb_color.unwrap_or(theme.colors.surface),
+        });
+        let paint = CustomPaint::from_painter(
+            Size::ZERO,
+            SliderPainter {
+                orientation: self.orientation,
+                track,
+                laid_out: laid_out.clone(),
+            },
+        );
+        let visual: Widget = match (&self.child, track) {
+            (Some(child), _) => paint.child(child.clone()).into(),
+            (None, track) => {
+                let along = self.track_extent.unwrap_or(f32::INFINITY);
+                let across = track.map_or(0., |track| track.thumb_size);
+                // Without an extent the track takes all the room there is.
+                let (width, height, limit_width, limit_height) = match self.orientation {
+                    Axis::Horizontal => (along, across, UNBOUNDED_TRACK_EXTENT, f32::INFINITY),
+                    Axis::Vertical => (across, along, f32::INFINITY, UNBOUNDED_TRACK_EXTENT),
                 };
-                let mut children = vec![fill(track)];
-                children.extend(secondary_indicator.map(fill));
-                children.push(fill(indicator));
-                children.push(
-                    Positioned::new(thumb)
-                        .left(thumb_inset)
-                        .bottom(thumb_start(ratio))
-                        .into(),
-                );
-                SizedBox::new()
-                    .width(thickness)
-                    .height(track_extent)
-                    .child(Stack::new(children))
-                    .into()
+                let sized = SizedBox::new().width(width).height(height).child(paint);
+                if self.track_extent.is_some() {
+                    sized.into()
+                } else {
+                    LimitedBox::new(sized)
+                        .max_width(limit_width)
+                        .max_height(limit_height)
+                        .into()
+                }
             }
         };
         let value = self.value.clone();
@@ -651,7 +663,9 @@ impl Root {
             let revision = revision.clone();
             let callback = callback.clone();
             let rtl = self.rtl;
+            let laid_out = laid_out.clone();
             move |details: TapUpDetails| {
+                let track_extent = laid_out.get();
                 let axis_position = if orientation == Axis::Horizontal {
                     details.local_position.x
                 } else {
@@ -684,6 +698,7 @@ impl Root {
         };
         let drag = move |details: DragUpdateDetails| {
             let primary = details.primary_delta.unwrap_or(0.);
+            let track_extent = laid_out.get();
             let travel = if orientation == Axis::Horizontal {
                 let direction = if drag_rtl { -1.0 } else { 1.0 };
                 direction * primary / track_extent

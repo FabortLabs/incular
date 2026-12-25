@@ -123,12 +123,12 @@ impl Root {
         let mut children = vec![base];
         if self.open {
             if self.modal {
-                let mut barrier =
-                    ActionSurface::with_child(ColoredBox::empty(BARRIER)).color(Color::TRANSPARENT);
+                let mut hit =
+                    ActionSurface::with_child(SizedBox::shrink()).color(Color::TRANSPARENT);
                 if let Some(close) = self.on_open_change.clone() {
-                    barrier = barrier.on_click(move || close(false));
+                    hit = hit.on_click(move || close(false));
                 }
-                children.push(Positioned::fill(barrier).into());
+                children.push(Positioned::fill(ColoredBox::new(BARRIER, hit)).into());
             }
             let panel = Container::new()
                 .width(self.width)

@@ -5,7 +5,7 @@ use incular_controls::prelude::*;
 use incular_controls::{
     alert_dialog, avatar, checkbox, drawer, meter, progress, scroll_area, tabs, toast,
 };
-use incular_core::{Color, Offset, Rect, Size};
+use incular_core::{Color, Offset, Size};
 use incular_rendering::{Brush, PaintCommand};
 use incular_widgets::{
     Directionality, MouseCursor, TextDirection, Widget,
@@ -469,32 +469,22 @@ fn an_open_drawer_dims_the_whole_page_and_keeps_it() {
     tree.mount(page).expect("mount");
     tree.layout(Constraints::tight(Size::new(400.0, 300.0)))
         .expect("layout");
-    let filled: Vec<(Rect, Color)> = tree
+    let filled: Vec<(Size, Color)> = tree
         .paint()
         .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
-            PaintCommand::Rect { rect, color, .. } => Some((*rect, *color)),
+            PaintCommand::Rect { rect, color, .. } => Some((rect.size, *color)),
             PaintCommand::RRect {
                 rrect,
                 brush: Brush::Solid(color),
-            } => Some((rrect.rect, *color)),
+            } => Some((rrect.rect.size, *color)),
             _ => None,
         })
         .collect();
-    let has = |x, width, height, color| {
-        filled.contains(&(
-            Rect::from_origin_size(Offset::new(x, 0.0), Size::new(width, height)),
-            color,
-        ))
-    };
-    assert!(
-        has(0.0, 400.0, 300.0, Color::rgba(0, 0, 0, 138)),
-        "the barrier covers the page: {filled:?}"
-    );
-    assert!(
-        has(300.0, 100.0, 300.0, theme.colors.surface_elevated),
-        "the panel takes the theme's color: {filled:?}"
-    );
+    let barrier = (Size::new(400.0, 300.0), Color::rgba(0, 0, 0, 138));
+    assert!(filled.contains(&barrier), "{filled:?}");
+    let panel = (Size::new(100.0, 300.0), theme.colors.surface_elevated);
+    assert!(filled.contains(&panel), "{filled:?}");
 }

@@ -122,6 +122,7 @@ fn slider_tap_uses_pointer_position_and_quantizes_value() {
         Widget::from(
             slider::Root::new()
                 .value(value)
+                .track_extent(180.)
                 .step(0.25)
                 .on_value_change({
                     let observed = app_observed.clone();
@@ -149,6 +150,7 @@ fn slider_drag_reports_a_continuous_quantized_value() {
         Widget::from(
             slider::Root::new()
                 .value(value)
+                .track_extent(180.)
                 .step(0.05)
                 .on_value_change({
                     let observed = app_observed.clone();

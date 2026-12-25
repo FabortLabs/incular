@@ -5,13 +5,12 @@
 //! rebuild or a layout.
 
 use crate::theme::ControlTheme;
-use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size, TextDirection, reactivity::DependencySource};
 use incular_rendering::{Canvas, DisplayList, RRect};
 use incular_semantics::{Role as SemanticRole, SemanticState};
 use incular_widgets::internal::{AnimationRetargetBridge, ExplicitSemantics};
 use incular_widgets::{
-    AnimationController, AnimationSource, ConstrainedBox, Curve, CustomPaint, CustomPainter, Widget,
+    AnimationController, AnimationSource, Curve, CustomPaint, CustomPainter, SizedBox, Widget,
 };
 use smart_default::SmartDefault;
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -175,14 +174,14 @@ pub struct Bar {
 impl From<Bar> for Widget {
     fn from(bar: Bar) -> Self {
         let paint = |motion| {
-            // A preferred width of zero, which the constraints below raise.
-            let paint = CustomPaint::from_painter(Size::ZERO, BarPainter { bar, motion });
-            let width = bar.width.unwrap_or(f32::INFINITY);
-            ConstrainedBox::new(
-                Constraints::new(width, width, bar.height, bar.height),
-                paint,
-            )
-            .into()
+            SizedBox::new()
+                .width(bar.width.unwrap_or(f32::INFINITY))
+                .height(bar.height)
+                .child(CustomPaint::from_painter(
+                    Size::ZERO,
+                    BarPainter { bar, motion },
+                ))
+                .into()
         };
         match bar.value {
             Some(_) => paint(None),
