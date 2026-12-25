@@ -5,6 +5,7 @@
 //! Prints `metric=value` pairs that `scripts/bench.py` records.
 use incular_config::Constraints;
 use incular_core::{Color, Size, time::Instant};
+use incular_text::{TextAlign, TextEngine, TextStyle};
 use incular_widgets::extensions::{AnimateExt, AnimateRepeat};
 use incular_widgets::internal::WidgetTree;
 use incular_widgets::{Column, Widget};
@@ -34,6 +35,9 @@ static ALLOC: Count = Count;
 const FRAMES: usize = 1_000;
 
 fn main() {
+    // The platform's fonts are looked up on another thread, whose allocations
+    // count too. The first text waits for them.
+    TextEngine::new().layout("a", &TextStyle::default(), None, TextAlign::Start);
     let root = Column::new((0..100).map(|_| {
         Widget::from(
             Widget::box_(Size::new(8., 8.), Color::WHITE)

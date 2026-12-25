@@ -8,6 +8,7 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use incular_config::Constraints;
 use incular_core::{Size, time::Instant};
 use incular_image::ImageHandle;
+use incular_text::{TextAlign, TextEngine, TextStyle};
 use incular_widgets::internal::{Element, RenderKind, WidgetTree};
 use incular_widgets::{Column, Directionality, Image, Row, Text, TextDirection, Widget};
 
@@ -56,6 +57,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 fn main() {
+    // The platform's fonts are looked up on another thread, whose allocations
+    // count too. The first text waits for them.
+    TextEngine::new().layout("a", &TextStyle::default(), None, TextAlign::Start);
     // The user opens a full-size attachment while the message list stays
     // mounted. Build the input assets outside all reported measurements.
     let encoded = [ExtendedColorType::Rgba8, ExtendedColorType::Rgb8].map(|format| {
