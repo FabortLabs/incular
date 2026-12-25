@@ -549,6 +549,7 @@
         "incular-config",
         "incular-controls",
         "incular-core",
+        "incular-material-icons",
         "incular-navigation",
         "incular-rendering",
         "incular-scroll",
@@ -558,6 +559,19 @@
       ],
       "path": "crates/incular-material",
       "evidence": "crates/incular-material/README.md"
+    },
+    {
+      "name": "incular-material-icons",
+      "default_api_class": "application",
+      "owner": "The Material icon set: the outlines and names of Flutter's `Icons`.",
+      "support": "Available.",
+      "allowed_dependencies": [
+        "incular-core",
+        "incular-rendering",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-material-icons",
+      "evidence": "crates/incular-material-icons/README.md"
     },
     {
       "name": "incular-mobile",

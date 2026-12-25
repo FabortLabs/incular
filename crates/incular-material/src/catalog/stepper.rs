@@ -4,13 +4,13 @@ use std::rc::Rc;
 
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_widgets::{
-    BoxDecoration, BoxShape, Center, Column, Container, Expanded, GestureDetector, IntrinsicHeight,
-    Row, SizedBox, Text, Widget,
+    BoxDecoration, BoxShape, Center, Column, Container, Expanded, GestureDetector, Icon,
+    IntrinsicHeight, Row, SizedBox, Text, Widget,
 };
 
 use super::theme_of;
 use crate::material_theme::helpers::alpha;
-use crate::{FilledButton, StepState, StepperType, TextButton};
+use crate::{FilledButton, Icons, StepState, StepperType, TextButton};
 
 /// Flutter's `Step`.
 #[derive(Clone)]
@@ -145,22 +145,20 @@ impl From<Stepper> for Widget {
 fn step_icon(step: &Step, index: usize, theme: &crate::ThemeData) -> Widget {
     let scheme = &theme.core().color_scheme;
     let text = &theme.core().text_theme;
-    let (glyph, background, foreground) = match step.state {
-        StepState::Error => ("!".to_owned(), scheme.error, scheme.on_error),
-        StepState::Complete => (
-            "✓".to_owned(),
-            circle_color(step, scheme),
-            scheme.on_primary,
-        ),
-        StepState::Editing => (
-            "✎".to_owned(),
-            circle_color(step, scheme),
-            scheme.on_primary,
-        ),
+    let label = |label: String, color| {
+        Text::new(label)
+            .style(text.body_small.clone())
+            .color(color)
+            .into()
+    };
+    let icon = |icon| -> Widget { Icon::new(icon).size(18.).brush(scheme.on_primary).into() };
+    let (background, content) = match step.state {
+        StepState::Error => (scheme.error, label("!".to_owned(), scheme.on_error)),
+        StepState::Complete => (circle_color(step, scheme), icon(Icons::CHECK)),
+        StepState::Editing => (circle_color(step, scheme), icon(Icons::EDIT)),
         StepState::Indexed | StepState::Disabled => (
-            (index + 1).to_string(),
             circle_color(step, scheme),
-            scheme.on_primary,
+            label((index + 1).to_string(), scheme.on_primary),
         ),
     };
     Container::new()
@@ -171,11 +169,7 @@ fn step_icon(step: &Step, index: usize, theme: &crate::ThemeData) -> Widget {
                 .shape(BoxShape::Circle)
                 .color(background),
         )
-        .child(Center::new(
-            Text::new(glyph)
-                .style(text.body_small.clone())
-                .color(foreground),
-        ))
+        .child(Center::new(content))
         .into()
 }
 

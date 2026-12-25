@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, rc::Rc};
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize};
 use incular_core::Color;
 use incular_widgets::{
-    Border, BorderRadius, BorderSide, BoxDecoration, Center, ClipRRect, Container, Expanded,
+    Border, BorderRadius, BorderSide, BoxDecoration, Center, ClipRRect, Container, Expanded, Icon,
     IntrinsicHeight, Row, Text, Widget, internal::ActionSurface,
 };
 
@@ -163,7 +163,7 @@ impl<T: Ord + Clone + 'static> From<SegmentedButton<T>> for Widget {
                 };
                 let mut content: Vec<Widget> = Vec::new();
                 if selected && button.show_selected_icon {
-                    content.push(Text::new(Icons::CHECK).color(foreground).into());
+                    content.push(Icon::new(Icons::CHECK).size(18.).brush(foreground).into());
                 } else if let Some(icon) = &segment.icon {
                     content.push(icon.clone());
                 }

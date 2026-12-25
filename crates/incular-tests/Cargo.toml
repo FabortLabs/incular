@@ -62,6 +62,7 @@ ignored = [
     "incular-linux",
     "incular-macos",
     "incular-material",
+    "incular-material-icons",
     "incular-mobile",
     "incular-navigation",
     "incular-platform",
@@ -167,6 +168,7 @@ incular-layout = { workspace = true }
 incular-linux = { workspace = true, features = ["tray", "notifications"] }
 incular-macos = { workspace = true }
 incular-material = { workspace = true }
+incular-material-icons = { workspace = true }
 incular-mobile = { workspace = true }
 incular-navigation = { workspace = true }
 incular-platform = { workspace = true }

@@ -6,18 +6,16 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_core::Color;
 use incular_widgets::{
-    AnimatedRotation, Column, Container, Expanded, GestureDetector, Row, SizedBox, Text, Widget,
+    AnimatedRotation, Column, Container, Expanded, GestureDetector, Icon, Row, SizedBox, Text,
+    Widget,
 };
 
 use super::{Revision, theme_of};
 use crate::material_theme::helpers::alpha;
-use crate::{Divider, ListTile};
+use crate::{Divider, Icons, ListTile};
 
 /// `_kExpand`: the expansion animation's duration.
 const EXPAND_DURATION: Duration = Duration::from_millis(200);
-/// `Icons.expand_more`, a down chevron.
-const EXPAND_MORE: &str = "⌄";
-
 type ExpansionCallback = Rc<dyn Fn(bool)>;
 
 /// Flutter's `ExpansionTileController` (`ExpansibleController`).
@@ -217,7 +215,7 @@ impl From<ExpansionTile> for Widget {
                 AnimatedRotation::new(
                     if expanded { 0.5 } else { 0. },
                     EXPAND_DURATION,
-                    Text::new(EXPAND_MORE).color(icon_color),
+                    Icon::new(Icons::EXPAND_MORE).brush(icon_color),
                 )
                 .into()
             });
@@ -388,7 +386,7 @@ impl From<ExpansionPanelList> for Widget {
                 let icon: Widget = AnimatedRotation::new(
                     if expanded { 0.5 } else { 0. },
                     EXPAND_DURATION,
-                    Text::new(EXPAND_MORE).color(alpha(scheme.on_surface, 0.54)),
+                    Icon::new(Icons::EXPAND_MORE).brush(alpha(scheme.on_surface, 0.54)),
                 )
                 .into();
                 let icon: Widget = SizedBox::new()

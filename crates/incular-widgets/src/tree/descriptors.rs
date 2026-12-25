@@ -410,19 +410,35 @@ pub struct Icon {
     view_box: Option<Rect>,
     stroke: Option<Stroke>,
     fill: bool,
+    match_text_direction: bool,
 }
-impl Icon {
-    #[must_use]
-    pub fn new(path: impl Into<Arc<Path>>) -> Self {
+
+impl From<Arc<Path>> for Icon {
+    fn from(path: Arc<Path>) -> Self {
         Self {
-            path: path.into(),
+            path,
             size: None,
             apply_text_scaling: None,
             brush: None,
             view_box: None,
             stroke: None,
             fill: true,
+            match_text_direction: false,
         }
+    }
+}
+
+impl From<Path> for Icon {
+    fn from(path: Path) -> Self {
+        Arc::new(path).into()
+    }
+}
+
+impl Icon {
+    /// An icon from a path or from an icon set, such as Material's `Icons`.
+    #[must_use]
+    pub fn new(icon: impl Into<Self>) -> Self {
+        icon.into()
     }
     /// Builds a font-backed icon using the same paragraph renderer as text.
     #[must_use]
@@ -463,6 +479,12 @@ impl Icon {
     pub fn stroke(mut self, stroke: Stroke) -> Self {
         self.stroke = Some(stroke);
         self.fill = false;
+        self
+    }
+    /// Mirrors the icon in right-to-left text, for icons that point along it.
+    #[must_use]
+    pub fn match_text_direction(mut self, value: bool) -> Self {
+        self.match_text_direction = value;
         self
     }
     /// Fills the path in addition to the outline set by [`Self::stroke`].
@@ -520,14 +542,16 @@ impl From<Icon> for Widget {
                     }
                 }
             }
-            value.path_widget(size, brush)
+            let mirrored = value.match_text_direction
+                && crate::Directionality::of(context) == TextDirection::Rtl;
+            value.path_widget(size, mirrored, brush)
         })
         .into()
     }
 }
 
 impl Icon {
-    fn path_widget(&self, size: f32, brush: Brush) -> Widget {
+    fn path_widget(&self, size: f32, mirrored: bool, brush: Brush) -> Widget {
         // A PathView's `size` controls layout only, so the geometry itself
         // is mapped into the square: a 12px check authored on a 24px canvas
         // must paint at 1.5..10.5, not at 3..21. Without a view box the
@@ -543,15 +567,22 @@ impl Icon {
                 let scale = (size / canvas.size.width).min(size / canvas.size.height);
                 let fitted = Size::new(canvas.size.width * scale, canvas.size.height * scale);
                 let offset = Offset::new(
-                    (size - fitted.width) * 0.5 - canvas.origin.x * scale,
+                    if mirrored {
+                        (size + fitted.width) * 0.5 + canvas.origin.x * scale
+                    } else {
+                        (size - fitted.width) * 0.5 - canvas.origin.x * scale
+                    },
                     (size - fitted.height) * 0.5 - canvas.origin.y * scale,
                 );
                 (
                     Arc::new(
-                        self.path.transformed(
-                            CoreTransform::translation(offset)
-                                .then(CoreTransform::scale_non_uniform(scale, scale)),
-                        ),
+                        self.path
+                            .transformed(CoreTransform::translation(offset).then(
+                                CoreTransform::scale_non_uniform(
+                                    if mirrored { -scale } else { scale },
+                                    scale,
+                                ),
+                            )),
                     ),
                     scale,
                 )

@@ -15,7 +15,8 @@ use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxis
 use incular_core::Color;
 use incular_widgets::{
     Alignment, Border, BorderRadius, BorderSide, BoxDecoration, BoxShape, Center, Column,
-    Container, Expanded, GestureDetector, ListView, Positioned, Row, SizedBox, Stack, Text, Widget,
+    Container, Expanded, GestureDetector, Icon, ListView, Positioned, Row, SizedBox, Stack, Text,
+    Widget,
 };
 
 use super::{Revision, theme_of};
@@ -418,12 +419,12 @@ impl From<CalendarDatePicker> for Widget {
                         .color(scheme.on_surface_variant),
                 ),
                 Widget::from(
-                    Text::new(if year_mode {
+                    Icon::new(if year_mode {
                         Icons::ARROW_DROP_UP
                     } else {
                         Icons::ARROW_DROP_DOWN
                     })
-                    .color(scheme.on_surface_variant),
+                    .brush(scheme.on_surface_variant),
                 ),
             ])
             .main_axis_size(MainAxisSize::Min)

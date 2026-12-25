@@ -6,7 +6,7 @@ use std::rc::Rc;
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_core::Color;
 use incular_widgets::{
-    BorderRadius, Column, ConstrainedBox, Container, EditableText, Expanded, GestureDetector,
+    BorderRadius, Column, ConstrainedBox, Container, EditableText, Expanded, GestureDetector, Icon,
     ListView, OverlayPortal, Row, SizedBox, Text, TextEditingController, TransientPlacement,
     TransientRole, Widget,
 };
@@ -305,7 +305,7 @@ impl SearchAnchor {
                 let open = controller.clone();
                 SearchBar::with_controller(controller.clone())
                     .hint_text(bar_hint.clone())
-                    .leading(Text::new(Icons::SEARCH))
+                    .leading(Icons::SEARCH)
                     .on_tap(move || open.open_view())
                     .on_changed({
                         let open = controller.clone();
@@ -382,7 +382,7 @@ impl From<SearchAnchor> for Widget {
             let mut header = SearchBar::with_controller(controller.clone())
                 .background_color(Color::TRANSPARENT)
                 .elevation(0.)
-                .leading(Text::new(Icons::ARROW_BACK).color(scheme.on_surface))
+                .leading(Icon::new(Icons::ARROW_BACK).brush(scheme.on_surface))
                 .on_changed({
                     let controller = controller.clone();
                     move |_| controller.revision.bump()

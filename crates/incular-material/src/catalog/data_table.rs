@@ -6,8 +6,8 @@ use std::{cell::Cell, fmt, rc::Rc};
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize};
 use incular_core::Color;
 use incular_widgets::{
-    Align, Alignment, Border, BorderSide, BoxDecoration, Column, Container, GestureDetector, Row,
-    SingleChildScrollView, SizedBox, Text, Widget,
+    Align, Alignment, Border, BorderSide, BoxDecoration, Column, Container, GestureDetector, Icon,
+    Row, SingleChildScrollView, SizedBox, Text, Widget,
 };
 
 use super::{Revision, theme_of};
@@ -488,16 +488,14 @@ fn build_table(table: &DataTable, theme: &crate::ThemeData) -> Widget {
         )
         .into();
         let arrow: Widget = if column.on_sort.is_some() {
-            let glyph = if sorted && !table.sort_ascending {
-                "↓"
+            let icon = if sorted && !table.sort_ascending {
+                Icons::ARROW_DOWNWARD
             } else {
-                "↑"
+                Icons::ARROW_UPWARD
             };
             incular_widgets::Opacity::new(
                 if sorted { 1. } else { 0. },
-                Text::new(glyph)
-                    .style(text.title_small.clone())
-                    .color(scheme.on_surface),
+                Icon::new(icon).size(16.).brush(scheme.on_surface),
             )
             .into()
         } else {
@@ -539,7 +537,11 @@ fn build_table(table: &DataTable, theme: &crate::ThemeData) -> Widget {
             if data.show_edit_icon {
                 content = Row::new([
                     Widget::from(incular_widgets::Flexible::new(content)),
-                    Widget::from(Text::new(Icons::EDIT).color(scheme.on_surface_variant)),
+                    Widget::from(
+                        Icon::new(Icons::EDIT)
+                            .size(18.)
+                            .brush(scheme.on_surface_variant),
+                    ),
                 ])
                 .main_axis_size(MainAxisSize::Min)
                 .spacing(6.)
@@ -801,9 +803,15 @@ impl From<PaginatedDataTable> for Widget {
                         .into(),
                 );
                 footer.push(
-                    crate::TextButton::new(format!("{per_page} ⌄"))
-                        .on_pressed(move || on_change(next))
-                        .into(),
+                    crate::TextButton::with_child(
+                        Row::new([
+                            Widget::from(Text::new(per_page.to_string())),
+                            Icons::ARROW_DROP_DOWN.into(),
+                        ])
+                        .main_axis_size(MainAxisSize::Min),
+                    )
+                    .on_pressed(move || on_change(next))
+                    .into(),
                 );
                 footer.push(SizedBox::new().width(32.).into());
             }
@@ -813,7 +821,7 @@ impl From<PaginatedDataTable> for Widget {
             let has_next = last < count;
             if table.show_first_last_buttons {
                 footer.push(
-                    IconButton::new("⏮")
+                    IconButton::new(Icons::SKIP_PREVIOUS)
                         .tooltip("First page")
                         .enabled(has_previous)
                         .on_pressed(page(0))
@@ -837,7 +845,7 @@ impl From<PaginatedDataTable> for Widget {
             );
             if table.show_first_last_buttons {
                 footer.push(
-                    IconButton::new("⏭")
+                    IconButton::new(Icons::SKIP_NEXT)
                         .tooltip("Last page")
                         .enabled(has_next)
                         .on_pressed(page(count.saturating_sub(1)))

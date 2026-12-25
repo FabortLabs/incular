@@ -55,6 +55,8 @@ mod incular_linux;
 mod incular_macos;
 #[path = "../../incular-material/tests/mod.rs"]
 mod incular_material;
+#[path = "../../incular-material-icons/tests/mod.rs"]
+mod incular_material_icons;
 #[path = "../../incular-mobile/tests/mod.rs"]
 mod incular_mobile;
 #[path = "../../incular-navigation/tests/mod.rs"]

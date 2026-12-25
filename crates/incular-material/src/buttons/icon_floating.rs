@@ -59,16 +59,7 @@ impl Default for IconButton {
 
 impl IconButton {
     #[must_use]
-    pub fn new(icon: impl Into<String>) -> Self {
-        Self {
-            spec: ButtonSpec::child(ButtonKind::Icon, incular_widgets::Text::new(icon)),
-            selected: false,
-            tooltip: None,
-        }
-    }
-
-    #[must_use]
-    pub fn icon(icon: impl Into<Widget>) -> Self {
+    pub fn new(icon: impl Into<Widget>) -> Self {
         Self::with_child(icon)
     }
 

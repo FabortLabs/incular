@@ -1,20 +1,20 @@
 //! Flutter's `AnimatedIcon`/`AnimatedIcons` and the ink splash factories
 //! (`InkRipple`, `InkSplash`, `InkSparkle`).
 //!
-//! Flutter's animated icons morph vector paths. Incular's Material icons are
-//! glyphs, so an [`AnimatedIcon`] cross-fades between its start and end
-//! glyph while turning half a turn, the visual rhythm of the originals.
+//! Flutter's animated icons morph vector paths. An [`AnimatedIcon`]
+//! cross-fades between its start and end icon while turning half a turn, the
+//! visual rhythm of the originals.
 
 use incular_core::Color;
-use incular_widgets::{Center, Opacity, SizedBox, Stack, Text, Widget};
+use incular_widgets::{Icon, Opacity, SizedBox, Stack, Widget};
 
-use crate::SplashFactory;
+use crate::{Icons, MaterialIcon, SplashFactory};
 
 /// Flutter's `AnimatedIconData`: the icon at progress 0 and at progress 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnimatedIconData {
-    pub start: &'static str,
-    pub end: &'static str,
+    pub start: MaterialIcon,
+    pub end: MaterialIcon,
     /// Whether the icon turns while it morphs.
     pub rotates: bool,
 }
@@ -24,73 +24,73 @@ pub struct AnimatedIcons;
 
 impl AnimatedIcons {
     pub const ADD_EVENT: AnimatedIconData = AnimatedIconData {
-        start: "+",
-        end: "▦",
+        start: Icons::ADD,
+        end: Icons::EVENT,
         rotates: false,
     };
     pub const ARROW_MENU: AnimatedIconData = AnimatedIconData {
-        start: "←",
-        end: "☰",
+        start: Icons::ARROW_BACK,
+        end: Icons::MENU,
         rotates: true,
     };
     pub const CLOSE_MENU: AnimatedIconData = AnimatedIconData {
-        start: "×",
-        end: "☰",
+        start: Icons::CLOSE,
+        end: Icons::MENU,
         rotates: true,
     };
     pub const ELLIPSIS_SEARCH: AnimatedIconData = AnimatedIconData {
-        start: "…",
-        end: "⌕",
+        start: Icons::MORE_HORIZ,
+        end: Icons::SEARCH,
         rotates: false,
     };
     pub const EVENT_ADD: AnimatedIconData = AnimatedIconData {
-        start: "▦",
-        end: "+",
+        start: Icons::EVENT,
+        end: Icons::ADD,
         rotates: false,
     };
     pub const HOME_MENU: AnimatedIconData = AnimatedIconData {
-        start: "⌂",
-        end: "☰",
+        start: Icons::HOME,
+        end: Icons::MENU,
         rotates: false,
     };
     pub const LIST_VIEW: AnimatedIconData = AnimatedIconData {
-        start: "☰",
-        end: "▦",
+        start: Icons::VIEW_LIST,
+        end: Icons::GRID_VIEW,
         rotates: false,
     };
     pub const MENU_ARROW: AnimatedIconData = AnimatedIconData {
-        start: "☰",
-        end: "←",
+        start: Icons::MENU,
+        end: Icons::ARROW_BACK,
         rotates: true,
     };
     pub const MENU_CLOSE: AnimatedIconData = AnimatedIconData {
-        start: "☰",
-        end: "×",
+        start: Icons::MENU,
+        end: Icons::CLOSE,
         rotates: true,
     };
     pub const MENU_HOME: AnimatedIconData = AnimatedIconData {
-        start: "☰",
-        end: "⌂",
+        start: Icons::MENU,
+        end: Icons::HOME,
         rotates: false,
     };
     pub const PAUSE_PLAY: AnimatedIconData = AnimatedIconData {
-        start: "Ⅱ",
-        end: "▶",
+        start: Icons::PAUSE,
+        end: Icons::PLAY_ARROW,
         rotates: false,
     };
     pub const PLAY_PAUSE: AnimatedIconData = AnimatedIconData {
-        start: "▶",
-        end: "Ⅱ",
+        start: Icons::PLAY_ARROW,
+        end: Icons::PAUSE,
         rotates: false,
     };
     pub const SEARCH_ELLIPSIS: AnimatedIconData = AnimatedIconData {
-        start: "⌕",
-        end: "…",
+        start: Icons::SEARCH,
+        end: Icons::MORE_HORIZ,
         rotates: false,
     };
     pub const VIEW_LIST: AnimatedIconData = AnimatedIconData {
-        start: "▦",
-        end: "☰",
+        start: Icons::GRID_VIEW,
+        end: Icons::VIEW_LIST,
         rotates: false,
     };
 }
@@ -139,13 +139,12 @@ impl AnimatedIcon {
 
 impl From<AnimatedIcon> for Widget {
     fn from(icon: AnimatedIcon) -> Self {
-        let glyph = |text: &'static str| {
-            let mut glyph =
-                Text::new(text).style(incular_text::TextStyle::new().font_size(icon.size));
+        let glyph = |glyph: MaterialIcon| {
+            let mut glyph = Icon::new(glyph).size(icon.size);
             if let Some(color) = icon.color {
-                glyph = glyph.color(color);
+                glyph = glyph.brush(color);
             }
-            Widget::from(Center::new(glyph))
+            glyph
         };
         let progress = icon.progress;
         let turns = if icon.icon.rotates {

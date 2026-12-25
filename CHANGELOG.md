@@ -5,6 +5,20 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular-material`):** `Icons` has all 8,825 icons of Flutter's
+  `Icons`, in the four Material styles, instead of 21 text stand-ins such as
+  `"⚙"`. They are `MaterialIcon` values: use one as a widget, or in
+  `Icon::new`, where it was the text of a `Text`. The lowercase aliases are
+  gone. The outlines are path constants in the new `incular-material-icons`,
+  so an application contains the icons it names and no icon font.
+- The Material widgets paint Material's icons where they had text stand-ins:
+  data tables, expansion tiles, steppers, date pickers, search, reorderable
+  lists, segmented buttons, animated icons and the back, close and drawer
+  buttons.
+- **Breaking (`incular-material`):** `IconButton::new` takes a widget, such as
+  `Icons::ADD`, instead of a string, and `IconButton::icon` is gone. Write
+  `IconButton::new(Text::new("+"))` for a text label.
+- `Icon::match_text_direction` mirrors an icon in right-to-left text.
 - **Breaking (`incular-controls`):** controls without a `ControlThemeScope`
   above them follow the brightness of the platform, or of the nearest
   `MediaQuery`, and `ControlTheme::default()` is the light theme. Both were

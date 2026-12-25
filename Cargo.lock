@@ -2700,6 +2700,7 @@ dependencies = [
  "incular-config",
  "incular-controls",
  "incular-core",
+ "incular-material-icons",
  "incular-navigation",
  "incular-rendering",
  "incular-scroll",
@@ -2716,6 +2717,15 @@ version = "0.1.6"
 dependencies = [
  "incular",
  "incular-material",
+]
+
+[[package]]
+name = "incular-material-icons"
+version = "0.1.6"
+dependencies = [
+ "incular-core",
+ "incular-rendering",
+ "incular-widgets",
 ]
 
 [[package]]
@@ -3049,6 +3059,7 @@ dependencies = [
  "incular-linux",
  "incular-macos",
  "incular-material",
+ "incular-material-icons",
  "incular-mobile",
  "incular-navigation",
  "incular-platform",

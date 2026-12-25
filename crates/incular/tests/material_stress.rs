@@ -18,7 +18,7 @@ fn p0_surface_and_control_descriptors_are_repeatable() {
         let _: Widget = FilledButton::tonal(label.clone()).into();
         let _: Widget = OutlinedButton::new(label.clone()).into();
         let _: Widget = TextButton::new(label.clone()).into();
-        let _: Widget = IconButton::new("+").tooltip(label.clone()).into();
+        let _: Widget = IconButton::new(Icons::ADD).tooltip(label.clone()).into();
         let _: Widget = FloatingActionButton::extended(label.clone()).into();
         let _: Widget = Card::new(ListTile::new(Text::new(label.clone())))
             .elevation((index % 12) as f32)

@@ -70,7 +70,7 @@ fn material_menu_opens_in_an_application_frame_without_recursing() {
                                 .text_direction(incular_widgets::TextDirection::Ltr),
                         )
                         .leading(DrawerButton::new())
-                        .actions([IconButton::icon(
+                        .actions([IconButton::new(
                             Text::new("⋮").text_direction(incular_widgets::TextDirection::Ltr),
                         )
                         .tooltip("More")]),

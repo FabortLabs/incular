@@ -66,6 +66,7 @@ incular-gestures = { path = "crates/incular-gestures", version = "0.1.6" }
 incular-layout = { path = "crates/incular-layout", version = "0.1.6" }
 incular-navigation = { path = "crates/incular-navigation", version = "0.1.6" }
 incular-scroll = { path = "crates/incular-scroll", version = "0.1.6" }
+incular-material-icons = { path = "crates/incular-material-icons", version = "0.1.6" }
 incular-material = { path = "crates/incular-material", version = "0.1.6" }
 incular-ios = { path = "crates/incular-ios", version = "0.1.6" }
 incular-desktop = { path = "crates/incular-desktop", version = "0.1.6" }

@@ -1,13 +1,16 @@
 use super::bars::EndDrawerSlot;
+use crate::Icons;
 use crate::feedback::SnackBar;
 use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
-use incular_config::{Alignment, CrossAxisAlignment, EdgeInsets, MainAxisAlignment};
+use incular_config::{
+    Alignment, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, TargetPlatform,
+};
 use incular_controls::overlay::Side;
-use incular_controls::{ControlIcon, ControlTheme, current_control_theme};
+use incular_controls::{ControlTheme, current_control_theme};
 use incular_core::Color;
 use incular_core::time::Instant;
 use incular_widgets::{
-    BorderRadius, BoxDecoration, Builder, Container, Radius, Row, Stack, Text, Widget,
+    BorderRadius, BoxDecoration, Builder, Container, Radius, Row, Stack, Widget,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -578,10 +581,9 @@ impl ActionButtonKind {
 
     fn icon(self) -> Widget {
         match self {
-            Self::Back => ControlIcon::ChevronLeft.icon().into(),
-            Self::Close => ControlIcon::Close.icon().into(),
-            Self::Drawer => Text::new("≡").into(),
-            Self::EndDrawer => Text::new("≡").into(),
+            Self::Back => BackButtonIcon.into(),
+            Self::Close => Icons::CLOSE.into(),
+            Self::Drawer | Self::EndDrawer => Icons::MENU.into(),
         }
     }
 }
@@ -687,19 +689,39 @@ action_button!(DrawerButton, Drawer);
 action_button!(EndDrawerButton, EndDrawer);
 
 macro_rules! action_icon {
-    ($name:ident, $glyph:expr) => {
+    ($name:ident, $icon:expr) => {
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub struct $name;
 
         impl From<$name> for Widget {
             fn from(_: $name) -> Self {
-                Text::new($glyph).into()
+                $icon.into()
             }
         }
     };
 }
 
-action_icon!(BackButtonIcon, crate::Icons::ARROW_BACK);
-action_icon!(CloseButtonIcon, crate::Icons::CLOSE);
-action_icon!(DrawerButtonIcon, crate::Icons::MENU);
-action_icon!(EndDrawerButtonIcon, crate::Icons::MENU);
+/// The icon of a [`BackButton`]: a chevron on Apple's platforms and an arrow
+/// elsewhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackButtonIcon;
+
+impl From<BackButtonIcon> for Widget {
+    fn from(_: BackButtonIcon) -> Self {
+        incular_widgets::Builder::new(|context| {
+            let platform = crate::Theme::of(context)
+                .map_or_else(TargetPlatform::host, |theme| theme.core().platform);
+            let apple = matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs);
+            if apple && !cfg!(target_arch = "wasm32") {
+                Icons::ARROW_BACK_IOS_NEW_ROUNDED.into()
+            } else {
+                Icons::ARROW_BACK.into()
+            }
+        })
+        .into()
+    }
+}
+
+action_icon!(CloseButtonIcon, Icons::CLOSE);
+action_icon!(DrawerButtonIcon, Icons::MENU);
+action_icon!(EndDrawerButtonIcon, Icons::MENU);

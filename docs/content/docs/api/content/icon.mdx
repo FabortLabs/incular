@@ -1,6 +1,6 @@
 ---
 title: Icon
-description: Vector path icons and font glyph icons.
+description: Vector path icons, the Material icons and font glyph icons.
 icon: Star
 ---
 
@@ -47,6 +47,34 @@ Built-in paths: `check`, `close`, `plus`, `minus`, `chevron_right`,
 | `close` | X mark |
 | `plus` / `minus` | Arithmetic marks |
 | `chevron_right` / `chevron_down` / `chevron_up` / `chevron_left` | Directional chevrons |
+
+## Material icons
+
+`Icons` has every icon of Flutter's `Icons`, in capitals: `Icons.add_outlined`
+is `Icons::ADD_OUTLINED`. Give one to `Icon::new`, or use it as a widget by
+itself. An application contains only the icons it names, and no icon font.
+
+```rust
+use incular::material_prelude::*;
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = Application::new(|_cx| {
+        let icons: [Widget; 3] = [
+            Icons::FAVORITE.into(),
+            Icon::new(Icons::DELETE_OUTLINED).size(18.0).into(),
+            IconButton::new(Icons::ARROW_BACK).on_pressed(|| {}).into(),
+        ];
+        Directionality::new(TextDirection::Ltr, Center::new(Row::new(icons))).into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+Icons that point along the text, such as `ARROW_BACK`, are mirrored in
+right-to-left text. `Icon::match_text_direction` does the same for a path of
+your own.
 
 [`IconTheme`](/docs/api/content/icon) scopes default icon size/color/density for descendant icons.
 
