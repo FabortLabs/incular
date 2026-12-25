@@ -2,7 +2,8 @@
 //! detail pane with editable notes.
 //!
 //! It is also the `issue-tracker-v1` workload of `benchmarks/desktop`, so the
-//! dataset, the page size and the kept rows are part of its contract.
+//! dataset, the page size and the kept rows are part of its contract. The
+//! published results were measured with an earlier design, at `eebc7843a`.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 #[cfg(feature = "benchmark-probe")]
