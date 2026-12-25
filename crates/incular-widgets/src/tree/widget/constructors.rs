@@ -1465,57 +1465,17 @@ impl Widget {
         }
     }
 
-    pub(crate) fn with_theme_capture<T: Any>(
-        mut self,
-        wrap: impl Fn(Widget) -> Widget + 'static,
-    ) -> Self {
-        let WidgetKind::LayoutBuilder {
-            environment: Some(scope),
-            ..
-        } = self.kind_mut()
-        else {
-            panic!("theme capture requires an inherited scope");
-        };
-        scope.capture_theme::<T>(wrap);
-        self
-    }
-
-    /// The themes this widget publishes, for [`crate::InheritedTheme::capture`].
-    pub(crate) fn theme_captures(
-        &self,
-    ) -> impl Iterator<Item = &crate::inherited_data::ThemeCapture> {
+    /// The values this widget publishes to the builders below it.
+    pub(crate) fn published_values(&self) -> impl Iterator<Item = &InheritedScopeValue> {
         let scope = match self.kind() {
             WidgetKind::LayoutBuilder { environment, .. } => environment.as_ref(),
             _ => None,
         };
-        scope
-            .into_iter()
-            .flat_map(InheritedScopeValue::values)
-            .filter_map(|value| value.theme_capture.as_deref())
+        scope.into_iter().flat_map(InheritedScopeValue::values)
     }
 
     pub(crate) fn shared_environment_scope<T: Any>(value: Rc<T>, child: Self) -> Self {
-        Self::from_node(WidgetNode {
-            key: None,
-            kind: WidgetKind::LayoutBuilder {
-                preview_layout: Default::default(),
-                rebuild_key: None,
-                builder: Rc::new({
-                    let child = child.clone();
-                    move |_, _| child.clone()
-                }),
-                environment: Some(InheritedScopeValue::from_shared(value)),
-                environment_boundary: false,
-                revision: None,
-                constraint_dependent: false,
-                retained: None,
-                static_child: Some(child),
-                direction_requirement: None,
-                #[cfg(debug_assertions)]
-                build_source: None,
-            },
-            semantics: None,
-        })
+        Self::scope_value(InheritedScopeValue::from_shared(value), child)
     }
 
     /// Gives a composition widget its own key slot without changing layout.

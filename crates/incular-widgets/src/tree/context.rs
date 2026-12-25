@@ -1771,15 +1771,28 @@ pub(super) struct ScopeChanges {
     pub(super) notifies: u8,
 }
 
-type InheritedUpdateCondition = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
+/// Which replacement of a published value its readers hear about. The
+/// framework's own scopes need no state for that, so they allocate none.
+#[derive(Clone)]
+enum UpdateCondition {
+    Always,
+    /// Whether the previous value differs from the next one.
+    Differs(fn(&dyn Any, &dyn Any) -> bool),
+    Custom(Rc<CustomCondition>),
+}
+
+/// Behind one thin pointer, which keeps a widget's kind small.
+struct CustomCondition(Box<Comparison>);
+
+type Comparison = dyn Fn(&dyn Any, &dyn Any) -> bool;
 
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct InheritedScopeValue {
     pub(crate) value: Rc<dyn Any>,
     pub(crate) drag_feedback: Option<crate::DragFeedbackHost>,
-    pub(crate) theme_capture: Option<Rc<crate::inherited_data::ThemeCapture>>,
-    update_condition: Option<InheritedUpdateCondition>,
+    pub(crate) theme_capture: Option<&'static crate::inherited_data::ThemeCapture>,
+    update_condition: UpdateCondition,
     /// Another value the same element publishes, of a type of its own.
     also: Option<Rc<InheritedScopeValue>>,
 }
@@ -1800,11 +1813,18 @@ impl InheritedScopeValue {
     }
 
     /// Makes the value eligible for [`crate::InheritedTheme::capture`].
-    pub(crate) fn capture_theme<T: Any>(&mut self, wrap: impl Fn(Widget) -> Widget + 'static) {
-        self.theme_capture = Some(Rc::new(crate::inherited_data::ThemeCapture {
-            theme_type: TypeId::of::<T>(),
-            wrap: Rc::new(wrap),
-        }));
+    pub(crate) const fn captured_by(
+        mut self,
+        capture: &'static crate::inherited_data::ThemeCapture,
+    ) -> Self {
+        self.theme_capture = Some(capture);
+        self
+    }
+
+    /// The value of type `T` the element publishes, if it does.
+    pub(crate) fn shared_value<T: Any>(&self) -> Option<Rc<T>> {
+        self.values()
+            .find_map(|value| value.value.clone().downcast().ok())
     }
 
     /// Every value the element publishes, this one first.
@@ -1849,7 +1869,7 @@ impl InheritedScopeValue {
         should_notify: impl Fn(&T, &T) -> bool + 'static,
     ) -> Self {
         let mut scope = Self::new(value);
-        scope.update_condition = Some(Rc::new(move |previous, next| {
+        let condition = move |previous: &dyn Any, next: &dyn Any| {
             should_notify(
                 previous
                     .downcast_ref::<T>()
@@ -1857,31 +1877,44 @@ impl InheritedScopeValue {
                 next.downcast_ref::<T>()
                     .expect("matching replacement inherited type"),
             )
-        }));
+        };
+        scope.update_condition =
+            UpdateCondition::Custom(Rc::new(CustomCondition(Box::new(condition))));
         scope
     }
 
     /// Tells the readers of the previous value only about a different one.
     pub(crate) fn from_comparable<T: Any + PartialEq>(value: Rc<T>) -> Self {
-        let mut scope = Self::from_shared(value);
-        scope.update_condition = Some(Rc::new(|previous, next| {
+        Self::compared_with(value, |previous, next| {
             previous.downcast_ref::<T>() != next.downcast_ref::<T>()
-        }));
+        })
+    }
+
+    /// Tells the readers of the previous value about one that `differs`.
+    pub(crate) fn compared_with<T: Any>(
+        value: Rc<T>,
+        differs: fn(&dyn Any, &dyn Any) -> bool,
+    ) -> Self {
+        let mut scope = Self::from_shared(value);
+        scope.update_condition = UpdateCondition::Differs(differs);
         scope
     }
 
     fn notifies_from(&self, previous: &Self) -> bool {
-        self.update_condition
-            .as_ref()
-            .is_none_or(|condition| condition(previous.value.as_ref(), self.value.as_ref()))
+        let (previous, next) = (previous.value.as_ref(), self.value.as_ref());
+        match &self.update_condition {
+            UpdateCondition::Always => true,
+            UpdateCondition::Differs(differs) => differs(previous, next),
+            UpdateCondition::Custom(condition) => (condition.0)(previous, next),
+        }
     }
 
-    pub(super) fn from_shared<T: Any>(value: Rc<T>) -> Self {
+    pub(crate) fn from_shared<T: Any>(value: Rc<T>) -> Self {
         Self {
             value,
             drag_feedback: None,
             theme_capture: None,
-            update_condition: None,
+            update_condition: UpdateCondition::Always,
             also: None,
         }
     }

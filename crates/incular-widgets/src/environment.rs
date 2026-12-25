@@ -10,12 +10,13 @@ use incular_text::{
     TextAlign, TextHeightBehavior, TextOverflow, TextScaler, TextStyle, TextWidthBasis,
 };
 use std::{
-    any::Any,
+    any::{Any, TypeId},
     cell::{Cell, OnceCell},
     rc::Rc,
 };
 use typed_builder::TypedBuilder;
 
+use crate::inherited_data::ThemeCapture;
 use crate::tree::InheritedScopeValue;
 use crate::{BuildContext, Builder, LayoutBuilder, Widget};
 
@@ -1017,19 +1018,36 @@ impl DefaultTextStyle {
         self,
         also: Option<InheritedScopeValue>,
     ) -> (InheritedScopeValue, Widget) {
-        let paragraph = self.paragraph;
-        let style = Rc::new(self.style);
-        let snapshot = style.clone();
-        let mut options = InheritedScopeValue::from_comparable(Rc::new(paragraph));
+        static CAPTURE: ThemeCapture = ThemeCapture {
+            theme_type: TypeId::of::<DefaultTextStyle>(),
+            snapshot: |scope| {
+                let style = scope.shared_value::<TextStyle>().expect("the text style");
+                let paragraph = *scope
+                    .shared_value::<DefaultTextParagraph>()
+                    .expect("the paragraph options");
+                Rc::new(move |child| {
+                    DefaultTextStyle::new((*style).clone(), child)
+                        .with_paragraph(paragraph)
+                        .into()
+                })
+            },
+        };
+        thread_local! {
+            /// Most styles come without paragraph options and share these.
+            static NO_OPTIONS: Rc<DefaultTextParagraph> = Rc::default();
+        }
+        let paragraph = if self.paragraph == DefaultTextParagraph::default() {
+            NO_OPTIONS.with(Rc::clone)
+        } else {
+            Rc::new(self.paragraph)
+        };
+        let mut options = InheritedScopeValue::from_comparable(paragraph);
         if let Some(also) = also {
             options = options.also(also);
         }
-        let mut scope = InheritedScopeValue::from_comparable(style).also(options);
-        scope.capture_theme::<DefaultTextStyle>(move |child| {
-            DefaultTextStyle::new((*snapshot).clone(), child)
-                .with_paragraph(paragraph)
-                .into()
-        });
+        let scope = InheritedScopeValue::from_comparable(Rc::new(self.style))
+            .also(options)
+            .captured_by(&CAPTURE);
         (scope, self.child)
     }
 }

@@ -3,12 +3,15 @@
 use incular_core::Color;
 use incular_rendering::Shadow;
 use std::{
+    any::{Any, TypeId},
     borrow::Cow,
     hash::{Hash, Hasher},
+    rc::Rc,
     sync::Arc,
 };
 
 use crate::glyph_icon::{GlyphIconAxes, validated_icon_fill, validated_positive_axis};
+use crate::inherited_data::ThemeCapture;
 use crate::tree::InheritedScopeValue;
 use crate::{BuildContext, Builder, DefaultTextStyle, Widget};
 
@@ -415,15 +418,21 @@ impl From<IconTheme> for Widget {
 
 impl IconTheme {
     fn into_scope(self) -> InheritedScopeValue {
-        let snapshot = self.data.clone();
-        let mut scope =
-            InheritedScopeValue::with_notification(self, |previous: &IconTheme, next| {
-                previous.data != next.data
-            });
-        scope.capture_theme::<IconTheme>(move |child| {
-            IconTheme::from_data(snapshot.clone(), child).into()
-        });
-        scope
+        static CAPTURE: ThemeCapture = ThemeCapture {
+            theme_type: TypeId::of::<IconTheme>(),
+            snapshot: |scope| {
+                let theme = scope.shared_value::<IconTheme>().expect("the icon theme");
+                let data = theme.data.clone();
+                Rc::new(move |child| IconTheme::from_data(data.clone(), child).into())
+            },
+        };
+        fn data(theme: &dyn Any) -> Option<&IconThemeData> {
+            Some(&theme.downcast_ref::<IconTheme>()?.data)
+        }
+        InheritedScopeValue::compared_with(Rc::new(self), |previous, next| {
+            data(previous) != data(next)
+        })
+        .captured_by(&CAPTURE)
     }
 }
 

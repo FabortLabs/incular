@@ -15,7 +15,7 @@ use incular_core::{
     ConsumerId, Key, KeyHandle, fast_hash::FastHashMap, reactivity::DependencySource,
 };
 
-use crate::tree::RetainedState;
+use crate::tree::{InheritedScopeValue, RetainedState};
 use crate::{BuildContext, Widget};
 
 /// A [`SharedAppData`] key. Strings use value equality; typed keys can
@@ -526,12 +526,14 @@ impl<N: Clone + 'static> From<InheritedNotifier<N>> for Widget {
     }
 }
 
-type ThemeWrapper = Rc<dyn Fn(Widget) -> Widget>;
+pub(crate) type ThemeWrapper = Rc<dyn Fn(Widget) -> Widget>;
 
-#[derive(Clone)]
+/// How [`InheritedTheme::capture`] takes a snapshot of a published theme.
 pub(crate) struct ThemeCapture {
     pub(crate) theme_type: TypeId,
-    pub(crate) wrap: ThemeWrapper,
+    /// Publishes the theme around another widget. It holds the values alone,
+    /// not the widgets below the scope they came from.
+    pub(crate) snapshot: fn(&InheritedScopeValue) -> ThemeWrapper,
 }
 
 /// Design-system-independent inherited themes. Capturing takes a snapshot
@@ -547,9 +549,19 @@ impl InheritedTheme {
     }
 
     fn shared_scope<T: Any + Clone>(value: Rc<T>, child: Widget) -> Widget {
-        let captured = value.clone();
-        Widget::shared_environment_scope(value, child)
-            .with_theme_capture::<T>(move |child| Self::shared_scope(captured.clone(), child))
+        let capture = const {
+            &ThemeCapture {
+                theme_type: TypeId::of::<T>(),
+                snapshot: |scope| {
+                    let value = scope.shared_value::<T>().expect("the captured theme");
+                    Rc::new(move |child| Self::shared_scope(value.clone(), child))
+                },
+            }
+        };
+        Widget::scope_value(
+            InheritedScopeValue::from_shared(value).captured_by(capture),
+            child,
+        )
     }
 
     /// Captures only the nearest marked ancestor of each theme type.
@@ -558,9 +570,11 @@ impl InheritedTheme {
         let mut seen = HashSet::new();
         let mut wrappers = Vec::new();
         context.visit_ancestor_elements(|_, ancestor| {
-            for theme in ancestor.theme_captures() {
-                if seen.insert(theme.theme_type) {
-                    wrappers.push(theme.wrap.clone());
+            for scope in ancestor.published_values() {
+                if let Some(theme) = scope.theme_capture
+                    && seen.insert(theme.theme_type)
+                {
+                    wrappers.push((theme.snapshot)(scope));
                 }
             }
             true
