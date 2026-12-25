@@ -323,7 +323,7 @@ impl WidgetTree {
             kind if forwards_intrinsic_child(kind)
                 || matches!(kind, RenderKind::Positioned { .. }) =>
             {
-                let Some(&grandchild) = node.children.first() else {
+                let Some(grandchild) = node.proxied_child() else {
                     return Ok(0.0);
                 };
                 return with_recursive_tree_stack(|| {
@@ -371,6 +371,24 @@ impl WidgetTree {
             };
         }
         Ok(value + gap * children.len().saturating_sub(1) as f32)
+    }
+
+    /// Lays out the semantic regions among the `children` of a custom paint
+    /// of `size`, which cover it. `child` has been laid out.
+    fn layout_painter_regions(
+        &mut self,
+        children: &[RenderObjectId],
+        child: Option<RenderObjectId>,
+        size: Size,
+    ) -> Result<(Size, ChildOffsets), TreeError> {
+        let mut offsets = ChildOffsets::default();
+        for &region in children {
+            if Some(region) != child {
+                self.layout_render(region, Constraints::tight(size))?;
+            }
+            offsets.push(Offset::ZERO);
+        }
+        Ok((size, offsets))
     }
 
     /// The cross-axis intrinsic of a flex whose main axis is `available`
@@ -460,6 +478,17 @@ impl WidgetTree {
                 (constraints.constrain(desired), ChildOffsets::default())
             }
             // Flutter `RenderCustomPaint`: no preferred size fills the constraints.
+            // With a child it is a proxy box.
+            RenderKind::CustomPaint {
+                child: Some(slot), ..
+            } => {
+                let child = children.get(usize::from(slot)).copied();
+                let (size, offsets) = self.layout_baseline_proxy(id, child, constraints)?;
+                if children.len() == 1 {
+                    return Ok((size, offsets));
+                }
+                self.layout_painter_regions(children, child, size)?
+            }
             RenderKind::CustomPaint { desired, .. } => {
                 if self.preview_layout_active
                     && desired.is_none()
@@ -471,13 +500,11 @@ impl WidgetTree {
                         dimension,
                     });
                 }
-                (
-                    desired.map_or_else(
-                        || constraints.biggest(),
-                        |desired| constraints.constrain(desired),
-                    ),
-                    ChildOffsets::default(),
-                )
+                let size = desired.map_or_else(
+                    || constraints.biggest(),
+                    |desired| constraints.constrain(desired),
+                );
+                self.layout_painter_regions(children, None, size)?
             }
             RenderKind::Colored { .. } => {
                 self.layout_baseline_proxy(id, children.first().copied(), constraints)?

@@ -2518,12 +2518,12 @@ impl WidgetTree {
             (
                 WidgetKind::CustomPaint {
                     painter: old,
-                    foreground: old_foreground,
+                    foreground_painter: old_foreground,
                     ..
                 },
                 WidgetKind::CustomPaint {
                     painter: new,
-                    foreground: new_foreground,
+                    foreground_painter: new_foreground,
                     ..
                 },
             ) => old != new || old_foreground != new_foreground,
@@ -4292,7 +4292,7 @@ impl WidgetTree {
         };
         if !before_layout
             && revision_value != previous_revision
-            && !self.is_selection_accessory_layout_boundary(id)
+            && !self.is_accessory_layout_boundary(id)
         {
             // A revision-driven rebuild carries new content (not new
             // constraints): invalidate the enclosing sliver measurement so it
@@ -4404,7 +4404,7 @@ impl WidgetTree {
         }
         if before_layout
             && self.render_needs_layout(id) == Some(true)
-            && !self.is_selection_accessory_layout_boundary(id)
+            && !self.is_accessory_layout_boundary(id)
         {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }

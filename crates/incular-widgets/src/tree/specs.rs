@@ -987,10 +987,13 @@ pub(crate) enum WidgetKind {
     },
     CustomPaint {
         size: Option<Size>,
-        display_list: DisplayList,
-        tight_bounds: Option<Rect>,
+        drawing: Option<Rc<crate::painting_effects::FixedDrawing>>,
         painter: Option<crate::painting_effects::PainterDelegate>,
-        foreground: bool,
+        foreground_painter: Option<crate::painting_effects::PainterDelegate>,
+        /// The child and the semantic regions of the painters around it.
+        children: smallvec::SmallVec<[Widget; 1]>,
+        /// Which of `children` is the child, which sets the size.
+        child: Option<u8>,
     },
     Colored {
         color: crate::BoxColor,

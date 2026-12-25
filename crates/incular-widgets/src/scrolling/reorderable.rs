@@ -155,9 +155,11 @@ pub(crate) fn install_listener(
         | WidgetKind::IndexedStack { children, .. } => children
             .iter_mut()
             .find_map(|child| install_listener(child, wrap)),
+        WidgetKind::CustomPaint { children, .. } => children
+            .iter_mut()
+            .find_map(|child| install_listener(child, wrap)),
         WidgetKind::Box { .. }
         | WidgetKind::Shape { .. }
-        | WidgetKind::CustomPaint { .. }
         | WidgetKind::Text { .. }
         | WidgetKind::SelectableText { .. }
         | WidgetKind::Image { .. }

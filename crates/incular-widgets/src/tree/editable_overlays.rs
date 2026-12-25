@@ -285,7 +285,7 @@ pub(super) fn dispose(widget: &Widget) {
 }
 
 impl WidgetTree {
-    pub(super) fn is_selection_accessory_layout_boundary(&self, id: RenderObjectId) -> bool {
+    pub(super) fn is_accessory_layout_boundary(&self, id: RenderObjectId) -> bool {
         let Some(node) = self.renders.get(id.0) else {
             return false;
         };
@@ -298,6 +298,8 @@ impl WidgetTree {
                 RenderKind::TextField(field) => {
                     field.has_editable_overlays && parent.children.last() == Some(&id)
                 }
+                // Semantic regions cover the painting, whatever they hold.
+                RenderKind::CustomPaint { .. } => parent.proxied_child() != Some(id),
                 RenderKind::Positioned { .. } => self
                     .element_for_render(id)
                     .and_then(|element| self.elements.get(element.0))

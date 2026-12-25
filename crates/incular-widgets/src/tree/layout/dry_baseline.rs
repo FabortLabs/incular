@@ -164,9 +164,8 @@ impl WidgetTree {
         let measure_baseline = requested_baseline.is_some();
         let node = self.renders.get(id.0)?;
         let child = |bounds: Constraints| {
-            node.children
-                .first()
-                .map_or(Some((bounds.smallest(), None)), |&child| {
+            node.proxied_child()
+                .map_or(Some((bounds.smallest(), None)), |child| {
                     with_recursive_tree_stack(|| {
                         self.dry_size_and_selected_baseline(child, bounds, requested_baseline)
                     })

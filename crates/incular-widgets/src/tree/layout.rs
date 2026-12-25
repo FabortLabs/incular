@@ -3360,9 +3360,8 @@ impl WidgetTree {
                 }
             }
             let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
-            let selection_overlay = propagate_layout
-                && needs_layout
-                && self.is_selection_accessory_layout_boundary(render);
+            let accessory =
+                propagate_layout && needs_layout && self.is_accessory_layout_boundary(render);
             self.paint_marks += u64::from(needs_paint);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             let was_marked =
@@ -3382,9 +3381,10 @@ impl WidgetTree {
                 break;
             }
             let viewport = propagate_layout && needs_layout && is_viewport_boundary(node);
-            if selection_overlay || viewport {
-                // A zero-sized selection accessory or an expanding viewport
-                // under tight constraints cannot change parent geometry.
+            if accessory || viewport {
+                // A zero-sized selection accessory, a painter's semantic regions
+                // or an expanding viewport under tight constraints cannot
+                // change parent geometry.
                 let queued = !self.pending_layout_boundaries.insert(render);
                 if passes_marked && viewport && was_marked && queued {
                     self.claim_marked_path(passed_from, render, flags);
@@ -4356,6 +4356,7 @@ fn stops_at_relayout_boundary(node: &RenderNode) -> bool {
             | RenderKind::Constrained { .. }
             | RenderKind::Align { .. }
             | RenderKind::Colored { .. }
+            | RenderKind::CustomPaint { .. }
             | RenderKind::Decorated { .. }
             | RenderKind::ClipRect { .. }
             | RenderKind::ClipRRect { .. }

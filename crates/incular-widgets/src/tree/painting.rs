@@ -340,6 +340,16 @@ fn half_open_hit(size: Size, local: Offset) -> bool {
     local.x >= 0.0 && local.y >= 0.0 && local.x < size.width && local.y < size.height
 }
 
+/// Whether the foreground painter of a custom paint takes the hit before the
+/// child is asked (`RenderCustomPaint.hitTestChildren`).
+fn foreground_painter_hit(kind: Option<&WidgetKind>, local: Offset) -> bool {
+    matches!(
+        kind,
+        Some(WidgetKind::CustomPaint { foreground_painter: Some(painter), .. })
+            if painter.hit_test(local) == Some(true)
+    )
+}
+
 /// Whether a node whose bounds hold the point is hit itself once its
 /// children declined it: only when its hit-test behavior claims its bounds
 /// or it paints its own surface. A childless layout (an empty `Column`,
@@ -352,17 +362,15 @@ fn self_hit_after_children(
     direction: impl FnOnce() -> Option<TextDirection>,
 ) -> bool {
     if let Some(WidgetKind::CustomPaint {
-        painter,
-        display_list,
-        foreground,
-        ..
+        painter, drawing, ..
     }) = kind
     {
-        return painter
-            .as_ref()
-            .map_or(!display_list.is_empty(), |painter| {
-                painter.hit_test(local).unwrap_or(!foreground)
-            });
+        return foreground_painter_hit(kind, local)
+            || painter
+                .as_ref()
+                .map_or(drawing.as_ref().is_some_and(|it| it.draws()), |painter| {
+                    painter.hit_test(local).unwrap_or(true)
+                });
     }
     if let Some(WidgetKind::CustomLayout {
         delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
@@ -1851,7 +1859,11 @@ impl WidgetTree {
             }
             kind => hit_child_origin(kind, current),
         };
-        let hit_children = self.hit_children(id, node);
+        let hit_children = if foreground_painter_hit(kind, point - current) {
+            HitChildren::listed(&[])
+        } else {
+            self.hit_children(id, node)
+        };
         let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         let mut result = RawHitResult {
             subtree_hit: true,
@@ -2332,6 +2344,14 @@ impl WidgetTree {
             None
         };
         let node = self.render_live(id, "retained render must remain live");
+        let foreground_painter = node.dirty.contains(DirtyFlags::PAINT)
+            && matches!(
+                node.object.kind(),
+                RenderKind::CustomPaint {
+                    foreground_painter: Some(_),
+                    ..
+                }
+            );
         if node.dirty.contains(DirtyFlags::PAINT) {
             if node.flow_paint_order().is_some() {
                 self.paint_flow(id);
@@ -2399,6 +2419,9 @@ impl WidgetTree {
             if self.child_paint_pending(child) {
                 still_pending.push(child);
             }
+        }
+        if foreground_painter {
+            self.repaint_foreground_painter(id);
         }
         if let Some(config) = capture {
             self.finish_snapshot_paint(id, config);
@@ -2705,6 +2728,31 @@ impl WidgetTree {
         }
     }
 
+    fn repaint_foreground_painter(&mut self, id: RenderObjectId) {
+        let node = self.render_live(id, "custom paint remains live while painting");
+        let (kind, size) = (node.object.shared_kind(), node.size);
+        let RenderKind::CustomPaint {
+            foreground_painter: Some(painter),
+            drawing,
+            ..
+        } = &*kind
+        else {
+            return;
+        };
+        let layer = node
+            .object
+            .layers
+            .foreground_picture
+            .expect("a foreground painter has a picture layer");
+        let mut picture = painter.paint(size);
+        if let Some(drawing) = drawing {
+            picture.set_picture_cache_hints(drawing.list.picture_cache_hints());
+        }
+        let bounds = painted_bounds(picture.commands(), size);
+        self.compositor
+            .update_picture_if_changed(layer, &picture, bounds);
+    }
+
     fn repaint_pictures(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "retained render must remain live");
         let (kind, size) = (node.object.shared_kind(), node.size);
@@ -2741,13 +2789,14 @@ impl WidgetTree {
         // the edge); effect layers above it size their input from these
         // bounds, so they cover what was painted, as Flutter's layers do.
         let bounds = if let RenderKind::CustomPaint {
-            tight_bounds: Some(bounds),
+            drawing: Some(drawing),
             ..
         } = &*kind
+            && let Some(bounds) = drawing.bounds
         {
             // Static framework masks specify what they paint independently
             // of the layout size their siblings use.
-            *bounds
+            bounds
         } else if matches!(&*kind, RenderKind::Image { .. }) {
             #[cfg(debug_assertions)]
             let bounds = if let Some(transform) = debug_image_flip {
@@ -2831,7 +2880,10 @@ impl WidgetTree {
                     .ensure_focus_ring_picture(&mut self.compositor),
             );
         }
-        if let Some(layer) = foreground_layer {
+        // A foreground painter runs after the children have painted.
+        if let Some(layer) = foreground_layer
+            && !matches!(&*kind, RenderKind::CustomPaint { .. })
+        {
             picture.clear();
             let mut foreground_bounds = bounds;
             if let RenderKind::Table {
@@ -3511,7 +3563,11 @@ impl WidgetTree {
             }
             kind => hit_child_origin(kind, current),
         };
-        let hit_children = self.hit_children(id, node);
+        let hit_children = if foreground_painter_hit(kind, point - current) {
+            HitChildren::listed(&[])
+        } else {
+            self.hit_children(id, node)
+        };
         let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         let child_hit =
             match self.indexed_hit_order(id, node, &hit_children, children_point, child_origin) {

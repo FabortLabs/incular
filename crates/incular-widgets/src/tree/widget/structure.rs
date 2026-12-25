@@ -25,12 +25,13 @@ impl std::fmt::Debug for WidgetKind {
                 .field("stroke", stroke)
                 .field("size", size)
                 .finish(),
-            Self::CustomPaint {
-                size, display_list, ..
-            } => f
+            Self::CustomPaint { size, drawing, .. } => f
                 .debug_struct("CustomPaint")
                 .field("size", size)
-                .field("command_count", &display_list.len())
+                .field(
+                    "command_count",
+                    &drawing.as_ref().map_or(0, |drawing| drawing.list.len()),
+                )
                 .finish(),
             Self::Colored {
                 color,
@@ -967,24 +968,27 @@ impl PartialEq for WidgetKind {
             (
                 Self::CustomPaint {
                     size: a,
-                    display_list: b,
-                    tight_bounds: left_bounds,
+                    drawing: b,
                     painter: p,
-                    foreground: left_foreground,
+                    foreground_painter: left_foreground,
+                    children: left_children,
+                    child: left_child,
                 },
                 Self::CustomPaint {
                     size: c,
-                    display_list: d,
-                    tight_bounds: right_bounds,
+                    drawing: d,
                     painter: q,
-                    foreground: right_foreground,
+                    foreground_painter: right_foreground,
+                    children: right_children,
+                    child: right_child,
                 },
             ) => {
                 a == c
                     && b == d
-                    && left_bounds == right_bounds
                     && p == q
                     && left_foreground == right_foreground
+                    && left_child == right_child
+                    && left_children == right_children
             }
             (
                 Self::Limited {
@@ -2793,7 +2797,12 @@ impl WidgetKind {
         let (widget_type, lowering_family, child_shape, children) = match self {
             WidgetKind::Box { .. } => (WidgetType::Box, Visual, None, NoChildren),
             WidgetKind::Shape { .. } => (WidgetType::Shape, Visual, None, NoChildren),
-            WidgetKind::CustomPaint { .. } => (WidgetType::CustomPaint, Visual, None, NoChildren),
+            WidgetKind::CustomPaint { children, .. } => (
+                WidgetType::CustomPaint,
+                Visual,
+                Many,
+                ManyChildren(children),
+            ),
             WidgetKind::Colored { child, .. } => (
                 WidgetType::Colored,
                 Visual,

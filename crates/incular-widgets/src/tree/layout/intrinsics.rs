@@ -47,6 +47,7 @@ pub(super) fn forwards_intrinsic_child(kind: &RenderKind) -> bool {
     matches!(
         kind,
         RenderKind::Colored { .. }
+            | RenderKind::CustomPaint { child: Some(_), .. }
             | RenderKind::Decorated {
                 desired: None,
                 has_content: true,
@@ -426,8 +427,8 @@ impl WidgetTree {
     ) -> Option<f32> {
         self.note_measured(id);
         let node = self.renders.get(id.0)?;
-        let query_child = |axis, kind, cross| match node.children.first() {
-            Some(&child) => {
+        let query_child = |axis, kind, cross| match node.proxied_child() {
+            Some(child) => {
                 with_recursive_tree_stack(|| self.dry_intrinsic_extent(child, axis, kind, cross))
             }
             None => Some(0.),
@@ -563,7 +564,11 @@ impl WidgetTree {
                     .dry_paragraph_metrics(id, Constraints::at_most(cross, f32::INFINITY))
                     .map(|(size, _)| size.height),
             },
-            RenderKind::CustomPaint { desired, .. } => {
+            RenderKind::CustomPaint {
+                desired,
+                child: None,
+                ..
+            } => {
                 // Fill-to-constraints is an unbounded preferred size, not
                 // an intrinsic width or height.
                 Some(desired.map_or(0., |size| {
@@ -827,8 +832,8 @@ impl WidgetTree {
     pub fn dry_layout_size(&self, id: RenderObjectId, constraints: Constraints) -> Option<Size> {
         self.note_measured(id);
         let node = self.renders.get(id.0)?;
-        let child = |constraints: Constraints| match node.children.first() {
-            Some(&id) => with_recursive_tree_stack(|| self.dry_layout_size(id, constraints)),
+        let child = |constraints: Constraints| match node.proxied_child() {
+            Some(id) => with_recursive_tree_stack(|| self.dry_layout_size(id, constraints)),
             None => Some(constraints.smallest()),
         };
         match node.object.kind() {
@@ -837,6 +842,11 @@ impl WidgetTree {
             RenderKind::Box { desired, .. } | RenderKind::Shape { desired, .. } => {
                 Some(constraints.constrain(*desired))
             }
+            RenderKind::CustomPaint {
+                desired: Some(desired),
+                child: None,
+                ..
+            } => Some(constraints.constrain(*desired)),
             RenderKind::Constrained {
                 constraints: additional,
                 fill_axes,

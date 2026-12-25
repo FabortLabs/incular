@@ -2337,10 +2337,14 @@ impl Widget {
     pub(crate) fn tight_picture(size: Size, display_list: DisplayList, bounds: Rect) -> Self {
         Self::from_kind(WidgetKind::CustomPaint {
             size: Some(size),
-            display_list,
-            tight_bounds: Some(bounds),
+            drawing: Some(Rc::new(crate::painting_effects::FixedDrawing {
+                list: display_list,
+                bounds: Some(bounds),
+            })),
             painter: None,
-            foreground: false,
+            foreground_painter: None,
+            children: smallvec::SmallVec::new(),
+            child: None,
         })
     }
 

@@ -17,9 +17,14 @@ pub(super) struct CustomPainterRepaints {
 fn repaint_sources(kind: &RenderKind) -> [Option<DependencySource>; 2] {
     match kind {
         RenderKind::CustomPaint {
-            painter: Some(painter),
+            painter,
+            foreground_painter,
             ..
-        } => [painter.repaint_source(), None],
+        } => [painter, foreground_painter].map(|painter| {
+            painter
+                .as_ref()
+                .and_then(|painter| painter.repaint_source())
+        }),
         RenderKind::TextField(field) => field.painters.as_ref().map_or([None, None], |painters| {
             [
                 painters.background.as_ref().and_then(|p| p.source()),

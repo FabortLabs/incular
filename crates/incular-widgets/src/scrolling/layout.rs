@@ -7167,6 +7167,11 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
                     .and_then(|bounds| dimension(bounds.size, axis))
             })
         }
+        WidgetKind::CustomPaint {
+            children,
+            child: Some(child),
+            ..
+        } => widget_main_extent_hint(&children[usize::from(*child)], axis),
         WidgetKind::CustomPaint { size, .. } => size.and_then(|size| dimension(size, axis)),
         WidgetKind::Colored { child, .. } => child
             .as_ref()

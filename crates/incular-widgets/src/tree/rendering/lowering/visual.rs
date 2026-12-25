@@ -24,15 +24,17 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         },
         WidgetKind::CustomPaint {
             size,
-            display_list,
-            tight_bounds,
+            drawing,
             painter,
-            ..
+            foreground_painter,
+            child,
+            children: _,
         } => RenderKind::CustomPaint {
             desired: *size,
-            display_list: display_list.clone(),
-            tight_bounds: *tight_bounds,
+            drawing: drawing.clone(),
             painter: painter.clone(),
+            foreground_painter: foreground_painter.clone(),
+            child: *child,
         },
         WidgetKind::Colored {
             color,

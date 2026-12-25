@@ -1,6 +1,7 @@
 //! Declarative render configuration updates and their phase invalidation.
 
 use super::{RenderFeatureState, RenderKind, RenderObjectPayload};
+use crate::painting_effects::PainterDelegate;
 
 use incular_core::Invalidation;
 use incular_text::TextAlign;
@@ -504,13 +505,15 @@ fn custom_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
         (
             RenderKind::CustomPaint {
                 desired: old_size,
+                child: old_child,
                 ..
             },
             RenderKind::CustomPaint {
                 desired: new_size,
+                child: new_child,
                 ..
             }
-        ) if old_size == new_size
+        ) if old_child == new_child && (old_size == new_size || new_child.is_some())
     )
 }
 
@@ -620,6 +623,14 @@ fn stack_clip_only_change(old: &incular_layout::Stack, new: &incular_layout::Sta
     old.clip_behavior != new.clip_behavior && old.alignment == new.alignment && old.fit == new.fit
 }
 
+fn painter_keeps_output(old: Option<&PainterDelegate>, new: Option<&PainterDelegate>) -> bool {
+    match (old, new) {
+        (None, None) => true,
+        (Some(old), Some(new)) => !new.should_repaint_over(old),
+        _ => false,
+    }
+}
+
 /// True when a replacement delegate reports no relayout, reclip or
 /// repaint against the old delegate, and other phase inputs are unchanged.
 fn delegate_keeps_output(old: &RenderKind, new: &RenderKind) -> bool {
@@ -631,21 +642,25 @@ fn delegate_keeps_output(old: &RenderKind, new: &RenderKind) -> bool {
         (
             RenderKind::CustomPaint {
                 desired: old_desired,
-                display_list: old_list,
-                painter: Some(old_painter),
-                tight_bounds: old_bounds,
+                drawing: old_drawing,
+                painter: old_painter,
+                foreground_painter: old_foreground,
+                child: old_child,
             },
             RenderKind::CustomPaint {
                 desired: new_desired,
-                display_list: new_list,
-                painter: Some(new_painter),
-                tight_bounds: new_bounds,
+                drawing: new_drawing,
+                painter: new_painter,
+                foreground_painter: new_foreground,
+                child: new_child,
             },
         ) => {
-            old_desired == new_desired
-                && old_list == new_list
-                && old_bounds == new_bounds
-                && !new_painter.should_repaint_over(old_painter)
+            old_child == new_child
+                && (old_desired == new_desired || new_child.is_some())
+                && old_drawing == new_drawing
+                // Both painters hear about their replacement, so no `&&` here.
+                && (painter_keeps_output(old_painter.as_ref(), new_painter.as_ref())
+                    & painter_keeps_output(old_foreground.as_ref(), new_foreground.as_ref()))
         }
         (
             RenderKind::ClipRect {

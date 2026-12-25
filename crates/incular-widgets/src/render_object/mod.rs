@@ -644,6 +644,7 @@ impl RenderFeatureState {
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::Colored { .. }
+            | RenderKind::CustomPaint { child: Some(_), .. }
             | RenderKind::Decorated { .. }
             | RenderKind::BackdropFilter { .. }
             | RenderKind::Blur { .. }
@@ -1013,6 +1014,16 @@ impl RenderNode {
             RenderFeatureState::class_for(self.object.kind()).name(),
             self.object.feature.class().name(),
         )
+    }
+
+    /// The child a proxy box takes its geometry from: its only one, except
+    /// that a custom paint also has semantic regions.
+    pub(crate) fn proxied_child(&self) -> Option<RenderObjectId> {
+        let slot = match self.object.kind() {
+            RenderKind::CustomPaint { child, .. } => usize::from((*child)?),
+            _ => 0,
+        };
+        self.children.get(slot).copied()
     }
 
     pub(crate) fn flow_paint_order(&self) -> Option<&[RenderObjectId]> {

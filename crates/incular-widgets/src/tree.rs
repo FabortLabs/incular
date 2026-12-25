@@ -1071,9 +1071,12 @@ pub enum RenderKind {
     },
     CustomPaint {
         desired: Option<Size>,
-        display_list: DisplayList,
-        tight_bounds: Option<Rect>,
+        drawing: Option<Rc<crate::painting_effects::FixedDrawing>>,
         painter: Option<crate::painting_effects::PainterDelegate>,
+        foreground_painter: Option<crate::painting_effects::PainterDelegate>,
+        /// Which render child is the widget's child, which sets the size. The
+        /// others are semantic regions of the painters.
+        child: Option<u8>,
     },
     Colored {
         color: crate::BoxColor,

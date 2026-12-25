@@ -118,7 +118,14 @@ struct LayerSpec {
 impl LayerSpec {
     fn for_widget(widget: &WidgetKind) -> Self {
         let foreground_picture = matches!(widget, WidgetKind::Table { border: Some(border), .. } if border.has_paint())
-            || matches!(widget, WidgetKind::RawScrollbar { .. });
+            || matches!(
+                widget,
+                WidgetKind::RawScrollbar { .. }
+                    | WidgetKind::CustomPaint {
+                        foreground_painter: Some(_),
+                        ..
+                    }
+            );
         let attachment = match widget {
             WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
                 if widget_clips(widget) {
@@ -2454,6 +2461,12 @@ fn needs_picture(widget: &WidgetKind) -> bool {
         // A hit-only decoration uses its child's paint layers.
         return background.is_some() || border.is_some();
     }
+    if let WidgetKind::CustomPaint {
+        painter, drawing, ..
+    } = widget
+    {
+        return painter.is_some() || drawing.as_ref().is_some_and(|it| it.draws());
+    }
     if let WidgetKind::Button(spec) = widget {
         // A button that is only a hit surface paints in none of its states.
         let pressed = spec
@@ -2474,7 +2487,6 @@ fn needs_picture(widget: &WidgetKind) -> bool {
         widget,
         WidgetKind::Box { .. }
             | WidgetKind::Shape { .. }
-            | WidgetKind::CustomPaint { .. }
             | WidgetKind::RepaintBoundary { enabled: None, .. }
             | WidgetKind::Colored { .. }
             | WidgetKind::Banner { .. }
