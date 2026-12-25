@@ -1178,6 +1178,10 @@ a version and date when publishing.
   labels on it are readable in the dark theme and while hovered: at least
   4.5:1.
 
+- A Material `Drawer` that wraps no page now opens in `Scaffold::drawer` and
+  `Scaffold::end_drawer`, over the page and from the side of its slot. It was
+  zero pixels wide there.
+
 - The examples have a new look, in light and dark: neutral surfaces, hairline
   borders and one accent, from phone to desktop width. `examples/ui` holds the
   theme and icons they share, ready to copy into an app. The README pictures

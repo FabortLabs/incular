@@ -114,10 +114,15 @@ const BARRIER: Color = Color::rgba(0, 0, 0, 138);
 
 impl Root {
     fn build(&self, theme: &ControlTheme) -> Widget {
-        let base = self
-            .child
-            .clone()
-            .unwrap_or_else(|| SizedBox::shrink().into());
+        // Without a page, as in a scaffold's drawer slot, an open drawer
+        // covers the area it is given.
+        let base = self.child.clone().unwrap_or_else(|| {
+            if self.open {
+                SizedBox::square(f32::INFINITY).into()
+            } else {
+                SizedBox::shrink().into()
+            }
+        });
         // The page is the first child of the same stack whether the drawer is
         // open or not, so opening it neither rebuilds nor resizes the page.
         let mut children = vec![base];

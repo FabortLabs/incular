@@ -1,6 +1,6 @@
 use incular_config::{Constraints, EdgeInsets};
-use incular_core::{Color, Rect, Size};
-use incular_material::{AppBar, Scaffold};
+use incular_core::{Color, InputEvent, Offset, PointerPhase, Rect, Size};
+use incular_material::{AppBar, Drawer, Scaffold};
 use incular_runtime::Runtime;
 use incular_semantics::{Role, SemanticNodeId};
 use incular_widgets::{Directionality, Semantics, TextDirection, Widget};
@@ -136,7 +136,6 @@ fn extended_regions_remain_above_keyboard_inset() {
 
 #[test]
 fn drawers_bottom_app_bar_and_background_execute() {
-    use incular_core::{InputEvent, Offset, PointerPhase};
     use incular_rendering::{Brush, PaintCommand};
     use incular_widgets::internal::ActionSurface;
     use std::{cell::Cell, rc::Rc};
@@ -199,4 +198,44 @@ fn drawers_bottom_app_bar_and_background_execute() {
         expected |= bit;
         assert_eq!(hits.get(), expected, "{label} must receive its click");
     }
+}
+
+#[test]
+fn a_drawer_in_the_scaffold_opens_over_it_from_its_edge() {
+    use std::{cell::Cell, rc::Rc};
+
+    let closed = Rc::new(Cell::new(0));
+    let drawer = |open: bool| {
+        let closed = closed.clone();
+        Drawer::new()
+            .open(open)
+            .width(200.)
+            .panel(slot("Panel", 600.))
+            .on_open_change(move |_| closed.set(closed.get() + 1))
+    };
+    let mount = |scaffold: Scaffold| {
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, Widget::from(scaffold)).into())
+                .expect("mount");
+        frame(&mut runtime);
+        runtime
+    };
+    let page = || Scaffold::new(slot("Body", 600.));
+
+    let runtime = mount(page().drawer(drawer(true)));
+    assert_eq!(
+        bounds(&runtime, "Panel").1,
+        Rect::from_origin_size(Offset::ZERO, Size::new(200., 600.))
+    );
+    let mut runtime = mount(page().end_drawer(drawer(true)));
+    assert_eq!(
+        bounds(&runtime, "Panel").1,
+        Rect::from_origin_size(Offset::new(100., 0.), Size::new(200., 600.))
+    );
+    // The barrier covers the rest of the scaffold.
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let position = Offset::new(50., 300.);
+        let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
+    }
+    assert_eq!(closed.get(), 1);
 }

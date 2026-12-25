@@ -1,3 +1,4 @@
+use super::bars::EndDrawerSlot;
 use crate::feedback::SnackBar;
 use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
 use incular_config::{Alignment, CrossAxisAlignment, EdgeInsets, MainAxisAlignment};
@@ -5,7 +6,9 @@ use incular_controls::overlay::Side;
 use incular_controls::{ControlIcon, ControlTheme, current_control_theme};
 use incular_core::Color;
 use incular_core::time::Instant;
-use incular_widgets::{BorderRadius, BoxDecoration, Container, Radius, Row, Stack, Text, Widget};
+use incular_widgets::{
+    BorderRadius, BoxDecoration, Builder, Container, Radius, Row, Stack, Text, Widget,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -52,7 +55,8 @@ pub struct DrawerHeader {
     pub padding: EdgeInsets,
 }
 
-/// Material's left-hand drawer surface.
+/// Material's left-hand drawer surface, or right-hand in
+/// [`Scaffold::end_drawer`](super::bars::Scaffold::end_drawer).
 ///
 /// The headless drawer root defaults to a right-side sheet for generic
 /// desktop controls. Flutter's Material `Drawer` is left-aligned, so this
@@ -168,7 +172,21 @@ impl Default for Drawer {
 
 impl From<Drawer> for Widget {
     fn from(value: Drawer) -> Self {
-        value.root.into()
+        Builder::new(move |context| {
+            let root = value.root.clone();
+            if context.depend_on_shared::<EndDrawerSlot>().is_none() {
+                return root.into();
+            }
+            root.side(Side::Right)
+                .panel_radius(BorderRadius::only(
+                    Radius::circular(16.0),
+                    Radius::ZERO,
+                    Radius::ZERO,
+                    Radius::circular(16.0),
+                ))
+                .into()
+        })
+        .into()
     }
 }
 

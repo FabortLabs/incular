@@ -13,7 +13,7 @@ use incular_widgets::internal::{Expanded, Flexible, text_and_icon_theme};
 use incular_widgets::{
     Align, AnnotatedRegion, BorderRadius, Column, Container, CustomMultiChildLayout,
     DefaultTextStyle, IconThemeData, LayoutId, MultiChildLayoutContext, MultiChildLayoutDelegate,
-    Padding, Positioned, Row, SizedBox, Stack, SystemUiOverlayStyle, Text, Widget,
+    Padding, Positioned, Row, SizedBox, Stack, SystemUiOverlayStyle, Text, TextDirection, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -955,16 +955,13 @@ impl Scaffold {
 
         let mut stack_children = vec![Widget::from(layout)];
         if let Some(drawer) = self.drawer.clone() {
-            stack_children.push(
-                Widget::from(Positioned::new(drawer).left(0.0).top(0.0).bottom(0.0))
-                    .with_key("scaffold-drawer"),
-            );
+            stack_children
+                .push(drawer_slot(drawer, CrossAxisAlignment::Start).with_key("scaffold-drawer"));
         }
         if let Some(drawer) = self.end_drawer.clone() {
-            stack_children.push(
-                Widget::from(Positioned::new(drawer).right(0.0).top(0.0).bottom(0.0))
-                    .with_key("scaffold-end-drawer"),
-            );
+            let drawer = Widget::environment_scope(EndDrawerSlot, drawer);
+            stack_children
+                .push(drawer_slot(drawer, CrossAxisAlignment::End).with_key("scaffold-end-drawer"));
         }
         let bottom_inset = if self.resize_to_avoid_bottom_inset {
             view_insets
@@ -977,6 +974,21 @@ impl Scaffold {
         )
         .into()
     }
+}
+
+/// Marks what is below `Scaffold::end_drawer`, so that a `Drawer` there opens
+/// from the right.
+pub(super) struct EndDrawerSlot;
+
+/// A drawer over the whole scaffold: as high as the scaffold and at most as
+/// wide, at the left or right edge.
+fn drawer_slot(drawer: Widget, edge: CrossAxisAlignment) -> Widget {
+    Positioned::fill(
+        Column::new([Expanded::new(drawer)])
+            .cross_axis_alignment(edge)
+            .text_direction(TextDirection::Ltr),
+    )
+    .into()
 }
 
 /// Places the scaffold slots like Flutter's `_ScaffoldLayout`: the app bar at
