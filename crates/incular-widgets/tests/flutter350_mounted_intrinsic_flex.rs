@@ -8,8 +8,8 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Offset, Size};
 use incular_widgets::{
-    Builder, Center, Column, Expanded, IntrinsicHeight, IntrinsicWidth, Row, StateSetter,
-    StatefulBuilder, Widget,
+    Builder, Center, Column, Directionality, Expanded, IntrinsicHeight, IntrinsicWidth, Row, StateSetter,
+    StatefulBuilder, Widget, Wrap,
     internal::{Key, TreeError, WidgetTree},
 };
 
@@ -119,6 +119,29 @@ fn intrinsic_height_makes_a_column_of_expanded_children_finite() {
     check(&tree, "column", Size::new(10., 50.), Offset::new(5., 25.));
     check(&tree, "built", Size::new(10., 15.), Offset::new(5., 45.));
     check(&tree, "peer", Size::new(10., 15.), Offset::new(5., 60.));
+}
+
+/// The children wrap in the share the row gives them, not in its whole width,
+/// although the unbuilt builder can answer no dry query.
+#[test]
+fn intrinsic_height_of_a_row_measures_its_expanded_children_at_their_share() {
+    let wrapping = Column::new([
+        Wrap::new((0..4).map(|_| Widget::box_(Size::new(10., 10.), Color::WHITE))).into(),
+        Widget::from(Builder::new(|_| tile("built", 5., 5.))),
+    ]);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            Center::new(IntrinsicHeight::new(row(Expanded::new(wrapping).into()))),
+        )
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(Size::new(70., 100.)))
+        .unwrap();
+    // 25 px for each expanded child: two runs of two boxes, and the builder.
+    check(&tree, "row", Size::new(70., 25.), Offset::new(0., 37.5));
 }
 
 #[test]

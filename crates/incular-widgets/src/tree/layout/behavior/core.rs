@@ -161,21 +161,7 @@ impl WidgetTree {
                     dimension,
                     IntrinsicKind::Max,
                     cross,
-                    |child, axis, kind, cross| {
-                        with_recursive_tree_stack(|| {
-                            if let Some(extent) =
-                                self.dry_intrinsic_extent(child, axis, kind, cross)
-                            {
-                                return Ok(extent);
-                            }
-                            let bounds = if axis.is_horizontal() {
-                                Constraints::at_most(f32::INFINITY, cross)
-                            } else {
-                                Constraints::at_most(cross, f32::INFINITY)
-                            };
-                            self.probe_intrinsic_extent(child, axis, bounds)
-                        })
-                    },
+                    |child, axis, kind, cross| self.intrinsic_extent(child, axis, kind, cross),
                 );
             }
             // Flutter RenderWrap's parallel maximum intrinsic is the
@@ -351,12 +337,16 @@ impl WidgetTree {
             // Flutter answers a Flex's cross-axis intrinsic from its children's
             // intrinsics. Laying it out under the probe would hand an
             // unbounded width to a nested Row and reject its Expanded child.
-            RenderKind::Flex { .. } => {
+            RenderKind::Flex { flex, .. } => {
                 let cross = dimension.cross_extent(probe.biggest());
+                let spacing = flex.spacing;
                 if let Some(extent) =
                     self.dry_intrinsic_extent(child, dimension, IntrinsicKind::Max, cross)
                 {
                     return Ok(extent);
+                }
+                if cross.is_finite() {
+                    return self.probe_flex_cross_extent(child, dimension, cross, spacing);
                 }
                 // Otherwise take the widest child's own intrinsic, the cross
                 // axis maximum Flutter computes.
@@ -381,6 +371,81 @@ impl WidgetTree {
             };
         }
         Ok(value + gap * children.len().saturating_sub(1) as f32)
+    }
+
+    /// The cross-axis intrinsic of a flex whose main axis is `available`
+    /// long: the largest of its children, each at the length the flex gives
+    /// it. An inflexible child has its own length, and the flexible ones
+    /// share what is left (`RenderFlex._getIntrinsicSize`).
+    fn probe_flex_cross_extent(
+        &mut self,
+        flex: RenderObjectId,
+        dimension: Axis,
+        available: f32,
+        spacing: f32,
+    ) -> Result<f32, TreeError> {
+        let main = match dimension {
+            Axis::Horizontal => Axis::Vertical,
+            Axis::Vertical => Axis::Horizontal,
+        };
+        let children = self
+            .render_live(flex, "intrinsic flex remains live")
+            .children
+            .clone();
+        let mut free = available - spacing * children.len().saturating_sub(1) as f32;
+        let mut units = 0.;
+        let mut largest = 0_f32;
+        for &child in &children {
+            let factor = self.flex_child_metadata(child).0;
+            if factor == 0 {
+                let length =
+                    self.intrinsic_extent(child, main, IntrinsicKind::Max, f32::INFINITY)?;
+                free -= length;
+                largest = largest.max(self.intrinsic_extent(
+                    child,
+                    dimension,
+                    IntrinsicKind::Max,
+                    length,
+                )?);
+            } else {
+                units += factor as f32;
+            }
+        }
+        for &child in &children {
+            let factor = self.flex_child_metadata(child).0;
+            if factor != 0 {
+                let length = free.max(0.) * factor as f32 / units;
+                largest = largest.max(self.intrinsic_extent(
+                    child,
+                    dimension,
+                    IntrinsicKind::Max,
+                    length,
+                )?);
+            }
+        }
+        Ok(largest)
+    }
+
+    /// The `kind` of intrinsic extent of `child` along `dimension` when it is
+    /// `cross` long the other way, from a dry query if it answers one.
+    fn intrinsic_extent(
+        &mut self,
+        child: RenderObjectId,
+        dimension: Axis,
+        kind: IntrinsicKind,
+        cross: f32,
+    ) -> Result<f32, TreeError> {
+        with_recursive_tree_stack(|| {
+            if let Some(extent) = self.dry_intrinsic_extent(child, dimension, kind, cross) {
+                return Ok(extent);
+            }
+            let bounds = if dimension.is_horizontal() {
+                Constraints::at_most(f32::INFINITY, cross)
+            } else {
+                Constraints::at_most(cross, f32::INFINITY)
+            };
+            self.probe_intrinsic_extent(child, dimension, bounds)
+        })
     }
 
     pub(super) fn layout_core_kind(

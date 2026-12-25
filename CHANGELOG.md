@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `IntrinsicHeight` around a `Row` with `Expanded` children is as tall as they
+  need at the width the row gives them. It measured each at the row's whole
+  width, which cut off wrapped text.
 - **Breaking (`incular-material`, `incular-controls`):** `Slider`,
   `RangeSlider`, `LinearProgressIndicator`, `Progress` and `Meter` fill the
   width their parent gives them, as in Flutter, instead of being 180 px wide

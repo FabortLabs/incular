@@ -138,7 +138,7 @@ fn one_element_publishes_a_text_style_and_an_icon_theme() {
     let (text_builds, icon_builds) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let text = counted(&text_builds, |context| {
         let style = context.depend_on::<TextStyle>().expect("text style");
-        f32::from(style.resolve().color.red)
+        f32::from(style.color.red)
     });
     let icon = counted(&icon_builds, |context| {
         f32::from(IconTheme::of(context).color_value().expect("color").red)
@@ -154,8 +154,9 @@ fn one_element_publishes_a_text_style_and_an_icon_theme() {
         )
     };
     let mut tree = WidgetTree::new();
+    let root = tree.mount(themed(10, 20)).expect("mount");
     let mut show = |text, icon| {
-        let root = tree.mount(themed(text, icon)).expect("mount");
+        tree.update(root, themed(text, icon)).expect("update");
         layout(&mut tree);
         let column = tree.children(root).unwrap()[0];
         let widths: Vec<f32> = tree
@@ -182,7 +183,7 @@ fn capturing_themes_takes_every_value_of_an_element() {
         Builder::new(move |context| {
             let style = context.depend_on::<TextStyle>().expect("text style");
             let icon = IconTheme::of(context).color_value().expect("icon color");
-            seen.set(Some((style.resolve().color, icon)));
+            seen.set(Some((style.color, icon)));
             Widget::box_(Size::new(1., 1.), Color::WHITE)
         })
     };
