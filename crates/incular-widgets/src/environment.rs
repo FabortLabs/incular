@@ -4,7 +4,7 @@ use incular_config::{
     Axis, Locale, LocaleResolver, LocalizationCatalog, LocalizedMessage, RuntimeEnvironment,
     TargetPlatform, TextDirection,
 };
-use incular_core::{Color, FlutterError};
+use incular_core::{Color, FlutterError, InheritedOwner};
 use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_text::{
     TextAlign, TextHeightBehavior, TextOverflow, TextScaler, TextStyle, TextWidthBasis,
@@ -1686,12 +1686,12 @@ impl SensitiveContentHost {
 /// Reading a provider does not subscribe to changes in it.
 #[derive(Clone, Debug)]
 pub struct InheritedProvider<T> {
-    owner: u64,
+    owner: InheritedOwner,
     value: Rc<T>,
 }
 
 impl<T> InheritedProvider<T> {
-    pub(crate) fn new((owner, value): (u64, Rc<T>)) -> Self {
+    pub(crate) fn new((owner, value): (InheritedOwner, Rc<T>)) -> Self {
         Self { owner, value }
     }
 
@@ -1700,8 +1700,8 @@ impl<T> InheritedProvider<T> {
         &self.value
     }
 
-    pub(crate) const fn owner(&self) -> u64 {
-        self.owner
+    pub(crate) const fn owner(&self) -> &InheritedOwner {
+        &self.owner
     }
 
     /// True when the snapshots came from the same mounted provider, even

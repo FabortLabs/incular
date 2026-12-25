@@ -10,11 +10,10 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt,
     hash::BuildHasher,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 static NEXT_CONSUMER: IdGenerator = IdGenerator::new();
-static NEXT_ENVIRONMENT: IdGenerator = IdGenerator::new();
 use crate::arena::{Arena, ArenaId};
 use crate::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet};
 use crate::reactivity::{
@@ -26,10 +25,6 @@ fn next_revision(revision: u64) -> u64 {
         .checked_add(1)
         .expect("context dependency revision exhausted")
 }
-
-/// The inherited value a source stands for: the id of the [`Environment`] that
-/// provides it, or was read without finding it, and its type.
-pub(crate) type ProviderKey = (u64, TypeId);
 
 struct ConsumerSubscriptions {
     observer: SubscriptionObserver,
@@ -95,16 +90,6 @@ impl ObservedSources {
             entries
                 .entry(address)
                 .or_insert_with(|| observer.register(source));
-        }
-    }
-
-    /// Whether the source of `provider` is among the first `read` entries of a
-    /// list, or in the table.
-    fn contains_provider(&self, provider: ProviderKey, read: usize) -> bool {
-        let matches = |entry: &SourceRegistration| entry.provider() == Some(provider);
-        match self {
-            Self::Few(entries) => entries.iter().take(read).any(matches),
-            Self::Many(entries) => entries.values().any(matches),
         }
     }
 
@@ -490,13 +475,14 @@ impl TrackerInner {
         take_entry(&self.inherited_projections, consumer);
     }
 
-    fn observes_provider(&self, consumer: Consumer, provider: ProviderKey) -> bool {
+    /// Whether `consumer` observes the source at `address`.
+    fn observes_source(&self, consumer: Consumer, address: usize) -> bool {
         let read = self.read_so_far(consumer.id).unwrap_or(usize::MAX);
         self.dependencies_of(consumer).is_some_and(|place| {
             let dependencies = self.dependencies.borrow();
             dependencies
                 .get(place)
-                .is_some_and(|group| group.sources.contains_provider(provider, read))
+                .is_some_and(|group| group.sources.contains(address, read))
         }) || self
             .inherited_projections
             .borrow()
@@ -504,7 +490,7 @@ impl TrackerInner {
             .is_some_and(|groups| {
                 groups
                     .iter()
-                    .any(|(_, group)| group.sources.contains_provider(provider, usize::MAX))
+                    .any(|(_, group)| group.sources.contains(address, usize::MAX))
             })
     }
 
@@ -781,8 +767,24 @@ impl InheritedValues {
     }
 }
 
+/// The scope that provides an inherited value, which it does not keep alive.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct InheritedOwner(Weak<Environment>);
+
+impl PartialEq for InheritedOwner {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
+impl fmt::Debug for InheritedOwner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "InheritedOwner({:p})", self.0.as_ptr())
+    }
+}
+
 struct Environment {
-    id: u64,
     parent: Option<Rc<Environment>>,
     values: RefCell<InheritedValues>,
     /// The [`type_mark`] of every type stored so far. A read goes past the
@@ -799,7 +801,6 @@ struct Environment {
 impl Environment {
     fn root(tracker: Rc<TrackerInner>) -> Rc<Self> {
         Rc::new(Self {
-            id: NEXT_ENVIRONMENT.next(),
             parent: None,
             values: RefCell::default(),
             marks: Cell::new(0),
@@ -811,7 +812,6 @@ impl Environment {
 
     fn child(parent: &Rc<Self>) -> Rc<Self> {
         Rc::new(Self {
-            id: NEXT_ENVIRONMENT.next(),
             parent: Some(parent.clone()),
             values: RefCell::default(),
             marks: Cell::new(0),
@@ -828,7 +828,7 @@ impl Environment {
             .iter()
             .position(|(key, _)| *key == type_id)
             .unwrap_or_else(|| {
-                let source = DependencySource::of_provider((self.id, type_id));
+                let source = DependencySource::default();
                 // A scope with a second type read in it is usually one that
                 // provides several, such as a page's theme.
                 if sources.len() == 1 {
@@ -840,26 +840,28 @@ impl Environment {
         read(&sources[index].1)
     }
 
+    /// The source of `type_id` in this scope, if a consumer ever read it.
+    fn source(&self, type_id: TypeId) -> Option<DependencySource> {
+        let sources = self.sources.borrow();
+        let entry = sources.iter().find(|(key, _)| *key == type_id);
+        entry.map(|(_, source)| source.clone())
+    }
+
     /// Tells the consumers that read `type_id` in this scope.
     fn invalidate(&self, type_id: TypeId) {
-        let source = {
-            let sources = self.sources.borrow();
-            let entry = sources.iter().find(|(key, _)| *key == type_id);
-            entry.map(|(_, source)| source.clone())
-        };
-        if let Some(source) = source {
+        if let Some(source) = self.source(type_id) {
             source.notify();
         }
     }
 
-    fn lookup(&self, type_id: TypeId) -> Option<(&Self, Rc<dyn Any>)> {
+    fn lookup(self: &Rc<Self>, type_id: TypeId) -> Option<(&Rc<Self>, Rc<dyn Any>)> {
         let mark = type_mark(type_id);
         let mut environment = self;
         loop {
             if let Some(value) = environment.own(type_id, mark) {
                 return Some((environment, value));
             }
-            environment = environment.parent.as_deref()?;
+            environment = environment.parent.as_ref()?;
         }
     }
 
@@ -1224,7 +1226,7 @@ impl BuildContext {
         self.environment.revision.get()
     }
 
-    fn lookup_value(&self, type_id: TypeId) -> Option<(&Environment, Rc<dyn Any>)> {
+    fn lookup_value(&self, type_id: TypeId) -> Option<(&Rc<Environment>, Rc<dyn Any>)> {
         self.environment.lookup(type_id)
     }
 
@@ -1249,30 +1251,32 @@ impl BuildContext {
     }
 
     #[doc(hidden)]
-    pub fn inherited_provider<T: Any>(&self) -> Option<(u64, Rc<T>)> {
+    pub fn inherited_provider<T: Any>(&self) -> Option<(InheritedOwner, Rc<T>)> {
         let (owner, value) = self.lookup_value(TypeId::of::<T>())?;
-        Some((owner.id, value.downcast().ok()?))
+        Some((InheritedOwner(Rc::downgrade(owner)), value.downcast().ok()?))
     }
 
     #[doc(hidden)]
-    pub fn inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(u64, Rc<T>)> {
+    pub fn inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(InheritedOwner, Rc<T>)> {
         let (owner, value) = self.bounded_inherited_provider::<T, Stop>(false)?;
-        Some((owner.id, value))
+        Some((InheritedOwner(Rc::downgrade(owner)), value))
     }
 
     #[doc(hidden)]
-    pub fn root_inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(u64, Rc<T>)> {
+    pub fn root_inherited_provider_before<T: Any, Stop: Any>(
+        &self,
+    ) -> Option<(InheritedOwner, Rc<T>)> {
         let (owner, value) = self.bounded_inherited_provider::<T, Stop>(true)?;
-        Some((owner.id, value))
+        Some((InheritedOwner(Rc::downgrade(owner)), value))
     }
 
     fn bounded_inherited_provider<T: Any, Stop: Any>(
         &self,
         root: bool,
-    ) -> Option<(&Environment, Rc<T>)> {
+    ) -> Option<(&Rc<Environment>, Rc<T>)> {
         let stop = TypeId::of::<Stop>();
         let target = TypeId::of::<T>();
-        let mut current = Some(self.environment.as_ref());
+        let mut current = Some(&self.environment);
         let mut result = None;
         while let Some(environment) = current {
             let values = environment.values.borrow();
@@ -1287,7 +1291,7 @@ impl BuildContext {
                     break;
                 }
             }
-            current = environment.parent.as_deref();
+            current = environment.parent.as_ref();
         }
         result
     }
@@ -1305,7 +1309,7 @@ impl BuildContext {
     fn record_environment(&self, type_id: TypeId) {
         let environment = self
             .lookup_value(type_id)
-            .map_or(&*self.environment, |(environment, _)| environment);
+            .map_or(&self.environment, |(environment, _)| environment);
         self.record_environment_at(environment, type_id);
     }
 
@@ -1320,10 +1324,17 @@ impl BuildContext {
     /// creating a source or a registration.
     #[doc(hidden)]
     #[must_use]
-    pub fn observes_inherited_provider<T: Any>(&self, environment: u64) -> bool {
-        let provider = (environment, TypeId::of::<T>());
-        with_active_scope(|scope| scope.tracker.observes_provider(scope.consumer, provider))
-            .unwrap_or_else(|| self.tracker().observes_provider(self.consumer(), provider))
+    pub fn observes_inherited_provider<T: Any>(&self, owner: &InheritedOwner) -> bool {
+        let Some(source) = owner
+            .0
+            .upgrade()
+            .and_then(|environment| environment.source(TypeId::of::<T>()))
+        else {
+            return false;
+        };
+        let address = source.address();
+        with_active_scope(|scope| scope.tracker.observes_source(scope.consumer, address))
+            .unwrap_or_else(|| self.tracker().observes_source(self.consumer(), address))
     }
 
     /// Inspects one retained consumer's subscription to a provider's local
@@ -1332,9 +1343,10 @@ impl BuildContext {
     #[must_use]
     pub fn observes_local_provider(&self, provider: &Self, type_id: TypeId) -> bool {
         Rc::ptr_eq(self.tracker(), provider.tracker())
-            && self
-                .tracker()
-                .observes_provider(self.consumer(), (provider.environment.id, type_id))
+            && provider.environment.source(type_id).is_some_and(|source| {
+                self.tracker()
+                    .observes_source(self.consumer(), source.address())
+            })
     }
 
     /// Reads a value and records the environment lookup as a dependency.

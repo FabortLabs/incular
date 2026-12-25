@@ -4,7 +4,7 @@
 //! about windows, elements, phases or executors. Dropping a subscription removes
 //! its edge immediately, including during notification.
 use crate::IdGenerator;
-use crate::context::{Consumer, ProviderKey, TrackerInner};
+use crate::context::{Consumer, TrackerInner};
 use std::{
     any::Any,
     cell::{Cell, Ref, RefCell, RefMut},
@@ -53,8 +53,6 @@ thread_local! {
 
 struct SourceInner {
     id: u64,
-    /// The inherited value this source stands for, if it does.
-    provider: Option<ProviderKey>,
     observers: RefCell<Observers>,
 }
 
@@ -159,23 +157,13 @@ impl Observers {
 pub struct DependencySource(Rc<SourceInner>);
 impl Default for DependencySource {
     fn default() -> Self {
-        Self::new(None)
-    }
-}
-impl DependencySource {
-    fn new(provider: Option<ProviderKey>) -> Self {
         Self(Rc::new(SourceInner {
             id: next_id(),
-            provider,
             observers: RefCell::new(Observers::Indexed(None)),
         }))
     }
-
-    /// The source of one inherited value.
-    pub(crate) fn of_provider(provider: ProviderKey) -> Self {
-        Self::new(Some(provider))
-    }
-
+}
+impl DependencySource {
     #[must_use]
     pub fn id(&self) -> u64 {
         self.0.id
@@ -349,11 +337,6 @@ impl SourceRegistration {
     /// address from being reused, even after the source itself is gone.
     pub(crate) fn address(&self) -> usize {
         self.source.as_ptr().addr()
-    }
-
-    /// The inherited value the registered source stands for, if any.
-    pub(crate) fn provider(&self) -> Option<ProviderKey> {
-        self.source.upgrade()?.provider
     }
 }
 impl Drop for SourceRegistration {
