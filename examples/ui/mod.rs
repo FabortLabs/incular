@@ -13,6 +13,9 @@
 #![allow(dead_code)]
 
 pub mod icons;
+mod plain;
+
+pub use plain::{brightness, style};
 
 use incular::material::{
     ColorScheme, ComponentThemeData, InputBorder, InputDecorationThemeData, TextField,
@@ -20,12 +23,9 @@ use incular::material::{
 };
 use incular::prelude::*;
 use incular::widgets::{IntrinsicHeight, internal::TextEditingController};
+use plain::COMPACT_WIDTH;
 use std::rc::Rc;
 
-/// Overrides the system brightness with `light` or `dark`, for screenshots.
-const THEME_ENV: &str = "INCULAR_EXAMPLE_THEME";
-/// Windows narrower than this get phone margins and stacked rows.
-const COMPACT_WIDTH: f32 = 600.0;
 /// Two cards sit side by side when they have at least this much room.
 const PAIR_WIDTH: f32 = 680.0;
 
@@ -63,11 +63,16 @@ impl Ui {
 
     /// The look for another theme, such as [`material`].
     pub fn with_theme(cx: &BuildContext, theme: Rc<ThemeData>) -> Self {
+        Self::of(theme, cx.viewport().width < COMPACT_WIDTH)
+    }
+
+    /// The look without a window, such as for a tree built in a test.
+    pub fn of(theme: Rc<ThemeData>, compact: bool) -> Self {
         let colors = theme.core().color_scheme;
         Self {
             colors,
             canvas: colors.background,
-            compact: cx.viewport().width < COMPACT_WIDTH,
+            compact,
             theme,
         }
     }
@@ -352,26 +357,9 @@ impl Ui {
     }
 }
 
-/// The brightness the system asks for, unless `INCULAR_EXAMPLE_THEME` names one.
-pub fn brightness(cx: &BuildContext) -> Brightness {
-    match std::env::var(THEME_ENV).as_deref() {
-        Ok("dark") => Brightness::Dark,
-        Ok("light") => Brightness::Light,
-        _ => cx.brightness(),
-    }
-}
-
 /// `color` at `alpha` out of 255.
 pub const fn fade(color: Color, alpha: u8) -> Color {
     Color::rgba(color.red, color.green, color.blue, alpha)
-}
-
-pub fn style(size: f32, weight: FontWeight, color: Color) -> TextStyle {
-    TextStyle::new()
-        .font_size(size)
-        .font_weight(weight)
-        .line_height_multiplier(1.45)
-        .color(color)
 }
 
 /// A fixed-width style: a common editor font where one is installed, else the
