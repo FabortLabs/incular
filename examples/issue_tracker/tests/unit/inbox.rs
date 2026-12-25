@@ -141,3 +141,31 @@ fn filter_cache_matches_original_concatenation_and_status_rules() {
     let mut scratch = String::new();
     assert!(matches_query(issue, "ος i\u{0307}s", &mut scratch));
 }
+
+#[test]
+fn the_window_builds_before_it_has_a_size() {
+    let tracker = Rc::new(Tracker::new(fixture()));
+    let data = tracker.issues.borrow();
+    for width in [0.0, 20.0, 390.0, 1100.0] {
+        let compact = width < COMPACT_WIDTH;
+        let view = View {
+            tracker: tracker.clone(),
+            colors: LIGHT,
+            width,
+            compact,
+            sidebar: width >= SIDEBAR_WIDTH,
+        };
+        let styles = RowStyles::new(LIGHT, compact, tracker.opened.clone());
+        for opened in [false, true] {
+            tracker.opened.set(opened);
+            let inbox = Inbox {
+                rows: InboxRows::default().update(&[0, 1], &data, &tracker.selected, 0, &styles),
+                found: 2,
+                completed: 0,
+                page: 0,
+                pages: 1,
+            };
+            view.window(&data, inbox, TextEditingController::new());
+        }
+    }
+}
