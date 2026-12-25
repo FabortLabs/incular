@@ -3349,19 +3349,29 @@ impl WidgetTree {
                 };
                 render = next;
             }
+            let mut deferred_popup = false;
+            let mut accessory = false;
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
-                if let Some(node) = self.renders.get(render.0) {
-                    node.measured.set(false);
-                }
-                let checked = self.record_check(render, check_child);
-                if render != id && !checked {
+                if check_child.is_none() {
+                    self.layout_checks.remove(&render);
+                } else if !self.record_check(render, check_child) && render != id {
                     check_child = None;
                 }
+                let node = self.render_live(render, "dirty propagation render must remain live");
+                node.measured.set(false);
+                if propagate_layout {
+                    match node.object.kind() {
+                        RenderKind::Positioned { .. } => {
+                            deferred_popup = self.is_deferred_popup(render);
+                        }
+                        RenderKind::LayoutBuilder => {
+                            accessory = self.is_accessory_layout_boundary(render);
+                        }
+                        _ => {}
+                    }
+                }
             }
-            let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
-            let accessory =
-                propagate_layout && needs_layout && self.is_accessory_layout_boundary(render);
             self.paint_marks += u64::from(needs_paint);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             let was_marked =
@@ -3380,6 +3390,7 @@ impl WidgetTree {
             if deferred_popup {
                 break;
             }
+            let parent = node.parent;
             let viewport = propagate_layout && needs_layout && is_viewport_boundary(node);
             if accessory || viewport {
                 // A zero-sized selection accessory, a painter's semantic regions
@@ -3404,12 +3415,7 @@ impl WidgetTree {
             if bounded && (render == id || check_child.is_some()) {
                 check_child = Some(render);
             }
-            let node = self.render_live(render, "dirty propagation render must remain live");
-            current = if propagate_layout && needs_layout {
-                node.parent
-            } else {
-                None
-            };
+            current = parent.filter(|_| propagate_layout && needs_layout);
         }
         if needs_paint && let Some(parent) = self.renders.get(top.0).and_then(|node| node.parent) {
             self.propagate_subtree_paint(parent);
@@ -3466,11 +3472,13 @@ impl WidgetTree {
             node.measured.set(false);
             self.paint_marks += u64::from(needs_paint);
             if matches!(kind, RenderKind::LayoutBuilder) {
-                // So can a selection accessory, a builder in one of these.
+                // So can an accessory, a builder in one of these.
                 if parent.is_some_and(|(_, parent)| {
                     matches!(
                         parent.object.kind(),
-                        RenderKind::TextField(_) | RenderKind::Positioned { .. }
+                        RenderKind::TextField(_)
+                            | RenderKind::Positioned { .. }
+                            | RenderKind::CustomPaint { .. }
                     )
                 }) {
                     return Some(render);
