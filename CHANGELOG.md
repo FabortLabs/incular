@@ -457,6 +457,11 @@ a version and date when publishing.
   A custom painter whose single command changes updates about 20% faster.
 
 - Every element takes one allocation less, 10 of about 80 for a button.
+
+- Stacks, rows, columns and wraps that clip get their clip layer when they
+  first overflow, and buttons that paint nothing get no picture. A page of 100
+  buttons keeps about 3% less memory. `WidgetTree::render_compositing_layer`
+  returns the clip of such a widget only while it overflows, as in Flutter.
   `BuildContext::moved_to` now also panics in release builds when the two
   contexts come from different roots.
 
