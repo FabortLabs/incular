@@ -205,23 +205,24 @@ fn devices(ui: &Ui) -> Widget {
 
 /// A dialog that hides what is painted before it from screen readers.
 fn prompt(ui: &Ui) -> Widget {
-    let dialog = Widget::from(ui.stack([
-        ui.strong("Update required").into(),
-        ui.muted("Install it before you go on.").into(),
-    ]))
-    .semantics(
-        ExplicitSemantics::new(SemanticRole::Dialog)
-            .label("Critical system prompt")
-            .description("Blocks background interactions until dismissed"),
-    )
-    .merge_semantics()
-    .block_semantics();
+    let dialog = ui
+        .stack([
+            ui.strong("Update required").into(),
+            ui.muted("Install it before you go on.").into(),
+        ])
+        .semantics(
+            ExplicitSemantics::new(SemanticRole::Dialog)
+                .label("Critical system prompt")
+                .description("Blocks background interactions until dismissed"),
+        )
+        .merge_semantics()
+        .block_semantics();
     ui.section(
         "Dialog",
         "Blocks the semantics of what lies behind it.",
         Stack::new([
             Positioned::fill(Container::new().color(Color::TRANSPARENT)).into(),
-            Widget::from(ui.well(dialog)),
+            ui.well(dialog),
         ]),
     )
 }
