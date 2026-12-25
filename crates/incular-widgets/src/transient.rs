@@ -46,16 +46,25 @@ pub enum TransientAlignment {
     #[default]
     Center,
     End,
+    /// `Start` or `End`, whichever edge of the available area the anchor is
+    /// closer to; `Start` when it is equally close to both.
+    NearestEdge,
 }
 
 /// Placement intent that changes role defaults without creating a second
 /// placement implementation. Submenus prefer the outward inline direction;
 /// ordinary anchored surfaces use their role's normal side.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum TransientPlacementMode {
     #[default]
     Anchored,
     Submenu,
+    /// Over the anchor, with the popup's top at `line` of the anchor's height:
+    /// 0 is its top and 1 its bottom. The popup never flips; it moves only as
+    /// far as it must to fit.
+    Over {
+        line: f32,
+    },
 }
 
 /// Reusable placement policy carried by a retained transient portal.
@@ -106,6 +115,14 @@ impl TransientPlacement {
         } else {
             TransientPlacementMode::Anchored
         };
+        self
+    }
+
+    /// Covers the anchor from `line` of its height down; see
+    /// [`TransientPlacementMode::Over`].
+    #[must_use]
+    pub const fn over(mut self, line: f32) -> Self {
+        self.mode = TransientPlacementMode::Over { line };
         self
     }
 
@@ -253,10 +270,23 @@ impl TransientDismissPolicy {
 /// chosen anchor edge.
 #[must_use]
 pub fn place_transient(input: TransientPlacementInput) -> TransientPlacementResult {
-    let placement = normalized_placement(input.placement);
+    let mut placement = normalized_placement(input.placement);
     let available = inset_available(input.available_rect, placement.safe_margin);
     let anchor = normalized_rect(input.anchor_rect);
     let desired = normalized_size(input.desired_size);
+    if placement.alignment == TransientAlignment::NearestEdge {
+        placement.alignment = nearest_edge(anchor, input.available_rect, input.text_direction);
+    }
+    if let TransientPlacementMode::Over { line } = placement.mode {
+        return place_over(
+            anchor,
+            desired,
+            available,
+            placement,
+            line,
+            input.text_direction,
+        );
+    }
     let preferred = placement
         .preferred_side
         .unwrap_or_else(|| default_side(input.role, placement.mode, input.text_direction));
@@ -326,6 +356,55 @@ pub fn place_transient(input: TransientPlacementInput) -> TransientPlacementResu
         flipped,
         shifted,
         constrained,
+    }
+}
+
+fn place_over(
+    anchor: Rect,
+    desired: Size,
+    available: Rect,
+    placement: TransientPlacement,
+    line: f32,
+    direction: TextDirection,
+) -> TransientPlacementResult {
+    let size = Size::new(
+        desired.width.min(available.size.width),
+        desired.height.min(available.size.height),
+    );
+    let below = aligned_origin(
+        anchor,
+        size,
+        TransientSide::Bottom,
+        placement.alignment,
+        direction,
+        placement.side_offset,
+        placement.alignment_offset,
+    );
+    let wanted = below - Offset::new(0.0, anchor.size.height * (1.0 - line));
+    let origin = clamp_origin(wanted, size, available);
+    TransientPlacementResult {
+        rect: Rect::from_origin_size(origin, size),
+        side: TransientSide::Bottom,
+        alignment: placement.alignment,
+        flipped: false,
+        shifted: origin != wanted,
+        constrained: size != desired,
+    }
+}
+
+fn nearest_edge(anchor: Rect, area: Rect, direction: TextDirection) -> TransientAlignment {
+    let left = anchor.origin.x - area.origin.x;
+    let right = area.origin.x + area.size.width - anchor.origin.x - anchor.size.width;
+    let (nearest_left, nearest_right) = match direction {
+        TextDirection::Ltr => (TransientAlignment::Start, TransientAlignment::End),
+        TextDirection::Rtl => (TransientAlignment::End, TransientAlignment::Start),
+    };
+    if left < right {
+        nearest_left
+    } else if left > right {
+        nearest_right
+    } else {
+        TransientAlignment::Start
     }
 }
 
@@ -402,7 +481,7 @@ fn aligned_origin(
     let anchor_bottom = anchor.origin.y + anchor.size.height;
     let x_alignment = || match alignment {
         TransientAlignment::Center => anchor.origin.x + (anchor.size.width - popup.width) * 0.5,
-        TransientAlignment::Start => match direction {
+        TransientAlignment::Start | TransientAlignment::NearestEdge => match direction {
             TextDirection::Ltr => anchor.origin.x,
             TextDirection::Rtl => anchor_right - popup.width,
         },
@@ -412,7 +491,7 @@ fn aligned_origin(
         },
     };
     let y_alignment = || match alignment {
-        TransientAlignment::Start => anchor.origin.y,
+        TransientAlignment::Start | TransientAlignment::NearestEdge => anchor.origin.y,
         TransientAlignment::Center => anchor.origin.y + (anchor.size.height - popup.height) * 0.5,
         TransientAlignment::End => anchor_bottom - popup.height,
     };

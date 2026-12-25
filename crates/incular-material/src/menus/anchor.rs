@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use super::{
     controls::{MenuCloseScope, MenuController},
-    popup::menu_panel,
+    popup::{MENU_ITEM_HEIGHT, menu_panel},
     style::MenuStyle,
 };
 use crate::material_theme::MenuComponentThemes;
@@ -321,7 +321,8 @@ impl MenuAnchor {
         } else {
             self.menu_children.clone()
         };
-        let (panel, panel_height) = menu_panel(items, &style, &theme);
+        let items_height = items.len() as f32 * MENU_ITEM_HEIGHT;
+        let (panel, panel_height) = menu_panel(items, items_height, &style, &theme);
         let mut panel: Widget = SizedBox::new().height(panel_height).child(panel).into();
         if self.cross_axis_unconstrained {
             panel = UnconstrainedBox::new(panel)

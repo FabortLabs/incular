@@ -4,6 +4,7 @@ use super::{
     controls::{MenuController, MenuItemButton},
     style::MenuStyle,
 };
+use crate::PopupMenuPosition;
 use crate::material_theme::MenuComponentThemes;
 use crate::surfaces::Material;
 use incular_config::{Clip, EdgeInsets};
@@ -17,8 +18,8 @@ use incular_text::TextStyle;
 use incular_widgets::internal::ExplicitSemantics;
 use incular_widgets::{
     Border, BoxDecoration, Container, GestureDetector, HitTestBehavior, MouseRegion, Positioned,
-    Row, SizedBox, Text, TransientDismissPolicy, TransientDismissReason, TransientPlacement,
-    TransientRole, Widget,
+    Row, SizedBox, Text, TransientAlignment, TransientDismissPolicy, TransientDismissReason,
+    TransientPlacement, TransientRole, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -370,12 +371,15 @@ impl PopupMenuDivider {
 
 impl From<PopupMenuDivider> for Widget {
     fn from(value: PopupMenuDivider) -> Self {
-        Container::new()
+        let mut divider = crate::Divider::new()
             .height(value.height)
-            .margin(EdgeInsets::only(value.indent, 0.0, value.end_indent, 0.0))
-            .color(value.color.unwrap_or(Color::rgba(128, 128, 128, 90)))
-            .child(SizedBox::new().height(value.thickness))
-            .into()
+            .thickness(value.thickness)
+            .indent(value.indent)
+            .end_indent(value.end_indent);
+        if let Some(color) = value.color {
+            divider = divider.color(color);
+        }
+        divider.into()
     }
 }
 
@@ -424,6 +428,24 @@ impl<T> From<CheckedPopupMenuItem<T>> for PopupMenuEntry<T> {
 impl<T> From<PopupMenuDivider> for PopupMenuEntry<T> {
     fn from(value: PopupMenuDivider) -> Self {
         Self::Divider(value)
+    }
+}
+
+impl<T> PopupMenuEntry<T> {
+    const fn height(&self) -> f32 {
+        match self {
+            Self::Item(item) => item.height,
+            Self::Checked(item) => item.height,
+            Self::Divider(divider) => divider.height,
+        }
+    }
+
+    const fn value(&self) -> Option<&T> {
+        match self {
+            Self::Item(item) => item.value.as_ref(),
+            Self::Checked(item) => item.value.as_ref(),
+            Self::Divider(_) => None,
+        }
     }
 }
 
@@ -478,6 +500,8 @@ pub struct PopupMenuButton<T> {
     menu_padding: Option<EdgeInsets>,
     #[builder(default)]
     offset: Offset,
+    #[builder(default, setter(strip_option))]
+    position: Option<PopupMenuPosition>,
     #[builder(default, setter(transform = |value: f32| Some(value.max(0.0))))]
     elevation: Option<f32>,
     #[builder(default, setter(strip_option))]
@@ -609,6 +633,14 @@ impl<T> PopupMenuButton<T> {
         self
     }
 
+    /// Whether the menu covers the button or opens below it. Defaults to the
+    /// popup menu theme's position, then to covering it.
+    #[must_use]
+    pub fn position(mut self, value: PopupMenuPosition) -> Self {
+        self.position = Some(value);
+        self
+    }
+
     #[must_use]
     pub fn offset(mut self, value: Offset) -> Self {
         self.offset = value;
@@ -691,7 +723,7 @@ impl<T> PopupMenuButton<T> {
     }
 }
 
-impl<T: Clone + 'static> PopupMenuButton<T> {
+impl<T: Clone + PartialEq + 'static> PopupMenuButton<T> {
     fn build(&self, context: &incular_widgets::BuildContext<'_>) -> Widget {
         let theme = current_control_theme(context);
         let controller = self.controller.clone();
@@ -745,7 +777,22 @@ impl<T: Clone + 'static> PopupMenuButton<T> {
                 callback(value);
             }
         }) as Rc<dyn Fn(Option<T>) + 'static>;
-        let children = (self.item_builder)()
+        let entries = (self.item_builder)();
+        let items_height = entries.iter().map(PopupMenuEntry::height).sum();
+        // The middle of the selected item, from the top of the first one.
+        let selected_middle = self
+            .initial_value
+            .as_ref()
+            .and_then(|value| {
+                entries
+                    .iter()
+                    .position(|entry| entry.value() == Some(value))
+            })
+            .map(|index| {
+                let above: f32 = entries[..index].iter().map(PopupMenuEntry::height).sum();
+                above + entries[index].height() / 2.0
+            });
+        let children = entries
             .into_iter()
             .map(|item| {
                 item.build_with_selection(context, Some(select.clone()), Some(close.clone()))
@@ -794,7 +841,29 @@ impl<T: Clone + 'static> PopupMenuButton<T> {
         if let Some(value) = self.surface_tint_color {
             style = style.surface_tint_color(value);
         }
-        let (panel, panel_height) = menu_panel(children, &style, &theme);
+        // `_PopupMenuRouteLayout.getPositionForChild`: a selected item lies on
+        // the middle of the button.
+        let position = self
+            .position
+            .or_else(|| {
+                menus
+                    .as_ref()
+                    .and_then(|menus| menus.popup_menu_theme.position)
+            })
+            .unwrap_or_default();
+        let (line, middle) = match (position, selected_middle) {
+            (PopupMenuPosition::Over, None) => (0.0, 0.0),
+            (PopupMenuPosition::Over, Some(middle)) => {
+                let padding = style.padding.map_or(MENU_PADDING, |padding| padding.top);
+                (0.5, padding + middle)
+            }
+            (PopupMenuPosition::Under, _) => (1.0, 0.0),
+        };
+        let placement = TransientPlacement::default()
+            .over(line)
+            .alignment(TransientAlignment::NearestEdge)
+            .alignment_offset(self.offset - Offset::new(0.0, middle));
+        let (panel, panel_height) = menu_panel(children, items_height, &style, &theme);
         let panel: Widget = SizedBox::new().height(panel_height).child(panel).into();
         let barrier = if self.barrier_dismissible {
             let barrier = GestureDetector::new(Container::new().color(Color::TRANSPARENT))
@@ -811,7 +880,7 @@ impl<T: Clone + 'static> PopupMenuButton<T> {
         let mut portal = incular_widgets::OverlayPortal::new(anchor)
             .overlay_child(panel)
             .role(TransientRole::Menu)
-            .placement(TransientPlacement::default().alignment_offset(self.offset))
+            .placement(placement)
             .dismiss_policy(dismiss_policy)
             .on_dismiss(move |_| {
                 dismiss_controller.close();
@@ -827,7 +896,7 @@ impl<T: Clone + 'static> PopupMenuButton<T> {
     }
 }
 
-impl<T: Clone + 'static> From<PopupMenuButton<T>> for Widget {
+impl<T: Clone + PartialEq + 'static> From<PopupMenuButton<T>> for Widget {
     fn from(value: PopupMenuButton<T>) -> Self {
         let value = Rc::new(value);
         let revision = value.controller.revision();
@@ -835,13 +904,17 @@ impl<T: Clone + 'static> From<PopupMenuButton<T>> for Widget {
     }
 }
 
+/// `_kMenuVerticalPadding`.
+const MENU_PADDING: f32 = 8.0;
+/// `kMinInteractiveDimension`.
+pub(super) const MENU_ITEM_HEIGHT: f32 = 48.0;
+
 pub(super) fn menu_panel(
     children: Vec<Widget>,
+    items_height: f32,
     style: &MenuStyle,
     theme: &incular_controls::ControlTheme,
 ) -> (Widget, f32) {
-    const DEFAULT_MENU_ITEM_HEIGHT: f32 = 48.0;
-    let item_count = children.len() as f32;
     let state = ControlState::empty();
     // Flutter's `_MenuPanel`: a scrolling Flex sized to its widest item by
     // `IntrinsicWidth`, so an unconstrained cross axis still lays out.
@@ -854,8 +927,8 @@ pub(super) fn menu_panel(
         .into();
     let padding = style
         .padding
-        .unwrap_or_else(|| EdgeInsets::symmetric(0.0, 8.0));
-    let natural_height = item_count * DEFAULT_MENU_ITEM_HEIGHT + padding.top + padding.bottom;
+        .unwrap_or_else(|| EdgeInsets::symmetric(0.0, MENU_PADDING));
+    let natural_height = items_height + padding.top + padding.bottom;
     let minimum_height = style.minimum_size.map_or(0.0, |size| size.height);
     let maximum_height = style
         .maximum_size

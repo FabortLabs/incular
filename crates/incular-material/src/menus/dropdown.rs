@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use super::{
     controls::MenuItemButton,
-    popup::{PopupMenuButton, PopupMenuItem, menu_panel},
+    popup::{MENU_ITEM_HEIGHT, PopupMenuButton, PopupMenuItem, menu_panel},
     style::{DropdownMenuThemeData, MenuStyle},
 };
 use crate::inputs::{InputDecoration, InputDecorationThemeData};
@@ -310,6 +310,9 @@ impl<T: Clone + PartialEq + 'static> From<DropdownButton<T>> for Widget {
                         }
                     }
                 });
+            if let Some(selected) = value.value.clone() {
+                popup = popup.initial_value(selected);
+            }
             if let Some(callback) = value.on_changed.clone() {
                 popup = popup.on_selected(move |selected| callback(Some(selected)));
             }
@@ -846,7 +849,8 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         }
         style.menu_width = self.width;
         style.menu_max_height = self.menu_height;
-        let (panel, panel_height) = menu_panel(item_widgets, &style, theme);
+        let items_height = item_widgets.len() as f32 * MENU_ITEM_HEIGHT;
+        let (panel, panel_height) = menu_panel(item_widgets, items_height, &style, theme);
         SizedBox::new().height(panel_height).child(panel).into()
     }
 
