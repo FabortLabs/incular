@@ -4,22 +4,41 @@ use incular::prelude::*;
 
 use super::game::{Dir, GRID_CELLS, GRID_H, GRID_W, Game, Outcome};
 
-pub const BACKGROUND: Color = Color::rgba(30, 27, 27, 255);
-const BOARD_DARK: Color = Color::rgba(38, 34, 32, 255);
-const BOARD_LIGHT: Color = Color::rgba(42, 39, 37, 255);
-const HEAD: Color = Color::rgba(110, 203, 99, 255);
-const FOOD: Color = Color::rgba(255, 101, 77, 255);
-const TEXT: Color = Color::rgba(232, 224, 220, 255);
-const MUTED: Color = Color::rgba(158, 149, 144, 255);
-const HUE_STEP: f32 = 12.0;
+pub const BACKGROUND: Color = Color::rgba(17, 18, 21, 255);
+const BOARD_DARK: Color = Color::rgba(25, 27, 32, 255);
+const BOARD_LIGHT: Color = Color::rgba(29, 31, 37, 255);
+const BORDER: Color = Color::rgba(46, 49, 57, 255);
+const HEAD: Color = Color::rgba(120, 226, 150, 255);
+const BODY: [Color; 2] = [
+    Color::rgba(86, 205, 128, 255),
+    Color::rgba(52, 150, 190, 255),
+];
+const EYE: Color = Color::rgba(14, 38, 24, 255);
+const FOOD: Color = Color::rgba(255, 107, 94, 255);
+const TEXT: Color = Color::rgba(236, 237, 240, 255);
+const MUTED: Color = Color::rgba(155, 161, 174, 255);
+/// Segments between the two body colors.
+const GRADIENT: usize = 16;
 const CORNER: f32 = 12.0;
+/// The widest cell, so that the board stays easy to overlook.
+const MAX_CELL: f32 = 32.0;
+const MARGIN: f32 = 20.0;
+const HEADER: f32 = 52.0;
+const FOOTER: f32 = 36.0;
 
 pub fn root(game: Game, viewport: Size) -> Widget {
     let width = finite_extent(viewport.width, 1000.0);
     let height = finite_extent(viewport.height, 760.0);
     let cell = cell_size(width, height);
     let child: Widget = if cell > 0.0 {
-        board(&game, cell)
+        let board_width = GRID_W as f32 * cell;
+        Column::new([
+            row(board_width, HEADER, header(&game)),
+            board(&game, cell),
+            row(board_width, FOOTER, hint()),
+        ])
+        .main_axis_size(MainAxisSize::Min)
+        .into()
     } else {
         SizedBox::shrink().into()
     };
@@ -41,102 +60,86 @@ fn finite_extent(value: f32, fallback: f32) -> f32 {
 }
 
 pub(crate) fn cell_size(width: f32, height: f32) -> f32 {
-    // Match Ply's 50%-width board; also fit unusually short windows. All
-    // coordinates use logical pixels, so the native host handles DPI.
-    (width.max(0.0) * 0.5 / GRID_W as f32).min((height - 32.0).max(0.0) / GRID_H as f32)
+    // All coordinates use logical pixels, so the native host handles DPI.
+    let across = (width - 2.0 * MARGIN) / GRID_W as f32;
+    let down = (height - 2.0 * MARGIN - HEADER - FOOTER) / GRID_H as f32;
+    across.min(down).clamp(0.0, MAX_CELL)
+}
+
+fn row(width: f32, height: f32, child: Widget) -> Widget {
+    SizedBox::from_size(Size::new(width, height))
+        .child(child)
+        .into()
+}
+
+fn header(game: &Game) -> Widget {
+    Row::new([
+        Widget::from(
+            Text::new("Snake").style(text_style(20.0, TEXT).font_weight(FontWeight::W600)),
+        ),
+        Row::new([
+            Text::new("Score").style(text_style(13.0, MUTED)),
+            Text::new(game.score.to_string())
+                .style(text_style(20.0, TEXT).font_weight(FontWeight::W600)),
+        ])
+        .main_axis_size(MainAxisSize::Min)
+        .spacing(10.0)
+        .into(),
+    ])
+    .main_axis_alignment(MainAxisAlignment::SpaceBetween)
+    .into()
+}
+
+fn hint() -> Widget {
+    Align::new(
+        Alignment::BOTTOM_LEFT,
+        Text::new("Steer with the arrow keys, WASD or a swipe").style(text_style(13.0, MUTED)),
+    )
+    .into()
 }
 
 fn board(game: &Game, cell: f32) -> Widget {
     let size = Size::new(GRID_W as f32 * cell, GRID_H as f32 * cell);
-    // Keep the overlays inside the board even when the window is very small.
-    let scale = (size.width / 240.0).min(1.0);
-    let mut layers: Vec<Widget> = vec![
-        RepaintBoundary::new(CustomPaint::new(size, artwork(game, cell))).into(),
-        Positioned::new(
-            Center::new(badge(
-                Text::new(game.score.to_string()).style(text_style(22.0 * scale, TEXT)),
-                14.0 * scale,
-                4.0 * scale,
-                12.0 * scale,
-                200,
-            ))
-            .height_factor(1.0),
-        )
-        .left(0.0)
-        .right(0.0)
-        .top(8.0 * scale)
-        .into(),
-    ];
-
-    if game.is_playing() {
-        layers.push(
-            Positioned::new(
-                Center::new(badge(
-                    Text::new("Arrow keys or WASD")
-                        .style(text_style(12.0 * scale, Color::rgba(110, 101, 96, 255))),
-                    10.0 * scale,
-                    4.0 * scale,
-                    8.0 * scale,
-                    160,
-                ))
-                .height_factor(1.0),
-            )
-            .left(0.0)
-            .right(0.0)
-            .bottom(8.0 * scale)
-            .into(),
-        );
-    } else {
+    let mut layers: Vec<Widget> =
+        vec![RepaintBoundary::new(CustomPaint::new(size, artwork(game, cell))).into()];
+    if !game.is_playing() {
         let (title, color) = match game.outcome {
-            Outcome::Won => ("You Win!", HEAD),
-            _ => ("Game Over", FOOD),
+            Outcome::Won => ("You win!", HEAD),
+            _ => ("Game over", FOOD),
         };
-        let lines = Column::new(vec![
-            Text::new(title).style(text_style(22.0 * scale, color)),
-            Text::new("Press Space to restart").style(text_style(14.0 * scale, MUTED)),
+        let lines = Column::new([
+            Text::new(title).style(text_style(20.0, color).font_weight(FontWeight::W600)),
+            Text::new("Press Space or tap to play again").style(text_style(13.0, MUTED)),
         ])
         .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Center)
-        .spacing(4.0 * scale);
-        layers.push(badge(lines, 20.0 * scale, 12.0 * scale, 8.0 * scale, 220));
+        .spacing(6.0);
+        layers.push(
+            DecoratedBox::new(Padding::symmetric(24.0, 16.0, lines))
+                .background(Color::rgba(17, 18, 21, 235))
+                .border(Border::new(1.0, BORDER))
+                .radius(12.0)
+                .into(),
+        );
     }
-
-    // Overlays are display-only; the enclosing keyboard listener owns input.
     SizedBox::from_size(size)
         .child(Stack::new(layers).alignment(Alignment::CENTER))
         .into()
 }
 
-fn badge(
-    child: impl Into<Widget>,
-    horizontal: f32,
-    vertical: f32,
-    radius: f32,
-    alpha: u8,
-) -> Widget {
-    DecoratedBox::new(Padding::symmetric(horizontal, vertical, child))
-        .background(Color::rgba(30, 27, 27, alpha))
-        .radius(radius)
-        .into()
-}
-
 fn text_style(size: f32, color: Color) -> TextStyle {
-    TextStyle {
-        size,
-        color,
-        ..TextStyle::default()
-    }
+    TextStyle::new().font_size(size).color(color)
 }
 
 pub(crate) fn artwork(game: &Game, cell: f32) -> DisplayList {
     let size = Size::new(GRID_W as f32 * cell, GRID_H as f32 * cell);
     let bounds = Rect::from_origin_size(Offset::new(0.0, 0.0), size);
     let mut canvas = Canvas::default();
-    canvas.save_clip_rrect(RRect::uniform(bounds, 4.0));
+    canvas.save_clip_rrect(RRect::uniform(bounds, 10.0));
     canvas.rect(bounds, BOARD_DARK);
 
     // O(board area + snake length), rather than searching the snake for
-    // every square. The rounded cutouts expose the same dark base as Ply.
+    // every square.
+    let corner = CORNER.min(cell * 0.45);
     let mut cells = [None; GRID_CELLS];
     for (index, &(x, y)) in game.snake.iter().enumerate() {
         cells[(y * GRID_W + x) as usize] = Some(index);
@@ -145,9 +148,8 @@ pub(crate) fn artwork(game: &Game, cell: f32) -> DisplayList {
         for x in 0..GRID_W {
             let index = cells[(y * GRID_W + x) as usize];
             let (color, radii) = match index {
-                Some(0) => (HEAD, segment_corners(game, 0, CORNER)),
-                Some(index) => (body_color(index), segment_corners(game, index, CORNER)),
-                None if game.food == Some((x, y)) => (FOOD, CornerRadii::uniform(cell * 0.5)),
+                Some(0) => (HEAD, segment_corners(game, 0, corner)),
+                Some(index) => (body_color(index), segment_corners(game, index, corner)),
                 None if (x + y) % 2 == 0 => (BOARD_LIGHT, CornerRadii::ZERO),
                 None => (BOARD_DARK, CornerRadii::ZERO),
             };
@@ -157,6 +159,30 @@ pub(crate) fn artwork(game: &Game, cell: f32) -> DisplayList {
             );
             canvas.rrect(RRect::new(square, radii), color);
         }
+    }
+    let dot = |canvas: &mut Canvas, x: f32, y: f32, radius: f32, color| {
+        let square = Rect::from_origin_size(
+            Offset::new((x - radius) * cell, (y - radius) * cell),
+            Size::new(2.0 * radius * cell, 2.0 * radius * cell),
+        );
+        canvas.rrect(RRect::uniform(square, radius * cell), color);
+    };
+    if let Some((x, y)) = game.food {
+        dot(&mut canvas, x as f32 + 0.5, y as f32 + 0.5, 0.36, FOOD);
+    }
+    // Two eyes, a little ahead of the middle of the head.
+    let (x, y) = game.snake[0];
+    let (dx, dy) = game.dir.delta();
+    let (dx, dy) = (dx as f32, dy as f32);
+    for side in [-0.2, 0.2] {
+        let ahead = (x as f32 + 0.5 + 0.14 * dx, y as f32 + 0.5 + 0.14 * dy);
+        dot(
+            &mut canvas,
+            ahead.0 + side * dy,
+            ahead.1 + side * dx,
+            0.09,
+            EYE,
+        );
     }
     canvas.restore();
     canvas.finish()
@@ -210,25 +236,9 @@ fn corners(tl: f32, tr: f32, br: f32, bl: f32) -> CornerRadii {
     }
 }
 
+/// The body fades from one color to the other and back along its length.
 pub(crate) fn body_color(index: usize) -> Color {
-    let hue = ((index.saturating_sub(1)) as f32 * HUE_STEP).rem_euclid(360.0);
-    let saturation = 0.5_f32;
-    let lightness = 0.55_f32;
-    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
-    let x = chroma * (1.0 - (hue / 60.0 % 2.0 - 1.0).abs());
-    let (r, g, b) = match (hue / 60.0) as u32 {
-        0 => (chroma, x, 0.0),
-        1 => (x, chroma, 0.0),
-        2 => (0.0, chroma, x),
-        3 => (0.0, x, chroma),
-        4 => (x, 0.0, chroma),
-        _ => (chroma, 0.0, x),
-    };
-    let m = lightness - chroma * 0.5;
-    Color::rgba(
-        ((r + m) * 255.0) as u8,
-        ((g + m) * 255.0) as u8,
-        ((b + m) * 255.0) as u8,
-        255,
-    )
+    let step = index.saturating_sub(1) % (2 * GRADIENT);
+    let distance = step.min(2 * GRADIENT - step);
+    BODY[0].lerp(&BODY[1], distance as f32 / GRADIENT as f32)
 }
