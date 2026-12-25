@@ -4,6 +4,7 @@ use incular::testing::Simulation;
 pub const SCENARIO: ExampleScenario = ExampleScenario::new(
     "controls_gallery",
     &[
+        "Dark theme",
         "Text fields",
         "Selection",
         "Buttons",
@@ -12,6 +13,7 @@ pub const SCENARIO: ExampleScenario = ExampleScenario::new(
         "Toasts",
         "Cards & avatars",
         "Scroll areas",
+        "Overview",
         "Standard Button",
         "Primary Action",
         "Ghost Button",
