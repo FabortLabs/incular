@@ -8,8 +8,8 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_core::{Color, Offset, Size};
 use incular_widgets::{
-    Builder, Center, Column, Directionality, Expanded, IntrinsicHeight, IntrinsicWidth, Row, StateSetter,
-    StatefulBuilder, Widget, Wrap,
+    Builder, Center, Column, Directionality, Expanded, IntrinsicHeight, IntrinsicWidth, Row,
+    StateSetter, StatefulBuilder, Widget, Wrap,
     internal::{Key, TreeError, WidgetTree},
 };
 
