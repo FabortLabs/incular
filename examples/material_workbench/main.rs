@@ -1,269 +1,314 @@
 //! Public-API-only Material workbench.
 //!
-//! This is intentionally a small deployable application rather than a test
-//! fixture.  It keeps the common controls visible at once so keyboard,
-//! pointer, popup, tab, dialog, snackbar, and theme changes can be exercised
-//! manually on a desktop backend.
+//! A small application rather than a test fixture. It keeps the common
+//! controls visible at once, so keyboard, pointer, popup, tab, dialog,
+//! snackbar and theme changes can be exercised by hand.
 
-use incular::prelude::*;
-use incular::widgets::HitTestBehavior;
-use incular_material::prelude::*;
-use incular_material::{
-    Dialog as MaterialDialog, Drawer, NavigationDrawer, NavigationDrawerDestination,
-    NavigationRail, NavigationRailDestination, ScaffoldMessenger, ScaffoldMessengerController,
+use incular::material::{
+    AlertDialog, AppBar, CheckboxListTile, Drawer, ElevatedButton, FilledButton,
+    FloatingActionButton, IconButton, InputDecoration, MaterialApp, MenuAnchor, MenuController,
+    MenuItemButton, NavigationBar, NavigationDestination, NavigationDrawer,
+    NavigationDrawerDestination, RangeSlider, RangeValues, Scaffold, ScaffoldMessenger,
+    ScaffoldMessengerController, Slider, SnackBar, SnackBarAction, SubmenuButton, SwitchListTile,
+    Tab, TabBar, TabBarView, TabController, TextField, ThemeMode,
 };
-use std::time::Duration;
-
-fn panel(title: &str, children: impl IntoIterator<Item = Widget>) -> Widget {
-    Card::new(
-        Column::new(std::iter::once(Text::new(title).into()).chain(children))
-            .spacing(10.0)
-            .cross_axis_alignment(CrossAxisAlignment::Start),
-    )
-    .padding(EdgeInsets::all(18.0))
-    .into()
-}
+use incular::prelude::*;
+use std::{rc::Rc, time::Duration};
+use ui::{Ui, icons};
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
-fn main() {
-    let mut options = WindowOptions::new("Incular Material workbench");
-    options.initial_logical_size = Size::new(1280.0, 860.0);
-    options.minimum_logical_size = Some(Size::new(900.0, 620.0));
+/// Windows at least this wide show the cards in two columns.
+const TWO_COLUMNS: f32 = 820.0;
 
-    let dark = Signal::new(false);
-    let drawer_open = Signal::new(false);
-    let checked = Signal::new(false);
-    let slider_value = Signal::new(0.35_f32);
-    let selected_tab = TabController::new(3);
-    let messenger = ScaffoldMessengerController::new();
-    let dialog_open = Signal::new(false);
-    let dialog_dismiss = dialog_open.clone();
-    let dialog = MaterialDialog::new(
-        Column::new([
-            Widget::from(Text::new("A retained Material dialog")),
-            Widget::from(Text::new("Escape or press the action to close it.")),
-            Widget::from(FilledButton::tonal("Close dialog").on_click(move || {
-                dialog_dismiss.set(false);
-            })),
-        ])
-        .spacing(12.0),
-    )
-    .semantic_label("Workbench dialog");
+const PLACES: [(&str, &str); 3] = [
+    ("Home", icons::HOME),
+    ("Search", icons::SEARCH),
+    ("Settings", icons::SETTINGS),
+];
 
-    let menu_controller = incular_material::MenuController::new();
-    let seed = Color::rgba(12, 113, 104, 255);
-    let light_theme = ThemeData::from_seed_shared(seed);
-    let dark_theme = ThemeData::from_color_scheme_shared(ColorScheme::from_seed_with_brightness(
-        seed,
-        Brightness::Dark,
-    ));
-    let app = Application::new_with_options(options, move |_cx| {
-        let is_dark = dark.get();
-        let drawer_is_open = drawer_open.get();
-        let dialog_is_open = dialog_open.get();
-        let checked_now = checked.get();
-        let slider_now = slider_value.get();
-        let theme = if is_dark {
-            dark_theme.clone()
+struct Workbench {
+    /// `None` follows the system, `Some` keeps the chosen mode.
+    dark: Signal<Option<bool>>,
+    drawer_open: Signal<bool>,
+    dialog_open: Signal<bool>,
+    shared: Signal<bool>,
+    volume: Signal<f32>,
+    hours: Signal<RangeValues>,
+    place: Signal<usize>,
+    project: TextEditingController,
+    tabs: TabController,
+    menu: MenuController,
+    messenger: ScaffoldMessengerController,
+}
+
+impl Workbench {
+    fn new() -> Self {
+        Self {
+            dark: Signal::new(None),
+            drawer_open: Signal::new(false),
+            dialog_open: Signal::new(false),
+            shared: Signal::new(true),
+            volume: Signal::new(0.35),
+            hours: Signal::new(RangeValues::new(0.2, 0.8)),
+            place: Signal::new(0),
+            project: TextEditingController::with_text("Harbor walk"),
+            tabs: TabController::new(3),
+            menu: MenuController::new(),
+            messenger: ScaffoldMessengerController::new(),
+        }
+    }
+
+    fn page(&self, ui: &Ui, width: f32) -> Widget {
+        let left = [self.feedback(ui), self.settings(ui)];
+        let right = [self.menus_and_tabs(ui), self.project(ui)];
+        let cards = if width < TWO_COLUMNS {
+            column(left.into_iter().chain(right))
         } else {
-            light_theme.clone()
+            Row::new([left, right].map(|cards| Expanded::new(column(cards))))
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .spacing(16.0)
+                .into()
         };
-        let theme_toggle = FilledButton::new(if is_dark {
-            "Use light theme"
-        } else {
-            "Use dark theme"
-        })
-        .on_click({
-            let dark = dark.clone();
-            move || dark.update(|value| *value = !*value)
-        });
-        let snackbar_button = OutlinedButton::new("Show snackbar").on_click({
-            let messenger = messenger.clone();
-            move || {
-                messenger.show_snack_bar(
-                    SnackBar::text("Saved from the Material workbench")
-                        .duration(Duration::from_secs(3))
-                        .action(SnackBarAction::new("Dismiss", {
-                            let messenger = messenger.clone();
-                            move || {
-                                let _ = messenger.hide_current_snack_bar();
-                            }
-                        })),
-                )
-            }
-        });
-        let dialog_button = ElevatedButton::new("Open dialog").on_click({
-            let dialog_open = dialog_open.clone();
-            move || {
-                dialog_open.set(true);
-            }
-        });
-        let menu = MenuAnchor::new(vec![
+        let margin = if ui.compact { 16.0 } else { 24.0 };
+        let body = SingleChildScrollView::new(Align::new(
+            Alignment::TOP_CENTER,
+            ConstrainedBox::new(
+                Constraints::new(0.0, 1080.0, 0.0, f32::INFINITY),
+                // The space at the end keeps the last card clear of "Create".
+                Padding::new(EdgeInsets::only(margin, 8.0, margin, 96.0), cards),
+            ),
+        ));
+
+        let dark = ui.is_dark();
+        let mode = self.dark.clone();
+        let toggle =
+            IconButton::with_child(ui.icon(if dark { icons::SUN } else { icons::MOON }, 22.0))
+                .tooltip(if dark {
+                    "Use light theme"
+                } else {
+                    "Use dark theme"
+                })
+                .on_click(move || {
+                    mode.set(Some(!dark));
+                });
+        let drawer = self.drawer_open.clone();
+        let app_bar = AppBar::new(
+            Text::new("Workbench").style(
+                TextStyle::new()
+                    .font_size(20.0)
+                    .font_weight(FontWeight::W600),
+            ),
+        )
+        .center_title(false)
+        .leading(
+            IconButton::with_child(ui.icon(icons::MENU, 22.0))
+                .tooltip("Open drawer")
+                .on_click(move || {
+                    drawer.set(true);
+                }),
+        )
+        .actions([toggle]);
+        let scaffold = Scaffold::new(body)
+            .background_color(ui.canvas)
+            .app_bar(app_bar)
+            .floating_action_button(FloatingActionButton::extended("Create"));
+
+        let page = self.drawer(ui, scaffold.into());
+
+        // The page stays in the stack while the dialog is closed, so it keeps
+        // its state.
+        let mut layers =
+            vec![ScaffoldMessenger::with_controller(self.messenger.clone(), page).into()];
+        if self.dialog_open.get() {
+            layers.push(self.dialog());
+        }
+        Stack::new(layers).into()
+    }
+
+    fn feedback(&self, ui: &Ui) -> Widget {
+        let messenger = self.messenger.clone();
+        let snackbar = move || {
+            let hide = messenger.clone();
+            messenger.show_snack_bar(
+                SnackBar::text("Changes saved")
+                    .duration(Duration::from_secs(3))
+                    .action(SnackBarAction::new("Dismiss", move || {
+                        let _ = hide.hide_current_snack_bar();
+                    })),
+            );
+        };
+        ui.section(
+            "Feedback",
+            "A message that leaves by itself, and one that waits.",
+            ui.flow([
+                FilledButton::new("Show snackbar").on_click(snackbar).into(),
+                ElevatedButton::new("Open dialog")
+                    .on_click(set(&self.dialog_open, true))
+                    .into(),
+            ]),
+        )
+    }
+
+    fn settings(&self, ui: &Ui) -> Widget {
+        let volume = self.volume.get();
+        let slider = |label: &str, slider: Widget| {
+            Row::new([Widget::from(Expanded::new(ui.body(label))), slider])
+                .spacing(16.0)
+                .into()
+        };
+        ui.section(
+            "Settings",
+            "The checkbox and the switch share one value.",
+            ui.stack([
+                Column::new([
+                    Widget::from(
+                        CheckboxListTile::new(self.shared.get(), Text::new("Share with the team"))
+                            .content_padding(EdgeInsets::ZERO)
+                            .on_changed(store(&self.shared)),
+                    ),
+                    SwitchListTile::new(self.shared.get(), Text::new("Notify the team"))
+                        .content_padding(EdgeInsets::ZERO)
+                        .on_changed(store(&self.shared))
+                        .into(),
+                ])
+                .main_axis_size(MainAxisSize::Min)
+                .into(),
+                slider(
+                    "Volume",
+                    Slider::new(volume).on_changed(store(&self.volume)).into(),
+                ),
+                slider(
+                    "Quiet hours",
+                    RangeSlider::new(self.hours.get())
+                        .range(0.0, 1.0)
+                        .on_changed(store(&self.hours))
+                        .into(),
+                ),
+            ]),
+        )
+    }
+
+    fn menus_and_tabs(&self, ui: &Ui) -> Widget {
+        let menu = MenuAnchor::new([
             Widget::from(
                 MenuItemButton::label("New document").on_pressed(|| println!("new document")),
             ),
-            Widget::from(MenuItemButton::label("Disabled item").enabled(false)),
-            Widget::from(SubmenuButton::new(
+            MenuItemButton::label("Disabled item").enabled(false).into(),
+            SubmenuButton::new(
                 Text::new("More"),
                 vec![Widget::from(MenuItemButton::label("Preferences"))],
-            )),
-        ])
-        .controller(menu_controller.clone())
-        .child(FilledButton::tonal("Open menu"));
-        let drawer_for_button = drawer_open.clone();
-        let drawer_for_close = drawer_open.clone();
-        let drawer = Drawer::new()
-            .open(drawer_is_open)
-            .panel(
-                NavigationDrawer::new([
-                    NavigationDrawerDestination::new(Text::new(Icons::MENU), "Home"),
-                    NavigationDrawerDestination::new(Text::new(Icons::SETTINGS), "Settings"),
-                ])
-                .header(Text::new("Workbench")),
             )
-            .child(SizedBox::shrink())
-            .on_open_change(move |open| {
-                drawer_for_close.set(open);
-            });
-        let tabs = TabBar::new([
-            Tab::text("Overview"),
-            Tab::text("Activity"),
-            Tab::text("Settings"),
+            .into(),
         ])
-        .controller(selected_tab.clone())
-        .on_tap({
-            let selected_tab = selected_tab.clone();
-            move |index| selected_tab.animate_to(index)
+        .controller(self.menu.clone())
+        .child(FilledButton::tonal("Open menu"));
+        let pages = [
+            "Three of five tasks are done.",
+            "The last change was five minutes ago.",
+            "Two people can edit this project.",
+        ];
+        ui.section(
+            "Menus and tabs",
+            "A menu with a submenu, and three pages.",
+            ui.stack([
+                ui.flow([menu.into()]),
+                TabBar::new(["Overview", "Activity", "People"].map(Tab::text))
+                    .controller(self.tabs.clone())
+                    .into(),
+                // A scroll view gives its child no height, and pages need one.
+                SizedBox::new()
+                    .height(48.0)
+                    .child(
+                        TabBarView::new(pages.map(|page| Center::new(ui.body(page))))
+                            .controller(self.tabs.clone()),
+                    )
+                    .into(),
+            ]),
+        )
+    }
+
+    fn project(&self, ui: &Ui) -> Widget {
+        let places = PLACES.map(|(label, icon)| {
+            NavigationDestination::new(ui.icon(icon, 22.0), label).selected_icon(icons::icon(
+                icon,
+                22.0,
+                ui.colors.primary,
+            ))
         });
-        let tab_view = TabBarView::new([
-            Text::new("Overview content"),
-            Text::new("Activity content"),
-            Text::new("Settings content"),
-        ])
-        .controller(selected_tab.clone());
-        let body = SingleChildScrollView::new(
-            Column::new([
-                panel(
-                    "Theme and feedback",
-                    [
-                        Text::new("Material 3 deployability workbench").into(),
-                        theme_toggle.into(),
-                        snackbar_button.into(),
-                        dialog_button.into(),
-                    ],
-                ),
-                panel(
-                    "Selection and slider",
-                    [
-                        Checkbox::new(checked_now)
-                            .on_changed_bool({
-                                let checked = checked.clone();
-                                move |value| {
-                                    checked.set(value);
-                                }
-                            })
-                            .into(),
-                        Switch::new(checked_now)
-                            .on_changed({
-                                let checked = checked.clone();
-                                move |value| {
-                                    checked.set(value);
-                                }
-                            })
-                            .into(),
-                        Slider::new(slider_now)
-                            .on_changed({
-                                let slider_value = slider_value.clone();
-                                move |value| {
-                                    slider_value.set(value);
-                                }
-                            })
-                            .into(),
-                        RangeSlider::new(RangeValues::new(0.2, 0.8))
-                            .range(0.0, 1.0)
-                            .into(),
-                    ],
-                ),
-                panel(
-                    "Menus and tabs",
-                    [
-                        menu.into(),
-                        tabs.into(),
-                        // A scroll view gives its child no height, and pages need one.
-                        SizedBox::new().height(96.0).child(tab_view).into(),
-                    ],
-                ),
-                panel(
-                    "Forms and navigation",
-                    [
-                        TextField::new(TextEditingController::with_text("Project"))
-                            .input_decoration(
-                                InputDecoration::new()
-                                    .label("Project name")
-                                    .helper("Material InputDecorator"),
-                            )
-                            .into(),
-                        NavigationBar::new([
-                            NavigationDestination::new(Text::new(Icons::MENU), "Home"),
-                            NavigationDestination::new(Text::new(Icons::SETTINGS), "Settings"),
-                        ])
-                        .selected_index(0)
-                        .into(),
-                        NavigationRail::new([
-                            NavigationRailDestination::new(Text::new(Icons::MENU), "Home"),
-                            NavigationRailDestination::new(Text::new(Icons::SEARCH), "Search"),
-                        ])
-                        .extended(true)
-                        .into(),
-                    ],
-                ),
-            ])
-            .spacing(16.0)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch),
-        );
-        let scaffold = Scaffold::new(
-            Container::new()
-                .color(theme.colors().scaffold_background_color)
-                .padding(EdgeInsets::all(24.0))
-                .child(body),
+        ui.section(
+            "Form and navigation",
+            "The bar and the drawer show the same place.",
+            ui.stack([
+                TextField::new(self.project.clone())
+                    .cursor_color(ui.colors.primary)
+                    .input_decoration(InputDecoration::new().label("Project name"))
+                    .into(),
+                NavigationBar::new(places)
+                    .selected_index(self.place.get())
+                    .on_destination_selected(store(&self.place))
+                    .into(),
+            ]),
         )
-        .app_bar(
-            AppBar::new(Text::new("Material Workbench"))
-                .leading(DrawerButton::new().on_pressed(move || {
-                    drawer_for_button.set(true);
-                }))
-                .actions([IconButton::icon(Text::new(Icons::MORE_VERT)).tooltip("More")]),
-        )
-        .drawer(drawer)
-        .floating_action_button(FloatingActionButton::extended("Create"));
-        let shell = ScaffoldMessenger::with_controller(messenger.clone(), scaffold);
-        let app_content: Widget = if dialog_is_open {
-            let dismiss = dialog_open.clone();
-            let barrier = GestureDetector::new(Container::new().color(Color::rgba(0, 0, 0, 96)))
-                .behavior(HitTestBehavior::Opaque)
-                .on_tap(move || {
-                    dismiss.set(false);
-                });
-            Stack::new([
-                Widget::from(shell.clone()),
-                Stack::new([
-                    Widget::from(Positioned::fill(barrier)),
-                    Widget::from(dialog.clone()),
-                ])
-                .into(),
-            ])
+    }
+
+    /// `page` with the drawer that slides over it.
+    fn drawer(&self, ui: &Ui, page: Widget) -> Widget {
+        let places =
+            PLACES.map(|(label, icon)| {
+                NavigationDrawerDestination::new(ui.icon(icon, 20.0), label)
+                    .selected_icon(icons::icon(icon, 20.0, ui.colors.primary))
+            });
+        let open = self.drawer_open.get();
+        let mut layers = vec![page];
+        if open {
+            layers.push(barrier(&self.drawer_open));
+        }
+        Drawer::new()
+            .open(open)
+            .modal(false)
+            .panel(
+                NavigationDrawer::new(places)
+                    .header(Padding::all(16.0, ui.title("Workbench")))
+                    .selected_index(self.place.get())
+                    .on_destination_selected(store(&self.place)),
+            )
+            .child(Stack::new(layers))
             .into()
-        } else {
-            shell.into()
-        };
-        MaterialApp::new(app_content)
-            .theme_shared(theme)
-            .dark_theme_shared(dark_theme.clone())
-            .theme_mode(if is_dark {
+    }
+
+    fn dialog(&self) -> Widget {
+        let dialog = AlertDialog::new()
+            .title_text("Archive the project?")
+            .content(Text::new("You can restore it for 30 days."))
+            .action(FilledButton::tonal("Close dialog").on_click(set(&self.dialog_open, false)))
+            .semantic_label("Workbench dialog");
+        Stack::new([barrier(&self.dialog_open), Center::new(dialog).into()]).into()
+    }
+}
+
+fn main() {
+    let mut options = WindowOptions::new("Incular Material workbench");
+    options.initial_logical_size = Size::new(1080.0, 720.0);
+    let workbench = Workbench::new();
+    let themes = [Brightness::Light, Brightness::Dark].map(ui::theme);
+    let app = Application::new_with_options(options, move |cx| {
+        let dark = workbench
+            .dark
+            .get()
+            .unwrap_or_else(|| ui::brightness(cx) == Brightness::Dark);
+        let [light_theme, dark_theme] = &themes;
+        let theme = if dark { dark_theme } else { light_theme };
+        let page = workbench.page(&Ui::with_theme(cx, theme.clone()), cx.viewport().width);
+        MaterialApp::new(page)
+            .theme_shared(Rc::clone(light_theme))
+            .dark_theme_shared(Rc::clone(dark_theme))
+            .theme_mode(if dark {
                 ThemeMode::Dark
             } else {
                 ThemeMode::Light
@@ -275,4 +320,34 @@ fn main() {
 
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native Material workbench application");
+}
+
+/// A callback that stores the new value of a control.
+fn store<T: Clone + PartialEq + 'static>(signal: &Signal<T>) -> impl Fn(T) + 'static {
+    let signal = signal.clone();
+    move |value| {
+        signal.set(value);
+    }
+}
+
+/// A callback that sets `signal` to `value`.
+fn set(signal: &Signal<bool>, value: bool) -> impl Fn() + 'static {
+    let signal = signal.clone();
+    move || {
+        signal.set(value);
+    }
+}
+
+/// Dims the page behind a layer; a press closes the layer.
+fn barrier(open: &Signal<bool>) -> Widget {
+    let shade = Container::new().color(Color::rgba(0, 0, 0, 110));
+    Positioned::fill(GestureDetector::new(shade).on_tap(set(open, false))).into()
+}
+
+fn column(children: impl IntoIterator<Item = Widget>) -> Widget {
+    Column::new(children)
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .spacing(16.0)
+        .into()
 }

@@ -6,9 +6,9 @@ pub const SCENARIO: ExampleScenario = ExampleScenario::new(
     &[
         "Open menu",
         "New document",
+        "Open menu",
         "More",
         "Preferences",
-        "Open menu",
         "Show snackbar",
         "Dismiss",
         "Open dialog",

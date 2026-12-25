@@ -1,14 +1,19 @@
-//! Small, base-Widgets reference application for Task 23.
-//!
-//! This intentionally avoids Controls and Material. It exercises the pieces
-//! an ordinary desktop application needs together: Signals, a Tokio task,
-//! retained editing, semantics, navigation, a virtualized list, painting,
-//! image loading, and compositor-safe transition widgets.
-
-use incular::time::Instant;
-use std::{cell::Cell, rc::Rc, time::Duration};
+//! What an ordinary application needs, on one page and from the base widgets
+//! alone, without Controls or Material: signals, a Tokio task, commands and
+//! focus, retained editing with undo, form validation, routes, virtualized
+//! lists, slivers, images and compositor transitions, and locales.
 
 use incular::prelude::*;
+use incular::time::Instant;
+use plain::{Plain, style};
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+#[path = "../tests/support/mod.rs"]
+pub(crate) mod example_support;
+#[path = "../ui/plain.rs"]
+mod plain;
+#[path = "tests/simulations.rs"]
+pub(crate) mod simulations;
 
 const EMBEDDED_PNG: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0,
@@ -16,436 +21,575 @@ const EMBEDDED_PNG: &[u8] = &[
     160, 248, 220, 229, 83, 34, 105, 71, 226, 30, 63, 110, 6, 127, 180, 47, 0, 167, 0, 0, 0, 0, 73,
     69, 78, 68, 174, 66, 96, 130,
 ];
+const ROWS: usize = 100_000;
 
-fn text(value: impl Into<String>, size: f32, color: Color) -> Widget {
-    Text::new(value)
-        .style(TextStyle::new().font_size(size).color(color))
-        .into()
-}
-
-fn card(child: impl Into<Widget>) -> Widget {
-    DecoratedBox::new(Padding::all(14., child))
-        .background(DEMO_SURFACE)
-        .radius(12.)
-        .into()
-}
-
-fn action(label: &str, callback: impl Fn() + 'static) -> Widget {
-    let callback = Rc::new(callback);
-    let pointer_callback = callback.clone();
-    let semantic_callback = callback.clone();
-    let gesture = GestureDetector::new(
-        DecoratedBox::new(Padding::symmetric(
-            14.,
-            8.,
-            Text::new(label).color(Color::WHITE),
-        ))
-        .background(DEMO_ACTION)
-        .radius(8.),
-    )
-    .on_tap(move || pointer_callback());
-    Semantics::new(gesture)
-        .button(true)
-        .label(label)
-        .enabled(true)
-        .on_tap(move || semantic_callback())
-        .into()
-}
-
+/// A catalog of one message, enough for typed locales and their fallback.
 #[derive(Clone, Copy)]
-struct WorkbenchCatalog;
+struct Catalog;
 
-impl LocalizationCatalog for WorkbenchCatalog {
+impl LocalizationCatalog for Catalog {
     fn supported_locales(&self) -> &[Locale] {
-        // The workbench intentionally keeps this catalog tiny; it is enough
-        // to prove typed locale replacement and ICU4X fallback without
-        // pulling a localization framework into the base example.
-        static LOCALES: std::sync::OnceLock<Vec<Locale>> = std::sync::OnceLock::new();
-        LOCALES
-            .get_or_init(|| {
-                vec![
-                    "en".parse().expect("valid locale"),
-                    "fr".parse().expect("valid locale"),
-                ]
-            })
-            .as_slice()
+        static LOCALES: std::sync::OnceLock<[Locale; 2]> = std::sync::OnceLock::new();
+        LOCALES.get_or_init(|| [locale("en"), locale("fr")])
     }
 
     fn message(&self, locale: &Locale, key: &str) -> Option<&str> {
         match (locale.id.language.as_str(), key) {
-            (value, "greeting") if value.starts_with("fr") => Some("Bonjour"),
+            ("fr", "greeting") => Some("Bonjour"),
             (_, "greeting") => Some("Hello"),
             _ => None,
         }
     }
 }
 
-// Local lagoon palette.
-const DEMO_CANVAS: Color = Color::rgba(14, 32, 33, 255);
-const DEMO_SURFACE: Color = Color::rgba(24, 49, 49, 255);
-const DEMO_ELEVATED: Color = Color::rgba(35, 66, 64, 255);
-const DEMO_TEXT: Color = Color::rgba(235, 247, 236, 255);
-const DEMO_ACTION: Color = Color::rgba(32, 111, 89, 255);
+fn locale(tag: &str) -> Locale {
+    tag.parse().expect("valid locale")
+}
 
-#[path = "../tests/support/mod.rs"]
-pub(crate) mod example_support;
-#[path = "tests/simulations.rs"]
-pub(crate) mod simulations;
+/// The state of the page. It lives outside the builder, which runs again when
+/// a signal it read changes.
+struct Workbench {
+    count: Signal<u32>,
+    saves: Signal<u32>,
+    sync: Signal<AsyncState<String, String>>,
+    started: Cell<bool>,
+    navigator: Navigator,
+    routes: Signal<u64>,
+    locale: Signal<Locale>,
+    draft: TextEditingController,
+    undo: UndoHistoryController,
+    form: FormController,
+    name: TextEditingController,
+    name_field: FormField,
+    focus: FocusScopeNode,
+    first: FocusNode,
+    second: FocusNode,
+    actions: Rc<Actions<Command>>,
+    shortcuts: Rc<Shortcuts<Command>>,
+    image: ImageHandle,
+}
 
-fn main() {
-    let count = Signal::new(0_u32);
-    // Builders may read state but cannot mutate it. The async task below
-    // replaces this initial presentation when its completion arrives.
-    let async_state = Signal::new(AsyncState::<String, String>::Loading);
-    let started = Rc::new(Cell::new(false));
-    let navigator = Navigator::new();
-    navigator.push(Route::new("home", text("Home route", 22., Color::WHITE)));
-    let navigation_revision = Signal::new(0_u64);
-    let save_count = Signal::new(0_u32);
-    let locale = Signal::new("en".parse::<Locale>().expect("valid locale"));
-    let form = FormController::new();
-    let form_editor = TextEditingController::with_text("required field");
-    let form_field = form
-        .register(form_editor.clone())
-        .validator(|value| value.trim().is_empty().then_some("Required".to_owned()));
-    let undo = UndoHistoryController::new(form_editor.clone());
-    let focus_scope = FocusScopeNode::new();
-    let first_focus = FocusNode::new();
-    let second_focus = FocusNode::new();
-    focus_scope.register(&first_focus);
-    focus_scope.register(&second_focus);
-    let mut actions = Actions::<Command>::typed();
-    let mut shortcuts = Shortcuts::<Command>::typed();
-    let save_action = save_count.clone();
-    actions.register(Command::new("save"), move || {
-        save_action.update(|count| *count += 1);
-    });
-    shortcuts.bind(
-        ShortcutKey::new(Code::KeyS, Modifiers::CONTROL),
-        Command::new("save"),
-    );
-    let actions = Rc::new(actions);
-    let shortcuts = Rc::new(shortcuts);
+impl Workbench {
+    fn new() -> Self {
+        let navigator = Navigator::new();
+        navigator.push(Route::new("Home", route_page("Home")));
 
-    let image = ImageHandle::embedded(EMBEDDED_PNG).expect("embedded reference image");
-    let editor = TextEditingController::with_text("Type here — IME and grapheme-safe editing");
-    let app_count = count.clone();
-    let app_async = async_state.clone();
-    let app_started = started.clone();
-    let app_navigator = navigator.clone();
-    let app_image = image.clone();
-    let app_editor = editor.clone();
-    let app_navigation_revision = navigation_revision.clone();
-    let app_save_count = save_count.clone();
-    let app_locale = locale.clone();
-    let app_form = form.clone();
-    let app_form_editor = form_editor.clone();
-    let app_form_field = form_field;
-    let app_undo = undo.clone();
-    let app_focus_scope = focus_scope.clone();
-    let app_first_focus = first_focus.clone();
-    let app_second_focus = second_focus.clone();
-    let app_actions = actions.clone();
-    let app_shortcuts = shortcuts.clone();
-    let app = Application::new(move |cx| -> Widget {
-        let root: Widget = {
-        let content: Widget = {
-        let viewport = cx.viewport();
-        let scale_factor = cx.scale_factor();
-        let brightness = cx.brightness();
-        if !app_started.replace(true) {
-            if let Some(scope) = cx.restoration_scope()
-                && let Ok(key) = RestorationKey::new("workbench-editor")
-            {
-                app_editor.bind_restoration(scope, key);
-            }
-            let result = app_async.clone();
-            cx.spawn_into(
-                async {
-                    incular::runtime::sleep(Duration::from_millis(500)).await;
-                    "Tokio task completed".to_owned()
-                },
-                move |value, _| {
-                    match value {
-                        Ok(value) => result.set(AsyncState::Ready(value)),
-                        Err(error) => result.set(AsyncState::Error(format!("{error:?}"))),
-                    };
-                },
-            );
-        }
+        let draft = TextEditingController::with_text("Meet at the harbor at nine.");
+        let form = FormController::new();
+        let name = TextEditingController::with_text("Harbor walk");
+        let name_field = form
+            .register(name.clone())
+            .validator(|value| value.trim().is_empty().then(|| "Enter a name".to_owned()));
 
-        let value = app_count.get();
-        let loading = match app_async.get() {
-            AsyncState::Idle => "idle".to_owned(),
-            AsyncState::Loading => "loading…".to_owned(),
-            AsyncState::Ready(value) => value,
-            AsyncState::Error(error) => format!("error: {error}"),
-        };
-        let locale_value = app_locale.get();
-        let localized = Localizations::new(
-            locale_value.clone(),
-            WorkbenchCatalog,
-            text("localized content", 13., Color::WHITE),
+        let focus = FocusScopeNode::new();
+        let (first, second) = (FocusNode::new(), FocusNode::new());
+        focus.register(&first);
+        focus.register(&second);
+
+        let saves = Signal::new(0_u32);
+        let mut actions = Actions::<Command>::typed();
+        let mut shortcuts = Shortcuts::<Command>::typed();
+        actions.register(Command::new("save"), {
+            let saves = saves.clone();
+            move || saves.update(|count| *count += 1)
+        });
+        shortcuts.bind(
+            ShortcutKey::new(Code::KeyS, Modifiers::CONTROL),
+            Command::new("save"),
         );
-        let nav_revision = app_navigation_revision.get();
-        let save_count_value = app_save_count.get();
-        let form_valid = app_form.validate();
-        let form_error = app_form_field.error().unwrap_or_else(|| "none".to_owned());
-        let focus_status = if app_focus_scope.focused() == Some(app_first_focus.clone()) {
-            "first"
-        } else if app_focus_scope.focused() == Some(app_second_focus.clone()) {
-            "second"
+
+        Self {
+            count: Signal::new(0),
+            saves,
+            sync: Signal::new(AsyncState::Loading),
+            started: Cell::new(false),
+            navigator,
+            routes: Signal::new(0),
+            locale: Signal::new(locale("en")),
+            undo: UndoHistoryController::new(draft.clone()),
+            draft,
+            form,
+            name,
+            name_field,
+            focus,
+            first,
+            second,
+            actions: Rc::new(actions),
+            shortcuts: Rc::new(shortcuts),
+            image: ImageHandle::embedded(EMBEDDED_PNG).expect("embedded reference image"),
+        }
+    }
+
+    /// Restores the draft and starts the task, once, in the first build.
+    fn start(&self, cx: &mut BuildContext) {
+        if self.started.replace(true) {
+            return;
+        }
+        if let Some(scope) = cx.restoration_scope()
+            && let Ok(key) = RestorationKey::new("workbench-editor")
+        {
+            self.draft.bind_restoration(scope, key);
+        }
+        let sync = self.sync.clone();
+        cx.spawn_into(
+            async {
+                incular::runtime::sleep(Duration::from_millis(500)).await;
+                "Up to date".to_owned()
+            },
+            move |result, _| {
+                sync.set(match result {
+                    Ok(value) => AsyncState::Ready(value),
+                    Err(error) => AsyncState::Error(format!("{error:?}")),
+                });
+            },
+        );
+    }
+
+    fn build(&self, cx: &mut BuildContext) -> Widget {
+        self.start(cx);
+        let look = Plain::new(cx);
+        let left = [
+            self.state(look),
+            self.commands(look),
+            self.editing(look),
+            self.form(look),
+            self.environment(look, cx),
+        ];
+        let right = [
+            self.routes(look),
+            list(look),
+            slivers(look),
+            self.pictures(look),
+        ];
+        let cards = if cx.viewport().width < 760.0 {
+            column(left.into_iter().chain(right))
         } else {
-            "none"
-        };
-        let icon = IconData::new('✓' as u32).font_family("System UI");
-        let increment = app_count.clone();
-        let route = app_navigator.current().expect("home route");
-
-        let home = Widget::from(Column::new(Vec::<Widget>::from([
-            text("Incular Workbench", 28., Color::rgba(220, 232, 255, 255)),
-            text(
-                "A deployable base-Widgets smoke test — no Material or controls.",
-                14.,
-                Color::rgba(170, 185, 210, 255),
-            ),
-            card(Widget::from(Column::new(vec![
-                text(format!("Signal counter: {value}"), 18., Color::WHITE),
-                action("Increment", move || increment.update(|value| *value += 1)),
-                text(format!("Async state: {loading}"), 14., Color::WHITE),
-            ]))),
-            card(Widget::from(Column::new(vec![
-                text("Typed commands and focus", 18., Color::WHITE),
-                text(
-                    format!("Ctrl+S saves: {save_count_value} · focus: {focus_status}"),
-                    14.,
-                    Color::WHITE,
-                ),
-                KeyboardListener::new(Text::new("KeyboardListener (focusable)"))
-                    .focus_node(app_first_focus.clone())
-                    .autofocus(true)
-                    .with_shortcuts(app_shortcuts.clone(), app_actions.clone())
-                    .into(),
-                Widget::from(Row::new(Vec::<Widget>::from([
-                    action("Focus first", {
-                        let scope = app_focus_scope.clone();
-                        let node = app_first_focus.clone();
-                        move || {
-                            let _ = scope.request_focus(&node);
-                        }
-                    }),
-                    action("Focus next", {
-                        let scope = app_focus_scope.clone();
-                        move || {
-                            let _ = scope.focus_next(false);
-                        }
-                    }),
-                    action("Simulate Ctrl+S", {
-                        let actions = app_actions.clone();
-                        let shortcuts = app_shortcuts.clone();
-                        move || {
-                            let mut event = KeyboardEvent::key_down(
-                                KeyboardKey::Named(NamedKey::Unidentified),
-                                Code::KeyS,
-                            );
-                            event.modifiers = Modifiers::CONTROL;
-                            let _ = shortcuts.handle_actions(event, &actions);
-                        }
-                    }),
-                ]))),
-            ]))),
-            card(Widget::from(Column::new(vec![
-                text("Retained editing", 18., Color::WHITE),
-                EditableText::new(app_editor.clone())
-                    .size(Size::new(620., 42.))
-                    .placeholder("Text")
-                    .into(),
-                Widget::from(Row::new(Vec::<Widget>::from([
-                    action("Undo", {
-                        let undo = app_undo.clone();
-                        move || {
-                            let _ = undo.undo();
-                        }
-                    }),
-                    action("Redo", {
-                        let undo = app_undo.clone();
-                        move || {
-                            let _ = undo.redo();
-                        }
-                    }),
-                    text(
-                        format!("undo={} redo={}", app_undo.can_undo(), app_undo.can_redo()),
-                        13.,
-                        Color::WHITE,
-                    ),
-                ]))),
-            ]))),
-            card(Widget::from(Column::new(vec![
-                text("Form validate / reset", 18., Color::WHITE),
-                EditableText::new(app_form_editor.clone())
-                    .size(Size::new(620., 42.))
-                    .placeholder("Required")
-                    .into(),
-                text(
-                    format!("valid={form_valid} error={form_error}"),
-                    13.,
-                    Color::WHITE,
-                ),
-                Widget::from(Row::new(Vec::<Widget>::from([
-                    action("Validate", {
-                        let form = app_form.clone();
-                        move || {
-                            let _ = form.validate();
-                        }
-                    }),
-                    action("Reset", {
-                        let form = app_form.clone();
-                        move || {
-                            form.reset();
-                        }
-                    }),
-                ]))),
-            ]))),
-            card(Widget::from(Column::new(vec![
-                text("Virtualized list (100,000 rows)", 18., Color::WHITE),
-                SizedBox::new()
-                    .width(620.)
-                    .height(220.)
-                    .child(ListView::builder(100_000, |index| {
-                        Text::new(format!("row {index:06}"))
-                    }))
-                    .into(),
-            ]))),
-            card(Widget::from(Wrap::new(Vec::<Widget>::from([
-                Image::new(app_image.clone()).width(96.).height(96.).fit(BoxFit::Fill).into(),
-                text(
-                    format!("IconData glyph: {}", icon.glyph_text().unwrap_or_default()),
-                    18.,
-                    Color::WHITE,
-                ),
-                Semantics::new(text("Accessible image", 14., Color::WHITE))
-                    .label("Reference image")
-                    .into(),
-                action("Push route", {
-                    let nav = app_navigator.clone();
-                    let revision = app_navigation_revision.clone();
-                    move || {
-                        nav.push(
-                            Route::new("details", text("Details route", 22., Color::WHITE))
-                                .transition(RouteTransition::fade_in(
-                                    Duration::from_millis(220),
-                                    Instant::now(),
-                                )),
-                        );
-                        revision.update(|value| *value = value.saturating_add(1));
-                    }
-                }),
-                action("Modal route", {
-                    let nav = app_navigator.clone();
-                    let revision = app_navigation_revision.clone();
-                    move || {
-                        nav.push(
-                            Route::new("modal", text("Neutral modal route", 22., Color::WHITE))
-                                .dialog(),
-                        );
-                        revision.update(|value| *value = value.saturating_add(1));
-                    }
-                }),
-                action("Popup route", {
-                    let nav = app_navigator.clone();
-                    let revision = app_navigation_revision.clone();
-                    move || {
-                        nav.push(
-                            Route::new("popup", text("Neutral popup route", 22., Color::WHITE))
-                                .popup(None),
-                        );
-                        revision.update(|value| *value = value.saturating_add(1));
-                    }
-                }),
-                action("Pop route", {
-                    let nav = app_navigator.clone();
-                    let revision = app_navigation_revision.clone();
-                    move || {
-                        if nav.can_pop() {
-                            let _ = nav.pop();
-                        }
-                        revision.update(|value| *value = value.saturating_add(1));
-                    }
-                }),
-            ])))),
-            card(Widget::from(Column::new(vec![
-                text("PageView and pinned header", 18., Color::WHITE),
-                // The page scrolls, so it gives viewports no height of their own.
-                SizedBox::new().height(160.).child(CustomScrollView::new(vec![
-                    Box::new(PinnedHeaderSliver::new(Text::new("Pinned header")))
-                        as Box<dyn Sliver>,
-                    Box::new(SliverFixedExtentList::new(40, 28., |index| {
-                        Text::new(format!("sliver row {index}"))
-                    })) as Box<dyn Sliver>,
-                ])
-                .physics(ScrollPhysics::clamping().bouncing().always_scrollable()))
-                .into(),
-                SizedBox::new().height(80.).child(PageView::builder(3, |index| {
-                    DecoratedBox::new(Padding::all(16., Text::new(format!("Page {index}"))))
-                        .background(DEMO_ELEVATED)
-                }))
-                .into(),
-                RotationTransition::from_turns(0.25, Text::new("RotationTransition (compositor)"))
-                    .alignment(Alignment::CENTER)
-                    .into(),
-            ]))),
-            card(Widget::from(Column::new(vec![
-                text("Typed environment and locale", 18., Color::WHITE),
-                text(
-                    format!(
-                        "locale={} · viewport={}×{} · scale={scale_factor:.2} · brightness={brightness:?} · nav revision={nav_revision}",
-                        locale_value,
-                        viewport.width,
-                        viewport.height,
-                    ),
-                    14.,
-                    Color::WHITE,
-                ),
-                localized.into(),
-                Widget::from(Row::new(Vec::<Widget>::from([
-                    action("English", {
-                        let locale = app_locale.clone();
-                        move || {
-                            locale.set("en".parse().expect("locale"));
-                        }
-                    }),
-                    action("French", {
-                        let locale = app_locale.clone();
-                        move || {
-                            locale.set("fr".parse().expect("locale"));
-                        }
-                    }),
-                ]))),
-            ]))),
-            Opacity::new(
-                0.92,
-                text("Animated compositor property", 14., Color::WHITE),
-            )
-            .into(),
-        ])));
-
-        SafeArea::new(Widget::from(Column::new(Vec::<Widget>::from([
-            text(format!("active route: {}", route.name), 13., Color::WHITE),
-            route.presented_child(),
-            home,
-        ]))))
-        .into()
-        };
-        Container::new()
-            .background(DEMO_CANVAS)
-            .alignment(Alignment::TOP_LEFT)
-            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), SingleChildScrollView::new(content)))
+            Row::new([
+                Widget::from(Expanded::new(column(left))),
+                Expanded::new(column(right)).into(),
+            ])
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(16.0)
             .into()
         };
-        Directionality::new(TextDirection::Ltr, root).into()
-    })
-    .expect("valid workbench application");
+        let page = column([
+            look.heading("Workbench").into(),
+            look.note("Everything an application needs, from the base widgets alone.")
+                .into(),
+            SizedBox::new().height(8.0).into(),
+            cards,
+        ]);
+        look.app(SingleChildScrollView::new(Align::new(
+            Alignment::TOP_CENTER,
+            ConstrainedBox::new(
+                Constraints::new(0.0, 1040.0, 0.0, f32::INFINITY),
+                Padding::new(look.margins(), page),
+            ),
+        )))
+    }
 
+    fn state(&self, look: Plain) -> Widget {
+        let sync = match self.sync.get() {
+            AsyncState::Idle => "Idle".to_owned(),
+            AsyncState::Loading => "Loading…".to_owned(),
+            AsyncState::Ready(value) => value,
+            AsyncState::Error(error) => format!("Failed: {error}"),
+        };
+        let count = self.count.clone();
+        look.section(
+            "State",
+            "A signal, and a Tokio task that answers after half a second.",
+            stack([
+                fact(look, "Counter", self.count.get().to_string()),
+                fact(look, "Sync", sync),
+                actions([action(look, "Increment", true, move || {
+                    count.update(|value| *value += 1);
+                })]),
+            ]),
+        )
+    }
+
+    fn commands(&self, look: Plain) -> Widget {
+        // Reading the focus here rebuilds the page when it moves.
+        let target = |label: &str, node: &FocusNode| {
+            let line = if node.has_focus() {
+                look.accent
+            } else {
+                look.line
+            };
+            Widget::from(Expanded::new(
+                KeyboardListener::new(
+                    Container::new()
+                        .padding(EdgeInsets::symmetric(12.0, 10.0))
+                        .decoration(
+                            BoxDecoration::new()
+                                .color(look.canvas)
+                                .border(Border::new(1.0, line))
+                                .border_radius(BorderRadius::circular(8.0)),
+                        )
+                        .child(look.body(label)),
+                )
+                .focus_node(node.clone())
+                .with_shortcuts(self.shortcuts.clone(), self.actions.clone()),
+            ))
+        };
+        let focus_first = {
+            let (scope, node) = (self.focus.clone(), self.first.clone());
+            move || {
+                let _ = scope.request_focus(&node);
+            }
+        };
+        let focus_next = {
+            let scope = self.focus.clone();
+            move || {
+                let _ = scope.focus_next(false);
+            }
+        };
+        let save = {
+            let (shortcuts, actions) = (self.shortcuts.clone(), self.actions.clone());
+            move || {
+                let mut event =
+                    KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Unidentified), Code::KeyS);
+                event.modifiers = Modifiers::CONTROL;
+                let _ = shortcuts.handle_actions(event, &actions);
+            }
+        };
+        look.section(
+            "Commands and focus",
+            "Ctrl+S saves while one of the two has the focus.",
+            stack([
+                Row::new([
+                    target("Sidebar", &self.first),
+                    target("Canvas", &self.second),
+                ])
+                .spacing(8.0)
+                .into(),
+                fact(look, "Saved", format!("{} times", self.saves.get())),
+                actions([
+                    action(look, "Focus first", false, focus_first),
+                    action(look, "Focus next", false, focus_next),
+                    action(look, "Simulate Ctrl+S", false, save),
+                ]),
+            ]),
+        )
+    }
+
+    fn editing(&self, look: Plain) -> Widget {
+        let history = self.undo.status();
+        let (undo, redo) = (self.undo.clone(), self.undo.clone());
+        let yes_no = |value| if value { "Yes" } else { "No" };
+        look.section(
+            "Editing",
+            "Input methods, whole graphemes and undo.",
+            stack([
+                editor(look, &self.draft, "Write a note"),
+                fact(look, "Can undo", yes_no(history.can_undo)),
+                fact(look, "Can redo", yes_no(history.can_redo)),
+                actions([
+                    action(look, "Undo", false, move || {
+                        let _ = undo.undo();
+                    }),
+                    action(look, "Redo", false, move || {
+                        let _ = redo.redo();
+                    }),
+                ]),
+            ]),
+        )
+    }
+
+    fn form(&self, look: Plain) -> Widget {
+        let valid = self.form.validate();
+        let error = self.name_field.error().filter(|_| !valid);
+        let (validate, reset) = (self.form.clone(), self.form.clone());
+        look.section(
+            "Form",
+            "The name must not be empty.",
+            stack([
+                editor(look, &self.name, "Name of the trip"),
+                fact(look, "Status", error.unwrap_or_else(|| "Valid".to_owned())),
+                actions([
+                    action(look, "Validate", true, move || {
+                        let _ = validate.validate();
+                    }),
+                    action(look, "Reset", false, move || reset.reset()),
+                ]),
+            ]),
+        )
+    }
+
+    fn routes(&self, look: Plain) -> Widget {
+        // The navigator is not a signal; this counter rebuilds after a change.
+        self.routes.get();
+        let route = self.navigator.current().expect("home route");
+        let navigate = |label, primary, change: fn(&Navigator)| {
+            let (navigator, routes) = (self.navigator.clone(), self.routes.clone());
+            action(look, label, primary, move || {
+                change(&navigator);
+                routes.update(|count| *count += 1);
+            })
+        };
+        look.section(
+            "Routes",
+            "A stack of pages with typed transitions.",
+            stack([
+                route.presented_child(),
+                fact(look, "Active route", route.name.to_string()),
+                actions([
+                    navigate("Push route", true, |navigator| {
+                        let fade =
+                            RouteTransition::fade_in(Duration::from_millis(220), Instant::now());
+                        navigator
+                            .push(Route::new("Details", route_page("Details")).transition(fade));
+                    }),
+                    navigate("Modal route", false, |navigator| {
+                        navigator.push(Route::new("Modal", route_page("Modal")).dialog());
+                    }),
+                    navigate("Popup route", false, |navigator| {
+                        navigator.push(Route::new("Popup", route_page("Popup")).popup(None));
+                    }),
+                    navigate("Pop route", false, |navigator| {
+                        if navigator.can_pop() {
+                            let _ = navigator.pop();
+                        }
+                    }),
+                ]),
+            ]),
+        )
+    }
+
+    fn pictures(&self, look: Plain) -> Widget {
+        let image = Semantics::new(ClipRRect::new(
+            8.0,
+            Image::new(self.image.clone())
+                .width(64.0)
+                .height(64.0)
+                .fit(BoxFit::Fill),
+        ))
+        .label("Reference image");
+        let check = IconData::new('✓' as u32).font_family("System UI");
+        let glyph = Text::new(check.glyph_text().unwrap_or_default().to_string()).style(style(
+            32.0,
+            FontWeight::W600,
+            look.accent,
+        ));
+        let square = |opacity| {
+            Opacity::new(
+                opacity,
+                Container::new().width(40.0).height(40.0).decoration(
+                    BoxDecoration::new()
+                        .color(look.accent)
+                        .border_radius(BorderRadius::circular(8.0)),
+                ),
+            )
+        };
+        look.section(
+            "Pictures and transforms",
+            "An image, an icon glyph, a turned square and a faded one.",
+            Wrap::new([
+                Widget::from(image),
+                glyph.into(),
+                Padding::all(8.0, RotationTransition::from_turns(0.125, square(1.0))).into(),
+                square(0.4).into(),
+            ])
+            .spacing(20.0)
+            .cross_axis_alignment(WrapCrossAlignment::Center),
+        )
+    }
+
+    fn environment(&self, look: Plain, cx: &BuildContext) -> Widget {
+        let viewport = cx.viewport();
+        let locale_now = self.locale.get();
+        let greeting = Localizations::new(
+            locale_now.clone(),
+            Catalog,
+            Builder::new(move |cx| {
+                let message = Localizations::maybe_text_of(cx, "greeting").unwrap_or_default();
+                look.title(message).into()
+            }),
+        );
+        let speak = |label, tag: &'static str| {
+            let current = self.locale.clone();
+            action(look, label, false, move || {
+                current.set(locale(tag));
+            })
+        };
+        look.section(
+            "Environment",
+            "What the window tells the page, and the language it chose.",
+            stack([
+                greeting.into(),
+                fact(look, "Locale", locale_now.to_string()),
+                fact(
+                    look,
+                    "Window",
+                    format!("{:.0} × {:.0}", viewport.width, viewport.height),
+                ),
+                fact(look, "Scale", format!("{:.2}", cx.scale_factor())),
+                fact(look, "Brightness", format!("{:?}", cx.brightness())),
+                actions([speak("English", "en"), speak("French", "fr")]),
+            ]),
+        )
+    }
+}
+
+fn main() {
+    let workbench = Workbench::new();
+    let mut options = WindowOptions::new("Incular Workbench");
+    options.initial_logical_size = Size::new(1080.0, 820.0);
+    let app = Application::new_with_options(options, move |cx| workbench.build(cx))
+        .expect("valid workbench application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native workbench application");
+}
+
+fn list(look: Plain) -> Widget {
+    look.section(
+        "Virtualized list",
+        "100,000 orders, of which only the visible ones are built.",
+        SizedBox::new()
+            .height(200.0)
+            .child(ListView::builder(ROWS, move |index| {
+                let state = ["Packed", "Sent", "Delivered"][index % 3];
+                row(look, format!("Order {:06}", index + 1), state)
+            })),
+    )
+}
+
+fn slivers(look: Plain) -> Widget {
+    let header = Container::new()
+        .color(look.surface)
+        .padding(EdgeInsets::symmetric(0.0, 6.0))
+        .child(look.title("Stops"));
+    let stops = CustomScrollView::new(vec![
+        Box::new(PinnedHeaderSliver::new(header)) as Box<dyn Sliver>,
+        Box::new(SliverFixedExtentList::new(40, 32.0, move |index| {
+            row(look, format!("Stop {}", index + 1), "10 min")
+        })),
+    ])
+    .physics(ScrollPhysics::clamping().bouncing().always_scrollable());
+    let pages = PageView::builder(3, move |index| {
+        let (title, note) = [
+            ("Morning", "Along the pier to the lighthouse"),
+            ("Noon", "Lunch at the market hall"),
+            ("Evening", "Back over the bridge"),
+        ][index];
+        Container::new()
+            .padding(EdgeInsets::symmetric(16.0, 12.0))
+            .decoration(
+                BoxDecoration::new()
+                    .color(look.fill)
+                    .border_radius(BorderRadius::circular(10.0)),
+            )
+            .child(
+                Column::new([look.title(title), look.note(note)])
+                    .cross_axis_alignment(CrossAxisAlignment::Start),
+            )
+    });
+    // The page scrolls, so it gives viewports no height of their own.
+    look.section(
+        "Slivers and pages",
+        "A header that stays, and three pages to swipe.",
+        stack([
+            SizedBox::new().height(160.0).child(stops).into(),
+            SizedBox::new().height(72.0).child(pages).into(),
+        ]),
+    )
+}
+
+/// The colored panel that stands for a page.
+fn route_page(title: &str) -> Widget {
+    let line = |text: &str, size, weight| Text::new(text).style(style(size, weight, Color::WHITE));
+    Container::new()
+        .padding(EdgeInsets::all(16.0))
+        .decoration(
+            BoxDecoration::new()
+                .color(Color::rgba(43, 98, 227, 255))
+                .border_radius(BorderRadius::circular(10.0)),
+        )
+        .child(
+            Column::new([
+                line(title, 16.0, FontWeight::W600),
+                line("The page of this route", 13.0, FontWeight::W400),
+            ])
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Start),
+        )
+        .into()
+}
+
+/// A button that a pointer, a finger and a screen reader can press.
+fn action(look: Plain, label: &str, primary: bool, on_tap: impl Fn() + 'static) -> Widget {
+    let on_tap = Rc::new(on_tap);
+    let tap = on_tap.clone();
+    let face = GestureDetector::new(look.button_face(label, primary))
+        .on_tap(move || tap())
+        .motion(|m| {
+            m.hovered(|pose| pose.brightness(0.95))
+                .pressed(|pose| pose.scale(0.97))
+        });
+    Semantics::new(face)
+        .button(true)
+        .label(label)
+        .enabled(true)
+        .on_tap(move || on_tap())
+        .into()
+}
+
+fn editor(look: Plain, controller: &TextEditingController, placeholder: &str) -> Widget {
+    let field = EditableText::new(controller.clone())
+        .size(Size::new(0.0, 40.0))
+        .content_padding(EdgeInsets::symmetric(12.0, 8.0))
+        .center_single_line_vertically(true)
+        .style(style(14.0, FontWeight::W400, look.ink))
+        .cursor_color(look.accent)
+        .placeholder(placeholder)
+        .placeholder_color(look.muted)
+        .focused_border(Border::new(1.0, look.accent), 8.0);
+    Container::new()
+        .decoration(
+            BoxDecoration::new()
+                .color(look.canvas)
+                .border(Border::new(1.0, look.line))
+                .border_radius(BorderRadius::circular(8.0)),
+        )
+        .child(field)
+        .into()
+}
+
+fn row(look: Plain, title: String, note: &str) -> Widget {
+    SizedBox::new()
+        .height(32.0)
+        .child(Row::new([
+            Widget::from(Expanded::new(look.body(title))),
+            look.note(note).into(),
+        ]))
+        .into()
+}
+
+fn fact(look: Plain, label: &str, value: impl Into<String>) -> Widget {
+    Row::new([
+        Widget::from(Expanded::new(look.note(label))),
+        look.body(value).into(),
+    ])
+    .into()
+}
+
+fn actions(buttons: impl IntoIterator<Item = Widget>) -> Widget {
+    Wrap::new(buttons).spacing(8.0).run_spacing(8.0).into()
+}
+
+fn stack(children: impl IntoIterator<Item = Widget>) -> Widget {
+    list_of(children, 10.0)
+}
+
+fn column(children: impl IntoIterator<Item = Widget>) -> Widget {
+    list_of(children, 16.0)
+}
+
+fn list_of(children: impl IntoIterator<Item = Widget>, spacing: f32) -> Widget {
+    Column::new(children)
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .spacing(spacing)
+        .into()
 }
