@@ -1137,6 +1137,10 @@ a version and date when publishing.
 - A page of buttons with composed labels takes 12% fewer allocations to build:
   the text in a button is gathered once and joined in one allocation.
 
+- `checkbox::Root::build_shared` and `switch::Root::build_shared` build with a
+  shared theme instead of a copy, and Material checkboxes, radios, switches
+  and sliders below one theme share the theme they resolve from it.
+
 ## 0.1.6 — 2026-12-12
 
 This release adds custom `RenderBox` support, improves Flutter widget parity,

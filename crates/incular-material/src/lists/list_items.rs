@@ -602,7 +602,7 @@ macro_rules! toggle_list_tile {
         impl From<$name> for Widget {
             fn from(value: $name) -> Self {
                 Widget::from(incular_widgets::Builder::new(move |context| {
-                    value.build(&current_control_theme(context))
+                    value.build_shared(current_control_theme(context))
                 }))
             }
         }
@@ -618,9 +618,13 @@ toggle_list_tile!(
 impl CheckboxListTile {
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_shared(Rc::new(theme.clone()))
+    }
+
+    fn build_shared(&self, theme: Rc<ControlTheme>) -> Widget {
         let indicator = Checkbox::new(self.value)
             .enabled(false)
-            .build(theme)
+            .build(&theme)
             .exclude_semantics();
         let row = TileRow {
             leading: Some(indicator),
@@ -635,7 +639,7 @@ impl CheckboxListTile {
             horizontal_title_gap: None,
             title_alignment: ListTileTitleAlignment::TitleHeight,
         }
-        .build(theme);
+        .build(&theme);
         let mut root = incular_controls::checkbox::Root::new()
             .checked(self.value)
             .enabled(self.enabled)
@@ -645,7 +649,7 @@ impl CheckboxListTile {
                 callback(state == CheckedState::Checked);
             });
         }
-        let visual = root.build(theme);
+        let visual = root.build_shared(theme);
         match self.semantic_label.clone() {
             Some(label) => Semantics::new(visual).label(label).into(),
             None => visual,
@@ -825,9 +829,13 @@ toggle_list_tile!(
 impl SwitchListTile {
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_shared(Rc::new(theme.clone()))
+    }
+
+    fn build_shared(&self, theme: Rc<ControlTheme>) -> Widget {
         let indicator = Switch::new(self.value)
             .enabled(false)
-            .build(theme)
+            .build(&theme)
             .exclude_semantics();
         let row = TileRow {
             leading: self.secondary.clone(),
@@ -842,7 +850,7 @@ impl SwitchListTile {
             horizontal_title_gap: None,
             title_alignment: ListTileTitleAlignment::TitleHeight,
         }
-        .build(theme);
+        .build(&theme);
         let mut root = incular_controls::switch::Root::new()
             .checked(self.value)
             .enabled(self.enabled)
@@ -850,7 +858,7 @@ impl SwitchListTile {
         if let Some(callback) = self.on_changed.clone() {
             root = root.on_checked_change(move |value| callback(value));
         }
-        let visual = root.build(theme);
+        let visual = root.build_shared(theme);
         match self.semantic_label.clone() {
             Some(label) => Semantics::new(visual).label(label).into(),
             None => visual,
