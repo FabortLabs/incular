@@ -30,10 +30,24 @@ Every example has the same features: `desktop` and `material` by default, and
 `mobile`, `web`, `controls` and `hot-reload` to turn on. `devtools_playground`
 also has `devtools`.
 
-Each example owns its visual styling in its own source. The galleries use
-different warm light, ocean, green, plum, and charcoal palettes so they have
-individual identities. Color, gradient, and opacity demonstrations retain
-their illustrative swatches. These choices do not change framework defaults.
+The examples share one look: neutral surfaces, hairline borders and one blue
+accent, in light and dark. Most of them take it from [`ui`](ui/mod.rs), a
+Material theme with a few helpers for pages, cards and text, which they mount
+with `#[path = "../ui/mod.rs"] mod ui;`. Copy `ui/` along with an example to
+start your own app from it. `studio`, `issue_tracker`, `controls_gallery`,
+`counter`, `hot_reload` and `snake` bring their own colors. None of this
+changes framework defaults.
+
+The examples follow the system's light or dark mode. Set
+`INCULAR_EXAMPLE_THEME` to `light` or `dark` to choose one, for example for a
+screenshot:
+
+```text
+INCULAR_EXAMPLE_THEME=dark cargo run -p incular-layout-gallery-example
+```
+
+`counter` always follows the system, `hot_reload` is always light and `snake`
+always dark. `studio` starts dark and switches with Ctrl+Shift+L.
 
 The API-focused examples demonstrate both construction styles:
 
@@ -41,9 +55,8 @@ The API-focused examples demonstrate both construction styles:
   `Container::builder()` and explicit defaults.
 - `widget_basics` shows a generic `Container` child containing `Text`, a
   feature-gated Controls button, and a feature-gated Material action surface.
-- `counter` keeps its increment surface compact: the raw Material hit target
-  has a transparent interaction layer, while the visible child owns its color
-  and padding without an extra border or focus ring.
+- `counter` builds its button from Material, from Incular's own controls, or
+  from a plain gesture detector, depending on the enabled features.
 
 The facade exposes optional imports through `incular::controls_prelude` and
 `incular::material_prelude`; both are available only when their corresponding
@@ -79,8 +92,8 @@ Additional visual subsystem exercises:
 Additional visual feature demos:
 
 - `cargo run -p incular-snake-example` — the Ply Snake example ported to
-  native Incular, with arrow/WASD steering, a rainbow body, score, and Space
-  to restart. See `snake/README.md` for gameplay and deterministic captures.
+  native Incular, steered with the arrow keys, WASD or a swipe. Space or a
+  tap restarts. See `snake/README.md` for gameplay and deterministic captures.
 - `cargo run -p incular-layout-gallery-example` — retained wrapping,
   tables, stacks, fractional sizing, aspect ratios, baselines, constraints,
   and visibility.
