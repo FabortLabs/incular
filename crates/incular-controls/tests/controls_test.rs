@@ -557,3 +557,37 @@ fn controls_without_a_theme_follow_the_platform_brightness() {
     let dark = ControlTheme::dark().colors.background;
     assert_eq!(*seen.borrow(), [light, light, dark]);
 }
+
+#[test]
+fn a_text_field_takes_a_focus_node_and_autofocus() {
+    use incular_controls::{DocumentEditor, TextArea};
+
+    let node = incular_widgets::FocusNode::new();
+    let fields: [Widget; 3] = [
+        TextField::new(TextEditingController::new())
+            .focus_node(node.clone())
+            .autofocus(true)
+            .into(),
+        TextArea::new(TextEditingController::new())
+            .focus_node(node.clone())
+            .autofocus(true)
+            .into(),
+        DocumentEditor::new(TextEditingController::new())
+            .focus_node(node.clone())
+            .autofocus(true)
+            .into(),
+    ];
+    for field in fields {
+        let mut tree = WidgetTree::new();
+        mount_ltr(&mut tree, field);
+        tree.layout(Constraints::loose(Size::new(400., 300.)))
+            .expect("layout");
+        let editor = tree
+            .focusable_elements()
+            .into_iter()
+            .find(|id| tree.is_text_field(*id))
+            .expect("editable text");
+        assert_eq!(tree.autofocus_element(), Some(editor));
+        assert!(tree.focus_node_at(editor).is_some_and(|held| held == node));
+    }
+}

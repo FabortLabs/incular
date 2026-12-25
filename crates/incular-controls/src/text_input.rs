@@ -5,7 +5,7 @@ use incular_core::Size;
 use incular_widgets::internal::TextEditingController;
 use incular_widgets::{
     Border, BorderRadius, BoxDecoration, BuildContext, Container, EditableText as RawEditableText,
-    Widget,
+    FocusNode, Widget,
 };
 use std::rc::Rc;
 use typed_builder::TypedBuilder;
@@ -44,6 +44,10 @@ pub struct TextField {
     enabled: bool,
     #[builder(default)]
     read_only: bool,
+    #[builder(default, setter(strip_option))]
+    focus_node: Option<FocusNode>,
+    #[builder(default)]
+    autofocus: bool,
     #[builder(
         default,
         setter(
@@ -143,6 +147,22 @@ impl TextField {
         self
     }
 
+    /// The node that holds this field's focus, to move focus to it or to
+    /// follow it from outside. The field makes its own by default.
+    #[must_use]
+    pub fn focus_node(mut self, node: FocusNode) -> Self {
+        self.focus_node = Some(node);
+        self
+    }
+
+    /// Focuses the field when it first appears, unless something else in
+    /// its scope has focus already.
+    #[must_use]
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+
     #[must_use]
     pub fn on_submit(mut self, on_submit: impl Fn(String) + 'static) -> Self {
         self.on_submit = Some(Rc::new(on_submit));
@@ -206,8 +226,12 @@ impl TextField {
             .style(theme.typography.body.clone().color(fg))
             .enabled(effective_enabled)
             .read_only(self.read_only)
+            .autofocus(self.autofocus)
             .paragraph_layout(self.layout == EditorLayout::Paragraphs)
             .context_menu_builder_rc(self.context_menu_builder.clone());
+        if let Some(node) = &self.focus_node {
+            raw = raw.focus_node(node.clone());
+        }
         if let Some(focused) = self.style.border_focused {
             // The outline belongs to the field's outer rounded box, not the
             // inner text area: grow it past the editor by the padding and
@@ -278,6 +302,10 @@ pub struct TextArea {
     enabled: bool,
     #[builder(default)]
     read_only: bool,
+    #[builder(default, setter(strip_option))]
+    focus_node: Option<FocusNode>,
+    #[builder(default)]
+    autofocus: bool,
     #[builder(
         default,
         setter(
@@ -330,6 +358,22 @@ impl TextArea {
         self
     }
 
+    /// The node that holds this field's focus, to move focus to it or to
+    /// follow it from outside. The field makes its own by default.
+    #[must_use]
+    pub fn focus_node(mut self, node: FocusNode) -> Self {
+        self.focus_node = Some(node);
+        self
+    }
+
+    /// Focuses the field when it first appears, unless something else in
+    /// its scope has focus already.
+    #[must_use]
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+
     #[must_use]
     pub fn on_changed(mut self, on_changed: impl Fn(String) + 'static) -> Self {
         self.on_changed = Some(Rc::new(on_changed));
@@ -357,6 +401,8 @@ impl TextArea {
             style: self.style.clone(),
             enabled: self.enabled,
             read_only: self.read_only,
+            focus_node: self.focus_node.clone(),
+            autofocus: self.autofocus,
             on_submit: None,
             on_changed: self.on_changed.clone(),
             layout: EditorLayout::Multiline,
@@ -400,6 +446,10 @@ pub struct DocumentEditor {
     enabled: bool,
     #[builder(default)]
     read_only: bool,
+    #[builder(default, setter(strip_option))]
+    focus_node: Option<FocusNode>,
+    #[builder(default)]
+    autofocus: bool,
     #[builder(
         default,
         setter(
@@ -452,6 +502,22 @@ impl DocumentEditor {
         self
     }
 
+    /// The node that holds this field's focus, to move focus to it or to
+    /// follow it from outside. The field makes its own by default.
+    #[must_use]
+    pub fn focus_node(mut self, node: FocusNode) -> Self {
+        self.focus_node = Some(node);
+        self
+    }
+
+    /// Focuses the field when it first appears, unless something else in
+    /// its scope has focus already.
+    #[must_use]
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+
     #[must_use]
     pub fn on_changed(mut self, on_changed: impl Fn(String) + 'static) -> Self {
         self.on_changed = Some(Rc::new(on_changed));
@@ -479,6 +545,8 @@ impl DocumentEditor {
             style: self.style.clone(),
             enabled: self.enabled,
             read_only: self.read_only,
+            focus_node: self.focus_node.clone(),
+            autofocus: self.autofocus,
             on_submit: None,
             on_changed: self.on_changed.clone(),
             layout: EditorLayout::Paragraphs,

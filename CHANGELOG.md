@@ -13,12 +13,15 @@ a version and date when publishing.
 - **Breaking (`incular-material`):** `RawMaterialButton::padding` pads the
   child as well, as in Flutter, not only a label. Drop the padding where it
   had no effect.
-- `RawMaterialButton::border_radius` rounds the fill, the hover and pressed
-  overlays and the focus ring.
 - An item dragged with `reorder_item` or `draggable` paints above everything
   on the page and outside the clip of the list it came from until it has
   settled, as Flutter's drag feedback does. Later items used to cover it, and
   a card vanished at the edge of its column.
+- `RawMaterialButton::border_radius` rounds the fill, the hover and pressed
+  overlays and the focus ring.
+- The controls `TextField`, `TextArea` and `DocumentEditor` take a
+  `focus_node` and `autofocus`.
+
 - **Breaking (`incular`, `incular-runtime`, `incular-widgets`):**
   `install_performance_overlay`, `PERFORMANCE_OVERLAY_KEY` and
   `performance_overlay_placeholder` are gone. Put
