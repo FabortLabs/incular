@@ -7,26 +7,32 @@ fn scenario_contract_is_valid() {
     example::example_support::assert_scenario(example::simulations::SCENARIO);
 }
 
+/// The look of a desktop window, for parts mounted without the app.
+fn look() -> example::ui::Ui {
+    let theme = example::ui::theme(incular::prelude::Brightness::Light);
+    example::ui::Ui::of(theme, false)
+}
+
 #[test]
 fn gallery_sliver_list_receives_a_bounded_nonempty_viewport() {
     use example::{hundred_thousand_widgets, million_variable_list};
     use incular::prelude::*;
 
+    let ui = look();
     let mut tree = incular_widgets::internal::WidgetTree::new();
-    tree.mount(Directionality::new(TextDirection::Ltr, hundred_thousand_widgets()).into())
-        .unwrap();
+    tree.mount(ui.app(hundred_thousand_widgets(&ui))).unwrap();
     tree.layout(Constraints::tight(Size::new(760., 640.)))
         .expect("layout");
 
     let diagnostics = tree.sliver_viewport_diagnostics().unwrap();
     assert_eq!(diagnostics.logical_item_count, 100_000);
     assert!(diagnostics.viewport_extent > 0.);
-    assert!(diagnostics.viewport_extent <= 520.);
+    // The list fills the space it gets and no more.
+    assert!(diagnostics.viewport_extent <= 640.);
     assert!(diagnostics.materialized_item_count > 0);
     assert!(diagnostics.materialized_item_count < 100);
 
-    tree.mount(Directionality::new(TextDirection::Ltr, million_variable_list()).into())
-        .unwrap();
+    tree.mount(ui.app(million_variable_list(&ui))).unwrap();
     tree.layout(Constraints::tight(Size::new(760., 640.)))
         .expect("layout");
     let variable = tree.sliver_viewport_diagnostics().unwrap();
@@ -44,15 +50,13 @@ fn multi_window_action_is_reachable_after_selecting_workload() {
     let shared = Signal::new(0_u32);
     let shared_for_build = shared.clone();
     let mut application = Application::new(move |cx| {
-        Directionality::new(
-            TextDirection::Ltr,
-            example::multi_window(
-                &shared_for_build,
-                cx.window_opener()
-                    .expect("application owns a window opener"),
-            ),
-        )
-        .into()
+        let ui = look();
+        ui.app(example::multi_window(
+            &ui,
+            &shared_for_build,
+            cx.window_opener()
+                .expect("application owns a window opener"),
+        ))
     })
     .expect("performance workload should build");
     let simulation = application.simulation();
@@ -91,27 +95,13 @@ fn multi_window_action_is_reachable_after_selecting_workload() {
 #[test]
 fn multi_window_action_is_reachable_after_selector_click() {
     use incular::prelude::*;
-    use incular::widgets::internal::TranslationController;
     use std::time::Duration;
 
-    use example::{navigation, scenario_view};
+    use example::{Workloads, navigation, scenario_view};
 
     let selected = Signal::new(0_usize);
-    let translation = TranslationController::new();
-    let shared = Signal::new(0_u32);
-    let recon_tick = Signal::new(0_u64);
-    let recon_rows = std::cell::OnceCell::new();
-    let recon_scroll = ScrollController::new();
-    let reorder_flip = Signal::new(0_u64);
-    let doc_edits = Signal::new(0_u64);
-    let gesture_hits = Signal::new(0_u32);
+    let workloads = Workloads::new();
     let selected_for_build = selected.clone();
-    let translation_for_build = translation.clone();
-    let shared_for_build = shared.clone();
-    let recon_for_build = recon_tick.clone();
-    let reorder_for_build = reorder_flip.clone();
-    let edits_for_build = doc_edits.clone();
-    let hits_for_build = gesture_hits.clone();
     let navigation_selection = selected_for_build.clone();
     let mut application = Application::new_with_options(
         WindowOptions {
@@ -119,34 +109,19 @@ fn multi_window_action_is_reachable_after_selector_click() {
             ..WindowOptions::default()
         },
         move |cx| {
-            Directionality::new(
-                TextDirection::Ltr,
-                Widget::from(Column::new(Vec::<Widget>::from([
-                    navigation(selected_for_build.get(), &navigation_selection),
-                    scenario_view(
-                        selected_for_build.get(),
-                        &selected_for_build,
-                        &translation_for_build,
-                        &shared_for_build,
-                        &recon_for_build,
-                        &recon_rows,
-                        &recon_scroll,
-                        &reorder_for_build,
-                        &edits_for_build,
-                        &hits_for_build,
-                        cx,
-                    )
-                    .into(),
-                ]))),
-            )
-            .into()
+            let ui = look();
+            let selected = selected_for_build.get();
+            ui.app(Column::new([
+                navigation(&ui, selected, &navigation_selection),
+                Expanded::new(scenario_view(&ui, selected, &workloads, cx)).into(),
+            ]))
         },
     )
     .expect("performance gallery selector should build");
     let simulation = application.simulation();
     let worker = std::thread::spawn(move || {
         simulation
-            .click("multi-window")
+            .click("Multi-window")
             .and_then(|_| simulation.click("Open sibling window"))
     });
 
@@ -179,20 +154,17 @@ fn diagnostic_overlay_does_not_block_lower_navigation_tiles() {
             ..WindowOptions::default()
         },
         move |_| {
-            Directionality::new(
-                TextDirection::Ltr,
-                Stack::new([
-                    Widget::from(ConstrainedBox::new(
-                        Constraints::tight(Size::new(350., 700.)),
-                        example::navigation(0, &selection_for_build),
-                    )),
-                    Positioned::new(performance_overlay_placeholder())
-                        .top(500.)
-                        .right(44.)
-                        .into(),
-                ]),
-            )
-            .into()
+            let ui = look();
+            ui.app(Stack::new([
+                Widget::from(ConstrainedBox::new(
+                    Constraints::tight(Size::new(350., 700.)),
+                    example::navigation(&ui, 0, &selection_for_build),
+                )),
+                Positioned::new(performance_overlay_placeholder())
+                    .top(500.)
+                    .right(44.)
+                    .into(),
+            ]))
         },
     )
     .expect("performance gallery overlay test should build");
@@ -210,7 +182,7 @@ fn diagnostic_overlay_does_not_block_lower_navigation_tiles() {
         .expect("performance overlay should install");
 
     let simulation = application.simulation();
-    let worker = std::thread::spawn(move || simulation.click("doc edit"));
+    let worker = std::thread::spawn(move || simulation.click("Doc edit"));
     for _ in 0..2_000 {
         application.process_simulation_requests();
         if worker.is_finished() {
