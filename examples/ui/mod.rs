@@ -487,19 +487,8 @@ pub fn material(brightness: Brightness) -> ThemeData {
         Brightness::Light => light(),
         Brightness::Dark => dark(),
     };
-    let container = |background, foreground| {
-        ComponentThemeData::new()
-            .background_color(background)
-            .foreground_color(foreground)
-    };
     ThemeData::from_color_scheme(colors).copy_with(
         ThemeDataPatch::builder()
-            .elevated_button_theme(container(colors.surface_container_low, colors.primary))
-            .floating_action_button_theme(container(
-                colors.primary_container,
-                colors.on_primary_container,
-            ))
-            .text_button_theme(ComponentThemeData::new().foreground_color(colors.primary))
             .input_decoration_theme(
                 InputDecorationThemeData::new()
                     .content_padding(EdgeInsets::symmetric(12.0, 10.0))
@@ -529,7 +518,7 @@ fn rounded(theme: ThemeData) -> ThemeData {
                     .foreground_color(colors.on_surface),
             )
             .outlined_button_theme(rounded(8.0))
-            .text_button_theme(rounded(8.0).foreground_color(colors.primary))
+            .text_button_theme(rounded(8.0))
             .card_theme(rounded(12.0).elevation(0.0))
             .build(),
     )

@@ -140,15 +140,15 @@ fn main() {
 fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
     let group = gallery.group.get();
     let cards: Vec<Widget> = [
-        (1, buttons(gallery, ui)),
-        (2, selection(gallery, ui)),
+        (1, buttons(gallery)),
+        (2, selection(gallery)),
         (1, feedback(gallery, ui)),
-        (2, chips(gallery, ui)),
+        (2, chips(gallery)),
         (3, text_fields(gallery, ui)),
         (2, progress(gallery, ui)),
         (3, sliders(gallery, ui)),
         (4, tabs(gallery, ui)),
-        (3, menus(gallery, ui)),
+        (3, menus(gallery)),
         (4, navigation_bar(gallery, ui)),
         (4, navigation_drawer(gallery, ui)),
     ]
@@ -186,15 +186,11 @@ fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
     };
 
     let mode = gallery.dark.clone();
-    let toggle = IconButton::with_child(icons::icon(
-        if dark { icons::SUN } else { icons::MOON },
-        22.0,
-        ui.colors.on_surface_variant,
-    ))
-    .tooltip(if dark { "Light theme" } else { "Dark theme" })
-    .on_click(move || {
-        mode.set(Some(!dark));
-    });
+    let toggle = IconButton::with_child(icons::themed(if dark { icons::SUN } else { icons::MOON }))
+        .tooltip(if dark { "Light theme" } else { "Dark theme" })
+        .on_click(move || {
+            mode.set(Some(!dark));
+        });
     let created = gallery.clone();
     let mut scaffold = Scaffold::new(body)
         .app_bar(
@@ -209,13 +205,9 @@ fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
             .action(toggle),
         )
         .floating_action_button(
-            FloatingActionButton::new(icons::icon(
-                icons::PLUS,
-                24.0,
-                ui.colors.on_primary_container,
-            ))
-            .tooltip("Create")
-            .on_click(move || created.say("Project created")),
+            FloatingActionButton::new(icons::themed(icons::PLUS))
+                .tooltip("Create")
+                .on_click(move || created.say("Project created")),
         );
     if ui.compact {
         scaffold = scaffold.background_color(ui.colors.surface);
@@ -232,8 +224,8 @@ fn page(gallery: &Gallery, ui: &Ui, width: f32, dark: bool) -> Widget {
 
 fn rail(gallery: &Gallery, ui: &Ui, group: usize) -> Widget {
     NavigationRail::new(GROUPS.map(|(label, icon)| {
-        NavigationRailDestination::new(icons::icon(icon, 20.0, ui.colors.on_surface_variant), label)
-            .selected_icon(icons::icon(icon, 20.0, ui.colors.primary))
+        NavigationRailDestination::new(icons::themed(icon), label)
+            .selected_icon(icons::themed(icon).brush(ui.colors.primary))
     }))
     .extended(true)
     .min_extended_width(164.0)
@@ -251,7 +243,7 @@ fn column(children: Vec<Widget>) -> Widget {
 }
 
 /// An outlined card with a title.
-fn card(ui: &Ui, title: &str, children: impl IntoIterator<Item = Widget>) -> Widget {
+fn card(title: &str, children: impl IntoIterator<Item = Widget>) -> Widget {
     let title = Text::new(title).style(
         TextStyle::new()
             .font_size(15.0)
@@ -263,20 +255,8 @@ fn card(ui: &Ui, title: &str, children: impl IntoIterator<Item = Widget>) -> Wid
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .spacing(14.0),
     )
-    .border(Border::new(1.0, ui.colors.outline_variant))
     .margin(EdgeInsets::ZERO)
     .padding(EdgeInsets::all(20.0))
-    .into()
-}
-
-/// An icon in front of a button's label.
-fn labelled(icon: &'static str, label: &str, color: Color) -> Widget {
-    Row::new([
-        icons::icon(icon, 18.0, color),
-        Text::new(label).color(color).into(),
-    ])
-    .main_axis_size(MainAxisSize::Min)
-    .spacing(8.0)
     .into()
 }
 
@@ -288,13 +268,12 @@ fn wrap(children: impl IntoIterator<Item = Widget>) -> Widget {
         .into()
 }
 
-fn buttons(gallery: &Gallery, ui: &Ui) -> Widget {
+fn buttons(gallery: &Gallery) -> Widget {
     let say = |message: &'static str| {
         let gallery = gallery.clone();
         move || gallery.say(message)
     };
     card(
-        ui,
         "Buttons",
         [
             wrap([
@@ -312,67 +291,43 @@ fn buttons(gallery: &Gallery, ui: &Ui) -> Widget {
                     .into(),
             ]),
             wrap([
-                FilledButton::with_child(labelled(icons::SEND, "Send", ui.colors.on_primary))
+                FilledButton::icon(icons::themed(icons::SEND), "Send")
                     .on_click(say("Message sent"))
                     .into(),
-                FilledButton::tonal_with_child(labelled(
-                    icons::DOWNLOAD,
-                    "Download",
-                    ui.colors.on_surface,
-                ))
-                .on_click(say("Download started"))
-                .into(),
+                FilledButton::tonal_icon(icons::themed(icons::DOWNLOAD), "Download")
+                    .on_click(say("Download started"))
+                    .into(),
                 TextButton::new("Text").on_click(say("Text button")).into(),
             ]),
             wrap([
                 Widget::from(
-                    FloatingActionButton::small(icons::icon(
-                        icons::PLUS,
-                        24.0,
-                        ui.colors.on_primary_container,
-                    ))
-                    .tooltip("Add item")
-                    .on_click(say("Item added")),
+                    FloatingActionButton::small(icons::themed(icons::PLUS))
+                        .tooltip("Add item")
+                        .on_click(say("Item added")),
                 ),
-                FloatingActionButton::new(icons::icon(
-                    icons::EDIT,
-                    24.0,
-                    ui.colors.on_primary_container,
-                ))
-                .tooltip("Edit")
-                .on_click(say("Editing"))
-                .into(),
-                IconButton::with_child(icons::icon(
-                    icons::HEART,
-                    22.0,
-                    ui.colors.on_surface_variant,
-                ))
-                .tooltip("Favorite")
-                .on_click(say("Added to favorites"))
-                .into(),
-                IconButton::with_child(icons::icon(
-                    icons::SHARE,
-                    22.0,
-                    ui.colors.on_surface_variant,
-                ))
-                .tooltip("Share")
-                .on_click(say("Link copied"))
-                .into(),
-                IconButton::with_child(icons::icon(
-                    icons::MORE,
-                    22.0,
-                    ui.colors.on_surface_variant,
-                ))
-                .tooltip("More")
-                .on_click(say("No more actions"))
-                .into(),
+                FloatingActionButton::new(icons::themed(icons::EDIT))
+                    .tooltip("Edit")
+                    .on_click(say("Editing"))
+                    .into(),
+                IconButton::with_child(icons::themed(icons::HEART))
+                    .tooltip("Favorite")
+                    .on_click(say("Added to favorites"))
+                    .into(),
+                IconButton::with_child(icons::themed(icons::SHARE))
+                    .tooltip("Share")
+                    .on_click(say("Link copied"))
+                    .into(),
+                IconButton::with_child(icons::themed(icons::MORE))
+                    .tooltip("More")
+                    .on_click(say("No more actions"))
+                    .into(),
                 FilledButton::new("Disabled").enabled(false).into(),
             ]),
         ],
     )
 }
 
-fn selection(gallery: &Gallery, ui: &Ui) -> Widget {
+fn selection(gallery: &Gallery) -> Widget {
     let plan = |value: &str, title: &str, price: &str| -> Widget {
         RadioListTile::new(
             value.to_owned(),
@@ -385,7 +340,6 @@ fn selection(gallery: &Gallery, ui: &Ui) -> Widget {
         .into()
     };
     card(
-        ui,
         "Selection",
         [Column::new([
             CheckboxListTile::new(gallery.remember.get(), Text::new("Remember settings"))
@@ -402,7 +356,7 @@ fn selection(gallery: &Gallery, ui: &Ui) -> Widget {
     )
 }
 
-fn chips(gallery: &Gallery, ui: &Ui) -> Widget {
+fn chips(gallery: &Gallery) -> Widget {
     let selected = gallery.size.get();
     let sizes = ["Small", "Medium", "Large"].map(|size| {
         let signal = gallery.size.clone();
@@ -415,7 +369,6 @@ fn chips(gallery: &Gallery, ui: &Ui) -> Widget {
     let action = gallery.clone();
     let removed = gallery.clone();
     card(
-        ui,
         "Chips",
         [
             wrap(sizes),
@@ -439,17 +392,12 @@ fn progress(gallery: &Gallery, ui: &Ui) -> Widget {
     let signal = gallery.progress.clone();
     let opened = gallery.clone();
     card(
-        ui,
         "Progress and lists",
         [
-            LayoutBuilder::new(move |_, space| {
-                LinearProgressIndicator::new()
-                    .value(value)
-                    .width(space.max_width())
-                    .label("Uploading photos")
-                    .into()
-            })
-            .into(),
+            LinearProgressIndicator::new()
+                .value(value)
+                .label("Uploading photos")
+                .into(),
             Row::new([
                 Widget::from(CircularProgressIndicator::new().value(value)),
                 Expanded::new(Text::new(format!("{:.0}% uploaded", value * 100.0))).into(),
@@ -465,17 +413,9 @@ fn progress(gallery: &Gallery, ui: &Ui) -> Widget {
             .into(),
             ui.divider(),
             ListTile::new(Text::new("Material list tile"))
-                .leading(icons::icon(
-                    icons::IMAGE,
-                    22.0,
-                    ui.colors.on_surface_variant,
-                ))
+                .leading(icons::themed(icons::IMAGE))
                 .subtitle(Text::new("Updated 5 minutes ago"))
-                .trailing(icons::icon(
-                    icons::CHEVRON_RIGHT,
-                    22.0,
-                    ui.colors.on_surface_variant,
-                ))
+                .trailing(icons::themed(icons::CHEVRON_RIGHT))
                 .on_tap(move || opened.say("List tile"))
                 .into(),
         ],
@@ -484,7 +424,6 @@ fn progress(gallery: &Gallery, ui: &Ui) -> Widget {
 
 fn text_fields(gallery: &Gallery, ui: &Ui) -> Widget {
     card(
-        ui,
         "Text fields",
         [
             TextField::new(gallery.project.clone())
@@ -502,17 +441,18 @@ fn text_fields(gallery: &Gallery, ui: &Ui) -> Widget {
 fn sliders(gallery: &Gallery, ui: &Ui) -> Widget {
     let volume = gallery.volume.get();
     card(
-        ui,
         "Sliders",
         [
             Row::new([
                 Widget::from(Text::new("Volume")),
-                Slider::new(volume)
-                    .range(0.0, 1.0)
-                    .divisions(Some(20))
-                    .label("Volume")
-                    .on_changed(store(&gallery.volume))
-                    .into(),
+                Expanded::new(
+                    Slider::new(volume)
+                        .range(0.0, 1.0)
+                        .divisions(Some(20))
+                        .label("Volume")
+                        .on_changed(store(&gallery.volume)),
+                )
+                .into(),
                 ui.muted(format!("{:.0}%", volume * 100.0)).into(),
             ])
             .spacing(16.0)
@@ -525,7 +465,7 @@ fn sliders(gallery: &Gallery, ui: &Ui) -> Widget {
     )
 }
 
-fn menus(gallery: &Gallery, ui: &Ui) -> Widget {
+fn menus(gallery: &Gallery) -> Widget {
     let created = gallery.clone();
     let mut fruits = DropdownButton::new(
         ["Apple", "Pear", "Plum"].map(|fruit| DropdownMenuItem::label(fruit).value(fruit)),
@@ -536,7 +476,6 @@ fn menus(gallery: &Gallery, ui: &Ui) -> Widget {
         fruits = fruits.value(fruit);
     }
     card(
-        ui,
         "Menus",
         [wrap([
             MenuAnchor::new([
@@ -554,7 +493,7 @@ fn menus(gallery: &Gallery, ui: &Ui) -> Widget {
             ])
             .child(TextButton::new("Popup menu"))
             .into(),
-            SizedBox::new().width(180.0).child(fruits).into(),
+            fruits.into(),
         ])],
     )
 }
@@ -563,7 +502,6 @@ fn feedback(gallery: &Gallery, ui: &Ui) -> Widget {
     let open = gallery.dialog_open.clone();
     let saved = gallery.clone();
     card(
-        ui,
         "Feedback",
         [wrap([
             OutlinedButton::new("Dialog")
@@ -617,7 +555,6 @@ fn tabs(gallery: &Gallery, ui: &Ui) -> Widget {
     // Tab bars and their pages fill the width; inside a scrolling page they
     // need a fixed height.
     card(
-        ui,
         "Tabs",
         [
             TabBar::new([
@@ -646,11 +583,10 @@ const PAGES: [(&str, &str); 3] = [
 
 fn navigation_bar(gallery: &Gallery, ui: &Ui) -> Widget {
     let destinations = PAGES.map(|(label, icon)| {
-        NavigationDestination::new(icons::icon(icon, 22.0, ui.colors.on_surface_variant), label)
-            .selected_icon(icons::icon(icon, 22.0, ui.colors.primary))
+        NavigationDestination::new(icons::themed(icon), label)
+            .selected_icon(icons::themed(icon).brush(ui.colors.primary))
     });
     card(
-        ui,
         "Navigation bar",
         [NavigationBar::new(destinations)
             .selected_index(gallery.destination.get())
@@ -661,18 +597,14 @@ fn navigation_bar(gallery: &Gallery, ui: &Ui) -> Widget {
 
 fn navigation_drawer(gallery: &Gallery, ui: &Ui) -> Widget {
     let destinations = PAGES.map(|(label, icon)| {
-        NavigationDrawerDestination::new(
-            icons::icon(icon, 20.0, ui.colors.on_surface_variant),
-            label,
-        )
-        .selected_icon(icons::icon(icon, 20.0, ui.colors.primary))
+        NavigationDrawerDestination::new(icons::themed(icon), label)
+            .selected_icon(icons::themed(icon).brush(ui.colors.primary))
     });
     let drawer = NavigationDrawer::new(destinations)
         .width(280.0)
         .selected_index(gallery.destination.get())
         .on_destination_selected(store(&gallery.destination));
     card(
-        ui,
         "Navigation drawer",
         [Align::new(Alignment::CENTER_LEFT, drawer)
             .height_factor(1.0)

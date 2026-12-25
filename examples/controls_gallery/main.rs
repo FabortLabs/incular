@@ -8,9 +8,9 @@
 use incular::prelude::{
     Application, BorderRadius, BoxDecoration, Brightness, BuildContext, Color, Column,
     ConstrainedBox, Constraints, Container, CrossAxisAlignment, DefaultTextStyle, Directionality,
-    EdgeInsets, Expanded, FontWeight, LayoutBuilder, MainAxisAlignment, MainAxisSize, Padding, Row,
-    SafeArea, Signal, SingleChildScrollView, Size, SizedBox, Spacer, Text, TextDirection,
-    TextStyle, Widget, WindowOptions, Wrap, WrapCrossAlignment,
+    EdgeInsets, Expanded, FontWeight, MainAxisAlignment, MainAxisSize, Padding, Row, SafeArea,
+    Signal, SingleChildScrollView, Size, SizedBox, Spacer, Text, TextDirection, TextStyle, Widget,
+    WindowOptions, Wrap, WrapCrossAlignment,
 };
 use incular::widgets::{Alignment, internal::TextEditingController};
 use incular_controls::prelude::*;
@@ -467,11 +467,13 @@ impl View<'_> {
                 self.muted(page).into(),
                 Row::new([
                     Widget::from(Text::new("Zoom")),
-                    slider::Root::new()
-                        .value(zoom)
-                        .step(0.05)
-                        .on_value_change(store(&self.gallery.zoom))
-                        .into(),
+                    Expanded::new(
+                        slider::Root::new()
+                            .value(zoom)
+                            .step(0.05)
+                            .on_value_change(store(&self.gallery.zoom)),
+                    )
+                    .into(),
                     self.muted(format!("{:.0}%", zoom * 100.0)).into(),
                 ])
                 .spacing(12.0)
@@ -491,21 +493,12 @@ impl View<'_> {
             "Progress & meter",
             [
                 self.between(Text::new("Uploading 42 photos"), self.muted("62%")),
-                full_width(|width| {
-                    progress::Root::new()
-                        .value(0.62)
-                        .width(width)
-                        .label("Upload progress")
-                        .into()
-                }),
+                progress::Root::new()
+                    .value(0.62)
+                    .label("Upload progress")
+                    .into(),
                 self.between(Text::new("Storage"), self.muted("7.8 GB of 10 GB")),
-                full_width(|width| {
-                    meter::Root::new()
-                        .value(0.78)
-                        .width(width)
-                        .label("Storage used")
-                        .into()
-                }),
+                meter::Root::new().value(0.78).label("Storage used").into(),
             ],
         )
     }
@@ -544,11 +537,6 @@ impl View<'_> {
                 .into()],
         )
     }
-}
-
-/// Builds a control that wants its width in pixels as wide as its card.
-fn full_width(build: impl Fn(f32) -> Widget + 'static) -> Widget {
-    LayoutBuilder::new(move |_, space| build(space.max_width())).into()
 }
 
 fn column(children: impl IntoIterator<Item = Widget>, spacing: f32) -> Widget {

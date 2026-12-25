@@ -64,7 +64,7 @@ fn main() {
 fn title_bar(ui: &Ui, window: &Window) -> Widget {
     let button = |icon, tooltip: &str, press: fn(&WindowHandle)| {
         let window = window.clone();
-        let button = IconButton::with_child(ui.icon(icon, 16.0))
+        let button = IconButton::with_child(icons::themed(icon).size(16.0))
             .tooltip(tooltip)
             .on_click(move || {
                 if let Some(window) = window.borrow().as_ref() {

@@ -88,7 +88,7 @@ impl Workbench {
         let dark = ui.is_dark();
         let mode = self.dark.clone();
         let toggle =
-            IconButton::with_child(ui.icon(if dark { icons::SUN } else { icons::MOON }, 22.0))
+            IconButton::with_child(icons::themed(if dark { icons::SUN } else { icons::MOON }))
                 .tooltip(if dark {
                     "Use light theme"
                 } else {
@@ -107,7 +107,7 @@ impl Workbench {
         )
         .center_title(false)
         .leading(
-            IconButton::with_child(ui.icon(icons::MENU, 22.0))
+            IconButton::with_child(icons::themed(icons::MENU))
                 .tooltip("Open drawer")
                 .on_click(move || {
                     drawer.set(true);
@@ -158,9 +158,12 @@ impl Workbench {
     fn settings(&self, ui: &Ui) -> Widget {
         let volume = self.volume.get();
         let slider = |label: &str, slider: Widget| {
-            Row::new([Widget::from(Expanded::new(ui.body(label))), slider])
-                .spacing(16.0)
-                .into()
+            Row::new([
+                Widget::from(Expanded::new(ui.body(label))),
+                Expanded::new(slider).flex(2).into(),
+            ])
+            .spacing(16.0)
+            .into()
         };
         ui.section(
             "Settings",
@@ -235,11 +238,8 @@ impl Workbench {
 
     fn project(&self, ui: &Ui) -> Widget {
         let places = PLACES.map(|(label, icon)| {
-            NavigationDestination::new(ui.icon(icon, 22.0), label).selected_icon(icons::icon(
-                icon,
-                22.0,
-                ui.colors.primary,
-            ))
+            NavigationDestination::new(icons::themed(icon), label)
+                .selected_icon(icons::themed(icon).brush(ui.colors.primary))
         });
         ui.section(
             "Form and navigation",
@@ -259,26 +259,20 @@ impl Workbench {
 
     /// `page` with the drawer that slides over it.
     fn drawer(&self, ui: &Ui, page: Widget) -> Widget {
-        let places =
-            PLACES.map(|(label, icon)| {
-                NavigationDrawerDestination::new(ui.icon(icon, 20.0), label)
-                    .selected_icon(icons::icon(icon, 20.0, ui.colors.primary))
-            });
-        let open = self.drawer_open.get();
-        let mut layers = vec![page];
-        if open {
-            layers.push(barrier(&self.drawer_open));
-        }
+        let places = PLACES.map(|(label, icon)| {
+            NavigationDrawerDestination::new(icons::themed(icon), label)
+                .selected_icon(icons::themed(icon).brush(ui.colors.primary))
+        });
         Drawer::new()
-            .open(open)
-            .modal(false)
+            .open(self.drawer_open.get())
+            .on_open_change(store(&self.drawer_open))
             .panel(
                 NavigationDrawer::new(places)
                     .header(Padding::all(16.0, ui.title("Workbench")))
                     .selected_index(self.place.get())
                     .on_destination_selected(store(&self.place)),
             )
-            .child(Stack::new(layers))
+            .child(page)
             .into()
     }
 
