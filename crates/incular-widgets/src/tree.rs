@@ -2572,6 +2572,9 @@ pub struct WidgetTree {
     transient_scratch: TransientScratch,
     detached_overlay_compositor: Option<Box<retained::DetachedOverlayCompositor>>,
     recursion_diagnostics: RecursionDiagnostics,
+    /// Frame tickers whose subtree paints above the page
+    /// ([`FrameTick::is_raised`]).
+    raised: Vec<ElementId>,
     tracked: TrackedElements,
     /// Runtime-only focus attachments; a standalone WidgetTree keeps its
     /// direct FocusNode behavior.

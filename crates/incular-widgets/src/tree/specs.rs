@@ -84,6 +84,13 @@ pub trait FrameTick {
     }
     /// The ticker node's laid-out geometry, reported in the compositor pass.
     fn geometry(&self, _geometry: FrameGeometry) {}
+    /// Whether the ticker's subtree is lifted off the page, as a dragged item
+    /// is: it paints above everything beneath it and outside the clips of its
+    /// ancestors, like an entry of the overlay, and keeps its place in the
+    /// layout. A repeatable query, like [`Self::is_active`].
+    fn is_raised(&self) -> bool {
+        false
+    }
     /// The element owning this ticker is being removed: start an exit and
     /// call `done` once it settles. Returns `false` to be removed at once.
     fn begin_exit(&self, _done: Rc<dyn Fn()>) -> bool {
@@ -155,6 +162,9 @@ impl FrameDelegate {
     }
     pub(crate) fn geometry(&self, geometry: FrameGeometry) {
         self.tick.geometry(geometry);
+    }
+    pub(crate) fn is_raised(&self) -> bool {
+        self.tick.is_raised()
     }
     pub(crate) fn begin_exit(&self, done: Rc<dyn Fn()>) -> bool {
         self.tick.begin_exit(done)

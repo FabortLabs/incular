@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- An item dragged with `reorder_item` or `draggable` paints above everything
+  on the page and outside the clip of the list it came from until it has
+  settled, as Flutter's drag feedback does. Later items used to cover it, and
+  a card vanished at the edge of its column.
 - **Breaking (`incular`, `incular-runtime`, `incular-widgets`):**
   `install_performance_overlay`, `PERFORMANCE_OVERLAY_KEY` and
   `performance_overlay_placeholder` are gone. Put

@@ -233,6 +233,10 @@ struct Source<T: Clone + 'static> {
 }
 
 impl<T: Clone + 'static> SiteBehavior for Source<T> {
+    fn raises(&self) -> bool {
+        true
+    }
+
     fn drag_start(&self, _node: &Rc<MotionNode>, global: Offset) {
         *self.dnd.0.active.borrow_mut() = Some(self.payload.clone());
         self.dnd.0.pointer.set(global);

@@ -1141,6 +1141,10 @@ impl<K: Clone + PartialEq + 'static> SiteBehavior for ItemBehavior<K> {
         true
     }
 
+    fn raises(&self) -> bool {
+        true
+    }
+
     fn drag_start(&self, node: &Rc<MotionNode>, global: Offset) {
         Self::begin(node, global, false);
     }

@@ -1123,6 +1123,7 @@ impl WidgetTree {
             .is_some_and(|node| !node.subtree_needs_paint)
             && self.tracked.transient_portals.is_empty()
             && self.detached_overlay_compositor.is_none()
+            && self.raised.is_empty()
             && self.rendered_overlay_spaces.is_empty()
             && self.measured_overlay_declarations.is_empty()
             && !self.compositor.has_surface_partitions()

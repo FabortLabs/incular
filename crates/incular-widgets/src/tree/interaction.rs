@@ -6189,6 +6189,11 @@ impl WidgetTree {
                         active_before
                     };
                     active |= active_after && ticking!();
+                    // Lowered again when the next frame marks its layers.
+                    if frame.is_raised() && !self.raised.contains(&element) {
+                        self.raised.push(element);
+                        changed = true;
+                    }
                 }
                 RenderKind::AnimationTicker {
                     ref controller,

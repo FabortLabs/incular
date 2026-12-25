@@ -213,6 +213,7 @@ impl WidgetTree {
             measured_overlay_slots: FastHashMap::default(),
             transient_scratch: TransientScratch::default(),
             detached_overlay_compositor: None,
+            raised: Vec::new(),
             recursion_diagnostics: RecursionDiagnostics::new(),
             tracked: TrackedElements::default(),
             hosted_focus_nodes: None,
@@ -1539,7 +1540,37 @@ impl WidgetTree {
                 }
             }
         }
+        self.mark_raised_partitions();
         order
+    }
+
+    /// Lifts the subtrees of raised tickers like open popups, and forgets
+    /// the ones that came to rest or were unmounted.
+    fn mark_raised_partitions(&mut self) {
+        let mut raised = std::mem::take(&mut self.raised);
+        raised.retain(|&id| {
+            let Some(node) = self
+                .render_id(id)
+                .and_then(|render| self.renders.get(render.0))
+            else {
+                return false;
+            };
+            let up = matches!(
+                node.object.kind(),
+                RenderKind::AnimationTicker { frame: Some(frame), .. } if frame.is_raised()
+            );
+            if up {
+                let layer = node.object.layers.root;
+                let partition = incular_rendering::SurfacePartitionId::from_parts(
+                    id.0.index(),
+                    id.0.generation(),
+                );
+                self.compositor
+                    .set_surface_partition(layer, Some(partition));
+            }
+            up
+        });
+        self.raised = raised;
     }
 
     fn ordered_in_view_portal(&self, id: ElementId) -> Option<&TransientPortalMarker> {
