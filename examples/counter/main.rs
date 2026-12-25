@@ -1,104 +1,82 @@
 //! A declarative native counter: no element IDs, action IDs, or runtime wiring.
+#[cfg(feature = "controls")]
+use incular::controls::ButtonStyle;
 #[cfg(all(not(feature = "material"), feature = "controls"))]
-use incular::controls_prelude::PrimaryButton;
+use incular::controls::PrimaryButton as FilledButton;
 #[cfg(feature = "material")]
-use incular::material_prelude::RawMaterialButton;
+use incular::material::FilledButton;
 use incular::prelude::*;
-
-#[cfg(feature = "material")]
-fn compact_increment_button(on_click: impl Fn() + 'static) -> Widget {
-    // RawMaterialButton is only the hit/semantic surface. The visible child is
-    // an explicit, compact Container with no border or focus-color layer.
-    RawMaterialButton::with_child(
-        Container::builder()
-            .padding(EdgeInsets::symmetric(10.0, 5.0))
-            .color(DEMO_ACTION)
-            .child(
-                Text::new("Increment")
-                    .style(TextStyle::new().font_size(13.0).color(DEMO_ON_ACTION)),
-            )
-            .build(),
-    )
-    .label("Increment")
-    .on_click(on_click)
-    .into()
-}
-
-#[cfg(all(not(feature = "material"), feature = "controls"))]
-fn compact_increment_button(on_click: impl Fn() + 'static) -> Widget {
-    PrimaryButton::builder()
-        .label("Increment")
-        .on_click(on_click)
-        .build()
-        .into()
-}
-
-#[cfg(not(any(feature = "material", feature = "controls")))]
-fn compact_increment_button(_on_click: impl Fn() + 'static) -> Widget {
-    Text::new("Increment").into()
-}
-
-// Local paper palette.
-const DEMO_CANVAS: Color = Color::rgba(247, 243, 235, 255);
-const DEMO_TEXT: Color = Color::rgba(46, 38, 32, 255);
-const DEMO_ACTION: Color = Color::rgba(158, 62, 34, 255);
-const DEMO_ON_ACTION: Color = Color::rgba(255, 250, 242, 255);
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
 
-fn main() {
-    let count = Signal::new(0_u32);
-    let app_count = count.clone();
-    let app = Application::new(move |_cx| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                let value = app_count.get();
-                let callback_count = app_count.clone();
-                let increment = compact_increment_button(move || {
-                    callback_count.update(|count| *count += 1);
-                });
+#[cfg(feature = "controls")]
+const ACCENT: Color = Color::rgba(43, 98, 227, 255);
+/// The page, the text and the secondary text.
+const LIGHT: [Color; 3] = [
+    Color::WHITE,
+    Color::rgba(24, 26, 31, 255),
+    Color::rgba(95, 102, 115, 255),
+];
+const DARK: [Color; 3] = [
+    Color::rgba(25, 26, 30, 255),
+    Color::rgba(236, 237, 240, 255),
+    Color::rgba(155, 161, 174, 255),
+];
 
-                // Both the Column and Container builders accept generic Widget
-                // children, while the same components retain their fluent APIs.
-                Container::builder()
-                    .child(
-                        Column::builder()
-                            .children(vec![
-                                Text::new("Incular Counter")
-                                    .style(TextStyle::new().font_size(17.0).color(DEMO_TEXT))
-                                    .into(),
-                                Text::new(format!("Count: {value}"))
-                                    .style(TextStyle::new().font_size(32.0).bold().color(DEMO_TEXT))
-                                    .into(),
-                                increment,
-                            ])
-                            .main_axis_size(MainAxisSize::Min)
-                            .cross_axis_alignment(CrossAxisAlignment::Center)
-                            .spacing(16.0)
-                            .build(),
-                    )
-                    .width(320.0)
-                    .height(220.0)
-                    .color(Color::rgba(255, 253, 248, 255))
-                    .radius(20.0)
-                    .padding(EdgeInsets::all(28.0))
-                    .alignment(Alignment::CENTER)
-                    .build()
-                    .into()
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::CENTER)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    content,
-                ))
-                .into()
+// Material and Incular's own controls share this button's name and style.
+#[cfg(feature = "controls")]
+fn increment_button(on_click: impl Fn() + 'static) -> Widget {
+    FilledButton::new("Increment")
+        .style(
+            ButtonStyle::new()
+                .background(ACCENT)
+                .shape(BorderRadius::circular(8.0)),
+        )
+        .on_click(on_click)
+        .into()
+}
+
+#[cfg(not(feature = "controls"))]
+fn increment_button(on_click: impl Fn() + 'static) -> Widget {
+    GestureDetector::new(Text::new("Increment"))
+        .on_tap(on_click)
+        .into()
+}
+
+fn main() {
+    let mut options = WindowOptions::new("Counter");
+    options.initial_logical_size = Size::new(440.0, 280.0);
+    // State lives outside the build closure and survives every rebuild.
+    let count = Signal::new(0_u32);
+    let app = Application::new_with_options(options, move |cx| -> Widget {
+        let [page, ink, muted] = match cx.brightness() {
+            Brightness::Light => LIGHT,
+            Brightness::Dark => DARK,
         };
-        Directionality::new(TextDirection::Ltr, root).into()
+        let clicks = count.clone();
+        // Reading the signal subscribes this build to it.
+        let content = Column::builder()
+            .children(vec![
+                Text::new("Incular Counter")
+                    .style(TextStyle::new().font_size(14.0).color(muted))
+                    .into(),
+                Text::new(count.get().to_string())
+                    .style(TextStyle::new().font_size(64.0).bold().color(ink))
+                    .into(),
+                increment_button(move || clicks.update(|count| *count += 1)),
+            ])
+            .main_axis_size(MainAxisSize::Min)
+            .spacing(12.0)
+            .build();
+        let window = Container::builder()
+            .alignment(Alignment::CENTER)
+            .color(page)
+            .child(content)
+            .build();
+        Directionality::new(TextDirection::Ltr, window).into()
     })
     .expect("valid application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
