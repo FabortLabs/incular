@@ -5,6 +5,23 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular-material`):** a `PopupMenuButton` menu covers its button,
+  with the item of the initial value on it, and lines up with the edge of the
+  window it is closer to, as in Flutter. Use
+  `position(PopupMenuPosition::Under)` to open it below the button. The value
+  type needs `PartialEq`. A `DropdownButton` opens with its value over the
+  button.
+- `PopupMenuDivider` is a thin line in the theme's color instead of a grey
+  block, and a menu is as tall as its items and dividers.
+- A `SearchAnchor` view covers its anchor and grows out of it, fills the window
+  on phones, focuses its field, and has a working back button and a button that
+  clears the query. It opened below the anchor. Without `view_constraints` it is
+  two thirds of the window high.
+- `search_suggestion` is a `ListTile`, so a press anywhere on the row picks the
+  suggestion. Only its text reacted.
+- **Breaking (`incular-widgets`):** `TransientPlacementMode` has `Over` and
+  `TransientAlignment` has `NearestEdge`; the mode is no longer `Eq` or `Hash`.
+  `TransientPlacement::over` places a popup over its anchor.
 - `ExpansionTile` and `ExpansionPanelList` animate their size, colors and gaps
   as Flutter's do, instead of jumping. An expanded tile has a divider above
   and below. A tile without a controller stays open when the page around it

@@ -3,15 +3,16 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use incular_config::{Constraints, TextDirection};
-use incular_core::{Color, InputEvent, Offset, PointerPhase, Size};
+use incular_config::{Constraints, EdgeInsets, TextDirection};
+use incular_core::{Color, InputEvent, Offset, PointerPhase, Rect, Size};
 use incular_material::{
-    Dialog, DropdownButton, DropdownMenu, DropdownMenuEntry, DropdownMenuItem, TextField, Tooltip,
-    TooltipController, show_dialog,
+    Dialog, DropdownButton, DropdownMenu, DropdownMenuEntry, DropdownMenuItem, PopupMenuButton,
+    PopupMenuDivider, PopupMenuEntry, PopupMenuItem, PopupMenuPosition, SearchAnchor, TextField,
+    Tooltip, TooltipController, search_suggestion, show_dialog,
 };
 use incular_runtime::Runtime;
 use incular_text::TextEditingController;
-use incular_widgets::{Column, Directionality, Text, Widget};
+use incular_widgets::{Column, Directionality, SizedBox, Text, Widget};
 
 fn mount(child: impl Into<Widget>) -> Runtime {
     let page = Directionality::new(TextDirection::Ltr, Column::new([child.into()]));
@@ -216,4 +217,110 @@ fn an_animation_beside_an_open_menu_leaves_the_menu_unchanged() {
     let (next_page, next_menu) = split(&mut runtime);
     assert_ne!(page, next_page, "the indicator turns");
     assert_eq!(menu, next_menu);
+}
+
+/// Where the node labelled `label` is in the window.
+fn bounds(runtime: &Runtime, label: &str) -> Rect {
+    runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find_map(|(_, node)| (node.label.as_deref() == Some(label)).then_some(node.bounds))
+        .unwrap_or_else(|| panic!("no {label}"))
+}
+
+fn middle(rect: Rect) -> f32 {
+    rect.origin.y + rect.size.height / 2.
+}
+
+/// `child` with its top at 300 of the window's 600.
+fn mount_low(child: impl Into<Widget>) -> Runtime {
+    let page = Column::new([SizedBox::new().height(300.).into(), child.into()])
+        .cross_axis_alignment(incular_widgets::CrossAxisAlignment::Start);
+    let page = Directionality::new(TextDirection::Ltr, page);
+    let mut runtime = Runtime::new(page.into()).expect("mount");
+    frame(&mut runtime);
+    runtime
+}
+
+#[test]
+fn a_popup_menu_covers_its_button_and_can_open_below_it() {
+    let menu = |position| {
+        PopupMenuButton::new(|| -> Vec<PopupMenuEntry<u32>> {
+            vec![
+                PopupMenuItem::label("One").value(1).into(),
+                PopupMenuDivider::new().into(),
+                PopupMenuItem::label("Two").value(2).into(),
+            ]
+        })
+        .child(SizedBox::square(40.))
+        .position(position)
+        .padding(EdgeInsets::zero())
+    };
+    let mut over = mount_low(menu(PopupMenuPosition::Over));
+    click(&mut over, Offset::new(5., 305.));
+    // 8 of padding, then half of a 48 px item.
+    let one = middle(bounds(&over, "One"));
+    assert!((one - 332.).abs() < 0.5, "{one}");
+    let two = middle(bounds(&over, "Two"));
+    assert!((two - one - 64.).abs() < 0.5, "a divider is 16 high: {two}");
+
+    let mut under = mount_low(menu(PopupMenuPosition::Under));
+    click(&mut under, Offset::new(5., 305.));
+    let lower = middle(bounds(&under, "One")) - one;
+    assert!(lower >= 36., "below the button: {lower}");
+}
+
+#[test]
+fn a_dropdown_opens_with_its_value_over_the_button() {
+    let dropdown = DropdownButton::new([
+        DropdownMenuItem::label("One").value(1),
+        DropdownMenuItem::label("Two").value(2),
+        DropdownMenuItem::label("Three").value(3),
+    ])
+    .value(3)
+    .on_changed(|_| {});
+    let mut runtime = mount_low(dropdown);
+    let button = middle(bounds(&runtime, "Three"));
+    click(&mut runtime, Offset::new(5., button));
+    let one = middle(bounds(&runtime, "One"));
+    assert!((button - one - 96.).abs() < 1., "{button} {one}");
+}
+
+#[test]
+fn a_search_view_covers_its_anchor_until_it_is_closed() {
+    let anchor = SearchAnchor::bar(
+        |controller| vec![search_suggestion(controller, "Apple")],
+        "Search fruit",
+    )
+    .is_full_screen(false);
+    let controller = anchor.controller().clone();
+    let mut runtime = mount(anchor);
+    let mut now = std::time::Instant::now();
+    let mut wait = |runtime: &mut Runtime| {
+        for _ in 0..4 {
+            now += std::time::Duration::from_millis(400);
+            runtime
+                .run_frame_at(Constraints::tight(Size::new(400., 600.)), now)
+                .expect("frame");
+        }
+    };
+    assert!(!shows(&runtime, "Apple"));
+    controller.open_view();
+    wait(&mut runtime);
+    // A bar of 56, a divider of 1 and half of a 56 px suggestion.
+    let apple = middle(bounds(&runtime, "Apple"));
+    assert!((apple - 85.).abs() < 1., "{apple}");
+
+    click(&mut runtime, Offset::new(100., apple));
+    wait(&mut runtime);
+    assert!(!controller.is_open());
+    assert_eq!(controller.text(), "Apple");
+    assert!(!shows(&runtime, "Apple"));
+
+    controller.open_view();
+    wait(&mut runtime);
+    // Below the view, which is two thirds of the window high.
+    click(&mut runtime, Offset::new(100., 500.));
+    assert!(!controller.is_open(), "a press outside closes it");
 }

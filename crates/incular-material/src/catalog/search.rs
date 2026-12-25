@@ -1,18 +1,20 @@
 //! Flutter's `SearchBar`, `SearchAnchor` and `SearchController`
 //! (`material/search_anchor.dart`) with the Material 3 defaults.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
-use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use incular_core::Color;
+use incular_animation::{AnimationController, AnimationStatus, Curve};
+use incular_config::{Constraints, CrossAxisAlignment, EdgeInsets, TargetPlatform, TextDirection};
+use incular_core::{Color, Lerp, Offset, Rect, Size};
 use incular_widgets::{
-    BorderRadius, Column, ConstrainedBox, Container, EditableText, Expanded, GestureDetector, Icon,
-    ListView, OverlayPortal, Row, SizedBox, Text, TextEditingController, TransientPlacement,
-    TransientRole, Widget,
+    AnimatedBuilder, AnimatedOpacity, BorderRadius, BuildContext, ClipRect, Column, ConstrainedBox,
+    Container, Directionality, EditableText, Expanded, GestureDetector, HitTestBehavior, ListView,
+    MediaQuery, Opacity, OverlayPortal, Positioned, Row, SizedBox, Stack, Text,
+    TextEditingController, TransientRole, Widget,
 };
 
 use super::{Revision, theme_of};
-use crate::{Divider, Icons};
+use crate::{Divider, IconButton, Icons};
 
 /// Flutter's `SearchController`: the query text and whether the search view
 /// is open.
@@ -96,6 +98,7 @@ pub struct SearchBar {
     elevation: Option<f32>,
     padding: EdgeInsets,
     min_height: f32,
+    autofocus: bool,
 }
 
 impl SearchBar {
@@ -121,6 +124,7 @@ impl SearchBar {
             elevation: None,
             padding: EdgeInsets::symmetric(8., 0.),
             min_height: Self::MIN_HEIGHT,
+            autofocus: false,
         }
     }
 
@@ -182,6 +186,13 @@ impl SearchBar {
         self.padding = padding;
         self
     }
+
+    /// Focuses the field when it is first built and nothing else has focus.
+    #[must_use]
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
 }
 
 impl Default for SearchBar {
@@ -197,6 +208,7 @@ impl From<SearchBar> for Widget {
             let scheme = &theme.core().color_scheme;
             let text = &theme.core().text_theme;
             let mut field = EditableText::new(bar.controller.text.clone())
+                .autofocus(bar.autofocus)
                 .center_single_line_vertically(true)
                 .content_padding(incular_config::EdgeInsets::all(8.))
                 .style(text.body_large.clone().color(scheme.on_surface))
@@ -224,21 +236,20 @@ impl From<SearchBar> for Widget {
                 .into(),
             );
             children.extend(bar.trailing.iter().cloned());
-            let content: Widget = ConstrainedBox::new(
-                incular_config::Constraints::new(0., f32::INFINITY, bar.min_height, f32::INFINITY),
-                crate::Material::new(
-                    Container::new()
-                        .padding(bar.padding)
-                        .child(Row::new(children).cross_axis_alignment(CrossAxisAlignment::Center)),
+            let content: Widget =
+                ConstrainedBox::new(
+                    Constraints::new(0., f32::INFINITY, bar.min_height, f32::INFINITY),
+                    crate::Material::new(Container::new().padding(bar.padding).child(
+                        Row::new(children).cross_axis_alignment(CrossAxisAlignment::Center),
+                    ))
+                    .color(
+                        bar.background_color
+                            .unwrap_or(scheme.surface_container_high),
+                    )
+                    .elevation(bar.elevation.unwrap_or(6.))
+                    .border_radius(BorderRadius::circular(bar.min_height / 2.)),
                 )
-                .color(
-                    bar.background_color
-                        .unwrap_or(scheme.surface_container_high),
-                )
-                .elevation(bar.elevation.unwrap_or(6.))
-                .border_radius(BorderRadius::circular(bar.min_height / 2.)),
-            )
-            .into();
+                .into();
             match bar.on_tap.clone() {
                 Some(on_tap) => GestureDetector::new(content)
                     .on_tap(move || on_tap())
@@ -256,8 +267,9 @@ type AnchorBuilder = Rc<dyn Fn(&SearchController) -> Widget>;
 /// Flutter's `SearchAnchor`: an anchor that opens a search view with a
 /// search bar over a list of suggestions.
 ///
-/// On desktop Flutter's view covers the anchor; Incular places it just
-/// below the anchor, as other anchored menus are.
+/// The view covers the anchor on desktops and the whole window on phones, and
+/// grows out of the anchor in 600 ms. The suggestions are built again whenever
+/// the query changes.
 #[derive(Clone)]
 pub struct SearchAnchor {
     controller: SearchController,
@@ -268,7 +280,8 @@ pub struct SearchAnchor {
     view_trailing: Vec<Widget>,
     view_background_color: Option<Color>,
     view_elevation: Option<f32>,
-    view_constraints: incular_config::Constraints,
+    view_constraints: Constraints,
+    is_full_screen: Option<bool>,
 }
 
 impl SearchAnchor {
@@ -286,8 +299,9 @@ impl SearchAnchor {
             view_trailing: Vec::new(),
             view_background_color: None,
             view_elevation: None,
-            // `_SearchViewDefaultsM3`: min 360 wide, 240 high.
-            view_constraints: incular_config::Constraints::new(360., 800., 240., 480.),
+            // `_SearchViewDefaultsM3`.
+            view_constraints: Constraints::new(360., f32::INFINITY, 240., f32::INFINITY),
+            is_full_screen: None,
         }
     }
 
@@ -361,95 +375,230 @@ impl SearchAnchor {
     }
 
     #[must_use]
-    pub fn view_constraints(mut self, constraints: incular_config::Constraints) -> Self {
+    pub fn view_constraints(mut self, constraints: Constraints) -> Self {
         self.view_constraints = constraints;
+        self
+    }
+
+    /// Whether the view fills the window. Defaults to true on phones.
+    #[must_use]
+    pub fn is_full_screen(mut self, value: bool) -> Self {
+        self.is_full_screen = Some(value);
         self
     }
 }
 
+/// `_kOpenViewDuration`.
+const OPEN_DURATION: Duration = Duration::from_millis(600);
+/// `_kAnchorFadeDuration`.
+const ANCHOR_FADE_DURATION: Duration = Duration::from_millis(150);
+/// `_SearchViewDefaultsM3.fullScreenBarHeight`.
+const FULL_SCREEN_BAR_HEIGHT: f32 = 72.;
+
 impl From<SearchAnchor> for Widget {
     fn from(anchor: SearchAnchor) -> Self {
-        Widget::stateful_builder(anchor.controller.revision.cell(), move |context| {
+        let init = {
             let controller = anchor.controller.clone();
-            let theme = theme_of(context);
-            let scheme = &theme.core().color_scheme;
-            let child = (anchor.builder)(&controller);
-            if !controller.is_open() {
-                return OverlayPortal::new(child).show(false).into();
+            move || {
+                let motion = AnimationController::new(OPEN_DURATION);
+                if controller.is_open() {
+                    motion.set_value(1.);
+                }
+                motion
             }
-            // `_ViewContent`: a search bar header, a divider, then the
-            // suggestions.
-            let mut header = SearchBar::with_controller(controller.clone())
-                .background_color(Color::TRANSPARENT)
-                .elevation(0.)
-                .leading(Icon::new(Icons::ARROW_BACK).brush(scheme.on_surface))
-                .on_changed({
-                    let controller = controller.clone();
-                    move |_| controller.revision.bump()
-                });
-            if let Some(hint) = &anchor.view_hint_text {
-                header = header.hint_text(hint);
-            }
-            if let Some(leading) = &anchor.view_leading {
-                header = header.leading(leading.clone());
-            }
-            if !anchor.view_trailing.is_empty() {
-                header = header.trailing(anchor.view_trailing.clone());
-            }
-            let suggestions = (anchor.suggestions_builder)(&controller);
-            let view: Widget = ConstrainedBox::new(
-                anchor.view_constraints,
-                crate::Material::new(
-                    Column::new([
-                        Widget::from(header),
-                        Divider::new().height(1.).into(),
-                        Widget::from(incular_widgets::Flexible::new(
-                            ListView::new(suggestions).shrink_wrap(true),
-                        )),
-                    ])
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch),
-                )
-                .color(
-                    anchor
-                        .view_background_color
-                        .unwrap_or(scheme.surface_container_high),
-                )
-                .elevation(anchor.view_elevation.unwrap_or(6.))
-                .border_radius(BorderRadius::circular(28.)),
-            )
-            .into();
-            let dismiss = controller.clone();
-            OverlayPortal::new(child)
-                .role(TransientRole::ComboBox)
-                .placement(TransientPlacement::new())
-                .overlay_child(view)
-                .show(true)
-                .on_dismiss(move |_| dismiss.close_view(None))
-                .into()
+        };
+        let anchor = Rc::new(anchor);
+        Widget::with_mounted_value(init, move |motion, _| {
+            let (anchor, motion) = (anchor.clone(), motion.clone());
+            Widget::stateful_builder(anchor.controller.revision.cell(), move |_| {
+                let opening = matches!(
+                    motion.status(),
+                    AnimationStatus::Forward | AnimationStatus::Completed
+                );
+                match (anchor.controller.is_open(), opening) {
+                    (true, false) => drop(motion.forward_on_next_tick()),
+                    (false, true) => drop(motion.reverse_on_next_tick()),
+                    _ => {}
+                }
+                let (anchor, progress) = (anchor.clone(), motion.clone());
+                AnimatedBuilder::new(motion.clone(), move |_, _| anchor.portal(&progress)).into()
+            })
         })
     }
 }
 
-/// A suggestion row for a [`SearchAnchor`]'s view: a `ListTile`-shaped
-/// tappable row that closes the view with its text.
+impl SearchAnchor {
+    fn portal(self: &Rc<Self>, motion: &AnimationController) -> Widget {
+        let open = self.controller.is_open();
+        let child = AnimatedOpacity::new(
+            if open { 0. } else { 1. },
+            ANCHOR_FADE_DURATION,
+            (self.builder)(&self.controller),
+        );
+        let portal = OverlayPortal::new(child);
+        let progress = motion.value();
+        if !open && progress == 0. {
+            return portal.show(false).into();
+        }
+        let closing = !open;
+        let view = self.clone();
+        let dismiss = self.controller.clone();
+        portal
+            .role(TransientRole::ComboBox)
+            .overlay_child_layout_builder(move |context, layout| {
+                view.view(
+                    context,
+                    layout.anchor_rect,
+                    layout.overlay_size,
+                    progress,
+                    closing,
+                )
+            })
+            .show(true)
+            .on_dismiss(move |_| dismiss.close_view(None))
+            .into()
+    }
+
+    /// `_SearchViewRoute.updateTweens`: where the open view goes.
+    fn view_rect(&self, anchor: Rect, window: Size, direction: TextDirection) -> Rect {
+        let limits = self.view_constraints;
+        let width = anchor
+            .size
+            .width
+            .clamp(limits.min_width(), limits.max_width())
+            .min(window.width);
+        let height = (window.height * 2. / 3.)
+            .clamp(limits.min_height(), limits.max_height())
+            .min(window.height);
+        let left = match direction {
+            TextDirection::Ltr => anchor.origin.x,
+            TextDirection::Rtl => anchor.origin.x + anchor.size.width - width,
+        };
+        let origin = Offset::new(
+            left.clamp(0., window.width - width),
+            anchor.origin.y.clamp(0., window.height - height),
+        );
+        Rect::from_origin_size(origin, Size::new(width, height))
+    }
+
+    /// `_ViewContent`: a search bar, a divider and the suggestions, `progress`
+    /// of the way from the anchor to their place.
+    fn view(
+        &self,
+        context: &BuildContext<'_>,
+        anchor: Rect,
+        window: Size,
+        progress: f32,
+        closing: bool,
+    ) -> Widget {
+        let theme = theme_of(context);
+        let scheme = &theme.core().color_scheme;
+        let full_screen = self.is_full_screen.unwrap_or(matches!(
+            theme.core().platform,
+            TargetPlatform::Android | TargetPlatform::Ios | TargetPlatform::Fuchsia
+        ));
+        let target = if full_screen {
+            Rect::from_origin_size(Offset::ZERO, window)
+        } else {
+            self.view_rect(anchor, window, Directionality::of(context))
+        };
+        let along = |curve: &Curve, at: f32| {
+            if closing {
+                1. - curve.apply(1. - at)
+            } else {
+                curve.apply(at)
+            }
+        };
+        let within = |begin: f32, end: f32| ((progress - begin) / (end - begin)).clamp(0., 1.);
+        let rect = anchor.lerp(&target, along(&Curve::EaseInOutCubicEmphasized, progress));
+
+        let controller = self.controller.clone();
+        let mut header = SearchBar::with_controller(controller.clone())
+            .background_color(Color::TRANSPARENT)
+            .elevation(0.)
+            .autofocus(true)
+            .leading(self.view_leading.clone().unwrap_or_else(|| {
+                let controller = controller.clone();
+                IconButton::new(Icons::ARROW_BACK)
+                    .tooltip("Back")
+                    .on_pressed(move || controller.close_view(None))
+                    .into()
+            }))
+            .on_changed({
+                let controller = controller.clone();
+                move |_| controller.revision.bump()
+            });
+        if full_screen {
+            header.min_height = FULL_SCREEN_BAR_HEIGHT;
+        }
+        if let Some(hint) = &self.view_hint_text {
+            header = header.hint_text(hint);
+        }
+        if !self.view_trailing.is_empty() {
+            header = header.trailing(self.view_trailing.clone());
+        } else if !controller.text().is_empty() {
+            let controller = controller.clone();
+            header = header.trailing([IconButton::new(Icons::CLOSE)
+                .tooltip("Clear text")
+                .on_pressed(move || controller.set_text(""))]);
+        }
+        let top = if full_screen {
+            MediaQuery::padding_of(context).top
+        } else {
+            0.
+        };
+        let content = Column::new([
+            SizedBox::new().height(top).into(),
+            Widget::from(header),
+            Opacity::new(within(1. / 6., 2. / 6.), Divider::new().height(1.)).into(),
+            Expanded::new(Opacity::new(
+                within(133. / 600., 233. / 600.),
+                ListView::new((self.suggestions_builder)(&controller)),
+            ))
+            .into(),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Stretch);
+        // The content keeps its final size while the surface grows around it.
+        let content = Stack::new([Positioned::new(content)
+            .left(0.)
+            .top(0.)
+            .width(target.size.width)
+            .height(target.size.height)]);
+        let surface = crate::Material::new(ClipRect::new(content))
+            .color(
+                self.view_background_color
+                    .unwrap_or(scheme.surface_container_high),
+            )
+            .elevation(self.view_elevation.unwrap_or(6.))
+            .border_radius(BorderRadius::circular(if full_screen {
+                28. * (1. - progress)
+            } else {
+                28.
+            }));
+        // Presses outside the view close it.
+        let barrier = GestureDetector::new(SizedBox::expand())
+            .behavior(HitTestBehavior::Opaque)
+            .on_tap(move || controller.close_view(None));
+        Stack::new([
+            Widget::from(Positioned::fill(barrier)),
+            Positioned::new(Opacity::new(within(0., 0.5), surface))
+                .left(rect.origin.x)
+                .top(rect.origin.y)
+                .width(rect.size.width)
+                .height(rect.size.height)
+                .into(),
+        ])
+        .into()
+    }
+}
+
+/// A suggestion for a [`SearchAnchor`]'s view: a [`ListTile`](crate::ListTile)
+/// that closes the view with its text.
 #[must_use]
 pub fn search_suggestion(controller: &SearchController, text: impl Into<String>) -> Widget {
     let text = text.into();
     let controller = controller.clone();
-    let label = text.clone();
-    GestureDetector::new(
-        Container::new()
-            .padding(EdgeInsets::symmetric(16., 0.))
-            .child(
-                SizedBox::new()
-                    .height(56.)
-                    .child(incular_widgets::Align::new(
-                        incular_widgets::Alignment::CENTER_LEFT,
-                        Text::new(label),
-                    )),
-            ),
-    )
-    .on_tap(move || controller.close_view(Some(text.clone())))
-    .into()
+    crate::ListTile::new(Text::new(text.clone()))
+        .on_tap(move || controller.close_view(Some(text.clone())))
+        .into()
 }
