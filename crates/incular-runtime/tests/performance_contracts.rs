@@ -7,10 +7,10 @@
 
 use incular_config::Constraints;
 use incular_core::{Offset, Size};
-use incular_runtime::{Application, FrameHistory, PerformanceHub, ProfilerMode, Runtime, Signal};
+use incular_runtime::{Application, FrameHistory, PerformanceHub, Runtime, Signal};
 use incular_scroll::MeasuredExtentIndex;
 use incular_text::{TextAlign, TextEngine};
-use incular_widgets::internal::{TranslationController, performance_overlay_placeholder};
+use incular_widgets::internal::TranslationController;
 use incular_widgets::{Text, TextStyle, Widget};
 use std::time::{Duration, Instant};
 
@@ -309,40 +309,6 @@ fn performance_hub_publish_is_observer_gated() {
     hub.set_observed(true);
     hub.publish(Default::default());
     assert_eq!(hub.version(), 2);
-}
-
-/// Contract: overlay installation targets the keyed placeholder and fails
-/// cleanly without it.
-#[test]
-fn overlay_install_requires_keyed_placeholder() {
-    let mut app = Application::new(|_cx| {
-        Text::new("no overlay here")
-            .text_direction(incular_widgets::TextDirection::Ltr)
-            .into()
-    })
-    .expect("app");
-    let window = primary(&app);
-    app.set_profiler_mode(ProfilerMode::Diagnostic);
-    assert!(app.install_performance_overlay(window).is_err());
-
-    let mut app2 = Application::new(move |_cx| {
-        Widget::from(incular_widgets::Directionality::new(
-            incular_widgets::TextDirection::Ltr,
-            incular_widgets::Column::new(vec![
-                Text::new("content").into(),
-                performance_overlay_placeholder(),
-            ]),
-        ))
-    })
-    .expect("app2");
-    let window2 = primary(&app2);
-    app2.set_profiler_mode(ProfilerMode::Diagnostic);
-    // Directionality materializes its child on the first frame; installation
-    // needs the retained keyed placeholder to exist before replacing it.
-    app2.run_window_frame_at(window2, tight(320.), Instant::now())
-        .expect("materialize overlay placeholder");
-    app2.install_performance_overlay(window2)
-        .expect("overlay installs onto keyed placeholder");
 }
 
 /// Contract: animating window A never schedules frames for static window B,

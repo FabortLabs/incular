@@ -4477,25 +4477,3 @@ impl WidgetTree {
         }
     }
 }
-
-/// Widget key marking the performance-overlay mount point. Applications place
-/// a placeholder with this key; `Runtime::install_performance_overlay`
-/// (runtime crate) replaces it with the live overlay.
-pub const PERFORMANCE_OVERLAY_KEY: &str = "incular-performance-overlay";
-
-/// Mount-point placeholder for `Runtime::install_performance_overlay`
-/// (runtime crate). Place this anywhere in an application tree; installing
-/// swaps its contents for the live overlay while keeping the same top-level
-/// widget kind so the retained update path stays compatible.
-#[must_use]
-pub fn performance_overlay_placeholder() -> Widget {
-    performance_overlay_mount(Widget::box_(Size::ZERO, incular_core::Color::TRANSPARENT))
-}
-
-pub(crate) fn performance_overlay_mount(child: Widget) -> Widget {
-    // Keep the mount point itself non-interactive. The live overlay is
-    // diagnostic chrome and must never prevent application widgets beneath it
-    // from receiving pointer events.
-    Widget::ignore_pointer(true, Widget::repaint_boundary(child))
-        .with_key(Key::String(PERFORMANCE_OVERLAY_KEY.to_owned()))
-}

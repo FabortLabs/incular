@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular`, `incular-runtime`, `incular-widgets`):**
+  `install_performance_overlay`, `PERFORMANCE_OVERLAY_KEY` and
+  `performance_overlay_placeholder` are gone. Put
+  `PerformanceOverlay::all_enabled()` in the tree instead. An installed
+  overlay vanished when the application rebuilt; the widget stays. Its rows
+  are aligned at their start.
 - `IntrinsicHeight` around a `Row` with `Expanded` children is as tall as they
   need at the width the row gives them. It measured each at the row's whole
   width, which cut off wrapped text.

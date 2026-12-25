@@ -644,26 +644,9 @@ pub fn run(application: incular_runtime::Application) -> Result<(), incular_ios:
     incular_ios::run_application(application)
 }
 
-pub use incular_runtime::PERFORMANCE_OVERLAY_KEY;
-
 /// Formats a snapshot into standard overlay lines (thin wrapper over
 /// [`incular_runtime::PerformanceSnapshot::overlay_lines`]).
 #[must_use]
 pub fn overlay_lines(snapshot: &runtime::PerformanceSnapshot) -> Vec<String> {
     snapshot.overlay_lines()
-}
-
-/// Installs the repaint-contained debug performance overlay into `window`.
-/// The tree must contain a placeholder keyed with
-/// [`PERFORMANCE_OVERLAY_KEY`]; publishing rebuilds only that element.
-#[cfg(any(
-    feature = "desktop-host",
-    feature = "web-host",
-    feature = "mobile-host"
-))]
-pub fn install_performance_overlay(
-    application: &mut runtime::Application,
-    window: platform::WindowId,
-) -> Result<(), widgets::internal::TreeError> {
-    application.install_performance_overlay(window)
 }

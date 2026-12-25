@@ -57,14 +57,14 @@ fn reversed_width_is_rejected_before_a_layout_callback_reaches_the_child() {
 }
 
 #[test]
-fn dormant_performance_overlay_has_zero_intrinsic_height_and_no_paint() {
+fn performance_overlay_without_options_has_zero_intrinsic_height_and_no_paint() {
     let mut tree = WidgetTree::new();
     let root = tree.mount(PerformanceOverlay::new().into()).unwrap();
     let render = tree.render_id(root).unwrap();
     assert_eq!(tree.min_intrinsic_height(render, 100.), Some(0.));
     assert_eq!(tree.max_intrinsic_height(render, 100.), Some(0.));
     tree.layout(Constraints::at_most(100., 300.)).unwrap();
-    assert_eq!(tree.root_layout_size(), Some(Size::ZERO));
+    assert_eq!(tree.root_layout_size(), Some(Size::new(100., 0.)));
     assert!(!tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, incular_rendering::PaintCommand::Rect { color, .. } if *color != Color::TRANSPARENT)
     }));

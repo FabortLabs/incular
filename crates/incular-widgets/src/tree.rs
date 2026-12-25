@@ -240,8 +240,6 @@ pub use image_paint_diagnostics::{
 };
 pub use painting::{PointerHitTest, SliverPaddingHit};
 pub use rendering::{image_fit_rects, image_repeat_destinations, render_kind};
-pub(crate) use retained::performance_overlay_mount;
-pub use retained::{PERFORMANCE_OVERLAY_KEY, performance_overlay_placeholder};
 pub use values::*;
 pub use widget::Widget;
 

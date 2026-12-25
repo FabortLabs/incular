@@ -1189,15 +1189,6 @@ impl Widget {
             semantics: None,
         })
     }
-    /// Creates an explicit retained picture boundary around `child`.
-    ///
-    /// Descendant paint changes update their own cached picture without
-    /// repainting this boundary's otherwise empty retained picture.
-    #[must_use]
-    pub(crate) fn repaint_boundary(child: Self) -> Self {
-        Self::repaint_boundary_with(child, None, None)
-    }
-
     pub(crate) fn repaint_boundary_with(
         child: Self,
         enabled: Option<bool>,
@@ -1349,16 +1340,6 @@ impl Widget {
                 behavior,
                 child,
             },
-            semantics: None,
-        })
-    }
-    /// Removes this subtree from pointer hit testing while leaving painting and
-    /// semantics intact. Siblings behind it remain eligible for the event.
-    #[must_use]
-    pub(crate) fn ignore_pointer(ignoring: bool, child: Self) -> Self {
-        Self::from_node(WidgetNode {
-            key: None,
-            kind: WidgetKind::IgnorePointer { ignoring, child },
             semantics: None,
         })
     }

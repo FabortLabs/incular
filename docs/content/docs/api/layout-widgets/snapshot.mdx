@@ -27,18 +27,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-[`PerformanceOverlay`](/docs/api/layout-widgets/snapshot) is the inert mount point the runtime updates in place
-when the performance overlay is installed (see
-[`install_performance_overlay`](/docs/api/application/application)).
+[`PerformanceOverlay`](/docs/api/layout-widgets/snapshot) shows the application's frame timings and work counters
+while it is mounted. `all_enabled()` shows all of them, `with_options_mask` graphs selected ones.
 
 ```rust
 use incular::prelude::*;
 
 fn main() {
-    let _overlay = PerformanceOverlay::new();
-    println!("overlay created");
     let app = Application::new(|_cx| {
-        Directionality::new(TextDirection::Ltr, SnapshotWidget::new(Text::new("Hi"))).into()
+        let page = Stack::new([
+            Text::new("Hi").into(),
+            Positioned::new(PerformanceOverlay::all_enabled())
+                .right(12.0)
+                .bottom(12.0)
+                .into(),
+        ]);
+        Directionality::new(TextDirection::Ltr, page).into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");

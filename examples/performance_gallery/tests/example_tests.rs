@@ -143,7 +143,6 @@ fn multi_window_action_is_reachable_after_selector_click() {
 fn diagnostic_overlay_does_not_block_lower_navigation_tiles() {
     use incular::prelude::*;
     use incular::time::Instant;
-    use incular::widgets::internal::performance_overlay_placeholder;
     use std::time::Duration;
 
     let selected = Signal::new(0_usize);
@@ -160,7 +159,7 @@ fn diagnostic_overlay_does_not_block_lower_navigation_tiles() {
                     Constraints::tight(Size::new(350., 700.)),
                     example::navigation(&ui, 0, &selection_for_build),
                 )),
-                Positioned::new(performance_overlay_placeholder())
+                Positioned::new(PerformanceOverlay::all_enabled())
                     .top(500.)
                     .right(44.)
                     .into(),
@@ -177,9 +176,6 @@ fn diagnostic_overlay_does_not_block_lower_navigation_tiles() {
             Instant::now(),
         )
         .expect("initial performance gallery frame");
-    application
-        .install_performance_overlay(window)
-        .expect("performance overlay should install");
 
     let simulation = application.simulation();
     let worker = std::thread::spawn(move || simulation.click("Doc edit"));

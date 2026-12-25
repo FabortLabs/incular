@@ -140,12 +140,11 @@ pub use crate::tree::{
     Diagnostics, DropShadow, DropShadowController, EditableText, Effects, Element, ElementAddress,
     ElementId, ExplicitSemantics, FadeTransition, GeneratedChildIdentity, GlobalKey, Icon, Image,
     ImageFit, ImageRepeat, InheritedScopeValue, InvariantCategory, InvariantViolation, Key,
-    MAX_ANIMATION_TIME_SCALE, OpacityController, PERFORMANCE_OVERLAY_KEY, PathView, PointerHitTest,
-    RenderKind, RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics,
-    SlideTransition, SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot,
-    TextFieldSpec, TextInputActionHint, TextInputTypeHint, Transform, Transition,
-    TranslationController, TreeError, Widget, WidgetTree, image_fit_rects,
-    image_repeat_destinations, performance_overlay_placeholder, render_kind,
+    MAX_ANIMATION_TIME_SCALE, OpacityController, PathView, PointerHitTest, RenderKind,
+    RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics, SlideTransition,
+    SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot, TextFieldSpec,
+    TextInputActionHint, TextInputTypeHint, Transform, Transition, TranslationController,
+    TreeError, Widget, WidgetTree, image_fit_rects, image_repeat_destinations, render_kind,
 };
 pub use crate::tree::{
     DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,

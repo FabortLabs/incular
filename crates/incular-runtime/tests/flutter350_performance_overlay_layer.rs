@@ -27,18 +27,18 @@ fn panel_bounds(list: &DisplayList) -> Rect {
             _ => {}
         }
     }
-    panel.expect("installed performance panel paints a retained background")
+    panel.expect("a performance panel paints a retained background")
 }
 
 #[test]
-fn relocating_an_installed_performance_overlay_reuses_its_layer_content() {
+fn relocating_a_performance_overlay_reuses_its_layer_content() {
     let offset = TranslationController::new();
     let mut app = Application::new({
         let offset = offset.clone();
         move |_| {
             Directionality::new(
                 TextDirection::Ltr,
-                Widget::translate(offset.clone(), PerformanceOverlay::new().into()),
+                Widget::translate(offset.clone(), PerformanceOverlay::all_enabled().into()),
             )
             .into()
         }
@@ -55,8 +55,6 @@ fn relocating_an_installed_performance_overlay_reuses_its_layer_content() {
         .unwrap()
     };
     app.set_profiler_mode(ProfilerMode::Diagnostic);
-    let _ = frame(&mut app);
-    app.install_performance_overlay(window).unwrap();
     let _ = frame(&mut app);
     app.note_presented(window, true);
     app.note_render_metrics(
@@ -89,7 +87,7 @@ fn relocating_an_installed_performance_overlay_reuses_its_layer_content() {
 }
 
 #[test]
-fn standalone_overlay_can_enable_and_release_metrics_without_manual_installation() {
+fn an_overlay_observes_metrics_only_while_it_is_mounted() {
     use incular_runtime::Signal;
 
     let enabled = Signal::new(false);
@@ -99,7 +97,7 @@ fn standalone_overlay_can_enable_and_release_metrics_without_manual_installation
             if enabled.get() {
                 PerformanceOverlay::all_enabled().into()
             } else {
-                PerformanceOverlay.into()
+                PerformanceOverlay::new().into()
             }
         }
     })
