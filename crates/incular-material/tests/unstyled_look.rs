@@ -118,3 +118,43 @@ fn a_dropdown_button_centers_its_hint_and_triangle() {
     assert!((center_y(text) - 24.).abs() < 4., "{painted:?}");
     assert!(right(arrow) < 200., "{painted:?}");
 }
+
+#[test]
+fn a_text_field_aligns_its_text_with_its_label_and_helper() {
+    use incular_material::{InputDecoration, OutlineInputBorder, TextField};
+    let border = OutlineInputBorder::new();
+    let painted = painted(
+        TextField::new(TextEditingController::with_text("Value")).input_decoration(
+            InputDecoration::new()
+                .label("Label")
+                .helper("Helper")
+                .border(border.into()),
+        ),
+    );
+    let texts: Vec<Rect> = painted
+        .iter()
+        .filter(|(kind, ..)| *kind == Kind::Text)
+        .map(|&(_, _, rect)| rect)
+        .collect();
+    let [label, value, helper] = texts[..] else {
+        panic!("{painted:?}");
+    };
+    assert!((label.origin.x - value.origin.x).abs() < 0.01);
+    assert!((label.origin.x - helper.origin.x).abs() < 0.01);
+    let (_, outline) = one(&painted, Kind::Border);
+    assert!(bottom(value) < bottom(outline), "{painted:?}");
+    assert!(helper.origin.y >= bottom(outline), "{painted:?}");
+}
+
+#[test]
+fn an_input_without_a_border_is_underlined() {
+    use incular_material::{InputDecoration, TextField};
+    let painted = painted(
+        TextField::new(TextEditingController::with_text("Value"))
+            .input_decoration(InputDecoration::new().label("Label")),
+    );
+    assert!(
+        painted.iter().all(|(kind, ..)| *kind != Kind::Border),
+        "{painted:?}"
+    );
+}

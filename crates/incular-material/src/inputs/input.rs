@@ -4,7 +4,10 @@ use incular_config::{Constraints, EdgeInsets};
 use incular_controls::TextFieldStyle;
 use incular_core::{Color, Size};
 use incular_text::TextStyle;
-use incular_widgets::{Border, BorderRadius, BoxDecoration, Container, Row, Text, Widget};
+use incular_widgets::{
+    Border, BorderRadius, BorderSide, BoxDecoration, Column, Container, Padding, Row, SizedBox,
+    Text, Widget,
+};
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
 
@@ -837,11 +840,20 @@ impl InputDecorator {
                 .or(decoration.border)
                 .unwrap_or_default()
         };
+        // Flutter's `UnderlineInputBorder` draws its bottom side only; its
+        // radius rounds the fill.
         let (border, radius) = match border {
             InputBorder::None => (Border::new(0.0, Color::TRANSPARENT), 0.0),
-            InputBorder::Underline { border, radius } | InputBorder::Outline { border, radius } => {
-                (border, radius)
-            }
+            InputBorder::Underline { border, radius } => (
+                Border::only(
+                    BorderSide::NONE,
+                    BorderSide::NONE,
+                    border.bottom,
+                    BorderSide::NONE,
+                ),
+                radius,
+            ),
+            InputBorder::Outline { border, radius } => (border, radius),
         };
         let fill = if decoration.filled.unwrap_or(false) {
             decoration.fill_color.unwrap_or(Color::TRANSPARENT)
@@ -855,7 +867,7 @@ impl InputDecorator {
                 .content_padding
                 .unwrap_or_else(|| EdgeInsets::symmetric(12.0, 8.0))
         };
-        let mut content = Vec::with_capacity(5);
+        let mut content = Vec::with_capacity(2);
         if let Some(label) = decoration.label_text
             && (self.is_focused
                 || !self.is_empty
@@ -899,23 +911,38 @@ impl InputDecorator {
         if let Some(icon) = decoration.suffix_icon {
             row.push(icon);
         }
-        content.push(Widget::from(incular_widgets::Row::new(row)));
-        if let Some(message) = decoration.error_text {
-            content.push(Widget::from(
-                Text::new(message).style(decoration.error_style.unwrap_or_default()),
-            ));
-        } else if let Some(message) = decoration.helper_text {
-            content.push(Widget::from(
-                Text::new(message).style(decoration.helper_style.unwrap_or_default()),
-            ));
-        }
-        if let Some(counter) = decoration.counter {
-            content.push(counter);
-        } else if let Some(counter) = decoration.counter_text {
-            content.push(Widget::from(
-                Text::new(counter).style(decoration.counter_style.unwrap_or_default()),
-            ));
-        }
+        content.push(Widget::from(
+            incular_widgets::Row::new(row)
+                .cross_axis_alignment(incular_config::CrossAxisAlignment::Center),
+        ));
+        // `_Decorator._buildHelperError` and the counter share one line.
+        let message = decoration
+            .error_text
+            .map(|text| Text::new(text).style(decoration.error_style.unwrap_or_default()))
+            .or_else(|| {
+                let style = decoration.helper_style.unwrap_or_default();
+                decoration
+                    .helper_text
+                    .map(|text| Text::new(text).style(style))
+            });
+        let counter = decoration.counter.or_else(|| {
+            let style = decoration.counter_style.unwrap_or_default();
+            decoration
+                .counter_text
+                .map(|text| Text::new(text).style(style).into())
+        });
+        let subtext: Option<Widget> = match (message, counter) {
+            (None, None) => None,
+            (Some(message), None) => Some(message.into()),
+            (message, Some(counter)) => {
+                let message = message.map_or_else(|| SizedBox::shrink().into(), Widget::from);
+                Some(
+                    Row::new([message, counter])
+                        .main_axis_alignment(incular_config::MainAxisAlignment::SpaceBetween)
+                        .into(),
+                )
+            }
+        };
         let inner: Widget = if content.len() == 1 {
             content.remove(0)
         } else {
@@ -936,13 +963,28 @@ impl InputDecorator {
         if let Some(size) = decoration.constraints {
             result = result.constraints(Constraints::tight(size));
         }
+        // Helper, error and counter text lie below the container, inset like
+        // the input: `_RenderDecoration`'s `subtextGap` is 4 in Material 3.
+        let mut result: Widget = result.into();
+        if let Some(subtext) = subtext {
+            let inset = EdgeInsets::only(
+                padding.left + border.left.width,
+                4.0,
+                padding.right + border.right.width,
+                0.0,
+            );
+            result = Column::new([result, Padding::new(inset, subtext).into()])
+                .main_axis_size(incular_config::MainAxisSize::Min)
+                .cross_axis_alignment(incular_config::CrossAxisAlignment::Stretch)
+                .into();
+        }
         if let Some(icon) = decoration.icon {
-            Row::new([icon, result.into()])
+            Row::new([icon, result])
                 .spacing(8.0)
                 .cross_axis_alignment(incular_config::CrossAxisAlignment::Center)
                 .into()
         } else {
-            result.into()
+            result
         }
     }
 }

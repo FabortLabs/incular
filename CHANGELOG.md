@@ -14,6 +14,12 @@ a version and date when publishing.
   triangle, and a `DropdownButton` centers its value or hint beside it. Its
   `style` also applies when it has an item height.
 
+- A decorated Material `TextField` lines its text up with its label, shows
+  helper, error and counter text below the outline instead of inside it,
+  colors them for the theme, and
+  draws an `InputBorder::Underline`, the default, as a line along the bottom
+  instead of a square box.
+
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
   open each kind: a dialog with a parent is modal and centered on it (a
