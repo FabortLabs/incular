@@ -252,7 +252,7 @@ impl View {
         let search = {
             let tracker = self.tracker.clone();
             let width = if self.compact {
-                self.width - 32.0
+                (self.width - 32.0).max(0.0)
             } else {
                 (self.width * 0.25).min(264.0)
             };
@@ -415,7 +415,7 @@ impl View {
         .main_axis_size(MainAxisSize::Min)
         .spacing(10.0);
         let width = if self.compact {
-            self.width - 40.0
+            (self.width - 40.0).max(0.0)
         } else {
             DETAILS_WIDTH - 40.0
         };

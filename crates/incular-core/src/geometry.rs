@@ -31,6 +31,7 @@ impl Size {
     /// constraint, not a size: use `Constraints::at_most` or
     /// `Constraints::new` with `f32::INFINITY`.
     #[must_use]
+    #[track_caller]
     pub fn new(width: f32, height: f32) -> Self {
         Self::maybe_new(width, height).expect(
             "sizes must be finite and non-negative (an unbounded maximum is a constraint, not a size: use `Constraints::at_most` or `Constraints::new` with `f32::INFINITY`)",
