@@ -123,6 +123,9 @@ app instead of adding a dependency, so you can change anything about them.
 It also copies what they require, adds the crates they use with `cargo add`,
 and declares the modules.
 
+A component in a group is named with it: `cargo incular add magicui/marquee`
+writes `src/ui/magicui/marquee.rs`.
+
 - `registry.lock`, beside the components, records what was installed. Keep it
   in version control.
 - `update` replaces files that are still as they were installed and leaves

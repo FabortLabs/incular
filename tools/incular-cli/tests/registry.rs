@@ -155,6 +155,26 @@ fn add_copies_a_component_and_what_it_requires() {
 }
 
 #[test]
+fn an_item_in_a_group_goes_in_its_directory() {
+    let fixture = Fixture::new();
+    fixture.publish(
+        "kit/chip",
+        "component",
+        &["theme"],
+        "pub struct Chip(pub super::super::theme::Theme);\n",
+    );
+    fixture.ok(&["add", "kit/chip"]);
+    assert!(
+        fixture
+            .read("app/src/ui/mod.rs")
+            .ends_with("pub mod kit;\npub mod theme;\n")
+    );
+    assert_eq!(fixture.read("app/src/ui/kit/mod.rs"), "pub mod chip;\n");
+    assert_eq!(fixture.ok(&["add", "kit/chip"]), "Already up to date.\n");
+    fixture.compiles();
+}
+
+#[test]
 fn add_changes_nothing_the_second_time() {
     let fixture = Fixture::new();
     fixture.ok(&["add", "button"]);
@@ -298,6 +318,7 @@ fn a_registry_cannot_write_outside_the_component_directory() {
         "..\\evil.rs",
         "C:evil.rs",
         "mod.rs",
+        "chart/mod.rs",
         "build.sh",
         ".rs",
     ];
@@ -353,7 +374,7 @@ fn damaged_items_are_refused() {
         let error = fixture.fails(&["add", "bad"]);
         assert!(error.contains(expected), "{key}: {error}");
     }
-    for name in ["dialog", "../index", "Button"] {
+    for name in ["dialog", "../index", "Button", "a/b/c", "/theme", "theme/"] {
         let error = fixture.fails(&["add", name]);
         assert!(error.contains("is not in the registry"), "{error}");
     }
