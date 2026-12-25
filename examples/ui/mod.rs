@@ -17,6 +17,7 @@ mod plain;
 
 pub use plain::{brightness, style};
 
+use incular::controls_prelude::{Button, ButtonStyle, ButtonVariant, StateColor};
 use incular::material::{
     ColorScheme, ComponentThemeData, InputBorder, InputDecorationThemeData, TextField,
     TextFieldStyle, Theme, ThemeData, ThemeDataPatch,
@@ -240,6 +241,104 @@ impl Ui {
         ])
         .spacing(16.0)
         .into()
+    }
+
+    /// A line of a side bar, or of the strip that replaces it on a phone.
+    pub fn nav_item(
+        &self,
+        icon: &'static str,
+        label: &str,
+        selected: bool,
+        on_click: impl Fn() + 'static,
+    ) -> Widget {
+        let (fill, ink, quiet) = if selected {
+            let ink = self.colors.on_primary_container;
+            (self.colors.primary_container, ink, ink)
+        } else {
+            let colors = &self.colors;
+            (colors.surface, colors.on_surface, colors.on_surface_variant)
+        };
+        let content = Row::new([
+            icons::icon(icon, 16.0, quiet),
+            self.text(label, 14.0, FontWeight::W400, ink).into(),
+        ])
+        .main_axis_size(if self.compact {
+            MainAxisSize::Min
+        } else {
+            MainAxisSize::Max
+        })
+        .spacing(10.0);
+        let hovered = fill.lerp(&self.colors.on_surface, 0.05);
+        Button::with_child(content)
+            .style(
+                ButtonStyle::new()
+                    .variant(ButtonVariant::Ghost)
+                    .background_states(StateColor::new(fill).hovered(hovered))
+                    .height(30.0)
+                    .padding(EdgeInsets::symmetric(10.0, 0.0))
+                    .alignment(Alignment::CENTER_LEFT),
+            )
+            .on_click(on_click)
+            .into()
+    }
+
+    /// The page of an app with many parts: `content` beside a side bar, or
+    /// under one scrolling line of it on a phone. [`side`](Self::side) makes
+    /// the bar.
+    pub fn shell(&self, side: Widget, content: impl Into<Widget>) -> Widget {
+        let side = SingleChildScrollView::new(side);
+        if self.compact {
+            return self.app(
+                Column::new([
+                    Container::new()
+                        .color(self.colors.surface)
+                        .child(side.scroll_direction(Axis::Horizontal))
+                        .into(),
+                    self.divider(),
+                    Widget::from(Expanded::new(content)),
+                ])
+                .cross_axis_alignment(CrossAxisAlignment::Stretch),
+            );
+        }
+        let line = Container::new()
+            .width(1.0)
+            .color(self.colors.outline_variant);
+        self.app(
+            Row::new([
+                Container::new()
+                    .width(232.0)
+                    .color(self.colors.surface)
+                    .child(side)
+                    .into(),
+                Widget::from(line),
+                Expanded::new(content).into(),
+            ])
+            .cross_axis_alignment(CrossAxisAlignment::Stretch),
+        )
+    }
+
+    /// The lines of a side bar: items, and groups with a small label. A phone
+    /// shows the items alone.
+    pub fn side(
+        &self,
+        title: &str,
+        groups: impl IntoIterator<Item = (&'static str, Vec<Widget>)>,
+    ) -> Widget {
+        if self.compact {
+            let items = groups.into_iter().flat_map(|(_, items)| items);
+            let line = Row::new(items).main_axis_size(MainAxisSize::Min);
+            return Padding::symmetric(12.0, 8.0, line).into();
+        }
+        let mut lines = vec![Padding::symmetric(10.0, 6.0, self.title(title)).into()];
+        for (group, items) in groups {
+            let label = Padding::new(EdgeInsets::only(10.0, 10.0, 10.0, 4.0), self.label(group));
+            lines.push(label.into());
+            lines.extend(items);
+        }
+        let lines = Column::new(lines)
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch);
+        Padding::symmetric(10.0, 12.0, lines).into()
     }
 
     /// A text field whose caret and border show the accent while it has focus.

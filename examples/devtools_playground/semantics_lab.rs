@@ -1,8 +1,7 @@
 //! Section 7: labelled, accessible controls for the semantics tree.
 use super::theme::*;
-use incular::controls_prelude::{
-    Button, Checkbox, GhostButton, PrimaryButton, Switch, TextField, slider,
-};
+use super::ui::Ui;
+use incular::controls_prelude::{Button, Checkbox, GhostButton, PrimaryButton, Switch, slider};
 use incular::prelude::*;
 use incular::text::TextEditingController;
 
@@ -13,6 +12,7 @@ pub struct SemanticsLab {
     pub level: Signal<f32>,
     pub presses: Signal<u32>,
     pub name: TextEditingController,
+    name_focus: FocusNode,
 }
 
 impl SemanticsLab {
@@ -23,103 +23,85 @@ impl SemanticsLab {
             level: Signal::new(0.35),
             presses: Signal::new(0),
             name: TextEditingController::with_text("Ada"),
+            name_focus: FocusNode::new(),
         }
     }
 }
 
-pub fn view(lab: &SemanticsLab) -> Widget {
-    let presses = lab.presses.clone();
-    let buttons = card(
+pub fn view(ui: &Ui, lab: &SemanticsLab) -> Widget {
+    let press = || {
+        let presses = lab.presses.clone();
+        move || presses.update(|count| *count += 1)
+    };
+    let buttons = ui.section(
         "Buttons",
-        "Three button roles with visible labels.",
-        420.,
-        Column::new([
-            Row::new([
-                Widget::from(PrimaryButton::new("Save changes").on_click({
-                    let presses = presses.clone();
-                    move || presses.update(|count| *count += 1)
-                })),
-                hgap(10.),
-                Widget::from(Button::new("Cancel").on_click({
-                    let presses = presses.clone();
-                    move || presses.update(|count| *count += 1)
-                })),
-                hgap(10.),
-                Widget::from(GhostButton::new("Help")),
-            ])
-            .into(),
-            gap(12.),
-            muted(format!("Pressed {} times", presses.get())),
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Start),
+        "Three buttons with visible labels.",
+        ui.stack([
+            ui.flow([
+                PrimaryButton::new("Save changes").on_click(press()).into(),
+                Button::new("Cancel").on_click(press()).into(),
+                GhostButton::new("Help").into(),
+            ]),
+            ui.fact("Presses", lab.presses.get().to_string()),
+        ]),
     );
 
-    let toggles = card(
+    let checked = lab.checked.clone();
+    let switched = lab.switched.clone();
+    let toggles = ui.section(
         "Checkbox and switch",
-        "State is exposed as checked / toggled.",
-        420.,
-        Column::new([
-            Widget::from(
-                Checkbox::new(lab.checked.get())
-                    .label("Send me product updates")
-                    .on_changed({
-                        let checked = lab.checked.clone();
-                        move |on| {
-                            checked.set(on);
-                        }
-                    }),
-            ),
-            gap(12.),
+        "Their state is exposed as checked and toggled.",
+        ui.stack([
+            Checkbox::new(checked.get())
+                .label("Send me product updates")
+                .on_changed(move |on| {
+                    checked.set(on);
+                })
+                .into(),
             Row::new([
-                Widget::from(Switch::new(lab.switched.get()).on_changed({
-                    let switched = lab.switched.clone();
-                    move |on| {
-                        switched.set(on);
-                    }
+                Widget::from(Switch::new(switched.get()).on_changed(move |on| {
+                    switched.set(on);
                 }))
                 .accessibility_label("Dark mode"),
-                hgap(12.),
-                body("Dark mode"),
+                ui.body("Dark mode").into(),
             ])
+            .spacing(12.)
             .into(),
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Start),
+        ]),
     );
 
-    let slider_card = card(
+    let level = lab.level.clone();
+    let slider_card = ui.section(
         "Slider",
-        "Numeric value, minimum and maximum are exposed.",
-        420.,
-        Column::new([
+        "Exposes its value and both ends of its range.",
+        ui.stack([
+            ui.fact("Volume", format!("{:.0}%", level.get() * 100.)),
             Widget::from(
                 slider::Root::new()
-                    .value(lab.level.get())
+                    .value(level.get())
                     .step(0.05)
-                    .on_value_change({
-                        let level = lab.level.clone();
-                        move |value| {
-                            level.set(value);
-                        }
+                    .on_value_change(move |value| {
+                        level.set(value);
                     }),
             )
             .accessibility_label("Volume"),
-            gap(8.),
-            muted(format!("Volume {:.0}%", lab.level.get() * 100.)),
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Start),
+        ]),
     );
 
-    let field = card(
+    let field = ui.section(
         "Text field",
-        "Label, value and selection are exposed.",
-        420.,
-        Widget::from(TextField::new(lab.name.clone()).placeholder("Your name"))
-            .accessibility_label("Your name"),
+        "Exposes its label, its value and the selection.",
+        Widget::from(
+            ui.field(&lab.name, &lab.name_focus)
+                .placeholder("Your name"),
+        )
+        .accessibility_label("Your name"),
     );
 
     page(
+        ui,
         "Semantics",
-        "Open DevTools > Semantics to inspect roles, labels, state and actions of these controls.",
+        "Inspect the roles, labels, state and actions of these controls in the Semantics tab.",
         vec![buttons, toggles, slider_card, field],
     )
 }

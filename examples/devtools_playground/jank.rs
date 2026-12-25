@@ -1,5 +1,6 @@
 //! Section 2: deliberate jank, rebuild storms and paint-only churn.
 use super::theme::*;
+use super::ui::{ROSE, TEAL, Ui};
 use incular::controls_prelude::{Checkbox, Switch};
 use incular::prelude::*;
 use incular::time::Instant;
@@ -47,7 +48,7 @@ const CELL: f32 = 26.;
 const SIDE: usize = 10;
 
 fn cell_color(index: usize, phase: f32) -> Color {
-    hue(phase + index as f32 / (SIDE * SIDE) as f32)
+    cycle(phase + index as f32 / (SIDE * SIDE) as f32)
 }
 
 fn storm_grid(phase: f32) -> Widget {
@@ -89,94 +90,79 @@ fn paint_grid(phase: f32) -> Widget {
     .into()
 }
 
-pub fn view(jank: &Jank) -> Widget {
+pub fn view(ui: &Ui, jank: &Jank) -> Widget {
+    let on = jank.simulate.get();
+    let toggle = jank.simulate.clone();
     let simulate = jank.simulate.clone();
-    let simulate_toggle = jank.simulate.clone();
-    let jank_card = card(
+    let janky = ticking(&jank.tick, false, move |value| {
+        let on = simulate.get();
+        if on {
+            std::hint::black_box(busy_wait(25));
+        }
+        Container::new()
+            .padding(EdgeInsets::all(12.))
+            .radius(8.)
+            .color(if on { ROSE } else { TEAL })
+            .child(on_tone(format!("Janky widget, phase {value:.2}")))
+            .into()
+    });
+    let jank_card = ui.section(
         "Simulate jank",
-        "Busy-loops about 25 ms inside the build of the widget below, every frame, while on.",
-        420.,
-        Column::new([
+        "Keeps the build of the widget below busy for about 25 ms in every frame.",
+        ui.stack([
             Row::new([
-                Widget::from(Switch::new(simulate.get()).on_changed(move |on| {
-                    simulate_toggle.set(on);
+                Widget::from(Switch::new(on).on_changed(move |on| {
+                    toggle.set(on);
                 }))
                 .accessibility_label("Simulate jank"),
-                hgap(12.),
-                body(if simulate.get() {
-                    "Jank is ON"
-                } else {
-                    "Jank is off"
-                }),
+                ui.body(if on { "Jank is on" } else { "Jank is off" })
+                    .into(),
             ])
+            .spacing(12.)
             .into(),
-            gap(14.),
-            ticking(&jank.tick, false, {
-                let simulate = jank.simulate.clone();
-                move |value| {
-                    if simulate.get() {
-                        std::hint::black_box(busy_wait(25));
-                    }
-                    Container::new()
-                        .padding(EdgeInsets::all(12.))
-                        .radius(10.)
-                        .color(if simulate.get() { ROSE } else { TEAL })
-                        .child(text(
-                            format!("janky widget · phase {value:.2}"),
-                            13.,
-                            FontWeight::W600,
-                            SURFACE,
-                        ))
-                        .into()
-                }
-            }),
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Start),
+            janky,
+        ]),
     );
 
     let mode = jank.mode.get();
     let choose = |label: &'static str, target: GridMode| {
         let signal = jank.mode.clone();
-        Widget::from(
-            Checkbox::new(mode == target)
-                .label(label)
-                .on_changed(move |on| {
-                    signal.set(if on { target } else { GridMode::Still });
-                }),
-        )
+        Checkbox::new(mode == target)
+            .label(label)
+            .on_changed(move |on| {
+                signal.set(if on { target } else { GridMode::Still });
+            })
+            .into()
     };
-    let grid = match mode {
-        GridMode::Still => storm_grid(0.),
-        GridMode::RebuildStorm => ticking(&jank.tick, false, storm_grid),
-        GridMode::RepaintOnly => ticking(&jank.tick, false, |phase| {
-            // The ticking wrapper rebuilds one stateful builder; the CustomPaint
-            // inside changes only its recorded colours.
-            paint_grid(phase)
-        }),
+    let (note, grid) = match mode {
+        GridMode::Still => ("Nothing changes", storm_grid(0.)),
+        GridMode::RebuildStorm => (
+            "100 cells are rebuilt in every frame",
+            ticking(&jank.tick, false, storm_grid),
+        ),
+        // The ticking wrapper rebuilds one stateful builder; the CustomPaint
+        // inside changes only its recorded colours.
+        GridMode::RepaintOnly => (
+            "One custom painter records again in every frame",
+            ticking(&jank.tick, false, paint_grid),
+        ),
     };
-    let grid_card = card(
-        "Rebuild storm / repaint only",
-        "Pick a mode, then turn on rebuild flashes or the repaint rainbow in DevTools Overlays.",
-        420.,
-        Column::new([
-            Row::new([
+    let grid_card = ui.section(
+        "Rebuild storm and repaint only",
+        "Pick a mode, then turn on rebuild flashes or the repaint rainbow in the DevTools overlays.",
+        ui.stack([
+            ui.flow([
                 choose("Rebuild storm", GridMode::RebuildStorm),
-                hgap(18.),
                 choose("Repaint only", GridMode::RepaintOnly),
-            ])
-            .into(),
-            gap(14.),
-            body(match mode {
-                GridMode::Still => "Still: nothing changes",
-                GridMode::RebuildStorm => "100 cells rebuilt every frame",
-                GridMode::RepaintOnly => "One custom painter re-recorded every frame",
-            }),
-            gap(10.),
-            grid,
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Start),
+            ]),
+            ui.muted(note).into(),
+            Align::new(Alignment::CENTER_LEFT, grid)
+                .height_factor(1.)
+                .into(),
+        ]),
     );
     page(
+        ui,
         "Jank lab",
         "Provoke slow frames, heavy rebuilds and paint-only changes on demand.",
         vec![jank_card, grid_card],

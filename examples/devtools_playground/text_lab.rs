@@ -1,6 +1,6 @@
 //! Section 6: text of several shapes for the text-cache diagnostics.
 use super::theme::*;
-use incular::controls_prelude::{TextArea, TextField};
+use super::ui::{Ui, style};
 use incular::prelude::*;
 use incular::text::TextEditingController;
 
@@ -13,77 +13,69 @@ move in the DevTools Rendering view, then settle back to hits.";
 pub struct TextLab {
     pub single: TextEditingController,
     pub multi: TextEditingController,
+    single_focus: FocusNode,
+    multi_focus: FocusNode,
 }
 
 impl TextLab {
     pub fn new() -> Self {
         Self {
-            single: TextEditingController::with_text("Type here"),
-            multi: TextEditingController::with_text("Multi-line\nnotes go here"),
+            single: TextEditingController::with_text("Harbor walk"),
+            multi: TextEditingController::with_text("Two lines\nof notes"),
+            single_focus: FocusNode::new(),
+            multi_focus: FocusNode::new(),
         }
     }
 }
 
-pub fn view(lab: &TextLab) -> Widget {
-    let paragraphs = card(
+pub fn view(ui: &Ui, lab: &TextLab) -> Widget {
+    let paragraphs = ui.section(
         "Paragraphs",
         "Several short blocks.",
-        420.,
-        Column::new([
-            body("The quick brown fox jumps over the lazy dog."),
-            gap(6.),
-            body("Pack my box with five dozen liquor jugs."),
-            gap(6.),
-            body("Sphinx of black quartz, judge my vow."),
-            gap(6.),
-            muted("Ligatures: office, affine, waffle. Numerals: 0123456789."),
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Start),
+        ui.stack([
+            ui.body("The quick brown fox jumps over the lazy dog.")
+                .into(),
+            ui.body("Pack my box with five dozen liquor jugs.").into(),
+            ui.body("Sphinx of black quartz, judge my vow.").into(),
+            ui.body("Ligatures: office, affine, waffle.").into(),
+        ]),
     );
-
-    let wrapping = card(
+    let wrapping = ui.section(
         "Long wrapping paragraph",
-        "Soft-wrapped inside a 380 px column.",
-        420.,
-        SizedBox::new().width(380.).child(
-            Text::new(LONG).style(
-                TextStyle::new()
-                    .font_size(14.)
-                    .line_height_multiplier(1.45)
-                    .color(INK),
-            ),
-        ),
+        "Wraps at the width of the card.",
+        ui.body(LONG),
     );
-
-    let sizes = card(
+    let ink = ui.colors.on_surface;
+    let sizes = ui.section(
         "Mixed font sizes",
         "Each size is its own cache entry.",
-        420.,
-        Column::new(
-            [11., 14., 18., 24., 32., 44.]
-                .into_iter()
-                .map(|size| text(format!("Size {size}"), size, FontWeight::W600, INK)),
-        )
+        Column::new([11., 14., 18., 24., 32., 44.].map(|size| {
+            Text::new(format!("Size {size}")).style(style(size, FontWeight::W600, ink))
+        }))
         .cross_axis_alignment(CrossAxisAlignment::Start),
     );
-
-    let fields = card(
+    let fields = ui.section(
         "Text fields",
-        "Editing re-lays out text on every keystroke.",
-        420.,
-        Column::new([
-            Widget::from(TextField::new(lab.single.clone()).placeholder("Single line"))
-                .accessibility_label("Playground text field"),
-            gap(10.),
-            Widget::from(TextArea::new(lab.multi.clone()).placeholder("Multi-line"))
-                .accessibility_label("Playground text area"),
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Stretch),
+        "Every key press lays out the text again.",
+        ui.stack([
+            Widget::from(
+                ui.field(&lab.single, &lab.single_focus)
+                    .placeholder("Single line"),
+            )
+            .accessibility_label("Playground text field"),
+            Widget::from(
+                ui.field(&lab.multi, &lab.multi_focus)
+                    .placeholder("Multi-line")
+                    .multiline(true)
+                    .size(Size::new(0., 96.)),
+            )
+            .accessibility_label("Playground text area"),
+        ]),
     );
-
     page(
+        ui,
         "Text",
-        "Shape, wrap and edit text, then read the text-cache hit rate in Rendering.",
+        "Shape, wrap and edit text, then read the hit rate of the text cache in Rendering.",
         vec![paragraphs, wrapping, sizes, fields],
     )
 }

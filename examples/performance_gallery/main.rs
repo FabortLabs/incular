@@ -16,7 +16,7 @@ use incular::prelude::*;
 use incular::time::Instant;
 use incular::widgets::StackFit;
 use incular::widgets::internal::{Effects, Key, PathView, ScrollView, TranslationController};
-use std::{cell::OnceCell, rc::Rc, time::Duration};
+use std::{cell::OnceCell, ops::Range, rc::Rc, time::Duration};
 use ui::{BLUE, ROSE, TEAL, TONES, Ui, icons};
 
 #[path = "../tests/support/mod.rs"]
@@ -140,12 +140,12 @@ const SCENARIOS: [Scenario; 15] = [
     ),
 ];
 
-/// The groups of the side bar and the first scenario of each.
-const GROUPS: [(&str, usize); 4] = [
-    ("Lists", 0),
-    ("Rendering", 3),
-    ("Interaction", 8),
-    ("Reconciliation", 12),
+/// The groups of the side bar and the scenarios in each.
+const GROUPS: [(&str, Range<usize>); 4] = [
+    ("Lists", 0..3),
+    ("Rendering", 3..8),
+    ("Interaction", 8..12),
+    ("Reconciliation", 12..15),
 ];
 
 /// The state of every workload, kept while another one is mounted.
@@ -254,112 +254,22 @@ fn page(ui: &Ui, scenario: &Signal<usize>, workloads: &Workloads, cx: &BuildCont
     ])
     .fit(StackFit::Expand);
 
-    if ui.compact {
-        return ui.app(Column::new([
-            Widget::from(Padding::symmetric(0., 8., strip(ui, selected, scenario))),
-            ui.divider(),
-            Expanded::new(workload).into(),
-        ]));
-    }
-    let sidebar =
-        Container::new()
-            .width(232.)
-            .color(ui.colors.surface)
-            .child(SingleChildScrollView::new(navigation(
-                ui, selected, scenario,
-            )));
-    ui.app(
-        Row::new([
-            Widget::from(sidebar),
-            Container::new()
-                .width(1.)
-                .color(ui.colors.outline_variant)
-                .into(),
-            Expanded::new(workload).into(),
-        ])
-        .cross_axis_alignment(CrossAxisAlignment::Stretch),
-    )
+    ui.shell(navigation(ui, selected, scenario), workload)
 }
 
 /// The scenarios in groups, for the side bar.
 pub(crate) fn navigation(ui: &Ui, selected: usize, scenario: &Signal<usize>) -> Widget {
-    let mut lines = vec![Widget::from(Padding::symmetric(
-        10.,
-        6.,
-        ui.title("Performance gallery"),
-    ))];
-    for index in 0..SCENARIOS.len() {
-        if let Some((group, _)) = GROUPS.iter().find(|(_, first)| *first == index) {
-            lines.push(Padding::new(EdgeInsets::only(10., 10., 10., 4.), ui.label(*group)).into());
-        }
-        lines.push(entry(ui, index, selected, scenario));
-    }
-    Padding::symmetric(
-        10.,
-        12.,
-        Column::new(lines)
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch),
-    )
-    .into()
-}
-
-/// The scenarios in one line, for a phone.
-fn strip(ui: &Ui, selected: usize, scenario: &Signal<usize>) -> Widget {
-    let entries = (0..SCENARIOS.len()).map(|index| entry(ui, index, selected, scenario));
-    SingleChildScrollView::new(Padding::symmetric(
-        12.,
-        0.,
-        Row::new(entries).main_axis_size(MainAxisSize::Min),
-    ))
-    .scroll_direction(Axis::Horizontal)
-    .into()
-}
-
-fn entry(ui: &Ui, index: usize, selected: usize, scenario: &Signal<usize>) -> Widget {
-    let active = index == selected;
-    let label = SCENARIOS[index].label;
-    let (fill, ink) = if active {
-        (ui.colors.primary_container, ui.colors.on_primary_container)
-    } else {
-        (Color::TRANSPARENT, ui.colors.on_surface)
-    };
-    let icon = if active {
-        ink
-    } else {
-        ui.colors.on_surface_variant
-    };
-    let line = Row::new([
-        icons::icon(SCENARIOS[index].icon, 16., icon),
-        ui.text(label, 14., FontWeight::W400, ink).into(),
-    ])
-    .main_axis_size(if ui.compact {
-        MainAxisSize::Min
-    } else {
-        MainAxisSize::Max
-    })
-    .spacing(10.);
-    let face = Container::new()
-        .height(30.)
-        .padding(EdgeInsets::symmetric(10., 0.))
-        .decoration(
-            BoxDecoration::new()
-                .color(fill)
-                .border_radius(BorderRadius::circular(6.)),
-        )
-        .child(line);
-    let scenario = scenario.clone();
-    let select = Rc::new(move || {
-        scenario.set(index);
+    let groups = GROUPS.map(|(group, range)| {
+        let items = range.map(|index| {
+            let Scenario { icon, label, .. } = SCENARIOS[index];
+            let scenario = scenario.clone();
+            ui.nav_item(icon, label, index == selected, move || {
+                scenario.set(index);
+            })
+        });
+        (group, items.collect())
     });
-    let tap = select.clone();
-    Semantics::new(GestureDetector::new(face).on_tap(move || tap()))
-        .button(true)
-        .selected(active)
-        .label(label)
-        .enabled(true)
-        .on_tap(move || select())
-        .into()
+    ui.side("Performance gallery", groups)
 }
 
 pub(crate) fn scenario_view(
@@ -429,7 +339,6 @@ fn scrolling(controller: ScrollController, children: impl IntoIterator<Item = Wi
                 .spacing(6.),
         ),
     )
-    .into()
 }
 
 /// A button over the workload that it changes.
