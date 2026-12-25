@@ -841,7 +841,20 @@ pub fn run(
         command.args(["-s", &device.serial]);
         command
     };
-    process::run(adb().arg("install").arg("-r").arg(apk))?;
+    let install = || process::output(adb().arg("install").arg("-r").arg(apk));
+    if let Err(error) = install() {
+        // Android keeps an app to the key it was first signed with, and every
+        // computer has a debug key of its own.
+        if !format!("{error:#}").contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+            return Err(error);
+        }
+        eprintln!(
+            "note: the device has a copy of {id} signed with another key; uninstalling it, with \
+             its data"
+        );
+        process::run(adb().args(["uninstall", id]))?;
+        install()?;
+    }
     // Only this launch's lines in the log.
     process::run(adb().args(["logcat", "-c"]))?;
     process::run(adb().args([
