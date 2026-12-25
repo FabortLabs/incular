@@ -1109,6 +1109,7 @@ pub enum RenderKind {
         pressed_color: Option<Color>,
         focused_color: Option<Color>,
         disabled_color: Option<Color>,
+        border_radius: CornerRadii,
         enabled: bool,
         focusable_when_disabled: bool,
     },
@@ -2571,10 +2572,10 @@ pub struct WidgetTree {
     /// open popups does not allocate them again.
     transient_scratch: TransientScratch,
     detached_overlay_compositor: Option<Box<retained::DetachedOverlayCompositor>>,
-    recursion_diagnostics: RecursionDiagnostics,
     /// Frame tickers whose subtree paints above the page
     /// ([`FrameTick::is_raised`]).
     raised: Vec<ElementId>,
+    recursion_diagnostics: RecursionDiagnostics,
     tracked: TrackedElements,
     /// Runtime-only focus attachments; a standalone WidgetTree keeps its
     /// direct FocusNode behavior.

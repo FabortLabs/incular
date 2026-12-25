@@ -839,6 +839,7 @@ impl PartialEq for ButtonSpec {
             && self.pressed_color == other.pressed_color
             && self.focused_color == other.focused_color
             && self.disabled_color == other.disabled_color
+            && self.border_radius == other.border_radius
             && self.enabled == other.enabled
             && self.focusable_when_disabled == other.focusable_when_disabled
             && self.autofocus == other.autofocus

@@ -800,6 +800,7 @@ impl Widget {
                 pressed_color: None,
                 focused_color: None,
                 disabled_color: None,
+                border_radius: CornerRadii::uniform(4.),
                 enabled: true,
                 focusable_when_disabled: false,
                 autofocus: false,
@@ -832,6 +833,11 @@ impl Widget {
                 } else {
                     Some(surface.label)
                 };
+                let content = if surface.padding == EdgeInsets::ZERO {
+                    content
+                } else {
+                    Self::padding(surface.padding, content)
+                };
                 (content, semantic_label)
             }
             None => {
@@ -853,6 +859,7 @@ impl Widget {
                 pressed_color: surface.pressed_color,
                 focused_color: surface.focused_color,
                 disabled_color: surface.disabled_color,
+                border_radius: surface.border_radius,
                 enabled: surface.enabled,
                 focusable_when_disabled: surface.focusable_when_disabled,
                 autofocus: surface.autofocus,

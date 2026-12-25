@@ -162,6 +162,7 @@ impl WidgetTree {
                 pressed_color,
                 focused_color,
                 disabled_color,
+                border_radius,
                 enabled,
                 ..
             } => {
@@ -190,7 +191,10 @@ impl WidgetTree {
                 .unwrap_or(color);
                 if base.alpha > 0 {
                     cache.push(PaintCommand::RRect {
-                        rrect: RRect::uniform(Rect::from_origin_size(Offset::ZERO, size), 4.),
+                        rrect: RRect::new(
+                            Rect::from_origin_size(Offset::ZERO, size),
+                            border_radius,
+                        ),
                         brush: base.into(),
                     });
                 }

@@ -692,6 +692,7 @@ pub struct ButtonSpec {
     pub(crate) pressed_color: Option<Color>,
     pub(crate) focused_color: Option<Color>,
     pub(crate) disabled_color: Option<Color>,
+    pub(crate) border_radius: CornerRadii,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
     pub(crate) autofocus: bool,

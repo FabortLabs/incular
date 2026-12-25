@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular-material`):** `RawMaterialButton::padding` pads the
+  child as well, as in Flutter, not only a label. Drop the padding where it
+  had no effect.
+- `RawMaterialButton::border_radius` rounds the fill, the hover and pressed
+  overlays and the focus ring.
 - An item dragged with `reorder_item` or `draggable` paints above everything
   on the page and outside the clip of the list it came from until it has
   settled, as Flutter's drag feedback does. Later items used to cover it, and

@@ -112,6 +112,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             pressed_color: spec.pressed_color,
             focused_color: spec.focused_color,
             disabled_color: spec.disabled_color,
+            border_radius: spec.border_radius,
             enabled: spec.enabled,
             focusable_when_disabled: spec.focusable_when_disabled,
         },

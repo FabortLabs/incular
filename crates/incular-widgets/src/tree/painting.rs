@@ -2912,16 +2912,18 @@ impl WidgetTree {
                     &mut picture,
                 );
                 foreground_bounds = painted_bounds(picture.commands(), size);
-            } else if let Some(focus_ring) = focus_ring {
+            } else if let Some(focus_ring) = focus_ring
+                && let RenderKind::Button { border_radius, .. } = *kind
+            {
                 let inset = 1.0;
                 let ring_size = Size::new(
                     (size.width - 2. * inset).max(0.),
                     (size.height - 2. * inset).max(0.),
                 );
                 picture.push(PaintCommand::Border {
-                    rrect: RRect::uniform(
+                    rrect: RRect::new(
                         Rect::from_origin_size(Offset::new(inset, inset), ring_size),
-                        4.,
+                        border_radius,
                     ),
                     border: Border::new(2.0, focus_ring),
                 });

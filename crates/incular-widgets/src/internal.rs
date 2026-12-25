@@ -9,6 +9,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular_config::EdgeInsets;
 use incular_core::{Color, Size};
+use incular_rendering::CornerRadii;
 use incular_text::TextStyle;
 
 pub use crate::environment::ContentSensitivityDelivery;
@@ -325,6 +326,7 @@ pub struct ActionSurface {
     pub(crate) pressed_color: Option<Color>,
     pub(crate) focused_color: Option<Color>,
     pub(crate) disabled_color: Option<Color>,
+    pub(crate) border_radius: CornerRadii,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
     pub(crate) autofocus: bool,
@@ -350,6 +352,7 @@ impl ActionSurface {
             pressed_color: None,
             focused_color: None,
             disabled_color: None,
+            border_radius: CornerRadii::uniform(4.),
             enabled: true,
             focusable_when_disabled: false,
             autofocus: false,
@@ -444,6 +447,14 @@ impl ActionSurface {
         self
     }
 
+    /// The corners of the fill, of the hover and pressed overlays and of the
+    /// focus ring. Defaults to a radius of 4.
+    #[must_use]
+    pub fn border_radius(mut self, border_radius: crate::BorderRadius) -> Self {
+        self.border_radius = border_radius.to_corner_radii();
+        self
+    }
+
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -476,6 +487,7 @@ impl ActionSurface {
         self
     }
 
+    /// Space around the label or the child.
     #[must_use]
     pub fn padding(mut self, padding: EdgeInsets) -> Self {
         self.padding = padding;
