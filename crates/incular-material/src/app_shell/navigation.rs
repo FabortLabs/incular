@@ -1,8 +1,9 @@
 use crate::TextButton;
 use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
-use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment};
-use incular_controls::{ControlTheme, current_control_theme};
+use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize};
+use incular_controls::{ButtonStyle, ControlTheme, current_control_theme};
 use incular_core::Color;
+use incular_text::{TextAlign, TextStyle};
 use incular_widgets::{Column, Container, Row, Text, Widget};
 use std::rc::Rc;
 use typed_builder::TypedBuilder;
@@ -194,17 +195,31 @@ impl NavigationRail {
                     .unwrap_or(theme.colors.foreground_muted)
             };
             let content: Widget = if show_label {
-                Row::new([
-                    icon,
-                    Text::new(item.label.clone()).color(label_color).into(),
-                ])
-                .spacing(10.0)
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .into()
+                let label = Text::new(item.label.clone()).color(label_color);
+                if self.extended {
+                    Row::new([icon, label.into()])
+                        .spacing(10.0)
+                        .cross_axis_alignment(CrossAxisAlignment::Center)
+                        .into()
+                } else {
+                    // `_RailDestination` stacks the label (`labelMedium`,
+                    // 12 px) under the icon; only an extended rail puts them
+                    // side by side.
+                    let style = TextStyle::new().font_size(12.0).color(label_color);
+                    Column::new([icon, label.style(style).align(TextAlign::Center).into()])
+                        .spacing(4.0)
+                        .main_axis_size(MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Center)
+                        .into()
+                }
             } else {
                 icon
             };
             let mut button = TextButton::with_child(content).enabled(item.enabled);
+            if !self.extended {
+                // The label may use the width between the rail's insets.
+                button = button.style(ButtonStyle::new().padding(EdgeInsets::symmetric(0.0, 8.0)));
+            }
             if item.enabled
                 && let Some(callback) = self.on_destination_selected.clone()
             {

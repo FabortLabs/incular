@@ -160,6 +160,31 @@ fn an_input_without_a_border_is_underlined() {
 }
 
 #[test]
+fn a_rail_stacks_its_labels_under_the_icons() {
+    use incular_material::{
+        NavigationRail, NavigationRailDestination, NavigationRailLabelType as Labels,
+    };
+    for labels in [Labels::All, Labels::Selected] {
+        let icon = || ControlIcon::Plus.icon();
+        let painted = painted(
+            NavigationRail::new([
+                NavigationRailDestination::new(icon(), "Account"),
+                NavigationRailDestination::new(icon(), "Saved"),
+            ])
+            .label_type(labels),
+        );
+        let (_, text) = one(&painted, Kind::Text);
+        let (_, icon) = one(&painted, Kind::Icon);
+        assert!(bottom(icon) < text.origin.y + 4., "{painted:?}");
+        let center = |rect: Rect| rect.origin.x + rect.size.width / 2.;
+        assert!((center(icon) - 40.).abs() < 1., "{painted:?}");
+        assert!((center(text) - 40.).abs() < 1., "{painted:?}");
+        let labels_shown = painted.iter().filter(|(k, ..)| *k == Kind::Text).count();
+        assert_eq!(labels_shown, if labels == Labels::All { 2 } else { 1 });
+    }
+}
+
+#[test]
 fn buttons_with_an_icon_are_as_wide_as_their_content() {
     use incular_material::{FilledButton, FloatingActionButton};
     let icon = || ControlIcon::Plus.icon();

@@ -24,6 +24,9 @@ a version and date when publishing.
   `FloatingActionButton::extended_with_icon` and the rest) are as wide as
   their content instead of filling the width they are offered.
 
+- `NavigationRail` stacks each label under its icon unless it is extended, so
+  labels fit an 80 px rail.
+
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
   open each kind: a dialog with a parent is modal and centered on it (a
