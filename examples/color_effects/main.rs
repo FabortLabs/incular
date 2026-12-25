@@ -1,200 +1,179 @@
-//! Color-matrix, blend-mode, and ordered effect-chain showcase.
-use incular::material::RawMaterialButton;
+//! Color filters, blend modes, and why the order of effects matters, all on
+//! one generated picture.
+
+use incular::material::FilledButton;
 use incular::prelude::*;
 use incular::time::Instant;
 use incular::widgets::internal::{Blend, ColorFilterController, Effects};
 use std::{cell::Cell, rc::Rc, time::Duration};
-
-fn gradient() -> LinearGradient {
-    LinearGradient {
-        start: Offset::ZERO,
-        end: Offset::new(220., 0.),
-        stops: GradientStops::new(vec![
-            GradientStop {
-                offset: 0.,
-                color: Color::rgba(70, 125, 230, 230),
-            },
-            GradientStop {
-                offset: 0.5,
-                color: Color::rgba(220, 80, 170, 190),
-            },
-            GradientStop {
-                offset: 1.,
-                color: Color::rgba(55, 205, 180, 210),
-            },
-        ]),
-        tile_mode: Default::default(),
-    }
-}
-
-fn card(label: &str, brush: impl Into<Brush>) -> Widget {
-    DecoratedBox::new(Text::new(label).color(Color::WHITE))
-        .size(Size::new(170., 62.))
-        .background(brush)
-        .radius(10.)
-        .into()
-}
-
-// Local ember palette.
-const DEMO_CANVAS: Color = Color::rgba(30, 27, 25, 255);
-const DEMO_TEXT: Color = Color::rgba(251, 243, 227, 255);
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
+
+const PICTURE: Size = Size {
+    width: 142.0,
+    height: 96.0,
+};
 
 fn main() {
-    let saturation = ColorFilterController::new(ColorFilter::saturate(0.));
-    let animate_target = Rc::new(Cell::new(false));
-    let image = ImageHandle::from_rgba8(
-        2,
-        2,
-        [
-            255, 220, 80, 220, 40, 60, 110, 170, 40, 60, 110, 120, 255, 100, 100, 220,
-        ],
-    )
-    .expect("generated transparent image");
+    let picture = sunset();
+    let saturation = ColorFilterController::new(ColorFilter::saturate(0.0));
+    let colorful = Rc::new(Cell::new(false));
 
-    let app = Application::new(move |_| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                let saturation_for_button = saturation.clone();
-                let animate_target_for_button = animate_target.clone();
-                Widget::from(Column::new(Vec::<Widget>::from([
-                    Text::new("Incular Color Effects")
-                        .style(TextStyle {
-                            inherit: false,
-                            size: 28.,
-                            color: Color::rgba(255, 230, 165, 255),
-                            ..TextStyle::default()
-                        })
-                        .into(),
-                    Text::new("Straight-RGBA color matrices over premultiplied retained textures")
-                        .color(DEMO_TEXT)
-                        .into(),
-                    Wrap::new(Vec::<Widget>::from([
-                        card("Original", Color::rgba(70, 125, 230, 255)),
-                        ColorFiltered::new(
-                            ColorFilter::grayscale(1.),
-                            card("Grayscale", Color::rgba(70, 190, 180, 255)),
-                        )
-                        .into(),
-                        ColorFiltered::new(
-                            ColorFilter::sepia(1.),
-                            card("Sepia", Color::rgba(230, 120, 80, 255)),
-                        )
-                        .into(),
-                    ]))
-                    .spacing(8.)
-                    .run_spacing(8.)
-                    .into(),
-                    Wrap::new(Vec::<Widget>::from([
-                        ColorFiltered::controlled(
-                            saturation.clone(),
-                            card("Animated saturation", Color::rgba(220, 90, 170, 255)),
-                        )
-                        .into(),
-                        ColorFiltered::new(
-                            ColorFilter::contrast(1.8),
-                            card("High contrast", Color::rgba(100, 170, 230, 255)),
-                        )
-                        .into(),
-                    ]))
-                    .spacing(8.)
-                    .run_spacing(8.)
-                    .into(),
-                    Text::new("Blend modes: overlapping transparent groups")
-                        .color(DEMO_TEXT)
-                        .into(),
-                    // Each card starts under the end of the one before it.
-                    SizedBox::new()
-                        .width(326.)
-                        .height(62.)
-                        .child(Stack::new([
-                            Widget::from(
-                                Positioned::new(card("Destination", Color::rgba(240, 80, 80, 230)))
-                                    .left(0.),
-                            ),
-                            Positioned::new(Blend::new(
-                                BlendMode::Multiply,
-                                card("Multiply", Color::rgba(80, 120, 240, 190)),
-                            ))
-                            .left(78.)
-                            .into(),
-                            Positioned::new(Blend::new(
-                                BlendMode::Screen,
-                                card("Screen", Color::rgba(80, 230, 180, 170)),
-                            ))
-                            .left(156.)
-                            .into(),
-                        ]))
-                        .into(),
-                    Wrap::new(Vec::<Widget>::from([
-                        Image::new(image.clone())
-                            .width(70.)
-                            .height(70.)
-                            .fit(BoxFit::Fill)
-                            .into(),
-                        Blend::new(
-                            BlendMode::Overlay,
-                            card("Overlay", Color::rgba(250, 180, 70, 180)),
-                        )
-                        .into(),
-                        Blend::new(
-                            BlendMode::Difference,
-                            card("Difference", Color::rgba(90, 220, 240, 180)),
-                        )
-                        .into(),
-                    ]))
-                    .spacing(8.)
-                    .run_spacing(8.)
-                    .into(),
-                    Text::new("Effect ordering: blur → grayscale versus grayscale → blur")
-                        .color(DEMO_TEXT)
-                        .into(),
-                    Wrap::new(Vec::<Widget>::from([
-                        Effects::new(card("blur then grayscale", gradient()))
-                            .blur(5.)
-                            .color_filter(ColorFilter::grayscale(1.))
-                            .build(),
-                        Effects::new(card("grayscale then blur", gradient()))
-                            .color_filter(ColorFilter::grayscale(1.))
-                            .blur(5.)
-                            .build(),
-                    ]))
-                    .spacing(8.)
-                    .run_spacing(8.)
-                    .into(),
-                    RawMaterialButton::new("Animate saturation")
-                        .on_press(move || {
-                            let target = if animate_target_for_button.get() {
-                                0.
-                            } else {
-                                1.
-                            };
-                            animate_target_for_button.set(!animate_target_for_button.get());
-                            saturation_for_button.animate_to(
-                                ColorFilter::saturate(target),
-                                Duration::from_millis(700),
-                                Instant::now(),
-                            );
-                        })
-                        .into(),
-                ])))
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::TOP_LEFT)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    SingleChildScrollView::new(content),
-                ))
-                .into()
+    let mut options = WindowOptions::new("Color effects");
+    options.initial_logical_size = Size::new(880.0, 860.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        let photo = || {
+            Image::new(picture.clone())
+                .width(PICTURE.width)
+                .height(PICTURE.height)
+                .fit(BoxFit::Fill)
         };
-        Directionality::new(TextDirection::Ltr, root).into()
+        let filtered = |name: &str, filter| tile(&ui, name, ColorFiltered::new(filter, photo()));
+        let blended = |name: &str, mode| {
+            let disc = DecoratedBox::new(SizedBox::from_size(Size::new(64.0, 64.0)))
+                .background(Color::rgba(64, 132, 255, 230))
+                .radius(32.0);
+            let picture = Stack::aligned(
+                Alignment::CENTER,
+                [photo().into(), Widget::from(Blend::new(mode, disc))],
+            );
+            tile(&ui, name, picture)
+        };
+        let animate = {
+            let (saturation, colorful) = (saturation.clone(), colorful.clone());
+            move || {
+                colorful.set(!colorful.get());
+                saturation.animate_to(
+                    ColorFilter::saturate(if colorful.get() { 1.0 } else { 0.0 }),
+                    Duration::from_millis(700),
+                    Instant::now(),
+                );
+            }
+        };
+        ui.page(
+            "Color effects",
+            "The GPU filters and blends finished layers; the widgets below stay the same.",
+            [
+                ui.section(
+                    "Color filters",
+                    "Each filter is a color matrix over everything its child paints.",
+                    ui.stack([
+                        tiles([
+                            tile(&ui, "Original", photo()),
+                            filtered("Grayscale", ColorFilter::grayscale(1.0)),
+                            filtered("Sepia", ColorFilter::sepia(1.0)),
+                            filtered("High contrast", ColorFilter::contrast(1.8)),
+                            tile(
+                                &ui,
+                                "Animated saturation",
+                                ColorFiltered::controlled(saturation.clone(), photo()),
+                            ),
+                        ]),
+                        ui.flow([FilledButton::new("Animate saturation")
+                            .on_click(animate)
+                            .into()]),
+                    ]),
+                ),
+                ui.section(
+                    "Blend modes",
+                    "The same blue disc, mixed with the picture below it.",
+                    tiles([
+                        blended("Source over", BlendMode::SrcOver),
+                        blended("Multiply", BlendMode::Multiply),
+                        blended("Screen", BlendMode::Screen),
+                        blended("Overlay", BlendMode::Overlay),
+                        blended("Difference", BlendMode::Difference),
+                    ]),
+                ),
+                ui.section(
+                    "Order of effects",
+                    "Contrast before the blur keeps hard shapes; after it, it sharpens the haze.",
+                    tiles([
+                        tile(
+                            &ui,
+                            "Contrast, then blur",
+                            Effects::new(photo())
+                                .color_filter(ColorFilter::contrast(4.0))
+                                .blur(5.0)
+                                .build(),
+                        ),
+                        tile(
+                            &ui,
+                            "Blur, then contrast",
+                            Effects::new(photo())
+                                .blur(5.0)
+                                .color_filter(ColorFilter::contrast(4.0))
+                                .build(),
+                        ),
+                    ]),
+                ),
+            ],
+        )
     })
     .expect("valid color effects application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native color effects application");
+}
+
+fn tiles<const N: usize>(tiles: [Widget; N]) -> Widget {
+    Wrap::new(tiles).spacing(16.0).run_spacing(16.0).into()
+}
+
+/// A picture with rounded corners and its name below.
+fn tile(ui: &Ui, name: &str, picture: impl Into<Widget>) -> Widget {
+    SizedBox::new()
+        .width(PICTURE.width)
+        .child(
+            Column::new([
+                Widget::from(ClipRRect::new(8.0, picture)),
+                ui.label(name).into(),
+            ])
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(6.0),
+        )
+        .into()
+}
+
+/// A sun over three ridges, drawn at three pixels per logical one.
+fn sunset() -> ImageHandle {
+    let (width, height) = (PICTURE.width as u32 * 3, PICTURE.height as u32 * 3);
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let (u, v) = (x as f32 / width as f32, y as f32 / height as f32);
+            let color = sunset_color(u, v);
+            pixels.extend_from_slice(&[color.red, color.green, color.blue, 255]);
+        }
+    }
+    ImageHandle::from_rgba8(width, height, pixels).expect("a full pixel buffer")
+}
+
+fn sunset_color(u: f32, v: f32) -> Color {
+    let ridge = |base: f32, height: f32, waves: f32, start: f32| {
+        base - height * ((u * waves + start).sin() * 0.7 + (u * waves * 2.3 + start).sin() * 0.3)
+    };
+    if v > ridge(0.88, 0.07, 5.0, 2.4) {
+        return Color::rgba(38, 32, 66, 255);
+    }
+    if v > ridge(0.74, 0.08, 6.0, 0.6) {
+        return Color::rgba(92, 52, 104, 255);
+    }
+    if v > ridge(0.6, 0.06, 4.0, 4.0) {
+        return Color::rgba(168, 76, 116, 255);
+    }
+    let distance = ((u - 0.68) * 1.5).hypot(v - 0.36);
+    if distance < 0.13 {
+        return Color::rgba(255, 238, 190, 255);
+    }
+    let sky = Color::rgba(64, 86, 168, 255).lerp(&Color::rgba(252, 160, 106, 255), v / 0.62);
+    let glow = (1.0 - (distance - 0.13) / 0.4).clamp(0.0, 1.0);
+    sky.lerp(&Color::rgba(255, 214, 150, 255), glow * glow * 0.8)
 }

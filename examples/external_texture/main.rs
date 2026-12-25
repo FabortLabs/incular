@@ -7,11 +7,12 @@ use std::sync::{
 };
 
 use incular::{
-    controls_prelude::Button,
+    material::FilledButton,
     platform::PhysicalSize,
     prelude::*,
     wgpu::{GpuDevice, GpuTexture, GpuTextureSource, external_texture},
 };
+use ui::Ui;
 
 const SHADER: &str = "
 @group(0) @binding(0) var<uniform> time: vec4<f32>;
@@ -29,8 +30,10 @@ struct Out {
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> {
     let p = input.uv * 6. - 3.;
     let t = time.x;
-    let v = sin(p.x + t) + sin(p.y * 1.3 - t * 0.7) + sin(length(p) * 2. - t * 1.6);
-    return vec4<f32>(0.5 + 0.5 * cos(vec3<f32>(0., 2.1, 4.2) + v), 1.);
+    let ring = sqrt(dot(p, p) + 0.4);
+    let v = (sin(p.x + t) + sin(p.y * 1.3 - t * 0.7) + sin(ring * 2. - t * 1.6)) / 6. + 0.5;
+    let deep = mix(vec3<f32>(0.07, 0.10, 0.32), vec3<f32>(0.20, 0.42, 0.95), smoothstep(0., 0.55, v));
+    return vec4<f32>(mix(deep, vec3<f32>(0.62, 0.96, 0.86), smoothstep(0.5, 1., v)), 1.);
 }
 ";
 
@@ -173,13 +176,13 @@ impl GpuTextureSource for Plasma {
 }
 
 const PLASMA: u64 = 1;
-const DEMO_CANVAS: Color = Color::rgba(18, 18, 26, 255);
-const DEMO_TEXT: Color = Color::rgba(240, 238, 250, 255);
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
 fn main() {
     let textures = TextureRegistry::new();
@@ -196,33 +199,46 @@ fn main() {
     });
     ticker.start();
     let frozen = Signal::new(false);
-    let app = Application::new(move |_| -> Widget {
+
+    let mut options = WindowOptions::new("External texture");
+    options.initial_logical_size = Size::new(800.0, 740.0);
+    let app = Application::new_with_options(options, move |cx| {
         // Held here because `main` returns while the page keeps running.
         let _ = &ticker;
+        let ui = Ui::new(cx);
         let freeze = frozen.get();
         let toggle = frozen.clone();
-        let content = Column::new(Vec::<Widget>::from([
-            Text::new("A wgpu pass in a Texture widget").into(),
-            SizedBox::new()
-                .width(480.)
-                .height(270.)
-                .child(ClipRRect::new(24., Texture::new(PLASMA).freeze(freeze)))
-                .into(),
-            Button::new(if freeze { "Resume" } else { "Freeze" })
-                .on_click(move || toggle.update(|frozen| *frozen = !*frozen))
-                .into(),
-        ]))
-        .spacing(16.)
-        .cross_axis_alignment(CrossAxisAlignment::Start);
-        let root = Container::new()
-            .background(DEMO_CANVAS)
-            .padding(EdgeInsets::all(24.))
-            .alignment(Alignment::TOP_LEFT)
-            .child(DefaultTextStyle::new(
-                TextStyle::new().color(DEMO_TEXT),
-                content,
-            ));
-        Directionality::new(TextDirection::Ltr, textures.scope(root)).into()
+        let plasma = AspectRatio::new(
+            16.0 / 9.0,
+            ClipRRect::new(8.0, Texture::new(PLASMA).freeze(freeze)),
+        );
+        let label = if freeze { "Resume" } else { "Freeze" };
+        let state = if freeze {
+            ui.tag("Frozen", ui.colors.on_surface_variant)
+        } else {
+            ui.tag("Live", ui::GREEN)
+        };
+        let page = ui.page(
+            "External texture",
+            "Your own wgpu render pass inside the widget tree.",
+            [ui.section(
+                "Plasma",
+                "A shader on the renderer's own device, drawn once per display frame. \
+                 No pixels pass through the CPU and no widget rebuilds.",
+                ui.stack([
+                    plasma.into(),
+                    Row::new([
+                        FilledButton::new(label)
+                            .on_click(move || toggle.update(|frozen| *frozen = !*frozen))
+                            .into(),
+                        state,
+                    ])
+                    .spacing(12.0)
+                    .into(),
+                ]),
+            )],
+        );
+        textures.scope(page).into()
     })
     .expect("valid application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);

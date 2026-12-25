@@ -1,165 +1,137 @@
-//! Retained offscreen group-opacity showcase.
-use incular::material::RawMaterialButton;
+//! `Opacity` fades a whole group at once: what overlaps inside it stays
+//! solid, groups nest, and a controller fades cached content on the GPU.
+
+use incular::material::FilledButton;
 use incular::prelude::*;
 use incular::time::Instant;
-use incular::widgets::internal::icons;
-use incular::widgets::internal::{OpacityController, TranslationController};
+use incular::widgets::internal::OpacityController;
 use std::{cell::Cell, rc::Rc, time::Duration};
-
-fn stops(colors: &[(f32, Color)]) -> GradientStops {
-    GradientStops::new(
-        colors
-            .iter()
-            .map(|&(offset, color)| GradientStop { offset, color })
-            .collect(),
-    )
-}
-
-// Local lagoon palette.
-const DEMO_CANVAS: Color = Color::rgba(14, 32, 33, 255);
-const DEMO_TEXT: Color = Color::rgba(235, 247, 236, 255);
+use ui::{Ui, icons};
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
 fn main() {
-    let overlap_translation = TranslationController::new();
-    overlap_translation.set_offset(Offset::new(-80., 0.));
-
     let fade = OpacityController::new();
-    let fade_button_controller = fade.clone();
-    let fade_target = Rc::new(Cell::new(false));
-    let fade_target_button = fade_target.clone();
+    let faded = Rc::new(Cell::new(false));
 
-    let rainbow = LinearGradient {
-        start: Offset::ZERO,
-        end: Offset::new(330., 0.),
-        stops: stops(&[
-            (0., Color::rgba(70, 125, 230, 255)),
-            (0.5, Color::rgba(180, 90, 220, 255)),
-            (1., Color::rgba(45, 195, 180, 255)),
-        ]),
-        tile_mode: Default::default(),
-    };
-    let image = ImageHandle::from_rgba8(
-        2,
-        2,
-        [
-            255, 220, 80, 255, 40, 60, 110, 180, 40, 60, 110, 180, 255, 100, 100, 255,
-        ],
-    )
-    .expect("valid generated image");
-
-    let app = Application::new(move |_| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                let fade_controller = fade.clone();
-                let fade_button_controller = fade_button_controller.clone();
-                let fade_target_button = fade_target_button.clone();
-                Widget::from(Column::new(Vec::<Widget>::from([
-                    Text::new("Incular Group Opacity")
-                        .style(TextStyle {
-                            inherit: false,
-                            size: 28.,
-                            color: Color::rgba(255, 230, 165, 255),
-                            ..TextStyle::default()
-                        })
-                        .into(),
-                    Text::new("Correct isolated opacity: overlapping children are composited once")
-                        .color(DEMO_TEXT)
-                        .into(),
-                    Opacity::new(
-                        0.5,
-                        Widget::from(Row::new(Vec::<Widget>::from([
-                            Widget::box_(Size::new(170., 90.), Color::rgba(235, 65, 70, 255)),
-                            Widget::translate(
-                                overlap_translation.clone(),
-                                Widget::box_(Size::new(170., 90.), Color::rgba(55, 100, 235, 255)),
-                            ),
-                        ]))),
-                    )
-                    .into(),
-                    Text::new("Nested opacity: outer 0.6 × inner 0.5")
-                        .color(DEMO_TEXT)
-                        .into(),
-                    Opacity::new(
-                        0.6,
-                        Widget::from(Column::new(Vec::<Widget>::from([
-                            DecoratedBox::new(Widget::box_(
-                                Size::new(330., 42.),
-                                Color::rgba(240, 170, 60, 255),
-                            ))
-                            .radius(8.)
-                            .into(),
-                            Opacity::new(
-                                0.5,
-                                DecoratedBox::new(Widget::box_(
-                                    Size::new(240., 42.),
-                                    Color::rgba(80, 210, 180, 255),
-                                ))
-                                .radius(8.),
-                            )
-                            .into(),
-                        ]))),
-                    )
-                    .into(),
-                    Text::new("Cached content fade: text, image, gradient, and path")
-                        .color(DEMO_TEXT)
-                        .into(),
-                    Opacity::controlled(
-                        fade_controller,
-                        DecoratedBox::new(Widget::from(Row::new(Vec::<Widget>::from([
-                            Image::new(image.clone())
-                                .width(56.)
-                                .height(56.)
-                                .fit(BoxFit::Fill)
-                                .sampling(ImageSampling::Nearest)
-                                .into(),
-                            Text::new("Cached group")
-                                .style(TextStyle {
-                                    inherit: false,
-                                    size: 20.,
-                                    color: Color::WHITE,
-                                    ..TextStyle::default()
-                                })
-                                .into(),
-                            Icon::new(icons::plus())
-                                .size(42.)
-                                .brush(Color::rgba(255, 235, 130, 255))
-                                .into(),
-                        ]))))
-                        .size(Size::new(330., 70.))
-                        .background(rainbow.clone())
-                        .radius(12.),
-                    )
-                    .into(),
-                    RawMaterialButton::new("Fade")
-                        .on_press(move || {
-                            let target = if fade_target_button.get() { 1. } else { 0.1 };
-                            fade_target_button.set(!fade_target_button.get());
-                            fade_button_controller.animate_to(
-                                target,
-                                Duration::from_millis(800),
-                                Instant::now(),
-                            );
-                        })
-                        .into(),
-                ])))
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::TOP_LEFT)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    SingleChildScrollView::new(content),
-                ))
-                .into()
+    let mut options = WindowOptions::new("Opacity");
+    options.initial_logical_size = Size::new(800.0, 780.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        let toggle = {
+            let (fade, faded) = (fade.clone(), faded.clone());
+            move || {
+                faded.set(!faded.get());
+                fade.animate_to(
+                    if faded.get() { 0.1 } else { 1.0 },
+                    Duration::from_millis(800),
+                    Instant::now(),
+                );
+            }
         };
-        Directionality::new(TextDirection::Ltr, root).into()
+        ui.page(
+            "Opacity",
+            "A group is painted first and faded afterwards, as one picture.",
+            [
+                ui.pair(
+                    ui.section(
+                        "Opacity around the group",
+                        "The circles stay solid to each other.",
+                        stage(Opacity::new(0.5, circles(255))),
+                    ),
+                    ui.section(
+                        "Alpha in each color",
+                        "The circles below show through.",
+                        stage(circles(128)),
+                    ),
+                ),
+                ui.section(
+                    "Animated fade",
+                    "The card is painted once; only the opacity of its layer changes.",
+                    ui.stack([
+                        Opacity::controlled(fade.clone(), ticket(&ui)).into(),
+                        ui.flow([FilledButton::new("Fade").on_click(toggle).into()]),
+                    ]),
+                ),
+                ui.section(
+                    "Nested groups",
+                    "An opacity inside another one multiplies: half of 60% is 30%.",
+                    ui.stack([
+                        bar(&ui, "100%", 1.0, 1.0),
+                        bar(&ui, "60%", 0.6, 1.0),
+                        bar(&ui, "30%", 0.6, 0.5),
+                    ]),
+                ),
+            ],
+        )
     })
     .expect("valid opacity application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native opacity application");
+}
+
+fn stage(sample: impl Into<Widget>) -> Widget {
+    Container::new()
+        .height(120.0)
+        .alignment(Alignment::CENTER)
+        .child(sample)
+        .into()
+}
+
+/// Three circles, each over the edge of the one before it.
+fn circles(alpha: u8) -> Widget {
+    let circles = [ui::BLUE, ui::TEAL, ui::AMBER].into_iter().enumerate();
+    SizedBox::from_size(Size::new(208.0, 96.0))
+        .child(Stack::new(circles.map(|(index, color)| {
+            let circle = DecoratedBox::new(SizedBox::from_size(Size::new(96.0, 96.0)))
+                .background(ui::fade(color, alpha))
+                .radius(48.0);
+            Positioned::new(circle).left(index as f32 * 56.0).top(0.0)
+        })))
+        .into()
+}
+
+fn bar(ui: &Ui, label: &str, outer: f32, inner: f32) -> Widget {
+    let bar = DecoratedBox::new(SizedBox::new().height(24.0))
+        .background(ui::BLUE)
+        .radius(6.0);
+    let label = SizedBox::new().width(56.0).child(ui.body(label));
+    Row::new([
+        Widget::from(label),
+        Expanded::new(Opacity::new(outer, Opacity::new(inner, bar))).into(),
+    ])
+    .into()
+}
+
+/// Text, icons and a border, to show that the fade takes in all of them.
+fn ticket(ui: &Ui) -> Widget {
+    let text = Column::new([
+        ui.strong("Night train to Vienna"),
+        ui.muted("Coach 12, seat 64"),
+    ])
+    .main_axis_size(MainAxisSize::Min)
+    .cross_axis_alignment(CrossAxisAlignment::Start);
+    let badge = Container::new()
+        .width(40.0)
+        .height(40.0)
+        .alignment(Alignment::CENTER)
+        .decoration(
+            BoxDecoration::new()
+                .color(ui::BLUE)
+                .border_radius(BorderRadius::circular(10.0)),
+        )
+        .child(icons::icon(icons::MOON, 20.0, Color::WHITE));
+    ui.well(
+        Row::new([
+            badge.into(),
+            Expanded::new(text).into(),
+            ui.tag("On time", ui::GREEN),
+        ])
+        .spacing(12.0),
+    )
 }

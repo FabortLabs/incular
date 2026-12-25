@@ -1,56 +1,54 @@
+//! A starting point for an app of your own: one signal, one button from
+//! `incular-controls`, and a page that rebuilds when the signal changes.
+
 use incular::prelude::*;
 use incular_controls::Button;
-
-// Local lagoon palette.
-const DEMO_CANVAS: Color = Color::rgba(14, 32, 33, 255);
-const DEMO_TEXT: Color = Color::rgba(235, 247, 236, 255);
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
 fn main() {
-    // State must live OUTSIDE the builder: builders re-run on every invalidation,
-    // so a Signal created inside would be recreated (reset) each time.
+    // State lives outside the builder. The builder runs again on every change,
+    // so a signal made inside it would start over each time.
     let pressed = Signal::new(false);
-    let app = Application::new(move |_cx| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                let display_pressed = pressed.get();
-                // This diagnostic runs once per builder evaluation. Do not put
-                // external side effects such as network requests or file writes here.
-                println!("Build: pressed");
-                Container::new()
-                    .background(DEMO_CANVAS)
-                    .child(Widget::from(Column::new(Vec::<Widget>::from([
-                        Text::new("Incular Custom Application")
-                            .color(DEMO_TEXT)
-                            .into(),
-                        Text::new("This is a custom application example.").into(),
-                        Button::new("Press me")
-                            .on_click({
-                                let pressed = pressed.clone();
-                                move || {
-                                    pressed.update(|pressed| *pressed = !*pressed);
-                                    println!("Click: pressed={}", pressed.get());
-                                }
-                            })
-                            .into(),
-                        Text::new(display_pressed.to_string()).into(),
-                    ]))))
-                    .into()
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::TOP_LEFT)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    content,
-                ))
-                .into()
+
+    let mut options = WindowOptions::new("Custom app");
+    options.initial_logical_size = Size::new(640.0, 420.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        let on = pressed.get();
+        // Printed once per build. Work with effects outside the app, such as
+        // network requests, does not belong here.
+        println!("Build: pressed={on}");
+        let toggle = pressed.clone();
+        let state = if on {
+            ui.tag("On", ui::GREEN)
+        } else {
+            ui.tag("Off", ui.colors.on_surface_variant)
         };
-        Directionality::new(TextDirection::Ltr, root).into()
+        ui.page(
+            "Your app",
+            "Copy this directory, change the page, and run it.",
+            [ui.section(
+                "A button and a signal",
+                "The button writes the signal, which rebuilds this page.",
+                Row::new([
+                    Button::new("Press me")
+                        .on_click(move || {
+                            toggle.update(|pressed| *pressed = !*pressed);
+                            println!("Click: pressed={}", toggle.get());
+                        })
+                        .into(),
+                    state,
+                ])
+                .spacing(12.0),
+            )],
+        )
     })
     .expect("valid application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
