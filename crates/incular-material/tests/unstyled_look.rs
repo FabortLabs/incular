@@ -97,7 +97,7 @@ fn bottom(rect: Rect) -> f32 {
 }
 
 fn scheme() -> ColorScheme {
-    ThemeData::light().core().color_scheme.clone()
+    ThemeData::light().core().color_scheme
 }
 
 #[test]

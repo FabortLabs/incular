@@ -4,10 +4,20 @@ mod input;
 #[allow(dead_code)]
 #[path = "../src/pointer.rs"]
 mod pointer;
-use incular_core::{InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerPhase};
-use incular_platform::{PhysicalSize, PlatformEvent, WindowMetrics};
+use incular_config::Constraints;
+use incular_core::{
+    Code, InputEvent, KeyboardEvent, KeyboardKey, Offset, PRIMARY_POINTER_BUTTON, PointerPhase,
+    Size,
+};
+use incular_platform::{PhysicalSize, PlatformEvent, WindowEvent as HostEvent, WindowMetrics};
+use incular_runtime::Application;
+use incular_text::TextEditingController;
+use incular_widgets::{
+    ActionScope, Actions, EditableText, ShortcutActivator, ShortcutScope, Shortcuts, WidgetsApp,
+};
 use input::WindowInputState;
 use pointer::PointerDeviceRegistry;
+use std::{rc::Rc, time::Instant};
 use winit::{
     dpi::PhysicalPosition,
     event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
@@ -140,6 +150,54 @@ fn ime_commit_and_end_use_the_same_portable_path() {
             incular_core::ImeEvent::End
         ))]
     );
+}
+
+#[test]
+fn only_the_text_of_a_key_that_ran_a_shortcut_is_dropped() {
+    let text = TextEditingController::new();
+    let shown = text.clone();
+    let mut application = Application::new(move |_| {
+        let mut keys = Shortcuts::<&'static str>::typed();
+        keys.bind_activator(
+            ShortcutActivator::custom(None, |event, _| {
+                event.state.is_down() && event.key == KeyboardKey::Character("a".into())
+            }),
+            "run",
+        );
+        let mut actions = Actions::<&'static str>::typed();
+        actions.register("run", || {});
+        let editor = EditableText::new(shown.clone())
+            .autofocus(true)
+            .size(Size::new(180., 45.));
+        WidgetsApp::new(ActionScope::new(
+            Rc::new(actions),
+            ShortcutScope::new(Rc::new(keys), editor),
+        ))
+        .into()
+    })
+    .expect("application");
+    let window = application.primary_window();
+    application
+        .run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(180., 100.)),
+            Instant::now(),
+        )
+        .expect("frame");
+    for (character, code) in [("a", Code::KeyA), ("b", Code::KeyB)] {
+        let key = KeyboardKey::Character(character.into());
+        for event in [
+            InputEvent::Key(KeyboardEvent::key_down(key.clone(), code)),
+            InputEvent::Text(character.into()),
+            InputEvent::Key(KeyboardEvent::key_up(key, code)),
+        ] {
+            let event = PlatformEvent::Input(event);
+            if !input::is_text_of_handled_key(&application, window, &event) {
+                application.handle_window_event(HostEvent::platform(window, event));
+            }
+        }
+    }
+    assert_eq!(text.text(), "b");
 }
 
 #[path = "../src/transient_input.rs"]
