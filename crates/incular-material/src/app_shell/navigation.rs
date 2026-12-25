@@ -1,12 +1,31 @@
-use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
-use crate::navigation::destination_button;
-use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize};
-use incular_controls::{ButtonStyle, ControlTheme, current_control_theme};
-use incular_core::Color;
-use incular_text::{TextAlign, TextStyle};
-use incular_widgets::{Column, Container, Row, Text, Widget};
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
+
+use incular_animation::Curve;
+use incular_config::{AlignmentDirectional, CrossAxisAlignment, EdgeInsets, MainAxisSize};
+use incular_core::{Color, Size};
+use incular_widgets::{
+    Align, Alignment, BuildContext, Center, ClipRect, Column, Container, Expanded, Opacity,
+    Padding, Row, SizedBox, TweenAnimationBuilder, Widget,
+};
 use typed_builder::TypedBuilder;
+
+use crate::NavigationRailLabelType;
+use crate::catalog::theme_of;
+use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
+use crate::navigation::destination::{
+    DestinationState, Indicator, appearing_label, destination, destination_label,
+};
+
+/// `kThemeAnimationDuration`.
+const RAIL_DURATION: Duration = Duration::from_millis(200);
+/// `NavigationDrawer`'s `_SelectableAnimatedBuilder`.
+const DRAWER_DURATION: Duration = Duration::from_millis(500);
+/// `_verticalDestinationSpacingM3`.
+const DESTINATION_SPACING: f32 = 12.0;
+/// `_verticalIconLabelSpacingM3`.
+const ICON_LABEL_SPACING: f32 = 4.0;
+/// `_verticalSpacer`.
+const RAIL_PADDING: f32 = 8.0;
 
 /// A single destination shown by [`NavigationRail`].
 #[derive(Clone, TypedBuilder)]
@@ -71,6 +90,14 @@ pub struct NavigationRail {
     leading: Option<Widget>,
     #[builder(default, setter(strip_option, into))]
     trailing: Option<Widget>,
+    /// Where the destinations are between the top, -1, and the bottom, 1.
+    #[builder(default = -1.0)]
+    group_alignment: f32,
+    /// Whether a pill marks the selected destination.
+    #[builder(default = true)]
+    use_indicator: bool,
+    #[builder(default, setter(strip_option))]
+    indicator_color: Option<Color>,
     #[builder(
         default,
         setter(
@@ -98,6 +125,9 @@ impl NavigationRail {
             background: None,
             leading: None,
             trailing: None,
+            group_alignment: -1.0,
+            use_indicator: true,
+            indicator_color: None,
             on_destination_selected: None,
         }
     }
@@ -150,122 +180,164 @@ impl NavigationRail {
         self
     }
 
+    /// Where the destinations are between the top, -1, the default, and the
+    /// bottom, 1.
+    #[must_use]
+    pub fn group_alignment(mut self, alignment: f32) -> Self {
+        self.group_alignment = alignment;
+        self
+    }
+
+    /// Whether a pill marks the selected destination. Defaults to true.
+    #[must_use]
+    pub fn use_indicator(mut self, value: bool) -> Self {
+        self.use_indicator = value;
+        self
+    }
+
+    #[must_use]
+    pub fn indicator_color(mut self, color: Color) -> Self {
+        self.indicator_color = Some(color);
+        self
+    }
+
     #[must_use]
     pub fn on_destination_selected(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_destination_selected = Some(Rc::new(callback));
         self
     }
 
-    #[must_use]
-    pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_theme(theme, None)
-    }
-
-    fn build_with_theme(
-        &self,
-        theme: &ControlTheme,
-        inherited: Option<&ComponentThemeData>,
-    ) -> Widget {
+    /// `_RailDestination`s in a column, `extension` of the way from the narrow
+    /// rail to the wide one.
+    fn build(&self, context: &BuildContext<'_>, extension: f32) -> Widget {
+        let navigation = context.depend_on_shared::<NavigationComponentThemes>();
         let default = ComponentThemeData::default();
-        let inherited = inherited.unwrap_or(&default);
+        let inherited = navigation
+            .as_ref()
+            .map_or(&default, |themes| &themes.navigation_rail_theme);
+        let theme = theme_of(context);
+        let colors = &theme.core().color_scheme;
         let selected = self
             .selected_index
             .min(self.destinations.len().saturating_sub(1));
-        let show_all =
-            self.extended || matches!(self.label_type, crate::NavigationRailLabelType::All);
-        let show_selected = matches!(self.label_type, crate::NavigationRailLabelType::Selected);
+        let min_width = inherited
+            .minimum_size
+            .or(inherited.min_size)
+            .map_or(self.min_width, |size| size.width);
+        let extended_width = inherited
+            .maximum_size
+            .map_or(self.min_extended_width, |size| size.width)
+            .max(min_width);
+        let width = min_width + (extended_width - min_width) * extension;
+        let label_type = if extension > 0.0 {
+            NavigationRailLabelType::None
+        } else {
+            self.label_type
+        };
         let destinations = self.destinations.iter().enumerate().map(|(index, item)| {
-            let icon = if index == selected {
-                item.selected_icon
-                    .clone()
-                    .unwrap_or_else(|| item.icon.clone())
-            } else {
-                item.icon.clone()
+            let state = DestinationState {
+                selected: index == selected,
+                enabled: item.enabled,
             };
-            let show_label = show_all || (show_selected && index == selected);
-            let label_color = if index == selected {
+            let icon_color = state.color(
+                inherited
+                    .selected_icon_color
+                    .or(inherited.selected_item_color)
+                    .unwrap_or(colors.on_secondary_container),
+                inherited
+                    .icon_color
+                    .or(inherited.unselected_item_color)
+                    .unwrap_or(colors.on_surface_variant),
+            );
+            let label_color = state.color(
                 inherited
                     .label_color
                     .or(inherited.selected_item_color)
-                    .unwrap_or(theme.colors.accent)
-            } else {
+                    .unwrap_or(colors.on_surface),
                 inherited
                     .unselected_label_color
                     .or(inherited.unselected_item_color)
-                    .unwrap_or(theme.colors.foreground_muted)
+                    .unwrap_or(colors.on_surface),
+            );
+            let indicator = Indicator {
+                size: Size::new(56.0, 32.0),
+                color: self.use_indicator.then(|| {
+                    self.indicator_color
+                        .or(inherited.indicator_color)
+                        .unwrap_or(colors.secondary_container)
+                }),
+                duration: RAIL_DURATION,
             };
-            let content: Widget = if show_label {
-                let label = Text::new(item.label.clone());
-                if self.extended {
-                    Row::new([icon, label.into()])
-                        .spacing(10.0)
-                        .cross_axis_alignment(CrossAxisAlignment::Center)
-                        .into()
-                } else {
-                    // `_RailDestination` stacks the label (`labelMedium`,
-                    // 12 px) under the icon; only an extended rail puts them
-                    // side by side.
-                    let style = TextStyle::new().font_size(12.0);
-                    Column::new([icon, label.style(style).align(TextAlign::Center).into()])
-                        .spacing(4.0)
-                        .main_axis_size(MainAxisSize::Min)
-                        .cross_axis_alignment(CrossAxisAlignment::Center)
-                        .into()
+            let on_tap = self
+                .on_destination_selected
+                .clone()
+                .map(|callback| Rc::new(move || callback(index)) as Rc<dyn Fn()>);
+            let (item, theme) = (item.clone(), theme.clone());
+            destination(item.label.clone(), state, on_tap, move |ink| {
+                let icon = state.icon(&item.icon, item.selected_icon.as_ref(), icon_color);
+                let icon = indicator.behind(icon, state, &theme.core().color_scheme, ink);
+                let style = &theme.core().text_theme.label_medium;
+                let label = destination_label(&item.label, style, label_color);
+                if label_type == NavigationRailLabelType::None {
+                    let icon: Widget = SizedBox::new()
+                        .width(min_width)
+                        .height(32.0 + DESTINATION_SPACING)
+                        .child(Center::new(icon))
+                        .into();
+                    if extension == 0.0 {
+                        return icon;
+                    }
+                    let label = Padding::new(EdgeInsets::only(0.0, 0.0, 8.0, 0.0), label);
+                    let label = Align::new(
+                        AlignmentDirectional::CENTER_START,
+                        Opacity::new(extension, label),
+                    )
+                    .height_factor(1.0);
+                    return ClipRect::new(Row::new([icon, Expanded::new(label).into()])).into();
                 }
-            } else {
-                icon
-            };
-            let mut button = destination_button(content, label_color).enabled(item.enabled);
-            if !self.extended {
-                // The label may use the width between the rail's insets.
-                button = button.style(ButtonStyle::new().padding(EdgeInsets::symmetric(0.0, 8.0)));
-            }
-            if item.enabled
-                && let Some(callback) = self.on_destination_selected.clone()
-            {
-                button = button.on_click(move || callback(index));
-            }
-            button.into()
+                let label =
+                    Padding::new(EdgeInsets::only(0.0, ICON_LABEL_SPACING, 0.0, 0.0), label);
+                let label = if label_type == NavigationRailLabelType::All {
+                    label.into()
+                } else {
+                    appearing_label(label.into(), state.selected, RAIL_DURATION)
+                };
+                let column = Column::new([icon, label])
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Center);
+                Padding::new(
+                    EdgeInsets::only(8.0, 0.0, 8.0, DESTINATION_SPACING),
+                    Center::new(column).height_factor(1.0),
+                )
+                .into()
+            })
         });
-        let mut children = Vec::with_capacity(self.destinations.len() + 2);
+        let mut group = Vec::with_capacity(self.destinations.len() + 1);
+        group.extend(destinations);
+        group.extend(self.trailing.clone());
+        let mut children = vec![SizedBox::new().height(RAIL_PADDING).into()];
         if let Some(leading) = self.leading.clone() {
             children.push(leading);
+            children.push(SizedBox::new().height(RAIL_PADDING).into());
         }
-        children.extend(destinations);
-        if let Some(trailing) = self.trailing.clone() {
-            children.push(trailing);
-        }
+        children.push(
+            Expanded::new(Align::new(
+                Alignment::new(0.0, self.group_alignment),
+                Column::new(group).main_axis_size(MainAxisSize::Min),
+            ))
+            .into(),
+        );
         Container::new()
-            .width(if self.extended {
-                inherited
-                    .maximum_size
-                    .map(|size| size.width)
-                    .unwrap_or(self.min_extended_width)
-            } else {
-                inherited
-                    .minimum_size
-                    .map(|size| size.width)
-                    .or_else(|| inherited.min_size.map(|size| size.width))
-                    .unwrap_or(self.min_width)
-            })
-            .padding(
-                inherited
-                    .padding
-                    .unwrap_or_else(|| EdgeInsets::symmetric(8.0, 12.0)),
-            )
+            .width(width)
+            .padding(inherited.padding.unwrap_or(EdgeInsets::ZERO))
             .color(
                 self.background
                     .or(inherited.background_color)
                     .or(inherited.color)
                     .or(inherited.surface_color)
-                    .unwrap_or(theme.colors.surface),
+                    .unwrap_or(colors.surface),
             )
-            .child(
-                Column::new(children)
-                    .spacing(8.0)
-                    .main_axis_alignment(MainAxisAlignment::Start)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch),
-            )
+            .child(Column::new(children))
             .into()
     }
 }
@@ -278,15 +350,13 @@ impl Default for NavigationRail {
 
 impl From<NavigationRail> for Widget {
     fn from(value: NavigationRail) -> Self {
-        Widget::from(incular_widgets::Builder::new(move |context| {
-            let navigation = context.depend_on_shared::<NavigationComponentThemes>();
-            value.build_with_theme(
-                &current_control_theme(context),
-                navigation
-                    .as_ref()
-                    .map(|themes| &themes.navigation_rail_theme),
-            )
-        }))
+        // The rail widens and narrows over `kThemeAnimationDuration`.
+        let extension = if value.extended { 1.0 } else { 0.0 };
+        TweenAnimationBuilder::new(extension, RAIL_DURATION, move |context, extension, _| {
+            value.build(context, extension)
+        })
+        .curve(Curve::EaseInOut)
+        .into()
     }
 }
 
@@ -354,6 +424,8 @@ pub struct NavigationDrawer {
     background: Option<Color>,
     #[builder(default, setter(strip_option, into))]
     header: Option<Widget>,
+    #[builder(default, setter(strip_option))]
+    indicator_color: Option<Color>,
     #[builder(
         default,
         setter(
@@ -378,6 +450,7 @@ impl NavigationDrawer {
             width: 304.0,
             background: None,
             header: None,
+            indicator_color: None,
             on_destination_selected: None,
         }
     }
@@ -413,87 +486,103 @@ impl NavigationDrawer {
     }
 
     #[must_use]
+    pub fn indicator_color(mut self, color: Color) -> Self {
+        self.indicator_color = Some(color);
+        self
+    }
+
+    #[must_use]
     pub fn on_destination_selected(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_destination_selected = Some(Rc::new(callback));
         self
     }
 
-    #[must_use]
-    pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_theme(theme, None)
-    }
-
-    fn build_with_theme(
-        &self,
-        theme: &ControlTheme,
-        inherited: Option<&ComponentThemeData>,
-    ) -> Widget {
+    fn build(&self, context: &BuildContext<'_>) -> Widget {
+        let navigation = context.depend_on_shared::<NavigationComponentThemes>();
         let default = ComponentThemeData::default();
-        let inherited = inherited.unwrap_or(&default);
+        let inherited = navigation
+            .as_ref()
+            .map_or(&default, |themes| &themes.navigation_drawer_theme);
+        let theme = theme_of(context);
+        let colors = &theme.core().color_scheme;
         let selected = self
             .selected_index
             .min(self.destinations.len().saturating_sub(1));
+        let padding = inherited
+            .padding
+            .unwrap_or_else(|| EdgeInsets::symmetric(12.0, 0.0));
+        let width = inherited
+            .minimum_size
+            .or(inherited.min_size)
+            .map_or(self.width, |size| size.width);
         let mut children = Vec::with_capacity(self.children.len() + self.destinations.len() + 1);
-        if let Some(header) = self.header.clone() {
-            children.push(header);
-        }
+        children.extend(self.header.clone());
         children.extend(self.children.iter().cloned());
         children.extend(self.destinations.iter().enumerate().map(|(index, item)| {
-            let icon = if index == selected {
-                item.selected_icon
-                    .clone()
-                    .unwrap_or_else(|| item.icon.clone())
-            } else {
-                item.icon.clone()
+            let state = DestinationState {
+                selected: index == selected,
+                enabled: item.enabled,
             };
-            let label_color = if index == selected {
+            let icon_color = state.color(
+                inherited
+                    .selected_icon_color
+                    .or(inherited.selected_item_color)
+                    .unwrap_or(colors.on_secondary_container),
+                inherited
+                    .icon_color
+                    .or(inherited.unselected_item_color)
+                    .unwrap_or(colors.on_surface_variant),
+            );
+            let label_color = state.color(
                 inherited
                     .label_color
                     .or(inherited.selected_item_color)
-                    .unwrap_or(theme.colors.accent)
-            } else {
+                    .unwrap_or(colors.on_secondary_container),
                 inherited
                     .unselected_label_color
                     .or(inherited.unselected_item_color)
-                    .unwrap_or(theme.colors.foreground_muted)
+                    .unwrap_or(colors.on_surface_variant),
+            );
+            let indicator = Indicator {
+                size: Size::new(
+                    (width - padding.left - padding.right).clamp(0.0, 336.0),
+                    56.0,
+                ),
+                color: Some(
+                    self.indicator_color
+                        .or(inherited.indicator_color)
+                        .unwrap_or(colors.secondary_container),
+                ),
+                duration: DRAWER_DURATION,
             };
-            let content: Widget = Row::new([icon, Text::new(item.label.clone()).into()])
-                .spacing(12.0)
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .into();
-            let mut button = destination_button(content, label_color).enabled(item.enabled);
-            if item.enabled
-                && let Some(callback) = self.on_destination_selected.clone()
-            {
-                button = button.on_click(move || callback(index));
-            }
-            button.into()
+            let on_tap = self
+                .on_destination_selected
+                .clone()
+                .map(|callback| Rc::new(move || callback(index)) as Rc<dyn Fn()>);
+            let (item, theme) = (item.clone(), theme.clone());
+            let tile = destination(item.label.clone(), state, on_tap, move |ink| {
+                let style = &theme.core().text_theme.label_large;
+                let row = Row::new([
+                    SizedBox::new().width(16.0).into(),
+                    state.icon(&item.icon, item.selected_icon.as_ref(), icon_color),
+                    SizedBox::new().width(12.0).into(),
+                    Expanded::new(destination_label(&item.label, style, label_color)).into(),
+                ])
+                .cross_axis_alignment(CrossAxisAlignment::Center);
+                indicator.behind(row.into(), state, &theme.core().color_scheme, ink)
+            });
+            Padding::new(padding, tile).into()
         }));
         Container::new()
-            .width(
-                inherited
-                    .minimum_size
-                    .map(|size| size.width)
-                    .or_else(|| inherited.min_size.map(|size| size.width))
-                    .unwrap_or(self.width),
-            )
-            .padding(
-                inherited
-                    .padding
-                    .unwrap_or_else(|| EdgeInsets::symmetric(12.0, 16.0)),
-            )
+            .width(width)
             .color(
                 self.background
                     .or(inherited.background_color)
                     .or(inherited.color)
                     .or(inherited.surface_color)
-                    .unwrap_or(theme.colors.surface),
+                    .unwrap_or(colors.surface_container_low),
             )
-            .child(
-                Column::new(children)
-                    .spacing(8.0)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch),
-            )
+            .child(Column::new(children).cross_axis_alignment(CrossAxisAlignment::Stretch))
             .into()
     }
 }
@@ -506,14 +595,6 @@ impl Default for NavigationDrawer {
 
 impl From<NavigationDrawer> for Widget {
     fn from(value: NavigationDrawer) -> Self {
-        Widget::from(incular_widgets::Builder::new(move |context| {
-            let navigation = context.depend_on_shared::<NavigationComponentThemes>();
-            value.build_with_theme(
-                &current_control_theme(context),
-                navigation
-                    .as_ref()
-                    .map(|themes| &themes.navigation_drawer_theme),
-            )
-        }))
+        incular_widgets::Builder::new(move |context| value.build(context)).into()
     }
 }

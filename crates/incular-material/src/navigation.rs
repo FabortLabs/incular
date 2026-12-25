@@ -1,6 +1,7 @@
 //! Material navigation bars, destinations, tabs, and tab controllers.
 
 mod bars;
+pub(crate) mod destination;
 mod tabs;
 mod vocabulary;
 

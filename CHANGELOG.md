@@ -5,6 +5,15 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular-material`):** `NavigationBar`, `NavigationRail` and
+  `NavigationDrawer` look as Flutter's do in Material 3. A pill grows behind the
+  icon of the selected destination (the whole row in the drawer), icons and
+  labels take their colors from the `ColorScheme`, and a press anywhere in a
+  destination selects it. The rail widens and narrows over 200 ms and places its
+  destinations with `group_alignment`. New: `indicator_color` on all three and in
+  the component theme, `NavigationRail::use_indicator`, and
+  `NavigationBar::{background_color, height, animation_duration}`. The rail's and
+  drawer's `build(&ControlTheme)` are gone; convert the widget with `Widget::from`.
 - **Breaking (`incular-material`):** a `PopupMenuButton` menu covers its button,
   with the item of the initial value on it, and lines up with the edge of the
   window it is closer to, as in Flutter. Use

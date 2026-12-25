@@ -315,3 +315,81 @@ fn a_selected_tile_is_not_tinted_unless_asked() {
     assert_eq!(wide(&painted(tile())), []);
     assert_eq!(wide(&painted(tile().selected_tile_color(tint))), [tint]);
 }
+
+/// The fills in `color`, in paint order.
+fn fills(painted: &[(Kind, Color, Rect)], color: Color) -> Vec<Rect> {
+    painted
+        .iter()
+        .filter(|(kind, found, _)| *kind == Kind::Fill && *found == color)
+        .map(|&(_, _, rect)| rect)
+        .collect()
+}
+
+#[test]
+fn a_selected_destination_has_a_pill_behind_its_icon() {
+    use incular_material::{NavigationBar, NavigationDestination};
+    let icon = || ControlIcon::Plus.icon();
+    let bar = painted(
+        NavigationBar::new([
+            NavigationDestination::new(icon(), "Home"),
+            NavigationDestination::new(icon(), "Saved"),
+        ])
+        .selected_index(1),
+    );
+    let colors = scheme();
+    let pills = fills(&bar, colors.secondary_container);
+    assert_eq!(pills.len(), 1, "only the selected one: {bar:?}");
+    let pill = pills[0];
+    assert_eq!(pill.size, Size::new(64., 32.));
+    // The second half of a bar 400 wide.
+    assert_eq!(pill.origin.x + 32., 300.);
+    let icons: Vec<_> = bar.iter().filter(|(k, ..)| *k == Kind::Icon).collect();
+    assert_eq!(icons[0].1, colors.on_surface_variant);
+    assert_eq!(icons[1].1, colors.on_secondary_container);
+    assert!((center_y(icons[1].2) - center_y(pill)).abs() < 0.5);
+    let texts: Vec<_> = bar.iter().filter(|(k, ..)| *k == Kind::Text).collect();
+    assert_eq!(texts[0].1, colors.on_surface_variant);
+    assert_eq!(texts[1].1, colors.on_surface);
+    assert!(texts[1].2.origin.y >= bottom(pill), "{bar:?}");
+}
+
+#[test]
+fn a_rail_marks_its_selection_and_can_leave_the_pill_out() {
+    use incular_material::{NavigationRail, NavigationRailDestination};
+    let rail = || {
+        NavigationRail::new(
+            ["Home", "Saved"]
+                .map(|label| NavigationRailDestination::new(ControlIcon::Plus.icon(), label)),
+        )
+    };
+    let color = scheme().secondary_container;
+    let narrow = painted(rail());
+    let pill = fills(&narrow, color)[0];
+    assert_eq!(pill.size, Size::new(56., 32.));
+    // 8 above the first destination, 6 above its pill, 80 wide.
+    assert_eq!(pill.origin, Offset::new(12., 14.));
+    let icons: Vec<_> = narrow.iter().filter(|(k, ..)| *k == Kind::Icon).collect();
+    assert!((center_y(icons[1].2) - center_y(icons[0].2) - 44.).abs() < 0.5);
+
+    let wide = painted(rail().extended(true));
+    assert_eq!(fills(&wide, color)[0].origin, pill.origin);
+    let (_, label) = one(&wide, Kind::Text);
+    assert!((label.origin.x - 80.).abs() < 2., "{wide:?}");
+
+    assert!(fills(&painted(rail().use_indicator(false)), color).is_empty());
+}
+
+#[test]
+fn a_navigation_drawer_marks_the_whole_selected_row() {
+    use incular_material::{NavigationDrawer, NavigationDrawerDestination};
+    let drawer = painted(NavigationDrawer::new(["Home", "Saved"].map(|label| {
+        NavigationDrawerDestination::new(ControlIcon::Plus.icon(), label)
+    })));
+    let pills = fills(&drawer, scheme().secondary_container);
+    assert_eq!(pills.len(), 1);
+    assert_eq!(pills[0].origin, Offset::new(12., 0.));
+    assert_eq!(pills[0].size, Size::new(280., 56.));
+    let (_, label) = one(&drawer, Kind::Text);
+    // 12 of padding, 16, a 24 px icon and 12 more.
+    assert!((label.origin.x - 64.).abs() < 2., "{drawer:?}");
+}

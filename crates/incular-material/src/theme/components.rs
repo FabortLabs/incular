@@ -509,6 +509,8 @@ pub struct ComponentThemeData {
     pub leading_width: Option<f32>,
     pub title_spacing: Option<f32>,
     pub indicator_size: Option<f32>,
+    /// The pill behind a selected navigation destination.
+    pub indicator_color: Option<Color>,
     pub track_height: Option<f32>,
     pub thumb_size: Option<f32>,
     pub divider_color: Option<Color>,
@@ -578,6 +580,12 @@ impl ComponentThemeData {
     #[must_use]
     pub fn margin(mut self, value: EdgeInsets) -> Self {
         self.margin = Some(value);
+        self
+    }
+
+    #[must_use]
+    pub fn indicator_color(mut self, value: Color) -> Self {
+        self.indicator_color = Some(value);
         self
     }
 

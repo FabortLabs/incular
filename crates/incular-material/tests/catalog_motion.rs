@@ -9,9 +9,11 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_core::{InputEvent, Offset, PointerPhase, Size};
 use incular_material::{
-    ExpansionPanel, ExpansionPanelList, ExpansionTile, ExpansionTileController, Theme, ThemeData,
+    ExpansionPanel, ExpansionPanelList, ExpansionTile, ExpansionTileController,
+    NavigationBar, NavigationDestination, Theme, ThemeData,
     TimeOfDay, TimePickerDialog,
 };
+use incular_rendering::{Brush, PaintCommand};
 use incular_runtime::Runtime;
 use incular_semantics::SemanticAction;
 use incular_widgets::{
@@ -241,4 +243,69 @@ fn the_labels_of_the_dial_are_buttons_to_a_screen_reader() {
     picker.activate("4");
     picker.activate("55");
     assert_eq!(picker.confirm(), TimeOfDay::new(4, 55));
+}
+
+#[test]
+fn a_press_beside_a_destination_moves_the_pill_there() {
+    let size = Size::new(400., 80.);
+    let selected = Rc::new(Cell::new(0));
+    let changed = Rc::new(Cell::new(0));
+    let bar = Widget::stateful_builder(changed.clone(), {
+        let selected = selected.clone();
+        move |_| {
+            let (selected, changed) = (selected.clone(), changed.clone());
+            NavigationBar::new(
+                ["Home", "Saved"].map(|label| NavigationDestination::new(Text::new("+"), label)),
+            )
+            .selected_index(selected.get())
+            .on_destination_selected(move |index| {
+                selected.set(index);
+                changed.set(changed.get() + 1);
+            })
+            .into()
+        }
+    });
+    let mut runtime = Runtime::new(themed(bar)).expect("mount");
+    let start = Instant::now();
+    let pill = ThemeData::light().core().color_scheme.secondary_container;
+    // How wide the pill of either destination is drawn.
+    let widths = |runtime: &mut Runtime, millis| {
+        runtime
+            .run_frame_at(
+                Constraints::tight(size),
+                start + Duration::from_millis(millis),
+            )
+            .expect("frame");
+        let mut scales = vec![1.];
+        let mut widths = Vec::new();
+        for command in runtime.tree_mut().paint().expanded().commands() {
+            match command {
+                PaintCommand::PushTransform { transform } => {
+                    let along = transform.transform_point(Offset::new(1., 0.))
+                        - transform.transform_point(Offset::ZERO);
+                    scales.push(along.x * scales.last().expect("a scale"));
+                }
+                PaintCommand::PopTransform => drop(scales.pop()),
+                PaintCommand::RRect { rrect, brush } if *brush == Brush::Solid(pill) => {
+                    widths.push(rrect.rect.size.width * scales.last().expect("a scale"));
+                }
+                _ => {}
+            }
+        }
+        widths
+    };
+    assert_eq!(widths(&mut runtime, 0), [64.]);
+    // The far corner of the second half, away from its icon and label.
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let position = Offset::new(395., 75.);
+        let _ = runtime.handle_input(InputEvent::Pointer { phase, position });
+    }
+    assert_eq!(selected.get(), 1);
+    widths(&mut runtime, 10);
+    widths(&mut runtime, 20);
+    let halfway = widths(&mut runtime, 120);
+    let growing = *halfway.last().expect("the new pill");
+    assert!(growing > 0.4 * 64. && growing < 64., "{halfway:?}");
+    widths(&mut runtime, 700);
+    assert_eq!(widths(&mut runtime, 1_300), [64.]);
 }
