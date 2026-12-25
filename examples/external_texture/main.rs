@@ -238,7 +238,7 @@ fn main() {
                 ]),
             )],
         );
-        textures.scope(page).into()
+        textures.scope(page)
     })
     .expect("valid application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);

@@ -1,130 +1,124 @@
-//! A native window without the operating system's title bar or border.
+//! A native window without the title bar and border of the system. The app
+//! draws its own: a [`WindowDragRegion`] moves the window, and the buttons in
+//! it still take their clicks.
 //!
 //! Run with `cargo run -p incular-undecorated-window-example`.
 use std::{cell::RefCell, rc::Rc};
 
+use incular::material::IconButton;
 use incular::prelude::*;
+use ui::{Ui, icons};
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
-fn chrome_button(label: &'static str, on_tap: impl Fn() + 'static) -> Widget {
-    GestureDetector::new(
-        Container::new()
-            .width(48.0)
-            .height(44.0)
-            .alignment(Alignment::CENTER)
-            .child(Text::new(label).style(TextStyle::new().font_size(14.0).color(Color::WHITE))),
-    )
-    .on_tap(on_tap)
-    .into()
-}
+/// The window as the title bar sees it: empty until the application exists.
+type Window = Rc<RefCell<Option<WindowHandle>>>;
 
 fn main() {
     let options = WindowOptions {
-        initial_logical_size: Size::new(520.0, 320.0),
+        initial_logical_size: Size::new(520.0, 300.0),
         size_policy: WindowSizePolicy::Content,
         decorations: false,
         ..WindowOptions::new("Incular Undecorated Window")
     };
 
-    // The initial BuildContext runs before the WindowManager installs its
-    // handle. Button callbacks can use the handle after Application creation.
-    let chrome_window = Rc::new(RefCell::new(None::<WindowHandle>));
-    let window_for_build = chrome_window.clone();
-    let app = Application::new_with_options(options, move |_| -> Widget {
-        let root: Widget = {
-            let minimize = window_for_build.clone();
-            let close = window_for_build.clone();
-
-            let title: Widget = Container::new()
-                .width(424.0)
-                .height(44.0)
-                .alignment(Alignment::CENTER_LEFT)
-                .padding(EdgeInsets::symmetric(16.0, 0.0))
-                .child(
-                    Text::new("Incular custom chrome")
-                        .style(TextStyle::new().font_size(13.0).bold().color(Color::WHITE)),
-                )
-                .into();
-            let chrome: Widget =
-                WindowDragRegion::new(Container::new().color(Color::rgba(35, 25, 39, 255)).child(
-                    Row::new([
-                        title,
-                        chrome_button("—", move || {
-                            if let Some(window) = minimize.borrow().as_ref() {
-                                let _ = window.set_minimized(true);
-                            }
-                        }),
-                        chrome_button("×", move || {
-                            if let Some(window) = close.borrow().as_ref() {
-                                let _ = window.close();
-                            }
-                        }),
-                    ]),
-                ))
-                .into();
-
-            let body: Widget = Container::new()
-                .width(520.0)
-                .height(276.0)
-                .color(Color::rgba(35, 25, 39, 255))
-                .alignment(Alignment::CENTER)
-                .child(
-                    Container::new()
-                        .width(420.0)
-                        .padding(EdgeInsets::all(32.0))
-                        .decoration(
-                            BoxDecoration::new()
-                                .color(Color::rgba(51, 37, 56, 255))
-                                .border(Border::new(1.0, Color::rgba(111, 79, 114, 255)))
-                                .border_radius(BorderRadius::circular(18.0)),
-                        )
-                        .child(
-                            Column::new([
-                                Widget::from(
-                                    Text::new("NATIVE CUSTOM CHROME").style(
-                                        TextStyle::new()
-                                            .font_size(12.0)
-                                            .bold()
-                                            .letter_spacing(2.0)
-                                            .color(Color::rgba(255, 190, 156, 255)),
-                                    ),
-                                ),
-                                Widget::from(Text::new("Drag the title bar.").style(
-                                    TextStyle::new().font_size(26.0).bold().color(Color::WHITE),
-                                )),
-                                Widget::from(
-                                    Text::new(
-                                        "WindowDragRegion delegates movement to the native window \
-                                     manager. The minimize and close controls remain interactive \
-                                     descendants and are not swallowed by the drag region.",
-                                    )
-                                    .style(
-                                        TextStyle::new()
-                                            .font_size(14.0)
-                                            .line_height_multiplier(1.45)
-                                            .color(Color::rgba(204, 177, 198, 255)),
-                                    ),
-                                ),
-                            ])
-                            .main_axis_size(MainAxisSize::Min)
-                            .spacing(14.0),
-                        ),
-                )
-                .into();
-            Column::new([chrome, body]).into()
-        };
-        Directionality::new(TextDirection::Ltr, root).into()
+    // The first build runs before the application has a window to hand out.
+    // The buttons only read the handle when they are pressed.
+    let window = Window::default();
+    let shared = window.clone();
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        let content = Column::new([
+            title_bar(&ui, &shared),
+            ui.divider(),
+            Expanded::new(body(&ui)).into(),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Stretch);
+        // Without a border from the system, the edge of the window is ours.
+        let framed = Container::new()
+            .width(520.0)
+            .height(300.0)
+            .decoration(
+                BoxDecoration::new()
+                    .color(ui.canvas)
+                    .border(Border::new(1.0, ui.colors.outline)),
+            )
+            .child(Padding::all(1.0, content));
+        ui.app(framed)
     })
     .expect("valid undecorated-window application");
-    *chrome_window.borrow_mut() = Some(
+    *window.borrow_mut() = Some(
         app.window_handle(app.primary_window())
             .expect("managed desktop window is installed"),
     );
 
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native undecorated-window application");
+}
+
+fn title_bar(ui: &Ui, window: &Window) -> Widget {
+    let button = |icon, tooltip: &str, press: fn(&WindowHandle)| {
+        let window = window.clone();
+        let button = IconButton::with_child(ui.icon(icon, 16.0))
+            .tooltip(tooltip)
+            .on_click(move || {
+                if let Some(window) = window.borrow().as_ref() {
+                    press(window);
+                }
+            });
+        SizedBox::new().width(36.0).height(36.0).child(button)
+    };
+    let bar = Row::new([
+        icons::icon(icons::LAYERS, 16.0, ui.colors.primary),
+        Expanded::new(ui.strong("Custom title bar")).into(),
+        button(icons::MINUS, "Minimize", |window| {
+            let _ = window.set_minimized(true);
+        })
+        .into(),
+        button(icons::CLOSE, "Close", |window| {
+            let _ = window.close();
+        })
+        .into(),
+    ])
+    .spacing(8.0);
+    WindowDragRegion::new(
+        Container::new()
+            .height(44.0)
+            .padding(EdgeInsets::only(16.0, 0.0, 4.0, 0.0))
+            .color(ui.colors.surface)
+            .child(bar),
+    )
+    .into()
+}
+
+fn body(ui: &Ui) -> Widget {
+    let note = |icon, text: &str| {
+        Row::new([
+            icons::icon(icon, 18.0, ui.colors.on_surface_variant),
+            Expanded::new(ui.body(text)).into(),
+        ])
+        .spacing(12.0)
+        .into()
+    };
+    SingleChildScrollView::new(Padding::all(
+        24.0,
+        Column::new([
+            Widget::from(ui.heading("Drag the title bar")),
+            ui.muted("This window has no frame from the system. Everything you see is a widget.")
+                .into(),
+            SizedBox::new().height(8.0).into(),
+            note(icons::MOVE, "The bar hands a drag to the window manager."),
+            note(icons::MINUS, "Its buttons keep their own clicks."),
+            note(icons::GRID, "The window takes the size of its content."),
+        ])
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .spacing(12.0),
+    ))
+    .into()
 }

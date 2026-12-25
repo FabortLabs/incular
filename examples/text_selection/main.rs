@@ -1,61 +1,50 @@
-//! Drag across read-only labels, use Shift+Arrow to extend, and Ctrl/Cmd+C to copy.
+//! Read-only text that can be selected. Drag across the paragraphs, extend
+//! the selection with Shift and the arrow keys, and copy it with Ctrl+C or
+//! Cmd+C.
+
 use incular::material_prelude::{SelectableText, SelectionArea};
 use incular::prelude::*;
-
-// Local sky palette.
-const DEMO_CANVAS: Color = Color::rgba(236, 245, 248, 255);
-const DEMO_TEXT: Color = Color::rgba(23, 49, 61, 255);
-const DEMO_MUTED: Color = Color::rgba(69, 104, 118, 255);
-const DEMO_ACCENT: Color = Color::rgba(12, 96, 123, 255);
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
+
+const PARAGRAPHS: [&str; 3] = [
+    "A selection can start in one paragraph and end in another. \
+     Everything between the two points is part of it.",
+    "Lines that mix directions work as well: עברית, English and 世界 \
+     share this one, and the selection follows the order in which you read.",
+    "The text is read-only, so there is no caret and no keyboard on a phone.",
+];
 
 fn main() {
-    let app = Application::new(|_| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                SelectionArea::new(Widget::from(Column::new(Vec::<Widget>::from([
-                    Text::new("Read-only selection")
-                        .style(TextStyle {
-                            inherit: false,
-                            size: 28.,
-                            color: DEMO_TEXT,
-                            ..TextStyle::default()
-                        })
-                        .into(),
-                    SelectableText::new("Drag from this Latin text…")
-                        .style(TextStyle {
-                            inherit: false,
-                            size: 20.,
-                            color: DEMO_ACCENT,
-                            ..TextStyle::default()
-                        })
-                        .into(),
-                    SelectableText::new("…through this mixed bidi line: עברית / English / 世界")
-                        .style(TextStyle {
-                            inherit: false,
-                            size: 20.,
-                            color: DEMO_MUTED,
-                            ..TextStyle::default()
-                        })
-                        .into(),
-                    Text::new("Selection is read-only: there is no caret or IME session.").into(),
-                ]))))
-                .into()
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::TOP_LEFT)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    content,
-                ))
-                .into()
-        };
-        Directionality::new(TextDirection::Ltr, root).into()
+    let mut options = WindowOptions::new("Text selection");
+    options.initial_logical_size = Size::new(720.0, 560.0);
+    let app = Application::new_with_options(options, |cx| {
+        let ui = Ui::new(cx);
+        let paragraph =
+            ui::style(16.0, FontWeight::W400, ui.colors.on_surface).line_height_multiplier(1.6);
+        let paragraphs =
+            PARAGRAPHS.map(|text| SelectableText::new(text).style(paragraph.clone()).into());
+        ui.page(
+            "Text selection",
+            "Drag across the text to select it.",
+            [
+                ui.card(SelectionArea::new(ui.stack(paragraphs))),
+                ui.section(
+                    "Keyboard",
+                    "Once something is selected.",
+                    ui.stack([
+                        ui.fact("Extend the selection", "Shift + arrow keys"),
+                        ui.fact("Copy", "Ctrl + C, or Cmd + C on a Mac"),
+                    ]),
+                ),
+            ],
+        )
     })
     .expect("valid selection application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);

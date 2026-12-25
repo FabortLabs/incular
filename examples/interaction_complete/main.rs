@@ -1,183 +1,200 @@
-//! Visual verification for retained gesture arbitration and pointer boundaries.
-//!
-//! Try a horizontal drag in the blue card, a vertical drag in its parent, or
-//! pinch with two contacts. The lower cards demonstrate that IgnorePointer
-//! reveals a target behind it while AbsorbPointer blocks both its child and
-//! the target behind it. Every active gesture stream receives automatic,
-//! window-local retained `PointerCapture` until up or cancellation.
-use incular::material::RawMaterialButton;
+//! Who gets a gesture: a drag that a parent and its child both listen for, and
+//! overlays that let taps through (`IgnorePointer`) or stop them
+//! (`AbsorbPointer`). A gesture that has a winner keeps its pointer until the
+//! finger lifts, also outside the widget.
+
+use incular::material::OutlinedButton;
 use incular::prelude::*;
-
-fn text(value: impl Into<String>) -> Widget {
-    Text::new(value)
-        .style(TextStyle {
-            inherit: false,
-            size: 16.,
-            color: DEMO_TEXT,
-            ..TextStyle::default()
-        })
-        .into()
-}
-
-fn card(color: Color, child: impl Into<Widget>) -> Widget {
-    DecoratedBox::new(child)
-        .size(Size::new(560., 112.))
-        .background(color)
-        .radius(14.)
-        .into()
-}
-
-// Local ember palette.
-const DEMO_CANVAS: Color = Color::rgba(30, 27, 25, 255);
-const DEMO_TEXT: Color = Color::rgba(251, 243, 227, 255);
+use ui::{Ui, icons};
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
+
+const WAITING: &str = "Nobody yet";
+
+/// What the page counts. The handles are cheap to clone into callbacks.
+#[derive(Clone)]
+struct Counts {
+    sideways: Signal<u32>,
+    vertical: Signal<u32>,
+    scale: Signal<f32>,
+    winner: Signal<&'static str>,
+    ignored: Signal<u32>,
+    absorbed: Signal<u32>,
+}
+
+impl Counts {
+    fn reset(&self) {
+        self.sideways.set(0);
+        self.vertical.set(0);
+        self.scale.set(1.0);
+        self.winner.set(WAITING);
+        self.ignored.set(0);
+        self.absorbed.set(0);
+    }
+}
 
 fn main() {
-    let horizontal = Signal::new(0_u32);
-    let vertical = Signal::new(0_u32);
-    let scale = Signal::new(1_f32);
-    let behind_ignore = Signal::new(0_u32);
-    let absorbed = Signal::new(0_u32);
-    let status = Signal::new(String::from("waiting for an arena claim"));
+    let counts = Counts {
+        sideways: Signal::new(0),
+        vertical: Signal::new(0),
+        scale: Signal::new(1.0),
+        winner: Signal::new(WAITING),
+        ignored: Signal::new(0),
+        absorbed: Signal::new(0),
+    };
 
-    let app_horizontal = horizontal.clone();
-    let app_vertical = vertical.clone();
-    let app_scale = scale.clone();
-    let app_behind_ignore = behind_ignore.clone();
-    let app_absorbed = absorbed.clone();
-    let app_status = status.clone();
-    let app = Application::new(move |_| -> Widget {
-        let root: Widget = {
-        let content: Widget = {
-        let horizontal_value = app_horizontal.get();
-        let vertical_value = app_vertical.get();
-        let scale_value = app_scale.get();
-        let behind_ignore_value = app_behind_ignore.get();
-        let absorbed_value = app_absorbed.get();
-        let status_value = app_status.get();
-
-        let vertical_signal = app_vertical.clone();
-        let vertical_status = app_status.clone();
-        let horizontal_signal = app_horizontal.clone();
-        let horizontal_status = app_status.clone();
-        let scale_signal = app_scale.clone();
-        let scale_status = app_status.clone();
-        let inner_surface = GestureDetector::new(card(
-            Color::rgba(40, 91, 171, 255),
-            Padding::all(
-                16.,
-                text("Nested arena: drag horizontally here, vertically in the parent, or pinch."),
-            ),
-        ))
-        .on_horizontal_drag_update(move |_| {
-            horizontal_signal.update(|value| *value += 1);
-            horizontal_status.set(
-                "horizontal child won; retained pointer capture is active".into(),
-            );
-        })
-        .on_scale_update(move |details| {
-            scale_signal.set(details.scale);
-            scale_status.set(
-                "scale won compatibly across two contacts; capture is window-local".into(),
-            );
-        });
-
-        let nested_surface = GestureDetector::new(inner_surface)
-            .on_vertical_drag_update(move |_| {
-                vertical_signal.update(|value| *value += 1);
-                vertical_status.set("vertical parent won; retained pointer capture is active".into());
-            });
-
-        let behind_signal = app_behind_ignore.clone();
-        let ignore_demo = Widget::from(Stack::aligned(
-            Alignment::BOTTOM_CENTER,
-            Vec::<Widget>::from([
-                GestureDetector::new(card(
-                    Color::rgba(55, 138, 100, 255),
-                    Padding::new(EdgeInsets::only(16., 16., 16., 68.), text("Tap target behind IgnorePointer")),
-                ))
-                .on_tap(move || behind_signal.update(|value| *value += 1))
-                .into(),
-                IgnorePointer::new(card(
-                    Color::rgba(120, 125, 142, 210),
-                    Padding::all(16., text("IgnorePointer overlay — taps pass through to green.")),
-                ))
-                .into(),
-            ]),
-        ));
-
-        let blocked_signal = app_absorbed.clone();
-        let absorb_demo = Widget::from(Stack::aligned(
-            Alignment::BOTTOM_CENTER,
-            Vec::<Widget>::from([
-                GestureDetector::new(card(
-                    Color::rgba(124, 71, 90, 255),
-                    Padding::new(EdgeInsets::only(16., 16., 16., 68.), text("This target is behind AbsorbPointer and cannot be tapped.")),
-                ))
-                .on_tap(move || blocked_signal.update(|value| *value += 1))
-                .into(),
-                AbsorbPointer::new(card(
-                    Color::rgba(155, 80, 67, 255),
-                    Padding::all(16., text("AbsorbPointer overlay — normal child and behind targets are blocked.")),
-                ))
-                .into(),
-            ]),
-        ));
-
-        let reset_horizontal = app_horizontal.clone();
-        let reset_vertical = app_vertical.clone();
-        let reset_scale = app_scale.clone();
-        let reset_behind = app_behind_ignore.clone();
-        let reset_absorbed = app_absorbed.clone();
-        let reset_status = app_status.clone();
-        Padding::all(
-            20.,
-            Widget::from(Column::new(Vec::<Widget>::from([
-                Text::new("Completed interaction primitives")
-                    .style(TextStyle { inherit: false,
-                        size: 30.,
-                        color: Color::rgba(255, 224, 145, 255),
-                        ..TextStyle::default()
-                    })
-                    .into(),
-                text(format!(
-                    "horizontal: {horizontal_value}  vertical: {vertical_value}  scale: {scale_value:.2}×"
-                )),
-                text(format!(
-                    "IgnorePointer behind taps: {behind_ignore_value}  AbsorbPointer behind taps: {absorbed_value}"
-                )),
-                text(format!("status: {status_value}")),
-                nested_surface.into(),
-                ignore_demo,
-                absorb_demo,
-                RawMaterialButton::new("Reset interaction status")
-                    .on_press(move || {
-                        reset_horizontal.set(0);
-                        reset_vertical.set(0);
-                        reset_scale.set(1.);
-                        reset_behind.set(0);
-                        reset_absorbed.set(0);
-                        reset_status.set("waiting for an arena claim".into());
-                    })
-                    .into(),
-            ]))),
+    let mut options = WindowOptions::new("Gesture arbitration");
+    options.initial_logical_size = Size::new(800.0, 880.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        ui.page(
+            "Gesture arbitration",
+            "Every gesture has one winner, and overlays decide what is below them.",
+            [
+                arena(&ui, &counts),
+                ui.pair(
+                    ui.section(
+                        "IgnorePointer",
+                        "Taps go through the overlay.",
+                        covered(&ui, &counts.ignored, |cover| {
+                            IgnorePointer::new(cover).into()
+                        }),
+                    ),
+                    ui.section(
+                        "AbsorbPointer",
+                        "The overlay stops taps, also for itself.",
+                        covered(&ui, &counts.absorbed, |cover| {
+                            AbsorbPointer::new(cover).into()
+                        }),
+                    ),
+                ),
+            ],
         )
-        .into()
-        };
-        Container::new()
-            .background(DEMO_CANVAS)
-            .alignment(Alignment::TOP_LEFT)
-            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), SingleChildScrollView::new(content)))
-            .into()
-        };
-        Directionality::new(TextDirection::Ltr, root).into()
     })
     .expect("valid interaction gallery application");
 
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native interaction gallery application");
+}
+
+/// A child that wants sideways drags and pinches inside a parent that wants
+/// vertical drags.
+fn arena(ui: &Ui, counts: &Counts) -> Widget {
+    let Counts {
+        sideways,
+        vertical,
+        scale,
+        winner,
+        ..
+    } = counts.clone();
+    let facts = [
+        ui.fact("Winner", winner.get()),
+        ui.fact("Sideways moves", sideways.get().to_string()),
+        ui.fact("Vertical moves", vertical.get().to_string()),
+        ui.fact("Scale", format!("{:.2}×", scale.get())),
+        ui.flow([OutlinedButton::new("Reset interaction status")
+            .on_click({
+                let counts = counts.clone();
+                move || counts.reset()
+            })
+            .into()]),
+    ];
+
+    let (pinched, moved_up) = (winner.clone(), winner.clone());
+    let child = GestureDetector::new(area(
+        ui::BLUE,
+        Color::WHITE,
+        "Child",
+        "Drag sideways, or pinch",
+    ))
+    .on_horizontal_drag_update(move |_| {
+        sideways.update(|moves| *moves += 1);
+        winner.set("Child, sideways drag");
+    })
+    .on_scale_update(move |details| {
+        scale.set(details.scale);
+        pinched.set("Child, pinch");
+    });
+    let parent = GestureDetector::new(ui.well(ui.stack([
+        ui.strong("Parent").into(),
+        ui.muted("Drag up or down, also from the child").into(),
+        child.into(),
+    ])))
+    .on_vertical_drag_update(move |_| {
+        vertical.update(|moves| *moves += 1);
+        moved_up.set("Parent, vertical drag");
+    });
+    ui.section(
+        "Gesture arena",
+        "The first few pixels of a drag decide between the child and its parent.",
+        ui.stack([parent.into()].into_iter().chain(facts)),
+    )
+}
+
+/// A target that counts its taps, half hidden by an overlay.
+fn covered(ui: &Ui, taps: &Signal<u32>, overlay: impl Fn(Widget) -> Widget) -> Widget {
+    let count = taps.clone();
+    let target = GestureDetector::new(area(
+        ui.colors.primary_container,
+        ui.colors.on_primary_container,
+        "Target",
+        "Tap me",
+    ))
+    .on_tap(move || count.update(|taps| *taps += 1));
+    let cover = Container::new()
+        .padding(EdgeInsets::symmetric(12.0, 0.0))
+        .alignment(Alignment::CENTER_LEFT)
+        .decoration(
+            BoxDecoration::new()
+                .color(ui::fade(ui.colors.surface_container_highest, 235))
+                .border(ui.hairline())
+                .border_radius(BorderRadius::circular(8.0)),
+        )
+        .child(
+            Row::new([
+                icons::icon(icons::LAYERS, 16.0, ui.colors.on_surface),
+                Widget::from(ui.body("Overlay")),
+            ])
+            .main_axis_size(MainAxisSize::Min)
+            .spacing(8.0),
+        );
+    let stack = Stack::new([
+        target.into(),
+        Widget::from(
+            Positioned::new(overlay(cover.into()))
+                .left(0.0)
+                .right(0.0)
+                .bottom(0.0)
+                .height(44.0),
+        ),
+    ]);
+    ui.stack([
+        stack.into(),
+        ui.fact("Taps on the target", taps.get().to_string()),
+    ])
+}
+
+/// A colored area with two lines at its top.
+fn area(fill: Color, ink: Color, title: &str, note: &str) -> Widget {
+    let line = |text: &str, weight| Text::new(text).style(ui::style(14.0, weight, ink));
+    Container::new()
+        .height(104.0)
+        .padding(EdgeInsets::all(12.0))
+        .alignment(Alignment::TOP_LEFT)
+        .decoration(
+            BoxDecoration::new()
+                .color(fill)
+                .border_radius(BorderRadius::circular(8.0)),
+        )
+        .child(
+            Column::new([line(title, FontWeight::W600), line(note, FontWeight::W400)])
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Start),
+        )
+        .into()
 }
