@@ -90,8 +90,8 @@ impl ControlColors {
             foreground_disabled: Color::rgba(165, 172, 185, 255),
 
             accent: Color::rgba(40, 110, 230, 255),
-            accent_hover: Color::rgba(55, 125, 245, 255),
-            accent_active: Color::rgba(30, 95, 210, 255),
+            accent_hover: Color::rgba(32, 100, 222, 255),
+            accent_active: Color::rgba(24, 86, 200, 255),
             accent_foreground: Color::rgba(255, 255, 255, 255),
 
             border: Color::rgba(220, 225, 235, 255),
@@ -127,9 +127,9 @@ impl ControlColors {
             foreground_muted: Color::rgba(150, 156, 172, 255),
             foreground_disabled: Color::rgba(90, 95, 110, 255),
 
-            accent: Color::rgba(65, 135, 245, 255),
-            accent_hover: Color::rgba(85, 150, 255, 255),
-            accent_active: Color::rgba(50, 115, 225, 255),
+            accent: Color::rgba(32, 100, 222, 255),
+            accent_hover: Color::rgba(44, 113, 232, 255),
+            accent_active: Color::rgba(24, 86, 200, 255),
             accent_foreground: Color::rgba(255, 255, 255, 255),
 
             border: Color::rgba(50, 54, 68, 255),

@@ -42,6 +42,36 @@ fn control_theme_contrast_and_defaults() {
     assert_ne!(light.colors.foreground, dark.colors.foreground);
     assert_eq!(light.metrics.border_radius, 4.0);
     assert_eq!(light.density, ControlDensity::Standard);
+
+    // WCAG AA: 4.5:1 for a label on the accent, 3:1 for a filled control on
+    // the page.
+    for theme in [light, dark] {
+        let colors = theme.colors;
+        for fill in [colors.accent, colors.accent_hover, colors.accent_active] {
+            let label = contrast(fill, colors.accent_foreground);
+            assert!(label >= 4.5, "{fill:?} under its label: {label}");
+        }
+        for fill in [colors.accent, colors.accent_hover] {
+            let page = contrast(fill, colors.background);
+            assert!(page >= 3., "{fill:?} on the page: {page}");
+        }
+    }
+}
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let luminance = |color: Color| {
+        let linear = |channel: u8| {
+            let value = f32::from(channel) / 255.;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 #[test]

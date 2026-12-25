@@ -1174,6 +1174,10 @@ a version and date when publishing.
   shared theme instead of a copy, and Material checkboxes, radios, switches
   and sliders below one theme share the theme they resolve from it.
 
+- The accent of the control themes is a little darker, so that the white
+  labels on it are readable in the dark theme and while hovered: at least
+  4.5:1.
+
 - The examples have a new look, in light and dark: neutral surfaces, hairline
   borders and one accent, from phone to desktop width. `examples/ui` holds the
   theme and icons they share, ready to copy into an app. The README pictures
