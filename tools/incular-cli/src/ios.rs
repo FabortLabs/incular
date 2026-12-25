@@ -4,13 +4,14 @@
 
 use crate::{
     Attach,
-    config::{AppConfig, PlistValue},
+    config::{AppConfig, NetworkConfig, PlistValue},
     process,
     project::{Profile, Project},
 };
 use anyhow::{Context, Result, bail};
 use std::{
     fmt::Write as _,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     process::{Command, Output},
     time::Duration,
@@ -159,20 +160,13 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
          <plist version=\"1.0\">\n<dict>\n",
     );
     let configured = config.ios.info.iter().map(|(key, value)| {
-        let xml = match value {
-            PlistValue::String(text) => string(text),
-            PlistValue::Bool(true) => "<true/>".to_owned(),
-            PlistValue::Bool(false) => "<false/>".to_owned(),
-            PlistValue::Integer(number) => format!("<integer>{number}</integer>"),
-            PlistValue::Array(items) => format!(
-                "<array>{}</array>",
-                items.iter().map(|item| string(item)).collect::<String>()
-            ),
-        };
+        let mut xml = String::new();
+        plist_value(&mut xml, value);
         (key.as_str(), xml)
     });
     let entries = generated
         .into_iter()
+        .chain(transport_security(&config.network).map(|xml| ("NSAppTransportSecurity", xml)))
         .filter(|(key, _)| {
             // The app's own orientations are for both kinds of device.
             let shadowed = *key == IPAD_ORIENTATIONS && config.ios.info.contains_key(ORIENTATIONS);
@@ -185,6 +179,65 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
     }
     plist.push_str("</dict>\n</plist>\n");
     plist
+}
+
+/// Appends `value` as a property list element.
+fn plist_value(xml: &mut String, value: &PlistValue) {
+    // Writing to a `String` can't fail.
+    let _ = match value {
+        PlistValue::String(text) => write!(xml, "<string>{}</string>", process::xml_escape(text)),
+        PlistValue::Bool(value) => write!(xml, "<{value}/>"),
+        PlistValue::Integer(number) => write!(xml, "<integer>{number}</integer>"),
+        PlistValue::Real(number) => write!(xml, "<real>{number}</real>"),
+        PlistValue::Array(items) => {
+            xml.push_str("<array>");
+            items.iter().for_each(|item| plist_value(xml, item));
+            write!(xml, "</array>")
+        }
+        PlistValue::Dict(entries) => {
+            xml.push_str("<dict>");
+            for (key, value) in entries {
+                let _ = write!(xml, "<key>{}</key>", process::xml_escape(key));
+                plist_value(xml, value);
+            }
+            write!(xml, "</dict>")
+        }
+    };
+}
+
+/// App Transport Security's exceptions for `[network]`, if it asks for any.
+fn transport_security(network: &NetworkConfig) -> Option<String> {
+    if network.cleartext {
+        return Some("<dict><key>NSAllowsArbitraryLoads</key><true/></dict>".to_owned());
+    }
+    if network.cleartext_domains.is_empty() {
+        return None;
+    }
+    // iOS matches exceptions by name only. Hosts on the local network, which
+    // are what an address usually is, have a switch of their own.
+    let (addresses, names): (Vec<_>, Vec<_>) = network
+        .cleartext_domains
+        .iter()
+        .partition(|domain| domain.parse::<Ipv4Addr>().is_ok());
+    let mut xml = String::from("<dict>");
+    if !addresses.is_empty() {
+        xml.push_str("<key>NSAllowsLocalNetworking</key><true/>");
+    }
+    if !names.is_empty() {
+        xml.push_str("<key>NSExceptionDomains</key><dict>");
+        for name in names {
+            // Writing to a `String` can't fail.
+            let _ = write!(
+                xml,
+                "<key>{}</key><dict><key>NSIncludesSubdomains</key><true/>\
+                 <key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>",
+                process::xml_escape(name)
+            );
+        }
+        xml.push_str("</dict>");
+    }
+    xml.push_str("</dict>");
+    Some(xml)
 }
 
 fn launch_installed_app(launch: &mut Command) -> Result<Output> {

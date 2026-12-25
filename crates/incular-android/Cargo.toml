@@ -57,3 +57,7 @@ incular-widgets = { workspace = true }
 all-features = true
 default-target = "aarch64-linux-android"
 targets = []
+
+# The Kotlin shell, which `cargo incular` compiles into every Android app.
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]

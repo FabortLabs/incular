@@ -92,10 +92,15 @@ abis = ["arm64-v8a", "x86_64"] # what `build android` packages; also armeabi-v7a
 permissions = []               # beyond INTERNET, e.g. "android.permission.CAMERA"
 sources = []                   # directories of your own Kotlin or Java, e.g. "android"
 dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
+# signing = { keystore = "$MY_KEYSTORE", alias = "upload" }  # the release key; see Android below
 
 [ios]
 deployment-target = "16.0"
 info = {}                      # Info.plist entries, e.g. { NSCameraUsageDescription = "…" }
+
+[network]
+cleartext = false              # plain HTTP to any host
+cleartext-domains = []         # plain HTTP to these hosts and their subdomains
 ```
 
 Unknown keys and invalid values are errors. Without an `Incular.toml` the app
@@ -105,6 +110,15 @@ but not for shipping.
 The generated projects live under `target/incular/<binary>/{android,ios}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
+
+### Plain HTTP
+
+Android and iOS refuse `http://` addresses to their own HTTP clients, media
+players and web views. `[network]` allows them, for every host or for the ones
+you name; it writes `usesCleartextTraffic` or a network security configuration
+on Android, and `NSAppTransportSecurity` on iOS. iOS takes no exceptions for
+addresses like `192.168.1.10`, so naming one there allows the whole local
+network. Sockets opened from Rust, as `reqwest` does, are never restricted.
 
 ## Desktop and hot reload
 
@@ -131,6 +145,36 @@ feature, or has a feature that turns it on (`hot-reload =
   does), the generated Gradle project fetches its Kotlin component from the
   crate's Maven repository, pinned to the lockfile version. Enable
   `incular/platform-verifier` so the shell initializes it.
+- `--release` and `--dist` build Gradle's release type: not debuggable, with
+  unused Kotlin and Java code dropped by R8 and the library's symbols
+  stripped. Android checks every JNI call of a debuggable app and does not
+  optimize its Kotlin, so measure speed in a release.
+- `build android --release --bundle` makes the `.aab` that Google Play takes.
+- `[android] signing` names the release key: a keystore file, relative to
+  `Incular.toml`, and the key's alias. A value starting with `$` is read from
+  that environment variable. The passwords come only from
+  `INCULAR_ANDROID_KEYSTORE_PASSWORD` and, when the key has its own,
+  `INCULAR_ANDROID_KEY_PASSWORD`. Without `signing` a release has Android's
+  debug key: it installs, but no store takes it.
+- For anything `Incular.toml` has no key for, put these next to it:
+  - `platform/android/AndroidManifest.xml` is merged over the generated
+    manifest, with `tools:replace` and the like: an icon, services, intent
+    filters.
+  - `platform/android/res` adds resources.
+  - `platform/android/proguard-rules.pro` adds R8 rules. Classes in the
+    packages of `sources` are kept already, since Rust code finds them by name.
+- A crate can bring its own Kotlin, and the Maven artifacts it uses, in its
+  `Cargo.toml`. Apps that use the crate need no setting:
+
+  ```toml
+  [package.metadata.incular.plugin.android]
+  sources = ["android/src/main/kotlin"]
+  dependencies = ["group:name:1.0"]
+
+  # Only in builds that turn on the crate's `camera` feature:
+  [package.metadata.incular.plugin.android.features.camera]
+  sources = ["android/src/camera/kotlin"]
+  ```
 - The app's binary is linked as a shared object. `incular-android`'s
   `JNI_OnLoad` registers the shell's native methods, and the activity calls
   the binary's C `main` once it starts, so apps keep an ordinary `fn main`.
@@ -151,4 +195,4 @@ feature, or has a feature that turns it on (`hot-reload =
 | Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
 | Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; no framework crates. |
-| Support | Desktop runs, Android APKs and iOS simulator runs; device signing and store packaging are not yet supported. |
+| Support | Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |

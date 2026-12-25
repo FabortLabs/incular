@@ -79,7 +79,7 @@ fn full_file_is_read() {
     assert_eq!(config.ios.info["X"], PlistValue::Integer(3));
     assert_eq!(
         config.ios.info["Y"],
-        PlistValue::Array(vec!["a".to_owned()])
+        PlistValue::Array(vec![PlistValue::String("a".to_owned())])
     );
 }
 
@@ -138,6 +138,14 @@ fn invalid_values_are_rejected() {
         ("[android]\nmin-sdk = 21", "android.min-sdk"),
         ("[android]\nabis = []", "android.abis"),
         ("[android]\nabis = [\"x86_64\", \"x86_64\"]", "android.abis"),
+        (
+            "[android]\nsigning = { keystore = \"\", alias = \"a\" }",
+            "android.signing",
+        ),
+        (
+            "[network]\ncleartext-domains = [\"http://example.com\"]",
+            "network.cleartext-domains",
+        ),
         (
             "[android]\npermissions = [\"CAMERA\"]",
             "android.permissions",

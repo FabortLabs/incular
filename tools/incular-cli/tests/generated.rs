@@ -1,11 +1,15 @@
 //! The generated Gradle project and `Info.plist`.
 
 use incular_cli::{
-    android,
+    android::{self, GradleProject, PackageKind, Signing},
     config::{AppConfig, Defaults, RawConfig},
     ios::{self, Destination},
+    project::{AndroidPlugin, Profile},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 fn config(text: &str) -> AppConfig {
     let defaults = Defaults {
@@ -25,6 +29,28 @@ fn file<'a>(files: &'a [(PathBuf, String)], path: &str) -> &'a str {
         .as_str()
 }
 
+/// The Gradle project of an app that has only a config, with `names` as the
+/// packages and artifacts it uses.
+fn gradle<'a>(config: &'a AppConfig, names: &'a BTreeSet<String>) -> GradleProject<'a> {
+    GradleProject {
+        config,
+        name: "demo",
+        sources: &[],
+        packages: names,
+        dependencies: names,
+        sdk: Path::new("/sdk"),
+        verifier: None,
+        signing: None,
+        manifest: None,
+        resources: None,
+        keep_rules: None,
+    }
+}
+
+const APP: &str = "[app]\nname = \"A\"\nid = \"com.example.app\"\n";
+const GRADLE: &str = "app/build.gradle.kts";
+const MANIFEST: &str = "app/src/main/AndroidManifest.xml";
+
 #[test]
 fn gradle_project_uses_the_config() {
     let config = config(
@@ -38,16 +64,17 @@ fn gradle_project_uses_the_config() {
         min-sdk = 29
         permissions = ["android.permission.CAMERA", "android.permission.INTERNET"]
         sources = ["android"]
-        dependencies = ["com.example:maps:1.2"]
         "#,
     );
-    let files = android::gradle_files(
-        &config,
-        "demo",
-        &["C:\\incular\\android".into(), "/demo/android".into()],
-        Path::new("/sdk:root"),
-        Some("0.1.1"),
-    );
+    let dependencies = BTreeSet::from(["com.example:maps:1.2".to_owned()]);
+    let files = GradleProject {
+        sources: &["C:\\incular\\android".into(), "/demo/android".into()],
+        sdk: Path::new("/sdk:root"),
+        verifier: Some("0.1.1"),
+        dependencies: &dependencies,
+        ..gradle(&config, &BTreeSet::new())
+    }
+    .files();
     let app = file(&files, "app/build.gradle.kts");
     assert!(app.contains("namespace = \"com.example.demo\""), "{app}");
     assert!(
@@ -77,13 +104,7 @@ fn gradle_project_uses_the_config() {
 
 #[test]
 fn gradle_project_without_the_verifier_has_no_extra_repository() {
-    let files = android::gradle_files(
-        &config("[app]\nid = \"com.example.demo\"\n"),
-        "demo",
-        &["/shell".into()],
-        Path::new("/sdk"),
-        None,
-    );
+    let files = gradle(&config(APP), &BTreeSet::new()).files();
     let app = file(&files, "app/build.gradle.kts");
     assert!(!app.contains("dependencies"), "{app}");
     assert!(!file(&files, "settings.gradle.kts").contains("maven {"));
@@ -143,4 +164,185 @@ fn an_ipad_app_turns_every_way_unless_the_app_says_otherwise() {
         Destination::Device,
     );
     assert!(!plist.contains(ipad));
+}
+
+#[test]
+fn every_profile_but_debug_builds_the_release_type() {
+    let task = |profile| android::gradle_task(profile, PackageKind::Apk).0;
+    assert_eq!(task(Profile::Debug), "assembleDebug");
+    assert_eq!(task(Profile::Release), "assembleRelease");
+    assert_eq!(task(Profile::Dist), "assembleRelease");
+    assert_eq!(
+        android::gradle_task(Profile::Release, PackageKind::Bundle),
+        ("bundleRelease", "bundle/release/app-release.aab")
+    );
+}
+
+#[test]
+fn a_release_uses_the_configured_key_and_no_password_is_written() {
+    let config = config(APP);
+    let packages = BTreeSet::new();
+    let files = gradle(&config, &packages).files();
+    let app = file(&files, GRADLE);
+    assert!(!app.contains("storePassword"), "{app}");
+    assert!(app.contains("signingConfig = signingConfigs.getByName(\"debug\")"));
+
+    let signing = Signing {
+        keystore: "/keys/$up.jks".into(),
+        alias: "upload".to_owned(),
+    };
+    let files = GradleProject {
+        signing: Some(&signing),
+        ..gradle(&config, &packages)
+    }
+    .files();
+    let app = file(&files, GRADLE);
+    assert!(
+        app.contains("storeFile = file(\"/keys/\\$up.jks\")"),
+        "{app}"
+    );
+    assert!(app.contains("keyAlias = \"upload\""), "{app}");
+    assert!(app.contains("storePassword = System.getenv("), "{app}");
+    assert!(app.contains("signingConfig = signingConfigs.getByName(\"release\")"));
+}
+
+#[test]
+fn an_apps_own_manifest_resources_and_classes_reach_gradle() {
+    let config = config(APP);
+    let packages = BTreeSet::from(["com.example.maps".to_owned()]);
+    let files = GradleProject {
+        manifest: Some("/app/platform/android/AndroidManifest.xml".into()),
+        resources: Some("/app/platform/android/res".into()),
+        keep_rules: Some("/app/platform/android/proguard-rules.pro".into()),
+        ..gradle(&config, &packages)
+    }
+    .files();
+    let app = file(&files, GRADLE);
+    for build_type in ["debug", "release"] {
+        let manifest = format!(
+            "sourceSets.getByName(\"{build_type}\").manifest.srcFile(\"/app/platform/android/AndroidManifest.xml\")"
+        );
+        assert!(app.contains(&manifest), "{app}");
+    }
+    assert!(app.contains("res.srcDir(\"/app/platform/android/res\")"));
+    assert!(app.contains("\"incular-rules.pro\", \"/app/platform/android/proguard-rules.pro\")"));
+    let rules = file(&files, "app/incular-rules.pro");
+    assert!(rules.contains("-keep class com.example.maps.** { *; }"));
+}
+
+#[test]
+fn kotlin_and_java_packages_are_found() {
+    assert_eq!(
+        android::package_of("// Maps\n\npackage com.example.maps\n\nimport a.b\n"),
+        Some("com.example.maps")
+    );
+    assert_eq!(
+        android::package_of("package com.example; // Java\nclass A {}"),
+        Some("com.example")
+    );
+    assert_eq!(android::package_of("class A {}"), None);
+}
+
+#[test]
+fn plain_http_is_off_until_asked_for() {
+    let config = config(APP);
+    let files = gradle(&config, &BTreeSet::new()).files();
+    let manifest = file(&files, MANIFEST);
+    assert!(!manifest.contains("Cleartext"), "{manifest}");
+    assert!(!manifest.contains("networkSecurityConfig"), "{manifest}");
+    assert!(
+        !ios::info_plist(&config, "demo", Destination::Device).contains("NSAppTransportSecurity")
+    );
+}
+
+#[test]
+fn plain_http_to_any_host() {
+    let config = config(&format!("{APP}[network]\ncleartext = true\n"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    let manifest = file(&files, MANIFEST);
+    assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(plist.contains(
+        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>"
+    ));
+}
+
+#[test]
+fn plain_http_to_some_hosts() {
+    let config = config(&format!(
+        "{APP}[network]\ncleartext-domains = [\"radio.example\", \"10.0.2.2\"]\n"
+    ));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    let manifest = file(&files, MANIFEST);
+    assert!(manifest.contains("\"@xml/incular_network_security\""));
+    assert!(!manifest.contains("usesCleartextTraffic"), "{manifest}");
+    let network = file(&files, "app/src/main/res/xml/incular_network_security.xml");
+    assert!(network.contains("<domain includeSubdomains=\"true\">radio.example</domain>"));
+    assert!(network.contains(">10.0.2.2</domain>"));
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(plist.contains(
+        "<key>NSExceptionDomains</key><dict><key>radio.example</key><dict>\
+         <key>NSIncludesSubdomains</key><true/>\
+         <key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict></dict>"
+    ));
+    assert!(plist.contains("<key>NSAllowsLocalNetworking</key><true/>"));
+}
+
+#[test]
+fn info_plist_entries_nest() {
+    let config = config(&format!(
+        "{APP}[[ios.info.CFBundleURLTypes]]\nCFBundleURLSchemes = [\"demo\"]\n\
+         [ios.info.NSAppTransportSecurity]\nNSAllowsLocalNetworking = true\n\
+         [network]\ncleartext = true\n"
+    ));
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(plist.contains(
+        "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key>\
+         <array><string>demo</string></array></dict></array>"
+    ));
+    // The app's own entry replaces the generated one.
+    assert_eq!(
+        plist.matches("<key>NSAppTransportSecurity</key>").count(),
+        1
+    );
+    assert!(!plist.contains("NSAllowsArbitraryLoads"));
+}
+
+#[test]
+fn cargo_tree_lines_name_packages_and_their_features() {
+    let package = |line| {
+        let (name, version, features) = incular_cli::project::tree_package(line)?;
+        Some((name, version, features.collect::<Vec<_>>()))
+    };
+    assert_eq!(
+        package("incular-android v0.1.6 (/a b/incular-android)\tdefault,video (*)"),
+        Some(("incular-android", "0.1.6", vec!["default", "video"]))
+    );
+    assert_eq!(
+        package("libc v0.2.189\t"),
+        Some(("libc", "0.2.189", vec![]))
+    );
+    assert_eq!(package(""), None);
+}
+
+#[test]
+fn a_plugin_adds_the_parts_of_enabled_features() {
+    let plugin: AndroidPlugin = toml::from_str(
+        "sources = ['kotlin']\n\
+         [features.video]\nsources = ['video']\ndependencies = ['a:b:1']\n\
+         [features.camera]\nsources = ['camera']\n",
+    )
+    .unwrap();
+    let sources = |enabled: &[&str]| {
+        let enabled = enabled.iter().copied().collect();
+        plugin
+            .parts(&enabled)
+            .flat_map(|(sources, _)| sources.to_vec())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sources(&["default"]), [Path::new("kotlin")]);
+    assert_eq!(
+        sources(&["default", "video"]),
+        [Path::new("kotlin"), Path::new("video")]
+    );
 }

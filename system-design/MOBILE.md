@@ -579,6 +579,12 @@ pickers, activity results) use the existing `NativeRequestId` /
 `NativeOperationCompletion` pattern, so results are typed and stale results
 for a closed view are dropped.
 
+> Status: `cargo incular` reads `sources` (a list of Kotlin and Java
+> directories) and `dependencies` of `plugin.android`, and the same under
+> `plugin.android.features.<name>` for a Cargo feature of the crate. They are
+> compiled into the app's module, and R8 keeps every class in their packages.
+> The Android shell and its `video` feature ship their Kotlin this way.
+
 ### 11.3 First-party plugin set
 
 Shipped as separate crates in phase 3, mirroring the Flutter plugins people
@@ -843,6 +849,9 @@ domains = ["example.com", "*.example.com"]           # verified https links
   Debug builds allow cleartext to `localhost`, `10.0.2.2` and the dev
   machine for devtools and hot reload.
 
+> Status: done, except for the debug exceptions, which nothing needs yet:
+> Rust's own sockets are not restricted. `cleartext = true` allows every host.
+
 ### 13.6 Privacy manifest and store privacy forms
 
 - Incular itself calls required-reason APIs: `std::time::Instant` on Apple
@@ -895,9 +904,12 @@ my_app/
 ### 14.2 `Incular.toml` schema (initial)
 
 `cargo incular` reads a first subset today: `[app]` `name`, `id`, `version`
-and `build`; `[build]` `bin` and `mobile-features`; `[android]` `min-sdk`,
-`abis` and `permissions`; `[ios]` `deployment-target` and `info` (raw
-`Info.plist` entries until `[permissions]` exists). Unknown keys are errors.
+and `build`; `[build]` `bin` and `mobile-features`; `[network]` `cleartext`
+and `cleartext-domains`; `[android]` `min-sdk`, `abis`, `permissions`,
+`sources`, `dependencies` and `signing`; `[ios]` `deployment-target` and
+`info` (raw `Info.plist` entries until `[permissions]` exists). Of the
+overlays, `platform/android` works with `AndroidManifest.xml`, `res` and
+`proguard-rules.pro`. Unknown keys are errors.
 The rest of this section is the plan.
 
 ```toml

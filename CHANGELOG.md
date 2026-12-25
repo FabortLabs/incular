@@ -8,6 +8,30 @@ a version and date when publishing.
 - `PopScope` and `BackButtonListener` work in an app without routes, such as one
   that returns its content straight from `Application::new`. They did nothing
   there, so Android's Back left the app.
+- Android apps are built against and target API level 36, which Media3 needs. The
+  first build downloads the platform if the SDK lacks it, and Gradle has to be
+  8.11.1 or newer. On tablets, Android 16 ignores the preferred orientations of
+  such apps.
+- `cargo incular build android --release` builds a release. It ran Gradle's debug
+  task, so the APK was debuggable, which makes Android check every JNI call and
+  leave the Kotlin shell unoptimized. The release type also drops unused Kotlin
+  and Java code. `[android] signing` names your key, and `--bundle` makes the
+  `.aab` that Google Play takes. Without a key the APK has Android's debug
+  signature, as before. The file is now
+  `app/build/outputs/apk/release/app-release.apk`.
+- Android apps are less than half as large: the counter example's APK goes from
+  57.5 to 23.3 MB. The app's library exported every public Rust function, so the
+  linker could not drop any code of the framework. `--dist` strips the library's
+  symbols, which it did not on Android.
+- `[network] cleartext` and `cleartext-domains` in `Incular.toml` allow plain HTTP
+  on Android and iOS, which their media players, web views and HTTP clients refuse
+  by default.
+- `platform/android/AndroidManifest.xml`, `res` and `proguard-rules.pro` next to
+  `Incular.toml` add to the generated Android project, and `[ios.info]` takes
+  nested tables, so an app can set anything `Incular.toml` has no key for.
+- A crate can bring Kotlin sources and Maven artifacts to the Android apps that
+  use it, with `[package.metadata.incular.plugin.android]` in its `Cargo.toml`,
+  also for one of its Cargo features only.
 - **Breaking (`incular-widgets`):** a popup closed by Android's Back is told
   `TransientDismissReason::Back`, not `Escape`, and `TransientDismissPolicy` has a
   `back` switch. Add `back: true` to a policy written out in full, or build it from

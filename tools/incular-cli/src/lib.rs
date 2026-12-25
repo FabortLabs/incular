@@ -92,6 +92,9 @@ fn build(args: &BuildArgs) -> Result<()> {
     if !args.abi.is_empty() && args.platform != Platform::Android {
         bail!("--abi is for Android builds");
     }
+    if args.bundle && args.platform != Platform::Android {
+        bail!("--bundle is for Android builds");
+    }
     if args.device && args.platform != Platform::Ios {
         bail!("--device is for iOS builds; on Android, `run --device <serial>` picks a device");
     }
@@ -107,7 +110,12 @@ fn build(args: &BuildArgs) -> Result<()> {
                 &args.abi
             };
             let sdk = android::Sdk::find()?;
-            android::build(&project, &sdk, profile, features, abis)?
+            let package = if args.bundle {
+                android::PackageKind::Bundle
+            } else {
+                android::PackageKind::Apk
+            };
+            android::build(&project, &sdk, profile, features, abis, package)?
         }
         Platform::Ios => {
             let destination = if args.device {
@@ -144,7 +152,14 @@ fn run_app(args: &RunArgs) -> Result<()> {
             // one, and only its ABI needs building.
             let device = android::Device::find(&sdk, args.device.as_deref())?;
             let abi = args.abi.unwrap_or(device.abi);
-            let apk = android::build(&project, &sdk, profile, features, &[abi])?;
+            let apk = android::build(
+                &project,
+                &sdk,
+                profile,
+                features,
+                &[abi],
+                android::PackageKind::Apk,
+            )?;
             android::run(&project, &sdk, &device, &apk, &Attach::from_args(args))
         }
         Platform::Ios => {

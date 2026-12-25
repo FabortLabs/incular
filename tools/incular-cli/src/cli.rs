@@ -223,6 +223,10 @@ pub struct BuildArgs {
     /// Android ABIs to package [default: android.abis, else arm64-v8a,x86_64].
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     pub abi: Vec<Abi>,
+    /// Android: build an app bundle (.aab), which Google Play takes, instead
+    /// of an APK.
+    #[arg(long)]
+    pub bundle: bool,
     /// iOS: build for an iPhone instead of the simulator.
     #[arg(long)]
     pub device: bool,

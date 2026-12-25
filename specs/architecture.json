@@ -851,7 +851,7 @@
       "evidence": "tools/incular-cli/README.md",
       "default_api_class": "application",
       "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`.",
-      "support": "Desktop runs, Android APKs and iOS simulator runs; device signing and store packaging are not yet supported.",
+      "support": "Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
       "allowed_dependencies": []
     },
     {

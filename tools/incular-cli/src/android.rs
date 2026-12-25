@@ -1,24 +1,26 @@
 //! Android: cross-compile the app's binary as a shared object per ABI,
 //! generate a Gradle project around the Kotlin shell shipped in
-//! `incular-android`, and build an APK. `run` installs it with `adb`,
-//! launches it and shows its log.
+//! `incular-android`, and build an APK or app bundle. `run` installs the APK
+//! with `adb`, launches it and shows its log.
 
 use crate::{
     Attach,
-    config::{Abi, AppConfig},
+    config::{Abi, AndroidSigning, AppConfig, FILE_NAME, NetworkConfig},
     process,
     project::{Profile, Project},
 };
 use anyhow::{Context, Result, bail};
 use std::{
+    borrow::Cow,
+    collections::BTreeSet,
     fmt::Write as _,
     path::{Path, PathBuf},
     process::Command,
 };
 
-const COMPILE_SDK: u32 = 35;
-const TARGET_SDK: u32 = 35;
-const AGP_VERSION: &str = "8.7.3";
+const COMPILE_SDK: u32 = 36;
+const TARGET_SDK: u32 = 36;
+const AGP_VERSION: &str = "8.10.1";
 const KOTLIN_VERSION: &str = "2.1.0";
 /// rustls-platform-verifier's Maven repository, served from its GitHub
 /// archive branch (see that crate's README, "Android").
@@ -26,6 +28,44 @@ const RUSTLS_VERIFIER_MAVEN: &str = "https://github.com/rustls/rustls-platform-v
 /// The name the activity loads the app's library under
 /// (`dev.incular.lib_name` in the manifest).
 const LIBRARY: &str = "libincular_app.so";
+
+/// Where the generated build script reads the keystore's password.
+const KEYSTORE_PASSWORD: &str = "INCULAR_ANDROID_KEYSTORE_PASSWORD";
+/// Where it reads the key's, when that is another one.
+const KEY_PASSWORD: &str = "INCULAR_ANDROID_KEY_PASSWORD";
+
+/// The symbols Android looks up in the app's library. A binary linked as a
+/// shared object would export every public function, and the linker has to keep
+/// what is exported: without this list a small app is three times as large.
+const EXPORTS: &str = "{ global: JNI_OnLoad; Java_*; main; local: *; };\n";
+
+/// What a build makes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PackageKind {
+    /// What devices install.
+    Apk,
+    /// An `.aab`, which Google Play takes and makes APKs from.
+    Bundle,
+}
+
+/// Debug builds are debuggable, which makes Android check every JNI call and
+/// run the Kotlin shell unoptimized. Every other profile gets the release
+/// build type.
+const fn is_release(profile: Profile) -> bool {
+    !matches!(profile, Profile::Debug)
+}
+
+/// The Gradle task that builds `package`, and its output relative to
+/// `app/build/outputs`.
+#[must_use]
+pub fn gradle_task(profile: Profile, package: PackageKind) -> (&'static str, &'static str) {
+    match (package, is_release(profile)) {
+        (PackageKind::Apk, false) => ("assembleDebug", "apk/debug/app-debug.apk"),
+        (PackageKind::Apk, true) => ("assembleRelease", "apk/release/app-release.apk"),
+        (PackageKind::Bundle, false) => ("bundleDebug", "bundle/debug/app-debug.aab"),
+        (PackageKind::Bundle, true) => ("bundleRelease", "bundle/release/app-release.aab"),
+    }
+}
 
 /// The Android SDK and NDK a build uses.
 #[derive(Debug)]
@@ -113,14 +153,22 @@ const fn host_tag() -> &'static str {
     }
 }
 
-/// Builds a debug-signed APK holding `abis` and returns its path.
+/// Builds a package holding `abis` and returns its path.
 pub fn build(
     project: &Project,
     sdk: &Sdk,
     profile: Profile,
     features: Option<&[String]>,
     abis: &[Abi],
+    package: PackageKind,
 ) -> Result<PathBuf> {
+    let config = &project.config.android;
+    let signing = config
+        .signing
+        .as_ref()
+        .filter(|_| is_release(profile))
+        .map(|signing| Signing::resolve(signing, &project.dir))
+        .transpose()?;
     let features = features.unwrap_or(&project.config.mobile_features);
     let gradle_project = project.generated_dir("android");
     let jni_libs = gradle_project.join("app").join("jniLibs");
@@ -129,17 +177,21 @@ pub fn build(
         process::copy_if_changed(&library, &jni_libs.join(abi.name()).join(LIBRARY))?;
     }
     remove_other_abis(&jni_libs, abis)?;
-    let shell = project
-        .dependency_dir("incular-android")?
-        .join("android")
-        .join("src")
-        .join("main")
-        .join("kotlin");
+    let graph = project.build_graph(abis[0].triple(), features)?;
+    if graph.version("incular-android").is_none() {
+        bail!(
+            "incular-android is not in the app's dependency graph; enable incular's `mobile` \
+             feature (build.mobile-features in {FILE_NAME})"
+        );
+    }
+    // Incular's own shell is one of these.
+    let (mut sources, mut dependencies) = graph.android_plugins();
     // rustls-platform-verifier calls a small Kotlin component that ships as
     // a Maven artifact versioned with its `-android` shim crate.
-    let verifier = project.dependency_version("rustls-platform-verifier-android");
-    let mut sources = vec![shell];
-    for source in &project.config.android.sources {
+    let verifier = graph.version("rustls-platform-verifier-android");
+    dependencies.extend(config.dependencies.iter().cloned());
+    let mut packages = BTreeSet::new();
+    for source in &config.sources {
         let dir = project.dir.join(source);
         if !dir.is_dir() {
             bail!(
@@ -149,14 +201,25 @@ pub fn build(
         }
         sources.push(dir);
     }
-    let files = gradle_files(
-        &project.config,
-        project.target.name(),
-        &sources,
-        &sdk.root,
+    for source in &sources {
+        source_packages(source, &mut packages)?;
+    }
+    let overlay = project.dir.join("platform").join("android");
+    let overlay = |name: &str| Some(overlay.join(name)).filter(|path| path.exists());
+    let gradle = GradleProject {
+        config: &project.config,
+        name: project.target.name(),
+        sources: &sources,
+        packages: &packages,
+        dependencies: &dependencies,
+        sdk: &sdk.root,
         verifier,
-    );
-    for (path, contents) in files {
+        signing: signing.as_ref(),
+        manifest: overlay("AndroidManifest.xml"),
+        resources: overlay("res"),
+        keep_rules: overlay("proguard-rules.pro"),
+    };
+    for (path, contents) in gradle.files() {
         process::write_if_changed(&gradle_project.join(path), contents)?;
     }
     let gradle = std::env::var_os("INCULAR_GRADLE").unwrap_or_else(|| {
@@ -167,19 +230,91 @@ pub fn build(
         }
         .into()
     });
+    let (task, output) = gradle_task(profile, package);
     process::run(
         Command::new(gradle)
             .arg("-p")
             .arg(&gradle_project)
-            .args(["assembleDebug", "--quiet"]),
+            .args([task, "--quiet"]),
     )?;
+    if is_release(profile) && signing.is_none() {
+        eprintln!(
+            "note: signed with Android's debug key, which stores refuse; set android.signing in \
+             {FILE_NAME} to ship this build"
+        );
+    }
     Ok(gradle_project
         .join("app")
         .join("build")
         .join("outputs")
-        .join("apk")
-        .join("debug")
-        .join("app-debug.apk"))
+        .join(output))
+}
+
+/// A release key with its environment variables read.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Signing {
+    pub keystore: PathBuf,
+    pub alias: String,
+}
+
+impl Signing {
+    /// Reads `signing`'s variables and checks that its keystore, beside
+    /// `Incular.toml` in `dir`, and the password exist.
+    fn resolve(signing: &AndroidSigning, dir: &Path) -> Result<Self> {
+        let keystore = dir.join(&*expand_variable(&signing.keystore)?);
+        if !keystore.is_file() {
+            bail!(
+                "android.signing: there is no keystore {}; make one with `keytool -genkeypair \
+                 -keystore <file> -alias <alias> -keyalg RSA -keysize 2048 -validity 10000`",
+                process::portable(&keystore)
+            );
+        }
+        if std::env::var_os(KEYSTORE_PASSWORD).is_none() {
+            bail!("android.signing: put the keystore's password in {KEYSTORE_PASSWORD}");
+        }
+        Ok(Self {
+            keystore,
+            alias: expand_variable(&signing.alias)?.into_owned(),
+        })
+    }
+}
+
+/// `value`, or the environment variable it names as `$NAME`.
+fn expand_variable(value: &str) -> Result<Cow<'_, str>> {
+    let Some(name) = value.strip_prefix('$') else {
+        return Ok(value.into());
+    };
+    std::env::var(name)
+        .map(Cow::Owned)
+        .with_context(|| format!("android.signing: cannot read the environment variable {name}"))
+}
+
+/// Adds the packages of the Kotlin and Java files under `dir`.
+fn source_packages(dir: &Path, packages: &mut BTreeSet<String>) -> Result<()> {
+    let read = |path: &Path| format!("cannot read {}", path.display());
+    for entry in std::fs::read_dir(dir).with_context(|| read(dir))? {
+        let path = entry?.path();
+        if path.is_dir() {
+            source_packages(&path, packages)?;
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "kt" || extension == "java")
+        {
+            let text = std::fs::read_to_string(&path).with_context(|| read(&path))?;
+            packages.extend(package_of(&text).map(str::to_owned));
+        }
+    }
+    Ok(())
+}
+
+/// The package a Kotlin or Java file declares.
+#[must_use]
+pub fn package_of(source: &str) -> Option<&str> {
+    source.lines().find_map(|line| {
+        let name = line.trim_start().strip_prefix("package ")?;
+        let end = name.find([';', '/']).unwrap_or(name.len());
+        Some(name[..end].trim()).filter(|name| !name.is_empty())
+    })
 }
 
 /// Deletes libraries of ABIs this build didn't make, which would otherwise
@@ -244,7 +379,17 @@ fn build_library(
     }
     cmake_env(&mut command, &sdk.root, min_sdk);
     // Link the binary as a shared object the activity can load, keep the
-    // JNI entry point, and leave debug info out of the APK.
+    // JNI entry point, and leave debug info out of the package. Debug builds
+    // keep the symbol table, which names the functions of a backtrace.
+    let strip = if is_release(profile) {
+        "strip=symbols"
+    } else {
+        "strip=debuginfo"
+    };
+    let exports = project.generated_dir("android").join("exports.map");
+    process::write_if_changed(&exports, EXPORTS)?;
+    let mut exports_argument = std::ffi::OsString::from("link-arg=-Wl,--version-script=");
+    exports_argument.push(&exports);
     command.args([
         "--",
         "-C",
@@ -252,8 +397,13 @@ fn build_library(
         "-C",
         "link-arg=-Wl,-u,JNI_OnLoad",
         "-C",
-        "strip=debuginfo",
+        strip,
+        // rustc links binaries with `-pie`, which `-shared` overrides.
+        "-C",
+        "link-arg=-Wno-unused-command-line-argument",
+        "-C",
     ]);
+    command.arg(exports_argument);
     process::run(&mut command)?;
     Ok(project
         .target_dir
@@ -293,18 +443,50 @@ fn cmake_env(command: &mut Command, sdk: &Path, min_sdk: u32) {
         .env("PATH", path);
 }
 
-/// The generated Gradle project's files, by path relative to its root.
-/// `sources` are directories of Kotlin and Java, Incular's own included.
-/// `verifier` is the rustls-platform-verifier Maven version, when the app
-/// uses it.
-#[must_use]
-pub fn gradle_files(
-    config: &AppConfig,
-    project_name: &str,
-    sources: &[PathBuf],
-    sdk: &Path,
-    verifier: Option<&str>,
-) -> Vec<(PathBuf, String)> {
+/// What the generated Gradle project is made from.
+#[derive(Clone, Debug)]
+pub struct GradleProject<'a> {
+    pub config: &'a AppConfig,
+    pub name: &'a str,
+    /// Directories of Kotlin and Java, Incular's own included.
+    pub sources: &'a [PathBuf],
+    /// The packages of the app's own classes. Release builds keep these whole:
+    /// Rust code and `AndroidView` look classes up by name, which R8, the
+    /// step that drops unused code, can't see.
+    pub packages: &'a BTreeSet<String>,
+    /// Maven artifacts of the app and of the crates it uses.
+    pub dependencies: &'a BTreeSet<String>,
+    pub sdk: &'a Path,
+    /// The rustls-platform-verifier Maven version, when the app uses it.
+    pub verifier: Option<&'a str>,
+    /// The release key; Android's debug key without one.
+    pub signing: Option<&'a Signing>,
+    /// `platform/android/AndroidManifest.xml`, merged over the generated one.
+    pub manifest: Option<PathBuf>,
+    /// `platform/android/res`, the app's own resources.
+    pub resources: Option<PathBuf>,
+    /// `platform/android/proguard-rules.pro`, the app's own R8 rules.
+    pub keep_rules: Option<PathBuf>,
+}
+
+impl GradleProject<'_> {
+    /// The project's files, by path relative to its root.
+    #[must_use]
+    pub fn files(&self) -> Vec<(PathBuf, String)> {
+        gradle_files(self)
+    }
+}
+
+fn gradle_files(project: &GradleProject<'_>) -> Vec<(PathBuf, String)> {
+    let &GradleProject {
+        config,
+        name: project_name,
+        sources,
+        dependencies: artifacts,
+        sdk,
+        verifier,
+        ..
+    } = project;
     let AppConfig {
         id, version, build, ..
     } = config;
@@ -314,7 +496,7 @@ pub fn gradle_files(
     });
     let mut dependencies = String::new();
     let verifier = verifier.map(|version| format!("org.rustls:rustls-platform-verifier:{version}"));
-    for artifact in verifier.iter().chain(&config.android.dependencies) {
+    for artifact in verifier.iter().chain(artifacts) {
         // Writing to a `String` can't fail.
         let _ = writeln!(
             dependencies,
@@ -326,7 +508,7 @@ pub fn gradle_files(
         dependencies = format!("\ndependencies {{\n{dependencies}}}\n");
     }
     // Most published artifacts are AndroidX ones.
-    let android_x = !config.android.dependencies.is_empty();
+    let android_x = !artifacts.is_empty();
     let project_name = process::kotlin_string(project_name);
     let sources = sources
         .iter()
@@ -351,7 +533,62 @@ pub fn gradle_files(
         );
     }
     let label = process::xml_escape(&config.name);
-    vec![
+    let kotlin_path = |path: &Path| process::kotlin_string(&process::portable(path));
+    let mut source_sets = String::new();
+    if let Some(manifest) = &project.manifest {
+        // A build type's manifest is merged over the main one.
+        for build_type in ["debug", "release"] {
+            let _ = writeln!(
+                source_sets,
+                "    sourceSets.getByName(\"{build_type}\").manifest.srcFile(\"{}\")",
+                kotlin_path(manifest)
+            );
+        }
+    }
+    if let Some(resources) = &project.resources {
+        let _ = writeln!(
+            source_sets,
+            "    sourceSets.getByName(\"main\").res.srcDir(\"{}\")",
+            kotlin_path(resources)
+        );
+    }
+    let (signing_config, signing_name) = project.signing.map_or_else(
+        || (String::new(), "debug"),
+        |signing| {
+            let config = format!(
+                r#"    signingConfigs {{
+        create("release") {{
+            storeFile = file("{}")
+            keyAlias = "{}"
+            storePassword = System.getenv("{KEYSTORE_PASSWORD}")
+            keyPassword = System.getenv("{KEY_PASSWORD}") ?: storePassword
+        }}
+    }}
+"#,
+                kotlin_path(&signing.keystore),
+                process::kotlin_string(&signing.alias)
+            );
+            (config, "release")
+        },
+    );
+    let app_rules = project
+        .keep_rules
+        .as_deref()
+        .map_or_else(String::new, |path| format!(", \"{}\"", kotlin_path(path)));
+    let mut keep_rules = String::from(KEEP_RULES);
+    for package in project.packages {
+        let _ = writeln!(keep_rules, "-keep class {package}.** {{ *; }}");
+    }
+    let network = &config.network;
+    let network_security = network_security_config(network);
+    let network_attributes = if network.cleartext {
+        "\n        android:usesCleartextTraffic=\"true\""
+    } else if network_security.is_some() {
+        "\n        android:networkSecurityConfig=\"@xml/incular_network_security\""
+    } else {
+        ""
+    };
+    let mut files = vec![
         (
             "local.properties".into(),
             // A properties file: `\` and `:` need escaping.
@@ -410,6 +647,12 @@ android {{
         java.srcDirs({sources})
         jniLibs.srcDirs("jniLibs")
     }}
+{source_sets}{signing_config}    buildTypes.getByName("release") {{
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "incular-rules.pro"{app_rules})
+        signingConfig = signingConfigs.getByName("{signing_name}")
+    }}
     compileOptions {{
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -438,7 +681,7 @@ android {{
     </queries>
     <application
         android:label="{label}"
-        android:hasCode="true"
+        android:hasCode="true"{network_attributes}
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name="dev.incular.IncularActivity"
@@ -464,7 +707,43 @@ android {{
 "#
             ),
         ),
-    ]
+        (Path::new("app").join("incular-rules.pro"), keep_rules),
+    ];
+    if let Some(xml) = network_security {
+        let path = Path::new("app").join("src").join("main").join("res");
+        files.push((path.join("xml").join("incular_network_security.xml"), xml));
+    }
+    files
+}
+
+/// R8 rules every app needs: native code finds these classes by name.
+const KEEP_RULES: &str = "\
+# Generated by `cargo incular`; edits are overwritten.
+-keep class org.rustls.platformverifier.** { *; }
+-dontwarn org.rustls.platformverifier.**
+";
+
+/// The hosts `[network] cleartext-domains` allows plain HTTP to, as Android's
+/// network security configuration.
+fn network_security_config(network: &NetworkConfig) -> Option<String> {
+    if network.cleartext || network.cleartext_domains.is_empty() {
+        return None;
+    }
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+         <!-- Generated by `cargo incular` from Incular.toml; edits are overwritten. -->\n\
+         <network-security-config>\n    <domain-config cleartextTrafficPermitted=\"true\">\n",
+    );
+    for domain in &network.cleartext_domains {
+        // Writing to a `String` can't fail.
+        let _ = writeln!(
+            xml,
+            "        <domain includeSubdomains=\"true\">{}</domain>",
+            process::xml_escape(domain)
+        );
+    }
+    xml.push_str("    </domain-config>\n</network-security-config>\n");
+    Some(xml)
 }
 
 /// A device or emulator `adb` sees.

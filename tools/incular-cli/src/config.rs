@@ -95,7 +95,33 @@ pub enum PlistValue {
     String(String),
     Bool(bool),
     Integer(i64),
-    Array(Vec<String>),
+    Real(f64),
+    Array(Vec<Self>),
+    Dict(BTreeMap<String, Self>),
+}
+
+/// `[android] signing`: the key that signs release builds. A value that
+/// starts with `$` names an environment variable. The passwords come from the
+/// environment only, so they never end up in a file.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AndroidSigning {
+    /// The keystore file, relative to `Incular.toml`.
+    pub keystore: String,
+    /// The key's alias in the keystore.
+    pub alias: String,
+}
+
+/// `[network]`: where the app may use plain HTTP. Android and iOS refuse it
+/// to their own HTTP clients, media players and web views by default. Sockets
+/// opened from Rust are not affected.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct NetworkConfig {
+    /// Plain HTTP to any host.
+    pub cleartext: bool,
+    /// Plain HTTP to these hosts and their subdomains.
+    pub cleartext_domains: Vec<String>,
 }
 
 /// `Incular.toml` as written: every key optional.
@@ -104,6 +130,7 @@ pub enum PlistValue {
 pub struct RawConfig {
     app: RawApp,
     build: RawBuild,
+    network: NetworkConfig,
     android: RawAndroid,
     ios: RawIos,
 }
@@ -132,6 +159,7 @@ struct RawAndroid {
     permissions: Vec<String>,
     sources: Vec<PathBuf>,
     dependencies: Vec<String>,
+    signing: Option<AndroidSigning>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -197,6 +225,7 @@ pub struct AppConfig {
     /// Cargo features of Android and iOS builds, which turn default features
     /// off.
     pub mobile_features: Vec<String>,
+    pub network: NetworkConfig,
     pub android: AndroidConfig,
     pub ios: IosConfig,
 }
@@ -214,6 +243,9 @@ pub struct AndroidConfig {
     pub sources: Vec<PathBuf>,
     /// Maven artifacts those sources use, as `group:name:version`.
     pub dependencies: Vec<String>,
+    /// The release key. Without one, release builds use Android's debug key,
+    /// which stores refuse.
+    pub signing: Option<AndroidSigning>,
 }
 
 /// `[ios]`.
@@ -233,6 +265,7 @@ impl AppConfig {
         let RawConfig {
             app,
             build,
+            network,
             android,
             ios,
         } = raw;
@@ -260,12 +293,14 @@ impl AppConfig {
             version: app.version.unwrap_or_else(|| defaults.version.to_owned()),
             build: app.build.unwrap_or(1),
             mobile_features,
+            network,
             android: AndroidConfig {
                 min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
                 abis: android.abis.unwrap_or_else(|| Abi::DEFAULT.to_vec()),
                 permissions: android.permissions,
                 sources: android.sources,
                 dependencies: android.dependencies,
+                signing: android.signing,
             },
             ios: IosConfig {
                 deployment_target: ios
@@ -338,6 +373,25 @@ impl AppConfig {
                  \"com.google.android.material:material:1.12.0\""
             );
         }
+        if let Some(signing) = &self.android.signing
+            && (signing.keystore.is_empty() || signing.alias.is_empty())
+        {
+            bail!(
+                "android.signing needs a keystore file and an alias, like \
+                 {{ keystore = \"upload.jks\", alias = \"upload\" }}"
+            );
+        }
+        if let Some(domain) = self
+            .network
+            .cleartext_domains
+            .iter()
+            .find(|domain| !is_word(domain, ".-"))
+        {
+            bail!(
+                "network.cleartext-domains: {domain:?} is not a host like \"example.com\"; leave \
+                 out the scheme, port and wildcard (subdomains are included)"
+            );
+        }
         if parse_os_version(&self.ios.deployment_target)
             .is_none_or(|version| version < MIN_IOS_VERSION)
         {
@@ -348,7 +402,8 @@ impl AppConfig {
                 MIN_IOS_VERSION.1
             );
         }
-        if let Some(key) = self.ios.info.keys().find(|key| !is_word(key, "_.-")) {
+        // Keys may name a device or locale variant, as in `Key~ipad`.
+        if let Some(key) = self.ios.info.keys().find(|key| !is_word(key, "_.-~")) {
             bail!("ios.info: {key:?} is not an Info.plist key like \"NSCameraUsageDescription\"");
         }
         Ok(())
