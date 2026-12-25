@@ -393,3 +393,28 @@ fn a_navigation_drawer_marks_the_whole_selected_row() {
     // 12 of padding, 16, a 24 px icon and 12 more.
     assert!((label.origin.x - 64.).abs() < 2., "{drawer:?}");
 }
+
+#[test]
+fn text_roles_follow_the_material_3_type_scale() {
+    use incular_material::TextTheme;
+    use incular_text::{FontWeight, LineHeight, TextLeadingDistribution};
+    let text = TextTheme::light();
+    // Flutter's `Typography.englishLike2021`: size, weight, spacing, height.
+    for (style, size, weight, spacing, height) in [
+        (&text.display_large, 57., FontWeight::W400, -0.25, 1.12),
+        (&text.title_large, 22., FontWeight::W400, 0., 1.27),
+        (&text.title_medium, 16., FontWeight::W500, 0.15, 1.5),
+        (&text.body_large, 16., FontWeight::W400, 0.5, 1.5),
+        (&text.body_medium, 14., FontWeight::W400, 0.25, 1.43),
+        (&text.label_large, 14., FontWeight::W500, 0.1, 1.43),
+        (&text.label_medium, 12., FontWeight::W500, 0.5, 1.33),
+    ] {
+        assert_eq!((style.size, style.weight), (size, weight));
+        assert_eq!(style.letter_spacing, spacing);
+        assert_eq!(style.line_height, Some(LineHeight::Multiplier(height)));
+        assert_eq!(
+            style.leading_distribution,
+            Some(TextLeadingDistribution::Even)
+        );
+    }
+}

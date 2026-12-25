@@ -3,7 +3,7 @@
 use incular_config::{Brightness, Clip, EdgeInsets};
 use incular_controls::{ButtonStyle, StateValue};
 use incular_core::{Color, HslColor, Lerp, Size};
-use incular_text::TextStyle;
+use incular_text::{FontWeight, TextLeadingDistribution, TextStyle};
 use incular_widgets::{Border, BorderRadius, MouseCursor, SystemUiOverlayStyle};
 use std::time::Duration;
 
@@ -375,23 +375,32 @@ impl TextTheme {
 
     #[must_use]
     pub fn with_color(color: Color) -> Self {
-        let role = |size: f32| TextStyle::new().font_size(size).color(color);
+        let role = |size: f32, weight: FontWeight, letter_spacing: f32, height: f32| {
+            TextStyle::new()
+                .font_size(size)
+                .font_weight(weight)
+                .letter_spacing(letter_spacing)
+                .height(Some(height))
+                .leading_distribution(TextLeadingDistribution::Even)
+                .color(color)
+        };
+        let (regular, medium) = (FontWeight::NORMAL, FontWeight::MEDIUM);
         Self {
-            display_large: role(57.0),
-            display_medium: role(45.0),
-            display_small: role(36.0),
-            headline_large: role(32.0),
-            headline_medium: role(28.0),
-            headline_small: role(24.0),
-            title_large: role(22.0),
-            title_medium: role(16.0),
-            title_small: role(14.0),
-            body_large: role(16.0),
-            body_medium: role(14.0),
-            body_small: role(12.0),
-            label_large: role(14.0),
-            label_medium: role(12.0),
-            label_small: role(11.0),
+            display_large: role(57.0, regular, -0.25, 1.12),
+            display_medium: role(45.0, regular, 0.0, 1.16),
+            display_small: role(36.0, regular, 0.0, 1.22),
+            headline_large: role(32.0, regular, 0.0, 1.25),
+            headline_medium: role(28.0, regular, 0.0, 1.29),
+            headline_small: role(24.0, regular, 0.0, 1.33),
+            title_large: role(22.0, regular, 0.0, 1.27),
+            title_medium: role(16.0, medium, 0.15, 1.5),
+            title_small: role(14.0, medium, 0.1, 1.43),
+            body_large: role(16.0, regular, 0.5, 1.5),
+            body_medium: role(14.0, regular, 0.25, 1.43),
+            body_small: role(12.0, regular, 0.4, 1.33),
+            label_large: role(14.0, medium, 0.1, 1.43),
+            label_medium: role(12.0, medium, 0.5, 1.33),
+            label_small: role(11.0, medium, 0.5, 1.45),
         }
     }
 

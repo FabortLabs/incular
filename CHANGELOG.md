@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `TextTheme`'s roles have the weights, letter spacing and line heights of
+  Flutter's Material 3 type scale. They only had its sizes, so labels and titles
+  were too light and lines too close. Text in a `MaterialApp` or `Material`
+  inherits `body_medium` with them, which makes its lines 20 px high.
 - **Breaking (`incular-material`):** `NavigationBar`, `NavigationRail` and
   `NavigationDrawer` look as Flutter's do in Material 3. A pill grows behind the
   icon of the selected destination (the whole row in the drawer), icons and

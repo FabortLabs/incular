@@ -9,9 +9,8 @@ use std::{
 use incular_config::{Constraints, TextDirection};
 use incular_core::{InputEvent, Offset, PointerPhase, Size};
 use incular_material::{
-    ExpansionPanel, ExpansionPanelList, ExpansionTile, ExpansionTileController,
-    NavigationBar, NavigationDestination, Theme, ThemeData,
-    TimeOfDay, TimePickerDialog,
+    ExpansionPanel, ExpansionPanelList, ExpansionTile, ExpansionTileController, NavigationBar,
+    NavigationDestination, Theme, ThemeData, TimeOfDay, TimePickerDialog,
 };
 use incular_rendering::{Brush, PaintCommand};
 use incular_runtime::Runtime;
