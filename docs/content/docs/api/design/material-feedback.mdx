@@ -51,11 +51,12 @@ and `stroke_width` share the same builder shapes.
 | [`Dialog`](/docs/api/navigation/navigator) | Bare dialog shell with insets and shape |
 | [`DialogHandle`](/docs/api/design/material-feedback) | `open` / `close` / `dismiss`, barrier control |
 | [`SnackBar`](/docs/api/design/material-feedback) + [`SnackBarAction`](/docs/api/design/material-feedback) | Timed message with optional action |
-| [`Tooltip`](/docs/api/design/material-feedback) | Hover/focus/tap hint with delays |
+| [`Tooltip`](/docs/api/design/material-feedback) | Label that fades in over a mouse, or after a long press |
 | [`LinearProgressIndicator`](/docs/api/design/material-feedback) / [`CircularProgressIndicator`](/docs/api/design/material-feedback) | Determinate or indeterminate progress |
 
 [`SnackBarBehavior`](/docs/api/design/material-feedback): `Fixed` (default) / `Floating`. [`TooltipTriggerMode`](/docs/api/design/material-feedback):
-`Hover` (default) / [`Focus`](/docs/api/input/focus) / `Tap` / `Manual`.
+`LongPress` (default) / `Tap` / [`Focus`](/docs/api/input/focus) / `Manual`. A mouse over the
+child shows the tooltip in every mode.
 [`ProgressIndicatorStrokeCap`](/docs/api/design/material-feedback): `Butt` (default) / `Round` / `Square`.
 
 Related: [`Toast`](/docs/api/design/toast),

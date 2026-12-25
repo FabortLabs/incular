@@ -1,3 +1,4 @@
+use crate::feedback::Tooltip;
 use std::rc::Rc;
 
 use super::{
@@ -615,6 +616,7 @@ impl<T> PopupMenuButton<T> {
         self.enabled(!value)
     }
 
+    /// "Show menu" unless set; an empty text turns the tooltip off.
     #[must_use]
     pub fn tooltip(mut self, value: impl Into<String>) -> Self {
         self.tooltip = Some(value.into());
@@ -759,7 +761,9 @@ impl<T: Clone + PartialEq + 'static> PopupMenuButton<T> {
                 }
             });
         }
-        let anchor: Widget = anchor.into();
+        // `MaterialLocalizations.showMenuTooltip`.
+        let tooltip = self.tooltip.as_deref().unwrap_or("Show menu");
+        let anchor: Widget = Tooltip::new(tooltip, anchor).into();
         if !self.controller.is_open() {
             return anchor;
         }

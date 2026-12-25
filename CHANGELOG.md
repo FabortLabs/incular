@@ -5,6 +5,20 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `IconButton`, `FloatingActionButton`, `PopupMenuButton`, `ButtonSegment`,
+  `DataColumn`, `BottomNavigationBarItem` and `NavigationDestination` show their
+  `tooltip`. It was only read to screen readers, or not used at all.
+  `PopupMenuButton` says "Show menu" unless told otherwise, as in Flutter; an
+  empty text turns that off.
+- **Breaking (`incular-material`):** `Tooltip` is Flutter's: it fades in and out,
+  appears after a long press on a touch screen, waits as `wait_duration` says,
+  closes on a tap, and has Flutter's colours without a shadow. The theme's
+  `tooltip_theme` applies. `TooltipController` and `TooltipTriggerMode` are now
+  those of `RawTooltip`: `LongPress` is the default mode, a mouse shows the
+  tooltip in every mode, and `controller` and `focus_node` of the builder are
+  optional.
+- An open tooltip without a controller of its own stays open when its parent
+  rebuilds.
 - `CarouselView` items shrink at the edges of the viewport, down to
   `shrink_extent`, and `item_snapping` snaps to items, as in Flutter. Items are
   built as they come into view and are never wider than the viewport.

@@ -4,6 +4,7 @@ use super::destination::{
     DestinationState, Indicator, appearing_label, destination, destination_label,
 };
 use crate::catalog::theme_of;
+use crate::feedback::Tooltip;
 
 use crate::material_theme::{
     ComponentThemeData, NavigationBarThemeData, NavigationComponentThemes,
@@ -181,7 +182,10 @@ impl BottomNavigationBar {
             if let Some(on_tap) = self.on_tap.clone() {
                 button = button.on_click(move || on_tap(index));
             }
-            Widget::from(button)
+            match &item.tooltip {
+                Some(tooltip) => bar_tooltip(tooltip.clone(), 24.0 + 14.0, button),
+                None => Widget::from(button),
+            }
         });
         let row = Row::new(children)
             .spacing(
@@ -439,7 +443,8 @@ impl NavigationBar {
             let behavior = self.label_behavior;
             let theme = theme.clone();
             let semantic_label = item.tooltip.clone().unwrap_or_else(|| item.label.clone());
-            Expanded::new(destination(semantic_label, state, on_tap, move |ink| {
+            let tooltip = semantic_label.clone();
+            let destination = destination(semantic_label, state, on_tap, move |ink| {
                 let icon = state.icon(&item.icon, item.selected_icon.as_ref(), icon_color);
                 let icon = indicator.behind(icon, state, &theme.core().color_scheme, ink);
                 let style = &theme.core().text_theme.label_medium;
@@ -460,7 +465,8 @@ impl NavigationBar {
                     .main_axis_alignment(MainAxisAlignment::Center)
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .into()
-            }))
+            });
+            Expanded::new(bar_tooltip(tooltip, 42.0, destination))
         });
         let height = self
             .height
@@ -488,4 +494,14 @@ impl From<NavigationBar> for Widget {
             value.build(context)
         }))
     }
+}
+
+/// The tooltip of an item in a bar at the bottom: above it, and only for the
+/// eyes, because the item says its label itself.
+fn bar_tooltip(message: String, vertical_offset: f32, item: impl Into<Widget>) -> Widget {
+    Tooltip::new(message, item)
+        .prefer_below(false)
+        .vertical_offset(vertical_offset)
+        .exclude_from_semantics(true)
+        .into()
 }

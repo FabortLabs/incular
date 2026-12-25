@@ -1167,6 +1167,9 @@ pub struct RawTooltip {
     animated_builder: Option<TooltipAnimationBuilder>,
     animation_style: Option<AnimationStyle>,
     controller: RawTooltipController,
+    /// Whether the app chose the controller. Otherwise the mounted tooltip
+    /// keeps the one of its first descriptor, so a rebuild leaves it open.
+    explicit_controller: bool,
     trigger_mode: TooltipTriggerMode,
     focus_node: FocusNode,
     enabled: bool,
@@ -1225,6 +1228,7 @@ impl RawTooltip {
             animated_builder: None,
             animation_style: None,
             controller: RawTooltipController::new(),
+            explicit_controller: false,
             trigger_mode: TooltipTriggerMode::LongPress,
             focus_node: FocusNode::new(),
             enabled: true,
@@ -1365,6 +1369,7 @@ impl RawTooltip {
     #[must_use]
     pub fn controller(mut self, controller: RawTooltipController) -> Self {
         self.controller = controller;
+        self.explicit_controller = true;
         self
     }
 
@@ -1918,6 +1923,13 @@ impl From<RawTooltip> for Widget {
                 controller: RefCell::new(initial_controller.clone()),
             },
             move |mount, context| {
+                let mut value = value.clone();
+                if !value.explicit_controller {
+                    let kept = mount.controller.borrow().clone();
+                    if kept != value.controller {
+                        Rc::make_mut(&mut value).controller = kept;
+                    }
+                }
                 if *mount.controller.borrow() != value.controller {
                     mount
                         .controller
@@ -1956,7 +1968,6 @@ impl From<RawTooltip> for Widget {
                     value.controller.dispose_mount();
                 }
                 let revision = value.controller.revision_cell();
-                let value = value.clone();
                 Widget::stateful_builder(revision, move |context| value.build(context))
             },
         )

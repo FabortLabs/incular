@@ -1,21 +1,24 @@
-use incular_core::time::Instant;
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use super::helpers::{finite_non_negative, semantic_state};
 use super::vocabulary::SnackBarBehavior;
+use crate::catalog::theme_of;
+use crate::material_theme::{ComponentThemeData, ContentComponentThemes, helpers::alpha};
 use incular_config::{
-    CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize, TargetPlatform,
+    Alignment, Brightness, Constraints, CrossAxisAlignment, EdgeInsets, MainAxisAlignment,
+    MainAxisSize,
 };
 use incular_controls::{ControlTheme, current_control_theme};
 use incular_core::{Color, Offset};
 use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticState};
 use incular_text::TextStyle;
+pub use incular_widgets::TooltipTriggerMode;
 use incular_widgets::internal::ActionSurface;
 use incular_widgets::{
-    BorderRadius, BoxDecoration, Container, Focus, FocusNode, OverlayPortal, Row, Semantics, Text,
-    TransientAlignment, TransientPlacement, TransientSide, Widget,
+    Align, BorderRadius, BoxDecoration, BuildContext, Builder, ConstrainedBox, Container,
+    DefaultTextStyle, DoubleAnimation, FadeTransition, FocusNode, RawTooltip, RawTooltipController,
+    RawTooltipDurations, Row, Semantics, Text, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -354,102 +357,36 @@ impl From<SnackBar> for Widget {
     }
 }
 
-/// Controls whether a tooltip is currently visible.
-#[derive(Clone, Default)]
-pub struct TooltipController {
-    visible: Rc<Cell<bool>>,
-    revision: Rc<Cell<u64>>,
-    hide_at: Rc<Cell<Option<Instant>>>,
-}
+/// Shows and hides a [`Tooltip`] from code, like Flutter's `TooltipState`.
+pub type TooltipController = RawTooltipController;
 
-impl TooltipController {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn show(&self) {
-        self.hide_at.set(None);
-        self.set_visible(true);
-    }
-
-    pub fn hide(&self) {
-        self.hide_at.set(None);
-        self.set_visible(false);
-    }
-
-    /// Shows the tooltip for a bounded lifetime. The runtime can call
-    /// [`Self::poll`] from its normal frame tick without allocating a timer
-    /// task for every tooltip.
-    pub fn show_for(&self, duration: Duration, now: Instant) {
-        self.hide_at
-            .set((duration > Duration::ZERO).then_some(now + duration));
-        self.set_visible(true);
-    }
-
-    /// Applies a scheduled hide, returning whether visibility changed.
-    pub fn poll(&self, now: Instant) -> bool {
-        if self.hide_at.get().is_some_and(|deadline| now >= deadline) {
-            self.hide_at.set(None);
-            self.set_visible(false);
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn toggle(&self) {
-        self.set_visible(!self.is_visible());
-    }
-
-    #[must_use]
-    pub fn is_visible(&self) -> bool {
-        self.visible.get()
-    }
-
-    fn set_visible(&self, visible: bool) {
-        if self.visible.replace(visible) != visible {
-            self.revision.set(
-                self.revision
-                    .get()
-                    .checked_add(1)
-                    .expect("revision exhausted"),
-            );
-        }
-    }
-}
-
-/// Input policy for a [`Tooltip`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TooltipTriggerMode {
-    #[default]
-    Hover,
-    Focus,
-    Tap,
-    Manual,
-}
-
-/// A Material tooltip attached to a child widget.
+/// Flutter's Material `Tooltip`: a label that fades in while a mouse is over
+/// `child`, or after a long press on a touch screen.
+///
+/// What is not set here comes from the theme's `tooltip_theme` (its
+/// `background_color`, `text_style`, `padding`, `margin` and the height of its
+/// `minimum_size`), and then from Flutter's defaults.
 #[derive(Clone, TypedBuilder)]
 pub struct Tooltip {
     #[builder(setter(into))]
     message: String,
     #[builder(setter(into))]
     child: Widget,
-    #[builder(default = TooltipController::new())]
-    controller: TooltipController,
-    #[builder(default = FocusNode::new())]
-    focus_node: FocusNode,
-    #[builder(default = TooltipTriggerMode::Hover)]
+    /// Unset, the tooltip has its own, which outlives rebuilds.
+    #[builder(default, setter(strip_option))]
+    controller: Option<TooltipController>,
+    /// The focus that shows the tooltip in [`TooltipTriggerMode::Focus`].
+    #[builder(default, setter(strip_option))]
+    focus_node: Option<FocusNode>,
+    #[builder(default)]
     trigger_mode: TooltipTriggerMode,
     #[builder(default = true)]
     enabled: bool,
-    /// Unset, Flutter's platform default: 8 by 4 on desktop, 16 by 4 on
-    /// mobile platforms.
+    /// Unset, 8 by 4 on desktop and 16 by 4 on mobile platforms.
     #[builder(default, setter(strip_option))]
     padding: Option<EdgeInsets>,
-    #[builder(default = EdgeInsets::all(0.0))]
-    margin: EdgeInsets,
+    #[builder(default, setter(strip_option))]
+    margin: Option<EdgeInsets>,
     #[builder(default, setter(strip_option))]
     text_style: Option<TextStyle>,
     #[builder(default, setter(strip_option))]
@@ -458,12 +395,8 @@ pub struct Tooltip {
     prefer_below: bool,
     #[builder(default = 24.0, setter(transform = |value: f32| finite_non_negative(value)))]
     vertical_offset: f32,
-    #[builder(default = Duration::ZERO)]
-    wait_duration: Duration,
-    #[builder(default = Duration::from_millis(1_500))]
-    show_duration: Duration,
-    #[builder(default = Duration::from_millis(100))]
-    exit_duration: Duration,
+    #[builder(default)]
+    durations: RawTooltipDurations,
     #[builder(default)]
     exclude_from_semantics: bool,
 }
@@ -471,26 +404,7 @@ pub struct Tooltip {
 impl Tooltip {
     #[must_use]
     pub fn new(message: impl Into<String>, child: impl Into<Widget>) -> Self {
-        Self {
-            message: message.into(),
-            child: child.into(),
-            controller: TooltipController::new(),
-            focus_node: FocusNode::new(),
-            trigger_mode: TooltipTriggerMode::Hover,
-            enabled: true,
-            padding: None,
-            margin: EdgeInsets::all(0.0),
-            text_style: None,
-            decoration_color: None,
-            prefer_below: true,
-            // Flutter's `_defaultVerticalOffset`, `_defaultWaitDuration`
-            // and `_defaultShowDuration`.
-            vertical_offset: 24.0,
-            wait_duration: Duration::ZERO,
-            show_duration: Duration::from_millis(1_500),
-            exit_duration: Duration::from_millis(100),
-            exclude_from_semantics: false,
-        }
+        Self::builder().message(message).child(child).build()
     }
 
     #[must_use]
@@ -501,21 +415,17 @@ impl Tooltip {
 
     #[must_use]
     pub fn controller(mut self, controller: TooltipController) -> Self {
-        self.controller = controller;
+        self.controller = Some(controller);
         self
     }
 
     #[must_use]
     pub fn focus_node(mut self, node: FocusNode) -> Self {
-        self.focus_node = node;
+        self.focus_node = Some(node);
         self
     }
 
-    #[must_use]
-    pub fn controller_ref(&self) -> TooltipController {
-        self.controller.clone()
-    }
-
+    /// What shows the tooltip besides a mouse over the child.
     #[must_use]
     pub fn trigger_mode(mut self, mode: TooltipTriggerMode) -> Self {
         self.trigger_mode = mode;
@@ -536,7 +446,7 @@ impl Tooltip {
 
     #[must_use]
     pub fn margin(mut self, margin: EdgeInsets) -> Self {
-        self.margin = margin;
+        self.margin = Some(margin);
         self
     }
 
@@ -564,21 +474,24 @@ impl Tooltip {
         self
     }
 
+    /// How long the mouse has to rest on the child first.
     #[must_use]
     pub fn wait_duration(mut self, duration: Duration) -> Self {
-        self.wait_duration = duration;
+        self.durations.wait_duration = duration;
         self
     }
 
+    /// How long the tooltip stays after a tap or a long press.
     #[must_use]
     pub fn show_duration(mut self, duration: Duration) -> Self {
-        self.show_duration = duration;
+        self.durations.show_duration = duration;
         self
     }
 
+    /// How long the tooltip stays after the mouse left.
     #[must_use]
     pub fn exit_duration(mut self, duration: Duration) -> Self {
-        self.exit_duration = duration;
+        self.durations.exit_duration = duration;
         self
     }
 
@@ -595,135 +508,109 @@ impl Tooltip {
 
     #[must_use]
     pub fn wait_duration_value(&self) -> Duration {
-        self.wait_duration
+        self.durations.wait_duration
     }
 
     #[must_use]
     pub fn show_duration_value(&self) -> Duration {
-        self.show_duration
+        self.durations.show_duration
     }
 
     #[must_use]
     pub fn exit_duration_value(&self) -> Duration {
-        self.exit_duration
+        self.durations.exit_duration
     }
 
-    fn build(&self, theme: &ControlTheme, platform: TargetPlatform) -> Widget {
-        let controller = self.controller.clone();
-        let mut anchor = ActionSurface::with_child(self.child.clone())
-            .color(Color::TRANSPARENT)
-            .hover_color(Color::TRANSPARENT)
-            .pressed_color(Color::TRANSPARENT)
-            .focused_color(Color::TRANSPARENT)
-            .disabled_color(Color::TRANSPARENT)
-            .enabled(self.enabled);
-        if self.enabled {
-            match self.trigger_mode {
-                TooltipTriggerMode::Hover => {
-                    let show = controller.clone();
-                    let hide = controller.clone();
-                    anchor = anchor
-                        .on_hover(move || show.show())
-                        .on_exit(move || hide.hide());
-                }
-                TooltipTriggerMode::Tap => {
-                    let toggle = controller.clone();
-                    anchor = anchor.on_click(move || toggle.toggle());
-                }
-                TooltipTriggerMode::Focus => {
-                    if self.focus_node.has_focus() {
-                        controller.show();
-                    } else {
-                        controller.hide();
-                    }
-                }
-                TooltipTriggerMode::Manual => {}
-            }
-        }
-        let anchor: Widget = if self.exclude_from_semantics {
-            anchor.into()
-        } else {
-            Semantics::new(anchor).tooltip(self.message.clone()).into()
-        };
-
-        let placement = TransientPlacement::default()
-            .alignment(TransientAlignment::Center)
-            .side(if self.prefer_below {
-                TransientSide::Bottom
-            } else {
-                TransientSide::Top
-            })
-            .side_offset(self.vertical_offset);
-        let anchor = if self.trigger_mode == TooltipTriggerMode::Focus {
-            Focus::new(anchor).node(self.focus_node.clone()).into()
-        } else {
-            anchor
-        };
-        let dismiss = self.controller.clone();
-        let visible = self.enabled && self.controller.is_visible();
-        let mut portal = OverlayPortal::new(anchor)
-            .role(incular_widgets::TransientRole::Tooltip)
-            .placement(placement)
-            .on_dismiss(move |_| dismiss.hide())
-            .show(visible);
-        if visible {
-            portal = portal.overlay_child(self.popup(theme, platform.is_desktop()));
-        }
-        portal.into()
-    }
-
-    fn popup(&self, theme: &ControlTheme, desktop: bool) -> Widget {
-        // Flutter's `_getDefaultTooltipHeight`, `_getDefaultPadding` and
-        // `_getDefaultFontSize`, and its 4 px corners.
-        let (min_height, default_padding, font_size) = if desktop {
+    /// Flutter's `_TooltipOverlay`. It is built only while the tooltip shows.
+    fn popup(&self, context: &BuildContext<'_>, animation: DoubleAnimation) -> Widget {
+        let theme = theme_of(context);
+        let content = context.depend_on_shared::<ContentComponentThemes>();
+        let default = ComponentThemeData::default();
+        let inherited = content
+            .as_ref()
+            .map_or(&default, |themes| &themes.tooltip_theme);
+        // `_getDefaultTooltipHeight`, `_getDefaultPadding` and
+        // `_getDefaultFontSize`.
+        let (min_height, padding, font_size) = if theme.core().platform.is_desktop() {
             (24.0, EdgeInsets::symmetric(8.0, 4.0), 12.0)
         } else {
             (32.0, EdgeInsets::symmetric(16.0, 4.0), 14.0)
         };
+        let (color, background) = match theme.core().brightness {
+            Brightness::Dark => (Color::BLACK, Color::WHITE),
+            Brightness::Light => (Color::WHITE, Color::rgba(97, 97, 97, 255)),
+        };
+        let body = &theme.core().text_theme.body_medium;
         let style = self
             .text_style
             .clone()
-            .unwrap_or_else(|| theme.typography.small.clone().font_size(font_size))
-            .color(theme.colors.accent_foreground);
-        let popup: Widget = Container::with_child(
-            incular_widgets::Align::new(
-                incular_config::Alignment::CENTER,
-                Text::new(self.message.clone()).style(style),
-            )
-            .width_factor(1.0)
-            .height_factor(1.0),
+            .or_else(|| inherited.text_style.clone())
+            .unwrap_or_else(|| body.clone().color(color).font_size(font_size));
+        let background = self
+            .decoration_color
+            .or(inherited.background_color)
+            .or(inherited.color)
+            .unwrap_or(alpha(background, 0.9));
+        let message = Align::new(
+            Alignment::CENTER,
+            Text::new(self.message.clone()).style(style),
         )
-        .constraints(incular_config::Constraints::new(
-            0.0,
-            f32::INFINITY,
-            min_height,
-            f32::INFINITY,
-        ))
-        .padding(self.padding.unwrap_or(default_padding))
-        .margin(self.margin)
-        .decoration(
-            BoxDecoration::new()
-                .color(self.decoration_color.unwrap_or(theme.colors.surface_active))
-                .border_radius(BorderRadius::circular(4.0)),
-        )
-        .into();
-        incular_widgets::internal::DropShadow::new(
-            Offset::new(0.0, 2.0),
-            3.0,
-            Color::rgba(0, 0, 0, 70),
-            popup,
-        )
-        .into()
+        .width_factor(1.0)
+        .height_factor(1.0);
+        let label = Container::with_child(message)
+            .padding(self.padding.or(inherited.padding).unwrap_or(padding))
+            .margin(self.margin.or(inherited.margin).unwrap_or(EdgeInsets::ZERO))
+            .decoration(
+                BoxDecoration::new()
+                    .color(background)
+                    .border_radius(BorderRadius::circular(4.0)),
+            );
+        let min_height = inherited
+            .minimum_size
+            .or(inherited.min_size)
+            .map_or(min_height, |size| size.height);
+        let sized = ConstrainedBox::new(
+            Constraints::new(0.0, f32::INFINITY, min_height, f32::INFINITY),
+            DefaultTextStyle::new(body.clone(), label),
+        );
+        FadeTransition::from_animation(animation, sized)
     }
 }
 
 impl From<Tooltip> for Widget {
     fn from(value: Tooltip) -> Self {
-        Widget::stateful_builder(value.controller.revision.clone(), move |context| {
-            let platform = crate::material_theme::Theme::of_shared(context)
-                .map(|theme| theme.core().platform)
-                .unwrap_or_default();
-            value.build(&current_control_theme(context), platform)
+        let value = Rc::new(value);
+        let mut tooltip = RawTooltip::with_animated_builder(value.child.clone(), {
+            let value = value.clone();
+            move |animation| {
+                let value = value.clone();
+                Builder::new(move |context| value.popup(context, animation.clone())).into()
+            }
         })
+        .semantics_tooltip(value.message.clone())
+        .exclude_from_semantics(value.exclude_from_semantics)
+        .trigger_mode(value.trigger_mode)
+        .enabled(value.enabled)
+        .durations(value.durations)
+        .prefer_below(value.prefer_below)
+        .vertical_offset(value.vertical_offset);
+        if let Some(controller) = &value.controller {
+            tooltip = tooltip.controller(controller.clone());
+        }
+        if let Some(node) = &value.focus_node {
+            tooltip = tooltip.focus_node(node.clone());
+        }
+        tooltip.into()
+    }
+}
+
+/// `child` with a tooltip, if it has one. The child says the message to screen
+/// readers itself, as its label.
+pub(crate) fn labelled_tooltip(message: Option<String>, child: Widget) -> Widget {
+    match message {
+        Some(message) => Tooltip::new(message, child)
+            .exclude_from_semantics(true)
+            .into(),
+        None => child,
     }
 }

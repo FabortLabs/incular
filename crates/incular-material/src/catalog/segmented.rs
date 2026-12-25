@@ -11,6 +11,7 @@ use incular_widgets::{
 
 use super::theme_of;
 use crate::Icons;
+use crate::feedback::labelled_tooltip;
 use crate::material_theme::helpers::alpha;
 
 /// Flutter's `ButtonSegment`.
@@ -217,6 +218,7 @@ impl<T: Ord + Clone + 'static> From<SegmentedButton<T>> for Widget {
                 }
                 // Segments share the width equally, as Flutter's
                 // `_SegmentedButtonRenderWidget` does.
+                let surface = labelled_tooltip(segment.tooltip.clone(), surface.into());
                 children.push(Expanded::new(surface).into());
             }
             let radius = SegmentedButton::<T>::HEIGHT / 2.;

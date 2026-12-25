@@ -12,7 +12,7 @@ use incular_widgets::{
 
 use super::{Revision, theme_of};
 use crate::material_theme::helpers::alpha;
-use crate::{Card, Checkbox, IconButton, Icons};
+use crate::{Card, Checkbox, IconButton, Icons, Tooltip};
 
 type SortCallback = Rc<dyn Fn(usize, bool)>;
 type SelectCallback = Rc<dyn Fn(Option<bool>)>;
@@ -511,8 +511,12 @@ fn build_table(table: &DataTable, theme: &crate::ThemeData) -> Widget {
             let ascending = if sorted { !table.sort_ascending } else { true };
             Rc::new(move || on_sort(column_index, ascending)) as Rc<dyn Fn()>
         });
+        let mut heading: Widget = Row::new(heading).main_axis_size(MainAxisSize::Min).into();
+        if let Some(tooltip) = &column.tooltip {
+            heading = Tooltip::new(tooltip.clone(), heading).into();
+        }
         let mut cells = vec![cell(
-            Row::new(heading).main_axis_size(MainAxisSize::Min).into(),
+            heading,
             table.heading_row_height,
             table.heading_row_height,
             padding,
