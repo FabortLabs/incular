@@ -2601,14 +2601,16 @@ impl WidgetTree {
         let mut parent = element.parent;
         while let Some(ancestor) = parent.and_then(|id| self.elements.get(id.0)) {
             if let Some(scope) = &ancestor.environment_override {
-                let kind = scope.value_type();
-                if element
-                    .build_context
-                    .observes_local_provider(&ancestor.build_context, kind)
-                    || element
-                        .render_context
-                        .observes_local_provider(&ancestor.render_context, kind)
-                {
+                let observed = scope.values().any(|value| {
+                    let kind = value.value_type();
+                    element
+                        .build_context
+                        .observes_local_provider(&ancestor.build_context, kind)
+                        || element
+                            .render_context
+                            .observes_local_provider(&ancestor.render_context, kind)
+                });
+                if observed {
                     dependencies.push(self.diagnostic_widget_identity(ancestor));
                 }
             }

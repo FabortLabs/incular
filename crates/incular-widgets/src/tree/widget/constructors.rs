@@ -1432,7 +1432,7 @@ impl Widget {
         )
     }
 
-    fn scope_value(scope: InheritedScopeValue, child: Self) -> Self {
+    pub(crate) fn scope_value(scope: InheritedScopeValue, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
@@ -1495,23 +1495,22 @@ impl Widget {
         else {
             panic!("theme capture requires an inherited scope");
         };
-        scope.theme_capture = Some(Rc::new(crate::inherited_data::ThemeCapture {
-            theme_type: std::any::TypeId::of::<T>(),
-            wrap: Rc::new(wrap),
-        }));
+        scope.capture_theme::<T>(wrap);
         self
     }
 
-    pub(crate) fn theme_capture(&self) -> Option<&crate::inherited_data::ThemeCapture> {
-        if let WidgetKind::LayoutBuilder {
-            environment: Some(scope),
-            ..
-        } = self.kind()
-        {
-            scope.theme_capture.as_deref()
-        } else {
-            None
-        }
+    /// The themes this widget publishes, for [`crate::InheritedTheme::capture`].
+    pub(crate) fn theme_captures(
+        &self,
+    ) -> impl Iterator<Item = &crate::inherited_data::ThemeCapture> {
+        let scope = match self.kind() {
+            WidgetKind::LayoutBuilder { environment, .. } => environment.as_ref(),
+            _ => None,
+        };
+        scope
+            .into_iter()
+            .flat_map(InheritedScopeValue::values)
+            .filter_map(|value| value.theme_capture.as_deref())
     }
 
     pub(crate) fn shared_environment_scope<T: Any>(value: Rc<T>, child: Self) -> Self {

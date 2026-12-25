@@ -12,11 +12,11 @@ use incular_controls::{
 use incular_core::{Color, TextDirection};
 use incular_semantics::SemanticAction;
 use incular_text::TextStyle;
-use incular_widgets::internal::{ActionSurface, Expanded};
+use incular_widgets::internal::{ActionSurface, Expanded, text_and_icon_theme};
 use incular_widgets::{
-    Align, BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, DefaultTextStyle,
-    GestureDetector, HitTestBehavior, IconTheme, OverflowBox, Positioned, Row, Semantics, SizedBox,
-    Stack, Text, Widget,
+    Align, BorderRadius, BoxDecoration, Builder, Column, ConstrainedBox, Container,
+    DefaultTextStyle, GestureDetector, HitTestBehavior, IconThemeData, OverflowBox, Positioned,
+    Row, Semantics, SizedBox, Stack, Text, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -867,6 +867,7 @@ impl SwitchListTile {
 }
 
 /// One list-tile row: leading, title block and trailing slots.
+#[derive(Clone)]
 struct TileRow {
     leading: Option<Widget>,
     title: Widget,
@@ -899,33 +900,54 @@ fn selection_tile_padding(content_padding: Option<EdgeInsets>, _dense: bool) -> 
 
 impl TileRow {
     fn build(self, theme: &ControlTheme) -> Widget {
-        let TileRow {
-            leading,
-            title,
-            subtitle,
-            trailing,
-            dense,
-            padding,
-            selected,
-            enabled,
-            min_leading_width,
-            horizontal_title_gap,
-            title_alignment,
-        } = self;
         // `_ListTileDefaultsM3`: onSurface titles, onSurfaceVariant for the
         // rest, all primary in a selected tile and faded in a disabled one.
-        let (title_color, color) = if !enabled {
+        let (title_color, color) = if !self.enabled {
             (
                 theme.colors.disabled_foreground,
                 theme.colors.disabled_foreground,
             )
-        } else if selected {
+        } else if self.selected {
             (theme.colors.accent, theme.colors.accent)
         } else {
             (theme.colors.foreground, theme.colors.foreground_muted)
         };
-        let title: Widget =
-            DefaultTextStyle::new(TextStyle::new().color(title_color), title).merge();
+        let padding = self.padding;
+        let background = if self.enabled {
+            Color::TRANSPARENT
+        } else {
+            theme.colors.disabled_surface
+        };
+        let title_style = TextStyle::new().color(title_color);
+        let style = TextStyle::new().color(color);
+        let row = Builder::new(move |context| {
+            let title = DefaultTextStyle::new(title_style.clone(), self.title.clone())
+                .merged_at(context)
+                .into();
+            text_and_icon_theme(
+                DefaultTextStyle::new(style.clone(), self.row(title)).merged_at(context),
+                IconThemeData::new().color(color),
+            )
+        });
+        Container::new()
+            .padding(padding)
+            .color(background)
+            .child(row)
+            .into()
+    }
+
+    /// The tile's slots in a row, with its styled title.
+    fn row(&self, title: Widget) -> Widget {
+        let TileRow {
+            leading,
+            subtitle,
+            trailing,
+            dense,
+            min_leading_width,
+            horizontal_title_gap,
+            title_alignment,
+            ..
+        } = self.clone();
         let title = if let Some(subtitle) = subtitle {
             Column::new([title, subtitle])
                 .main_axis_size(MainAxisSize::Min)
@@ -963,23 +985,9 @@ impl TileRow {
             children.push(SizedBox::new().width(title_gap).into());
             children.push(trailing);
         }
-        let row: Widget = Row::new(children)
+        Row::new(children)
             .main_axis_size(MainAxisSize::Max)
             .alignment(title_alignment)
-            .into();
-        let row = DefaultTextStyle::new(
-            TextStyle::new().color(color),
-            IconTheme::new(row).color(color),
-        )
-        .merge();
-        Container::new()
-            .padding(padding)
-            .color(if !enabled {
-                theme.colors.disabled_surface
-            } else {
-                Color::TRANSPARENT
-            })
-            .child(row)
             .into()
     }
 }

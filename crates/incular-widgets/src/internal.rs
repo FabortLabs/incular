@@ -115,6 +115,7 @@ pub use crate::advanced_slivers::{
 pub use crate::forms::*;
 pub use crate::gestures::PointerEvent;
 pub use crate::gestures::*;
+pub use crate::icon_theme::text_and_icon_theme;
 pub use crate::layout::*;
 pub use crate::navigation::BackButtonDispatcher as NavigationBackButtonDispatcher;
 pub use crate::navigation::{

@@ -9,14 +9,14 @@ use incular_core::Offset;
 use incular_semantics::{Role as SemanticRole, SemanticActionKind, SemanticState};
 use incular_widgets::internal::{
     ActionInkEvent, ActionInteractionController, ActionInteractionState, ActionPolicy,
-    ActionSplashPolicy, ActionSurface, DropShadow, ExplicitSemantics,
+    ActionSplashPolicy, ActionSurface, DropShadow, ExplicitSemantics, text_and_icon_theme,
 };
 
 use incular_core::Lerp;
 use incular_widgets::{
     Align, Border, BorderRadius, BoxDecoration, ConstrainedBox, Container, Curve, DefaultTextStyle,
-    IconTheme, MouseCursor, Positioned, Row, SizedBox, Stack, StackFit, Text, Ticker,
-    TweenAnimationBuilder, Widget,
+    IconTheme, IconThemeData, MouseCursor, Positioned, Row, SizedBox, Stack, StackFit, Text,
+    Ticker, TweenAnimationBuilder, Widget,
 };
 use smart_default::SmartDefault;
 use std::cell::{Cell, RefCell};
@@ -274,7 +274,7 @@ impl Button {
             .icon_color
             .as_ref()
             .map_or(foreground, |value| value.resolve(state));
-        let mut icons = IconTheme::new(child).color(color);
+        let mut icons = IconThemeData::new().color(color);
         if let Some(size) = &self.style.icon_size {
             icons = icons.size(size.resolve(state).max(0.0));
         }
@@ -283,7 +283,10 @@ impl Button {
             .text_style
             .as_ref()
             .unwrap_or(&theme.typography.body);
-        DefaultTextStyle::new(text_style.clone().color(foreground), icons).into()
+        text_and_icon_theme(
+            DefaultTextStyle::new(text_style.clone().color(foreground), child),
+            icons,
+        )
     }
 
     fn build_presentation(

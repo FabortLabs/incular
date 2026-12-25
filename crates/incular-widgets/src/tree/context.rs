@@ -1763,6 +1763,14 @@ pub(super) fn update_runtime_environment(
     update_text_overrides(context, previous, next);
 }
 
+/// Which of an element's inherited values an update replaces, and which of
+/// those its readers hear about. Bit `n` is for the `n`th value.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ScopeChanges {
+    pub(super) replaced: u8,
+    pub(super) notifies: u8,
+}
+
 type InheritedUpdateCondition = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
 
 #[derive(Clone)]
@@ -1772,9 +1780,60 @@ pub struct InheritedScopeValue {
     pub(crate) drag_feedback: Option<crate::DragFeedbackHost>,
     pub(crate) theme_capture: Option<Rc<crate::inherited_data::ThemeCapture>>,
     update_condition: Option<InheritedUpdateCondition>,
+    /// Another value the same element publishes, of a type of its own.
+    also: Option<Rc<InheritedScopeValue>>,
 }
 
 impl InheritedScopeValue {
+    /// Publishes `other` from the same element, which costs no element, render
+    /// object or layer of its own. The values must differ in type.
+    pub(crate) fn also(mut self, other: Self) -> Self {
+        debug_assert!(self.also.is_none(), "chain the values from the inside out");
+        self.also = Some(Rc::new(other));
+        debug_assert!(
+            self.values()
+                .skip(1)
+                .all(|value| value.value_type() != self.value_type()),
+            "one element publishes one value of a type"
+        );
+        self
+    }
+
+    /// Makes the value eligible for [`crate::InheritedTheme::capture`].
+    pub(crate) fn capture_theme<T: Any>(&mut self, wrap: impl Fn(Widget) -> Widget + 'static) {
+        self.theme_capture = Some(Rc::new(crate::inherited_data::ThemeCapture {
+            theme_type: TypeId::of::<T>(),
+            wrap: Rc::new(wrap),
+        }));
+    }
+
+    /// Every value the element publishes, this one first.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &Self> {
+        std::iter::successors(Some(self), |value| value.also.as_deref())
+    }
+
+    /// Whether both publish values of the same types.
+    pub(super) fn publishes_like(&self, other: &Self) -> bool {
+        self.values()
+            .map(Self::value_type)
+            .eq(other.values().map(Self::value_type))
+    }
+
+    /// How this scope differs from the `previous` one, which published the
+    /// same types.
+    pub(super) fn changes_from(&self, previous: &Self) -> ScopeChanges {
+        let mut changes = ScopeChanges::default();
+        for (index, (new, old)) in self.values().zip(previous.values()).enumerate() {
+            if !Rc::ptr_eq(&new.value, &old.value) {
+                changes.replaced |= 1 << index;
+                if new.notifies_from(old) {
+                    changes.notifies |= 1 << index;
+                }
+            }
+        }
+        changes
+    }
+
     /// The payload's own type. Dispatches through the `dyn Any` vtable;
     /// calling `type_id` on the `Rc` itself would name `Rc<dyn Any>`.
     pub(super) fn value_type(&self) -> TypeId {
@@ -1785,7 +1844,7 @@ impl InheritedScopeValue {
         Self::from_shared(Rc::new(value))
     }
 
-    pub(super) fn with_notification<T: Any>(
+    pub(crate) fn with_notification<T: Any>(
         value: T,
         should_notify: impl Fn(&T, &T) -> bool + 'static,
     ) -> Self {
@@ -1803,7 +1862,7 @@ impl InheritedScopeValue {
     }
 
     /// Tells the readers of the previous value only about a different one.
-    pub(super) fn from_comparable<T: Any + PartialEq>(value: Rc<T>) -> Self {
+    pub(crate) fn from_comparable<T: Any + PartialEq>(value: Rc<T>) -> Self {
         let mut scope = Self::from_shared(value);
         scope.update_condition = Some(Rc::new(|previous, next| {
             previous.downcast_ref::<T>() != next.downcast_ref::<T>()
@@ -1811,7 +1870,7 @@ impl InheritedScopeValue {
         scope
     }
 
-    pub(super) fn notifies_from(&self, previous: &Self) -> bool {
+    fn notifies_from(&self, previous: &Self) -> bool {
         self.update_condition
             .as_ref()
             .is_none_or(|condition| condition(previous.value.as_ref(), self.value.as_ref()))
@@ -1823,6 +1882,7 @@ impl InheritedScopeValue {
             drag_feedback: None,
             theme_capture: None,
             update_condition: None,
+            also: None,
         }
     }
 }

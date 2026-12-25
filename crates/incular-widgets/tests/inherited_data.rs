@@ -5,9 +5,11 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 use incular_config::Constraints;
 use incular_core::{Color, Size};
-use incular_widgets::internal::WidgetTree;
+use incular_text::TextStyle;
+use incular_widgets::internal::{WidgetTree, text_and_icon_theme};
 use incular_widgets::{
-    Builder, Column, InheritedModel, InheritedModelData, SharedAppData, SharedAppDataStore, Widget,
+    Builder, Column, DefaultTextStyle, IconTheme, IconThemeData, InheritedModel,
+    InheritedModelData, InheritedTheme, SharedAppData, SharedAppDataStore, Widget,
 };
 
 fn layout(tree: &mut WidgetTree) {
@@ -129,4 +131,81 @@ fn inherited_model_rebuilds_dependents_by_aspect() {
     tree.update(root, model(5., 7.)).expect("update");
     layout(&mut tree);
     assert_eq!(counts(), [2, 2, 3]);
+}
+
+#[test]
+fn one_element_publishes_a_text_style_and_an_icon_theme() {
+    let (text_builds, icon_builds) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let text = counted(&text_builds, |context| {
+        let style = context.depend_on::<TextStyle>().expect("text style");
+        f32::from(style.resolve().color.red)
+    });
+    let icon = counted(&icon_builds, |context| {
+        f32::from(IconTheme::of(context).color_value().expect("color").red)
+    });
+    let content: Widget = Column::new([text, icon]).into();
+    let themed = |text: u8, icon: u8| {
+        text_and_icon_theme(
+            DefaultTextStyle::new(
+                TextStyle::new().color(Color::rgba(text, 0, 0, 255)),
+                content.clone(),
+            ),
+            IconThemeData::new().color(Color::rgba(icon, 0, 0, 255)),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let mut show = |text, icon| {
+        let root = tree.mount(themed(text, icon)).expect("mount");
+        layout(&mut tree);
+        let column = tree.children(root).unwrap()[0];
+        let widths: Vec<f32> = tree
+            .children(column)
+            .unwrap()
+            .iter()
+            .map(|&child| tree.element_bounds(child).unwrap().size.width)
+            .collect();
+        (widths, text_builds.get(), icon_builds.get())
+    };
+
+    assert_eq!(show(10, 20), (vec![10., 20.], 1, 1));
+    // An equal theme tells no one, and each reader hears about its own value.
+    assert_eq!(show(10, 20), (vec![10., 20.], 1, 1));
+    assert_eq!(show(30, 20), (vec![30., 20.], 2, 1));
+    assert_eq!(show(30, 40), (vec![30., 40.], 2, 2));
+}
+
+#[test]
+fn capturing_themes_takes_every_value_of_an_element() {
+    let seen: Rc<Cell<Option<(Color, Color)>>> = Rc::default();
+    let reader = {
+        let seen = seen.clone();
+        Builder::new(move |context| {
+            let style = context.depend_on::<TextStyle>().expect("text style");
+            let icon = IconTheme::of(context).color_value().expect("icon color");
+            seen.set(Some((style.resolve().color, icon)));
+            Widget::box_(Size::new(1., 1.), Color::WHITE)
+        })
+    };
+    let captured: Rc<std::cell::RefCell<Option<Widget>>> = Rc::default();
+    let source = {
+        let captured = captured.clone();
+        Builder::new(move |context| {
+            *captured.borrow_mut() = Some(InheritedTheme::capture(context).wrap(reader.clone()));
+            Widget::box_(Size::new(1., 1.), Color::WHITE)
+        })
+    };
+    let (text, icon) = (Color::rgba(1, 2, 3, 255), Color::rgba(4, 5, 6, 255));
+    let mut tree = WidgetTree::new();
+    tree.mount(text_and_icon_theme(
+        DefaultTextStyle::new(TextStyle::new().color(text), source),
+        IconThemeData::new().color(icon),
+    ))
+    .expect("mount the source");
+    layout(&mut tree);
+
+    let elsewhere = captured.borrow_mut().take().expect("captured themes");
+    let mut tree = WidgetTree::new();
+    tree.mount(elsewhere).expect("mount elsewhere");
+    layout(&mut tree);
+    assert_eq!(seen.get(), Some((text, icon)));
 }

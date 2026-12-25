@@ -558,10 +558,10 @@ impl InheritedTheme {
         let mut seen = HashSet::new();
         let mut wrappers = Vec::new();
         context.visit_ancestor_elements(|_, ancestor| {
-            if let Some(theme) = ancestor.theme_capture()
-                && seen.insert(theme.theme_type)
-            {
-                wrappers.push(theme.wrap.clone());
+            for theme in ancestor.theme_captures() {
+                if seen.insert(theme.theme_type) {
+                    wrappers.push(theme.wrap.clone());
+                }
             }
             true
         });

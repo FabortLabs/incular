@@ -324,14 +324,6 @@ fn element_environment(
                                 next.value
                                     .downcast_ref::<crate::IconTheme>()
                                     .is_some_and(|next| next.data() == theme.data())
-                            })
-                        || previous
-                            .value
-                            .downcast_ref::<crate::environment::DefaultTextParagraph>()
-                            .is_some_and(|paragraph| {
-                                next.value
-                                    .downcast_ref::<crate::environment::DefaultTextParagraph>()
-                                    == Some(paragraph)
                             }) =>
                 {
                     Some(previous.clone())
@@ -964,6 +956,9 @@ impl WidgetTree {
             );
             for context in super::context::distinct_scopes(&build, &render) {
                 super::context::install_scope_aspects(context, scope, &self.media_query_aspects);
+                for value in scope.values().skip(1) {
+                    context.replace_erased(value.value_type(), value.value.clone(), false);
+                }
             }
         }
         (build, render, indexed_visibility)
@@ -2462,24 +2457,22 @@ impl WidgetTree {
         };
         let (new_override, new_boundary) = element_environment(widget, old_override.as_ref());
         bind_scrollable_scope_to_owner(new_override.as_ref(), id);
-        let old_type = old_override.as_ref().map(|scope| scope.value_type());
-        let new_type = new_override.as_ref().map(|scope| scope.value_type());
+        let same_types = match (&old_override, &new_override) {
+            (Some(old), Some(new)) => new.publishes_like(old),
+            (None, None) => true,
+            _ => false,
+        };
         let implicit_scope_changed =
             old.has_implicit_keep_alive_scope() != widget.has_implicit_keep_alive_scope();
         let environment_topology_changed =
-            old_boundary != new_boundary || old_type != new_type || implicit_scope_changed;
-        let environment_value_changed = !environment_topology_changed
-            && match (&old_override, &new_override) {
-                (Some(old), Some(new)) => !Rc::ptr_eq(&old.value, &new.value),
-                (None, None) => false,
-                _ => false,
-            };
+            old_boundary != new_boundary || !same_types || implicit_scope_changed;
         // Asked once: an application may supply the comparison.
-        let environment_notifies = environment_value_changed
-            && match (&old_override, &new_override) {
-                (Some(old), Some(new)) => new.notifies_from(old),
-                _ => true,
-            };
+        let scope_changes = match (&old_override, &new_override) {
+            (Some(old), Some(new)) if !environment_topology_changed => new.changes_from(old),
+            _ => super::context::ScopeChanges::default(),
+        };
+        let environment_value_changed = scope_changes.replaced != 0;
+        let environment_notifies = scope_changes.notifies != 0;
         debug_assert_eq!(
             old.type_(),
             widget.type_(),
@@ -2902,11 +2895,15 @@ impl WidgetTree {
                 }
             }
             for context in contexts {
-                context.replace_erased(
-                    scope.value_type(),
-                    scope.value.clone(),
-                    environment_notifies,
-                );
+                for (index, value) in scope.values().enumerate() {
+                    if scope_changes.replaced & (1 << index) != 0 {
+                        context.replace_erased(
+                            value.value_type(),
+                            value.value.clone(),
+                            scope_changes.notifies & (1 << index) != 0,
+                        );
+                    }
+                }
             }
             self.apply_inherited_invalidations();
         }
