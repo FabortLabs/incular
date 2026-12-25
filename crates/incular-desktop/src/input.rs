@@ -5,8 +5,11 @@ use super::winit_adapter::{
     trackpad_pan_event, trackpad_pinch_event, trackpad_pressure_event, trackpad_rotation_event,
     trackpad_smart_magnify_event, wheel_event,
 };
-use incular_core::{PointerDeviceKind, PointerPhase};
-use incular_platform::{NativePointerSample, PlatformEvent, PointerMetadata, WindowMetrics};
+use incular_core::{InputEvent, PointerDeviceKind, PointerPhase};
+use incular_platform::{
+    NativePointerSample, PlatformEvent, PointerMetadata, WindowId, WindowMetrics,
+};
+use incular_runtime::Application;
 use winit::{dpi::PhysicalPosition, event::WindowEvent, keyboard::ModifiersState};
 
 #[derive(Clone, Copy)]
@@ -173,4 +176,16 @@ impl WindowInputState {
             Some(self.mouse(0, PointerPhase::Exit, None, metrics)),
         ]
     }
+}
+
+/// Whether `event` is the text of a key press that the app has just used,
+/// which Flutter's engines keep from the text input. A Ctrl+Alt shortcut
+/// brings such text on Windows, where the chord is also AltGr.
+pub(crate) fn is_text_of_handled_key(
+    application: &Application,
+    window: WindowId,
+    event: &PlatformEvent,
+) -> bool {
+    matches!(event, PlatformEvent::Input(InputEvent::Text(_)))
+        && application.window_key_press_handled(window)
 }

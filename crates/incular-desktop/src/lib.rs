@@ -2126,6 +2126,9 @@ impl DesktopHost {
             }
         }
         for event in input.events.into_iter().flatten() {
+            if input::is_text_of_handled_key(&self.application, id, &event) {
+                continue;
+            }
             self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
         }
         if let Some(event) = external_over {

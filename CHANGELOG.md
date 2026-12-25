@@ -37,6 +37,9 @@ a version and date when publishing.
   so a page can dismiss the keyboard on taps outside its fields. The detector
   used to take them all.
 
+- A key press that a shortcut or `KeyboardListener` handled no longer types its
+  letter into the focused text field. Ctrl+Alt shortcuts did.
+
 - `OverlayPortal::overlay_child` accepts a `Positioned`, which places itself
   in the overlay.
 

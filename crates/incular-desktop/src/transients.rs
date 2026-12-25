@@ -804,6 +804,7 @@ impl TransientContext<'_> {
             .transient_windows
             .get_mut(&native_id)
             .expect("known transient window");
+        let owner = state.key.owner;
         let Some(input) = state
             .input
             .translate(event, state.metrics, self.pointer_devices, native)
@@ -814,6 +815,9 @@ impl TransientContext<'_> {
             self.note_window_input(parent, input.kind);
         }
         for event in input.events.into_iter().flatten() {
+            if crate::input::is_text_of_handled_key(self.application, owner, &event) {
+                continue;
+            }
             self.route_transient_platform_event(native_id, event);
         }
         self.sync_transient_cursor(native_id);

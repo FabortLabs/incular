@@ -727,6 +727,17 @@ impl Application {
             .map(|record| record.runtime.effective_mouse_cursor())
     }
 
+    /// Whether a window's app used its last key press, so that the text which
+    /// came with the key is not typed.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn window_key_press_handled(&self, window_id: WindowId) -> bool {
+        self.registry
+            .borrow()
+            .get(window_id)
+            .is_some_and(|record| record.runtime.key_press_handled())
+    }
+
     /// Returns the default application-menu bridges mounted in one retained
     /// window root. Desktop adapters bind them to their native menu delegate.
     #[doc(hidden)]

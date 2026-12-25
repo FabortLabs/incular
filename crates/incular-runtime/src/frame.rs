@@ -496,6 +496,9 @@ pub struct Runtime {
     caret_reveal_after_inset_growth: bool,
     ime_composition: Option<ImeCompositionOwner>,
     pub(crate) browser_text_input: bool,
+    /// Whether the app used the last key press; see
+    /// [`Self::key_press_handled`].
+    key_press_handled: bool,
     pub(crate) text_histories: FastHashMap<ElementId, UndoHistoryController>,
     text_history_time: Option<Instant>,
     text_history_epoch: Option<(u64, u64)>,
@@ -919,6 +922,7 @@ impl Runtime {
             caret_reveal_after_inset_growth: false,
             ime_composition: None,
             browser_text_input: cfg!(target_arch = "wasm32"),
+            key_press_handled: false,
             text_histories: FastHashMap::default(),
             text_history_time: None,
             text_history_epoch: None,
@@ -3722,6 +3726,16 @@ impl Runtime {
     pub fn set_diagnostic_trigger(&self, trigger: impl Into<String>) {
         self.tree.set_diagnostic_trigger(trigger);
     }
+    /// Whether the app used the last key press from [`Self::handle_input`].
+    ///
+    /// Flutter's engines give a key to the text input only if the framework
+    /// left it alone. A host whose key press also carries text, such as the
+    /// character of a Ctrl+Alt shortcut on Windows, asks before typing it.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn key_press_handled(&self) -> bool {
+        self.key_press_handled
+    }
     /// The retained tree's window key for gesture arenas and hover state.
     fn gesture_window(&self) -> u64 {
         self.window_id.map_or(0, |window| {
@@ -3740,7 +3754,8 @@ impl Runtime {
             }
             InputEvent::ScrollAt { position, delta } => self.handle_wheel(position, delta),
             InputEvent::Key(key) => {
-                self.dispatch_keyboard_event(key);
+                let down = key.state.is_down();
+                self.key_press_handled = self.dispatch_keyboard_event(key) && down;
             }
             InputEvent::Text(text) => self.insert_text(&text),
             InputEvent::Ime(ime) => self.handle_ime(ime),

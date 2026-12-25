@@ -81,6 +81,36 @@ fn press_a(root: impl Into<Widget>, node: &FocusNode, text: &TextEditingControll
     }
 }
 
+/// Sends a key as a desktop host does: the press, its text unless the app used
+/// the key, and the release.
+fn type_key(runtime: &mut Runtime, character: &str, code: Code) {
+    let key = KeyboardKey::Character(character.into());
+    let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent::key_down(key.clone(), code)));
+    if !runtime.key_press_handled() {
+        let _ = runtime.handle_input(InputEvent::Text(character.into()));
+    }
+    let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent::key_up(key, code)));
+}
+
+#[test]
+fn a_key_that_runs_a_shortcut_types_nothing() {
+    let node = FocusNode::new();
+    let text = TextEditingController::new();
+    let calls = Calls::default();
+    let root = outer(editor(&node, &text), calls.clone(), true);
+    let mut runtime = Runtime::new(WidgetsApp::new(root).into()).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(180., 100.)))
+        .unwrap();
+
+    type_key(&mut runtime, "a", Code::KeyA);
+    assert_eq!(*calls.borrow(), ["outer binding", "outer action"]);
+    assert_eq!(text.text(), "");
+
+    type_key(&mut runtime, "b", Code::KeyB);
+    assert_eq!(text.text(), "b", "the next key types again");
+}
+
 #[test]
 fn a_miss_in_the_inner_map_bubbles_to_the_mapped_ancestor() {
     let node = FocusNode::new();
