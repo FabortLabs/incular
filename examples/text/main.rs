@@ -1,130 +1,114 @@
-//! Text shaping and grayscale glyph-raster quality on a HiDPI window.
-use incular::prelude::*;
+//! Text shaping, font fallback and glyph quality from 12 to 56 pixels.
 
-// Local paper palette.
-const DEMO_CANVAS: Color = Color::rgba(247, 243, 235, 255);
-const DEMO_SURFACE: Color = Color::rgba(255, 253, 248, 255);
-const DEMO_TEXT: Color = Color::rgba(46, 38, 32, 255);
+use incular::prelude::*;
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
+
+const SIZES: [(f32, &str); 7] = [
+    (12.0, "H E F   O C S G   A V W M   0123456789"),
+    (14.0, "The quick brown fox jumps over the lazy dog."),
+    (16.0, "H E F   O C S G   A V W M"),
+    (20.0, "Smooth grayscale coverage"),
+    (28.0, "Curves O C S G, diagonals A V W M"),
+    (40.0, "Incular text"),
+    (56.0, "AVOCS"),
+];
+
+const SCRIPTS: [(&str, &str); 8] = [
+    ("Latin", "café, naïve, Straße"),
+    ("Greek", "Ελληνικά"),
+    ("Cyrillic", "Привет"),
+    ("Hebrew", "שלום"),
+    ("Arabic", "مرحبا"),
+    ("Devanagari", "नमस्ते"),
+    ("Thai", "สวัสดี"),
+    ("Japanese and emoji", "日本語 世界 🙂"),
+];
 
 fn main() {
-    let app = Application::new(|_| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                Widget::from(Column::new(Vec::<Widget>::from([
-            Text::new("Incular Typography")
-                .style(TextStyle { inherit: false,
-                    size: 28.0,
-                    color: Color::rgba(158, 62, 34, 255),
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("12 px — H E F   O C S G   A V W M   0123456789")
-                .style(TextStyle { inherit: false,
-                    size: 12.0,
-                    color: DEMO_TEXT,
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("14 px — The quick brown fox jumps over the lazy dog.")
-                .style(TextStyle { inherit: false,
-                    size: 14.0,
-                    color: DEMO_TEXT,
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("16 px — H E F   O C S G   A V W M")
-                .style(TextStyle { inherit: false,
-                    size: 16.0,
-                    color: DEMO_TEXT,
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("20 px — Smooth grayscale coverage")
-                .style(TextStyle { inherit: false,
-                    size: 20.0,
-                    color: Color::rgba(12, 96, 123, 255),
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("28 px — Curves O C S G and diagonals A V W M")
-                .style(TextStyle { inherit: false,
-                    size: 28.0,
-                    color: Color::rgba(114, 61, 114, 255),
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("40 px — Incular text")
-                .style(TextStyle { inherit: false,
-                    size: 40.0,
-                    color: Color::rgba(158, 62, 34, 255),
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("56 px — AVOCS")
-                .style(TextStyle { inherit: false,
-                    size: 56.0,
-                    color: DEMO_TEXT,
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new(
-                "Small text wraps in logical pixels; the GPU raster cache uses physical pixels.",
-            )
-            .style(TextStyle { inherit: false,
-                size: 14.0,
-                color: Color::rgba(112, 96, 80, 255),
-                ..TextStyle::default()
-            })
-            .into(),
-            Text::new("Unicode: café — नमस्ते — 世界 — emoji 🙂")
-                .style(TextStyle { inherit: false,
-                    size: 20.0,
-                    color: Color::rgba(12, 96, 123, 255),
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("Font fallback: Hello — नमस्ते — 日本語 — مرحبا")
-                .style(TextStyle { inherit: false,
-                    size: 20.0,
-                    color: Color::rgba(32, 111, 89, 255),
-                    ..TextStyle::default()
-                })
-                .into(),
-            Text::new("Greek Ελληνικά · Cyrillic Привет · Hebrew שלום · Thai สวัสดี")
-                .style(TextStyle { inherit: false,
-                    size: 16.0,
-                    color: Color::rgba(114, 61, 114, 255),
-                    ..TextStyle::default()
-                })
-                .into(),
-            DecoratedBox::new(
-                Text::new("Dark text on a light rectangle").style(TextStyle { inherit: false,
-                    size: 20.0,
-                    color: Color::rgba(25, 30, 40, 255),
-                    ..TextStyle::default()
-                }),
-            )
-            .background(DEMO_SURFACE)
-            .into(),
-        ])))
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::TOP_LEFT)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    SingleChildScrollView::new(content),
-                ))
-                .into()
-        };
-        Directionality::new(TextDirection::Ltr, root).into()
+    let mut options = WindowOptions::new("Typography");
+    options.initial_logical_size = Size::new(880.0, 760.0);
+    let app = Application::new_with_options(options, |cx| {
+        let ui = Ui::new(cx);
+        ui.page(
+            "Typography",
+            "Small text wraps in logical pixels; the glyph cache uses physical ones.",
+            [sizes(&ui), scripts(&ui), inverted(&ui)],
+        )
     })
     .expect("valid typography application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native typography application");
+}
+
+/// A sample with nothing but a size and a color set, beside its label.
+fn sample(ui: &Ui, label: String, text: &str, size: f32) -> Widget {
+    let sample = Text::new(text).style(TextStyle {
+        inherit: false,
+        size,
+        color: ui.colors.on_surface,
+        ..TextStyle::default()
+    });
+    if ui.compact {
+        return Column::new([ui.label(label), sample])
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .into();
+    }
+    Row::new([
+        SizedBox::new().width(140.0).child(ui.label(label)).into(),
+        Widget::from(Expanded::new(sample)),
+    ])
+    .into()
+}
+
+fn sizes(ui: &Ui) -> Widget {
+    ui.section(
+        "Sizes",
+        "Straight stems, curves and diagonals at every size.",
+        ui.stack(SIZES.map(|(size, text)| sample(ui, format!("{size} px"), text, size))),
+    )
+}
+
+fn scripts(ui: &Ui) -> Widget {
+    ui.section(
+        "Scripts",
+        "Fonts for other scripts are found by themselves.",
+        ui.stack(SCRIPTS.map(|(name, text)| sample(ui, name.to_owned(), text, 20.0))),
+    )
+}
+
+fn inverted(ui: &Ui) -> Widget {
+    let line = |text: &str, background, color| {
+        DecoratedBox::new(Padding::all(
+            16.0,
+            Text::new(text).style(ui::style(18.0, FontWeight::W400, color)),
+        ))
+        .background(background)
+        .radius(8.0)
+        .into()
+    };
+    let ink = Color::rgba(25, 30, 40, 255);
+    ui.section(
+        "Contrast",
+        "The same weight on light and on dark.",
+        ui.stack([
+            line(
+                "Dark text on a light rectangle",
+                Color::rgba(240, 242, 246, 255),
+                ink,
+            ),
+            line(
+                "Light text on a dark rectangle",
+                ink,
+                Color::rgba(240, 242, 246, 255),
+            ),
+        ]),
+    )
 }

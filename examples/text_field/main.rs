@@ -1,21 +1,21 @@
-//! Native editing: type `abc`, press Backspace, and watch it become `ab`.
-use incular::material::TextField;
-use incular::prelude::*;
-use incular::widgets::internal::TextEditingController;
+//! Native editing: a validated single-line field and a multiline note.
 
-// Local orchid palette.
-const DEMO_CANVAS: Color = Color::rgba(35, 25, 39, 255);
-const DEMO_TEXT: Color = Color::rgba(253, 240, 237, 255);
+use incular::prelude::*;
+use incular::widgets::{AutovalidateMode, Form, internal::TextEditingController};
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
 fn main() {
     let name = TextEditingController::with_text("Ada");
-    let note = TextEditingController::with_text("First line\nSecond line\n");
-    let form = incular::widgets::Form::new();
+    let note = TextEditingController::with_text("Bring the draft\nAsk about the date\n");
+    let (name_focus, note_focus) = (FocusNode::new(), FocusNode::new());
+    let form = Form::new();
     let name_field = form
         .register(name.clone())
         .validator(|value| {
@@ -24,40 +24,37 @@ fn main() {
                 .is_empty()
                 .then(|| "Name is required".to_owned())
         })
-        .autovalidate(incular::widgets::AutovalidateMode::Always);
-    let app = Application::new(move |_cx| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                Widget::from(Column::new(Vec::<Widget>::from([
-                    Text::new("Incular editable text").color(DEMO_TEXT).into(),
-                    TextField::new(name.clone())
-                        .placeholder("Name")
-                        .size(Size::new(320., 42.))
-                        .into(),
-                    Text::new(
-                        name_field
-                            .error()
-                            .unwrap_or_else(|| format!("Hello, {}", name.text())),
-                    )
-                    .into(),
-                    Text::new("Multiline (Enter and Shift+Enter add a line)").into(),
-                    TextField::new(note.clone())
-                        .multiline(true)
-                        .placeholder("Type Unicode or use an IME")
-                        .size(Size::new(320., 180.))
-                        .into(),
-                ])))
-            };
-            Container::new()
-                .background(DEMO_CANVAS)
-                .alignment(Alignment::TOP_LEFT)
-                .child(DefaultTextStyle::new(
-                    TextStyle::new().color(DEMO_TEXT),
-                    content,
-                ))
-                .into()
+        .autovalidate(AutovalidateMode::Always);
+    let mut options = WindowOptions::new("Text fields");
+    options.initial_logical_size = Size::new(720.0, 660.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        let greeting = match name_field.error() {
+            Some(error) => ui.muted(error).color(ui.colors.error),
+            None => ui.muted(format!("Hello, {}", name.text())),
         };
-        Directionality::new(TextDirection::Ltr, root).into()
+        ui.page(
+            "Text fields",
+            "Selection, undo, the clipboard and input methods work as in any native app.",
+            [
+                ui.section(
+                    "Name",
+                    "Checked on every change. Empty it to see the error.",
+                    ui.stack([
+                        ui.field(&name, &name_focus).placeholder("Name").into(),
+                        greeting.into(),
+                    ]),
+                ),
+                ui.section(
+                    "Note",
+                    "Enter and Shift+Enter both add a line.",
+                    ui.field(&note, &note_focus)
+                        .multiline(true)
+                        .placeholder("Write something")
+                        .size(Size::new(0.0, 160.0)),
+                ),
+            ],
+        )
     })
     .expect("valid text field application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
