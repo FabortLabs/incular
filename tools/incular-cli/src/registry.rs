@@ -303,37 +303,42 @@ struct ModuleEdits {
 }
 
 fn declare(project: &Project, dir: &Path, items: &BTreeMap<String, Item>) -> Result<ModuleEdits> {
-    let mut files = Vec::new();
-    // `ui.rs` beside `ui/` is the other way to write `ui/mod.rs`.
-    let nested = dir.join("mod.rs");
-    let beside = dir.with_extension("rs");
-    let parent = if !nested.is_file() && beside.is_file() {
-        beside
-    } else {
-        nested
-    };
-    let before = read_if_present(&parent)?;
-    let mut text = before
-        .clone()
-        .unwrap_or_else(|| modules::NEW_FILE.to_owned());
-    let names: BTreeSet<&str> = items
-        .values()
-        .flat_map(|item| &item.files)
-        .filter_map(|file| file.path.strip_suffix(".rs"))
-        .filter(|module| !module.contains('/'))
-        .collect();
-    for name in names {
-        if !modules::declares(&text, name) {
-            text = modules::insert(&text, "pub mod", name).ok_or_else(|| {
-                RegistryError::Undeclarable {
-                    path: parent.clone(),
-                    module: name.to_owned(),
-                }
-            })?;
+    // The modules each directory needs: `chart` in `ui`, and `axis` in
+    // `ui/chart`.
+    let mut modules: BTreeMap<PathBuf, BTreeSet<&str>> = BTreeMap::new();
+    for file in items.values().flat_map(|item| &item.files) {
+        let mut parent = dir.to_owned();
+        for module in file.path.trim_end_matches(".rs").split('/') {
+            modules.entry(parent.clone()).or_default().insert(module);
+            parent.push(module);
         }
     }
-    if before.as_deref() != Some(text.as_str()) {
-        files.push((parent, text));
+    let mut files = Vec::new();
+    for (parent, names) in modules {
+        // `ui.rs` beside `ui/` is the other way to write `ui/mod.rs`.
+        let nested = parent.join("mod.rs");
+        let beside = parent.with_extension("rs");
+        let path = if !nested.is_file() && beside.is_file() {
+            beside
+        } else {
+            nested
+        };
+        let before = read_if_present(&path)?;
+        let new = if parent == dir { modules::NEW_FILE } else { "" };
+        let mut text = before.clone().unwrap_or_else(|| new.to_owned());
+        for name in names {
+            if !modules::declares(&text, name) {
+                text = modules::insert(&text, "pub mod", name).ok_or_else(|| {
+                    RegistryError::Undeclarable {
+                        path: path.clone(),
+                        module: name.to_owned(),
+                    }
+                })?;
+            }
+        }
+        if before.as_deref() != Some(text.as_str()) {
+            files.push((path, text));
+        }
     }
 
     let main = project.main_source();

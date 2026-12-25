@@ -11,6 +11,8 @@ a version and date when publishing.
   `search` and `view` show what there is, `diff` compares it with the app's
   copies, and `update` replaces only the files the app has not changed.
   `[registry]` in `Incular.toml` chooses another registry or directory.
+  Components come in groups too: `magicui/marquee` goes in
+  `src/ui/magicui/marquee.rs`.
 - Left and right arrow keys in long documents now locate the caret through
   the layout's line index, keeping the same position at soft wraps.
 - `ListTile`, `CheckboxListTile`, `RadioListTile`, `SwitchListTile`, the chips,

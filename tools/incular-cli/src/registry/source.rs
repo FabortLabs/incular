@@ -114,7 +114,7 @@ impl Item {
         if self.name != name {
             return Err(format!("it holds {:?} instead of {name:?}", self.name));
         }
-        if let Some(required) = self.requires.iter().find(|name| !is_name(name)) {
+        if let Some(required) = self.requires.iter().find(|name| !is_item_name(name)) {
             return Err(format!("it requires {required:?}, which is not a name"));
         }
         if VersionReq::parse(&self.incular).is_err() {
@@ -137,7 +137,13 @@ impl Item {
     }
 }
 
-/// Item names are Rust module names, so they are safe in paths and URLs.
+/// `button`, or `magicui/marquee` for an item in a group.
+fn is_item_name(name: &str) -> bool {
+    let mut parts = name.split('/');
+    parts.by_ref().take(2).all(is_name) && parts.next().is_none()
+}
+
+/// Whether `name` is a Rust module name, which is safe in paths and URLs.
 fn is_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
@@ -154,12 +160,10 @@ fn is_crate(name: &str) -> bool {
 }
 
 /// `button.rs` or `chart/axis.rs`: Rust files inside the component
-/// directory, but not the `mod.rs` that is the app's.
+/// directory, but not a `mod.rs`: those are the app's.
 fn is_component_path(path: &str) -> bool {
-    path != "mod.rs"
-        && path
-            .strip_suffix(".rs")
-            .is_some_and(|path| path.split('/').all(is_name))
+    path.strip_suffix(".rs")
+        .is_some_and(|path| path.split('/').all(|part| is_name(part) && part != "mod"))
 }
 
 /// Reads one registry.
@@ -209,7 +213,7 @@ impl Registry {
             name: name.to_owned(),
             registry: self.location.to_string(),
         };
-        if !is_name(name) {
+        if !is_item_name(name) {
             return Err(missing());
         }
         let path = format!("v1/items/{name}.json");
