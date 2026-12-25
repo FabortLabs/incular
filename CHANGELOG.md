@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- The icons built-in controls draw (check, close, plus, minus and the
+  chevrons) have Material's thin shapes and the space its 24 px grid leaves
+  around them. `ControlIcon::icon` gives the bare `Icon`, and
+  `ControlIcon::DropDown` is the triangle of a drop-down button.
+
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
   open each kind: a dialog with a parent is modal and centered on it (a

@@ -59,3 +59,29 @@ fn custom_checkbox_visual_does_not_change_semantic_state() {
         }
     }
 }
+
+/// Flutter's `_CheckboxPainter` draws the check from 0.15 to 0.85 of the
+/// 18 px box, with a 2 px stroke.
+#[test]
+fn the_check_fills_about_seventy_percent_of_the_box() {
+    let theme = ControlTheme::light();
+    let mut tree = WidgetTree::new();
+    tree.mount(incular_controls::Checkbox::new(true).build(&theme))
+        .unwrap();
+    tree.layout(Constraints::loose(Size::new(200., 100.)))
+        .unwrap();
+    let width = tree
+        .paint()
+        .expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            incular_rendering::PaintCommand::FillPath { path, .. } => path.bounds(),
+            _ => None,
+        })
+        .expect("check")
+        .size
+        .width;
+    let part = width / theme.checkbox.indicator_size;
+    assert!((0.65..0.8).contains(&part), "{part}");
+}

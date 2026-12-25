@@ -2,12 +2,10 @@ use crate::feedback::SnackBar;
 use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
 use incular_config::{Alignment, CrossAxisAlignment, EdgeInsets, MainAxisAlignment};
 use incular_controls::overlay::Side;
-use incular_controls::{ControlTheme, current_control_theme};
+use incular_controls::{ControlIcon, ControlTheme, current_control_theme};
 use incular_core::Color;
 use incular_core::time::Instant;
-use incular_widgets::{
-    BorderRadius, BoxDecoration, Container, Icon, Radius, Row, Stack, Text, Widget,
-};
+use incular_widgets::{BorderRadius, BoxDecoration, Container, Radius, Row, Stack, Text, Widget};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -562,12 +560,8 @@ impl ActionButtonKind {
 
     fn icon(self) -> Widget {
         match self {
-            Self::Back => Icon::new(incular_widgets::internal::icons::chevron_left())
-                .size(24.0)
-                .into(),
-            Self::Close => Icon::new(incular_widgets::internal::icons::close())
-                .size(24.0)
-                .into(),
+            Self::Back => ControlIcon::ChevronLeft.icon().into(),
+            Self::Close => ControlIcon::Close.icon().into(),
             Self::Drawer => Text::new("≡").into(),
             Self::EndDrawer => Text::new("≡").into(),
         }

@@ -290,10 +290,11 @@ impl<T> CheckedPopupMenuItem<T> {
     where
         T: Clone + 'static,
     {
+        // `CheckedPopupMenuItem`: a 24 px `Icons.done`, or its empty slot.
         let mark: Widget = if self.checked {
-            ControlIcon::Check.widget(16.0, current_control_theme(context).colors.accent)
+            ControlIcon::Check.widget(24.0, current_control_theme(context).colors.accent)
         } else {
-            SizedBox::new().width(16.0).into()
+            SizedBox::new().width(24.0).into()
         };
         let child = Row::new([mark, self.child.clone()]).spacing(8.0);
         self.popup_item(child)

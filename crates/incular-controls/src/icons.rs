@@ -1,7 +1,7 @@
 //! Small retained vector icon set used by controls. This is intentionally not
 //! an icon-font or a general-purpose icon catalogue.
 
-use incular_core::Color;
+use incular_core::{Color, Offset, Rect, Size};
 use incular_widgets::{Icon, Widget};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub enum ControlIcon {
     ChevronUp,
     ChevronLeft,
     ChevronRight,
+    /// The filled triangle of a drop-down button.
+    DropDown,
 }
 
 impl ControlIcon {
@@ -28,12 +30,21 @@ impl ControlIcon {
             Self::ChevronUp => incular_widgets::internal::icons::chevron_up(),
             Self::ChevronLeft => incular_widgets::internal::icons::chevron_left(),
             Self::ChevronRight => incular_widgets::internal::icons::chevron_right(),
+            Self::DropDown => incular_widgets::internal::icons::drop_down(),
         }
+    }
+
+    /// The icon with the padding its 24-unit grid leaves around it. It takes
+    /// its size and color from the nearest `IconTheme` unless it is given
+    /// its own.
+    #[must_use]
+    pub fn icon(self) -> Icon {
+        Icon::new(self.path()).view_box(Rect::from_origin_size(Offset::ZERO, Size::new(24., 24.)))
     }
 
     #[must_use]
     pub fn widget(self, size: f32, color: Color) -> Widget {
-        Icon::new(self.path()).size(size).brush(color).into()
+        self.icon().size(size).brush(color).into()
     }
 }
 
