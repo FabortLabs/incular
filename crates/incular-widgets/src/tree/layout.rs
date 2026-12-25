@@ -1213,8 +1213,7 @@ impl WidgetTree {
                     tracked.stateful_revisions.push(super::StatefulRevision {
                         id,
                         revision: Rc::clone(revision),
-                        // Never a real revision: checked in full below.
-                        seen: u64::MAX,
+                        seen: super::StatefulRevision::UNSEEN,
                     });
                 }
             }
@@ -1241,7 +1240,9 @@ impl WidgetTree {
                 entry.seen = value;
                 continue;
             }
-            // Left unseen, so a builder layout skips is checked again.
+            // Unseen, so a builder that layout skips is checked again, and
+            // one whose revision returns to its last value is not missed.
+            entry.seen = super::StatefulRevision::UNSEEN;
             // A plain stateful builder ignores its constraints, so it
             // rebuilds against its last ones and the new child only
             // dirties the layout it changes. A hovered button would

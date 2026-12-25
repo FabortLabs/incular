@@ -3176,6 +3176,11 @@ struct StatefulRevision {
     seen: u64,
 }
 
+impl StatefulRevision {
+    /// Never a real revision, so the entry is checked in full.
+    const UNSEEN: u64 = u64::MAX;
+}
+
 thread_local! {
     /// Counts `reset_layout_builder_state` calls that cleared a recorded
     /// revision. A reset changes what a builder must rebuild for without

@@ -182,3 +182,28 @@ fn a_builder_dropped_by_its_rebuilding_ancestor_does_not_build_again() {
         "the removed builder must not build for a frame it is not part of"
     );
 }
+
+#[test]
+fn a_revision_that_returns_to_an_earlier_value_builds_again() {
+    let revision = Rc::new(Cell::new(1));
+    let built = Rc::new(Cell::new(0));
+    let widget = Widget::stateful_builder(revision.clone(), {
+        let (revision, built) = (revision.clone(), built.clone());
+        move |_| {
+            built.set(revision.get());
+            SizedBox::shrink().into()
+        }
+    });
+    let mut tree = WidgetTree::new();
+    tree.mount(widget).unwrap();
+    let constraints = Constraints::tight(Size::new(100., 100.));
+    tree.layout(constraints).unwrap();
+    // Records the first revision as the one that is on screen.
+    tree.layout(constraints).unwrap();
+
+    for value in [2, 1, 2] {
+        revision.set(value);
+        tree.layout(constraints).unwrap();
+        assert_eq!(built.get(), value);
+    }
+}

@@ -734,6 +734,9 @@ a version and date when publishing.
   and the GPU device open. The Counter example shows its window 12 ms earlier
   on a Linux machine with 119 fonts and a software GPU; before, reading them
   was 70% of the CPU work up to the first frame.
+- `Widget::stateful_builder` and `stateful_layout_builder` build again when
+  their revision returns to the value of the build before the last one. It
+  was taken for the revision already on screen.
 - Switching pages in the Material gallery takes 4% fewer instructions and 12%
   fewer allocations: inherited values are tracked without hash tables, Material
   buttons and chips copy less, and render objects with equal paddings,
