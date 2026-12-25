@@ -579,6 +579,9 @@ impl Tooltip {
 
 impl From<Tooltip> for Widget {
     fn from(value: Tooltip) -> Self {
+        if value.message.is_empty() {
+            return value.child;
+        }
         let value = Rc::new(value);
         let mut tooltip = RawTooltip::with_animated_builder(value.child.clone(), {
             let value = value.clone();

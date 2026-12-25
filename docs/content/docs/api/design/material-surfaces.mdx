@@ -7,7 +7,7 @@ icon: Square
 | Surface | Purpose |
 | --- | --- |
 | [`Material`](/docs/api/design/material-surfaces) | Elevation, tint, shape, and clip shell |
-| [`Ink`](/docs/api/design/material-surfaces) / [`InkWell`](/docs/api/design/material-surfaces) / [`InkResponse`](/docs/api/design/material-surfaces) | Splash-painted content areas |
+| [`Ink`](/docs/api/design/material-surfaces) / [`InkWell`](/docs/api/design/material-surfaces) / [`InkResponse`](/docs/api/design/material-surfaces) | A coloured background, and surfaces with hover, focus and press ink |
 | [`Card`](/docs/api/design/surfaces) | Elevated content surface (filled/elevated/outlined) |
 | [`CircleAvatar`](/docs/api/design/material-surfaces) | Circular identity surface |
 | [`Divider`](/docs/api/design/surfaces) / [`VerticalDivider`](/docs/api/design/material-surfaces) | Hairline separators |
@@ -42,7 +42,17 @@ fn main() {
     incular::run(app).expect("run application");
 }
 ```
-Ink, InkWell, and InkResponse add splash-painted layers; Card comes in
+An [`InkWell`](/docs/api/design/material-surfaces) makes any child pressable: a
+mouse fades a colour in, and a press starts a ripple under the pointer. Its
+colours come from the [`ThemeData`](/docs/api/design/theme) unless it sets
+`hover_color`, `highlight_color`, `splash_color` or, for all states at once,
+`overlay_color`; `border_radius` rounds its ink. An
+[`InkResponse`](/docs/api/design/material-surfaces) highlights a circle around
+its middle instead. Put the background around them, in an
+[`Ink`](/docs/api/design/material-surfaces) or a Material, so that the ink
+shows on it.
+
+Card comes in
 `filled` / `elevated` / `outlined` flavors; CircleAvatar, VerticalDivider,
 VisualDensity presets, and MaterialTapTargetSize round out the family — all
 with the same consuming-builder shape as the runnable program above.

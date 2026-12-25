@@ -32,6 +32,8 @@ mod divider_defaults;
 mod drawer_defaults;
 #[path = "fab_defaults.rs"]
 mod fab_defaults;
+#[path = "ink.rs"]
+mod ink;
 #[path = "length_formatting.rs"]
 mod length_formatting;
 #[path = "list_tile_defaults.rs"]

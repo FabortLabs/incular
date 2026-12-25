@@ -5,6 +5,28 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `ListTile`, `CheckboxListTile`, `RadioListTile`, `SwitchListTile`, the chips,
+  `SegmentedButton`, `ToggleButtons`, `CarouselView`, `SimpleDialogOption` and
+  the destinations of `NavigationBar`, `NavigationRail` and `NavigationDrawer`
+  show ink as in Flutter: the hover and focus colours fade in, and a press
+  starts a ripple where the pointer is. List tiles showed nothing at all.
+- **Breaking (`incular-material`):** `InkWell` has Flutter's properties and ink.
+  `color` is gone: put a `Material`, `Ink` or `Container` around it.
+  `overlay_color` takes a `WidgetStateProperty`, for one colour
+  `WidgetStateProperty::all(color)`, next to the new `hover_color`,
+  `focus_color`, `highlight_color`, `splash_color`, `splash_factory`,
+  `border_radius`, `on_long_press`, `on_hover`, `mouse_cursor` and `autofocus`.
+  `InkResponse` is a type of its own, with a round highlight and a splash that
+  may leave it.
+- Material buttons have Flutter's state colours and elevations. Hover, focus and
+  press put 8%, 10% and 10% of the button's foreground over a background that
+  stays the same; the elevation is 0 for a `FilledButton`, 1 for an
+  `ElevatedButton` and 6 for a `FloatingActionButton`, and rises under a mouse;
+  disabled buttons are 12% of `on_surface`.
+- `ThemeData`'s default `hover_color`, `focus_color`, `highlight_color` and
+  `splash_color` are Flutter's neutral ones instead of tints of the primary
+  colour.
+- The ripple of a button goes on when the press rebuilds the page.
 - `IconButton`, `FloatingActionButton`, `PopupMenuButton`, `ButtonSegment`,
   `DataColumn`, `BottomNavigationBarItem` and `NavigationDestination` show their
   `tooltip`. It was only read to screen readers, or not used at all.

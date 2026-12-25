@@ -5266,7 +5266,10 @@ impl WidgetTree {
             return;
         };
         let down = |tree: &Self, global: Option<Offset>| {
-            let render = tree.render_id(id)?;
+            let render = interaction
+                .ink_box()
+                .and_then(|ink| tree.find_effective_render_object(ink).ok().flatten())
+                .or_else(|| tree.render_id(id))?;
             let size = tree.renders.get(render.0)?.size;
             let position = match global {
                 Some(global) => tree

@@ -895,6 +895,10 @@ impl<'a> BuildContext<'a> {
         found
     }
 
+    pub(crate) fn element(&self) -> Option<ElementId> {
+        self.location.map(|location| location.element)
+    }
+
     /// Finds this widget's effective live render object. Ordinary component
     /// builders and parent-data wrappers forward to their mounted child;
     /// constraint-dependent layout builders and explicit views own an

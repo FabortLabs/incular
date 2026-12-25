@@ -300,6 +300,7 @@ impl<T: Clone + PartialEq + 'static> From<DropdownButton<T>> for Widget {
                 .cross_axis_alignment(CrossAxisAlignment::Center);
             let mut popup = PopupMenuButton::from_items(value.items.clone())
                 .child(content)
+                .tooltip("")
                 .enabled(enabled)
                 .barrier_dismissible(value.barrier_dismissible)
                 .on_tap({

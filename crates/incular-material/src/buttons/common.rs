@@ -2,10 +2,13 @@
 
 use super::style::ButtonKind;
 use crate::material_theme::{
-    ButtonComponentThemes, ComponentThemeData, CoreThemeData, Theme, ThemeData,
+    ButtonComponentThemes, ComponentThemeData, CoreThemeData, Theme, ThemeData, helpers::alpha,
 };
 use incular_config::Constraints;
-use incular_controls::{Button as ControlButton, ControlTheme, current_control_theme};
+use incular_controls::ink::Ink;
+use incular_controls::{
+    Button as ControlButton, ControlState, ControlTheme, current_control_theme,
+};
 use incular_core::{Color, Size};
 use incular_widgets::{Border, Container, IconTheme, SizedBox, Widget};
 use std::rc::Rc;
@@ -117,6 +120,7 @@ impl ButtonSpec {
     fn resolve_style(
         &self,
         theme: &ThemeData,
+        controls_theme: &ControlTheme,
         ambient_icon_color: Option<Color>,
     ) -> incular_controls::ButtonStyle {
         let mut resolved = self.kind.default_style();
@@ -142,14 +146,16 @@ impl ButtonSpec {
             && resolved.background_property.is_none()
             && resolved.background_states.is_none()
         {
-            resolved.background_states = Some(
-                incular_controls::StateColor::new(Color::TRANSPARENT)
-                    .hovered(theme.core().color_scheme.surface_container_high)
-                    .pressed(theme.core().color_scheme.surface_container_highest)
-                    .focused(theme.core().color_scheme.surface_container_high),
-            );
+            resolved.background_states =
+                Some(incular_controls::StateColor::new(Color::TRANSPARENT));
             if resolved.border.is_none() && resolved.side.is_none() {
-                resolved.border = Some(Border::new(1.0, theme.core().color_scheme.outline));
+                let scheme = &theme.core().color_scheme;
+                let color = if self.enabled {
+                    scheme.outline
+                } else {
+                    alpha(scheme.on_surface, 0.12)
+                };
+                resolved.border = Some(Border::new(1.0, color));
             }
         }
 
@@ -162,9 +168,12 @@ impl ButtonSpec {
             || resolved.foreground_states.is_some();
         let (background, foreground) = self.kind.default_colors(scheme, ambient_icon_color);
         if !has_background && let Some(color) = background {
-            resolved.background_states = Some(
-                incular_controls::StateColor::new(color).disabled(scheme.surface_container_highest),
-            );
+            let disabled = match color {
+                Color::TRANSPARENT => color,
+                _ => alpha(scheme.on_surface, 0.12),
+            };
+            resolved.background_states =
+                Some(incular_controls::StateColor::new(color).disabled(disabled));
         }
         if !has_foreground && let Some(color) = foreground {
             resolved.foreground_states = Some(
@@ -182,16 +191,30 @@ impl ButtonSpec {
             });
         }
 
-        resolved.merge(&self.style)
+        let mut resolved = resolved.merge(&self.style);
+        // The defaults' `overlayColor`, and that of `styleFrom`: the enabled
+        // foreground.
+        if resolved.overlay_color.is_none() {
+            let color = resolved.resolve_foreground(ControlState::empty(), controls_theme);
+            let held = alpha(color, 0.1);
+            resolved.overlay_color = Some(incular_controls::StateValue::states(
+                incular_controls::StateTable::new(Color::TRANSPARENT)
+                    .hovered(alpha(color, 0.08))
+                    .focused(held)
+                    .pressed(held),
+            ));
+        }
+        resolved
     }
 
     fn build(
         &self,
         theme: &ThemeData,
         controls_theme: Rc<ControlTheme>,
+        ink: &Rc<Ink>,
         ambient_icon_color: Option<Color>,
     ) -> Widget {
-        let style = self.resolve_style(theme, ambient_icon_color);
+        let style = self.resolve_style(theme, &controls_theme, ambient_icon_color);
         let constraints = layout_constraints(&style, theme);
         let mut button =
             if let (Some(icon), Some(label)) = (self.icon.as_ref(), self.label.as_ref()) {
@@ -214,7 +237,7 @@ impl ButtonSpec {
             button = button.on_click_shared(callback);
         }
 
-        let mut widget = button.build_shared(controls_theme);
+        let mut widget = button.build_inked(controls_theme, ink);
         // The control says its own label.
         if let Some(label) = &self.semantic_label {
             widget = widget.accessibility_label(label.clone());
@@ -233,7 +256,7 @@ impl ButtonSpec {
             .filter(|label| !label.trim().is_empty())
             .cloned()
             .or_else(|| self.child.as_ref().and_then(Widget::semantic_text));
-        let widget = Widget::from(incular_widgets::Builder::new(move |context| {
+        let widget = Widget::with_mounted_value(Ink::new, move |ink, context| {
             let _ = context.depend_on_shared::<CoreThemeData>();
             let _ = context.depend_on_shared::<ButtonComponentThemes>();
             let theme = Theme::find_shared(context).unwrap_or_else(ThemeData::light_shared);
@@ -247,8 +270,8 @@ impl ButtonSpec {
             } else {
                 None
             };
-            self.build(&theme, controls_theme, ambient_icon_color)
-        }));
+            self.build(&theme, controls_theme, ink, ambient_icon_color)
+        });
         match semantic_label {
             Some(label) => widget.accessibility_label(label),
             None => widget,

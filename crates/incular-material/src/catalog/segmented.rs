@@ -6,13 +6,14 @@ use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxis
 use incular_core::Color;
 use incular_widgets::{
     Border, BorderRadius, BorderSide, BoxDecoration, Center, ClipRRect, Container, Expanded, Icon,
-    IntrinsicHeight, Row, Text, Widget, internal::ActionSurface,
+    IntrinsicHeight, Padding, Row, Text, Widget,
 };
 
 use super::theme_of;
 use crate::Icons;
 use crate::feedback::labelled_tooltip;
 use crate::material_theme::helpers::alpha;
+use crate::surfaces::{InkSurface, overlay_ink};
 
 /// Flutter's `ButtonSegment`.
 #[derive(Clone)]
@@ -193,32 +194,37 @@ impl<T: Ord + Clone + 'static> From<SegmentedButton<T>> for Widget {
                         BorderSide::none(),
                     ));
                 }
-                let mut surface = ActionSurface::with_child(
-                    Container::new()
-                        .decoration(decoration)
-                        .padding(EdgeInsets::symmetric(12., 0.))
-                        .child(Center::new(content)),
-                )
-                .color(Color::TRANSPARENT)
-                .hover_color(alpha(foreground, 0.08))
-                .pressed_color(alpha(foreground, 0.1))
-                .focused_color(alpha(foreground, 0.1))
-                .enabled(enabled);
-                if enabled && let Some(callback) = button.on_selection_changed.clone() {
-                    let button = button.clone();
-                    let value = segment.value.clone();
-                    surface = surface.on_click(move || {
+                let on_tap = button.on_selection_changed.clone().map(|callback| {
+                    let (button, value) = (button.clone(), segment.value.clone());
+                    Rc::new(move || {
                         if let Some(next) = button.selection_after_press(&value) {
                             callback(next);
                         }
-                    });
+                    }) as Rc<dyn Fn()>
+                });
+                let label = segment.tooltip.clone();
+                let surface = InkSurface {
+                    style: overlay_ink(&theme, foreground, [0.08, 0.1, 0.1]),
+                    enabled,
+                    on_tap: on_tap.filter(|_| enabled),
+                    content: Padding::new(EdgeInsets::symmetric(12., 0.), Center::new(content))
+                        .into(),
                 }
-                if let Some(tooltip) = &segment.tooltip {
-                    surface = surface.label(tooltip.clone());
-                }
+                .build(
+                    move |content| {
+                        Container::new()
+                            .decoration(decoration.clone())
+                            .child(content)
+                            .into()
+                    },
+                    move |surface| match &label {
+                        Some(label) => surface.label(label.clone()),
+                        None => surface,
+                    },
+                );
                 // Segments share the width equally, as Flutter's
                 // `_SegmentedButtonRenderWidget` does.
-                let surface = labelled_tooltip(segment.tooltip.clone(), surface.into());
+                let surface = labelled_tooltip(segment.tooltip.clone(), surface);
                 children.push(Expanded::new(surface).into());
             }
             let radius = SegmentedButton::<T>::HEIGHT / 2.;
@@ -360,26 +366,32 @@ impl From<ToggleButtons> for Widget {
                         .color(foreground),
                     child.clone(),
                 );
-                let mut surface = ActionSurface::with_child(
-                    Container::new()
-                        .decoration(decoration)
-                        .constraints(incular_config::Constraints::new(
-                            buttons.min_size.0,
-                            f32::INFINITY,
-                            buttons.min_size.1,
-                            f32::INFINITY,
-                        ))
-                        .child(Center::new(content)),
-                )
-                .color(Color::TRANSPARENT)
-                .hover_color(alpha(foreground, 0.04))
-                .pressed_color(alpha(foreground, 0.16))
-                .focused_color(alpha(foreground, 0.12))
-                .enabled(enabled);
-                if let Some(callback) = buttons.on_pressed.clone() {
-                    surface = surface.on_click(move || callback(index));
+                let constraints = incular_config::Constraints::new(
+                    buttons.min_size.0,
+                    f32::INFINITY,
+                    buttons.min_size.1,
+                    f32::INFINITY,
+                );
+                let on_tap = buttons
+                    .on_pressed
+                    .clone()
+                    .map(|callback| Rc::new(move || callback(index)) as Rc<dyn Fn()>);
+                InkSurface {
+                    style: overlay_ink(&theme, foreground, [0.04, 0.12, 0.16]),
+                    enabled,
+                    on_tap,
+                    content: Center::new(content).into(),
                 }
-                Widget::from(surface)
+                .build(
+                    move |content| {
+                        Container::new()
+                            .decoration(decoration.clone())
+                            .constraints(constraints)
+                            .child(content)
+                            .into()
+                    },
+                    |surface| surface,
+                )
             });
             let row: Widget = IntrinsicHeight::new(
                 Row::new(children)

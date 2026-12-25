@@ -1,4 +1,4 @@
-use crate::ink::InkSplashes;
+use crate::ink::{CONTENT_KEY, Ink, InkShape, InkStyle};
 use crate::styles::{
     ButtonStyle, ButtonVariant, ControlState, IconAlignment, SplashFactory, TapTargetSize,
 };
@@ -8,18 +8,17 @@ use incular_core::Color;
 use incular_core::Offset;
 use incular_semantics::{Role as SemanticRole, SemanticActionKind, SemanticState};
 use incular_widgets::internal::{
-    ActionInkEvent, ActionInteractionController, ActionInteractionState, ActionPolicy,
-    ActionSplashPolicy, ActionSurface, DropShadow, ExplicitSemantics, text_and_icon_theme,
+    ActionInteractionState, ActionPolicy, ActionSplashPolicy, ActionSurface, DropShadow,
+    ExplicitSemantics, text_and_icon_theme,
 };
 
-use incular_core::Lerp;
 use incular_widgets::{
     Align, Border, BorderRadius, BoxDecoration, ConstrainedBox, Container, Curve, DefaultTextStyle,
-    IconTheme, IconThemeData, MouseCursor, Positioned, Row, SizedBox, Stack, StackFit, Text,
-    Ticker, TweenAnimationBuilder, Widget,
+    IconTheme, IconThemeData, MouseCursor, Row, SizedBox, Stack, StackFit, Text,
+    TweenAnimationBuilder, Widget,
 };
 use smart_default::SmartDefault;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::{rc::Rc, time::Duration};
 use typed_builder::TypedBuilder;
 
@@ -161,8 +160,16 @@ impl Button {
     /// moves over it.
     #[must_use]
     pub fn build_shared(self, theme: Rc<ControlTheme>) -> Widget {
+        self.build_inked(theme, &Ink::new())
+    }
+
+    /// Builds like [`Button::build_shared`] with ink that the caller keeps, so
+    /// that a click which rebuilds the page still ends its ripple.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn build_inked(self, theme: Rc<ControlTheme>, ink: &Rc<Ink>) -> Widget {
         let semantic_label = self.semantic_label();
-        Rc::new(self).build_retained(theme, semantic_label)
+        Rc::new(self).build_retained(theme, ink, semantic_label)
     }
 
     /// The label assistive technology reads: the button's own, or the text
@@ -176,28 +183,35 @@ impl Button {
     fn build_retained(
         self: &Rc<Self>,
         theme: Rc<ControlTheme>,
+        ink: &Rc<Ink>,
         semantic_label: Option<String>,
     ) -> Widget {
         let effective_enabled = self.enabled && !self.loading;
-        let interaction = ActionInteractionController::new();
-        let ink = InkFade::new(interaction.revision());
-        let splashes = InkSplashes::new(&interaction.revision());
+        let interaction = ink.interaction().clone();
         let presentation = {
             let button = Rc::clone(self);
             let theme = Rc::clone(&theme);
-            let interaction = interaction.clone();
+            let ink = Rc::clone(ink);
             Widget::stateful_builder(interaction.revision(), move |_| {
-                let state = button.control_state(effective_enabled, interaction.state());
-                let events = interaction.take_ink_events();
-                button.build_presentation(&theme, state, &ink, &splashes, events)
+                let state = button.control_state(effective_enabled, ink.interaction().state());
+                button.build_presentation(&theme, state, &ink)
             })
+        };
+        // A focus overlay takes the place of the ring.
+        let focus_overlay = self
+            .style
+            .resolve_overlay_color(ControlState::FOCUSED | ControlState::FOCUS_VISIBLE, &theme);
+        let focus_ring = if focus_overlay.alpha == 0 {
+            theme.colors.focus_ring
+        } else {
+            Color::TRANSPARENT
         };
 
         let mut raw = ActionSurface::with_child(presentation)
             .color(Color::TRANSPARENT)
             .hover_color(Color::TRANSPARENT)
             .pressed_color(Color::TRANSPARENT)
-            .focused_color(theme.colors.focus_ring)
+            .focused_color(focus_ring)
             .disabled_color(Color::TRANSPARENT)
             .enabled(effective_enabled)
             .focusable_when_disabled(self.focusable_when_disabled || self.loading)
@@ -289,27 +303,34 @@ impl Button {
         )
     }
 
-    fn build_presentation(
+    /// An `InkWell` with the style's overlay as its `overlayColor`.
+    fn ink_style(
         &self,
-        theme: &ControlTheme,
         state: ControlState,
-        ink: &Rc<InkFade>,
-        splashes: &InkSplashes,
-        events: Vec<ActionInkEvent>,
-    ) -> Widget {
+        theme: &ControlTheme,
+        radius: BorderRadius,
+    ) -> InkStyle {
+        let resting = state
+            - (ControlState::HOVERED
+                | ControlState::FOCUSED
+                | ControlState::FOCUS_VISIBLE
+                | ControlState::PRESSED);
+        let overlay = |state| self.style.resolve_overlay_color(resting | state, theme);
+        let pressed = overlay(ControlState::PRESSED);
+        InkStyle {
+            hover: overlay(ControlState::HOVERED),
+            focus: overlay(ControlState::FOCUSED | ControlState::FOCUS_VISIBLE),
+            highlight: pressed,
+            splash: pressed,
+            splash_factory: self.style.splash_factory.unwrap_or_default(),
+            shape: InkShape::Contained(radius),
+        }
+    }
+
+    fn build_presentation(&self, theme: &ControlTheme, state: ControlState, ink: &Ink) -> Widget {
         let elevation = self.style.resolve_elevation(state, theme);
-        let splash = self.style.splash_factory.unwrap_or_default();
-        // Overlays are `InkWell` highlights, which exist only while the button
-        // is hovered, focused or pressed.
-        let highlighted =
-            state.intersects(ControlState::HOVERED | ControlState::FOCUSED | ControlState::PRESSED);
-        let overlay = if !highlighted || (state.is_pressed() && splash == SplashFactory::NoSplash) {
-            Color::TRANSPARENT
-        } else {
-            self.style.resolve_overlay_color(state, theme)
-        };
         // Flutter's `Material` sets its color at once; the hover, focus and
-        // pressed overlays are `InkHighlight`s that fade in and out over it.
+        // pressed overlays are ink that fades in and out over it.
         let mut background = self.style.resolve_background(state, theme);
         if self.style.surface_tint_color.is_some() && elevation > 0.0 {
             let tint = self.style.resolve_surface_tint_color(state, theme);
@@ -439,38 +460,7 @@ impl Button {
             content
         };
 
-        // The ink layer: the overlay with Flutter's `InkWell` highlight fade
-        // (`getFadeDurationForType`: 200 ms pressed, 50 ms hover and focus),
-        // and the border painted over it as `Material` paints its shape.
-        // An absent overlay keeps the hover overlay's hue at zero alpha, so
-        // the fade changes only alpha, as `InkHighlight` does.
-        let resting_overlay = {
-            let hue = self
-                .style
-                .resolve_overlay_color(state | ControlState::HOVERED, theme);
-            Color::rgba(hue.red, hue.green, hue.blue, 0)
-        };
-        let overlay = if overlay.alpha == 0 {
-            resting_overlay
-        } else {
-            overlay
-        };
-        let fade = if state.is_pressed() {
-            Duration::from_millis(200)
-        } else {
-            Duration::from_millis(50)
-        };
-        let highlight_color = ink.follow(overlay, fade);
         let has_border = has_visible_border(&border);
-        // Ink splashes (Flutter `InkWell` with `ButtonStyle.splashFactory`) in
-        // the overlay's pressed color, clipped to the shape and painted under
-        // the content, as `Material` paints its ink features before its child.
-        if !events.is_empty() {
-            let color = self
-                .style
-                .resolve_overlay_color(state | ControlState::PRESSED, theme);
-            splashes.handle(events, splash, color);
-        }
         let mut content_layer = Container::new().padding(padding).child(content);
         // A box that may draw a border later keeps the element of what it
         // holds. A plain label has no state to lose, and without a border
@@ -489,30 +479,13 @@ impl Button {
                 content_layer.alignment(self.style.alignment.unwrap_or(Alignment::CENTER));
         }
         // The ink features cover the whole button (the `InkWell` reference
-        // box): the highlight, then the splashes, then the content and the
-        // shape's border. `Passthrough` gives the content the constraints the
-        // ink layer gets, so the ink never changes the button's layout. The
-        // highlight is the splash layer's background. A button that never
-        // showed ink has no ink child: the keyed content keeps its element
-        // when the ink child is inserted before it, and buttons mounted while
-        // scrolling a long list stay as cheap as they were without ink.
-        let content_layer = Widget::from(content_layer).with_key(CONTENT_KEY);
-        let ink_layer = if splashes.needs_layer(highlight_color.alpha != 0) {
-            let mut highlight = Container::new().decoration(
-                BoxDecoration::new()
-                    .color(highlight_color)
-                    .border_radius(radius),
-            );
-            highlight = highlight.child(
-                splashes
-                    .layer(radius)
-                    .unwrap_or_else(|| SizedBox::shrink().into()),
-            );
-            Stack::new([Positioned::fill(highlight).into(), content_layer])
-        } else {
-            Stack::new([content_layer])
-        }
-        .fit(StackFit::Passthrough);
+        // box) under the content and the shape's border. `Passthrough` gives
+        // the content the constraints the ink gets, so the ink never changes
+        // the button's layout. The keyed content keeps its element when ink
+        // is inserted before it.
+        let mut layers = ink.layers(&self.ink_style(state, theme, radius), !state.is_disabled());
+        layers.push(Widget::from(content_layer).with_key(CONTENT_KEY));
+        let ink_layer = Stack::new(layers).fit(StackFit::Passthrough);
         let decoration = BoxDecoration::new().color(background).border_radius(radius);
         // The theme's control height is a minimum, as Flutter's
         // `ButtonStyle.minimumSize` is: multi-line or tall content grows the
@@ -661,10 +634,11 @@ impl From<Button> for Widget {
         // Most buttons build once: the first build takes the label gathered
         // here, a later one gathers it again.
         let gathered = Cell::new(semantic_label.clone());
-        let widget = Widget::from(incular_widgets::Builder::new(move |context| {
+        let widget = Widget::with_mounted_value(Ink::new, move |ink, context| {
             let semantic_label = gathered.take().or_else(|| value.semantic_label());
-            value.build_retained(crate::theme::current_control_theme(context), semantic_label)
-        }));
+            let theme = crate::theme::current_control_theme(context);
+            value.build_retained(theme, ink, semantic_label)
+        });
         match semantic_label {
             Some(label) => widget.accessibility_label(label),
             None => widget,
@@ -808,91 +782,3 @@ preset_button!(
         .padding(EdgeInsets::all(4.0))
         .height(28.0)
 );
-
-/// The key of a button's content in its ink stack.
-const CONTENT_KEY: u64 = 0;
-
-/// The fade of a button's ink overlay: Flutter's `InkHighlight` alpha
-/// animation. It runs on a frame-scheduler [`Ticker`] only while a fade is in
-/// progress and rebuilds the presentation through the interaction revision,
-/// so a resting button adds nothing to a frame.
-struct InkFade {
-    /// The color the last build asked for.
-    target: Cell<Option<Color>>,
-    from: Cell<Color>,
-    to: Cell<Color>,
-    current: Cell<Color>,
-    duration: Cell<Duration>,
-    revision: Rc<Cell<u64>>,
-    ticker: RefCell<Option<Ticker>>,
-}
-
-impl InkFade {
-    fn new(revision: Rc<Cell<u64>>) -> Rc<Self> {
-        Rc::new(Self {
-            target: Cell::new(None),
-            from: Cell::new(Color::TRANSPARENT),
-            to: Cell::new(Color::TRANSPARENT),
-            current: Cell::new(Color::TRANSPARENT),
-            duration: Cell::new(Duration::ZERO),
-            revision,
-            ticker: RefCell::new(None),
-        })
-    }
-
-    /// The overlay to paint this build while fading towards `target` over
-    /// `duration`. The first build shows the target at once.
-    fn follow(self: &Rc<Self>, target: Color, duration: Duration) -> Color {
-        match self.target.replace(Some(target)) {
-            None => self.current.set(target),
-            Some(previous) if previous != target => {
-                self.from.set(self.current.get());
-                self.to.set(target);
-                self.duration.set(duration);
-                if duration.is_zero() || incular_widgets::disable_animations() {
-                    self.current.set(target);
-                    self.stop();
-                } else {
-                    self.start();
-                }
-            }
-            Some(_) => {}
-        }
-        self.current.get()
-    }
-
-    /// Starts (or restarts) the fade from the next frame.
-    fn start(self: &Rc<Self>) {
-        let mut slot = self.ticker.borrow_mut();
-        let ticker = slot.get_or_insert_with(|| {
-            let fade = Rc::downgrade(self);
-            Ticker::new(move |elapsed| {
-                let Some(fade) = fade.upgrade() else {
-                    return;
-                };
-                let span = fade.duration.get().as_secs_f32();
-                let t = if span > 0.0 {
-                    (elapsed.as_secs_f32() / span).min(1.0)
-                } else {
-                    1.0
-                };
-                fade.current.set(fade.from.get().lerp(&fade.to.get(), t));
-                fade.revision.set(fade.revision.get().wrapping_add(1));
-                if t >= 1.0
-                    && let Ok(slot) = fade.ticker.try_borrow()
-                    && let Some(ticker) = slot.as_ref()
-                {
-                    ticker.stop();
-                }
-            })
-        });
-        ticker.stop();
-        ticker.start();
-    }
-
-    fn stop(&self) {
-        if let Some(ticker) = self.ticker.borrow().as_ref() {
-            ticker.stop();
-        }
-    }
-}

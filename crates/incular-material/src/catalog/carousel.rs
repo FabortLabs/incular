@@ -10,11 +10,11 @@ use incular_core::Color;
 use incular_scroll::ScrollPhysics;
 use incular_widgets::{
     BuildContext, Builder, ClipRRect, Container, Directionality, LayoutBuilder, ListView, Padding,
-    ScrollController, TextDirection, Widget, internal::ActionSurface,
+    ScrollController, SizedBox, Stack, StackFit, TextDirection, Widget,
 };
 
 use super::theme_of;
-use crate::material_theme::helpers::alpha;
+use crate::surfaces::{InkSurface, overlay_ink};
 
 /// Flutter's `CarouselController`: a scroll controller that moves by items.
 #[derive(Clone, Default)]
@@ -141,18 +141,25 @@ impl CarouselView {
         let theme = theme_of(context);
         let scheme = &theme.core().color_scheme;
         let background = self.background_color.unwrap_or(scheme.surface);
-        let mut surface = ActionSurface::with_child(
-            Container::new()
-                .color(background)
-                .child(self.children[index].clone()),
-        )
-        .color(Color::TRANSPARENT)
-        .hover_color(alpha(scheme.on_surface, 0.08))
-        .pressed_color(alpha(scheme.on_surface, 0.1))
-        .focused_color(alpha(scheme.on_surface, 0.1));
-        if let Some(on_tap) = self.on_tap.clone() {
-            surface = surface.on_click(move || on_tap(index));
+        let (child, on_tap) = (self.children[index].clone(), self.on_tap.clone());
+        // The ink is on the child, which may be a picture.
+        let surface = InkSurface {
+            style: overlay_ink(&theme, scheme.on_surface, [0.08, 0.1, 0.1]),
+            enabled: true,
+            on_tap: Some(Rc::new(move || {
+                if let Some(on_tap) = &on_tap {
+                    on_tap(index);
+                }
+            })),
+            content: SizedBox::expand().into(),
         }
+        .build(
+            move |ink| {
+                let child = Container::new().color(background).child(child.clone());
+                Stack::new([child.into(), ink]).fit(StackFit::Expand).into()
+            },
+            |surface| surface,
+        );
         let item: Widget = Container::new()
             .padding(self.padding)
             .child(ClipRRect::new(self.radius, surface))

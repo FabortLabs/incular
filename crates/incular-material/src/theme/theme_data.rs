@@ -820,14 +820,12 @@ struct SharedDefaults {
 impl SharedDefaults {
     fn new() -> Self {
         let popup_elevation = ControlTheme::default().elevation.popup;
-        let mut buttons = ButtonComponentThemes::default();
-        buttons.elevated_button_theme.elevation = Some(popup_elevation.min(6.0));
         let mut surfaces = SurfaceComponentThemes::default();
         surfaces.card_theme.elevation = Some(popup_elevation.min(1.0));
         Self {
             typography: Rc::default(),
             icons_and_input: Rc::default(),
-            buttons: Rc::new(buttons),
+            buttons: Rc::default(),
             navigation: Rc::default(),
             selection_controls: Rc::default(),
             surfaces: Rc::new(surfaces),
@@ -887,22 +885,35 @@ fn default_core_theme(color_scheme: ColorScheme, typography: Rc<Typography>) -> 
 }
 
 fn default_legacy_colors(color_scheme: ColorScheme) -> Rc<LegacyThemeColors> {
+    // The ink of Flutter's `ThemeData()` is neutral, not of the scheme.
+    let (ink, highlight, splash) = match color_scheme.brightness {
+        Brightness::Dark => (
+            Color::WHITE,
+            Color::rgba(204, 204, 204, 0x40),
+            Color::rgba(204, 204, 204, 0x40),
+        ),
+        Brightness::Light => (
+            Color::BLACK,
+            Color::rgba(188, 188, 188, 0x66),
+            Color::rgba(200, 200, 200, 0x66),
+        ),
+    };
     Rc::new(LegacyThemeColors {
         canvas_color: color_scheme.surface,
         card_color: color_scheme.surface_container_low,
         disabled_color: alpha(color_scheme.on_surface, 0.38),
         divider_color: color_scheme.outline_variant,
-        focus_color: alpha(color_scheme.primary, 0.12),
-        highlight_color: alpha(color_scheme.primary, 0.12),
+        focus_color: alpha(ink, 0.12),
+        highlight_color: highlight,
         hint_color: color_scheme.on_surface_variant,
-        hover_color: alpha(color_scheme.primary, 0.08),
+        hover_color: alpha(ink, 0.04),
         primary_color: color_scheme.primary,
         primary_color_dark: color_scheme.primary_container,
         primary_color_light: color_scheme.primary_fixed,
         scaffold_background_color: color_scheme.surface,
         secondary_header_color: color_scheme.secondary_container,
         shadow_color: color_scheme.shadow,
-        splash_color: alpha(color_scheme.primary, 0.16),
+        splash_color: splash,
         unselected_widget_color: color_scheme.on_surface_variant,
         dialog_background_color: color_scheme.surface_container_high,
         indicator_color: color_scheme.primary,

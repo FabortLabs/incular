@@ -1,18 +1,19 @@
 use std::rc::Rc;
 
 use crate::ListTileTitleAlignment;
+use crate::catalog::theme_of;
 use crate::material_theme::{
     ComponentThemeData, ContentComponentThemes, SurfaceComponentThemes,
     helpers::finite_non_negative,
 };
+use crate::surfaces::{InkSurface, control_ink, theme_ink};
 use incular_config::{Alignment, Clip, Constraints, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use incular_controls::{
-    Checkbox, CheckedState, ControlTheme, Radio, Switch, current_control_theme,
-};
+use incular_controls::ink::{InkShape, InkStyle};
+use incular_controls::{Checkbox, ControlTheme, Radio, Switch, current_control_theme};
 use incular_core::{Color, TextDirection};
-use incular_semantics::SemanticAction;
+use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticActionKind, SemanticState};
 use incular_text::TextStyle;
-use incular_widgets::internal::{ActionSurface, Expanded, text_and_icon_theme};
+use incular_widgets::internal::{Expanded, ExplicitSemantics, text_and_icon_theme};
 use incular_widgets::{
     Align, BorderRadius, BoxDecoration, Builder, Column, ConstrainedBox, Container,
     DefaultTextStyle, GestureDetector, HitTestBehavior, IconThemeData, OverflowBox, Positioned,
@@ -376,13 +377,15 @@ impl ListTile {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_theme(theme, None, incular_config::TextDirection::Ltr)
+        let ink = control_ink(theme);
+        self.build_with_theme(theme, None, ink, incular_config::TextDirection::Ltr)
     }
 
     fn build_with_theme(
         &self,
         theme: &ControlTheme,
         inherited: Option<&ComponentThemeData>,
+        mut ink: InkStyle,
         direction: incular_config::TextDirection,
     ) -> Widget {
         let inherited = inherited.cloned().unwrap_or_default();
@@ -394,7 +397,7 @@ impl ListTile {
         let min_vertical = self.min_vertical_padding.unwrap_or(8.0);
         padding.top = padding.top.max(min_vertical);
         padding.bottom = padding.bottom.max(min_vertical);
-        let mut row = TileRow {
+        let row = TileRow {
             leading: self.leading.clone(),
             title: self.title.clone(),
             subtitle: self.subtitle.clone(),
@@ -416,9 +419,10 @@ impl ListTile {
                 .or(inherited.background_color)
                 .unwrap_or(Color::TRANSPARENT)
         };
-        let mut tile = Container::with_child(row).color(tile_color);
+        let mut decoration = BoxDecoration::new().color(tile_color);
         if let Some(shape) = self.shape.or(inherited.shape) {
-            tile = tile.decoration(BoxDecoration::new().border_radius(shape));
+            decoration = decoration.border_radius(shape);
+            ink.shape = InkShape::Contained(shape);
         }
         let default_height = if self.subtitle.is_some() {
             if self.dense { 64.0 } else { 72.0 }
@@ -432,25 +436,28 @@ impl ListTile {
             .or_else(|| inherited.minimum_size.map(|size| size.height))
             .or_else(|| inherited.min_size.map(|size| size.height))
             .unwrap_or(default_height);
-        tile = tile.constraints(Constraints::new(
-            0.0,
-            f32::INFINITY,
-            min_height,
-            f32::INFINITY,
-        ));
-        row = tile.into();
         let has_action = self.on_tap.is_some();
-        let mut surface = ActionSurface::with_child(row)
-            .color(Color::TRANSPARENT)
-            .hover_color(Color::TRANSPARENT)
-            .pressed_color(Color::TRANSPARENT)
-            .disabled_color(theme.colors.disabled_surface)
-            .enabled(self.enabled)
-            .autofocus(self.autofocus && self.enabled);
-        if let Some(callback) = self.on_tap.clone() {
-            surface = surface.on_click_shared(callback);
+        let autofocus = self.autofocus && self.enabled;
+        let raw = InkSurface {
+            style: ink,
+            enabled: self.enabled,
+            on_tap: self.on_tap.clone(),
+            content: row,
         }
-        let raw: Widget = surface.into();
+        .build(
+            move |row| {
+                Container::with_child(row)
+                    .decoration(decoration.clone())
+                    .constraints(Constraints::new(
+                        0.0,
+                        f32::INFINITY,
+                        min_height,
+                        f32::INFINITY,
+                    ))
+                    .into()
+            },
+            move |surface| surface.autofocus(autofocus),
+        );
         let raw = if let Some(callback) = self.on_long_press.clone() {
             GestureDetector::new(raw)
                 .behavior(HitTestBehavior::Opaque)
@@ -482,6 +489,7 @@ impl From<ListTile> for Widget {
             value.build_with_theme(
                 &current_control_theme(context),
                 content.as_ref().map(|themes| &themes.list_tile_theme),
+                theme_ink(&theme_of(context), BorderRadius::ZERO),
                 context.text_direction().unwrap_or_default(),
             )
         }))
@@ -597,12 +605,48 @@ macro_rules! toggle_list_tile {
                 self.on_changed = Some(Rc::new(callback));
                 self
             }
+
+            /// The whole row as one control that says `value`.
+            fn surface(&self, role: SemanticRole, row: Widget, style: InkStyle) -> Widget {
+                let on_tap = self.on_changed.clone().map(|callback| {
+                    let next = !self.value;
+                    Rc::new(move || callback(next)) as Rc<dyn Fn()>
+                });
+                let label = self
+                    .semantic_label
+                    .clone()
+                    .or_else(|| self.title.semantic_text());
+                InkSurface {
+                    style,
+                    enabled: self.enabled,
+                    on_tap,
+                    content: row,
+                }
+                .build(|row| row, |surface| surface)
+                .semantics(
+                    ExplicitSemantics::new(role)
+                        .label(label.unwrap_or_default())
+                        .state(SemanticState {
+                            enabled: self.enabled,
+                            has_enabled_state: true,
+                            focusable: self.enabled,
+                            checked: Some(self.value.into()),
+                            ..SemanticState::default()
+                        })
+                        .actions(if self.enabled && self.on_changed.is_some() {
+                            vec![SemanticActionKind::Focus, SemanticActionKind::Activate]
+                        } else {
+                            Vec::new()
+                        }),
+                )
+            }
         }
 
         impl From<$name> for Widget {
             fn from(value: $name) -> Self {
                 Widget::from(incular_widgets::Builder::new(move |context| {
-                    value.build_shared(current_control_theme(context))
+                    let ink = theme_ink(&theme_of(context), BorderRadius::ZERO);
+                    value.build_with_ink(&current_control_theme(context), ink)
                 }))
             }
         }
@@ -618,13 +662,13 @@ toggle_list_tile!(
 impl CheckboxListTile {
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_shared(Rc::new(theme.clone()))
+        self.build_with_ink(theme, control_ink(theme))
     }
 
-    fn build_shared(&self, theme: Rc<ControlTheme>) -> Widget {
+    fn build_with_ink(&self, theme: &ControlTheme, ink: InkStyle) -> Widget {
         let indicator = Checkbox::new(self.value)
             .enabled(false)
-            .build(&theme)
+            .build(theme)
             .exclude_semantics();
         let row = TileRow {
             leading: Some(indicator),
@@ -639,21 +683,8 @@ impl CheckboxListTile {
             horizontal_title_gap: None,
             title_alignment: ListTileTitleAlignment::TitleHeight,
         }
-        .build(&theme);
-        let mut root = incular_controls::checkbox::Root::new()
-            .checked(self.value)
-            .enabled(self.enabled)
-            .child(row);
-        if let Some(callback) = self.on_changed.clone() {
-            root = root.on_checked_change(move |state| {
-                callback(state == CheckedState::Checked);
-            });
-        }
-        let visual = root.build_shared(theme);
-        match self.semantic_label.clone() {
-            Some(label) => Semantics::new(visual).label(label).into(),
-            None => visual,
-        }
+        .build(theme);
+        self.surface(SemanticRole::Checkbox, row, ink)
     }
 }
 
@@ -772,6 +803,10 @@ impl<T: PartialEq + Clone + 'static> RadioListTile<T> {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
+        self.build_with_ink(theme, control_ink(theme))
+    }
+
+    fn build_with_ink(&self, theme: &ControlTheme, ink: InkStyle) -> Widget {
         let indicator = Radio::new(self.value.clone(), self.group_value.clone())
             .build(theme)
             .exclude_semantics();
@@ -789,17 +824,17 @@ impl<T: PartialEq + Clone + 'static> RadioListTile<T> {
             title_alignment: ListTileTitleAlignment::TitleHeight,
         }
         .build(theme);
-        let mut surface = ActionSurface::with_child(row)
-            .color(Color::TRANSPARENT)
-            .hover_color(Color::TRANSPARENT)
-            .pressed_color(Color::TRANSPARENT)
-            .disabled_color(theme.colors.disabled_surface)
-            .enabled(self.enabled);
-        if let Some(callback) = self.on_changed.clone() {
+        let on_tap = self.on_changed.clone().map(|callback| {
             let value = self.value.clone();
-            surface = surface.on_click(move || callback(value.clone()));
+            Rc::new(move || callback(value.clone())) as Rc<dyn Fn()>
+        });
+        let raw = InkSurface {
+            style: ink,
+            enabled: self.enabled,
+            on_tap,
+            content: row,
         }
-        let raw: Widget = surface.into();
+        .build(|row| row, |surface| surface);
         let has_action = self.enabled && self.on_changed.is_some();
         let mut semantics = Semantics::new(raw).button(has_action).enabled(self.enabled);
         if has_action {
@@ -815,7 +850,8 @@ impl<T: PartialEq + Clone + 'static> RadioListTile<T> {
 impl<T: PartialEq + Clone + 'static> From<RadioListTile<T>> for Widget {
     fn from(value: RadioListTile<T>) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
-            value.build(&current_control_theme(context))
+            let ink = theme_ink(&theme_of(context), BorderRadius::ZERO);
+            value.build_with_ink(&current_control_theme(context), ink)
         }))
     }
 }
@@ -829,13 +865,13 @@ toggle_list_tile!(
 impl SwitchListTile {
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_shared(Rc::new(theme.clone()))
+        self.build_with_ink(theme, control_ink(theme))
     }
 
-    fn build_shared(&self, theme: Rc<ControlTheme>) -> Widget {
+    fn build_with_ink(&self, theme: &ControlTheme, ink: InkStyle) -> Widget {
         let indicator = Switch::new(self.value)
             .enabled(false)
-            .build(&theme)
+            .build(theme)
             .exclude_semantics();
         let row = TileRow {
             leading: self.secondary.clone(),
@@ -850,19 +886,8 @@ impl SwitchListTile {
             horizontal_title_gap: None,
             title_alignment: ListTileTitleAlignment::TitleHeight,
         }
-        .build(&theme);
-        let mut root = incular_controls::switch::Root::new()
-            .checked(self.value)
-            .enabled(self.enabled)
-            .child(row);
-        if let Some(callback) = self.on_changed.clone() {
-            root = root.on_checked_change(move |value| callback(value));
-        }
-        let visual = root.build_shared(theme);
-        match self.semantic_label.clone() {
-            Some(label) => Semantics::new(visual).label(label).into(),
-            None => visual,
-        }
+        .build(theme);
+        self.surface(SemanticRole::Switch, row, ink)
     }
 }
 

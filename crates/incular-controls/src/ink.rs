@@ -1,21 +1,27 @@
-//! Flutter's interactive ink features for buttons: `InkRipple` (the Material
-//! 3 default off Android) and `InkSplash` (the Material 2 default).
+//! Flutter's interactive ink features: `InkRipple` (the Material 3 default
+//! off Android), `InkSplash` (the Material 2 default) and `InkHighlight`.
 //!
 //! Each splash runs on its own vsync animation controllers with Flutter's
-//! durations, curves and integer alpha tweens, and is clipped to the
-//! button's shape. A splash is removed once it has faded out.
+//! durations, curves and integer alpha tweens, and is clipped to the shape
+//! of its surface. A splash is removed once it has faded out.
+//!
+//! [`inked`] is the `InkWell` that design systems put under their own
+//! callbacks and semantics.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::{Rc, Weak},
     time::Duration,
 };
 
+use incular_config::Clip;
 use incular_core::{Color, Lerp, Offset, Size};
-use incular_widgets::internal::ActionInkEvent;
+use incular_widgets::internal::{
+    ActionInkEvent, ActionInteractionController, ActionInteractionState, ActionSurface,
+};
 use incular_widgets::{
-    AnimationController, AnimationStatus, BorderRadius, BoxDecoration, ClipRRect, Container, Curve,
-    IgnorePointer, Positioned, SizedBox, Stack, Widget,
+    AnimationController, AnimationStatus, BorderRadius, BoxDecoration, Center, ClipRRect,
+    Container, Curve, IgnorePointer, OverflowBox, Positioned, SizedBox, Stack, StackFit, Widget,
 };
 
 use crate::styles::SplashFactory;
@@ -231,41 +237,27 @@ impl Splash {
     }
 }
 
-/// The ink splashes of one button: Flutter's `InkWell._splashes` and
+/// The splashes of one surface: Flutter's `InkWell._splashes` and
 /// `_currentSplash`.
-pub(crate) struct InkSplashes {
+struct InkSplashes {
     splashes: RefCell<Vec<Splash>>,
     /// The splash of the press in progress, by index into `splashes`.
     current: Cell<Option<usize>>,
     revision: Weak<Cell<u64>>,
-    /// Whether the button has shown ink. The ink layer is built from then
-    /// on, so a button that was never hovered, focused or pressed mounts
-    /// without it.
-    inked: Cell<bool>,
 }
 
 impl InkSplashes {
-    pub(crate) fn new(revision: &Rc<Cell<u64>>) -> Self {
+    fn new(revision: &Rc<Cell<u64>>) -> Self {
         Self {
             splashes: RefCell::new(Vec::new()),
             current: Cell::new(None),
             revision: Rc::downgrade(revision),
-            inked: Cell::new(false),
         }
-    }
-
-    /// Whether the ink layer is built: once a highlight or a splash has
-    /// shown, it stays so the layer is not remounted as ink comes and goes.
-    pub(crate) fn needs_layer(&self, highlight_visible: bool) -> bool {
-        if highlight_visible || !self.splashes.borrow().is_empty() {
-            self.inked.set(true);
-        }
-        self.inked.get()
     }
 
     /// Applies the press events since the last build. `color` is the
     /// overlay resolved for the pressed state.
-    pub(crate) fn handle(&self, events: Vec<ActionInkEvent>, factory: SplashFactory, color: Color) {
+    fn handle(&self, events: Vec<ActionInkEvent>, factory: SplashFactory, color: Color) {
         for event in events {
             match event {
                 ActionInkEvent::Down { position, size } => {
@@ -306,8 +298,9 @@ impl InkSplashes {
     }
 
     /// The splash layer, clipped to the button's shape, or `None` while no
-    /// splash shows. Faded splashes are dropped here.
-    pub(crate) fn layer(&self, radius: BorderRadius) -> Option<Widget> {
+    /// splash shows. Without a shape it is not clipped. Faded splashes are
+    /// dropped here.
+    fn layer(&self, shape: Option<BorderRadius>) -> Option<Widget> {
         {
             let mut splashes = self.splashes.borrow_mut();
             if splashes.iter().any(|splash| splash.done.get()) {
@@ -351,6 +344,183 @@ impl InkSplashes {
         });
         let sized: Widget = SizedBox::expand().into();
         let stack = Stack::new(std::iter::once(sized).chain(circles));
-        Some(IgnorePointer::new(ClipRRect::new(radius, stack)).into())
+        Some(match shape {
+            Some(radius) => IgnorePointer::new(ClipRRect::new(radius, stack)).into(),
+            None => IgnorePointer::new(stack.clip_behavior(Clip::None)).into(),
+        })
     }
+}
+
+/// Where the ink of a surface shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InkShape {
+    /// Over the whole surface, within these corners: an `InkWell`.
+    Contained(BorderRadius),
+    /// The highlight is a circle of this radius around the middle, and the
+    /// splash may leave the surface: an `InkResponse`.
+    Circle(f32),
+}
+
+/// What Flutter's `InkResponse` paints with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InkStyle {
+    pub hover: Color,
+    pub focus: Color,
+    pub highlight: Color,
+    pub splash: Color,
+    pub splash_factory: SplashFactory,
+    pub shape: InkShape,
+}
+
+/// `getFadeDurationForType`, in the order of [`Ink::highlights`].
+const HIGHLIGHT_FADES: [Duration; 3] = [
+    Duration::from_millis(50),
+    Duration::from_millis(50),
+    Duration::from_millis(200),
+];
+
+/// The ink of one mounted surface. A surface that never was hovered, focused
+/// or pressed has no more than this.
+pub struct Ink {
+    interaction: ActionInteractionController,
+    splashes: InkSplashes,
+    /// Hover, focus and press: the `InkHighlight`s of `_highlights`.
+    highlights: [OnceCell<AnimationController>; 3],
+}
+
+impl Ink {
+    #[must_use]
+    pub fn new() -> Rc<Self> {
+        let interaction = ActionInteractionController::new();
+        Rc::new(Self {
+            splashes: InkSplashes::new(&interaction.revision()),
+            interaction,
+            highlights: Default::default(),
+        })
+    }
+
+    pub(crate) const fn interaction(&self) -> &ActionInteractionController {
+        &self.interaction
+    }
+
+    /// Fades a highlight towards `shown`, and returns its color now.
+    fn highlight(&self, index: usize, shown: bool, color: Color) -> Option<Color> {
+        let slot = &self.highlights[index];
+        if slot.get().is_none() && !shown {
+            return None;
+        }
+        let fade = slot.get_or_init(|| {
+            let fade = vsync(HIGHLIGHT_FADES[index]);
+            let revision = Rc::downgrade(&self.interaction.revision());
+            fade.add_listener(move |_| {
+                if let Some(revision) = revision.upgrade() {
+                    revision.set(revision.get().wrapping_add(1));
+                }
+            });
+            fade
+        });
+        let showing = matches!(
+            fade.status(),
+            AnimationStatus::Forward | AnimationStatus::Completed
+        );
+        if shown && !showing {
+            fade.forward_on_next_tick();
+        } else if !shown && showing {
+            fade.reverse_on_next_tick();
+        }
+        let alpha = int_tween(0, color.alpha, fade.value());
+        (alpha != 0).then_some(Color { alpha, ..color })
+    }
+
+    /// What shows now, from the bottom up. Each layer fills the surface.
+    pub(crate) fn layers(&self, style: &InkStyle, active: bool) -> Vec<Widget> {
+        let state = if active {
+            self.interaction.state()
+        } else {
+            ActionInteractionState::default()
+        };
+        let events = self.interaction.take_ink_events();
+        if active && !events.is_empty() {
+            self.splashes
+                .handle(events, style.splash_factory, style.splash);
+        }
+        let hover = self.highlight(0, state.hovered, style.hover);
+        let focus = self.highlight(1, state.focused, style.focus);
+        let press = self.highlight(2, state.pressed, style.highlight);
+        let contained = match style.shape {
+            InkShape::Contained(radius) => Some(radius),
+            InkShape::Circle(_) => None,
+        };
+        // In the order Flutter adds the features: a press starts its splash
+        // before its highlight.
+        let under = [hover, focus].into_iter().flatten();
+        under
+            .map(|color| highlight_box(color, style.shape))
+            .chain(self.splashes.layer(contained))
+            .chain(press.map(|color| highlight_box(color, style.shape)))
+            .map(|layer| Positioned::fill(layer).into())
+            .collect()
+    }
+
+    /// The ink on what is behind `content`, and under `content`. It covers the
+    /// box of `content`, which need not be all of the surface.
+    #[must_use]
+    pub fn under(self: &Rc<Self>, style: InkStyle, active: bool, content: Widget) -> Widget {
+        let ink = Rc::clone(self);
+        // A key keeps the element when layers appear before it.
+        let content = match content.key() {
+            Some(_) => content,
+            None => content.with_key(CONTENT_KEY),
+        };
+        Widget::stateful_builder(self.interaction.revision(), move |context| {
+            ink.interaction.set_ink_box(context);
+            let mut children = ink.layers(&style, active);
+            children.push(content.clone());
+            Stack::new(children).fit(StackFit::Passthrough).into()
+        })
+    }
+}
+
+/// The key of a surface's content in its ink stack.
+pub(crate) const CONTENT_KEY: u64 = 0;
+
+fn highlight_box(color: Color, shape: InkShape) -> Widget {
+    let fill = |radius| {
+        let decoration = BoxDecoration::new().color(color).border_radius(radius);
+        Container::new().decoration(decoration)
+    };
+    match shape {
+        InkShape::Contained(radius) => fill(radius).into(),
+        InkShape::Circle(radius) => {
+            let size = radius * 2.0;
+            let circle = fill(BorderRadius::circular(radius))
+                .width(size)
+                .height(size);
+            let free = OverflowBox::new(circle)
+                .min_width(0.0)
+                .min_height(0.0)
+                .max_width(size)
+                .max_height(size);
+            IgnorePointer::new(Center::new(free)).into()
+        }
+    }
+}
+
+/// Flutter's `InkResponse` without its look: a surface to press whose ink
+/// outlives rebuilds, so a tap that rebuilds the page still ends its ripple.
+/// `content` places the ink with [`Ink::under`]; `surface` adds the callbacks.
+#[must_use]
+pub fn inked(
+    content: impl Fn(&Rc<Ink>) -> Widget + 'static,
+    surface: impl Fn(ActionSurface) -> ActionSurface + 'static,
+) -> Widget {
+    Widget::with_mounted_value(Ink::new, move |ink, _| {
+        let bare = ActionSurface::with_child(content(ink))
+            .hover_color(Color::TRANSPARENT)
+            .pressed_color(Color::TRANSPARENT)
+            .focused_color(Color::TRANSPARENT)
+            .disabled_color(Color::TRANSPARENT)
+            .interaction_controller(ink.interaction.clone());
+        surface(bare).into()
+    })
 }

@@ -1,16 +1,19 @@
 use std::rc::Rc;
 
+use crate::catalog::theme_of;
 use crate::material_theme::{
     ComponentThemeData, SurfaceComponentThemes, helpers::finite_non_negative,
 };
+use crate::surfaces::{InkSurface, control_ink, theme_ink};
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisSize};
+use incular_controls::ink::{InkShape, InkStyle};
 use incular_controls::{ControlIcon, ControlTheme, current_control_theme};
 use incular_core::{Color, Offset};
 use incular_semantics::SemanticAction;
 use incular_text::TextStyle;
 use incular_widgets::internal::ActionSurface;
 use incular_widgets::{
-    Border, BorderRadius, BoxDecoration, Container, Row, Semantics, Text, Widget,
+    Border, BorderRadius, BoxDecoration, Container, Padding, Row, Semantics, Text, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -234,13 +237,14 @@ impl RawChip {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_theme(theme, None)
+        self.build_with_theme(theme, None, control_ink(theme))
     }
 
     fn build_with_theme(
         &self,
         theme: &ControlTheme,
         inherited: Option<&ComponentThemeData>,
+        mut ink: InkStyle,
     ) -> Widget {
         let inherited = inherited.cloned().unwrap_or_default();
         let background = if !self.enabled {
@@ -330,48 +334,44 @@ impl RawChip {
             (padding.right - side.right.width).max(0.0),
             (padding.bottom - side.bottom.width).max(0.0),
         );
-        let decorated: Widget = Container::new()
-            .padding(padding)
-            .decoration(
-                BoxDecoration::new()
-                    .color(background)
-                    .border(side)
-                    .border_radius(
-                        inherited
-                            .shape
-                            .unwrap_or_else(|| BorderRadius::circular(8.0)),
-                    ),
-            )
-            .child(content)
-            .into();
+        let shape = inherited
+            .shape
+            .unwrap_or_else(|| BorderRadius::circular(8.0));
+        let decorated = Container::new().decoration(
+            BoxDecoration::new()
+                .color(background)
+                .border(side)
+                .border_radius(shape),
+        );
         let elevation = self.elevation.or(inherited.elevation).unwrap_or(0.0);
-        let decorated = if elevation > 0.0 {
-            Widget::from(incular_widgets::internal::DropShadow::new(
-                Offset::new(0.0, (elevation * 0.2).min(8.0)),
-                (elevation * 0.45).clamp(1.0, 16.0),
-                inherited.shadow_color.unwrap_or(Color::rgba(0, 0, 0, 64)),
-                decorated,
-            ))
-        } else {
-            decorated
-        };
-
-        let mut surface = ActionSurface::with_child(decorated)
-            .color(Color::TRANSPARENT)
-            .hover_color(Color::TRANSPARENT)
-            .pressed_color(Color::TRANSPARENT)
-            .focused_color(Color::TRANSPARENT)
-            .disabled_color(Color::TRANSPARENT)
-            .enabled(self.enabled);
-        if self.enabled {
-            if let Some(callback) = self.on_pressed.clone() {
-                surface = surface.on_click_shared(callback);
-            } else if let Some(callback) = self.on_selected.clone() {
-                let next = !self.selected;
-                surface = surface.on_click(move || callback(next));
-            }
+        let shadow_color = inherited.shadow_color.unwrap_or(Color::rgba(0, 0, 0, 64));
+        let on_tap = self.on_pressed.clone().or_else(|| {
+            let (callback, next) = (self.on_selected.clone()?, !self.selected);
+            Some(Rc::new(move || callback(next)))
+        });
+        ink.shape = InkShape::Contained(shape);
+        let raw = InkSurface {
+            style: ink,
+            enabled: self.enabled,
+            on_tap: on_tap.filter(|_| self.enabled),
+            content: Padding::new(padding, content).into(),
         }
-        let raw: Widget = surface.into();
+        .build(
+            move |content| {
+                let decorated = decorated.clone().child(content);
+                if elevation > 0.0 {
+                    Widget::from(incular_widgets::internal::DropShadow::new(
+                        Offset::new(0.0, (elevation * 0.2).min(8.0)),
+                        (elevation * 0.45).clamp(1.0, 16.0),
+                        shadow_color,
+                        decorated,
+                    ))
+                } else {
+                    decorated.into()
+                }
+            },
+            |surface| surface,
+        );
         let has_action = self.enabled
             && (self.on_pressed.is_some()
                 || self.on_selected.is_some()
@@ -397,6 +397,7 @@ impl From<RawChip> for Widget {
             value.build_with_theme(
                 &current_control_theme(context),
                 surfaces.as_ref().map(|themes| &themes.chip_theme),
+                theme_ink(&theme_of(context), BorderRadius::ZERO),
             )
         }))
     }

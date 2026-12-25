@@ -1,10 +1,12 @@
 //! Material button style factories and variant defaults.
 
+use std::sync::LazyLock;
+
 use crate::material_theme::ColorScheme;
 use incular_config::{Alignment, EdgeInsets};
 use incular_controls::{
     ButtonLayerBuilder, ButtonStyle, ButtonVariant, ControlDensity, ControlState, SplashFactory,
-    StateValue, TapTargetSize,
+    StateTable, StateValue, TapTargetSize,
 };
 use incular_core::{Color, Size};
 use incular_text::TextStyle;
@@ -411,20 +413,39 @@ impl ButtonKind {
     ) -> (Option<Color>, Option<Color>) {
         match self {
             Self::Elevated => (Some(scheme.surface_container_low), Some(scheme.primary)),
-            Self::Filled => (None, None),
+            Self::Filled => (Some(scheme.primary), Some(scheme.on_primary)),
             Self::FilledTonal => (
                 Some(scheme.secondary_container),
                 Some(scheme.on_secondary_container),
             ),
-            Self::Outlined | Self::Text => (None, Some(scheme.primary)),
+            Self::Outlined | Self::Text => (Some(Color::TRANSPARENT), Some(scheme.primary)),
             Self::Icon => (
-                None,
+                Some(Color::TRANSPARENT),
                 Some(ambient_icon_color.unwrap_or(scheme.on_surface_variant)),
             ),
             Self::Floating => (
                 Some(scheme.primary_container),
                 Some(scheme.on_primary_container),
             ),
+        }
+    }
+
+    /// Flutter's `defaultStyleOf(..).elevation` for this button.
+    fn default_elevation(self) -> StateValue<f32> {
+        static ELEVATED: LazyLock<StateValue<f32>> = LazyLock::new(|| {
+            StateValue::states(StateTable::new(1.0).disabled(0.0).pressed(1.0).hovered(3.0))
+        });
+        static FILLED: LazyLock<StateValue<f32>> = LazyLock::new(|| {
+            StateValue::states(StateTable::new(0.0).disabled(0.0).pressed(0.0).hovered(1.0))
+        });
+        static FLOATING: LazyLock<StateValue<f32>> = LazyLock::new(|| {
+            StateValue::states(StateTable::new(6.0).disabled(6.0).pressed(6.0).hovered(8.0))
+        });
+        match self {
+            Self::Elevated => ELEVATED.clone(),
+            Self::Filled | Self::FilledTonal => FILLED.clone(),
+            Self::Floating => FLOATING.clone(),
+            Self::Outlined | Self::Text | Self::Icon => StateValue::from(0.0),
         }
     }
 
@@ -442,6 +463,7 @@ impl ButtonKind {
             .enable_feedback(true)
             .alignment(Alignment::CENTER)
             .splash_factory(SplashFactory::Ripple);
+        style.elevation = Some(self.default_elevation());
 
         // Those defaults size icons 18, too; icon and floating buttons keep
         // the 24 px of the icon itself.

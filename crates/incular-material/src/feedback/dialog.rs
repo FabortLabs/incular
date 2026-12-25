@@ -1,14 +1,15 @@
 use std::rc::Rc;
 
 use super::helpers::{blend_color, finite_non_negative, semantic_state};
-use crate::material_theme::{ComponentThemeData, SurfaceComponentThemes};
+use crate::catalog::theme_of;
+use crate::material_theme::{ComponentThemeData, SurfaceComponentThemes, ThemeData};
+use crate::surfaces::{InkSurface, theme_ink};
 use incular_config::{
     Alignment, Clip, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize,
 };
 use incular_controls::{ControlTheme, current_control_theme};
 use incular_core::{Color, Offset};
 use incular_semantics::{Role as SemanticRole, SemanticAction};
-use incular_widgets::internal::ActionSurface;
 use incular_widgets::{
     Align, BorderRadius, BoxDecoration, Column, Container, Padding, Row, Semantics, SizedBox, Text,
     Widget,
@@ -550,24 +551,19 @@ impl SimpleDialogOption {
         self
     }
 
-    fn build(&self, theme: &ControlTheme) -> Widget {
+    fn build(&self, theme: &ThemeData) -> Widget {
         // SimpleDialogOption's default padding.
         let content: Widget = Container::with_child(self.child.clone())
             .padding(EdgeInsets::symmetric(24.0, 8.0))
             .alignment(Alignment::CENTER_LEFT)
             .into();
-        let mut surface = ActionSurface::with_child(content)
-            .color(Color::TRANSPARENT)
-            .hover_color(theme.colors.hover_overlay)
-            .pressed_color(theme.colors.pressed_overlay)
-            .focused_color(Color::TRANSPARENT)
-            .disabled_color(Color::TRANSPARENT)
-            .enabled(self.enabled);
-        if let Some(callback) = self.on_pressed.clone()
-            && self.enabled
-        {
-            surface = surface.on_click_shared(callback);
+        let surface = InkSurface {
+            style: theme_ink(theme, BorderRadius::ZERO),
+            enabled: self.enabled,
+            on_tap: self.on_pressed.clone().filter(|_| self.enabled),
+            content,
         }
+        .build(|content| content, |surface| surface);
         let mut semantics = Semantics::new(surface)
             .role(SemanticRole::Button)
             .enabled(self.enabled)
@@ -582,7 +578,7 @@ impl SimpleDialogOption {
 impl From<SimpleDialogOption> for Widget {
     fn from(value: SimpleDialogOption) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
-            value.build(&current_control_theme(context))
+            value.build(&theme_of(context))
         }))
     }
 }

@@ -6,16 +6,16 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular_config::{Constraints, TextDirection};
 use incular_core::{
-    Color, InputEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata, Size,
-    time::Instant,
+    Color, InputEvent, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
+    PointerSampleMetadata, Size, time::Instant,
 };
 use incular_material::{
-    FloatingActionButton, IconButton, Icons, PopupMenuButton, PopupMenuEntry, Theme, ThemeData,
-    Tooltip,
+    FloatingActionButton, IconButton, Icons, PopupMenuButton, PopupMenuEntry, PopupMenuItem, Theme,
+    ThemeData, Tooltip,
 };
 use incular_rendering::{Brush, DisplayList, PaintCommand};
 use incular_runtime::{Application, Runtime};
-use incular_widgets::{Center, Directionality, SizedBox, Widget, internal::ActionSurface};
+use incular_widgets::{Center, Directionality, SizedBox, Text, Widget, internal::ActionSurface};
 
 #[test]
 fn durations() {
@@ -133,6 +133,46 @@ fn a_mouse_over_a_button_shows_its_tooltip_until_it_leaves() {
         page.frame(1_010);
         assert!(!page.open());
     }
+}
+
+/// Opening the menu puts its barrier over the button, so the mouse is no
+/// longer on it.
+#[test]
+fn an_open_menu_takes_the_place_of_the_tooltip_of_its_button() {
+    let item = || {
+        vec![PopupMenuEntry::from(
+            PopupMenuItem::new(Text::new("One")).value(1_u8),
+        )]
+    };
+    let mut page = Page::new(ThemeData::light(), PopupMenuButton::new(item));
+    page.hover(MIDDLE, 10);
+    page.frame(200);
+    let shown = |page: &Page, label: &str| {
+        let nodes = page.runtime.tree().semantics();
+        let mut nodes = nodes.iter();
+        nodes.any(|(_, node)| node.label.as_deref() == Some(label))
+    };
+    assert_eq!(page.runtime.tree().transient_surfaces().len(), 1);
+    for (phase, ms) in [(PointerPhase::Down, 300), (PointerPhase::Up, 350)] {
+        let event = InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 1,
+            kind: PointerDeviceKind::Mouse,
+            buttons: u32::from(phase == PointerPhase::Down),
+            button: Some(PRIMARY_POINTER_BUTTON),
+            sample: PointerSampleMetadata::EMPTY,
+            phase,
+            position: MIDDLE,
+        };
+        let time = page.start + Duration::from_millis(ms);
+        let _ = page.runtime.handle_input_at(event, time);
+        page.frame(ms);
+    }
+    for ms in [400, 600, 800, 1_000, 1_020] {
+        page.frame(ms);
+    }
+    assert!(shown(&page, "One"));
+    assert_eq!(page.runtime.tree().transient_surfaces().len(), 1);
 }
 
 #[test]

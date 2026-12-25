@@ -227,6 +227,7 @@ pub struct ActionInteractionController {
 struct ActionInteraction {
     state: Cell<ActionInteractionState>,
     ink: std::cell::RefCell<Vec<ActionInkEvent>>,
+    ink_box: Cell<Option<crate::tree::ElementId>>,
 }
 
 impl ActionInteractionController {
@@ -249,6 +250,16 @@ impl ActionInteractionController {
     #[must_use]
     pub fn take_ink_events(&self) -> Vec<ActionInkEvent> {
         std::mem::take(&mut *self.surface.ink.borrow_mut())
+    }
+
+    /// Makes the box of `context` the one that ink events are local to, in
+    /// place of the whole surface: Flutter's `getRectCallback`.
+    pub fn set_ink_box(&self, context: &crate::BuildContext<'_>) {
+        self.surface.ink_box.set(context.element());
+    }
+
+    pub(crate) fn ink_box(&self) -> Option<crate::tree::ElementId> {
+        self.surface.ink_box.get()
     }
 
     pub(crate) fn push_ink(&self, event: ActionInkEvent) {

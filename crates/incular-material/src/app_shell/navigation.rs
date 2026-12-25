@@ -2,19 +2,21 @@ use std::{rc::Rc, time::Duration};
 
 use incular_animation::Curve;
 use incular_config::{AlignmentDirectional, CrossAxisAlignment, EdgeInsets, MainAxisSize};
+use incular_controls::ink::InkStyle;
 use incular_core::{Color, Size};
 use incular_widgets::{
-    Align, Alignment, BuildContext, Center, ClipRect, Column, Container, Expanded, LayoutBuilder,
-    ListView, Opacity, Padding, Row, SizedBox, TweenAnimationBuilder, Widget,
+    Align, Alignment, BorderRadius, BuildContext, Center, ClipRect, Column, Container, Expanded,
+    LayoutBuilder, ListView, Opacity, Padding, Row, SizedBox, TweenAnimationBuilder, Widget,
 };
 use typed_builder::TypedBuilder;
 
 use crate::NavigationRailLabelType;
 use crate::catalog::theme_of;
-use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
+use crate::material_theme::{ComponentThemeData, NavigationComponentThemes, helpers::alpha};
 use crate::navigation::destination::{
     DestinationState, Indicator, appearing_label, destination, destination_label,
 };
+use crate::surfaces::theme_ink;
 
 /// `kThemeAnimationDuration`.
 const RAIL_DURATION: Duration = Duration::from_millis(200);
@@ -267,6 +269,12 @@ impl NavigationRail {
                         .unwrap_or(colors.secondary_container)
                 }),
                 duration: RAIL_DURATION,
+                ink: InkStyle {
+                    hover: alpha(colors.primary, 0.04),
+                    highlight: Color::TRANSPARENT,
+                    splash: alpha(colors.primary, 0.12),
+                    ..theme_ink(&theme, BorderRadius::ZERO)
+                },
             };
             let on_tap = self
                 .on_destination_selected
@@ -275,7 +283,7 @@ impl NavigationRail {
             let (item, theme) = (item.clone(), theme.clone());
             destination(item.label.clone(), state, on_tap, move |ink| {
                 let icon = state.icon(&item.icon, item.selected_icon.as_ref(), icon_color);
-                let icon = indicator.behind(icon, state, &theme.core().color_scheme, ink);
+                let icon = indicator.behind(icon, state, ink);
                 let style = &theme.core().text_theme.label_medium;
                 let label = destination_label(&item.label, style, label_color);
                 if label_type == NavigationRailLabelType::None {
@@ -554,6 +562,10 @@ impl NavigationDrawer {
                         .unwrap_or(colors.secondary_container),
                 ),
                 duration: DRAWER_DURATION,
+                ink: InkStyle {
+                    highlight: Color::TRANSPARENT,
+                    ..theme_ink(&theme, BorderRadius::ZERO)
+                },
             };
             let on_tap = self
                 .on_destination_selected
@@ -569,7 +581,7 @@ impl NavigationDrawer {
                     Expanded::new(destination_label(&item.label, style, label_color)).into(),
                 ])
                 .cross_axis_alignment(CrossAxisAlignment::Center);
-                indicator.behind(row.into(), state, &theme.core().color_scheme, ink)
+                indicator.behind(row.into(), state, ink)
             });
             Padding::new(padding, tile).into()
         }));

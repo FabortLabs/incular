@@ -5,6 +5,7 @@ use super::destination::{
 };
 use crate::catalog::theme_of;
 use crate::feedback::Tooltip;
+use crate::surfaces::theme_ink;
 
 use crate::material_theme::{
     ComponentThemeData, NavigationBarThemeData, NavigationComponentThemes,
@@ -16,7 +17,7 @@ use crate::{
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment};
 use incular_controls::{ButtonStyle, ControlTheme, current_control_theme};
 use incular_core::{Color, Size};
-use incular_widgets::{Column, Container, Expanded, Padding, Row, Text, Widget};
+use incular_widgets::{BorderRadius, Column, Container, Expanded, Padding, Row, Text, Widget};
 use typed_builder::TypedBuilder;
 
 /// The button around a navigation destination or tab: its text and 24 px
@@ -435,6 +436,7 @@ impl NavigationBar {
                         .unwrap_or(colors.secondary_container),
                 ),
                 duration: self.animation_duration,
+                ink: theme_ink(&theme, BorderRadius::ZERO),
             };
             let on_tap = self
                 .on_destination_selected
@@ -446,7 +448,7 @@ impl NavigationBar {
             let tooltip = semantic_label.clone();
             let destination = destination(semantic_label, state, on_tap, move |ink| {
                 let icon = state.icon(&item.icon, item.selected_icon.as_ref(), icon_color);
-                let icon = indicator.behind(icon, state, &theme.core().color_scheme, ink);
+                let icon = indicator.behind(icon, state, ink);
                 let style = &theme.core().text_theme.label_medium;
                 let label = Padding::new(
                     EdgeInsets::only(0.0, 4.0, 0.0, 0.0),
