@@ -12,7 +12,9 @@ a version and date when publishing.
   copies, and `update` replaces only the files the app has not changed.
   `[registry]` in `Incular.toml` chooses another registry or directory.
   Components come in groups too: `magicui/marquee` goes in
-  `src/ui/magicui/marquee.rs`.
+  `src/ui/magicui/marquee.rs`. Icons come one at a time:
+  `icons/lucide/house` is `HOUSE` in `src/ui/icons/lucide.rs`, and
+  `cargo incular icons` finds them by name or lists the libraries by maker.
 - Left and right arrow keys in long documents now locate the caret through
   the layout's line index, keeping the same position at soft wraps.
 - `ListTile`, `CheckboxListTile`, `RadioListTile`, `SwitchListTile`, the chips,

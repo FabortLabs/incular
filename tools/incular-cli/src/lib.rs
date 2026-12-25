@@ -82,6 +82,7 @@ pub fn run(cli: Cli) -> Result<()> {
             &args,
         )?),
         Command::Search(args) => Ok(registry::search(&args)?),
+        Command::Icons(args) => Ok(registry::icons(&args)?),
         Command::View(args) => Ok(registry::view(&args)?),
         Command::Diff(args) => Ok(registry::diff(
             &Project::find(&args.which.selection())?,

@@ -1,4 +1,4 @@
-//! `cargo incular add`, `search`, `view`, `diff` and `update`, on real
+//! `cargo incular add`, `search`, `icons`, `view`, `diff` and `update`, on real
 //! packages with registries on disk and over HTTP.
 
 use incular_cli::registry::{
@@ -13,7 +13,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     thread,
 };
 use tempfile::TempDir;
@@ -279,6 +279,287 @@ fn search_and_view_need_no_app() {
     for part in ["Also adds: theme", "How to use it", "pub struct Button"] {
         assert!(view.contains(part), "{view}");
     }
+}
+
+/// What `ui/vector.rs` has, as far as the generated source goes.
+const VECTOR: &str = r#"
+#[derive(Clone, Copy)] pub enum LineCap { Butt, Round, Square }
+#[derive(Clone, Copy)] pub enum LineJoin { Miter, Round, Bevel }
+#[derive(Clone, Copy)] pub enum TileMode { Clamp, Repeated, Mirror }
+#[derive(Clone, Copy)] pub enum Tint { Current(f32), Color(u32) }
+impl Tint { pub const CURRENT: Self = Self::Current(1.0); }
+#[derive(Clone, Copy)] pub enum Ink { Tint(Tint), Linear(Linear), Radial(Radial) }
+#[derive(Clone, Copy)] pub struct Linear {
+    pub from: (f32, f32), pub to: (f32, f32),
+    pub stops: &'static [(f32, Tint)], pub spread: TileMode,
+}
+#[derive(Clone, Copy)] pub struct Radial {
+    pub center: (f32, f32), pub radius: f32, pub focus: Option<(f32, f32)>,
+    pub stops: &'static [(f32, Tint)], pub spread: TileMode,
+}
+#[derive(Clone, Copy)] pub struct Clip { pub path: &'static str, pub even_odd: bool }
+#[derive(Clone, Copy)] pub enum Mask { Opaque(&'static [Part]), Light(&'static [Part]) }
+#[derive(Clone, Copy)] pub struct Vector;
+impl Vector { pub const fn new(_: f32, _: f32, _: &'static [Part]) -> Self { Self } }
+#[derive(Clone, Copy)] pub enum Part { Fill(Fill), Line(Line), Layer(Layer) }
+#[derive(Clone, Copy)] pub struct Fill;
+impl Fill {
+    pub const fn new(_: &'static str) -> Self { Self }
+    pub const fn even_odd(self) -> Self { self }
+    pub const fn tint(self, _: Tint) -> Self { self }
+    pub const fn ink(self, _: Ink) -> Self { self }
+}
+#[derive(Clone, Copy)] pub struct Line;
+impl Line {
+    pub const fn new(_: &'static str, _: f32) -> Self { Self }
+    pub const fn round(self) -> Self { self }
+    pub const fn cap(self, _: LineCap) -> Self { self }
+    pub const fn join(self, _: LineJoin) -> Self { self }
+    pub const fn miter(self, _: f32) -> Self { self }
+    pub const fn tint(self, _: Tint) -> Self { self }
+    pub const fn ink(self, _: Ink) -> Self { self }
+}
+#[derive(Clone, Copy)] pub struct Layer;
+impl Layer {
+    pub const fn new(_: &'static [Part]) -> Self { Self }
+    pub const fn opacity(self, _: f32) -> Self { self }
+    pub const fn transform(self, _: [f32; 6]) -> Self { self }
+    pub const fn clip(self, _: Clip) -> Self { self }
+    pub const fn mask(self, _: Mask) -> Self { self }
+}
+"#;
+
+impl Fixture {
+    /// Also has the icon library `open-icons`, in two pieces.
+    fn with_icons() -> Self {
+        let fixture = Self::new();
+        fixture.publish("vector", "component", &[], VECTOR);
+        let summary = json!({
+            "name": "open-icons", "title": "Open Icons", "maker": "Open", "category": "UI icons",
+            "count": 4, "author": {"name": "Ada", "url": "https://example.com"},
+            "license": {"name": "MIT", "url": null}, "conditions": "Keep the notice.",
+        });
+        let mut set = summary.clone();
+        set["schema"] = json!(1);
+        set["notice"] = json!("MIT\n\nCopyright Ada\n");
+        set["icons"] = json!(["3d", "arrow", "house", "house-plug"]);
+        set["aliases"] = json!({"home": "house"});
+        set["pieces"] = json!(["3d", "house"]);
+        let icons = |path: &str, value: &Value| {
+            fixture.write(&format!("registry/v1/icons/{path}"), &value.to_string());
+        };
+        icons("index.json", &json!({"schema": 1, "sets": [summary]}));
+        icons(
+            "names.json",
+            &json!({"schema": 1, "sets": {"open-icons": ["3d", "arrow", "house", "house-plug"]}}),
+        );
+        icons("open-icons/index.json", &set);
+        let stops = json!([[0, {"color": 0x1122_33FF}], [1, {"current": 0.5}]]);
+        icons(
+            "open-icons/0.json",
+            &json!({
+                "3d": {"width": 24, "height": 12.5, "parts": [{"layer": {
+                    "parts": [
+                        {"fill": {"path": "M0 0h1z", "even_odd": true,
+                                  "paint": {"tint": {"color": 0xFF00_0080_u32}}}},
+                        {"fill": {"path": "M0 0h1z", "paint": {"linear": {
+                            "from": [0, 0], "to": [1, 1], "stops": stops, "spread": "reflect"}}}},
+                    ],
+                    "opacity": 0.5, "transform": [0.707_106_77, 0, 0, 1, 3.25, 0],
+                    "clip": {"path": "M0 0h9v9z"},
+                    "mask": {"luminance": true, "parts": [{"fill": {"path": "M1 1h2z",
+                        "paint": {"radial": {"center": [1, 1], "radius": 2, "focus": [1, 0],
+                                             "stops": stops}}}}]},
+                }}]},
+                "arrow": {"width": 24, "height": 24, "parts": [
+                    {"stroke": {"path": "M0 0h9", "width": 1.5, "cap": "square", "join": "bevel"}},
+                    {"stroke": {"path": "M0 0v9", "width": 2, "join": {"miter": 10}}},
+                ]},
+            }),
+        );
+        let round = |path: &str| {
+            json!({"width": 24, "height": 24, "parts": [
+                {"stroke": {"path": path, "width": 2, "cap": "round", "join": "round"}}]})
+        };
+        icons(
+            "open-icons/1.json",
+            &json!({"house": round("M3 10l9-7 9 7"), "house-plug": round("M9 21v-7")}),
+        );
+        fixture
+    }
+}
+
+const ICONS: &str = "app/src/ui/icons/open_icons.rs";
+
+#[test]
+fn icons_are_constants_in_one_file_per_library() {
+    let fixture = Fixture::with_icons();
+    let printed = fixture.ok(&["add", "icons/open-icons/house", "button"]);
+    assert!(printed.contains("Open Icons is under MIT. Keep the notice."));
+    let source = fixture.read(ICONS);
+    assert!(source.starts_with(
+        "//! Open Icons.\n//!\n//! By Ada (<https://example.com>).\n//! Licence: MIT.\n\n\
+         // MIT\n//\n// Copyright Ada\n"
+    ));
+    assert!(source.ends_with(
+        "\n/// `open-icons/house`\n#[rustfmt::skip]\npub const HOUSE: Vector = Vector::new(24.0, \
+         24.0, &[\n    Part::Line(Line::new(\"M3 10l9-7 9 7\", 2.0).round()),\n]);\n"
+    ));
+    // The other piece, and every kind of part.
+    let printed = fixture.ok(&["add", "icons/open-icons/arrow", "icons/open-icons/3d"]);
+    assert!(printed.contains("Updated src/ui/icons/open_icons.rs"));
+    let source = fixture.read(ICONS);
+    for constant in ["ARROW", "HOUSE", "ICON_3D"] {
+        assert!(source.contains(&format!("pub const {constant}: Vector")));
+    }
+    assert!(source.contains("Tint::Color(0xFF_00_00_80)"));
+    fixture.compiles();
+    let formatted = Command::new("rustfmt")
+        .args(["--check", "--edition", "2024"])
+        .arg(fixture.path(ICONS))
+        .output()
+        .unwrap();
+    assert!(formatted.status.success(), "{}", printed_diff(&formatted));
+
+    let again = fixture.ok(&["add", "icons/open-icons/3d"]);
+    assert!(again.contains("Already up to date."));
+    assert!(fixture.ok(&["diff"]).contains("same"));
+}
+
+fn printed_diff(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn icons_are_added_to_a_file_you_changed() {
+    let fixture = Fixture::with_icons();
+    fixture.ok(&["add", "icons/open-icons/house", "icons/open-icons/arrow"]);
+    let source = fixture.read(ICONS);
+    let house = source.find("\n/// `open-icons/house`").unwrap();
+    let yours = format!("{}\nconst MINE: u8 = 1;\n", &source[..house]);
+    fixture.write(ICONS, &yours);
+
+    let printed = fixture.ok(&["add", "icons/open-icons/home"]);
+    assert!(printed.contains("Added HOME to src/ui/icons/open_icons.rs, which you changed"));
+    let source = fixture.read(ICONS);
+    assert!(source.starts_with(&yours));
+    assert!(source.contains("pub const HOME: Vector") && source.contains("M3 10l9-7 9 7"));
+    fixture.compiles();
+
+    // What you took out stays out until you ask for it.
+    fixture.ok(&["update"]);
+    assert_eq!(fixture.read(ICONS), source);
+    fixture.ok(&["add", "icons/open-icons/house"]);
+    assert!(fixture.read(ICONS).contains("pub const HOUSE: Vector"));
+}
+
+#[test]
+fn update_follows_changed_icons() {
+    let fixture = Fixture::with_icons();
+    fixture.ok(&["add", "icons/open-icons/house"]);
+    let piece = "registry/v1/icons/open-icons/1.json";
+    let changed = fixture
+        .read(piece)
+        .replace("M3 10l9-7 9 7", "M3 11l9-7 9 7");
+    fixture.write(piece, &changed);
+    fixture.ok(&["update"]);
+    assert!(fixture.read(ICONS).contains("M3 11l9-7 9 7"));
+}
+
+#[test]
+fn a_wrong_icon_is_explained() {
+    let fixture = Fixture::with_icons();
+    let error = fixture.fails(&["add", "icons/open-icons/hous"]);
+    assert!(
+        error.contains("has no icon \"hous\"; it has house, house-plug"),
+        "{error}"
+    );
+    let error = fixture.fails(&["add", "icons/open-icons/zebra"]);
+    assert!(
+        error.contains("cargo incular icons --from open-icons"),
+        "{error}"
+    );
+    let error = fixture.fails(&["add", "icons/other/house"]);
+    assert!(error.contains("not an icon library"), "{error}");
+    let error = fixture.fails(&["add", "icons/../house"]);
+    assert!(error.contains("not an icon library"), "{error}");
+    let error = fixture.fails(&["add", "icons/open-icons"]);
+    assert!(error.contains("like icons/open-icons/3d"), "{error}");
+    assert!(!fixture.path("app/src/ui").exists());
+
+    let error = Fixture::new().fails(&["icons"]);
+    assert!(error.contains("has no icons"), "{error}");
+}
+
+#[test]
+fn an_icon_cannot_be_other_code() {
+    let fixture = Fixture::with_icons();
+    let piece = "registry/v1/icons/open-icons/1.json";
+    let damaged = fixture
+        .read(piece)
+        .replace("M3 10l9-7 9 7", "M0 0\\\", 2.0)), ])); mod evil {} //");
+    fixture.write(piece, &damaged);
+    let error = fixture.fails(&["add", "icons/open-icons/house"]);
+    assert!(error.contains("a path that is not one"), "{error}");
+    assert!(!fixture.path("app/src/ui").exists());
+}
+
+#[test]
+fn a_notice_stays_in_its_comment() {
+    let fixture = Fixture::with_icons();
+    let index = "registry/v1/icons/open-icons/index.json";
+    let damaged = fixture
+        .read(index)
+        .replace("Copyright Ada", "Copyright\\rmod evil {}\\u2028");
+    fixture.write(index, &damaged);
+    fixture.ok(&["add", "icons/open-icons/house"]);
+    assert!(fixture.read(ICONS).contains("// Copyright mod evil {}"));
+    fixture.compiles();
+}
+
+#[test]
+fn a_listing_can_be_cut_short() {
+    let fixture = Fixture::with_icons();
+    let mut listing = Command::new(env!("CARGO_BIN_EXE_cargo-incular"))
+        .args(["incular", "icons", "--registry"])
+        .arg(fixture.path("registry"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Nobody reads it.
+    drop(listing.stdout.take());
+    let output = listing.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", error(&output));
+}
+
+#[test]
+fn icons_are_listed_by_maker_and_found_by_name() {
+    let fixture = Fixture::with_icons();
+    let printed = fixture.ok(&["icons"]);
+    assert!(
+        printed.starts_with("Open\n  open-icons       4 icons  MIT  Open Icons\n"),
+        "{printed}"
+    );
+    assert_eq!(
+        fixture.ok(&["icons", "HOUSE"]),
+        "Open Icons (MIT)\n  icons/open-icons/house\n  icons/open-icons/house-plug\n"
+    );
+    assert_eq!(
+        fixture
+            .ok(&["icons", "--from", "open-icons"])
+            .lines()
+            .count(),
+        5
+    );
+    assert!(fixture.ok(&["icons", "zebra"]).contains("No icon"));
+    assert!(
+        fixture
+            .fails(&["icons", "--from", "other"])
+            .contains("not an icon library")
+    );
+    let source = fixture.ok(&["view", "icons/open-icons/arrow"]);
+    assert!(source.contains("pub const ARROW: Vector") && !source.contains("HOUSE"));
 }
 
 #[test]

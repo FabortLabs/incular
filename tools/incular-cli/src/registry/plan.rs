@@ -1,12 +1,15 @@
 //! What installing does to each file.
 
-use super::{lock, source::File};
+use super::{
+    lock,
+    source::{File, Item},
+};
 use std::path::PathBuf;
 
 /// What to do with one file of an item.
 #[derive(Debug)]
 pub struct Plan<'a> {
-    pub item: &'a str,
+    pub item: &'a Item,
     pub file: &'a File,
     pub path: PathBuf,
     pub change: Change,
