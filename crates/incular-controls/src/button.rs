@@ -3,7 +3,7 @@ use crate::styles::{
     ButtonStyle, ButtonVariant, ControlState, IconAlignment, SplashFactory, TapTargetSize,
 };
 use crate::theme::ControlTheme;
-use incular_config::{Alignment, Constraints, CrossAxisAlignment, EdgeInsets};
+use incular_config::{Alignment, Constraints, CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_core::Color;
 use incular_core::Offset;
 use incular_semantics::{Role as SemanticRole, SemanticActionKind, SemanticState};
@@ -355,7 +355,9 @@ impl Button {
                     IconAlignment::Start => [icon, spacing, label],
                     IconAlignment::End => [label, spacing, icon],
                 };
+                // Flutter's `_FilledButtonWithIconChild`.
                 Row::new(children)
+                    .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .into()
             }

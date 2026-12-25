@@ -158,3 +158,20 @@ fn an_input_without_a_border_is_underlined() {
         "{painted:?}"
     );
 }
+
+#[test]
+fn buttons_with_an_icon_are_as_wide_as_their_content() {
+    use incular_material::{FilledButton, FloatingActionButton};
+    let icon = || ControlIcon::Plus.icon();
+    for button in [
+        Widget::from(FilledButton::icon(icon(), "Add").on_click(|| {})),
+        Widget::from(FilledButton::tonal_icon(icon(), "Add").on_click(|| {})),
+        Widget::from(FloatingActionButton::extended_with_icon(icon(), "Add").on_click(|| {})),
+    ] {
+        let painted = painted(Wrap::new([button]));
+        let (_, surface) = one(&painted, Kind::Fill);
+        let (_, text) = one(&painted, Kind::Text);
+        assert!(right(surface) - right(text) <= 24.5, "{painted:?}");
+        assert!(surface.size.width < 150., "{painted:?}");
+    }
+}

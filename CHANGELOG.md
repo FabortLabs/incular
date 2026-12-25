@@ -20,6 +20,10 @@ a version and date when publishing.
   draws an `InputBorder::Underline`, the default, as a line along the bottom
   instead of a square box.
 
+- Buttons with an icon and a label (`FilledButton::icon`,
+  `FloatingActionButton::extended_with_icon` and the rest) are as wide as
+  their content instead of filling the width they are offered.
+
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
   open each kind: a dialog with a parent is modal and centered on it (a

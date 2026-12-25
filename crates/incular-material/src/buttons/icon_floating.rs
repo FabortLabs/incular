@@ -2,7 +2,7 @@
 
 use super::common::ButtonSpec;
 use super::style::{ButtonKind, ButtonStyleConfig};
-use incular_config::{CrossAxisAlignment, EdgeInsets, EdgeInsetsDirectional};
+use incular_config::{CrossAxisAlignment, EdgeInsets, EdgeInsetsDirectional, MainAxisSize};
 use incular_controls::{ButtonStyle, ButtonVariant};
 use incular_core::Size;
 use incular_widgets::{Row, SizedBox, Widget};
@@ -282,6 +282,7 @@ impl FloatingActionButton {
                 SizedBox::new().width(8.0).into(),
                 incular_widgets::Text::new(label.clone()).into(),
             ])
+            .main_axis_size(MainAxisSize::Min)
             .alignment(CrossAxisAlignment::Center),
         );
         value.size = FloatingActionButtonSize::Extended { icon: true };
