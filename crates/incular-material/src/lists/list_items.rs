@@ -407,7 +407,7 @@ impl ListTile {
         }
         .build(theme);
         let tile_color = if self.selected {
-            self.selected_tile_color.unwrap_or(theme.colors.selection)
+            self.selected_tile_color.unwrap_or(Color::TRANSPARENT)
         } else {
             self.tile_color
                 .or(inherited.color)
@@ -896,7 +896,7 @@ impl TileRow {
             trailing,
             dense,
             padding,
-            selected,
+            selected: _,
             enabled,
             min_leading_width,
             horizontal_title_gap,
@@ -945,9 +945,7 @@ impl TileRow {
             .into();
         Container::new()
             .padding(padding)
-            .color(if selected {
-                theme.colors.selection
-            } else if !enabled {
+            .color(if !enabled {
                 theme.colors.disabled_surface
             } else {
                 Color::TRANSPARENT

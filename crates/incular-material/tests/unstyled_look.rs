@@ -200,3 +200,29 @@ fn buttons_with_an_icon_are_as_wide_as_their_content() {
         assert!(surface.size.width < 150., "{painted:?}");
     }
 }
+
+#[test]
+fn an_outlined_card_uses_the_outline_variant() {
+    let painted = painted(Card::outlined(SizedBox::square(20.)));
+    assert_eq!(one(&painted, Kind::Border).0, scheme().outline_variant);
+}
+
+#[test]
+fn a_selected_tile_is_not_tinted_unless_asked() {
+    use incular_material::{ListTile, RadioListTile};
+    let tint = Color::rgba(1, 2, 3, 255);
+    let wide = |painted: &[(Kind, Color, Rect)]| {
+        painted
+            .iter()
+            .filter(|(kind, color, rect)| {
+                *kind == Kind::Fill && color.alpha > 0 && rect.size.width > 300.
+            })
+            .map(|&(_, color, _)| color)
+            .collect::<Vec<_>>()
+    };
+    let radio = RadioListTile::new(1, Some(1), Text::new("One")).selected(true);
+    assert_eq!(wide(&painted(radio)), []);
+    let tile = || ListTile::new(Text::new("One")).selected(true);
+    assert_eq!(wide(&painted(tile())), []);
+    assert_eq!(wide(&painted(tile().selected_tile_color(tint))), [tint]);
+}
