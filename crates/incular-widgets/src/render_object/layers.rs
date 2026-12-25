@@ -1182,6 +1182,11 @@ impl RenderLayers {
     }
 
     fn remove_owned_except_root(&mut self, compositor: &mut LayerTree) {
+        // Outer layers go first: a layer whose parent is gone needs no search
+        // for its commands in the published scene.
+        if let LayerAttachment::Clip { clip, .. } = &self.attachment {
+            compositor.remove(*clip);
+        }
         if let Some(stretch) = self.scroll_stretch.take() {
             match &*stretch {
                 ScrollStretchLayers::Single(layer) => compositor.remove(*layer),
@@ -1221,10 +1226,7 @@ impl RenderLayers {
                     compositor.remove(handle);
                 }
             }
-            LayerAttachment::Clip { clip, content, .. } => {
-                compositor.remove(content);
-                compositor.remove(clip);
-            }
+            LayerAttachment::Clip { content, .. } => compositor.remove(content),
             LayerAttachment::Paragraph(None) => {}
             LayerAttachment::Paragraph(Some(layers)) => {
                 let ParagraphLayers {
