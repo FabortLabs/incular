@@ -23,6 +23,16 @@ the workaround DevTools uses today.
   paths drawn on a `Canvas`.
 - **Prelude name clash.** `incular::prelude::Key` is the widget-key trait, so
   the keyboard key must be spelled `incular::core::KeyboardKey`.
+- **A dragged item is painted below later siblings.** `reorder_item` moves the
+  lifted item with a transform and leaves it in child order, so every sibling
+  after it covers it while they overlap, most visibly in a `Wrap` or a grid.
+  Location: `incular-widgets/src/dx/motion/reorder.rs`. It needs a way to
+  paint (and hit test) one child of a multi-child box last, without
+  reordering its elements. `Flow` already keeps such a paint order
+  (`RenderNode::ordered_paint_children`).
+- **Controls without a theme are dark.** Below no `ControlThemeScope`, a
+  control resolves `ControlTheme::default()`, the dark theme, whatever the
+  brightness of the page or the system.
 
 ## Performance
 
