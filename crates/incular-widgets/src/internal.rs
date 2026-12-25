@@ -541,5 +541,6 @@ pub use incular_gestures::constants as gesture_constants;
 
 // Retained view routing keeps platform observers separate from mounted navigators.
 pub use crate::back_gesture::{
-    dispatch_mounted_pop_route, dispatch_non_navigator_back_gesture, run_mounted_back_callback,
+    dispatch_mounted_pop_route, dispatch_non_navigator_back_gesture, observers_want_pop_route,
+    run_mounted_back_callback,
 };

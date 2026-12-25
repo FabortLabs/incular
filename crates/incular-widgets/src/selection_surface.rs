@@ -499,6 +499,7 @@ impl SurfaceHandles {
                 .dismiss_policy(TransientDismissPolicy {
                     outside_pointer: false,
                     escape: false,
+                    back: false,
                     focus_loss: false,
                     parent_deactivation: true,
                 })

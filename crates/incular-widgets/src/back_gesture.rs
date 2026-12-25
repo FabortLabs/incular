@@ -39,6 +39,14 @@ pub trait BackGestureObserver {
         false
     }
 
+    /// Whether [`Self::handle_pop_route`] may use the next system Back.
+    /// Android 13 and later ask the app about Back only while something in it
+    /// says so, and leave the app otherwise. An observer that says `true` all
+    /// the time also turns off Android's own back-to-home animation.
+    fn wants_pop_route(&self) -> bool {
+        false
+    }
+
     /// A retained navigator is selected by its mounted view before the
     /// runtime falls back to thread-level platform observers.
     #[doc(hidden)]
@@ -210,6 +218,17 @@ fn dispatch_registered_pop_route(report: &mut BackGestureDispatch, include_mount
                 })
                 .unwrap_or(false)
     })
+}
+
+/// Whether an observer that no mounted navigator stands for asks for the next
+/// system Back.
+#[doc(hidden)]
+#[must_use]
+pub fn observers_want_pop_route() -> bool {
+    let observers = REGISTRY.with(|registry| registry.borrow().observers.clone());
+    observers
+        .iter()
+        .any(|(_, observer)| !observer.uses_mounted_pop_route() && observer.wants_pop_route())
 }
 
 /// Delivers one stage of a back gesture to the observers, as Flutter's

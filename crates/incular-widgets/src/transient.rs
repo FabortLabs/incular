@@ -203,7 +203,10 @@ pub struct TransientPlacementResult {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TransientDismissReason {
     OutsidePointer,
+    /// The Escape key.
     Escape,
+    /// The system's Back: Android's back button or gesture.
+    Back,
     FocusLost,
     ParentDeactivated,
     ExplicitSelection,
@@ -214,6 +217,8 @@ pub enum TransientDismissReason {
 pub struct TransientDismissPolicy {
     pub outside_pointer: bool,
     pub escape: bool,
+    /// Android's back button or gesture.
+    pub back: bool,
     pub focus_loss: bool,
     pub parent_deactivation: bool,
 }
@@ -224,6 +229,7 @@ impl TransientDismissPolicy {
         Self {
             outside_pointer: true,
             escape: true,
+            back: true,
             focus_loss: true,
             parent_deactivation: true,
         }
@@ -234,6 +240,7 @@ impl TransientDismissPolicy {
         Self {
             outside_pointer: false,
             escape: false,
+            back: false,
             focus_loss: false,
             parent_deactivation: true,
         }
@@ -255,6 +262,7 @@ impl TransientDismissPolicy {
         match reason {
             TransientDismissReason::OutsidePointer => self.outside_pointer,
             TransientDismissReason::Escape => self.escape,
+            TransientDismissReason::Back => self.back,
             TransientDismissReason::FocusLost => self.focus_loss,
             TransientDismissReason::ParentDeactivated => self.parent_deactivation,
             TransientDismissReason::ExplicitSelection => true,

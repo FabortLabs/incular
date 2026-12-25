@@ -7026,7 +7026,7 @@ impl Runtime {
     }
 
     pub(crate) fn begin_pop_route(&mut self) -> BackAttempt {
-        if self.dismiss_transients(incular_widgets::TransientDismissReason::Escape) {
+        if self.dismiss_transients(incular_widgets::TransientDismissReason::Back) {
             return BackAttempt::Immediate(true);
         }
         self.begin_mounted_back_button()

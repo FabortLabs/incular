@@ -5,6 +5,16 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `PopScope` and `BackButtonListener` work in an app without routes, such as one
+  that returns its content straight from `Application::new`. They did nothing
+  there, so Android's Back left the app.
+- **Breaking (`incular-widgets`):** a popup closed by Android's Back is told
+  `TransientDismissReason::Back`, not `Escape`, and `TransientDismissPolicy` has a
+  `back` switch. Add `back: true` to a policy written out in full, or build it from
+  `TransientDismissPolicy::interactive()`. An open tooltip no longer uses up a Back.
+- Android 13 and later ask an app about Back while it has only a
+  `BackButtonListener` or a callback on its `RootBackButtonDispatcher`. They left
+  the app without asking, unless a route or a `PopScope` claimed Back.
 - `TextTheme`'s roles have the weights, letter spacing and line heights of
   Flutter's Material 3 type scale. They only had its sizes, so labels and titles
   were too light and lines too close. Text in a `MaterialApp` or `Material`

@@ -355,8 +355,8 @@ TextInputCommand (engine -> platform), additions
 > formatters run, and echoes nothing back unless a formatter changed it.
 > `TextInputCommand::{SetClient, Update, Show, Hide, Clear}`, editor actions,
 > hardware keys, the system clipboard and the back button
-> (`Runtime::handle_back_button`: key handlers, then transients, then
-> `dispatch_pop_route`) are wired, and so are `CursorAnchorInfo` and
+> (`Runtime::handle_back_button`: key handlers, then transients with
+> `TransientDismissReason::Back`, then `dispatch_pop_route`) are wired, and so are `CursorAnchorInfo` and
 > autofill (`AutofillFields`).
 >
 > Status (iOS): `InputView` conforms to `UITextInput` over the same mirror
