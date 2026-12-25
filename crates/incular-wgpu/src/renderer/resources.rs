@@ -1033,29 +1033,32 @@ impl WgpuRenderer {
         self.trim_layers(self.offscreen_budget.bytes());
     }
 
+    /// Evicts layers nothing drew lately, and then the least recently drawn
+    /// ones until `bytes` are left.
     pub(super) fn trim_layers(&mut self, bytes: usize) {
         let frame = self.counters.frames;
-        loop {
-            // Oldest timestamp across both caches; the bool only identifies
-            // ownership.
-            let source = self
-                .offscreen_cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used_frame)
-                .map(|(layer, entry)| (*layer, true, entry.last_used_frame));
-            let effect = self
-                .effect_cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used_frame)
-                .map(|(layer, entry)| (*layer, false, entry.last_used_frame));
-            let Some((layer, is_source, last_used)) = (match (source, effect) {
-                (Some(left), Some(right)) => Some(if left.2 <= right.2 { left } else { right }),
-                (Some(value), None) | (None, Some(value)) => Some(value),
-                (None, None) => None,
-            }) else {
-                break;
-            };
-            let stale = frame.saturating_sub(last_used) > OFFSCREEN_CACHE_MAX_UNUSED_FRAMES;
+        let is_stale = |used: u64| frame.saturating_sub(used) > OFFSCREEN_CACHE_MAX_UNUSED_FRAMES;
+        // The bool names the cache an entry is in.
+        let entries = self
+            .offscreen_cache
+            .iter()
+            .map(|(layer, entry)| (entry.last_used_frame, true, *layer))
+            .chain(
+                self.effect_cache
+                    .iter()
+                    .map(|(layer, entry)| (entry.last_used_frame, false, *layer)),
+            );
+        if self.counters.offscreen_cached_bytes <= bytes
+            && !entries.clone().any(|(used, ..)| is_stale(used))
+        {
+            return;
+        }
+        // One sorted list instead of a search through both caches for every
+        // evicted layer.
+        let mut oldest: Vec<_> = entries.collect();
+        oldest.sort_unstable_by_key(|(used, is_source, _)| (*used, !is_source));
+        for (last_used, is_source, layer) in oldest {
+            let stale = is_stale(last_used);
             if self.counters.offscreen_cached_bytes <= bytes && !stale {
                 break;
             }
