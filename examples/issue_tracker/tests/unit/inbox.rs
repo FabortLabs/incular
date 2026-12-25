@@ -1,4 +1,8 @@
 use super::*;
+use super::{
+    issue_data::{Issue, RECORDS, Status},
+    search::matches_query,
+};
 
 fn fixture() -> IssueData {
     IssueData::load().unwrap()
@@ -10,7 +14,7 @@ fn row_updates_keep_unaffected_descriptors_and_retain_full_page() {
     let page = (0..PAGE_SIZE).collect::<Vec<_>>();
     let mut rows = InboxRows::default();
     let selected = Signal::new(0);
-    let styles = RowStyles::new();
+    let styles = RowStyles::new(LIGHT, false, Signal::new(false));
     let first = rows.update(&page, &data, &selected, 0, &styles);
     let old: Vec<_> = rows
         .slots

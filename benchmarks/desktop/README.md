@@ -18,8 +18,11 @@ This Windows measurement is **not a same-machine comparison** with the published
 - Stock workspace Cargo release profile, no LTO/size-optimization overrides.
 - No database, networking, forced collection, cache purge, or interaction during sampling.
 
-The native interface reproduces the pinned Electron HTML/CSS layout and interactions.
+The measured native interface reproduced the pinned Electron HTML/CSS layout and interactions.
 See [visual parity evidence](ELECTRON-UI.md) for comparisons and remaining rasterization differences.
+The example has since been redesigned: the dataset, the interactions and the 100 kept rows are the
+same, but a row is 44 px instead of 68 px high and has four short texts and painted marks instead
+of two texts and a divider. Check out `eebc7843a` to repeat the published measurements.
 The local desktop uses 150% scaling (1650 × 1080 physical client pixels).
 The screenshot and interaction validation run in a separate launch, never during measured launches.
 The readiness worker waits for three presented frames, writes a marker, then exits.

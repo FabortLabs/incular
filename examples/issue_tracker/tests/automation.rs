@@ -120,12 +120,12 @@ fn smoke(simulation: &Simulation, probe: &Probe) -> Result<(), Box<dyn std::erro
         "the wheel must scroll the list"
     );
     // The overlay scrollbar reveals on hover at the list's right edge and drags.
-    simulation.mouse().move_to(Offset::new(746.0, 170.0))?;
+    simulation.mouse().move_to(Offset::new(771.0, 125.0))?;
     settle()?;
-    simulation.mouse().down(Offset::new(746.0, 170.0))?;
-    simulation.mouse().move_to(Offset::new(746.0, 210.0))?;
-    simulation.mouse().move_to(Offset::new(746.0, 250.0))?;
-    simulation.mouse().up(Offset::new(746.0, 250.0))?;
+    simulation.mouse().down(Offset::new(771.0, 125.0))?;
+    simulation.mouse().move_to(Offset::new(771.0, 165.0))?;
+    simulation.mouse().move_to(Offset::new(771.0, 205.0))?;
+    simulation.mouse().up(Offset::new(771.0, 205.0))?;
     settle()?;
     assert!(
         probe.read().list_scroll > 100.0,
@@ -152,27 +152,27 @@ fn smoke(simulation: &Simulation, probe: &Probe) -> Result<(), Box<dyn std::erro
     capture_state(simulation, "complete")?;
     click("Reopen issue")?;
     assert_eq!(probe.read().status, "Open");
-    simulation.click_at(Offset::new(850.0, 530.0))?;
+    simulation.click_at(Offset::new(930.0, 580.0))?;
     simulation.key_down(Code::ControlLeft)?;
     simulation.press(Code::KeyA)?;
     simulation.key_up(Code::ControlLeft)?;
     simulation.type_text("Persisted benchmark note")?;
     settle()?;
-    simulation.click_at(Offset::new(450.0, 240.0))?;
+    simulation.click_at(Offset::new(450.0, 135.0))?;
     settle()?;
     assert_eq!(probe.read().selected, 1);
-    simulation.click_at(Offset::new(450.0, 165.0))?;
+    simulation.click_at(Offset::new(450.0, 92.0))?;
     settle()?;
     assert_eq!(probe.read().notes, "Persisted benchmark note");
-    simulation.click_at(Offset::new(900.0, 47.0))?;
+    simulation.click_at(Offset::new(620.0, 36.0))?;
     simulation.type_text("  APP-2000  ")?;
     settle()?;
     assert_eq!((probe.read().matches, probe.read().rows), (1, 1));
-    simulation.click_at(Offset::new(450.0, 165.0))?;
+    simulation.click_at(Offset::new(450.0, 92.0))?;
     settle()?;
     assert_eq!(probe.read().selected, 999);
     capture_state(simulation, "search")?;
-    simulation.click_at(Offset::new(900.0, 47.0))?;
+    simulation.click_at(Offset::new(620.0, 36.0))?;
     simulation.key_down(Code::ControlLeft)?;
     simulation.press(Code::KeyA)?;
     simulation.key_up(Code::ControlLeft)?;

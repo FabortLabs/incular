@@ -1,5 +1,9 @@
 # Electron interface reproduced in native Incular
 
+> This describes the example up to commit `eebc7843a`, which the published
+> measurements used. It has its own design since then, so `compare-visuals.py`
+> needs a build of that commit.
+
 The benchmark example uses the pinned Electron implementation as its source:
 [HTML/CSS](reference/electron/web/index.html),
 [interaction logic](reference/electron/web/app.ts), and the same 1,000 records.
