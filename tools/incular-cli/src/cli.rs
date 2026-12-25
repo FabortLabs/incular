@@ -63,6 +63,8 @@ pub enum Command {
     Add(AddArgs),
     /// List the components in the registry.
     Search(SearchArgs),
+    /// List the registry's icon libraries, or the icons in them.
+    Icons(IconsArgs),
     /// Print a component's example and source without adding it.
     View(ViewArgs),
     /// Show how the app's components differ from the registry's.
@@ -295,7 +297,8 @@ pub struct RegistryArgs {
 
 #[derive(Debug, Args)]
 pub struct AddArgs {
-    /// Components, like `button dialog`; see `cargo incular search`.
+    /// Components, like `button dialog`, and icons, like
+    /// `icons/lucide/house`; see `cargo incular search` and `icons`.
     #[arg(required = true, value_name = "NAME")]
     pub items: Vec<String>,
     /// Replace files that you changed or wrote yourself.
@@ -315,6 +318,18 @@ pub struct SearchArgs {
     /// Include the shared code that components bring in.
     #[arg(long)]
     pub all: bool,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct IconsArgs {
+    /// Words an icon's name must have.
+    #[arg(value_name = "WORD")]
+    pub words: Vec<String>,
+    /// Only this library, like `lucide`, and all of its icons.
+    #[arg(long, value_name = "LIBRARY")]
+    pub from: Option<String>,
     #[command(flatten)]
     pub registry: RegistryArgs,
 }

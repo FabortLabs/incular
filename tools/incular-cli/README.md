@@ -27,6 +27,7 @@ cargo incular build ios             # a simulator bundle; --device for an iPhone
 cargo incular devices               # connected Android devices and booted iOS simulators
 cargo incular info                  # the package, binary, Incular.toml and features the tool uses
 cargo incular search                # the components in the registry; words filter them
+cargo incular icons house           # find icons; without words, their libraries by maker
 cargo incular view button           # a component's example and source
 cargo incular add button dialog     # copy components into src/ui
 cargo incular diff                  # how your components differ from the registry's
@@ -125,6 +126,19 @@ and declares the modules.
 
 A component in a group is named with it: `cargo incular add magicui/marquee`
 writes `src/ui/magicui/marquee.rs`.
+
+Icons are added by library and name, and drawn by the component `vector`,
+which comes with them:
+
+```sh
+cargo incular icons --from lucide                         # all of a library
+cargo incular add icons/lucide/house icons/fa7-solid/user
+```
+
+This writes `src/ui/icons/lucide.rs` with `pub const HOUSE`, and
+`src/ui/icons/fa7_solid.rs` with `pub const USER`. Icons you add later join
+them, also when you have changed the file. `add` says what the library's
+licence asks for.
 
 - `registry.lock`, beside the components, records what was installed. Keep it
   in version control.

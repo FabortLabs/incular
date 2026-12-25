@@ -1,4 +1,4 @@
-//! `cargo incular add`, `search`, `view`, `diff` and `update`: copying
+//! `cargo incular add`, `search`, `icons`, `view`, `diff` and `update`: copying
 //! components from a registry into the app, where they are the app's code.
 //!
 //! A registry is a set of static files (see [`source`]). What it copies is
@@ -6,6 +6,7 @@
 //! replaces only the files nobody has changed.
 
 mod error;
+pub mod icons;
 pub mod lock;
 pub mod modules;
 pub mod plan;
@@ -14,7 +15,7 @@ pub mod source;
 pub use error::RegistryError;
 
 use crate::{
-    cli::{AddArgs, DiffArgs, RegistryArgs, SearchArgs, UpdateArgs, ViewArgs},
+    cli::{AddArgs, DiffArgs, IconsArgs, RegistryArgs, SearchArgs, UpdateArgs, ViewArgs},
     config::{FILE_NAME, RawConfig, RegistryConfig},
     process,
     project::Project,
@@ -26,7 +27,10 @@ use similar::TextDiff;
 use source::{Item, Location, Registry};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs, io,
+    env,
+    fmt::Write as _,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -121,44 +125,158 @@ pub fn search(args: &SearchArgs) -> Result<()> {
         })
         .collect();
     if found.is_empty() {
-        println!("Nothing in the registry matches.");
-        return Ok(());
+        return print("Nothing in the registry matches.\n");
     }
+    let mut out = String::new();
     let width = found.iter().map(|item| item.name.len()).max().unwrap_or(0);
     for item in found {
-        println!("{:width$}  {}", item.name, item.description);
+        writeln!(out, "{:width$}  {}", item.name, item.description)?;
     }
-    Ok(())
+    print(&out)
+}
+
+/// `cargo incular icons`.
+pub fn icons(args: &IconsArgs) -> Result<()> {
+    let registry = nearest_registry(&args.registry)?;
+    let index = registry.icon_sets()?;
+    if let Some(from) = &args.from
+        && index.sets.iter().all(|set| set.name != *from)
+    {
+        // For its error.
+        registry.icon_set(from)?;
+    }
+    if args.words.is_empty() && args.from.is_none() {
+        return print(&libraries(&index)?);
+    }
+    // How many of a library's icons to show among those of others.
+    const SHOWN: usize = 6;
+    let shown = if args.from.is_some() {
+        usize::MAX
+    } else {
+        SHOWN
+    };
+    let words: Vec<String> = args.words.iter().map(|word| word.to_lowercase()).collect();
+    let names = registry.icon_names()?;
+    let mut out = String::new();
+    for set in &index.sets {
+        if args.from.as_ref().is_some_and(|from| *from != set.name) {
+            continue;
+        }
+        let mut icons: Vec<&String> = names
+            .sets
+            .get(&set.name)
+            .into_iter()
+            .flatten()
+            .filter(|icon| words.iter().all(|word| icon.contains(word)))
+            .collect();
+        if icons.is_empty() {
+            continue;
+        }
+        // `house` before `house-plug` before `warehouse`.
+        let first = words.first().map_or("", String::as_str);
+        icons.sort_by_key(|icon| (!icon.starts_with(first), icon.len()));
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        writeln!(out, "{} ({})", set.title, set.license.name)?;
+        for icon in icons.iter().take(shown) {
+            writeln!(out, "  {}{}/{icon}", icons::PREFIX, set.name)?;
+        }
+        if icons.len() > shown {
+            let more = icons.len() - shown;
+            writeln!(out, "  and {more} more with --from {}", set.name)?;
+        }
+    }
+    if out.is_empty() {
+        out.push_str("No icon's name matches.\n");
+    }
+    print(&out)
+}
+
+/// The icon libraries under their makers, in the registry's order.
+fn libraries(index: &icons::Index) -> Result<String> {
+    let mut makers: Vec<&str> = Vec::new();
+    for set in &index.sets {
+        if !makers.contains(&set.maker.as_str()) {
+            makers.push(&set.maker);
+        }
+    }
+    let longest = |text: fn(&icons::Summary) -> &str| {
+        index
+            .sets
+            .iter()
+            .map(|set| text(set).len())
+            .max()
+            .unwrap_or(0)
+    };
+    let (names, licences) = (longest(|set| &set.name), longest(|set| &set.license.name));
+    let mut out = String::new();
+    for maker in makers {
+        writeln!(out, "{maker}")?;
+        for set in index.sets.iter().filter(|set| set.maker == maker) {
+            writeln!(
+                out,
+                "  {:names$}  {:>6} icons  {:licences$}  {}",
+                set.name, set.count, set.license.name, set.title
+            )?;
+        }
+    }
+    writeln!(
+        out,
+        "\nAdd one like `cargo incular add icons/lucide/house`."
+    )?;
+    Ok(out)
 }
 
 /// `cargo incular view`.
 pub fn view(args: &ViewArgs) -> Result<()> {
-    let item = nearest_registry(&args.registry)?.item(&args.item)?;
-    println!("// {}: {}", item.name, item.description);
-    println!("// Works with incular {}", item.incular);
+    let registry = nearest_registry(&args.registry)?;
+    let item = fetch(&registry, &Lock::default(), &args.item)?;
+    let mut out = String::new();
+    writeln!(out, "// {}: {}", item.name, item.description)?;
+    writeln!(out, "// Works with incular {}", item.incular)?;
     if !item.requires.is_empty() {
-        println!("// Also adds: {}", item.requires.join(", "));
+        writeln!(out, "// Also adds: {}", item.requires.join(", "))?;
     }
     for (name, version) in &item.dependencies {
-        println!("// Needs the crate {name} {version}");
+        writeln!(out, "// Needs the crate {name} {version}")?;
     }
     if let Some(usage) = &item.usage {
-        println!("\n// ---- Example ----\n\n{}", usage.trim_end());
+        writeln!(out, "\n// ---- Example ----\n\n{}", usage.trim_end())?;
     }
     for file in &item.files {
-        println!(
+        writeln!(
+            out,
             "\n// ---- {} ----\n\n{}",
             file.path,
             file.content.trim_end()
-        );
+        )?;
     }
-    Ok(())
+    print(&out)
+}
+
+/// Prints a listing, or as much of it as is read: `| head` stops early.
+fn print(text: &str) -> Result<()> {
+    let mut out = io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(RegistryError::Print(error)),
+        _ => Ok(()),
+    }
 }
 
 /// `cargo incular add`.
 pub fn add(project: &Project, args: &AddArgs) -> Result<()> {
     let components = Components::open(project)?;
     let registry = app_registry(&args.registry, project)?;
+    for name in &args.items {
+        if let Some(icons::Name { set, icon: None }) = icons::Name::parse(name) {
+            let example = registry.icon_set(set)?.icons.into_iter().next();
+            return Err(RegistryError::WholeIconSet(
+                name.clone(),
+                example.unwrap_or_default(),
+            ));
+        }
+    }
     install(project, components, &registry, &args.items, args.overwrite)
 }
 
@@ -180,7 +298,7 @@ pub fn diff(project: &Project, args: &DiffArgs) -> Result<()> {
     let registry = app_registry(&args.registry, project)?;
     let mut same = true;
     for name in components.installed(&args.items)? {
-        for file in registry.item(&name)?.files {
+        for file in fetch(&registry, &components.lock, &name)?.files {
             let path = components.dir.join(&file.path);
             let yours = read_if_present(&path)?
                 .unwrap_or_default()
@@ -214,7 +332,7 @@ fn install(
     overwrite: bool,
 ) -> Result<()> {
     let Components { dir, mut lock } = components;
-    let items = resolve(registry, names)?;
+    let items = resolve(registry, &lock, names)?;
     let mut plans = Vec::new();
     for item in items.values() {
         for file in &item.files {
@@ -226,7 +344,7 @@ fn install(
                     file,
                     overwrite,
                 ),
-                item: &item.name,
+                item,
                 file,
                 path,
             };
@@ -240,35 +358,61 @@ fn install(
 
     warn_about_version(project, items.values());
     add_crates(project, items.values())?;
+    let mut appended = false;
     for plan in &plans {
         let shown = process::portable(plan.path.strip_prefix(&project.dir).unwrap_or(&plan.path));
+        // Icons can be added even to a file that is no longer as it was.
+        let missing = if matches!(plan.change, Change::Keep | Change::Yours) {
+            missing_constants(plan, names)?
+        } else {
+            Vec::new()
+        };
         match plan.change {
             Change::Add => println!("     Added {shown}"),
+            Change::Keep | Change::Yours if !missing.is_empty() => {
+                println!(
+                    "     Added {} to {shown}, which you changed",
+                    missing.join(", ")
+                );
+            }
             Change::Update => println!("   Updated {shown}"),
             Change::Keep => println!(
                 "      Kept {shown}: you changed it, and so did the registry; compare with \
                  `cargo incular diff {}`",
-                plan.item
+                plan.item.name
             ),
             Change::Same | Change::Yours => {}
             Change::Untracked => continue,
         }
         if matches!(plan.change, Change::Add | Change::Update) {
             write(&plan.path, &plan.file.content)?;
+        } else if !missing.is_empty() {
+            let text = read_if_present(&plan.path)?.unwrap_or_default();
+            write(&plan.path, &with_constants(&text, plan.item, &missing))?;
+            appended = true;
         }
         if plan.change.records() {
-            lock.record(plan.item, &plan.file.path, &plan.file.sha256);
+            lock.record(&plan.item.name, &plan.file.path, &plan.file.sha256);
         }
+    }
+    for item in items.values() {
+        lock.record_icons(&item.name, &item.icons);
     }
     for (path, text) in &module_edits.files {
         write(path, text)?;
     }
     lock.save(&dir)?;
-    if plans
-        .iter()
-        .all(|plan| matches!(plan.change, Change::Same | Change::Yours))
+    if !appended
+        && plans
+            .iter()
+            .all(|plan| matches!(plan.change, Change::Same | Change::Yours))
     {
         println!("Already up to date.");
+    }
+    for plan in plans.iter().filter(|plan| plan.change == Change::Add) {
+        if let Some(conditions) = &plan.item.conditions {
+            println!("\n{conditions}");
+        }
     }
     if let Some(module) = module_edits.undeclared {
         println!(
@@ -279,10 +423,69 @@ fn install(
     Ok(())
 }
 
+/// The icons in `names` that a changed file does not have. It may lack others
+/// because you took them out.
+fn missing_constants(plan: &Plan<'_>, names: &[String]) -> Result<Vec<String>> {
+    let named: BTreeSet<String> = names
+        .iter()
+        .filter_map(|name| icons::Name::parse(name))
+        .filter(|name| plan.item.name.strip_prefix(icons::PREFIX) == Some(name.set))
+        .filter_map(|name| name.icon.map(icons::constant))
+        .collect();
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    let text = read_if_present(&plan.path)?.unwrap_or_default();
+    Ok(named
+        .into_iter()
+        .filter(|name| !text.contains(&format!("const {name}:")))
+        .collect())
+}
+
+/// `text` with the constants of `item` that are `missing` at its end.
+fn with_constants(text: &str, item: &Item, missing: &[String]) -> String {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut text = text.trim_end().to_owned() + newline;
+    for source in missing.iter().filter_map(|name| item.constants.get(name)) {
+        text.push_str(newline);
+        text.push_str(&source.replace('\n', newline));
+    }
+    text
+}
+
+/// The item called `name`. A library's icons are those that are installed,
+/// and the one that `name` may add.
+fn fetch(registry: &Registry, lock: &Lock, name: &str) -> Result<Item> {
+    let Some(icons::Name { set, icon }) = icons::Name::parse(name) else {
+        return registry.item(name);
+    };
+    let mut icons = lock.icons(&format!("{}{set}", icons::PREFIX));
+    icons.extend(icon.map(str::to_owned));
+    icons::item(registry, set, &icons)
+}
+
 /// `names` and what they require, by name.
-fn resolve(registry: &Registry, names: &[String]) -> Result<BTreeMap<String, Item>> {
+fn resolve(registry: &Registry, lock: &Lock, names: &[String]) -> Result<BTreeMap<String, Item>> {
     let mut items = BTreeMap::new();
-    let mut pending: Vec<String> = names.to_vec();
+    let mut pending = Vec::new();
+    // All the icons of a library are one item.
+    let mut icons: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for name in names {
+        match icons::Name::parse(name) {
+            Some(icons::Name { set, icon }) => {
+                let icons = icons
+                    .entry(set)
+                    .or_insert_with(|| lock.icons(&format!("{}{set}", icons::PREFIX)));
+                icons.extend(icon.map(str::to_owned));
+            }
+            None => pending.push(name.clone()),
+        }
+    }
+    for (set, icons) in icons {
+        let item = icons::item(registry, set, &icons)?;
+        pending.extend(item.requires.iter().cloned());
+        items.insert(item.name.clone(), item);
+    }
     while let Some(name) = pending.pop() {
         if items.contains_key(&name) {
             continue;

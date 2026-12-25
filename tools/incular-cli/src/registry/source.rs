@@ -1,11 +1,15 @@
-//! Reading a registry: `v1/index.json` and `v1/items/<name>.json` under a
-//! URL or a directory.
+//! Reading a registry: `v1/index.json`, `v1/items/<name>.json` and the icons
+//! in `v1/icons` under a URL or a directory.
 
-use super::{RegistryError, lock};
+use super::{
+    RegistryError,
+    icons::{self, Icon},
+    lock,
+};
 use semver::VersionReq;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt, fs, io,
     path::{Path, PathBuf},
     time::Duration,
@@ -99,6 +103,15 @@ pub struct Item {
     pub dependencies: BTreeMap<String, String>,
     pub files: Vec<File>,
     pub usage: Option<String>,
+    /// For icons, their names.
+    #[serde(skip)]
+    pub icons: BTreeSet<String>,
+    /// For icons, the source of each by its constant.
+    #[serde(skip)]
+    pub constants: BTreeMap<String, String>,
+    /// For icons, what their licence asks.
+    #[serde(skip)]
+    pub conditions: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +123,34 @@ pub struct File {
 }
 
 impl Item {
+    /// The item for icons, which `drawn_by` shows. The registry has no such
+    /// file: `file` is made here.
+    #[must_use]
+    pub fn of_icons(
+        name: String,
+        description: String,
+        drawn_by: &str,
+        file: File,
+        icons: BTreeSet<String>,
+        constants: BTreeMap<String, String>,
+        conditions: Option<String>,
+    ) -> Self {
+        Self {
+            schema: SCHEMA,
+            name,
+            description,
+            // Their component says which versions it works with.
+            incular: "*".to_owned(),
+            requires: vec![drawn_by.to_owned()],
+            dependencies: BTreeMap::new(),
+            files: vec![file],
+            usage: None,
+            icons,
+            constants,
+            conditions,
+        }
+    }
+
     fn check(&self, name: &str) -> Result<(), String> {
         if self.name != name {
             return Err(format!("it holds {:?} instead of {name:?}", self.name));
@@ -224,6 +265,73 @@ impl Registry {
             problem,
         })?;
         Ok(item)
+    }
+
+    /// The icon libraries.
+    pub fn icon_sets(&self) -> Result<icons::Index, RegistryError> {
+        let path = "v1/icons/index.json";
+        let index: icons::Index = self.read(path)?.ok_or_else(|| self.no_icons())?;
+        self.check_schema(path, index.schema)?;
+        Ok(index)
+    }
+
+    /// The names of every library's icons.
+    pub fn icon_names(&self) -> Result<icons::Names, RegistryError> {
+        let path = "v1/icons/names.json";
+        let names: icons::Names = self.read(path)?.ok_or_else(|| self.no_icons())?;
+        self.check_schema(path, names.schema)?;
+        Ok(names)
+    }
+
+    /// One icon library.
+    pub fn icon_set(&self, name: &str) -> Result<icons::Set, RegistryError> {
+        let missing = || RegistryError::NoIconSet {
+            name: name.to_owned(),
+            registry: self.location.to_string(),
+        };
+        if !icons::is_name(name) {
+            return Err(missing());
+        }
+        let path = format!("v1/icons/{name}/index.json");
+        let set: icons::Set = self.read(&path)?.ok_or_else(missing)?;
+        self.check_schema(&path, set.schema)?;
+        Ok(set)
+    }
+
+    /// The drawings of those of `icons` that `set` has, by the names in
+    /// `icons`.
+    pub fn icon_drawings(
+        &self,
+        set: &icons::Set,
+        icons: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Icon>, RegistryError> {
+        let mut pieces: BTreeMap<usize, Vec<&String>> = BTreeMap::new();
+        for icon in icons.iter().filter(|icon| icons::is_name(icon)) {
+            if let Some(piece) = set.piece(set.drawing_of(icon)) {
+                pieces.entry(piece).or_default().push(icon);
+            }
+        }
+        let mut drawings = BTreeMap::new();
+        for (piece, icons) in pieces {
+            let path = format!("v1/icons/{}/{piece}.json", set.summary.name);
+            let found: BTreeMap<String, Icon> =
+                self.read(&path)?.ok_or_else(|| RegistryError::Damaged {
+                    location: self.describe(&path),
+                    problem: "it is missing".to_owned(),
+                })?;
+            for icon in icons {
+                // Two names can be for one drawing.
+                let name = set.drawing_of(icon);
+                if let Some(drawing) = found.get(name).cloned() {
+                    drawings.insert(icon.clone(), drawing);
+                }
+            }
+        }
+        Ok(drawings)
+    }
+
+    fn no_icons(&self) -> RegistryError {
+        RegistryError::NoIcons(self.location.to_string())
     }
 
     fn check_schema(&self, path: &str, found: u32) -> Result<(), RegistryError> {

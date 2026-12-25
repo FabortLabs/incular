@@ -4,7 +4,12 @@
 use super::RegistryError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fmt::Write as _, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    fs, io,
+    path::Path,
+};
 
 /// The lock file's name, in the component directory.
 pub const FILE_NAME: &str = "registry.lock";
@@ -27,6 +32,9 @@ pub struct Lock {
 pub struct Component {
     /// The digest of each file as the registry had it.
     pub files: BTreeMap<String, String>,
+    /// For a library of icons, those that are in its file.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub icons: BTreeSet<String>,
 }
 
 impl Default for Lock {
@@ -75,6 +83,25 @@ impl Lock {
             .or_default()
             .files
             .insert(file.to_owned(), digest.to_owned());
+    }
+
+    /// The icons in the file of `library`.
+    #[must_use]
+    pub fn icons(&self, library: &str) -> BTreeSet<String> {
+        self.components
+            .get(library)
+            .map(|library| library.icons.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn record_icons(&mut self, library: &str, icons: &BTreeSet<String>) {
+        if !icons.is_empty() {
+            self.components
+                .entry(library.to_owned())
+                .or_default()
+                .icons
+                .clone_from(icons);
+        }
     }
 }
 

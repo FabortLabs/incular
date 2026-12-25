@@ -12,7 +12,9 @@ a version and date when publishing.
   copies, and `update` replaces only the files the app has not changed.
   `[registry]` in `Incular.toml` chooses another registry or directory.
   Components come in groups too: `magicui/marquee` goes in
-  `src/ui/magicui/marquee.rs`.
+  `src/ui/magicui/marquee.rs`. Icons come one at a time:
+  `icons/lucide/house` is `HOUSE` in `src/ui/icons/lucide.rs`, and
+  `cargo incular icons` finds them by name or lists the libraries by maker.
 
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`

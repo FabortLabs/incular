@@ -1,4 +1,4 @@
-use std::{io, path::PathBuf, process::ExitStatus};
+use std::{fmt, io, path::PathBuf, process::ExitStatus};
 use thiserror::Error;
 
 /// Why a registry command failed.
@@ -13,6 +13,25 @@ pub enum RegistryError {
     Offline,
     #[error("{name:?} is not in the registry at {registry}; `cargo incular search` lists what is")]
     NoItem { name: String, registry: String },
+    #[error("cannot print the result")]
+    Print(#[source] io::Error),
+    #[error("cannot print the result")]
+    Format(#[from] fmt::Error),
+    #[error("the registry at {0} has no icons")]
+    NoIcons(String),
+    #[error(
+        "{name:?} is not an icon library in the registry at {registry}; `cargo incular icons` \
+         lists them"
+    )]
+    NoIconSet { name: String, registry: String },
+    #[error("{set} has no icon {icon:?}; {hint}")]
+    NoIcon {
+        icon: String,
+        set: String,
+        hint: String,
+    },
+    #[error("{0} is a whole library; name the icons to add, like {0}/{1}")]
+    WholeIconSet(String, String),
     #[error("there is no registry at {0}")]
     NoRegistry(String),
     #[error("cannot download {url}")]
