@@ -16,6 +16,8 @@ mod card_defaults;
 mod card_policies;
 #[path = "catalog_components.rs"]
 mod catalog_components;
+#[path = "catalog_motion.rs"]
+mod catalog_motion;
 #[path = "checkbox_error.rs"]
 mod checkbox_error;
 #[path = "chip_defaults.rs"]

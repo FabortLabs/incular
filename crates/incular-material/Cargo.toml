@@ -26,6 +26,7 @@ path = "src/lib.rs"
 [dependencies]
 typed-builder = { workspace = true }
 smart-default = { workspace = true }
+incular-animation = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true }
 incular-core = { workspace = true }

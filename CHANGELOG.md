@@ -5,6 +5,13 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `ExpansionTile` and `ExpansionPanelList` animate their size, colors and gaps
+  as Flutter's do, instead of jumping. An expanded tile has a divider above
+  and below. A tile without a controller stays open when the page around it
+  rebuilds.
+- The time picker's dial has a hand. It turns to the time, follows a drag to
+  any minute, and shows the 24-hour format's afternoon on an inner ring. The
+  dialog keeps its time when the page around it rebuilds.
 - **Breaking (`incular-material`):** `Icons` has all 8,825 icons of Flutter's
   `Icons`, in the four Material styles, instead of 21 text stand-ins such as
   `"⚙"`. They are `MaterialIcon` values: use one as a widget, or in

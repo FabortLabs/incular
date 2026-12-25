@@ -3,16 +3,18 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use incular_core::Color;
+use incular_animation::{AnimationController, AnimationStatus, Curve};
+use incular_config::{Alignment, CrossAxisAlignment, EdgeInsets, MainAxisSize};
+use incular_core::{Color, Lerp};
 use incular_widgets::{
-    AnimatedRotation, Column, Container, Expanded, GestureDetector, Icon, Row, SizedBox, Text,
-    Widget,
+    Align, AnimatedBuilder, AnimatedContainer, AnimatedCrossFade, AnimatedRotation, Border,
+    BorderSide, BoxDecoration, BuildContext, ClipRect, Column, Container, CrossFadeState, Expanded,
+    GestureDetector, Icon, Row, SizedBox, Text, Transform, Widget,
 };
 
 use super::{Revision, theme_of};
 use crate::material_theme::helpers::alpha;
-use crate::{Divider, Icons, ListTile};
+use crate::{Icons, ListTile};
 
 /// `_kExpand`: the expansion animation's duration.
 const EXPAND_DURATION: Duration = Duration::from_millis(200);
@@ -69,7 +71,8 @@ pub struct ExpansionTile {
     leading: Option<Widget>,
     trailing: Option<Widget>,
     children: Vec<Widget>,
-    controller: ExpansionTileController,
+    controller: Option<ExpansionTileController>,
+    initially_expanded: bool,
     on_expansion_changed: Option<Rc<dyn Fn(bool)>>,
     tile_padding: Option<EdgeInsets>,
     children_padding: EdgeInsets,
@@ -89,7 +92,8 @@ impl ExpansionTile {
             leading: None,
             trailing: None,
             children: Vec::new(),
-            controller: ExpansionTileController::new(),
+            controller: None,
+            initially_expanded: false,
             on_expansion_changed: None,
             tile_padding: None,
             children_padding: EdgeInsets::zero(),
@@ -133,17 +137,14 @@ impl ExpansionTile {
 
     #[must_use]
     pub fn controller(mut self, controller: ExpansionTileController) -> Self {
-        let expanded = self.controller.is_expanded();
-        self.controller = controller;
-        if expanded {
-            self.controller.expanded.set(true);
-        }
+        self.controller = Some(controller);
         self
     }
 
+    /// Whether the tile starts expanded. Later changes have no effect.
     #[must_use]
-    pub fn initially_expanded(self, expanded: bool) -> Self {
-        self.controller.expanded.set(expanded);
+    pub fn initially_expanded(mut self, expanded: bool) -> Self {
+        self.initially_expanded = expanded;
         self
     }
 
@@ -196,71 +197,135 @@ impl ExpansionTile {
     }
 }
 
+/// `_ExpansionTileState`: what outlives a rebuild around the tile.
+struct ExpansionTileState {
+    controller: ExpansionTileController,
+    /// 0 while collapsed and 1 while expanded.
+    animation: AnimationController,
+}
+
 impl From<ExpansionTile> for Widget {
     fn from(tile: ExpansionTile) -> Self {
-        *tile.controller.on_change.borrow_mut() = tile.on_expansion_changed.clone();
-        Widget::stateful_builder(tile.controller.revision.cell(), move |context| {
-            let theme = theme_of(context);
-            let scheme = &theme.core().color_scheme;
-            let expanded = tile.controller.is_expanded();
-            // `_ExpansionTileDefaultsM3`: icon `primary` when expanded,
-            // `onSurfaceVariant` when collapsed.
-            let icon_color = if expanded {
-                tile.icon_color.unwrap_or(scheme.primary)
-            } else {
-                tile.collapsed_icon_color
-                    .unwrap_or(scheme.on_surface_variant)
-            };
-            let trailing = tile.trailing.clone().unwrap_or_else(|| {
-                AnimatedRotation::new(
-                    if expanded { 0.5 } else { 0. },
-                    EXPAND_DURATION,
-                    Icon::new(Icons::EXPAND_MORE).brush(icon_color),
-                )
-                .into()
-            });
-            let mut list_tile = ListTile::new(tile.title.clone()).trailing(trailing);
-            if let Some(subtitle) = &tile.subtitle {
-                list_tile = list_tile.subtitle(subtitle.clone());
-            }
-            if let Some(leading) = &tile.leading {
-                list_tile = list_tile.leading(leading.clone());
-            }
-            if let Some(padding) = tile.tile_padding {
-                list_tile = list_tile.content_padding(padding);
-            }
+        let init = {
             let controller = tile.controller.clone();
-            let header: Widget = GestureDetector::new(list_tile)
-                .on_tap(move || controller.toggle())
-                .into();
-            let mut column = vec![header];
-            if expanded {
-                column.push(
-                    Container::new()
-                        .padding(tile.children_padding)
-                        .child(
-                            Column::new(tile.children.clone())
-                                .main_axis_size(MainAxisSize::Min)
-                                .cross_axis_alignment(tile.expanded_cross_axis_alignment),
-                        )
-                        .into(),
-                );
+            let initially_expanded = tile.initially_expanded;
+            move || {
+                let controller = controller.clone().unwrap_or_default();
+                if initially_expanded {
+                    controller.expanded.set(true);
+                }
+                let animation = AnimationController::new(EXPAND_DURATION);
+                if controller.is_expanded() {
+                    animation.set_value(1.);
+                }
+                ExpansionTileState {
+                    controller,
+                    animation,
+                }
             }
-            let background = if expanded {
-                tile.background_color
-            } else {
-                tile.collapsed_background_color
-            };
-            let mut container = Container::new().child(
+        };
+        let tile = Rc::new(tile);
+        Widget::with_mounted_value(init, move |state, _| {
+            let controller = tile
+                .controller
+                .clone()
+                .unwrap_or_else(|| state.controller.clone());
+            *controller.on_change.borrow_mut() = tile.on_expansion_changed.clone();
+            let (tile, animation) = (tile.clone(), state.animation.clone());
+            Widget::stateful_builder(controller.revision.cell(), move |_| {
+                let expanding = matches!(
+                    animation.status(),
+                    AnimationStatus::Forward | AnimationStatus::Completed
+                );
+                match (controller.is_expanded(), expanding) {
+                    (true, false) => drop(animation.forward_on_next_tick()),
+                    (false, true) => drop(animation.reverse_on_next_tick()),
+                    _ => {}
+                }
+                let (tile, controller) = (tile.clone(), controller.clone());
+                let progress = animation.clone();
+                AnimatedBuilder::new(animation.clone(), move |context, _| {
+                    tile.build(&controller, progress.value(), context)
+                })
+                .into()
+            })
+        })
+    }
+}
+
+impl ExpansionTile {
+    /// `_buildChildren`, `progress` of the way from collapsed to expanded.
+    fn build(
+        &self,
+        controller: &ExpansionTileController,
+        progress: f32,
+        context: &BuildContext<'_>,
+    ) -> Widget {
+        let theme = theme_of(context);
+        let scheme = &theme.core().color_scheme;
+        let eased_in = Curve::EaseIn.apply(progress);
+        let eased_out = Curve::EaseOut.apply(progress);
+        // `_ExpansionTileDefaultsM3`: icon `primary` when expanded,
+        // `onSurfaceVariant` when collapsed.
+        let icon_color = self
+            .collapsed_icon_color
+            .unwrap_or(scheme.on_surface_variant)
+            .lerp(&self.icon_color.unwrap_or(scheme.primary), eased_in);
+        let trailing = self.trailing.clone().unwrap_or_else(|| {
+            Transform::rotation(
+                eased_in * std::f32::consts::PI,
+                Icon::new(Icons::EXPAND_MORE).brush(icon_color),
+            )
+            .into()
+        });
+        let toggled = controller.clone();
+        let mut list_tile = ListTile::new(self.title.clone())
+            .trailing(trailing)
+            .on_tap(move || toggled.toggle());
+        if let Some(subtitle) = &self.subtitle {
+            list_tile = list_tile.subtitle(subtitle.clone());
+        }
+        if let Some(leading) = &self.leading {
+            list_tile = list_tile.leading(leading.clone());
+        }
+        if let Some(padding) = self.tile_padding {
+            list_tile = list_tile.content_padding(padding);
+        }
+        let mut column = vec![Widget::from(list_tile)];
+        if controller.is_expanded() || progress > 0. {
+            let children = Container::new().padding(self.children_padding).child(
+                Column::new(self.children.clone())
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(self.expanded_cross_axis_alignment),
+            );
+            column.push(
+                ClipRect::new(Align::new(Alignment::CENTER, children).height_factor(eased_in))
+                    .into(),
+            );
+        }
+        let background = |color: Option<Color>| color.unwrap_or(Color::TRANSPARENT);
+        let divider = theme.colors().divider_color;
+        let line = BorderSide::solid(alpha(divider, 0.).lerp(&divider, eased_out), 1.);
+        Container::new()
+            .decoration(
+                BoxDecoration::new()
+                    .color(
+                        background(self.collapsed_background_color)
+                            .lerp(&background(self.background_color), eased_out),
+                    )
+                    .border(Border::only(
+                        line,
+                        BorderSide::none(),
+                        line,
+                        BorderSide::none(),
+                    )),
+            )
+            .child(
                 Column::new(column)
                     .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Stretch),
-            );
-            if let Some(color) = background {
-                container = container.color(color);
-            }
-            container.into()
-        })
+            )
+            .into()
     }
 }
 
@@ -375,9 +440,6 @@ impl From<ExpansionPanelList> for Widget {
             let count = list.children.len();
             for (index, panel) in list.children.iter().enumerate() {
                 let expanded = panel.is_expanded;
-                if expanded && index > 0 {
-                    items.push(SizedBox::new().height(PANEL_GAP).into());
-                }
                 let toggle = list
                     .expansion_callback
                     .clone()
@@ -430,12 +492,29 @@ impl From<ExpansionPanelList> for Widget {
                     }
                     _ => header,
                 };
-                let mut body = vec![header];
-                if expanded {
-                    body.push(panel.body.clone());
-                }
+                let body = AnimatedCrossFade::new(
+                    SizedBox::new().height(0.),
+                    panel.body.clone(),
+                    if expanded {
+                        CrossFadeState::ShowSecond
+                    } else {
+                        CrossFadeState::ShowFirst
+                    },
+                    EXPAND_DURATION,
+                )
+                .first_curve(Curve::Interval {
+                    begin: 0.,
+                    end: 0.6,
+                    curve: &Curve::FastOutSlowIn,
+                })
+                .second_curve(Curve::Interval {
+                    begin: 0.4,
+                    end: 1.,
+                    curve: &Curve::FastOutSlowIn,
+                })
+                .size_curve(Curve::FastOutSlowIn);
                 let mut panel_widget = Container::new().child(
-                    Column::new(body)
+                    Column::new([header, body.into()])
                         .main_axis_size(MainAxisSize::Min)
                         .cross_axis_alignment(CrossAxisAlignment::Stretch),
                 );
@@ -443,19 +522,23 @@ impl From<ExpansionPanelList> for Widget {
                     panel_widget = panel_widget.color(color);
                 }
                 items.push(panel_widget.into());
-                let next_expanded = list
-                    .children
-                    .get(index + 1)
-                    .is_some_and(|next| next.is_expanded);
-                if expanded && index + 1 < count {
-                    items.push(SizedBox::new().height(PANEL_GAP).into());
-                } else if index + 1 < count && !next_expanded {
-                    let mut divider = Divider::new().height(1.);
-                    if let Some(color) = list.divider_color {
-                        divider = divider.color(color);
-                    }
-                    items.push(divider.into());
+                if index + 1 == count {
+                    continue;
                 }
+                // `MergeableMaterial`: a gap on both sides of an expanded
+                // panel, a divider between two collapsed ones.
+                let apart = expanded || list.children[index + 1].is_expanded;
+                items.push(
+                    AnimatedContainer::new(EXPAND_DURATION)
+                        .curve(Curve::FastOutSlowIn)
+                        .height(if apart { PANEL_GAP } else { 1. })
+                        .color(if apart {
+                            Color::TRANSPARENT
+                        } else {
+                            list.divider_color.unwrap_or(theme.colors().divider_color)
+                        })
+                        .into(),
+                );
             }
             crate::Material::new(
                 Column::new(items)

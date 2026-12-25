@@ -9,14 +9,18 @@ use std::{
     cell::{Cell, RefCell},
     fmt,
     rc::Rc,
+    time::Duration,
 };
 
-use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize};
-use incular_core::Color;
+use incular_animation::{AnimationController, Curve};
+use incular_config::{Clip, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize};
+use incular_core::{Color, Lerp, Offset, Size};
+use incular_rendering::{Canvas, DisplayList, Paint};
 use incular_widgets::{
-    Alignment, Border, BorderRadius, BorderSide, BoxDecoration, BoxShape, Center, Column,
-    Container, Expanded, GestureDetector, Icon, ListView, Positioned, Row, SizedBox, Stack, Text,
-    Widget,
+    Alignment, AnimatedBuilder, Border, BorderRadius, BorderSide, BoxDecoration, BoxShape,
+    BuildContext, Center, ClipOval, Column, Container, CustomPaint, CustomPainter,
+    ExcludeSemantics, Expanded, GestureDetector, Icon, ListView, Positioned, Row, Semantics,
+    SizedBox, Stack, Text, Widget,
 };
 
 use super::{Revision, theme_of};
@@ -1178,15 +1182,164 @@ enum TimeMode {
     Minute,
 }
 
+/// Where the hand of the dial points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Hand {
+    /// Turns clockwise from twelve o'clock.
+    turn: f32,
+    /// 1 at the outer ring of labels and 0 at the inner one.
+    reach: f32,
+}
+
+impl Hand {
+    /// The hand's end, from the top left of the dial.
+    fn end(self) -> Offset {
+        ring_position(
+            self.turn,
+            DIAL_LABEL_RADIUS - (1. - self.reach) * DIAL_RING_GAP,
+        )
+    }
+
+    /// The same direction, turned the short way round from `from`.
+    fn near(self, from: Self) -> Self {
+        let turned = self.turn - from.turn;
+        Self {
+            turn: from.turn + turned - turned.round(),
+            ..self
+        }
+    }
+}
+
+/// A point `radius` from the center of the dial, from its top left.
+fn ring_position(turn: f32, radius: f32) -> Offset {
+    let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+    Offset::new(DIAL_SIZE / 2. + radius * sin, DIAL_SIZE / 2. - radius * cos)
+}
+
 struct TimeState {
     time: Cell<TimeOfDay>,
     mode: Cell<TimeMode>,
+    use_24: Cell<bool>,
+    /// The hand moves from the first to the second as `motion` runs.
+    hands: Cell<(Hand, Hand)>,
+    motion: AnimationController,
     revision: Revision,
 }
 
-/// `_kTimePickerDialSize` and number layout radii for Material 3.
+impl TimeState {
+    fn new(dialog: &TimePickerDialog) -> Self {
+        let resting = Hand {
+            turn: 0.,
+            reach: 1.,
+        };
+        let state = Self {
+            time: Cell::new(dialog.initial_time),
+            mode: Cell::new(TimeMode::Hour),
+            use_24: Cell::new(dialog.always_use_24_hour_format),
+            hands: Cell::new((resting, resting)),
+            motion: AnimationController::new(DIAL_ANIMATION),
+            revision: Revision::default(),
+        };
+        let hand = state.hand_at_time();
+        state.hands.set((hand, hand));
+        state
+    }
+
+    /// `_getThetaForTime` and `_getRadiusForTime`.
+    fn hand_at_time(&self) -> Hand {
+        let time = self.time.get();
+        match self.mode.get() {
+            TimeMode::Hour => Hand {
+                turn: (time.hour % 12) as f32 / 12.,
+                reach: if self.use_24.get() && time.hour >= 12 {
+                    0.
+                } else {
+                    1.
+                },
+            },
+            TimeMode::Minute => Hand {
+                turn: time.minute as f32 / 60.,
+                reach: 1.,
+            },
+        }
+    }
+
+    /// The hand at this moment.
+    fn hand(&self) -> Hand {
+        let (from, to) = self.hands.get();
+        let progress = Curve::FastOutSlowIn.apply(self.motion.value());
+        Hand {
+            turn: from.turn.lerp(&to.turn, progress),
+            reach: from.reach.lerp(&to.reach, progress),
+        }
+    }
+
+    /// `_animateTo`: turns the hand to the time.
+    fn turn_hand(&self) {
+        let from = self.hand();
+        let to = self.hand_at_time().near(from);
+        self.motion.set_value(0.);
+        self.hands.set((from, to));
+        if from != to {
+            drop(self.motion.forward_on_next_tick());
+        }
+    }
+
+    fn show(&self, mode: TimeMode) {
+        self.mode.set(mode);
+        self.turn_hand();
+        self.revision.bump();
+    }
+
+    /// `_updateThetaForPan`: the hand and the time follow a pointer. A tap
+    /// picks the nearest label, a drag any minute.
+    fn point_at(&self, position: Offset, tapped: bool) {
+        let center = Offset::new(DIAL_SIZE / 2., DIAL_SIZE / 2.);
+        let from_center = position - center;
+        let turn = from_center.x.atan2(-from_center.y) / std::f32::consts::TAU;
+        let time = self.time.get();
+        let double_ring = self.use_24.get() && self.mode.get() == TimeMode::Hour;
+        let reach = if double_ring {
+            let inner = DIAL_LABEL_RADIUS - DIAL_RING_GAP;
+            ((from_center.x.hypot(from_center.y) - inner) / DIAL_RING_GAP).clamp(0., 1.)
+        } else {
+            1.
+        };
+        let steps = |count: f32| (turn.rem_euclid(1.) * count).round() as u32 % count as u32;
+        self.time.set(match self.mode.get() {
+            TimeMode::Hour => {
+                let afternoon = if double_ring {
+                    reach < 0.5
+                } else {
+                    time.period() == DayPeriod::Pm
+                };
+                time.replacing(Some(steps(12.) + if afternoon { 12 } else { 0 }), None)
+            }
+            TimeMode::Minute if tapped => time.replacing(None, Some(steps(12.) * 5)),
+            TimeMode::Minute => time.replacing(None, Some(steps(60.))),
+        });
+        let hand = Hand { turn, reach }.near(self.hand());
+        self.motion.set_value(0.);
+        self.hands.set((hand, hand));
+        self.revision.bump();
+    }
+
+    /// The pointer let go: the hand settles on the time, and after an hour the
+    /// dial goes on to the minutes.
+    fn settle(&self) {
+        self.show(TimeMode::Minute);
+    }
+}
+
 const DIAL_SIZE: f32 = 256.;
+/// The disc at the end of the hand, and the room for a label.
 const DIAL_LABEL_SIZE: f32 = 48.;
+/// The dial's radius less `_TimePickerDefaultsM3.dialPadding`.
+const DIAL_LABEL_RADIUS: f32 = DIAL_SIZE / 2. - 28.;
+/// `_kTimePickerInnerDialOffset`.
+const DIAL_RING_GAP: f32 = 28.;
+/// `_kDialAnimateDuration`.
+const DIAL_ANIMATION: Duration = Duration::from_millis(200);
 
 impl TimePickerDialog {
     #[must_use]
@@ -1231,273 +1384,320 @@ impl TimePickerDialog {
 
 impl From<TimePickerDialog> for Widget {
     fn from(dialog: TimePickerDialog) -> Self {
-        let state = Rc::new(TimeState {
-            time: Cell::new(dialog.initial_time),
-            mode: Cell::new(TimeMode::Hour),
-            revision: Revision::default(),
-        });
         let dialog = Rc::new(dialog);
-        Widget::stateful_builder(state.revision.cell(), move |context| {
-            let theme = theme_of(context);
-            let scheme = theme.core().color_scheme;
-            let text = &theme.core().text_theme;
-            let time = state.time.get();
-            let mode = state.mode.get();
-            let use_24 = dialog.always_use_24_hour_format;
-
-            // `_HourMinuteControl`: 96x80, radius 8; the selected one uses
-            // `primaryContainer`.
-            let control = |label: String, active: bool, target: TimeMode| -> Widget {
-                let state = state.clone();
-                let (background, foreground) = if active {
-                    (scheme.primary_container, scheme.on_primary_container)
-                } else {
-                    (scheme.surface_container_highest, scheme.on_surface)
-                };
-                GestureDetector::new(
-                    Container::new()
-                        .width(96.)
-                        .height(80.)
-                        .decoration(
-                            BoxDecoration::new()
-                                .color(background)
-                                .border_radius(BorderRadius::circular(8.)),
-                        )
-                        .child(Center::new(
-                            Text::new(label)
-                                .style(text.display_large.clone())
-                                .color(foreground),
-                        )),
-                )
-                .on_tap(move || {
-                    state.mode.set(target);
-                    state.revision.bump();
-                })
-                .into()
-            };
-            let hour_label = if use_24 {
-                format!("{:02}", time.hour)
-            } else {
-                time.hour_of_period().to_string()
-            };
-            let mut fields = vec![
-                control(hour_label, mode == TimeMode::Hour, TimeMode::Hour),
-                SizedBox::new()
-                    .width(24.)
-                    .child(Center::new(
-                        Text::new(":")
-                            .style(text.display_large.clone())
-                            .color(scheme.on_surface),
-                    ))
-                    .into(),
-                control(
-                    format!("{:02}", time.minute),
-                    mode == TimeMode::Minute,
-                    TimeMode::Minute,
-                ),
-            ];
-            if !use_24 {
-                // `_DayPeriodControl`: a 52x80 outlined pair; the selected
-                // half uses `tertiaryContainer`.
-                let period = |label: &str, value: DayPeriod| -> Widget {
-                    let selected = time.period() == value;
-                    let state = state.clone();
-                    let mut cell = Container::new().height(40.).child(Center::new(
-                        Text::new(label)
-                            .style(text.title_medium.clone())
-                            .color(if selected {
-                                scheme.on_tertiary_container
-                            } else {
-                                scheme.on_surface_variant
-                            }),
-                    ));
-                    if selected {
-                        cell = cell.color(scheme.tertiary_container);
-                    }
-                    GestureDetector::new(cell)
-                        .on_tap(move || {
-                            let time = state.time.get();
-                            if time.period() != value {
-                                state
-                                    .time
-                                    .set(TimeOfDay::new((time.hour + 12) % 24, time.minute));
-                                state.revision.bump();
-                            }
-                        })
-                        .into()
-                };
-                fields.push(SizedBox::new().width(12.).into());
-                fields.push(
-                    Container::new()
-                        .width(52.)
-                        .height(80.)
-                        .decoration(
-                            BoxDecoration::new()
-                                .border(Border::all(BorderSide::solid(scheme.outline, 1.)))
-                                .border_radius(BorderRadius::circular(8.)),
-                        )
-                        .child(Column::new([
-                            period("AM", DayPeriod::Am),
-                            period("PM", DayPeriod::Pm),
-                        ]))
-                        .into(),
-                );
-            }
-            let fields: Widget = Row::new(fields)
-                .main_axis_alignment(MainAxisAlignment::Center)
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .into();
-
-            let mut body = vec![
-                Widget::from(
-                    Container::new()
-                        .padding(EdgeInsets::only(24., 24., 24., 20.))
-                        .child(
-                            Text::new(dialog.help_text.clone())
-                                .style(text.label_medium.clone())
-                                .color(scheme.on_surface_variant),
-                        ),
-                ),
-                fields,
-            ];
-            if !matches!(
-                dialog.entry_mode,
-                TimePickerEntryMode::Input | TimePickerEntryMode::InputOnly
-            ) {
-                body.push(SizedBox::new().height(36.).into());
-                body.push(Center::new(dial(&state, use_24, &scheme, text)).into());
-            }
-            let on_cancel = dialog.on_cancel.clone().unwrap_or_else(|| Rc::new(|| {}));
-            let on_confirm = {
-                let (dialog, state) = (dialog.clone(), state.clone());
-                Rc::new(move || {
-                    if let Some(callback) = &dialog.on_confirm {
-                        callback(state.time.get());
-                    }
-                }) as Rc<dyn Fn()>
-            };
-            body.push(SizedBox::new().height(24.).into());
-            body.push(picker_actions(
-                &dialog.cancel_text,
-                &dialog.confirm_text,
-                on_cancel,
-                on_confirm,
-            ));
-            picker_dialog(
-                &theme,
-                328.,
-                Column::new(body)
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                    .into(),
-            )
+        let init = {
+            let dialog = dialog.clone();
+            move || Rc::new(TimeState::new(&dialog))
+        };
+        Widget::with_mounted_value(init, move |state, _| {
+            state.use_24.set(dialog.always_use_24_hour_format);
+            let (state, dialog) = (state.clone(), dialog.clone());
+            Widget::stateful_builder(state.revision.cell(), move |context| {
+                dialog.build(&state, context)
+            })
         })
     }
 }
 
-/// `_Dial`: twelve labels on a circle; the selected one sits on a primary
-/// disc.
-fn dial(
-    state: &Rc<TimeState>,
-    use_24: bool,
-    scheme: &crate::ColorScheme,
-    text: &crate::TextTheme,
-) -> Widget {
-    let time = state.time.get();
-    let mode = state.mode.get();
-    let radius = DIAL_SIZE / 2.;
-    let label_radius = radius - DIAL_LABEL_SIZE / 2. - 4.;
-    let mut children: Vec<Widget> = Vec::with_capacity(13);
-    children.push(
-        Container::new()
-            .width(DIAL_SIZE)
-            .height(DIAL_SIZE)
-            .decoration(
-                BoxDecoration::new()
-                    .shape(BoxShape::Circle)
-                    .color(scheme.surface_container_highest),
+impl TimePickerDialog {
+    fn build(self: &Rc<Self>, state: &Rc<TimeState>, context: &BuildContext<'_>) -> Widget {
+        let dialog = self;
+        let theme = theme_of(context);
+        let scheme = theme.core().color_scheme;
+        let text = &theme.core().text_theme;
+        let time = state.time.get();
+        let mode = state.mode.get();
+        let use_24 = dialog.always_use_24_hour_format;
+
+        // `_HourMinuteControl`: 96x80, radius 8; the selected one uses
+        // `primaryContainer`.
+        let control = |label: String, active: bool, target: TimeMode| -> Widget {
+            let state = state.clone();
+            let (background, foreground) = if active {
+                (scheme.primary_container, scheme.on_primary_container)
+            } else {
+                (scheme.surface_container_highest, scheme.on_surface)
+            };
+            GestureDetector::new(
+                Container::new()
+                    .width(96.)
+                    .height(80.)
+                    .decoration(
+                        BoxDecoration::new()
+                            .color(background)
+                            .border_radius(BorderRadius::circular(8.)),
+                    )
+                    .child(Center::new(
+                        Text::new(label)
+                            .style(text.display_large.clone())
+                            .color(foreground),
+                    )),
             )
-            .into(),
-    );
-    for index in 0..12_u32 {
-        let (label, value, selected) = match mode {
-            TimeMode::Hour => {
-                let shown = if index == 0 { 12 } else { index };
-                let hour = if use_24 {
-                    // The 24-hour dial's outer ring (0, 13–23 are reached by
-                    // toggling the period).
-                    if time.hour >= 12 {
-                        if index == 0 { 0 } else { index + 12 }
-                    } else {
-                        index
-                    }
-                } else if time.period() == DayPeriod::Pm {
-                    index + 12
-                } else {
-                    index
-                };
-                let label = if use_24 {
-                    format!("{hour:02}")
-                } else {
-                    shown.to_string()
-                };
-                (label, hour, time.hour == hour)
-            }
-            TimeMode::Minute => {
-                let minute = index * 5;
-                (format!("{minute:02}"), minute, time.minute == minute)
-            }
+            .on_tap(move || state.show(target))
+            .into()
         };
-        // Twelve o'clock at the top, clockwise.
-        let angle = std::f32::consts::TAU * index as f32 / 12. - std::f32::consts::FRAC_PI_2;
-        let x = radius + label_radius * angle.cos() - DIAL_LABEL_SIZE / 2.;
-        let y = radius + label_radius * angle.sin() - DIAL_LABEL_SIZE / 2.;
-        let mut decoration = BoxDecoration::new().shape(BoxShape::Circle);
-        if selected {
-            decoration = decoration.color(scheme.primary);
-        }
-        let state = state.clone();
-        children.push(
-            Positioned::new(
-                GestureDetector::new(
-                    Container::new()
-                        .width(DIAL_LABEL_SIZE)
-                        .height(DIAL_LABEL_SIZE)
-                        .decoration(decoration)
-                        .child(Center::new(
-                            Text::new(label)
-                                .style(text.body_large.clone())
-                                .color(if selected {
-                                    scheme.on_primary
-                                } else {
-                                    scheme.on_surface
-                                }),
-                        )),
-                )
-                .on_tap(move || {
-                    let time = state.time.get();
-                    match mode {
-                        TimeMode::Hour => {
-                            state.time.set(time.replacing(Some(value), None));
-                            // Flutter moves on to the minutes after an hour
-                            // is chosen.
-                            state.mode.set(TimeMode::Minute);
+        let hour_label = if use_24 {
+            format!("{:02}", time.hour)
+        } else {
+            time.hour_of_period().to_string()
+        };
+        let mut fields = vec![
+            control(hour_label, mode == TimeMode::Hour, TimeMode::Hour),
+            SizedBox::new()
+                .width(24.)
+                .child(Center::new(
+                    Text::new(":")
+                        .style(text.display_large.clone())
+                        .color(scheme.on_surface),
+                ))
+                .into(),
+            control(
+                format!("{:02}", time.minute),
+                mode == TimeMode::Minute,
+                TimeMode::Minute,
+            ),
+        ];
+        if !use_24 {
+            // `_DayPeriodControl`: a 52x80 outlined pair; the selected
+            // half uses `tertiaryContainer`.
+            let period = |label: &str, value: DayPeriod| -> Widget {
+                let selected = time.period() == value;
+                let state = state.clone();
+                let mut cell = Container::new().height(40.).child(Center::new(
+                    Text::new(label)
+                        .style(text.title_medium.clone())
+                        .color(if selected {
+                            scheme.on_tertiary_container
+                        } else {
+                            scheme.on_surface_variant
+                        }),
+                ));
+                if selected {
+                    cell = cell.color(scheme.tertiary_container);
+                }
+                GestureDetector::new(cell)
+                    .on_tap(move || {
+                        let time = state.time.get();
+                        if time.period() != value {
+                            state
+                                .time
+                                .set(TimeOfDay::new((time.hour + 12) % 24, time.minute));
+                            state.turn_hand();
+                            state.revision.bump();
                         }
-                        TimeMode::Minute => state.time.set(time.replacing(None, Some(value))),
-                    }
-                    state.revision.bump();
-                }),
-            )
-            .left(x)
-            .top(y)
-            .into(),
-        );
+                    })
+                    .into()
+            };
+            fields.push(SizedBox::new().width(12.).into());
+            fields.push(
+                Container::new()
+                    .width(52.)
+                    .height(80.)
+                    .decoration(
+                        BoxDecoration::new()
+                            .border(Border::all(BorderSide::solid(scheme.outline, 1.)))
+                            .border_radius(BorderRadius::circular(8.)),
+                    )
+                    .child(Column::new([
+                        period("AM", DayPeriod::Am),
+                        period("PM", DayPeriod::Pm),
+                    ]))
+                    .into(),
+            );
+        }
+        let fields: Widget = Row::new(fields)
+            .main_axis_alignment(MainAxisAlignment::Center)
+            .cross_axis_alignment(CrossAxisAlignment::Center)
+            .into();
+
+        let mut body = vec![
+            Widget::from(
+                Container::new()
+                    .padding(EdgeInsets::only(24., 24., 24., 20.))
+                    .child(
+                        Text::new(dialog.help_text.clone())
+                            .style(text.label_medium.clone())
+                            .color(scheme.on_surface_variant),
+                    ),
+            ),
+            fields,
+        ];
+        if !matches!(
+            dialog.entry_mode,
+            TimePickerEntryMode::Input | TimePickerEntryMode::InputOnly
+        ) {
+            body.push(SizedBox::new().height(36.).into());
+            body.push(Center::new(dial(state, &scheme, text)).into());
+        }
+        let on_cancel = dialog.on_cancel.clone().unwrap_or_else(|| Rc::new(|| {}));
+        let on_confirm = {
+            let (dialog, state) = (dialog.clone(), state.clone());
+            Rc::new(move || {
+                if let Some(callback) = &dialog.on_confirm {
+                    callback(state.time.get());
+                }
+            }) as Rc<dyn Fn()>
+        };
+        body.push(SizedBox::new().height(24.).into());
+        body.push(picker_actions(
+            &dialog.cancel_text,
+            &dialog.confirm_text,
+            on_cancel,
+            on_confirm,
+        ));
+        picker_dialog(
+            &theme,
+            328.,
+            Column::new(body)
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .into(),
+        )
     }
-    SizedBox::new()
-        .width(DIAL_SIZE)
-        .height(DIAL_SIZE)
-        .child(Stack::new(children))
+}
+
+/// `_Dial`: the labels on a disc, and a hand that turns to the time. Taps
+/// and drags move it.
+fn dial(state: &Rc<TimeState>, scheme: &crate::ColorScheme, text: &crate::TextTheme) -> Widget {
+    let mode = state.mode.get();
+    let time = state.time.get();
+    let use_24 = state.use_24.get();
+    // Each label with its center and whether it is the time's.
+    let labels: Rc<[(String, Offset, bool)]> = match mode {
+        TimeMode::Hour => (0..if use_24 { 24 } else { 12 })
+            .map(|hour| {
+                let label = match (use_24, hour) {
+                    (true, _) => format!("{hour:02}"),
+                    (false, 0) => "12".to_owned(),
+                    (false, _) => hour.to_string(),
+                };
+                let inner = if hour >= 12 { DIAL_RING_GAP } else { 0. };
+                let center = ring_position(hour as f32 / 12., DIAL_LABEL_RADIUS - inner);
+                let chosen = time.hour % if use_24 { 24 } else { 12 } == hour;
+                (label, center, chosen)
+            })
+            .collect(),
+        TimeMode::Minute => (0..12)
+            .map(|index| {
+                let minute = index * 5;
+                let center = ring_position(index as f32 / 12., DIAL_LABEL_RADIUS);
+                (format!("{minute:02}"), center, time.minute == minute)
+            })
+            .collect(),
+    };
+    let half = Offset::new(DIAL_LABEL_SIZE / 2., DIAL_LABEL_SIZE / 2.);
+    let place = |child: Widget, at: Offset| -> Widget {
+        Positioned::new(SizedBox::square(DIAL_LABEL_SIZE).child(child))
+            .left(at.x)
+            .top(at.y)
+            .into()
+    };
+    let style = text.body_large.clone();
+    let label = {
+        let style = style.clone();
+        move |label: &str, color: Color| -> Widget {
+            Center::new(Text::new(label).style(style.clone()).color(color)).into()
+        }
+    };
+    let ink = scheme.on_surface;
+    let resting = Stack::new(labels.iter().map(|(name, center, chosen)| {
+        let state = state.clone();
+        let at = *center;
+        place(
+            Semantics::new(label(name, ink))
+                .selected(*chosen)
+                .on_tap(move || {
+                    state.point_at(at, true);
+                    state.settle();
+                })
+                .into(),
+            at - half,
+        )
+    }));
+
+    let hands = state.clone();
+    let colors = (
+        scheme.surface_container_highest,
+        scheme.primary,
+        scheme.surface,
+    );
+    let chosen_ink = scheme.on_primary;
+    let face = AnimatedBuilder::new(state.motion.clone(), move |_, resting| {
+        let hand = hands.hand();
+        let corner = hand.end() - half;
+        // The labels again in the hand's own color, cut to the disc.
+        let covered = labels
+            .iter()
+            .map(|(name, center, _)| (name, *center - half - corner))
+            .filter(|(_, at)| at.x.hypot(at.y) < DIAL_LABEL_SIZE)
+            .map(|(name, at)| place(label(name, chosen_ink), at));
+        let disc = ExcludeSemantics::new(ClipOval::new(
+            Stack::new(covered.collect::<Vec<_>>()).clip_behavior(Clip::None),
+        ));
+        CustomPaint::new(Size::new(DIAL_SIZE, DIAL_SIZE), DisplayList::default())
+            .painter(DialPainter {
+                end: hand.end(),
+                between_labels: {
+                    let step = (hand.turn * 12.).rem_euclid(1.) * std::f32::consts::TAU / 12.;
+                    step > 0.1 && step < 0.45
+                },
+                colors,
+            })
+            .child(Stack::new([
+                resting.expect("the dial has labels"),
+                place(disc.into(), corner),
+            ]))
+            .into()
+    })
+    .child(resting);
+
+    let gesture = |act: fn(&TimeState, Offset)| {
+        let state = state.clone();
+        move |position| act(&state, position)
+    };
+    let tap = gesture(|state, position| {
+        state.point_at(position, true);
+        state.settle();
+    });
+    let start = gesture(|state, position| state.point_at(position, false));
+    let follow = gesture(|state, position| state.point_at(position, false));
+    let end = state.clone();
+    GestureDetector::new(SizedBox::square(DIAL_SIZE).child(face))
+        .on_tap_up(move |details| tap(details.local_position))
+        .on_pan_start(move |details| start(details.local_position))
+        .on_pan_update(move |details| follow(details.local_position))
+        .on_pan_end(move |_| end.settle())
         .into()
+}
+
+/// `_DialPainter`: the disc of the dial and the hand on it.
+#[derive(PartialEq)]
+struct DialPainter {
+    end: Offset,
+    between_labels: bool,
+    /// The dial, the hand and the dot at the hand's end.
+    colors: (Color, Color, Color),
+}
+
+impl CustomPainter for DialPainter {
+    fn paint(&self, size: Size) -> DisplayList {
+        let center = Offset::new(size.width / 2., size.height / 2.);
+        let (face, hand, dot) = self.colors;
+        let fill = |color| Paint::new().color(color);
+        let mut canvas = Canvas::default();
+        canvas.draw_circle(center, size.width / 2., &fill(face));
+        canvas.draw_circle(center, 4., &fill(hand));
+        canvas.draw_circle(self.end, DIAL_LABEL_SIZE / 2., &fill(hand));
+        canvas.draw_line(center, self.end, &fill(hand).stroke().stroke_width(2.));
+        if self.between_labels {
+            canvas.draw_circle(self.end, 2., &fill(dot));
+        }
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self != old
+    }
 }
 
 /// Flutter's `showTimePicker`.

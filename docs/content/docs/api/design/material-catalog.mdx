@@ -89,7 +89,7 @@ fn main() {
 ## Structure
 
 - `Stepper` shows `Step`s vertically or horizontally (`StepperType`).
-- `ExpansionTile` is driven by an optional `ExpansionTileController`.
+- `ExpansionTile` keeps its own state unless it is driven by an optional `ExpansionTileController`.
   `ExpansionPanelList` shows a list of `ExpansionPanel`s.
 - `CarouselView` is a horizontally scrolling item strip with a
   `CarouselController`.
@@ -115,10 +115,7 @@ fn main() {
 
 ## Known differences from Flutter
 
-- `ExpansionTile` expands and collapses at once instead of animating its
-  size.
 - The `SearchAnchor` view opens below the anchor instead of covering it.
-- The time picker dial has no hand.
 - `AnimatedIcon` cross-fades two icons instead of morphing paths.
 - `CarouselView` items do not shrink at the edges.
 

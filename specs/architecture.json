@@ -546,6 +546,7 @@
       "owner": "Material presentation composed from controls and neutral widgets.",
       "support": "Curated subset; parity manifests record omissions.",
       "allowed_dependencies": [
+        "incular-animation",
         "incular-config",
         "incular-controls",
         "incular-core",
