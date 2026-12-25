@@ -1,5 +1,6 @@
 //! Material button style factories and variant defaults.
 
+use crate::material_theme::ColorScheme;
 use incular_config::{Alignment, EdgeInsets};
 use incular_controls::{
     ButtonLayerBuilder, ButtonStyle, ButtonVariant, ControlDensity, ControlState, SplashFactory,
@@ -398,6 +399,35 @@ impl ButtonKind {
         }
     }
 
+    /// The background and foreground of Flutter's defaults for this button:
+    /// `_ElevatedButtonDefaultsM3`, `_FilledTonalButtonDefaultsM3`,
+    /// `_OutlinedButtonDefaultsM3`, `_TextButtonDefaultsM3`,
+    /// `_IconButtonDefaultsM3` and `_FABDefaultsM3`. The rest come from the
+    /// button's variant.
+    pub(super) fn default_colors(
+        self,
+        scheme: &ColorScheme,
+        ambient_icon_color: Option<Color>,
+    ) -> (Option<Color>, Option<Color>) {
+        match self {
+            Self::Elevated => (Some(scheme.surface_container_low), Some(scheme.primary)),
+            Self::Filled => (None, None),
+            Self::FilledTonal => (
+                Some(scheme.secondary_container),
+                Some(scheme.on_secondary_container),
+            ),
+            Self::Outlined | Self::Text => (None, Some(scheme.primary)),
+            Self::Icon => (
+                None,
+                Some(ambient_icon_color.unwrap_or(scheme.on_surface_variant)),
+            ),
+            Self::Floating => (
+                Some(scheme.primary_container),
+                Some(scheme.on_primary_container),
+            ),
+        }
+    }
+
     pub(super) fn default_style(self) -> ButtonStyle {
         // Flutter's Material 3 button defaults (`_ElevatedButtonDefaultsM3`
         // and its siblings): at least 64x40, stadium-shaped, padded 24
@@ -413,6 +443,11 @@ impl ButtonKind {
             .alignment(Alignment::CENTER)
             .splash_factory(SplashFactory::Ripple);
 
+        // Those defaults size icons 18, too; icon and floating buttons keep
+        // the 24 px of the icon itself.
+        if !matches!(self, Self::Icon | Self::Floating) {
+            style = style.icon_size(18.0);
+        }
         match self {
             Self::Outlined => {}
             Self::Text => {

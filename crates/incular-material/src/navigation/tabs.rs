@@ -384,11 +384,12 @@ impl TabBar {
             .depend_on_shared::<crate::material_theme::NavigationComponentThemes>()
             .map(|themes| themes.tab_bar_theme.clone())
             .unwrap_or_default();
-        let primary = context
+        let scheme = |scheme: &crate::ColorScheme| (scheme.primary, scheme.on_surface_variant);
+        let (primary, on_surface_variant) = context
             .depend_on_shared::<crate::material_theme::CoreThemeData>()
             .map_or_else(
-                || ThemeData::light().core().color_scheme.primary,
-                |core| core.color_scheme.primary,
+                || scheme(&ThemeData::light().core().color_scheme),
+                |core| scheme(&core.color_scheme),
             );
         let selected = self
             .controller
@@ -438,7 +439,14 @@ impl TabBar {
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .into();
             }
-            let mut button = crate::TextButton::with_child(content);
+            // `_TabsPrimaryDefaultsM3`: primary, or onSurfaceVariant while
+            // unselected.
+            let color = label_color.unwrap_or(if is_selected {
+                primary
+            } else {
+                on_surface_variant
+            });
+            let mut button = super::destination_button(content, color);
             button = button.enabled(enabled);
             if enabled {
                 let controller = controller.clone();

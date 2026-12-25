@@ -11,10 +11,12 @@ use incular_controls::{
 };
 use incular_core::{Color, TextDirection};
 use incular_semantics::SemanticAction;
+use incular_text::TextStyle;
 use incular_widgets::internal::{ActionSurface, Expanded};
 use incular_widgets::{
-    Align, BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, GestureDetector,
-    HitTestBehavior, OverflowBox, Positioned, Row, Semantics, SizedBox, Stack, Text, Widget,
+    Align, BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, DefaultTextStyle,
+    GestureDetector, HitTestBehavior, IconTheme, OverflowBox, Positioned, Row, Semantics, SizedBox,
+    Stack, Text, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -896,12 +898,26 @@ impl TileRow {
             trailing,
             dense,
             padding,
-            selected: _,
+            selected,
             enabled,
             min_leading_width,
             horizontal_title_gap,
             title_alignment,
         } = self;
+        // `_ListTileDefaultsM3`: onSurface titles, onSurfaceVariant for the
+        // rest, all primary in a selected tile and faded in a disabled one.
+        let (title_color, color) = if !enabled {
+            (
+                theme.colors.disabled_foreground,
+                theme.colors.disabled_foreground,
+            )
+        } else if selected {
+            (theme.colors.accent, theme.colors.accent)
+        } else {
+            (theme.colors.foreground, theme.colors.foreground_muted)
+        };
+        let title: Widget =
+            DefaultTextStyle::new(TextStyle::new().color(title_color), title).merge();
         let title = if let Some(subtitle) = subtitle {
             Column::new([title, subtitle])
                 .main_axis_size(MainAxisSize::Min)
@@ -943,6 +959,11 @@ impl TileRow {
             .main_axis_size(MainAxisSize::Max)
             .alignment(title_alignment)
             .into();
+        let row = DefaultTextStyle::new(
+            TextStyle::new().color(color),
+            IconTheme::new(row).color(color),
+        )
+        .merge();
         Container::new()
             .padding(padding)
             .color(if !enabled {

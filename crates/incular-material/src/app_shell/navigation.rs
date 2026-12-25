@@ -1,5 +1,5 @@
-use crate::TextButton;
 use crate::material_theme::{ComponentThemeData, NavigationComponentThemes};
+use crate::navigation::destination_button;
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize};
 use incular_controls::{ButtonStyle, ControlTheme, current_control_theme};
 use incular_core::Color;
@@ -195,7 +195,7 @@ impl NavigationRail {
                     .unwrap_or(theme.colors.foreground_muted)
             };
             let content: Widget = if show_label {
-                let label = Text::new(item.label.clone()).color(label_color);
+                let label = Text::new(item.label.clone());
                 if self.extended {
                     Row::new([icon, label.into()])
                         .spacing(10.0)
@@ -205,7 +205,7 @@ impl NavigationRail {
                     // `_RailDestination` stacks the label (`labelMedium`,
                     // 12 px) under the icon; only an extended rail puts them
                     // side by side.
-                    let style = TextStyle::new().font_size(12.0).color(label_color);
+                    let style = TextStyle::new().font_size(12.0);
                     Column::new([icon, label.style(style).align(TextAlign::Center).into()])
                         .spacing(4.0)
                         .main_axis_size(MainAxisSize::Min)
@@ -215,7 +215,7 @@ impl NavigationRail {
             } else {
                 icon
             };
-            let mut button = TextButton::with_child(content).enabled(item.enabled);
+            let mut button = destination_button(content, label_color).enabled(item.enabled);
             if !self.extended {
                 // The label may use the width between the rail's insets.
                 button = button.style(ButtonStyle::new().padding(EdgeInsets::symmetric(0.0, 8.0)));
@@ -457,14 +457,11 @@ impl NavigationDrawer {
                     .or(inherited.unselected_item_color)
                     .unwrap_or(theme.colors.foreground_muted)
             };
-            let content: Widget = Row::new([
-                icon,
-                Text::new(item.label.clone()).color(label_color).into(),
-            ])
-            .spacing(12.0)
-            .cross_axis_alignment(CrossAxisAlignment::Center)
-            .into();
-            let mut button = TextButton::with_child(content).enabled(item.enabled);
+            let content: Widget = Row::new([icon, Text::new(item.label.clone()).into()])
+                .spacing(12.0)
+                .cross_axis_alignment(CrossAxisAlignment::Center)
+                .into();
+            let mut button = destination_button(content, label_color).enabled(item.enabled);
             if item.enabled
                 && let Some(callback) = self.on_destination_selected.clone()
             {

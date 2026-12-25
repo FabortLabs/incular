@@ -4,6 +4,7 @@ mod bars;
 mod tabs;
 mod vocabulary;
 
+pub(crate) use bars::destination_button;
 pub use bars::{
     BottomNavigationBar, BottomNavigationBarItem, NavigationBar, NavigationDestination,
 };

@@ -14,9 +14,9 @@ use incular_widgets::internal::{
 
 use incular_core::Lerp;
 use incular_widgets::{
-    Align, Border, BorderRadius, BoxDecoration, ConstrainedBox, Container, Curve, IconTheme,
-    MouseCursor, Positioned, Row, SizedBox, Stack, StackFit, Text, Ticker, TweenAnimationBuilder,
-    Widget,
+    Align, Border, BorderRadius, BoxDecoration, ConstrainedBox, Container, Curve, DefaultTextStyle,
+    IconTheme, MouseCursor, Positioned, Row, SizedBox, Stack, StackFit, Text, Ticker,
+    TweenAnimationBuilder, Widget,
 };
 use smart_default::SmartDefault;
 use std::cell::{Cell, RefCell};
@@ -251,6 +251,33 @@ impl Button {
         state
     }
 
+    /// `child` in the button's foreground: as in Flutter's
+    /// `_ButtonStyleState.build`, its `Material.textStyle` and
+    /// `IconTheme.merge` reach any text and icon that states no color.
+    fn scoped(
+        &self,
+        child: Widget,
+        state: ControlState,
+        foreground: Color,
+        theme: &ControlTheme,
+    ) -> Widget {
+        let color = self
+            .style
+            .icon_color
+            .as_ref()
+            .map_or(foreground, |value| value.resolve(state));
+        let mut icons = IconTheme::new(child).color(color);
+        if let Some(size) = &self.style.icon_size {
+            icons = icons.size(size.resolve(state).max(0.0));
+        }
+        let text_style = self
+            .style
+            .text_style
+            .as_ref()
+            .unwrap_or(&theme.typography.body);
+        DefaultTextStyle::new(text_style.clone().color(foreground), icons).into()
+    }
+
     fn build_presentation(
         &self,
         theme: &ControlTheme,
@@ -363,10 +390,10 @@ impl Button {
             }
             (Some(icon), None) => icon,
             (None, Some(label)) => label,
-            (None, None) => self
-                .child
-                .clone()
-                .unwrap_or_else(|| incular_widgets::SizedBox::shrink().into()),
+            (None, None) => self.child.clone().map_or_else(
+                || SizedBox::shrink().into(),
+                |child| self.scoped(child, state, fg, theme),
+            ),
         };
 
         if let Some(builder) = self.style.foreground_builder.as_ref() {

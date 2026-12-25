@@ -7,7 +7,7 @@ use crate::material_theme::{
 use incular_config::Constraints;
 use incular_controls::{Button as ControlButton, ControlTheme, current_control_theme};
 use incular_core::{Color, Size};
-use incular_widgets::{Border, Container, SizedBox, Widget};
+use incular_widgets::{Border, Container, IconTheme, SizedBox, Widget};
 use std::rc::Rc;
 
 #[derive(Clone)]
@@ -112,7 +112,13 @@ impl ButtonSpec {
         self.semantic_label.as_ref().or(self.label.as_ref())
     }
 
-    fn resolve_style(&self, theme: &ThemeData) -> incular_controls::ButtonStyle {
+    /// The style for `theme`. `ambient_icon_color` is the color of the
+    /// surrounding `IconTheme`, if any.
+    fn resolve_style(
+        &self,
+        theme: &ThemeData,
+        ambient_icon_color: Option<Color>,
+    ) -> incular_controls::ButtonStyle {
         let mut resolved = self.kind.default_style();
 
         // The legacy ButtonTheme style is the lowest explicit Material theme
@@ -147,30 +153,45 @@ impl ButtonSpec {
             }
         }
 
-        if self.kind == ButtonKind::FilledTonal {
-            if resolved.background.is_none()
-                && resolved.background_property.is_none()
-                && resolved.background_states.is_none()
-            {
-                resolved.background = Some(theme.core().color_scheme.secondary_container);
-            }
-            if resolved.foreground.is_none()
-                && resolved.foreground_property.is_none()
-                && resolved.foreground_states.is_none()
-            {
-                resolved.foreground = Some(theme.core().color_scheme.on_secondary_container);
-            }
+        let scheme = &theme.core().color_scheme;
+        let has_background = resolved.background.is_some()
+            || resolved.background_property.is_some()
+            || resolved.background_states.is_some();
+        let has_foreground = resolved.foreground.is_some()
+            || resolved.foreground_property.is_some()
+            || resolved.foreground_states.is_some();
+        let (background, foreground) = self.kind.default_colors(scheme, ambient_icon_color);
+        if !has_background && let Some(color) = background {
+            resolved.background_states = Some(
+                incular_controls::StateColor::new(color).disabled(scheme.surface_container_highest),
+            );
+        }
+        if !has_foreground && let Some(color) = foreground {
+            resolved.foreground_states = Some(
+                incular_controls::StateColor::new(color).disabled(theme.colors().disabled_color),
+            );
         }
 
         if resolved.text_style.is_none() {
-            resolved.text_style = Some(theme.core().text_theme.label_large.clone());
+            let text_theme = &theme.core().text_theme;
+            resolved.text_style = Some(if self.kind == ButtonKind::Icon {
+                // An icon given as a text glyph keeps the body size.
+                text_theme.body_large.clone()
+            } else {
+                text_theme.label_large.clone()
+            });
         }
 
         resolved.merge(&self.style)
     }
 
-    fn build(&self, theme: &ThemeData, controls_theme: Rc<ControlTheme>) -> Widget {
-        let style = self.resolve_style(theme);
+    fn build(
+        &self,
+        theme: &ThemeData,
+        controls_theme: Rc<ControlTheme>,
+        ambient_icon_color: Option<Color>,
+    ) -> Widget {
+        let style = self.resolve_style(theme, ambient_icon_color);
         let constraints = layout_constraints(&style, theme);
         let mut button =
             if let (Some(icon), Some(label)) = (self.icon.as_ref(), self.label.as_ref()) {
@@ -216,7 +237,16 @@ impl ButtonSpec {
             let _ = context.depend_on_shared::<ButtonComponentThemes>();
             let theme = Theme::find_shared(context).unwrap_or_else(ThemeData::light_shared);
             let controls_theme = current_control_theme(context);
-            self.build(&theme, controls_theme)
+            // `_IconButtonM3.themeStyleOf`: an icon button takes the color of
+            // the icon theme around it, such as an app bar's.
+            let ambient_icon_color = if self.kind == ButtonKind::Icon {
+                context
+                    .depend_on::<IconTheme>()
+                    .and_then(|theme| theme.data().color_value())
+            } else {
+                None
+            };
+            self.build(&theme, controls_theme, ambient_icon_color)
         }));
         match semantic_label {
             Some(label) => widget.accessibility_label(label),

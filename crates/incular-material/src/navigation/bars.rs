@@ -8,10 +8,16 @@ use crate::{
     TextButton,
 };
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment};
-use incular_controls::{ControlTheme, current_control_theme};
+use incular_controls::{ButtonStyle, ControlTheme, current_control_theme};
 use incular_core::Color;
 use incular_widgets::{Column, Container, Row, Text, Widget};
 use typed_builder::TypedBuilder;
+
+/// The button around a navigation destination or tab: its text and 24 px
+/// icons take `color` unless they state their own.
+pub(crate) fn destination_button(content: impl Into<Widget>, color: Color) -> TextButton {
+    TextButton::with_child(content).style(ButtonStyle::new().foreground(color).icon_size(24.0))
+}
 
 /// One destination in a [`BottomNavigationBar`].
 #[derive(Clone, TypedBuilder)]
@@ -156,16 +162,17 @@ impl BottomNavigationBar {
             } else {
                 item.icon.clone()
             };
-            let label = Text::new(item.label.clone()).color(if index == selected {
+            let color = if index == selected {
                 accent
             } else {
                 unselected
-            });
+            };
+            let label = Text::new(item.label.clone());
             let child: Widget = Column::new([icon, label.into()])
                 .spacing(2.0)
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .into();
-            let mut button = TextButton::with_child(child);
+            let mut button = destination_button(child, color);
             if let Some(on_tap) = self.on_tap.clone() {
                 button = button.on_click(move || on_tap(index));
             }
@@ -372,13 +379,13 @@ impl NavigationBar {
                         .unwrap_or(controls.colors.foreground_muted)
                 };
                 let child: Widget = if show_label {
-                    Column::new([icon, Text::new(item.label).color(label_color).into()])
+                    Column::new([icon, Text::new(item.label).into()])
                         .spacing(2.0)
                         .into()
                 } else {
                     icon
                 };
-                let mut button = TextButton::with_child(child).enabled(item.enabled);
+                let mut button = destination_button(child, label_color).enabled(item.enabled);
                 if item.enabled
                     && let Some(callback) = callback.clone()
                 {

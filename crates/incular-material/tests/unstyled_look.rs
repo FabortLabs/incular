@@ -202,6 +202,95 @@ fn buttons_with_an_icon_are_as_wide_as_their_content() {
 }
 
 #[test]
+fn children_take_the_foreground_of_their_button() {
+    use incular_material::{
+        ElevatedButton, FilledButton, FloatingActionButton, IconButton, OutlinedButton, TextButton,
+    };
+    let scheme = scheme();
+    let child = || {
+        Row::new([
+            Widget::from(ControlIcon::Plus.icon()),
+            Text::new("Go").into(),
+        ])
+    };
+    let cases: [(Widget, Option<Color>, Color); 7] = [
+        (
+            FilledButton::with_child(child()).on_click(|| {}).into(),
+            Some(scheme.primary),
+            scheme.on_primary,
+        ),
+        (
+            FilledButton::tonal("Go").on_click(|| {}).into(),
+            Some(scheme.secondary_container),
+            scheme.on_secondary_container,
+        ),
+        (
+            ElevatedButton::with_child(child()).on_click(|| {}).into(),
+            Some(scheme.surface_container_low),
+            scheme.primary,
+        ),
+        (
+            TextButton::with_child(child()).on_click(|| {}).into(),
+            None,
+            scheme.primary,
+        ),
+        (
+            OutlinedButton::with_child(child()).on_click(|| {}).into(),
+            None,
+            scheme.primary,
+        ),
+        (
+            IconButton::with_child(child()).on_click(|| {}).into(),
+            None,
+            scheme.on_surface_variant,
+        ),
+        (
+            FloatingActionButton::new(child()).on_click(|| {}).into(),
+            Some(scheme.primary_container),
+            scheme.on_primary_container,
+        ),
+    ];
+    for (button, background, foreground) in cases {
+        let painted = painted(button);
+        if let Some(background) = background {
+            assert!(
+                painted
+                    .iter()
+                    .any(|(kind, color, _)| *kind == Kind::Fill && *color == background),
+                "{background:?} in {painted:?}"
+            );
+        }
+        for (kind, color, _) in &painted {
+            if matches!(kind, Kind::Text | Kind::Icon) {
+                assert_eq!(*color, foreground, "{painted:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_icon_button_takes_the_color_of_the_icon_theme_around_it() {
+    use incular_material::IconButton;
+    let color = Color::rgba(1, 2, 3, 255);
+    let button = IconButton::with_child(ControlIcon::Plus.icon()).on_click(|| {});
+    let painted = painted(IconTheme::new(button).color(color));
+    assert_eq!(one(&painted, Kind::Icon).0, color);
+}
+
+#[test]
+fn list_tile_slots_take_the_tile_colors() {
+    use incular_material::ListTile;
+    let scheme = scheme();
+    let tile = || ListTile::new(Text::new("Title")).leading(ControlIcon::Plus.icon());
+    let resting = painted(tile());
+    assert_eq!(one(&resting, Kind::Text).0, scheme.on_surface);
+    assert_eq!(one(&resting, Kind::Icon).0, scheme.on_surface_variant);
+    let selected = painted(tile().selected(true));
+    assert_eq!(one(&selected, Kind::Text).0, scheme.primary);
+    assert_eq!(one(&selected, Kind::Icon).0, scheme.primary);
+}
+
+#[test]
 fn an_outlined_card_uses_the_outline_variant() {
     let painted = painted(Card::outlined(SizedBox::square(20.)));
     assert_eq!(one(&painted, Kind::Border).0, scheme().outline_variant);

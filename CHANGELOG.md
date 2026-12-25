@@ -16,9 +16,8 @@ a version and date when publishing.
 
 - A decorated Material `TextField` lines its text up with its label, shows
   helper, error and counter text below the outline instead of inside it,
-  colors them for the theme, and
-  draws an `InputBorder::Underline`, the default, as a line along the bottom
-  instead of a square box.
+  colors them for the theme, and draws an `InputBorder::Underline`, the
+  default, as a line along the bottom instead of a square box.
 
 - Buttons with an icon and a label (`FilledButton::icon`,
   `FloatingActionButton::extended_with_icon` and the rest) are as wide as
@@ -30,6 +29,13 @@ a version and date when publishing.
 - `Card::outlined` takes its border color from the scheme's outlineVariant,
   and a selected `ListTile`, `RadioListTile`, `CheckboxListTile` or
   `SwitchListTile` no longer tints the whole tile. `ListTile::selected_tile_color` still tints it.
+
+- Text and icons given to a button, `ListTile` or navigation destination as
+  widgets take its foreground color, as in Flutter. Unstyled buttons have
+  Material 3's colors: `ElevatedButton` is primary on surfaceContainerLow,
+  `TextButton` and `OutlinedButton` are primary, `FloatingActionButton` is
+  onPrimaryContainer on primaryContainer, and `IconButton` takes the color of
+  the icon theme around it, or onSurfaceVariant.
 
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
