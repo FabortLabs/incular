@@ -2708,7 +2708,7 @@ impl WidgetTree {
     fn repaint_pictures(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "retained render must remain live");
         let (kind, size) = (node.object.shared_kind(), node.size);
-        let (picture_layer, foreground_layer) = (
+        let (picture_layer, mut foreground_layer) = (
             node.object.layers.picture,
             node.object.layers.foreground_picture,
         );
@@ -2819,6 +2819,18 @@ impl WidgetTree {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
         }
+        let focus_ring = focus_ring.filter(|color| color.alpha > 0);
+        if focus_ring.is_some() && foreground_layer.is_none() {
+            let node = self
+                .renders
+                .get_mut(id.0)
+                .expect("focused button remains live while painting");
+            foreground_layer = Some(
+                node.object
+                    .layers
+                    .ensure_focus_ring_picture(&mut self.compositor),
+            );
+        }
         if let Some(layer) = foreground_layer {
             picture.clear();
             let mut foreground_bounds = bounds;
@@ -2847,7 +2859,7 @@ impl WidgetTree {
                     &mut picture,
                 );
                 foreground_bounds = painted_bounds(picture.commands(), size);
-            } else if let Some(focus_ring) = focus_ring.filter(|color| color.alpha > 0) {
+            } else if let Some(focus_ring) = focus_ring {
                 let inset = 1.0;
                 let ring_size = Size::new(
                     (size.width - 2. * inset).max(0.),

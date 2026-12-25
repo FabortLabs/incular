@@ -84,6 +84,7 @@ enum AttachmentSpec {
     Transform,
     Projection,
     Clip,
+    OverflowClip,
     Opacity,
     Blur,
     ViewportStretch,
@@ -116,10 +117,7 @@ struct LayerSpec {
 
 impl LayerSpec {
     fn for_widget(widget: &WidgetKind) -> Self {
-        let foreground_picture = matches!(
-            widget,
-            WidgetKind::Button(spec) if spec.color.alpha == 0 && spec.focused_color.is_some()
-        ) || matches!(widget, WidgetKind::Table { border: Some(border), .. } if border.has_paint())
+        let foreground_picture = matches!(widget, WidgetKind::Table { border: Some(border), .. } if border.has_paint())
             || matches!(widget, WidgetKind::RawScrollbar { .. });
         let attachment = match widget {
             WidgetKind::Scroll { .. } | WidgetKind::SliverViewport { .. } => {
@@ -142,7 +140,11 @@ impl LayerSpec {
             | WidgetKind::ClipOval { .. }
             | WidgetKind::ClipPath { .. }
             | WidgetKind::FittedBox { .. }
-            | WidgetKind::Unconstrained { .. }
+                if widget_clips(widget) =>
+            {
+                AttachmentSpec::Clip
+            }
+            WidgetKind::Unconstrained { .. }
             | WidgetKind::Flex { .. }
             | WidgetKind::Wrap { .. }
             | WidgetKind::Stack { .. }
@@ -150,7 +152,7 @@ impl LayerSpec {
             | WidgetKind::CustomLayout { .. }
                 if widget_clips(widget) =>
             {
-                AttachmentSpec::Clip
+                AttachmentSpec::OverflowClip
             }
             WidgetKind::Transform {
                 source_matrix: Some(matrix),
@@ -505,6 +507,10 @@ pub(crate) enum LayerAttachment {
         content: LayerId,
         overflow_active: Cell<Option<bool>>,
     },
+    /// The clip of a layout that rarely needs one: a stack or a flex clips
+    /// only what overflows it. Its children hang directly below the root
+    /// until they do, and below the clip while they do.
+    OverflowClip(OverflowClip),
     Opacity {
         layer: Option<LayerId>,
     },
@@ -547,6 +553,21 @@ pub(crate) enum LayerAttachment {
     },
 }
 
+/// See [`LayerAttachment::OverflowClip`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OverflowClip {
+    /// Made for the first overflow, then kept.
+    layer: Cell<Option<LayerId>>,
+    active: Cell<bool>,
+}
+
+impl OverflowClip {
+    /// The clip, while the children hang below it.
+    fn active(&self) -> Option<LayerId> {
+        self.layer.get().filter(|_| self.active.get())
+    }
+}
+
 impl LayerAttachment {
     pub(crate) fn primary_layer(&self) -> Option<LayerId> {
         match self {
@@ -568,6 +589,7 @@ impl LayerAttachment {
             | Self::Leader { layer }
             | Self::Follower { layer } => Some(*layer),
             Self::Clip { clip, .. } => Some(*clip),
+            Self::OverflowClip(clip) => clip.active(),
         }
     }
 }
@@ -693,23 +715,12 @@ impl RenderLayers {
             // and the update path fill the retained shape from the node
             // size before any flatten can observe it.
             WidgetKind::ClipRect { clip_behavior, .. }
-            | WidgetKind::Unconstrained { clip_behavior, .. }
-            | WidgetKind::Flex { clip_behavior, .. }
-            | WidgetKind::Wrap { clip_behavior, .. }
             | WidgetKind::FittedBox { clip_behavior, .. }
                 if widget_clips(widget) =>
             {
                 let clip = compositor.create_clip_rect_with_coverage(
                     Rect::from_origin_size(Offset::ZERO, Size::ZERO),
                     shape_clip_coverage(*clip_behavior),
-                );
-                Self::create_clip_stage(compositor, root, picture, clip)
-            }
-            WidgetKind::CustomLayout { delegate, .. } if widget_clips(widget) => {
-                let behavior = delegate.overflow_clip().expect("clip is enabled");
-                let clip = compositor.create_clip_rect_with_coverage(
-                    Rect::from_origin_size(Offset::ZERO, Size::ZERO),
-                    shape_clip_coverage(behavior),
                 );
                 Self::create_clip_stage(compositor, root, picture, clip)
             }
@@ -738,10 +749,9 @@ impl RenderLayers {
                 );
                 Self::create_clip_stage(compositor, root, picture, clip)
             }
-            WidgetKind::Stack { .. } | WidgetKind::IndexedStack { .. } if widget_clips(widget) => {
-                let clip =
-                    compositor.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-                Self::create_clip_stage(compositor, root, picture, clip)
+            _ if spec.attachment == AttachmentSpec::OverflowClip => {
+                debug_assert!(picture.is_none() && foreground_picture.is_none());
+                LayerAttachment::OverflowClip(OverflowClip::default())
             }
             WidgetKind::RepaintBoundary {
                 enabled: Some(true),
@@ -1009,6 +1019,7 @@ impl RenderLayers {
             LayerAttachment::Transform { .. } => AttachmentSpec::Transform,
             LayerAttachment::Projection { .. } => AttachmentSpec::Projection,
             LayerAttachment::Clip { .. } => AttachmentSpec::Clip,
+            LayerAttachment::OverflowClip(_) => AttachmentSpec::OverflowClip,
             LayerAttachment::Opacity { .. } => AttachmentSpec::Opacity,
             LayerAttachment::Blur { .. } => AttachmentSpec::Blur,
             LayerAttachment::ViewportStretch { .. } => AttachmentSpec::ViewportStretch,
@@ -1046,6 +1057,10 @@ impl RenderLayers {
             // This small foreground picture depends on an active glow, not
             // on the widget descriptor or the viewport's clip configuration.
             spec.picture = false;
+        }
+        if matches!(widget, WidgetKind::Button(_)) {
+            // Nor does the focus ring: see `ensure_focus_ring_picture`.
+            spec.foreground_picture = false;
         }
         spec == LayerSpec::for_widget(widget)
     }
@@ -1092,6 +1107,7 @@ impl RenderLayers {
         let (attachment_a, attachment_b) = match self.attachment {
             LayerAttachment::Direct | LayerAttachment::ImageFilterChain(_) => (None, None),
             LayerAttachment::Clip { clip, content, .. } => (Some(clip), Some(content)),
+            LayerAttachment::OverflowClip(ref clip) => (clip.layer.get(), None),
             ref attachment => (attachment.primary_layer(), None),
         };
         [
@@ -1187,6 +1203,11 @@ impl RenderLayers {
         if let LayerAttachment::Clip { clip, .. } = &self.attachment {
             compositor.remove(*clip);
         }
+        if let LayerAttachment::OverflowClip(clip) = &self.attachment
+            && let Some(clip) = clip.layer.take()
+        {
+            compositor.remove(clip);
+        }
         if let Some(stretch) = self.scroll_stretch.take() {
             match &*stretch {
                 ScrollStretchLayers::Single(layer) => compositor.remove(*layer),
@@ -1227,6 +1248,7 @@ impl RenderLayers {
                 }
             }
             LayerAttachment::Clip { content, .. } => compositor.remove(content),
+            LayerAttachment::OverflowClip(_) => {}
             LayerAttachment::Paragraph(None) => {}
             LayerAttachment::Paragraph(Some(layers)) => {
                 let ParagraphLayers {
@@ -1272,6 +1294,14 @@ impl RenderLayers {
             LayerAttachment::Clip { clip, .. } => Some(clip),
             _ => None,
         }
+    }
+    /// Whether the widget clips its content, at least while that overflows.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn may_clip(&self) -> bool {
+        matches!(
+            self.attachment,
+            LayerAttachment::Clip { .. } | LayerAttachment::OverflowClip(_)
+        )
     }
     pub(crate) fn content(&self) -> Option<LayerId> {
         match self.attachment {
@@ -1673,7 +1703,10 @@ impl RenderLayers {
         size: Size,
         content_transform: Option<CoreTransform>,
     ) {
-        if matches!(self.attachment, LayerAttachment::Clip { .. }) {
+        if matches!(
+            self.attachment,
+            LayerAttachment::Clip { .. } | LayerAttachment::OverflowClip(_)
+        ) {
             self.apply_clip(compositor, kind, size);
             if let (Some(layer), Some(transform)) = (self.content(), content_transform) {
                 compositor.update_transform(layer, transform);
@@ -2107,6 +2140,15 @@ impl RenderLayers {
             | LayerAttachment::Transform { layer: content } => {
                 compositor.set_children(content, child_layers);
             }
+            LayerAttachment::OverflowClip(ref clip) => {
+                if let Some(clip) = clip.active() {
+                    compositor.set_children(clip, &*child_layers);
+                    child_layers.clear();
+                    child_layers.push(clip);
+                }
+                child_layers.extend(self.debug_foreground_picture());
+                compositor.set_children(self.root, child_layers);
+            }
             LayerAttachment::ImageFilterChain(ref layers) => {
                 layers.borrow().attach(compositor, self.root, child_layers);
             }
@@ -2123,6 +2165,31 @@ impl RenderLayers {
                 compositor.set_children(self.root, [layer]);
             }
         }
+    }
+
+    /// The picture of a button's focus ring, above its content. Most buttons
+    /// never have the focus, so the first ring makes it.
+    pub(crate) fn ensure_focus_ring_picture(&mut self, compositor: &mut LayerTree) -> LayerId {
+        if let Some(picture) = self.foreground_picture {
+            return picture;
+        }
+        debug_assert!(matches!(self.attachment, LayerAttachment::Direct));
+        let picture = compositor.create_picture(
+            DisplayList::new(),
+            Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+        );
+        let debug = self.debug_foreground_picture();
+        let (_, existing) = compositor.layer(self.root).expect("live button root");
+        let children: LayerList = existing
+            .iter()
+            .copied()
+            .filter(|child| Some(*child) != debug)
+            .chain([picture])
+            .chain(debug)
+            .collect();
+        compositor.set_children(self.root, children);
+        self.foreground_picture = Some(picture);
+        picture
     }
 
     #[cfg(debug_assertions)]
@@ -2387,6 +2454,22 @@ fn needs_picture(widget: &WidgetKind) -> bool {
         // A hit-only decoration uses its child's paint layers.
         return background.is_some() || border.is_some();
     }
+    if let WidgetKind::Button(spec) = widget {
+        // A button that is only a hit surface paints in none of its states.
+        let pressed = spec
+            .pressed_color
+            .or(spec.hover_color)
+            .or(spec.focused_color);
+        return [
+            Some(spec.color),
+            spec.hover_color,
+            pressed,
+            spec.disabled_color,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|color| color.alpha != 0);
+    }
     matches!(
         widget,
         WidgetKind::Box { .. }
@@ -2395,7 +2478,6 @@ fn needs_picture(widget: &WidgetKind) -> bool {
             | WidgetKind::RepaintBoundary { enabled: None, .. }
             | WidgetKind::Colored { .. }
             | WidgetKind::Banner { .. }
-            | WidgetKind::Button(_)
             | WidgetKind::Text { .. }
             | WidgetKind::SelectableText { .. }
             | WidgetKind::TextField(_)
@@ -2773,9 +2855,66 @@ impl RenderLayers {
         behavior: Clip,
         overflows: bool,
     ) {
+        if let LayerAttachment::OverflowClip(clip) = &self.attachment {
+            let rect = Rect::from_origin_size(Offset::ZERO, size);
+            self.clip_overflow(compositor, clip, overflows.then_some((rect, behavior)));
+            return;
+        }
         if let LayerAttachment::Clip { clip, .. } = &self.attachment {
             compositor.update_clip_rect_coverage(*clip, shape_clip_coverage(behavior));
             self.apply_overflow_rect_clip(compositor, size, overflows);
+        }
+    }
+
+    /// Clips the children to `bounds`, or not at all.
+    fn clip_overflow(
+        &self,
+        compositor: &mut LayerTree,
+        clip: &OverflowClip,
+        bounds: Option<(Rect, Clip)>,
+    ) {
+        let was_active = clip.active.replace(bounds.is_some());
+        let Some((rect, behavior)) = bounds else {
+            if was_active && let Some(layer) = clip.layer.get() {
+                let (_, children) = compositor.layer(layer).expect("live overflow clip");
+                let children: LayerList = children
+                    .iter()
+                    .copied()
+                    .chain(self.debug_foreground_picture())
+                    .collect();
+                // Taken over from the clip in one step: linked layers must
+                // not see them leave the scene.
+                compositor.set_children(self.root, children);
+            }
+            return;
+        };
+        let coverage = shape_clip_coverage(behavior);
+        let layer = if let Some(layer) = clip.layer.get() {
+            compositor.update_clip_rect_coverage(layer, coverage);
+            compositor.update_clip(layer, rect);
+            layer
+        } else {
+            let layer = compositor.create_clip_rect_with_coverage(rect, coverage);
+            clip.layer.set(Some(layer));
+            layer
+        };
+        if !was_active {
+            let debug = self.debug_foreground_picture();
+            let (_, existing) = compositor.layer(self.root).expect("live overflow root");
+            let mut children: LayerList = existing
+                .iter()
+                .copied()
+                .filter(|child| Some(*child) != debug)
+                .collect();
+            // The clip enters the scene before it takes the children over.
+            children.push(layer);
+            compositor.set_children(self.root, &children);
+            children.pop();
+            compositor.set_children(layer, children);
+            compositor.set_children(
+                self.root,
+                std::iter::once(layer).chain(debug).collect::<LayerList>(),
+            );
         }
     }
 

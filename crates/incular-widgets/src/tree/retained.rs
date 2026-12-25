@@ -4130,7 +4130,7 @@ impl WidgetTree {
             .and_then(|render| self.renders.get(render.0))
             .is_some_and(|render| {
                 render.object.layers.picture.is_some()
-                    || render.object.layers.clip().is_some()
+                    || render.object.layers.may_clip()
                     || render.object.layers.opacity().is_some()
                     || render.object.layers.blur().is_some()
                     || render.object.layers.shadow().is_some()

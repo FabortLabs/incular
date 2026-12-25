@@ -1629,6 +1629,20 @@ impl WidgetTree {
         }
     }
 
+    fn update_layers_from_kind(&mut self, render: RenderObjectId, kind: &RenderKind) {
+        let content_transform = self.content_transform(render);
+        let node = self
+            .renders
+            .get(render.0)
+            .expect("updated render must remain live");
+        node.object.layers.update_from_kind(
+            &mut self.compositor,
+            kind,
+            node.size,
+            content_transform,
+        );
+    }
+
     /// A subscribed render object can change its compositor properties
     /// without changing either its widget descriptor or its layout.
     fn apply_inherited_composite_update(
@@ -1639,14 +1653,11 @@ impl WidgetTree {
         if !invalidation.contains(Invalidation::COMPOSITE) {
             return;
         }
-        let node = self.render_live(render, "inherited render must remain live");
-        let (layers, kind, size) = (
-            node.object.layers.clone(),
-            node.object.shared_kind(),
-            node.size,
-        );
-        let content_transform = self.content_transform(render);
-        layers.update_from_kind(&mut self.compositor, &kind, size, content_transform);
+        let kind = self
+            .render_live(render, "inherited render must remain live")
+            .object
+            .shared_kind();
+        self.update_layers_from_kind(render, &kind);
         if let Some(alpha) = super::painting::effective_opacity(&kind) {
             self.update_render_opacity(render, alpha);
         }
@@ -1655,7 +1666,12 @@ impl WidgetTree {
         if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&kind) {
             self.invalidate_debug_clip_shape(render);
         }
-        if layers.has_box_semantic_clip(&kind) {
+        if self
+            .render_live(render, "inherited render must remain live")
+            .object
+            .layers
+            .has_box_semantic_clip(&kind)
+        {
             // A live reclip can change the accessibility rectangle without
             // changing the retained widget or any child's layout.
             self.mark_render_semantics(render, SemanticsDirty::Subtree);
@@ -2659,12 +2675,7 @@ impl WidgetTree {
             if invalidation.contains(Invalidation::HIT_TEST) {
                 self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
             }
-            let (layers, size) = {
-                let node = self.render_live(render, "updated render must remain live");
-                (node.object.layers.clone(), node.size)
-            };
-            let content_transform = self.content_transform(render);
-            layers.update_from_kind(&mut self.compositor, new_kind, size, content_transform);
+            self.update_layers_from_kind(render, new_kind);
             #[cfg(debug_assertions)]
             if matches!(new_kind, RenderKind::ImageFilterChain { .. }) {
                 self.register_layer_debug_creator(id, widget);
