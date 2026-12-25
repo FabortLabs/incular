@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `CarouselView` items shrink at the edges of the viewport, down to
+  `shrink_extent`, and `item_snapping` snaps to items, as in Flutter. Items are
+  built as they come into view and are never wider than the viewport.
+  `CarouselController::animate_to_item` is new.
+- The destinations of a `NavigationDrawer` scroll when they do not fit, below its
+  header. They ran past the bottom edge.
 - `PopScope` and `BackButtonListener` work in an app without routes, such as one
   that returns its content straight from `Application::new`. They did nothing
   there, so Android's Back left the app.

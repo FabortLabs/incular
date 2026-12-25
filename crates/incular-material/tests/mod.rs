@@ -14,6 +14,8 @@ mod button_defaults;
 mod card_defaults;
 #[path = "card_policies.rs"]
 mod card_policies;
+#[path = "carousel.rs"]
+mod carousel;
 #[path = "catalog_components.rs"]
 mod catalog_components;
 #[path = "catalog_motion.rs"]
@@ -42,6 +44,8 @@ mod material_surface_tint;
 mod menu_accelerators;
 #[path = "migrated_tests.rs"]
 mod migrated_tests;
+#[path = "navigation_drawer.rs"]
+mod navigation_drawer;
 #[path = "overscroll_selection.rs"]
 mod overscroll_selection;
 #[path = "page_transitions.rs"]

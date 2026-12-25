@@ -4,8 +4,8 @@ use incular_animation::Curve;
 use incular_config::{AlignmentDirectional, CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_core::{Color, Size};
 use incular_widgets::{
-    Align, Alignment, BuildContext, Center, ClipRect, Column, Container, Expanded, Opacity,
-    Padding, Row, SizedBox, TweenAnimationBuilder, Widget,
+    Align, Alignment, BuildContext, Center, ClipRect, Column, Container, Expanded, LayoutBuilder,
+    ListView, Opacity, Padding, Row, SizedBox, TweenAnimationBuilder, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -398,7 +398,8 @@ impl NavigationDrawerDestination {
 }
 
 /// Material navigation drawer with destination selection and arbitrary header
-/// or extra children.
+/// or extra children. The destinations scroll below the header when they do
+/// not fit.
 #[derive(Clone, TypedBuilder)]
 pub struct NavigationDrawer {
     #[builder(
@@ -515,8 +516,7 @@ impl NavigationDrawer {
             .minimum_size
             .or(inherited.min_size)
             .map_or(self.width, |size| size.width);
-        let mut children = Vec::with_capacity(self.children.len() + self.destinations.len() + 1);
-        children.extend(self.header.clone());
+        let mut children = Vec::with_capacity(self.children.len() + self.destinations.len());
         children.extend(self.children.iter().cloned());
         children.extend(self.destinations.iter().enumerate().map(|(index, item)| {
             let state = DestinationState {
@@ -582,8 +582,25 @@ impl NavigationDrawer {
                     .or(inherited.surface_color)
                     .unwrap_or(colors.surface_container_low),
             )
-            .child(Column::new(children).cross_axis_alignment(CrossAxisAlignment::Stretch))
+            .child(self.content(children))
             .into()
+    }
+
+    fn content(&self, children: Vec<Widget>) -> LayoutBuilder {
+        let header = self.header.clone();
+        LayoutBuilder::new(move |_, constraints| {
+            let rows = header.iter().cloned();
+            // Within something that scrolls itself, everything fits.
+            let column = if constraints.max_height().is_finite() {
+                let list = ListView::new(children.clone()).primary(false);
+                Column::new(rows.chain([Expanded::new(list).into()]))
+            } else {
+                Column::new(rows.chain(children.iter().cloned()))
+            };
+            column
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .into()
+        })
     }
 }
 

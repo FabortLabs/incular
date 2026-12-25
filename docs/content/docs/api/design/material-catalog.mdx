@@ -92,7 +92,8 @@ fn main() {
 - `ExpansionTile` keeps its own state unless it is driven by an optional `ExpansionTileController`.
   `ExpansionPanelList` shows a list of `ExpansionPanel`s.
 - `CarouselView` is a horizontally scrolling item strip with a
-  `CarouselController`.
+  `CarouselController`. Items shrink at the edges, down to `shrink_extent`, and
+  `item_snapping` brings one to rest at the leading edge.
 - `ReorderableListView` has drag handles on desktop and long-press dragging
   elsewhere.
 - `GridTile` and `GridTileBar` show a tile with a header or footer bar.
@@ -116,7 +117,7 @@ fn main() {
 ## Known differences from Flutter
 
 - `AnimatedIcon` cross-fades two icons instead of morphing paths.
-- `CarouselView` items do not shrink at the edges.
+- `CarouselView.weighted` is missing.
 
 Related: [Material menus](/docs/api/design/material-menus),
 [Material lists](/docs/api/design/material-lists).
