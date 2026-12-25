@@ -518,3 +518,42 @@ fn an_open_drawer_dims_the_whole_page_and_keeps_it() {
     let panel = (Size::new(100.0, 300.0), theme.colors.surface_elevated);
     assert!(filled.contains(&panel), "{filled:?}");
 }
+
+/// Flutter's `Theme.of` and `CupertinoTheme.of` never fall back to dark on a
+/// light platform.
+#[test]
+fn controls_without_a_theme_follow_the_platform_brightness() {
+    use incular_config::Brightness;
+    use incular_controls::{ControlTheme, current_control_theme};
+    use incular_widgets::{MediaQuery, MediaQueryData};
+    use std::{cell::RefCell, rc::Rc};
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    for platform in [None, Some(Brightness::Light), Some(Brightness::Dark)] {
+        let record = seen.clone();
+        let probe = incular_widgets::Builder::new(move |context| {
+            record
+                .borrow_mut()
+                .push(current_control_theme(context).colors.background);
+            incular_widgets::SizedBox::shrink().into()
+        });
+        let widget: Widget = match platform {
+            None => probe.into(),
+            Some(brightness) => MediaQuery::new(
+                MediaQueryData {
+                    brightness,
+                    ..MediaQueryData::default()
+                },
+                probe,
+            )
+            .into(),
+        };
+        let mut tree = WidgetTree::new();
+        mount_ltr(&mut tree, widget);
+        tree.layout(Constraints::loose(Size::new(100., 100.)))
+            .expect("layout");
+    }
+    let light = ControlTheme::light().colors.background;
+    let dark = ControlTheme::dark().colors.background;
+    assert_eq!(*seen.borrow(), [light, light, dark]);
+}

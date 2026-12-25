@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular-controls`):** controls without a `ControlThemeScope`
+  above them follow the brightness of the platform, or of the nearest
+  `MediaQuery`, and `ControlTheme::default()` is the light theme. Both were
+  always dark. Put `ControlThemeScope::new(ControlTheme::dark(), child)` above
+  the controls to keep them dark.
 - **Breaking (`incular-material`):** `RawMaterialButton::padding` pads the
   child as well, as in Flutter, not only a label. Drop the padding where it
   had no effect.
