@@ -1132,8 +1132,6 @@ mod inherited_context_contracts;
 mod inherited_data;
 #[path = "interactive_viewer.rs"]
 mod interactive_viewer;
-#[path = "lazy_layers.rs"]
-mod lazy_layers;
 #[path = "layout_basic.rs"]
 mod layout_basic;
 #[path = "layout_builder_invalidation.rs"]
@@ -1156,6 +1154,8 @@ mod layout_stack;
 mod layout_table;
 #[path = "layout_wrap.rs"]
 mod layout_wrap;
+#[path = "lazy_layers.rs"]
+mod lazy_layers;
 #[path = "length_formatter.rs"]
 mod length_formatter;
 #[path = "linked_layers.rs"]
