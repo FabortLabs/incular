@@ -10,7 +10,7 @@
 Incular combines composable widgets, reactive state, and a retained rendering pipeline. Describe your interface in Rust, connect it to application state, and let Incular update and render the parts that change. Its shared Winit host and WGPU renderer run on Windows, Linux, and macOS, with experimental browser, Android, and iOS hosts.
 
 <p align="center">
-  <img src=".github/readme/hero.png" alt="Four Incular example apps: an issue tracker, an IDE-style studio, a Material 3 gallery, and a controls gallery" width="100%">
+  <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero_dark.png"><img src=".github/readme/hero.png" alt="Incular example apps: an issue tracker in front of a code editor and a Material 3 gallery, which also runs at the width of a phone" width="100%"></picture>
 </p>
 
 ## Try it
@@ -56,30 +56,36 @@ The first build compiles the whole framework and takes a few minutes. After that
 
 ## See what it can do
 
-Every example is one command away. A few to start with:
+Every example is one command away, and every picture here is one of them running. A few to start with:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/issue_tracker_dark.png"><img src=".github/readme/issue_tracker.png" alt="The issue tracker: a sidebar, a list of issues with status, priority and assignee, and the details of the selected one" width="100%"></picture>
+
+**Issue tracker:** 1,000 issues with filters, search, pages of 100 rows and notes you can edit.<br>
+`cargo run -p incular-issue-tracker-example`
+
+<picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/studio_dark.png"><img src=".github/readme/studio.png" alt="The studio: a file tree, an editor with syntax colors, an inspector with an outline and a panel with problems" width="100%"></picture>
+
+**Studio:** a small code editor that opens its own source, with tabs, resizable panes, a command palette and right-to-left text.<br>
+`cargo run -p incular-studio-example`
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/readme/issue_tracker.png" alt="Issue tracker example"><br><b>Issue tracker:</b> QuickGUI's benchmark app: 1,000 issues, 100 rows a page, and a detail pane.<br><code>cargo run -p incular-issue-tracker-example</code></td>
-    <td width="50%"><img src=".github/readme/studio.png" alt="Studio example"><br><b>Studio:</b> an IDE-style app with split panes, a project tree, a command palette, and right-to-left text.<br><code>cargo run -p incular-studio-example</code></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/material_gallery_dark.png"><img src=".github/readme/material_gallery.png" alt="The Material gallery: buttons, selection controls, chips, text fields and progress" width="100%"></picture><br><b>Material gallery:</b> Material 3 buttons, chips, text fields, menus and navigation.<br><code>cargo run -p incular-material-gallery-example</code></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/layout_gallery_dark.png"><img src=".github/readme/layout_gallery.png" alt="The layout gallery: wrapping tags, a table, a stack and an aspect ratio" width="100%"></picture><br><b>Layout gallery:</b> wrapping, tables, stacks, fractional sizing, and aspect ratios.<br><code>cargo run -p incular-layout-gallery-example</code></td>
   </tr>
   <tr>
-    <td><img src=".github/readme/controls.gif" alt="Typing into a text field and toggling controls in the controls gallery"><br><b>Controls gallery:</b> themed buttons, text input, checkboxes, switches, and density.<br><code>cargo run -p incular-controls-gallery-example</code></td>
-    <td><img src=".github/readme/material_gallery.png" alt="Material gallery example"><br><b>Material gallery:</b> Material 3 buttons, chips, list tiles, and selection controls.<br><code>cargo run -p incular-material-gallery-example</code></td>
-  </tr>
-  <tr>
-    <td><img src=".github/readme/snake.gif" alt="Playing the snake example"><br><b>Snake:</b> a small game with keyboard input, a timer, and canvas drawing. Steer with the arrow keys.<br><code>cargo run -p incular-snake-example</code></td>
-    <td><img src=".github/readme/layout_gallery.png" alt="Layout gallery example"><br><b>Layout gallery:</b> wrapping, tables, stacks, fractional sizing, and aspect ratios.<br><code>cargo run -p incular-layout-gallery-example</code></td>
+    <td><img src=".github/readme/controls.gif" alt="Clicking a button, typing into a text field, changing a checkbox and a radio button, and switching the controls gallery to its dark theme" width="100%"><br><b>Controls gallery:</b> themed buttons, text input, tabs, sliders, and toasts, without Material.<br><code>cargo run -p incular-controls-gallery-example</code></td>
+    <td><img src=".github/readme/snake.gif" alt="Playing the snake example" width="100%"><br><b>Snake:</b> a small game with keyboard input, a timer, and canvas drawing. Steer with the arrow keys.<br><code>cargo run -p incular-snake-example</code></td>
   </tr>
 </table>
 
-There are 40+ more, from text editing and slivers to restoration and multi-window apps, in the [example gallery](examples/README.md).
+There are 40 more, from text editing and slivers to restoration and multi-window apps, in the [example gallery](examples/README.md).
 
 ## Hot reload
 
 Edit your UI while the app runs. Incular swaps the new code into the running process and rebuilds every window in place, so signals, scroll positions, focus, and text input keep their values.
 
-<img src=".github/readme/hot_reload.gif" alt="Saving edits to examples/hot_reload/main.rs changes the running window's color and text while the click count stays" width="480">
+<img src=".github/readme/hot_reload.gif" alt="Saving edits to examples/hot_reload/main.rs changes the color and the texts of the running window while the click count stays" width="480">
 
 Hot reload is driven by the [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/). Install it and [`cargo incular`](#cargo-incular) once:
 

@@ -1174,6 +1174,11 @@ a version and date when publishing.
   shared theme instead of a copy, and Material checkboxes, radios, switches
   and sliders below one theme share the theme they resolve from it.
 
+- The examples have a new look, in light and dark: neutral surfaces, hairline
+  borders and one accent, from phone to desktop width. `examples/ui` holds the
+  theme and icons they share, ready to copy into an app. The README pictures
+  are new too.
+
 ## 0.1.6 — 2026-12-12
 
 This release adds custom `RenderBox` support, improves Flutter widget parity,

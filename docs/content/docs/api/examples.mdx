@@ -1,6 +1,6 @@
 ---
 title: Example Gallery
-description: All 43 runnable demos with what each explores.
+description: All 47 runnable demos with what each explores.
 icon: GalleryVerticalEnd
 ---
 
@@ -22,18 +22,20 @@ Each gallery doubles as executable documentation for its reference pages.
 | --- | --- |
 | `animation` | Controllers, curves, and tweens in motion |
 | `async_runtime` | Tokio timers, scoped cancellation, blocking work, UI-thread completion |
-| `base_ui_controls` | Base control set without theming |
+| `base_ui_controls` | Compound controls built from parts, with state the app owns |
 | `canvas_layers` | Direct canvas commands, clips, transforms, gradients, [`CustomPaint`](/docs/api/painting/canvas) |
-| `color_effects` | Color filters and blend combinations |
+| `color_effects` | Color filters, blend modes, and why the order of effects matters |
 | `controls_gallery` | Full Incular controls catalog |
-| `core_defaults` | `Container::new()` vs `builder()` construction styles |
+| `core_defaults` | What neutral widgets do when nothing is set; `Container::new()` vs `builder()` |
 | `counter` | Reactive counter with compact Material hit target |
-| `custom` | Custom widget composition |
+| `custom` | Starting point for an app of your own: one signal, one button |
+| `devtools_playground` | One app for every part of Incular DevTools |
 | `effects` | Compositor blur, shadow, and opacity effects |
 | `environment` | Viewport/DPI, scale, locale/direction, SafeArea |
 | `external_texture` | A wgpu render pass shown by a [`Texture`](/docs/api/content/texture) widget |
 | `flutter_widgets_gallery` | Flutter-vocabulary widget coverage |
 | `gesture_gallery` | Tap/pan input with multi-pointer scale |
+| `hot_reload` | [Hot reload](/docs/api/platform/hot-reload): edit it while it runs |
 | `images` | Image providers and decoding |
 | `interaction_complete` | Gesture arenas, pointer capture, absorb/ignore |
 | `issue_tracker` | Complete sample application (desktop + controls) |
@@ -42,6 +44,7 @@ Each gallery doubles as executable documentation for its reference pages.
 | `localization` | ICU fallback, directionality, number/date formatting |
 | `material_gallery` | Full Material catalog |
 | `material_workbench` | Material component workbench |
+| `motion` | Hover effects, staggered entries, animated removal, drag to reorder |
 | `multi_window` | Shared signals across independent native windows |
 | `navigation_showcase` | Stack, presentations, dialogs, sheets, overlays |
 | `opacity` | Opacity groups and fades |
@@ -55,9 +58,10 @@ Each gallery doubles as executable documentation for its reference pages.
 | `semantics_gallery` | Roles, labels, toggles, merged/excluded trees |
 | `simulation` | Simulation harness and frame capture |
 | `slivers` | Pinned app bar, persistent headers, lazy grids |
-| `studio` | Component preview studio |
-| `text` | Text rendering and styles |
-| `text_field` | Single-line field editing |
+| `snake` | A small game: keyboard input, a timer, canvas drawing |
+| `studio` | A small code editor: file tree, tabs, command palette, split panes |
+| `text` | Shaping, font fallback, and glyph quality from 12 to 56 pixels |
+| `text_field` | A validated single-line field and a multiline note |
 | `text_quality` | Glyph quality and shaping |
 | `text_selection` | Selection interactions |
 | `undecorated_window` | Borderless window via [`WindowOptions`](/docs/api/application/application) |

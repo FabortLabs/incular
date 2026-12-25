@@ -34,7 +34,9 @@ The examples share one look: neutral surfaces, hairline borders and one blue
 accent, in light and dark. Most of them take it from [`ui`](ui/mod.rs), a
 Material theme with a few helpers for pages, cards and text, which they mount
 with `#[path = "../ui/mod.rs"] mod ui;`. Copy `ui/` along with an example to
-start your own app from it. `studio`, `issue_tracker`, `controls_gallery`,
+start your own app from it. `widget_basics`, `flutter_widgets_gallery`,
+`workbench` and `core_defaults` also build without Material and take the same
+look from [`ui/plain.rs`](ui/plain.rs). `studio`, `issue_tracker`, `controls_gallery`,
 `counter`, `hot_reload` and `snake` bring their own colors. None of this
 changes framework defaults.
 
