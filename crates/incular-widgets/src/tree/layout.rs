@@ -984,7 +984,7 @@ impl WidgetTree {
             return false;
         };
         *constraint_dependent
-            || element.layout_builder_constraints().is_none()
+            || !element.layout_builder_current()
             || revision
                 .as_ref()
                 .is_some_and(|revision| revision.get() != element.layout_builder_revision())

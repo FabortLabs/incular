@@ -338,7 +338,7 @@ impl WidgetTree {
                 break;
             };
             if let WidgetKind::LayoutBuilder { revision, .. } = owner.widget.kind()
-                && (owner.layout_builder_constraints().is_none()
+                && (!owner.layout_builder_current()
                     || revision
                         .as_ref()
                         .is_some_and(|revision| revision.get() != owner.layout_builder_revision()))
@@ -429,7 +429,8 @@ impl WidgetTree {
             .parent = Some(parent);
         if self
             .element_live(id, "moved element must remain live")
-            .described_apart
+            .flags
+            .contains(ElementFlags::DESCRIBED_APART)
         {
             self.describe_apart(id);
         }

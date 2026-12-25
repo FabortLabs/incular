@@ -502,9 +502,9 @@ pub struct Element {
     pub dirty: DirtyFlags,
     scrolling_state: Option<Box<ElementScrollingState>>,
     auxiliary_state: Option<Box<ElementAuxiliaryState>>,
-    /// Set once a layout builder has built its child. Apart from
-    /// `auxiliary_state`, which few elements need: every component is a
-    /// builder.
+    /// What the child of a layout builder was built from, for a builder that
+    /// depends on constraints or has a revision. Every component is a
+    /// builder, and most need only [`ElementFlags::BUILDER_CURRENT`].
     builder_state: Option<Box<LayoutBuilderState>>,
     /// Dependency owner used while this element materializes a builder.
     build_context: DependencyContext,
@@ -517,16 +517,26 @@ pub struct Element {
     environment_override: Option<Box<InheritedScopeValue>>,
     /// Whether this element cuts off all environments installed above it.
     environment_boundary: bool,
-    /// A retained Focus attempts autofocus once per attachment.
-    did_autofocus: bool,
-    /// Whether an element below was updated on its own, or did not finish an
-    /// update: the description held here no longer says what it shows.
-    described_apart: bool,
+    flags: ElementFlags,
     /// Which [`TrackedElements`] indexes hold this element, one bit each.
     tracked: u32,
     /// DevTools-only instrumentation. Zero cost in production builds.
     #[cfg(feature = "devtools")]
     pub dev: ElementDevData,
+}
+
+bitflags::bitflags! {
+    /// What an [`Element`] remembers in one bit each.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct ElementFlags: u8 {
+        /// The child of a layout builder is built and not stale.
+        const BUILDER_CURRENT = 1 << 0;
+        /// A retained Focus attempts autofocus once per attachment.
+        const DID_AUTOFOCUS = 1 << 1;
+        /// An element below was updated on its own, or did not finish an
+        /// update: the description held here no longer says what it shows.
+        const DESCRIBED_APART = 1 << 2;
+    }
 }
 
 #[derive(Default)]
@@ -675,8 +685,7 @@ struct EditorState {
 
 /// What the current child of a layout builder was built from.
 struct LayoutBuilderState {
-    /// `None` when the child is stale and has to be built again.
-    constraints: Option<Constraints>,
+    constraints: Constraints,
     revision: u64,
 }
 
@@ -724,9 +733,11 @@ impl Element {
     }
 
     fn reset_layout_builder_state(&mut self) {
-        if let Some(state) = self.builder_state.as_mut() {
+        if self.layout_builder_current() || self.builder_state.is_some() {
             LAYOUT_BUILDER_RESETS.set(LAYOUT_BUILDER_RESETS.get().wrapping_add(1));
-            state.constraints = None;
+        }
+        self.flags.remove(ElementFlags::BUILDER_CURRENT);
+        if let Some(state) = self.builder_state.as_mut() {
             state.revision = 0;
         }
         if let Some(state) = self.auxiliary_state.as_mut() {
@@ -736,13 +747,35 @@ impl Element {
 
     /// Makes the next layout build the child again, at the same revision.
     fn expire_layout_builder_child(&mut self) {
-        if let Some(state) = self.builder_state.as_mut() {
-            state.constraints = None;
+        self.flags.remove(ElementFlags::BUILDER_CURRENT);
+    }
+
+    /// Records what the child just built came from.
+    fn set_layout_builder_built(&mut self, built: LayoutBuilderState, constraint_dependent: bool) {
+        self.flags.insert(ElementFlags::BUILDER_CURRENT);
+        if !constraint_dependent && built.revision == 0 && self.builder_state.is_none() {
+            return;
+        }
+        match &mut self.builder_state {
+            Some(state) => **state = built,
+            state => *state = Some(Box::new(built)),
         }
     }
 
-    fn layout_builder_constraints(&self) -> Option<Constraints> {
-        self.builder_state.as_ref()?.constraints
+    /// Whether a layout builder has built its child and nothing but the
+    /// constraints or its revision can have made that stale.
+    fn layout_builder_current(&self) -> bool {
+        self.flags.contains(ElementFlags::BUILDER_CURRENT)
+    }
+
+    /// Whether a builder that depends on constraints built its current child
+    /// for `constraints`.
+    fn layout_builder_built_for(&self, constraints: Constraints) -> bool {
+        self.layout_builder_current()
+            && self
+                .builder_state
+                .as_ref()
+                .is_some_and(|state| state.constraints == constraints)
     }
 
     fn layout_builder_revision(&self) -> u64 {

@@ -1561,8 +1561,7 @@ impl WidgetTree {
             render_context,
             environment_override: environment_override.map(Box::new),
             environment_boundary,
-            did_autofocus: false,
-            described_apart: false,
+            flags: ElementFlags::empty(),
             tracked: 0,
             #[cfg(feature = "devtools")]
             dev: ElementDevData::default(),
@@ -1942,7 +1941,7 @@ impl WidgetTree {
             // The element may hold the new description while its children
             // still show the old one. The next update has to visit them.
             if let Some(element) = self.elements.get_mut(id.0) {
-                element.described_apart = true;
+                element.flags.insert(ElementFlags::DESCRIBED_APART);
             }
             self.describe_apart(id);
         }
@@ -1961,7 +1960,7 @@ impl WidgetTree {
             .elements
             .get_mut(id.0)
             .ok_or(TreeError::MissingElement(id))?;
-        if element.described_apart {
+        if element.flags.contains(ElementFlags::DESCRIBED_APART) {
             if !element.widget.can_skip_update(widget) {
                 return Ok(Some(ChangedWidget::uncompared()));
             }
@@ -1986,9 +1985,9 @@ impl WidgetTree {
         let mut ancestor = self.parent(id);
         while let Some(id) = ancestor
             && let Some(element) = self.elements.get_mut(id.0)
-            && !element.described_apart
+            && !element.flags.contains(ElementFlags::DESCRIBED_APART)
         {
-            element.described_apart = true;
+            element.flags.insert(ElementFlags::DESCRIBED_APART);
             ancestor = element.parent;
         }
     }
@@ -2102,8 +2101,7 @@ impl WidgetTree {
             && (self.tracked.pending_static_scope_updates.contains(&id)
                 || self
                     .element_live(id, "updated scope remains live")
-                    .layout_builder_constraints()
-                    .is_some());
+                    .layout_builder_current());
         if matches!(widget.kind(), WidgetKind::LayoutBuilder { .. }) && !preserve_layout_build {
             // A new descriptor may carry a different builder closure while
             // retaining the same constraints/revision value. Force one
@@ -4232,6 +4230,7 @@ impl WidgetTree {
             sensitivity_ready,
             preview_constraint_callback,
             layout_gesture_replacement_allowed,
+            constraint_dependent,
         ) = {
             let element = self.element_live(element_id, "layout-builder element must remain live");
             let WidgetKind::LayoutBuilder {
@@ -4245,17 +4244,14 @@ impl WidgetTree {
                 return Ok(());
             };
             let revision_value = revision.as_ref().map_or(0, |revision| revision.get());
-            let previous_constraints = element.layout_builder_constraints();
             let previous_revision = element.layout_builder_revision();
-            // Recorded constraints double as the "built" marker: a new
-            // descriptor or a changed inherited dependency clears them. A
-            // builder that ignores constraints is current as long as it has
-            // been built. Checked before copying anything out, since most
+            // A new descriptor or a changed inherited dependency makes the
+            // child stale. Checked before copying anything out, since most
             // relayouts of a builder end here.
             let constraints_current = if *constraint_dependent {
-                previous_constraints == Some(constraints)
+                element.layout_builder_built_for(constraints)
             } else {
-                previous_constraints.is_some()
+                element.layout_builder_current()
             };
             if constraints_current
                 && previous_revision == revision_value
@@ -4283,6 +4279,7 @@ impl WidgetTree {
                 sensitivity.is_none_or(|desired| self.sensitive_child_ready(element, desired)),
                 self.preview_layout_active && *constraint_dependent,
                 !before_layout && *constraint_dependent,
+                *constraint_dependent,
             )
         };
         if !before_layout
@@ -4411,14 +4408,13 @@ impl WidgetTree {
                 )
         });
         let element = self.element_live_mut(element_id, "layout-builder element must remain live");
-        let built = LayoutBuilderState {
-            constraints: Some(constraints),
-            revision: revision_value,
-        };
-        match &mut element.builder_state {
-            Some(state) => **state = built,
-            state => *state = Some(Box::new(built)),
-        }
+        element.set_layout_builder_built(
+            LayoutBuilderState {
+                constraints,
+                revision: revision_value,
+            },
+            constraint_dependent,
+        );
         if confirmed.is_some() {
             element
                 .auxiliary_state_mut()

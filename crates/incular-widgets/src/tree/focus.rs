@@ -3198,7 +3198,8 @@ impl WidgetTree {
                 || widget.semantic_properties().focus_scope_autofocus != ScopeAutofocus::Off
             {
                 self.element_live_mut(id, "new autofocus element must remain live")
-                    .did_autofocus = true;
+                    .flags
+                    .insert(ElementFlags::DID_AUTOFOCUS);
             }
         }
     }
@@ -3235,7 +3236,8 @@ impl WidgetTree {
             return;
         };
         let element = self.element_live_mut(id, "updated autofocus element must remain live");
-        if !std::mem::replace(&mut element.did_autofocus, true) {
+        if !element.flags.contains(ElementFlags::DID_AUTOFOCUS) {
+            element.flags.insert(ElementFlags::DID_AUTOFOCUS);
             self.updated_autofocus
                 .push(UpdatedAutofocus::Declared(request));
         }
@@ -3248,7 +3250,8 @@ impl WidgetTree {
             return;
         }
         let element = self.element_live_mut(id, "reactivated autofocus element must remain live");
-        let considered = std::mem::replace(&mut element.did_autofocus, false);
+        let considered = element.flags.contains(ElementFlags::DID_AUTOFOCUS);
+        element.flags.remove(ElementFlags::DID_AUTOFOCUS);
         if considered
             || widget_autofocus_node(widget).is_some()
             || widget.semantic_properties().focus_scope_autofocus == ScopeAutofocus::Scope
@@ -3363,14 +3366,15 @@ impl WidgetTree {
                     let Some(element) = self.elements.get(id.0) else {
                         continue;
                     };
-                    if element.did_autofocus {
+                    if element.flags.contains(ElementFlags::DID_AUTOFOCUS) {
                         continue;
                     }
                     let Some(request) = self.update_autofocus_request(id, &element.widget) else {
                         continue;
                     };
                     self.element_live_mut(id, "reactivated autofocus element must remain live")
-                        .did_autofocus = true;
+                        .flags
+                        .insert(ElementFlags::DID_AUTOFOCUS);
                     request
                 }
             };
