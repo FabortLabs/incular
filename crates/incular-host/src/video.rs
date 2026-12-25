@@ -104,7 +104,6 @@ impl VideoPlayerPlatform for AvPlayers {
                 AVPlayerItemVideoOutput::alloc(),
                 Some(&attributes),
             );
-            item.addOutput(&output);
             let player = AVPlayer::playerWithPlayerItem(Some(&item), main);
             player.setActionAtItemEnd(AVPlayerActionAtItemEnd::Pause);
             (player, item, output)
@@ -118,6 +117,7 @@ impl VideoPlayerPlatform for AvPlayers {
             frames: Frames::default(),
             timer: RefCell::default(),
             busy_until: Cell::new(Instant::now()),
+            awaits_frame: Cell::new(None),
             told: RefCell::default(),
             looping: Cell::new(false),
             playing: Cell::new(false),
@@ -156,6 +156,9 @@ struct PlayerState {
     /// A paused player is watched until here, for the frame of a seek and for
     /// what is still loading.
     busy_until: Cell<Instant>,
+    /// Since when a paused player owes the frame of its position, and whether
+    /// the log says so already.
+    awaits_frame: Cell<Option<(Instant, bool)>>,
     told: RefCell<Told>,
     looping: Cell<bool>,
     playing: Cell<bool>,
@@ -205,6 +208,7 @@ impl PlayerState {
         }
         let idle = !self.playing.get()
             && self.told.borrow().ready
+            && self.awaits_frame.get().is_none()
             && Instant::now() > self.busy_until.get();
         if idle || self.told.borrow().failed {
             self.timer.replace(None);
@@ -240,6 +244,9 @@ impl PlayerState {
                 told.ready = true;
                 told.size = size;
                 self.turn_upright();
+                // An output that was added earlier may never give a frame.
+                self.item.addOutput(&self.output);
+                self.await_frame(size);
                 events.push(VideoEvent::Initialized {
                     duration: duration(self.item.duration()),
                     size,
@@ -249,14 +256,15 @@ impl PlayerState {
                 events.push(VideoEvent::Resized(size));
             }
 
-            let time = self.output.itemTimeForHostTime(media_time());
-            if self.output.hasNewPixelBufferForItemTime(time)
-                && let Some(buffer) = self
-                    .output
-                    .copyPixelBufferForItemTime_itemTimeForDisplay(time, std::ptr::null_mut())
-            {
-                self.frames.lock().newest = Some(Buffer(buffer));
+            if let Some(buffer) = self.new_frame() {
+                self.frames.lock().newest = Some(buffer);
+                self.awaits_frame.set(None);
                 events.push(VideoEvent::Frame);
+            } else if let Some((since, false)) = self.awaits_frame.get()
+                && since.elapsed() > BUSY
+            {
+                self.awaits_frame.set(Some((since, true)));
+                tracing::warn!("a video of {size:?} still has no picture to show");
             }
 
             let position = duration(self.player.currentTime());
@@ -312,6 +320,36 @@ impl PlayerState {
             }
         }
         events
+    }
+
+    /// Starts to wait for the frame of a paused player's position. Sound alone
+    /// has none.
+    fn await_frame(&self, size: Size) {
+        if size.width > 0. && size.height > 0. {
+            self.awaits_frame.set(Some((Instant::now(), false)));
+        }
+    }
+
+    /// # Safety
+    ///
+    /// Main thread only.
+    unsafe fn new_frame(&self) -> Option<Buffer> {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            let copy = |time| {
+                self.output
+                    .copyPixelBufferForItemTime_itemTimeForDisplay(time, std::ptr::null_mut())
+                    .map(Buffer)
+            };
+            let time = self.output.itemTimeForHostTime(media_time());
+            if self.output.hasNewPixelBufferForItemTime(time) {
+                return copy(time);
+            }
+            // The clock of the output may stand still while the player is
+            // paused, so ask for the position itself.
+            let paused = !self.playing.get() && self.awaits_frame.get().is_some();
+            paused.then(|| copy(self.item.currentTime())).flatten()
+        }
     }
 
     /// The output gives frames as they were filmed, and phones film sideways.
