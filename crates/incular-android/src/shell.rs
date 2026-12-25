@@ -20,8 +20,8 @@ use incular_platform::{
 };
 use incular_runtime::RuntimeWake;
 use jni_sys::{
-    JNI_ERR, JNI_OK, JNI_VERSION_1_6, JNIEnv, JNINativeMethod, JavaVM, jboolean, jclass, jfloat,
-    jint, jintArray, jlong, jobject, jstring,
+    JNI_ERR, JNI_OK, JNI_VERSION_1_6, JNIEnv, JavaVM, jboolean, jclass, jfloat, jint, jintArray,
+    jlong, jobject, jstring,
 };
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{
@@ -30,7 +30,7 @@ use raw_window_handle::{
 use std::{
     cell::{Cell, RefCell},
     f32::consts::{FRAC_PI_2, TAU},
-    ffi::{CStr, CString, c_char, c_int, c_long, c_void},
+    ffi::{CString, c_char, c_int, c_long, c_void},
     io::{Read, Write},
     os::{fd::AsRawFd, unix::net::UnixStream},
     sync::Arc,
@@ -49,6 +49,10 @@ mod platform_views;
 mod system_chrome;
 mod text_input;
 mod text_services;
+#[cfg(feature = "video")]
+mod video;
+
+use java::method;
 
 unsafe extern "C" {
     /// The C entry point rustc generates for the app's binary. The app is
@@ -463,6 +467,8 @@ extern "system" fn native_create(
         Some(files_dir) => _ = incular_platform::set_application_data_root(files_dir.into()),
         None => eprintln!("Incular: cannot read the app's files directory"),
     }
+    #[cfg(feature = "video")]
+    video::install();
     // SAFETY: the app binary's C `main` runs its Rust `main` on this (main)
     // thread; std accepts an empty argument vector.
     unsafe { main(0, std::ptr::null()) };
@@ -744,17 +750,6 @@ extern "system" fn native_window_focus(_env: *mut JNIEnv, _class: jclass, focuse
 /// Called by the Android runtime with a valid `JavaVM`.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void) -> jint {
-    fn method(
-        name: &'static CStr,
-        signature: &'static CStr,
-        function: *mut c_void,
-    ) -> JNINativeMethod {
-        JNINativeMethod {
-            name: name.as_ptr().cast_mut(),
-            signature: signature.as_ptr().cast_mut(),
-            fnPtr: function,
-        }
-    }
     let methods = [
         method(
             c"nativeCreate",
@@ -913,17 +908,14 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             return JNI_ERR;
         }
         let env = env.cast::<JNIEnv>();
-        let (Some(find_class), Some(register)) = ((**env).FindClass, (**env).RegisterNatives)
-        else {
-            return JNI_ERR;
-        };
-        let class = find_class(env, c"dev/incular/IncularNative".as_ptr());
-        if class.is_null()
-            || register(env, class, methods.as_ptr(), methods.len() as jint) != JNI_OK
-        {
+        java::remember_vm(vm);
+        if !java::NATIVE.load(env, c"dev/incular/IncularNative", &methods) {
             return JNI_ERR;
         }
-        java::remember(vm, env, class);
+        #[cfg(feature = "video")]
+        if !video::register(env) {
+            return JNI_ERR;
+        }
     }
     JNI_VERSION_1_6
 }

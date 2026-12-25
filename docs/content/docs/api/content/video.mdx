@@ -1,0 +1,108 @@
+---
+title: Video
+description: Play videos with the system's own player, or with one you bring.
+icon: CirclePlay
+---
+
+`VideoPlayerController` plays one video and `VideoPlayer` shows its picture, as
+in Flutter's `video_player`. The frames stay on the GPU, and a new one repaints
+the picture without building or laying out anything.
+
+Turn on the `video` feature of `incular` for the system's player:
+
+```toml
+[dependencies]
+incular = { version = "0.1", features = ["video"] }
+```
+
+| System | Player |
+| --- | --- |
+| Android | Media3's ExoPlayer; `cargo incular` adds it to the app |
+| iOS, macOS | AVPlayer |
+| Windows, Linux, web | none; [bring your own](#your-own-player) |
+
+## Play a video
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let video = VideoPlayerController::network_url("https://example.com/bee.mp4");
+    video.set_looping(true);
+    video.initialize();
+    video.play();
+    let app = Application::new(move |_cx| {
+        let player = video.clone();
+        let picture = Builder::new(move |_| {
+            AspectRatio::new(player.value().aspect_ratio(), VideoPlayer::new(&player)).into()
+        });
+        Column::new([
+            Widget::from(picture),
+            VideoProgressIndicator::new(&video).allow_scrubbing(true).into(),
+        ])
+        .into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+- `network_url`, `file` and, on Android, `content_uri` name the video.
+  `http_headers`, `format_hint` and `options` go before `initialize`.
+- `initialize` starts loading at once. Await what it returns, or watch
+  `value()`: `is_initialized` and `error` tell the same.
+- `play`, `pause`, `seek_to`, `set_looping`, `set_volume` and
+  `set_playback_speed` work at any time, except that seeking needs a video that
+  is ready.
+- `value()` has the duration, size, position, buffered parts and state. A build
+  that reads it runs again with every change, about ten times a second while the
+  video plays, so read it in a small `Builder`. `VideoPlayer` does not read it.
+- The video stops when the last clone of its controller is gone, or with
+  `dispose`.
+
+Playback pauses while the app is off the screen and resumes on return.
+`VideoPlayerOptions::allow_background_playback` keeps it going, and
+`mix_with_others` leaves other apps' sound on.
+
+The `video` example adds a full screen that
+[Android's Back](/docs/api/navigation/back-dispatch) leaves first.
+
+### Plain HTTP
+
+Android and iOS refuse `http:` addresses. Allow the ones you need in
+`Incular.toml`:
+
+```toml
+[network]
+cleartext-domains = ["media.example.com"]
+```
+
+`cleartext = true` allows every host, for apps that play whatever address the
+user enters.
+
+## Your own player
+
+`set_video_player_platform` puts another player behind the same controller and
+widgets, on any system: FFmpeg, mpv, or one for a format the system does not
+know. It implements `VideoPlayerPlatform`, whose `create` returns a
+`VideoPlayerBackend`:
+
+- Report to the `VideoEvents` it gets, on the UI thread:
+  `VideoEvent::Initialized` first, then `Position` about ten times a second,
+  `Buffering`, `Completed` and so on. From another thread, dispatch there with a
+  [`UiDispatcher`](/docs/api/state/tasks).
+- `picture` returns `VideoPicture::Texture` for
+  [GPU frames](/docs/api/content/texture#frames-from-the-gpu), each announced
+  with `VideoEvent::Frame`, or `VideoPicture::Widget` for a widget that shows the
+  picture by itself, such as a [native view](/docs/api/platform/native-views).
+- Dropping the backend stops the player.
+
+Without a player `initialize` fails with `VideoPlayerError::Unsupported`.
+
+## Differences from Flutter
+
+- Captions are not read or shown yet.
+- On Android the screen stays on while a video with a picture plays.
+- There is no `asset` constructor. Write a bundled video to a file first.
+- Without `mix_with_others` a video on Android pauses for a phone call or
+  another app's sound, and lowers its volume for a notification.

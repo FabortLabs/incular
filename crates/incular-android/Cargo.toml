@@ -28,6 +28,9 @@ path = "src/lib.rs"
 # HTTPS clients that verify through it (reqwest's default `rustls` backend)
 # work without app code. `cargo incular build android` adds its Kotlin component.
 platform-verifier = ["dep:jni", "dep:rustls-platform-verifier"]
+# Plays `VideoPlayerController`'s videos with Media3's ExoPlayer, which
+# `cargo incular build android` then adds to the app.
+video = ["dep:incular-widgets", "ndk/api-level-26", "ndk/media"]
 
 [dependencies]
 incular-accessibility = { workspace = true }
@@ -36,6 +39,7 @@ incular-core = { workspace = true }
 incular-mobile = { workspace = true }
 incular-platform = { workspace = true }
 incular-runtime = { workspace = true }
+incular-widgets = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 incular-wgpu = { workspace = true }
@@ -61,3 +65,12 @@ targets = []
 # The Kotlin shell, which `cargo incular` compiles into every Android app.
 [package.metadata.incular.plugin.android]
 sources = ["android/src/main/kotlin"]
+
+[package.metadata.incular.plugin.android.features.video]
+sources = ["android/src/video/kotlin"]
+dependencies = [
+    "androidx.media3:media3-exoplayer:1.11.2",
+    "androidx.media3:media3-exoplayer-dash:1.11.2",
+    "androidx.media3:media3-exoplayer-hls:1.11.2",
+    "androidx.media3:media3-exoplayer-smoothstreaming:1.11.2",
+]

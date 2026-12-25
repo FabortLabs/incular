@@ -75,6 +75,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `web` | Experimental browser runner for `wasm32-unknown-unknown` with both browser backends; build with default features disabled ([setup](https://github.com/FabortLabs/incular/blob/master/crates/incular-web/README.md)) | No |
 | `web-host`, `webgpu`, `webgl` | Browser runner and its WebGPU / WebGL2 backends; each backend enables `web-host` | Via `web` |
 | `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Without it, Windows uses its system ICU (Windows 10 version 1903 or later), macOS and iOS use `CFStringTokenizer`, and Android uses `android.icu` (Android 7.0 or later). | No |
+| `video` | The system's video player behind `VideoPlayerController`: Media3 on Android (0.9 MB of the APK), AVPlayer on iOS and macOS | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |
 | `devtools` | Diagnostics transport and runtime instrumentation | No |

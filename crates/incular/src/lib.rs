@@ -532,6 +532,12 @@ pub mod prelude {
         RotationController, ScaleController, TransitionBuilder, TranslationController,
         ValueListenable, ValueListenableBuilder,
     };
+    pub use incular_widgets::{
+        DurationRange, VideoEvent, VideoEvents, VideoFormat, VideoInitialization, VideoPicture,
+        VideoPlayer, VideoPlayerBackend, VideoPlayerController, VideoPlayerError,
+        VideoPlayerOptions, VideoPlayerPlatform, VideoPlayerRequest, VideoPlayerValue,
+        VideoProgressColors, VideoProgressIndicator, VideoSource, set_video_player_platform,
+    };
 }
 
 /// Opt-in Controls convenience imports. Controls stay separate from the base

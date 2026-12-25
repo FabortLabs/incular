@@ -96,6 +96,10 @@ mobile-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incula
 # `rustls` backend) works on Android: the shell initializes the verifier with
 # the app context. Other platforms need no setup.
 platform-verifier = ["incular-android?/platform-verifier"]
+# The system's video player behind `VideoPlayerController` on Android
+# (Media3's ExoPlayer, which adds to the APK), iOS and macOS (AVPlayer).
+# Elsewhere there is none: install one with `set_video_player_platform`.
+video = ["incular-android?/video", "incular-ios?/video", "incular-macos?/video"]
 controls = ["dep:incular-controls"]
 material = ["controls", "dep:incular-material"]
 

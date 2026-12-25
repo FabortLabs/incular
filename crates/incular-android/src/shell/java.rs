@@ -1,13 +1,15 @@
-//! Calls from Rust into the static methods of `dev.incular.IncularNative`,
-//! always on the main thread.
+//! Calls from Rust into the static methods of the shell's Kotlin objects,
+//! `dev.incular.IncularNative` above all, always on the main thread.
 //!
 //! Strings cross as UTF-16 (`NewString`, `GetStringRegion`): JNI's "UTF"
 //! functions use Java's modified UTF-8, which encodes emoji as surrogate
 //! pairs that are not valid UTF-8.
 
+#[cfg(feature = "video")]
+use jni_sys::jobject;
 use jni_sys::{
-    JNI_OK, JNI_VERSION_1_6, JNIEnv, JavaVM, jboolean, jbyteArray, jclass, jint, jintArray,
-    jstring, jvalue,
+    JNI_OK, JNI_VERSION_1_6, JNIEnv, JNINativeMethod, JavaVM, jboolean, jbyteArray, jclass, jint,
+    jintArray, jstring, jvalue,
 };
 use std::{
     ffi::{CStr, c_void},
@@ -15,31 +17,25 @@ use std::{
 };
 
 static VM: AtomicPtr<JavaVM> = AtomicPtr::new(std::ptr::null_mut());
-/// A global reference to `dev.incular.IncularNative`, made at load time on
-/// the main thread, whose class loader can find it.
-static CLASS: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
-/// Remembers the VM and the `IncularNative` class for later calls.
+/// `dev.incular.IncularNative`.
+pub(super) static NATIVE: JavaClass = JavaClass::new();
+
+/// A Kotlin object with static methods: a global reference, made at load time
+/// on the main thread, whose class loader can find the app's classes.
+pub(super) struct JavaClass(AtomicPtr<c_void>);
+
+/// Remembers the VM for later calls.
 ///
 /// # Safety
 ///
-/// `vm` and `env` are valid, `env` belongs to the calling thread and
-/// `class` is a live reference to `dev.incular.IncularNative`.
-pub(super) unsafe fn remember(vm: *mut JavaVM, env: *mut JNIEnv, class: jclass) {
-    // SAFETY: guaranteed by the caller; the reference lives as long as the
-    // process, like the class.
-    let global = unsafe {
-        let Some(new_global_ref) = (**env).NewGlobalRef else {
-            return;
-        };
-        new_global_ref(env, class)
-    };
+/// `vm` is valid.
+pub(super) unsafe fn remember_vm(vm: *mut JavaVM) {
     VM.store(vm, Ordering::Release);
-    CLASS.store(global.cast(), Ordering::Release);
 }
 
 /// The calling thread's JNI environment.
-fn env() -> Option<*mut JNIEnv> {
+pub(super) fn env() -> Option<*mut JNIEnv> {
     let vm = VM.load(Ordering::Acquire);
     if vm.is_null() {
         return None;
@@ -59,6 +55,11 @@ pub(super) enum Arg<'a> {
     Str(&'a str),
     OptionalStr(Option<&'a str>),
     Bytes(&'a [u8]),
+    #[cfg(feature = "video")]
+    Float(f32),
+    /// A live reference.
+    #[cfg(feature = "video")]
+    Object(jobject),
 }
 
 /// What a static method returns.
@@ -76,11 +77,75 @@ enum Value {
     String(Option<String>),
 }
 
-/// Calls `IncularNative.<name>` with JNI signature `signature`. A Java
-/// exception is logged and cleared, and the call reports nothing.
-fn call(name: &CStr, signature: &CStr, args: &[Arg<'_>], returns: Returns) -> Option<Value> {
+impl JavaClass {
+    pub(super) const fn new() -> Self {
+        Self(AtomicPtr::new(std::ptr::null_mut()))
+    }
+
+    /// Finds the class `name` and registers `methods` as its natives. Returns
+    /// whether both worked.
+    ///
+    /// # Safety
+    ///
+    /// `env` is the calling thread's environment, inside `JNI_OnLoad`, and the
+    /// functions have the signatures `methods` gives them.
+    pub(super) unsafe fn load(
+        &self,
+        env: *mut JNIEnv,
+        name: &CStr,
+        methods: &[JNINativeMethod],
+    ) -> bool {
+        // SAFETY: guaranteed by the caller; the global reference lives as long
+        // as the process, like the class.
+        unsafe {
+            let table = &**env;
+            let (Some(find_class), Some(register), Some(new_global_ref)) =
+                (table.FindClass, table.RegisterNatives, table.NewGlobalRef)
+            else {
+                return false;
+            };
+            let class = find_class(env, name.as_ptr());
+            if class.is_null()
+                || register(env, class, methods.as_ptr(), methods.len() as jint) != JNI_OK
+            {
+                return false;
+            }
+            self.0
+                .store(new_global_ref(env, class).cast(), Ordering::Release);
+        }
+        true
+    }
+
+    #[cfg(feature = "video")]
+    pub(super) fn call_void(&self, name: &CStr, signature: &CStr, args: &[Arg<'_>]) {
+        let _ = call(self, name, signature, args, Returns::Void);
+    }
+}
+
+/// A row of a table of native methods.
+pub(super) fn method(
+    name: &'static CStr,
+    signature: &'static CStr,
+    function: *mut c_void,
+) -> JNINativeMethod {
+    JNINativeMethod {
+        name: name.as_ptr().cast_mut(),
+        signature: signature.as_ptr().cast_mut(),
+        fnPtr: function,
+    }
+}
+
+/// Calls the static method `name` of `class` with JNI signature `signature`.
+/// A Java exception is logged and cleared, and the call reports nothing.
+fn call(
+    class: &JavaClass,
+    name: &CStr,
+    signature: &CStr,
+    args: &[Arg<'_>],
+    returns: Returns,
+) -> Option<Value> {
     let env = env()?;
-    let class: jclass = CLASS.load(Ordering::Acquire).cast();
+    let class: jclass = class.0.load(Ordering::Acquire).cast();
     if class.is_null() {
         return None;
     }
@@ -104,6 +169,10 @@ fn call(name: &CStr, signature: &CStr, args: &[Arg<'_>], returns: Returns) -> Op
                 Arg::Bool(value) => jvalue {
                     z: jboolean::from(value),
                 },
+                #[cfg(feature = "video")]
+                Arg::Float(value) => jvalue { f: value },
+                #[cfg(feature = "video")]
+                Arg::Object(value) => jvalue { l: value },
                 Arg::OptionalStr(None) => jvalue {
                     l: std::ptr::null_mut(),
                 },
@@ -152,26 +221,28 @@ fn call(name: &CStr, signature: &CStr, args: &[Arg<'_>], returns: Returns) -> Op
     }
 }
 
+// These call `IncularNative`.
+
 pub(super) fn call_void(name: &CStr, signature: &CStr, args: &[Arg<'_>]) {
-    let _ = call(name, signature, args, Returns::Void);
+    let _ = call(&NATIVE, name, signature, args, Returns::Void);
 }
 
 pub(super) fn call_bool(name: &CStr, signature: &CStr, args: &[Arg<'_>]) -> bool {
     matches!(
-        call(name, signature, args, Returns::Bool),
+        call(&NATIVE, name, signature, args, Returns::Bool),
         Some(Value::Bool(true))
     )
 }
 
 pub(super) fn call_string(name: &CStr, signature: &CStr, args: &[Arg<'_>]) -> Option<String> {
-    match call(name, signature, args, Returns::String)? {
+    match call(&NATIVE, name, signature, args, Returns::String)? {
         Value::String(text) => text,
         Value::Void | Value::Bool(_) | Value::Int(_) => None,
     }
 }
 
 pub(super) fn call_int(name: &CStr, signature: &CStr, args: &[Arg<'_>]) -> Option<i32> {
-    match call(name, signature, args, Returns::Int)? {
+    match call(&NATIVE, name, signature, args, Returns::Int)? {
         Value::Int(value) => Some(value),
         Value::Void | Value::Bool(_) | Value::String(_) => None,
     }

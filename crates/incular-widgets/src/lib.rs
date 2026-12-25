@@ -157,6 +157,7 @@ pub use toggleable::{
 mod deferred_localizations;
 mod unique_widget;
 mod utilities;
+mod video;
 pub mod widget_previews;
 mod widget_state;
 pub use deferred_localizations::{DeferredLocalizations, LocalizationCatalogFuture};
@@ -165,6 +166,12 @@ pub use localizations_resolver::LocalizationsResolver;
 mod widgets_localizations;
 pub use undo_history::{UndoHistory, UndoHistoryOptions};
 pub use undo_history_controller::{UndoHistoryController, UndoHistoryValue};
+pub use video::{
+    DurationRange, VideoEvent, VideoEvents, VideoFormat, VideoInitialization, VideoPicture,
+    VideoPlayer, VideoPlayerBackend, VideoPlayerController, VideoPlayerError, VideoPlayerOptions,
+    VideoPlayerPlatform, VideoPlayerRequest, VideoPlayerValue, VideoProgressColors,
+    VideoProgressIndicator, VideoSource, set_video_player_platform,
+};
 pub use widget_state::{
     WidgetState, WidgetStateBorderSide, WidgetStateColor, WidgetStateDiagnostic, WidgetStateMapper,
     WidgetStateMouseCursor, WidgetStateOutlinedBorder, WidgetStateProperty, WidgetStatePropertyAll,

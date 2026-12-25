@@ -21,7 +21,11 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 - Complete Android/iOS host lifecycle, input and rendering integration
   ([mobile spec](system-design/MOBILE.md), phases 0–4).
 - Draw YUV video and camera frames without a copy. External textures take only
-  8-bit RGBA and BGRA, so a producer has to convert.
+  8-bit RGBA and BGRA, so a producer has to convert; Android's video player
+  does it with a GL pass per frame.
+- Video: captions, videos from the app's assets, and a player for the web.
+- `cargo incular`: sign and package iOS apps for devices and the App Store, and
+  an app icon in `Incular.toml` (Android takes one from `platform/android`).
 - Present mobile and popup windows on the compositor thread too
   (`incular_host::Compositor`), and verify threaded presentation on macOS
   (Metal) and Linux; only Windows was measured.

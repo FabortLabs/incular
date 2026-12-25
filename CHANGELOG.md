@@ -8,6 +8,10 @@ a version and date when publishing.
 - `PopScope` and `BackButtonListener` work in an app without routes, such as one
   that returns its content straight from `Application::new`. They did nothing
   there, so Android's Back left the app.
+- `VideoPlayerController`, `VideoPlayer` and `VideoProgressIndicator`: Flutter's
+  `video_player`. The new `video` feature of `incular` plays with Media3 on
+  Android and AVPlayer on iOS and macOS, and `set_video_player_platform` puts
+  your own player, such as FFmpeg or mpv, behind the same widgets on any system.
 - Android apps are built against and target API level 36, which Media3 needs. The
   first build downloads the platform if the SDK lacks it, and Gradle has to be
   8.11.1 or newer. On tablets, Android 16 ignores the preferred orientations of

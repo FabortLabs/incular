@@ -43,6 +43,10 @@ raw-window-handle = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+[features]
+# Plays `VideoPlayerController`'s videos with AVPlayer.
+video = ["incular-host/video"]
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "aarch64-apple-ios"

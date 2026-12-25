@@ -2194,6 +2194,7 @@ impl Application {
                 });
             }
             self.app_lifecycle.transition_to(step);
+            incular_widgets::internal::video_players_follow_app_lifecycle(step);
         }
     }
 

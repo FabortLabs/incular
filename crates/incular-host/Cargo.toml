@@ -36,6 +36,31 @@ incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-wgpu = { workspace = true }
 
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+block2 = { workspace = true, optional = true }
+incular-widgets = { workspace = true, optional = true }
+objc2 = { workspace = true, optional = true }
+objc2-av-foundation = { workspace = true, optional = true }
+objc2-core-foundation = { workspace = true, features = ["CFCGTypes"], optional = true }
+objc2-core-media = { workspace = true, optional = true }
+objc2-core-video = { workspace = true, optional = true }
+objc2-foundation = { workspace = true, features = ["NSDictionary", "NSError", "NSRunLoop", "NSTimer", "NSURL", "NSValue"], optional = true }
+tracing = { workspace = true, optional = true }
+
+[features]
+# Plays `VideoPlayerController`'s videos with AVPlayer on macOS and iOS.
+video = [
+    "dep:block2",
+    "dep:incular-widgets",
+    "dep:objc2",
+    "dep:objc2-av-foundation",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-media",
+    "dep:objc2-core-video",
+    "dep:objc2-foundation",
+    "dep:tracing",
+]
+
 [dev-dependencies]
 # Headless renderers in tests need a native backend; shells pick theirs.
 incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }

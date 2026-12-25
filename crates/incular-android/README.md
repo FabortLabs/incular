@@ -29,6 +29,11 @@ Android platform integration for Incular.
   they panic on the first request. When the crate is in the dependency
   graph, `cargo incular build android` adds its Kotlin component to the generated
   Gradle project.
+- The `video` feature (`incular/video`) plays `VideoPlayerController`'s videos
+  with Media3's ExoPlayer, which `cargo incular build android` then adds. A GL
+  thread turns the decoder's frames into RGB in an `ImageReader`, and the
+  Vulkan renderer shows its hardware buffers without copying them. The OpenGL
+  renderer, and drivers without the extension, copy them through the CPU.
 - System settings follow Flutter's Android embedder: `nativeSettings` reports
   the night-mode flag as brightness, `fontScale` as text scale, bold text from
   the font weight adjustment (API 31+), reduced motion from

@@ -73,6 +73,8 @@ The newer visual integration galleries are:
 - `external_texture` — a wgpu render pass on the renderer's own device, shown
   by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
   Windows renderer uses wgpu.
+- `video` — a network video in the system's player on Android, iOS and macOS,
+  with a seek bar and a full screen that Android's Back leaves first.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.

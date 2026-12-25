@@ -21,6 +21,8 @@ pub use crate::tree::{
     DirectionalFocusResolution, PointerLocalTransform, RenderObjectId, SequentialFocusResolution,
 };
 
+pub use crate::video::{install_video_player_platform, video_players_follow_app_lifecycle};
+
 /// Host callback for one window's counted initial-frame holds.
 #[doc(hidden)]
 #[derive(Clone)]

@@ -93,6 +93,11 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) {
         termination::install(wake.clone());
+        #[cfg(feature = "video")]
+        incular_host::install_video_player({
+            let wake = wake.clone();
+            move || wake()
+        });
         self.environment.start_watch(wake);
     }
 

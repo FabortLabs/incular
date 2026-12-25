@@ -1751,5 +1751,7 @@ mod window_control;
 mod flutter350_service_extensions;
 #[path = "flutter350_widget_inspector_service.rs"]
 mod flutter350_widget_inspector_service;
+#[path = "video_player.rs"]
+mod video_player;
 #[path = "window_id_snapshots.rs"]
 mod window_id_snapshots;

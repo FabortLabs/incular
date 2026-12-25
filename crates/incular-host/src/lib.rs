@@ -11,14 +11,17 @@
 //! [`HostSurface::threaded`] surfaces queue frames there and settle them as
 //! they finish.
 //!
-//! Nothing here touches Winit, raw window handles or OS APIs. Shells hand in
-//! an [`incular_wgpu::WindowSurfaceTarget`] and portable runtime events.
+//! Nothing here touches Winit, raw window handles or OS APIs, except for the
+//! `video` feature's player that iOS and macOS share. Shells hand in an
+//! [`incular_wgpu::WindowSurfaceTarget`] and portable runtime events.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod compositor;
 mod platform_views;
 mod retry;
 mod surface;
+#[cfg(all(feature = "video", any(target_os = "macos", target_os = "ios")))]
+mod video;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use compositor::{COMPOSITOR_THREAD_ENV, Completion, Compositor};
@@ -27,6 +30,8 @@ pub use platform_views::{
 };
 pub use retry::PresentationRetry;
 pub use surface::{HostSurface, PresentOutcome, RendererGuard, ResizeOutcome};
+#[cfg(all(feature = "video", any(target_os = "macos", target_os = "ios")))]
+pub use video::install_video_player;
 
 use incular_platform::PhysicalSize;
 use incular_runtime::{GpuResourceSummary, RenderFrameMetrics};

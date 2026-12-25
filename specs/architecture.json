@@ -332,7 +332,8 @@
         "incular-mobile",
         "incular-platform",
         "incular-runtime",
-        "incular-wgpu"
+        "incular-wgpu",
+        "incular-widgets"
       ],
       "path": "crates/incular-android",
       "evidence": "crates/incular-android/README.md"
@@ -460,7 +461,8 @@
         "incular-platform",
         "incular-rendering",
         "incular-runtime",
-        "incular-wgpu"
+        "incular-wgpu",
+        "incular-widgets"
       ],
       "path": "crates/incular-host",
       "evidence": "crates/incular-host/README.md"
