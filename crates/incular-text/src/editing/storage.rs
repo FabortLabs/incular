@@ -166,12 +166,8 @@ impl EditingSnapshot {
         if i >= self.len() {
             return (Some(self.len()), None);
         }
-        let byte = self.root.floor(i);
-        let start = self.root.line_start(byte);
-        let end = (self.root.line_end(byte) + 1).min(self.len());
-        let (l, r) = crate::TextBoundaryKind::Character
-            .at(&self.root.slice(start..end), (i - start) as isize);
-        (l.map(|v| v + start), r.map(|v| v + start))
+        let range = self.root.grapheme(i);
+        (Some(range.start), Some(range.end))
     }
 }
 impl EditingSnapshot {

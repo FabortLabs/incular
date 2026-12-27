@@ -1177,6 +1177,10 @@ a version and date when publishing.
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
 
+- In long text fields with an undo or layout snapshot, moving or deleting
+  a character usually reads directly from the document. Unicode clusters
+  can still cross storage boundaries.
+
 - Focused editors reuse the native IME text buffer during unchanged frames
   and selection-only updates. Caret geometry, ranges and keyboard traits
   still refresh independently.

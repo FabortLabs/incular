@@ -32,5 +32,29 @@ fn bench(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, bench);
+/// Taking a snapshot (e.g. for undo or multiline layout) switches logical
+/// movement to the persistent document, even on a single long line.
+fn snapshot_arrows(c: &mut Criterion) {
+    let mut group = c.benchmark_group("snapshot_arrows");
+    for (name, text) in [
+        ("short", "Search term".to_owned()),
+        ("long_line", "input ".repeat(10_000)),
+        ("cjk", "日本語".repeat(7_000)),
+        ("short_lines", "hello\n".repeat(10_000)),
+    ] {
+        let editor = TextEditingController::with_text(text);
+        let _snapshot = editor.snapshot();
+        editor.move_end(false);
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                editor.move_left(false);
+                editor.move_right(false);
+                black_box(editor.selection())
+            })
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, snapshot_arrows);
 criterion_main!(benches);
