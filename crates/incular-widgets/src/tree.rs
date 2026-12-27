@@ -2567,6 +2567,8 @@ pub struct WidgetTree {
     /// roots already use view coordinates.
     rendered_overlay_spaces: FastHashMap<RenderObjectId, RenderedOverlaySpace>,
     measured_overlay_declarations: FastHashMap<RenderObjectId, RenderObjectId>,
+    /// Each host's (entry, popup) pairs, grouped by entry and in the
+    /// order the popups paint above that entry.
     measured_overlay_slots: FastHashMap<RenderObjectId, Vec<(RenderObjectId, RenderObjectId)>>,
     /// Work lists of `resolve_transient_placements`, kept so a layout with
     /// open popups does not allocate them again.

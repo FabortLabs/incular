@@ -97,3 +97,87 @@ fn the_overlay_is_built_from_the_anchor_geometry() {
         tree.hit_test(Offset::new(6., 6.))
     );
 }
+
+#[test]
+fn measured_popups_paint_and_hit_directly_above_their_current_entries() {
+    use incular_widgets::{OverlayHost, TransientPresentation};
+    use std::time::Instant;
+
+    let overlay = |order: [&'static str; 3], show_b| {
+        let entries = order.map(|name| {
+            let anchor = Widget::box_(Size::new(100., 100.), Color::BLACK).with_key(name);
+            let (entry, key, color) = match name {
+                "a" => ("entry a", "popup a", MENU),
+                "b" => ("entry b", "popup b", Color::WHITE),
+                _ => return anchor,
+            };
+            Widget::from(
+                OverlayPortal::new(anchor)
+                    .presentation(TransientPresentation::Overlay)
+                    .show(name == "a" || show_b)
+                    .overlay_child_layout_builder(move |_, _| {
+                        Widget::box_(Size::new(100., 100.), color).with_key(key)
+                    }),
+            )
+            .with_key(entry)
+        });
+        Widget::from(OverlayHost::with_rendered_bounds(Stack::new(entries)))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(overlay(["a", "b", "cover"], true)).unwrap();
+    for (order, show_b, winner, color) in [
+        (["a", "b", "cover"], true, "cover", Color::BLACK),
+        (["cover", "b", "a"], true, "popup a", MENU),
+        (["cover", "a", "b"], true, "popup b", Color::WHITE),
+        (["cover", "a", "b"], false, "b", Color::BLACK),
+    ] {
+        tree.update(root, overlay(order, show_b)).unwrap();
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        assert_eq!(painted_rects(&tree.paint()).last().unwrap().1, color);
+        let point = Offset::new(30., 30.);
+        let expected = tree.render_id(tree.element_with_key(&winner.into()).unwrap());
+        assert_eq!(tree.hit_test(point), expected, "{winner}");
+        assert_eq!(tree.pointer_hit_test(point).target(), expected, "{winner}");
+        let allocated = incular_tests::alloc::allocations_during(|| {
+            std::hint::black_box(tree.hit_test(point));
+            std::hint::black_box(tree.pointer_hit_test(point));
+        });
+        assert_eq!(allocated, 0, "hit testing over {winner}");
+    }
+}
+
+#[test]
+fn measured_popups_above_the_same_entry_follow_show_order() {
+    use incular_widgets::{OverlayHost, OverlayPortalController, TransientPresentation};
+    use std::time::Instant;
+
+    let a = OverlayPortalController::new();
+    let b = OverlayPortalController::new();
+    // The first child shows last. Its popup must cover the second one.
+    b.show();
+    a.show();
+    let portal = |controller, key: &'static str, color| {
+        Widget::from(
+            OverlayPortal::new(Widget::box_(Size::new(100., 100.), Color::BLACK))
+                .presentation(TransientPresentation::Overlay)
+                .controller(controller)
+                .overlay_child_layout_builder(move |_, _| {
+                    Widget::box_(Size::new(100., 100.), color).with_key(key)
+                }),
+        )
+    };
+    let entry = Stack::new([portal(a, "first", MENU), portal(b, "second", Color::WHITE)]);
+    let mut tree = WidgetTree::new();
+    tree.mount(OverlayHost::with_rendered_bounds(Stack::new([entry])).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    assert_eq!(painted_rects(&tree.paint()).last().unwrap().1, MENU);
+    let point = Offset::new(30., 30.);
+    let expected = tree.render_id(tree.element_with_key(&"first".into()).unwrap());
+    assert_eq!(tree.hit_test(point), expected);
+    assert_eq!(tree.pointer_hit_test(point).target(), expected);
+}

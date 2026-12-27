@@ -122,6 +122,48 @@ fn bench(c: &mut Criterion) {
             })
         });
     }
+    // Manual overlay entries paint a popup immediately above its owner.
+    // A pointer over a later opaque entry can stop on that entry.
+    for (count, portals) in [(8, 1), (1024, 0), (1024, 1), (1024, 200)] {
+        use incular_config::TransientPresentation;
+        use incular_widgets::{OverlayHost, OverlayPortal, Stack};
+
+        let entries = (0..count).map(|i| {
+            let anchor = Widget::box_(Size::new(200., 120.), Color::BLACK);
+            if i < portals {
+                OverlayPortal::new(anchor)
+                    .show(true)
+                    .presentation(TransientPresentation::Overlay)
+                    .overlay_child_layout_builder(|_, _| {
+                        Widget::box_(Size::new(200., 120.), Color::WHITE)
+                    })
+                    .into()
+            } else {
+                anchor
+            }
+        });
+        let mut tree = WidgetTree::default();
+        let host = OverlayHost::with_rendered_bounds(Stack::new(entries));
+        tree.mount(Directionality::new(TextDirection::Ltr, host).into())
+            .unwrap();
+        tree.layout(Constraints::tight(Size::new(200., 120.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        let point = Offset::new(10., 20.);
+        assert!(tree.hit_test(point).is_some());
+        assert_eq!(tree.pointer_hit_test(point).target(), tree.hit_test(point));
+        group.bench_function(format!("overlay_{count}/popups_{portals}"), |b| {
+            let mut x = 0;
+            b.iter(|| {
+                x = (x + 17) % 198;
+                std::hint::black_box(tree.pointer_hit_test(Offset::new(x as f32 + 1., 20.)))
+            })
+        });
+        group.bench_function(format!("overlay_target_{count}/popups_{portals}"), |b| {
+            b.iter(|| std::hint::black_box(tree.hit_test(std::hint::black_box(point))))
+        });
+    }
     group.finish();
 }
 
