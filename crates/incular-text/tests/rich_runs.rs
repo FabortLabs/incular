@@ -185,3 +185,49 @@ fn direct_rich_layout_scales_each_resolved_font_size_once() {
         );
     }
 }
+
+#[test]
+fn long_highlighted_lines_cover_the_same_clusters_as_selection() {
+    use incular_text::StyledTextRun;
+    let mut engine = TextEngine::new();
+    // Long lines in logical order, reverse order, and mixed visual order.
+    for parts in [["ab", "cd"], ["אב", "גד"], ["ab", "גד"]] {
+        let mut text = String::new();
+        let runs: Vec<_> = (0..96)
+            .map(|i| {
+                let part = parts[i % 2];
+                let start = text.len();
+                text.push_str(part);
+                StyledTextRun {
+                    text: part.to_owned(),
+                    range: start..text.len(),
+                    style: small().background_color(Color::rgba(i as u8, 25, 100, 255)),
+                }
+            })
+            .collect();
+        let layout = engine.layout_runs_with_options(
+            &text,
+            &runs,
+            TextLayoutOptions::new(None, TextAlign::Start),
+        );
+        let line = &layout.lines[0];
+        let backgrounds = layout.backgrounds.as_deref().unwrap();
+        assert_eq!(backgrounds.len(), runs.len());
+        for run in &runs {
+            let paint = run.style.effective_background_color();
+            let background = backgrounds
+                .iter()
+                .find(|b| b.color_override == paint)
+                .unwrap();
+            let spans = line.selection_spans(run.range.start, run.range.end);
+            let &[(left, right)] = spans.as_slice() else {
+                panic!("expected one visual interval for {:?}", run.range)
+            };
+            assert_eq!(background.line, 0);
+            // Backgrounds clip to the glyph run. Its accumulated advances
+            // can round a little differently from the cluster edges.
+            assert!((background.rect.origin.x - left).abs() < 0.01);
+            assert!((background.rect.size.width - (right - left)).abs() < 0.01);
+        }
+    }
+}

@@ -958,6 +958,9 @@ a version and date when publishing.
 - A rebuild passes unchanged layout widgets faster: toggling a checkbox or
   updating a list takes 7 to 8% fewer instructions in the Material gallery.
   Widgets that read nothing from their context no longer collect dependencies.
+- Laying out highlighted text on a long line now skips clusters outside
+  each background. With 8,192 alternating highlights, one layout made 80
+  allocations instead of 8,271.
 - The platform's fonts are looked up on a thread of their own while the window
   and the GPU device open. The Counter example shows its window 12 ms earlier
   on a Linux machine with 119 fonts and a software GPU; before, reading them

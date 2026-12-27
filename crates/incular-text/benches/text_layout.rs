@@ -33,6 +33,37 @@ fn bench(c: &mut Criterion) {
         });
     }
 
+    // Adjacent highlighted tokens on a single line. Alternating colors
+    // prevent the single-style shortcut, even for the same typeface.
+    for (case, token, count) in [
+        ("highlight_ltr", "abc ", 4),
+        ("highlight_ltr", "abc ", 2048),
+        ("highlight_ltr", "abc ", 8192),
+        ("highlight_rtl", "אבג ", 2048),
+        ("highlight_bidi", "aאב ", 1024),
+    ] {
+        use incular_core::Color;
+        use incular_text::StyledTextRun;
+
+        let text = token.repeat(count);
+        let colors = [
+            Color::rgba(240, 150, 40, 255),
+            Color::rgba(105, 180, 210, 255),
+        ];
+        let runs: Vec<_> = (0..count)
+            .map(|i| StyledTextRun {
+                text: token.to_owned(),
+                style: TextStyle::default().background_color(colors[i % 2]),
+                range: i * token.len()..(i + 1) * token.len(),
+            })
+            .collect();
+        let options = TextLayoutOptions::new(None, TextAlign::Start);
+        let mut engine = TextEngine::new();
+        group.bench_function(BenchmarkId::new(case, count), |b| {
+            b.iter(|| engine.layout_runs_with_options(&text, &runs, options))
+        });
+    }
+
     // Alternating directions create many short visual runs on one line.
     for pairs in [128, 2048] {
         let sample = "aא".repeat(pairs);
