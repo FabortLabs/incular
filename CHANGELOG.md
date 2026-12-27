@@ -1048,7 +1048,8 @@ a version and date when publishing.
 
 - Editing a long document now shares blocks of unchanged paragraph positions
   with earlier versions. A middle edit in 100,000 short paragraphs retained
-  about 34 KB of extra memory, down from 3.2 MB.
+  about 34 KB of extra memory, down from 3.2 MB. Placing the first caret
+  in that document retained 3.3 KB, down from 40 KB.
 
 - Turning a shaped paragraph into Incular's text layout walks each line's
   clusters once instead of three times: a 300-paragraph document's first

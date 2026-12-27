@@ -11,7 +11,7 @@ use crate::{
     TextPainterBox, TextRange, TextStyle,
 };
 use incular_core::Size;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 /// Text laid out one hard-broken paragraph at a time.
 ///
@@ -33,10 +33,12 @@ pub struct TextDocumentLayout {
     pub metrics: TextMetrics,
     /// Caret stops in document coordinates, derived per line on first use.
     line_carets: OnceLock<LineCaretStops>,
+    // Do not keep any previous version alive for caret reuse.
+    previous: Weak<Self>,
 }
 
 impl TextDocumentLayout {
-    fn new(paragraphs: Paragraphs) -> Self {
+    fn new(paragraphs: Paragraphs, previous: Weak<Self>) -> Self {
         let first = paragraphs.at(0);
         let last = paragraphs.at(paragraphs.len() - 1);
         let metrics = TextMetrics {
@@ -51,6 +53,7 @@ impl TextDocumentLayout {
             widest_selection_line: OnceLock::new(),
             metrics,
             line_carets: OnceLock::new(),
+            previous,
         }
     }
 
@@ -121,6 +124,22 @@ impl TextDocumentLayout {
         self.paragraphs.at_line(line).next()
     }
 
+    /// A carried paragraph has the same document stops if neither its
+    /// byte nor its line origin changed. Never populate another cache here.
+    fn previous_stops(
+        &self,
+        line: usize,
+        slot: ParagraphRef<'_>,
+    ) -> Option<Arc<[TextCaretPosition]>> {
+        let previous = self.previous.upgrade()?;
+        let stops = previous.line_carets.get()?.cached(line)?;
+        let old = previous.slot_for_line(line)?;
+        (old.byte == slot.byte
+            && old.first_line == slot.first_line
+            && Arc::ptr_eq(old.layout, slot.layout))
+        .then(|| stops.clone())
+    }
+
     /// Counts the lines at the document's top whose baseline `is_above` a
     /// height.
     fn leading_lines(&self, is_above: impl Fn(f32) -> bool) -> usize {
@@ -182,12 +201,17 @@ impl TextGeometry for TextDocumentLayout {
     }
 
     fn line_caret_positions(&self, line: usize) -> &[TextCaretPosition] {
-        let Some(slot) = self.slot_for_line(line).filter(|_| line < self.line_count) else {
+        if line >= self.line_count {
             return &[];
-        };
+        }
         self.line_carets
             .get_or_init(|| LineCaretStops::new(self.line_count))
             .get_or_init(line, || {
+                // Only a miss needs the paragraph's origin.
+                let slot = self.slot_for_line(line).expect("a line has a paragraph");
+                if let Some(stops) = self.previous_stops(line, slot) {
+                    return stops;
+                }
                 slot.layout
                     .line_caret_positions(line - slot.first_line)
                     .iter()
@@ -308,9 +332,13 @@ impl TextEngine {
         let mut slots = ParagraphBuilder::new(paragraph_count);
         let (mut byte_start, mut height, mut line_count) = (0usize, 0f32, 0usize);
         let mut suffix = None;
+        let mut caret_source = Weak::new();
         if let Some((index, prefix, first_suffix, _, _)) = carried {
             let document = &self.retained_documents[index];
             let previous = document.layout.clone();
+            if previous.line_carets.get().is_some() {
+                caret_source = Arc::downgrade(&previous);
+            }
             slots.prefix(&previous.paragraphs, prefix);
             let next = previous.paragraphs.at(prefix);
             (byte_start, height, line_count) = (next.byte, next.y, next.first_line);
@@ -348,7 +376,7 @@ impl TextEngine {
             }
             byte_start = paragraph_end + 1; // include the hard break
         }
-        let layout = Arc::new(TextDocumentLayout::new(slots.finish()));
+        let layout = Arc::new(TextDocumentLayout::new(slots.finish(), caret_source));
         self.retained_documents.truncate(RETAINED_DOCUMENTS - 1);
         self.retained_documents.insert(
             0,

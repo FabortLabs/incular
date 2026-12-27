@@ -362,40 +362,57 @@ impl ClusterPosition {
     }
 }
 
-/// One lazily derived caret-stop list per laid-out line. A long layout
-/// keeps them in pages of [`Self::PAGE`] lines, so the first caret placed
-/// in a long document allocates one slot per page and one page, not a slot
-/// for every line; a short one keeps a slot per line, one lookup away.
+/// A short layout keeps a slot per line. A long layout allocates pages
+/// on demand, grouped so that a caret in a large document needs just
+/// one directory entry per 2048 lines, one group and one page.
 #[derive(Clone, Debug)]
 pub(crate) enum LineCaretStops {
     Flat(Arc<[CaretStopSlot]>),
     Paged(Arc<CaretStopPages>),
 }
 
+// Keep the paged variant a thin pointer. A second slice pointer in
+// LineCaretStops would add a word to every TextLayout.
 #[derive(Debug)]
 pub(crate) struct CaretStopPages {
-    pages: Box<[OnceLock<Box<[CaretStopSlot]>>]>,
-    lines: usize,
+    groups: Box<[OnceLock<Box<PageGroup>>]>,
 }
 
 type CaretStopSlot = OnceLock<Arc<[TextCaretPosition]>>;
+// Each level of a sparse lookup allocates a small table. A 32-line
+// page holds 768 bytes of slots on 64-bit platforms.
+const PAGE_SIZE: usize = 32;
+const PAGES_PER_GROUP: usize = 64;
+type CaretPage = [CaretStopSlot; PAGE_SIZE];
+type PageGroup = [OnceLock<Box<CaretPage>>; PAGES_PER_GROUP];
 
 impl LineCaretStops {
-    const PAGE: usize = 64;
-    /// Up to this many lines, slots for every line cost less than paging.
-    const FLAT_LINES: usize = 16 * Self::PAGE;
+    // Even one page, its group and the directory take about as much
+    // space as 80 slots. Prefer a single allocation on short layouts.
+    const FLAT_LINES: usize = 128;
 
     pub(crate) fn new(lines: usize) -> Self {
         if lines <= Self::FLAT_LINES {
             Self::Flat((0..lines).map(|_| OnceLock::new()).collect())
         } else {
+            let groups = lines.div_ceil(PAGE_SIZE * PAGES_PER_GROUP);
             Self::Paged(Arc::new(CaretStopPages {
-                pages: (0..lines.div_ceil(Self::PAGE))
-                    .map(|_| OnceLock::new())
-                    .collect(),
-                lines,
+                groups: (0..groups).map(|_| OnceLock::new()).collect(),
             }))
         }
+    }
+
+    /// Look up a line in a previous layout without populating its cache.
+    fn cached(&self, line: usize) -> Option<&Arc<[TextCaretPosition]>> {
+        let slot = match self {
+            Self::Flat(slots) => slots.get(line)?,
+            Self::Paged(pages) => {
+                let page = line / PAGE_SIZE;
+                let group = pages.groups.get(page / PAGES_PER_GROUP)?.get()?;
+                &group[page % PAGES_PER_GROUP].get()?[line % PAGE_SIZE]
+            }
+        };
+        slot.get()
     }
 
     /// The stops of `line`, derived by `derive` on first use. `line` must
@@ -407,12 +424,13 @@ impl LineCaretStops {
     ) -> &[TextCaretPosition] {
         let slot = match self {
             Self::Flat(slots) => &slots[line],
-            Self::Paged(paged) => {
-                let CaretStopPages { pages, lines } = &**paged;
-                let page = line / Self::PAGE;
-                let page_lines = Self::PAGE.min(lines - page * Self::PAGE);
-                &pages[page].get_or_init(|| (0..page_lines).map(|_| OnceLock::new()).collect())
-                    [line % Self::PAGE]
+            Self::Paged(pages) => {
+                let page = line / PAGE_SIZE;
+                let group = pages.groups[page / PAGES_PER_GROUP]
+                    .get_or_init(|| Box::new(std::array::from_fn(|_| OnceLock::new())));
+                let slots = group[page % PAGES_PER_GROUP]
+                    .get_or_init(|| Box::new(std::array::from_fn(|_| OnceLock::new())));
+                &slots[line % PAGE_SIZE]
             }
         };
         slot.get_or_init(derive)
@@ -796,6 +814,14 @@ impl TextLayout {
     /// left-to-right screen order.
     #[must_use]
     pub fn line_caret_positions(&self, line: usize) -> &[TextCaretPosition] {
+        // A document can carry many one-line paragraphs across edits.
+        // Their line cache would hold exactly the same stops as their
+        // full cache, with an extra allocation and indirection.
+        if line == 0 && self.lines.len() == 1 {
+            return self
+                .caret_positions
+                .get_or_init(|| self.derive_caret_positions());
+        }
         if let Some(caret_positions) = self.caret_positions.get() {
             // Retained stops are grouped by ascending line.
             let start = caret_positions.partition_point(|position| position.line < line);

@@ -51,7 +51,7 @@ fn edited_document_versions_are_not_retained() {
 
 #[test]
 fn editor_versions_share_the_unchanged_paragraph_index() {
-    use incular_text::{TextEditingController, TextLayoutOptions, TextRange};
+    use incular_text::{TextEditingController, TextGeometry, TextLayoutOptions, TextRange};
 
     let style = TextStyle::default();
     let options = TextLayoutOptions::new(None, TextAlign::Start);
@@ -65,6 +65,12 @@ fn editor_versions_share_the_unchanged_paragraph_index() {
     let before = LIVE.load(Relaxed);
     let original = engine.layout_editor(&editor, &style, options);
     let initial = LIVE.load(Relaxed) - before;
+
+    // One caret should allocate only the pages on its lookup path.
+    let before = LIVE.load(Relaxed);
+    let _ = original.line_caret_positions(10_000);
+    let caret = LIVE.load(Relaxed) - before;
+    assert!(caret < 8 * 1024, "the first caret retained {caret} bytes");
 
     let middle = "first\nsecond\n".len() * 5_000;
     editor

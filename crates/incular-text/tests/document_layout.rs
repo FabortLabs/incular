@@ -124,6 +124,53 @@ fn an_edit_near_the_top_lays_out_only_the_edited_paragraph() {
 }
 
 #[test]
+fn document_carets_follow_only_unchanged_origins_across_edits() {
+    use incular_text::TextRange;
+    use std::sync::Arc;
+
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let editor = TextEditingController::with_text("old\n".repeat(8_300));
+    let first = engine.layout_editor(&editor, &style, options(None));
+    let weak = Arc::downgrade(&first);
+    // Query both sides of a page group boundary in a nonsequential order.
+    for line in [8_192, 4_096, 4_095, 0] {
+        assert_eq!(first.line_caret_positions(line)[0].offset, line * 4);
+    }
+    editor
+        .replace_range_as_user_edit(TextRange::new(4_096 * 4, 4_096 * 4 + 3), "new")
+        .unwrap();
+    let changed = engine.layout_editor(&editor, &style, options(None));
+    for line in [4_095, 8_192] {
+        assert!(std::ptr::eq(
+            first.line_caret_positions(line),
+            changed.line_caret_positions(line),
+        ));
+    }
+    assert!(!std::ptr::eq(
+        first.line_caret_positions(4_096),
+        changed.line_caret_positions(4_096),
+    ));
+    editor
+        .replace_range_as_user_edit(TextRange::new(0, 3), "longer")
+        .unwrap();
+    let shifted = engine.layout_editor(&editor, &style, options(None));
+    assert_eq!(shifted.line_caret_positions(8_192)[0].offset, 8_192 * 4 + 3);
+
+    // Keeping a new version must not keep its source alive. A cache miss
+    // must also work once the old document has gone away.
+    drop(engine);
+    drop(first);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(changed.line_caret_positions(7)[0].offset, 7 * 4);
+    assert!(
+        shifted
+            .line_caret_positions(shifted.line_count())
+            .is_empty()
+    );
+}
+
+#[test]
 fn edits_move_paragraphs_across_blocks_without_moving_old_snapshots() {
     use incular_text::{BoxHeightStyle, BoxWidthStyle, TextRange};
 
@@ -138,11 +185,11 @@ fn edits_move_paragraphs_across_blocks_without_moving_old_snapshots() {
     // edits at block edges, a whole block deletion and a multi-line paste.
     for (row, remove, insert) in [
         (
-            127,
+            26,
             1,
             "this paragraph wraps many times on a narrow screen\n",
         ),
-        (128, 0, "\nשלום world\n"),
+        (27, 0, "\nשלום world\n"),
         (256, 150, "replacement\n"),
         (0, 0, "head\n"),
         (510, 2, "near the end\n"),
