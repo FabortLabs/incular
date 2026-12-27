@@ -2,7 +2,8 @@
 
 use super::{LayoutKey, LineCaretStops, TextEngine, TextLayoutOptions};
 
-use crate::geometry::{ParagraphSlot, TextLineRef, TextLines};
+use crate::geometry::paragraphs::{ParagraphBuilder, ParagraphRef, ParagraphSlot, Paragraphs};
+use crate::geometry::{TextLineRef, TextLines};
 use crate::rope::{Rope, Source};
 use crate::text_painter::SelectionBoxContext;
 use crate::{
@@ -26,7 +27,7 @@ use std::sync::{Arc, OnceLock};
 /// the same text laid out with soft wrapping and visible overflow.
 #[derive(Debug)]
 pub struct TextDocumentLayout {
-    paragraphs: Arc<[ParagraphSlot]>,
+    paragraphs: Paragraphs,
     line_count: usize,
     widest_selection_line: OnceLock<f32>,
     pub metrics: TextMetrics,
@@ -35,20 +36,15 @@ pub struct TextDocumentLayout {
 }
 
 impl TextDocumentLayout {
-    fn new(paragraphs: Arc<[ParagraphSlot]>) -> Self {
-        let first = &paragraphs[0];
-        let last = &paragraphs[paragraphs.len() - 1];
+    fn new(paragraphs: Paragraphs) -> Self {
+        let first = paragraphs.at(0);
+        let last = paragraphs.at(paragraphs.len() - 1);
         let metrics = TextMetrics {
-            size: Size::new(
-                paragraphs.iter().fold(0f32, |width, slot| {
-                    width.max(slot.layout.metrics.size.width)
-                }),
-                last.y + last.layout.metrics.size.height,
-            ),
+            size: Size::new(paragraphs.width(), last.y + last.layout.metrics.size.height),
             baseline: first.y + first.layout.metrics.baseline,
             line_height: last.layout.metrics.line_height,
         };
-        let line_count = paragraphs.iter().map(|slot| slot.layout.lines.len()).sum();
+        let line_count = last.first_line + last.layout.lines.len();
         Self {
             paragraphs,
             line_count,
@@ -67,7 +63,7 @@ impl TextDocumentLayout {
     #[must_use]
     pub fn glyph_count(&self) -> usize {
         self.paragraphs
-            .iter()
+            .iter_from(0)
             .map(|slot| slot.layout.glyph_count())
             .sum()
     }
@@ -88,21 +84,18 @@ impl TextDocumentLayout {
         let widest = (width_style == BoxWidthStyle::Max).then(|| {
             *self.widest_selection_line.get_or_init(|| {
                 self.paragraphs
-                    .iter()
+                    .iter_from(0)
                     .map(|slot| slot.layout.longest_selection_line())
                     .fold(0., f32::max)
             })
         });
-        let first = self
-            .paragraphs
-            .partition_point(|slot| slot.byte <= range.start)
-            .saturating_sub(1);
+        let (first, _) = self.paragraphs.for_byte(range.start);
         self.paragraphs
-            .iter()
+            .iter_from(first)
+            .take_while(|slot| slot.byte < range.end)
             .enumerate()
-            .skip(first)
-            .take_while(|(_, slot)| slot.byte < range.end)
-            .flat_map(|(index, slot)| {
+            .flat_map(|(local_index, slot)| {
+                let index = first + local_index;
                 let local =
                     TextRange::new(range.start.saturating_sub(slot.byte), range.end - slot.byte);
                 slot.layout
@@ -124,24 +117,16 @@ impl TextDocumentLayout {
             .collect()
     }
 
-    fn slot_for_line(&self, line: usize) -> Option<&ParagraphSlot> {
-        let slot = self
-            .paragraphs
-            .partition_point(|slot| slot.first_line <= line)
-            .checked_sub(1)?;
-        Some(&self.paragraphs[slot])
+    fn slot_for_line(&self, line: usize) -> Option<ParagraphRef<'_>> {
+        self.paragraphs.at_line(line).next()
     }
 
     /// Counts the lines at the document's top whose baseline `is_above` a
     /// height.
     fn leading_lines(&self, is_above: impl Fn(f32) -> bool) -> usize {
-        let slots = self.paragraphs.partition_point(|slot| {
-            let first = slot.layout.lines.first();
-            is_above(slot.y + first.map_or(0., |line| line.baseline))
-        });
+        let last = self.paragraphs.last_above(&is_above);
         // The last of those paragraphs may continue below the height.
-        slots.checked_sub(1).map_or(0, |slot| {
-            let slot = &self.paragraphs[slot];
+        last.map_or(0, |slot| {
             let lines = &slot.layout.lines;
             slot.first_line + lines.partition_point(|line| is_above(slot.y + line.baseline))
         })
@@ -157,6 +142,7 @@ impl TextGeometry for TextDocumentLayout {
         self.line_count
     }
 
+    #[inline]
     fn get_line(&self, index: usize) -> Option<TextLineRef<'_>> {
         if index >= self.line_count {
             return None;
@@ -166,8 +152,9 @@ impl TextGeometry for TextDocumentLayout {
         Some(TextLineRef::new(line, index, slot.byte, slot.y))
     }
 
+    #[inline]
     fn lines(&self) -> TextLines<'_> {
-        TextLines::paragraphs(&self.paragraphs)
+        TextLines::paragraph_lines(&self.paragraphs, 0, self.line_count)
     }
 
     fn lines_between(&self, top: f32, bottom: f32) -> TextLines<'_> {
@@ -182,14 +169,7 @@ impl TextGeometry for TextDocumentLayout {
 
     fn line_for_offset(&self, byte: usize) -> usize {
         let last = self.line_count.saturating_sub(1);
-        let Some(slot) = self
-            .paragraphs
-            .partition_point(|slot| slot.byte <= byte)
-            .checked_sub(1)
-        else {
-            return last;
-        };
-        let slot = &self.paragraphs[slot];
+        let (_, slot) = self.paragraphs.for_byte(byte);
         let local = byte - slot.byte;
         let lines = &slot.layout.lines;
         match lines
@@ -325,18 +305,19 @@ impl TextEngine {
         self.diagnostics.document_snapshot_bytes_copied += stored as u64;
         let paragraph_count = snapshot.breaks() + 1;
         self.reserve_document(paragraph_count);
-        let mut slots: Vec<ParagraphSlot> = Vec::with_capacity(paragraph_count);
+        let mut slots = ParagraphBuilder::new(paragraph_count);
         let (mut byte_start, mut height, mut line_count) = (0usize, 0f32, 0usize);
         let mut suffix = None;
         if let Some((index, prefix, first_suffix, _, _)) = carried {
             let document = &self.retained_documents[index];
-            let previous = document.layout.paragraphs.clone();
-            slots.extend_from_slice(&previous[..prefix]);
-            let next = &previous[prefix];
+            let previous = document.layout.clone();
+            slots.prefix(&previous.paragraphs, prefix);
+            let next = previous.paragraphs.at(prefix);
             (byte_start, height, line_count) = (next.byte, next.y, next.first_line);
             self.diagnostics.paragraphs_carried += prefix as u64;
-            if first_suffix < previous.len() {
-                let start = previous[first_suffix].byte + text.len() - document.text.len();
+            if first_suffix < previous.paragraphs.len() {
+                let start =
+                    previous.paragraphs.at(first_suffix).byte + text.len() - document.text.len();
                 suffix = Some((previous, first_suffix, start));
             }
         }
@@ -344,16 +325,8 @@ impl TextEngine {
             if let Some((previous, first, start)) = &suffix
                 && *start == byte_start
             {
-                let anchor = &previous[*first];
-                for slot in &previous[*first..] {
-                    slots.push(ParagraphSlot {
-                        byte: slot.byte - anchor.byte + byte_start,
-                        y: slot.y - anchor.y + height,
-                        first_line: slot.first_line - anchor.first_line + line_count,
-                        layout: slot.layout.clone(),
-                    });
-                }
-                self.diagnostics.paragraphs_carried += (previous.len() - *first) as u64;
+                slots.suffix(&previous.paragraphs, *first, byte_start, height, line_count);
+                self.diagnostics.paragraphs_carried += (previous.paragraphs.len() - *first) as u64;
                 break;
             }
             let paragraph_end = snapshot.line_end(byte_start);
@@ -375,7 +348,7 @@ impl TextEngine {
             }
             byte_start = paragraph_end + 1; // include the hard break
         }
-        let layout = Arc::new(TextDocumentLayout::new(slots.into()));
+        let layout = Arc::new(TextDocumentLayout::new(slots.finish()));
         self.retained_documents.truncate(RETAINED_DOCUMENTS - 1);
         self.retained_documents.insert(
             0,
@@ -401,15 +374,13 @@ impl TextEngine {
 /// suffix starts at or after the first recomposed paragraph in both texts,
 /// so no paragraph is carried twice.
 fn carried_paragraphs(
-    paragraphs: &[ParagraphSlot],
+    paragraphs: &Paragraphs,
     previous_len: usize,
     text: Source<'_>,
     (prefix, shared): (usize, usize),
 ) -> (usize, usize) {
-    let carried = paragraphs
-        .partition_point(|slot| slot.byte <= prefix)
-        .saturating_sub(1);
-    let floor = paragraphs[carried].byte;
+    let (carried, slot) = paragraphs.for_byte(prefix);
+    let floor = slot.byte;
     if carried == 0
         && shared == previous_len
         && text.len() > previous_len
@@ -422,8 +393,6 @@ fn carried_paragraphs(
     let threshold = floor
         .max((floor + previous_len).saturating_sub(text.len()))
         .max(previous_len - shared + 1);
-    let suffix = paragraphs
-        .partition_point(|slot| slot.byte < threshold)
-        .max(carried);
+    let suffix = (paragraphs.for_byte(threshold - 1).0 + 1).max(carried);
     (carried, suffix)
 }

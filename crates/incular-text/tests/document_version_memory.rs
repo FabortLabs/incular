@@ -48,3 +48,34 @@ fn edited_document_versions_are_not_retained() {
         EDITS - 4
     );
 }
+
+#[test]
+fn editor_versions_share_the_unchanged_paragraph_index() {
+    use incular_text::{TextEditingController, TextLayoutOptions, TextRange};
+
+    let style = TextStyle::default();
+    let options = TextLayoutOptions::new(None, TextAlign::Start);
+    let mut engine = TextEngine::new();
+    // Keep shaping out of the comparison. Both paragraph layouts have
+    // already appeared when the second version is composed.
+    let text = "first\nsecond\n".repeat(10_000);
+    let editor = TextEditingController::with_text(text);
+    let _snapshot = editor.snapshot();
+    engine.layout("font warmup", &style, None, TextAlign::Start);
+    let before = LIVE.load(Relaxed);
+    let original = engine.layout_editor(&editor, &style, options);
+    let initial = LIVE.load(Relaxed) - before;
+
+    let middle = "first\nsecond\n".len() * 5_000;
+    editor
+        .replace_range_as_user_edit(TextRange::new(middle, middle + 5), "second")
+        .unwrap();
+    let before = LIVE.load(Relaxed);
+    let edited = engine.layout_editor(&editor, &style, options);
+    let added = LIVE.load(Relaxed) - before;
+    assert_eq!(edited.paragraph_count(), original.paragraph_count());
+    assert!(
+        added < initial / 8,
+        "retained {added} bytes for a middle edit to a {initial}-byte layout"
+    );
+}

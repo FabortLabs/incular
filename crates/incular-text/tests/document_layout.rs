@@ -124,6 +124,83 @@ fn an_edit_near_the_top_lays_out_only_the_edited_paragraph() {
 }
 
 #[test]
+fn edits_move_paragraphs_across_blocks_without_moving_old_snapshots() {
+    use incular_text::{BoxHeightStyle, BoxWidthStyle, TextRange};
+
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let options = options(Some(90.));
+    let original = "message\n".repeat(780) + "last";
+    let editor = TextEditingController::with_text(&original);
+    let first = engine.layout_editor(&editor, &style, options);
+    let mut text = original.clone();
+    // Vary byte, paragraph and visual line counts independently, including
+    // edits at block edges, a whole block deletion and a multi-line paste.
+    for (row, remove, insert) in [
+        (
+            127,
+            1,
+            "this paragraph wraps many times on a narrow screen\n",
+        ),
+        (128, 0, "\nשלום world\n"),
+        (256, 150, "replacement\n"),
+        (0, 0, "head\n"),
+        (510, 2, "near the end\n"),
+        (1, 0, &"pasted\n".repeat(300)),
+        (0, 130, ""),
+    ] {
+        let start = text
+            .split_inclusive('\n')
+            .take(row)
+            .map(str::len)
+            .sum::<usize>();
+        let removed = text[start..]
+            .split_inclusive('\n')
+            .take(remove)
+            .map(str::len)
+            .sum::<usize>();
+        editor
+            .replace_range_as_user_edit(TextRange::new(start, start + removed), insert)
+            .unwrap();
+        text.replace_range(start..start + removed, insert);
+        let edited = engine.layout_editor(&editor, &style, options);
+        let fresh = TextEngine::new().layout_paragraphs(&text, &style, options);
+        assert_same_geometry(&edited, &fresh);
+        assert_eq!(edited.paragraph_count(), fresh.paragraph_count());
+        assert_eq!(edited.glyph_count(), fresh.glyph_count());
+        assert_eq!(edited.lines().len(), edited.line_count());
+        for index in (0..edited.line_count()).step_by(31) {
+            let line = fresh.line(index);
+            assert_eq!(edited.line(index).start(), line.start());
+            assert_eq!(
+                edited.line_for_offset(line.start()),
+                fresh.line_for_offset(line.start())
+            );
+            let viewport = |doc: &dyn TextGeometry| {
+                doc.lines_between(line.top(), line.top() + 80.)
+                    .map(|line| (line.index(), line.start(), line.baseline()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(viewport(edited.as_ref()), viewport(fresh.as_ref()));
+        }
+        let range = TextRange::new(
+            start.saturating_sub(1),
+            (start + insert.len() + 15).min(text.len()),
+        );
+        let boxes = |doc: &incular_text::TextDocumentLayout| {
+            doc.boxes_for_selection(
+                range,
+                BoxHeightStyle::IncludeLineSpacingMiddle,
+                BoxWidthStyle::Max,
+            )
+        };
+        assert_eq!(boxes(&edited), boxes(&fresh));
+    }
+    let unedited = TextEngine::new().layout_paragraphs(&original, &style, options);
+    assert_same_geometry(&first, &unedited);
+}
+
+#[test]
 fn an_unchanged_document_is_returned_whole() {
     let mut engine = TextEngine::new();
     let style = TextStyle::default();

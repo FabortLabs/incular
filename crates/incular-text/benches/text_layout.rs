@@ -270,5 +270,36 @@ fn extended_bench(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench, extended_bench);
+// An edit followed by layout, including disposal of the oldest retained
+// document. Cycle through more versions than the engine keeps so this
+// cannot turn into a benchmark of exact document cache hits.
+fn editor_layout(c: &mut Criterion) {
+    use incular_text::{TextEditingController, TextRange};
+
+    let mut group = c.benchmark_group("editor_layout");
+    let style = TextStyle::default();
+    let options = TextLayoutOptions::new(None, TextAlign::Start);
+    for count in [1, 100, 10_000, 100_000] {
+        let text = "message\n".repeat(count - 1) + "message";
+        let editor = TextEditingController::with_text(text);
+        let mut engine = TextEngine::new();
+        engine.layout_editor(&editor, &style, options);
+        let first = count / 2 * "message\n".len();
+        let mut replacements = ["a", "b", "c", "d", "e", "f", "g", "h"].into_iter().cycle();
+        group.bench_function(BenchmarkId::new("replace_middle", count), |b| {
+            b.iter(|| {
+                editor
+                    .replace_range_as_user_edit(
+                        TextRange::new(first, first + 1),
+                        replacements.next().unwrap(),
+                    )
+                    .unwrap();
+                std::hint::black_box(engine.layout_editor(&editor, &style, options))
+            })
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, extended_bench, editor_layout);
 criterion_main!(benches);
