@@ -667,6 +667,37 @@ pub enum SelectionChangedCause {
     Programmatic,
 }
 
+/// Find the first line that contains the caret, including its end. At a
+/// soft wrap both lines contain it, so look up the byte just before it.
+fn visual_caret_line(layout: &(impl TextGeometry + ?Sized), extent: usize) -> usize {
+    let last = layout.line_count().saturating_sub(1);
+    if last == 0 || extent == 0 {
+        return 0;
+    }
+    let line = layout.line_for_offset(extent - 1);
+    if line != last || layout.line(last).start() < extent {
+        return line;
+    }
+
+    // A hard break can leave the preceding byte outside every shaped
+    // range. `line_for_offset` then returned the last line as a fallback.
+    // Find the first inclusive end at or beyond the caret instead.
+    let (mut low, mut high) = (0, last);
+    while low < high {
+        let middle = low.midpoint(high);
+        if layout.line(middle).end() < extent {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    if low < last && layout.line(low).start() > extent {
+        last
+    } else {
+        low
+    }
+}
+
 /// Stores `value` in `slot`, in place when no reader holds the old one.
 fn set_value(slot: &mut Rc<Stored>, value: Stored) {
     match Rc::get_mut(slot) {
@@ -1998,10 +2029,7 @@ impl TextEditingController {
             self.move_cursor_with_affinity(target, TextAffinity::Downstream, false);
             return;
         }
-        let line = layout
-            .lines()
-            .position(|line| extent >= line.start() && extent <= line.end())
-            .unwrap_or_else(|| layout.line_count().saturating_sub(1));
+        let line = visual_caret_line(layout, extent);
         let stops = layout.line_caret_positions(line);
         if stops.is_empty() {
             return;

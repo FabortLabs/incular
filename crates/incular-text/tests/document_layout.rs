@@ -218,6 +218,35 @@ fn arrow_keys_cross_paragraphs_in_a_document_layout() {
     assert_eq!(controller.value().selection.extent, 2);
 }
 
+#[test]
+fn visual_arrows_use_the_first_line_at_a_shared_edge() {
+    let text = "abcdef\n\nghi";
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem", incular_tests::fonts::ahem()));
+    let style = TextStyle::default().font_family("Ahem").font_size(14.);
+    let editor = TextEditingController::with_text(text);
+    let layout = engine.layout_editor(&editor, &style, options(Some(42.)));
+    assert_eq!(layout.line(0).end(), 3);
+    assert_eq!(layout.line(1).start(), 3);
+    // At a wrap, a left arrow starts on the preceding line even with
+    // downstream affinity. Starting on the next line would leave the
+    // selection collapsed on the last stop of the preceding line.
+    editor.set_selection(TextSelection::collapsed(3));
+    editor.move_left_visual(&layout, true);
+    assert_eq!(editor.selection(), TextSelection::new(3, 2));
+    assert_eq!(
+        editor.caret_affinity(),
+        incular_text::TextAffinity::Downstream
+    );
+    // An empty paragraph is itself a stop, in either direction.
+    editor.set_selection(TextSelection::collapsed(7));
+    editor.move_right_visual(&layout, false);
+    assert_eq!(editor.selection(), TextSelection::collapsed(8));
+    editor.set_selection(TextSelection::collapsed(7));
+    editor.move_left_visual(&layout, false);
+    assert_eq!(editor.selection(), TextSelection::collapsed(6));
+}
+
 /// A whole-text layout composed after an edit matches a fresh layout of the
 /// edited text, and the lines below the edit that kept their height share
 /// their glyph runs with the previous layout instead of copying them.

@@ -2,7 +2,10 @@
 //! new document layout, so the first caret placed afterwards pays for the
 //! stop storage as well as the line it lands on.
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use incular_text::{TextAlign, TextEngine, TextGeometry, TextLayoutOptions, TextStyle};
+use incular_text::{
+    TextAlign, TextEditingController, TextEngine, TextGeometry, TextLayoutOptions, TextSelection,
+    TextStyle,
+};
 
 fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("document_carets");
@@ -58,5 +61,42 @@ fn bench(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench);
+/// Move across a glyph and back on the last line, including both caret
+/// affinities at its edges. Keep line length independent of document size.
+fn visual_arrows(c: &mut Criterion) {
+    let mut group = c.benchmark_group("visual_arrows");
+    for lines in [1, 100, 100_000] {
+        let text = "message\n".repeat(lines - 1) + "message";
+        let editor = TextEditingController::with_text(text);
+        let layout = TextEngine::new().layout_editor(
+            &editor,
+            &TextStyle::default(),
+            TextLayoutOptions::new(None, TextAlign::Start),
+        );
+        let start = layout.line(lines - 1).start() + 3;
+        editor.set_selection(TextSelection::collapsed(start));
+        let left = || {
+            editor.move_left_visual(&layout, false);
+            editor.move_left_visual(&layout, false);
+        };
+        let right = || {
+            editor.move_right_visual(&layout, false);
+            editor.move_right_visual(&layout, false);
+        };
+        left();
+        assert_eq!(editor.selection().extent, start - 1);
+        right();
+        assert_eq!(editor.selection().extent, start);
+        group.bench_function(format!("last_of_{lines}"), |b| {
+            b.iter(|| {
+                left();
+                right();
+                std::hint::black_box(editor.selection())
+            })
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, visual_arrows);
 criterion_main!(benches);
