@@ -1000,6 +1000,10 @@ a version and date when publishing.
   whole scene on every frame. Unchanged frames reuse the last scene, and
   frames that move the anchor walk only what changed.
 
+- Finding the Tab order beside a tall focusable pane no longer repeatedly
+  scans the whole form. With 10,000 controls and the pane on the right,
+  collecting and ordering the focus targets took 6.5 ms, down from 184 ms.
+
 - Building the focus order of a large group of controls that mixes reading
   directions no longer copies the group for every directional run. With
   10,000 members it takes 11 ms instead of 132 ms.

@@ -40,6 +40,39 @@ fn form(controls: usize, leading: TextDirection) -> WidgetTree {
     tree
 }
 
+// A focusable pane beside a long form, in the same traversal group.
+fn side_pane(controls: usize, right: bool) -> WidgetTree {
+    let height = (controls.div_ceil(4) * 25 + 4) as f32;
+    let children: Vec<Widget> = (0..controls)
+        .map(|index| {
+            let (x, y, h) = if index == 0 {
+                (if right { 150. } else { 0. }, 0., height)
+            } else {
+                (
+                    (index * 3 % 4) as f32 * 30. + 30.,
+                    (index / 4) as f32 * 25. + 4.,
+                    20.,
+                )
+            };
+            Positioned::new(Directionality::new(
+                TextDirection::Ltr,
+                action(Size::new(20., h), Color::WHITE, ActionId(index as u64 + 1)),
+            ))
+            .left(x)
+            .top(y)
+            .into()
+        })
+        .collect();
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(TextDirection::Ltr, FocusScope::new(Stack::new(children))).into(),
+    )
+    .expect("mount panel");
+    tree.layout(Constraints::tight(Size::new(200., height)))
+        .expect("layout panel");
+    tree
+}
+
 fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("focus_order");
     group.sample_size(20);
@@ -51,6 +84,16 @@ fn bench(c: &mut Criterion) {
             let tree = form(controls, leading);
             assert_eq!(tree.focusable_elements().len(), controls);
             group.bench_function(format!("{name}/{controls}"), |b| {
+                b.iter(|| std::hint::black_box(tree.focusable_elements()))
+            });
+        }
+    }
+    for controls in [1_024, 10_000] {
+        for right in [false, true] {
+            let title = if right { "right_pane" } else { "left_pane" };
+            let tree = side_pane(controls, right);
+            assert_eq!(tree.focusable_elements().len(), controls);
+            group.bench_function(format!("{title}/{controls}"), |b| {
                 b.iter(|| std::hint::black_box(tree.focusable_elements()))
             });
         }
