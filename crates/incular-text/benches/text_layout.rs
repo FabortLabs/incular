@@ -164,6 +164,27 @@ fn extended_bench(c: &mut Criterion) {
         );
     }
 
+    // Repainting a committed editor after a few keystrokes. Keep several
+    // similar versions in the layout cache, with the current one first.
+    for rows in [10, 10_000] {
+        use incular_text::{TextEditingController, TextRange};
+
+        let text =
+            "This line of a long document shares a text layout with its neighbors.\n".repeat(rows);
+        let editor = TextEditingController::with_text(text);
+        let mut engine = TextEngine::new();
+        let options = TextLayoutOptions::new(None, TextAlign::Start);
+        for replacement in ["a", "b", "c", "d"] {
+            editor
+                .replace_range_as_user_edit(TextRange::new(0, 1), replacement)
+                .unwrap();
+            engine.layout_editor(&editor, &style, options);
+        }
+        group.bench_function(BenchmarkId::new("editor_cache_hit", rows), |b| {
+            b.iter(|| engine.layout_editor(std::hint::black_box(&editor), &style, options))
+        });
+    }
+
     // Script coverage at ~4k chars.
     for (name, sample) in [
         ("latin_prose", paragraph()),

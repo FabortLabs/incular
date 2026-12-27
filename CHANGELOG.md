@@ -847,6 +847,10 @@ a version and date when publishing.
 - Buttons, checkboxes and text fields mount with about 40% fewer allocations.
   Opening a page of them takes about 9% less time.
 
+- Reusing a long editor's current layout skips comparisons with older
+  versions. Looking up a 10,000-line document after a few edits took
+  0.18 µs, down from 26 µs.
+
 - Closed tooltips, menus and text field popups no longer cost time in every
   frame. Typing into one of 30 text fields takes 16% less time per frame.
 
