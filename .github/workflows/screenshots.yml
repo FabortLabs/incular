@@ -119,10 +119,22 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: web-screenshots
+          cache-bin: false
       - name: Install wasm-bindgen
         run: |
           version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          wasm-bindgen --version 2>/dev/null | grep -q "$version" || cargo install wasm-bindgen-cli --version "$version" --locked
+          # A lockfile update can land before the new release checksum does.
+          if [ "$version" != 0.2.126 ]; then
+            cargo install wasm-bindgen-cli --version "=$version" --locked
+            exit 0
+          fi
+          release="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$release.tar.gz"
+          echo "064948d58e2d6c0a745216477a639ba696216d6309aaa902939d1b865b1d869d  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" --strip-components=1 "$release/wasm-bindgen"
+          wasm-bindgen --version
       - name: Run examples and take screenshots
         # SwiftShader's WebGPU on the runner fails even small mapped buffer
         # allocations, so CI covers the WebGL2 path; run the WebGPU pass
