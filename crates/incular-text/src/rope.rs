@@ -155,17 +155,27 @@ impl Rope {
         let (p, s) = self.leaf(i);
         p + s.floor_char_boundary(i - p)
     }
+    fn chunks(&self, mut range: Range<usize>) -> impl Iterator<Item = &str> {
+        std::iter::from_fn(move || {
+            if range.is_empty() {
+                return None;
+            }
+            let (base, leaf) = self.leaf(range.start);
+            let start = range.start - base;
+            range.start = range.end.min(base + leaf.len());
+            Some(&leaf[start..range.start - base])
+        })
+    }
     pub fn slice(&self, range: Range<usize>) -> Cow<'_, str> {
-        let (mut p, mut s) = self.leaf(range.start);
-        if range.end <= p + s.len() {
-            return Cow::Borrowed(&s[range.start - p..range.end - p]);
+        let len = range.len();
+        let mut chunks = self.chunks(range);
+        let first = chunks.next().unwrap_or_default();
+        if first.len() == len {
+            return Cow::Borrowed(first);
         }
-        let mut out = String::with_capacity(range.len());
-        out.push_str(&s[range.start - p..]);
-        while range.start + out.len() < range.end {
-            (p, s) = self.leaf(range.start + out.len());
-            out.push_str(&s[..s.len().min(range.end - p)]);
-        }
+        let mut out = String::with_capacity(len);
+        out.push_str(first);
+        out.extend(chunks);
         Cow::Owned(out)
     }
     pub fn byte(&self, i: usize) -> u8 {
@@ -202,24 +212,65 @@ impl Rope {
             }
         }
     }
-    /// LF is a guaranteed grapheme break *after* the newline (including
-    /// CRLF). Never truncate a regional-indicator or combining sequence.
-    pub fn step(&self, i: usize, forward: bool) -> usize {
-        let i = self.floor(i);
-        let before = if forward {
-            i
-        } else {
-            self.floor(i.saturating_sub(1))
+
+    /// The grapheme containing a byte of the document. A leaf always
+    /// contains whole scalars, but its edges can split a cluster.
+    pub fn grapheme(&self, i: usize) -> Range<usize> {
+        let (base, leaf) = self.leaf(i);
+        let byte = base + leaf.floor_char_boundary(i - base);
+        let probe = |start, text: &str, whole_line: bool| {
+            use crate::boundary::character_in_slice;
+
+            let position = (byte - start) as isize;
+            let (left, right) = if whole_line || start == 0 {
+                character_in_slice::<true>(text, position)
+            } else {
+                character_in_slice::<false>(text, position)
+            };
+            let (left, right) = (left?, right?);
+            (whole_line || right < text.len() || start + right == self.len())
+                .then_some(start + left..start + right)
         };
-        let start = self.line_start(before);
-        let end = (self.line_end(i) + 1).min(self.len());
-        start
-            + crate::TextBoundaryKind::Character.move_beyond(
-                &self.slice(start..end),
-                i - start,
-                forward,
-            )
+        if let Some(range) = probe(base, leaf, false) {
+            return range;
+        }
+
+        // Near a seam try a small neighborhood before joining a long
+        // line. Its size is only a cost limit, never a segmentation rule.
+        let mut buffer = [0; 64];
+        let from = self.floor(byte.saturating_sub(buffer.len() / 2));
+        let to = self.floor(from + buffer.len());
+        let mut len = 0;
+        for chunk in self.chunks(from..to) {
+            buffer[len..len + chunk.len()].copy_from_slice(chunk.as_bytes());
+            len += chunk.len();
+        }
+        let context = str::from_utf8(&buffer[..len]).expect("chunks are whole UTF-8 strings");
+        if let Some(range) = probe(from, context, false) {
+            return range;
+        }
+
+        // LF is a guaranteed break after the newline, including CRLF.
+        // Keep the full context for e.g. long regional-indicator sequences.
+        let start = self.line_start(byte);
+        let end = (self.line_end(byte) + 1).min(self.len());
+        probe(start, &self.slice(start..end), true)
+            .expect("a complete line supplies both grapheme boundaries")
     }
+
+    pub fn step(&self, i: usize, forward: bool) -> usize {
+        if forward {
+            if i >= self.len() {
+                return self.len();
+            }
+            self.grapheme(i).end
+        } else {
+            self.floor(i)
+                .checked_sub(1)
+                .map_or(0, |byte| self.grapheme(byte).start)
+        }
+    }
+
     pub fn splice(&self, r: Range<usize>, insert: &str) -> (Self, usize) {
         // Repack adjacent boundary leaves even for zero-width inserts at
         // a leaf seam so a run of keystrokes cannot create tiny leaves.
