@@ -1175,6 +1175,10 @@ a version and date when publishing.
 - Retained affine subtrees can rotate, scale, reflect and shear through GPU
   transform tables without re-uploading geometry. Custom renderers reading
   scene slots should use `SlotTable::placement` rather than just the offset.
+- Undo history and layout can skip unchanged branches of an editor snapshot
+  when comparing versions. Independently created text still compares by
+  its exact bytes.
+
 - Text layout no longer formats a debug label for every call it records for
   recursion reports; the label is built only when a report is written.
   Relaying out 1,000 labels after a window resize runs about 9% fewer

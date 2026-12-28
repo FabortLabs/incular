@@ -67,3 +67,46 @@ fn balanced_persistent_unicode_splices_and_break_indexes() {
     check(&root);
     assert_eq!(original.0.slice(0..original.0.len()), original.1);
 }
+
+#[test]
+fn snapshot_comparisons_follow_the_bytes_across_different_tree_shapes() {
+    let mut text = "é🙂\nம\n".repeat(3_000);
+    let mut root = Rope::new(&text);
+    let mut edit = |at: usize, removed: usize, replacement: &str| {
+        let start = text.floor_char_boundary(at);
+        let end = text.ceil_char_boundary(start.saturating_add(removed));
+        let (edited, _) = root.splice(start..end, replacement);
+        let mut next = text.clone();
+        next.replace_range(start..end, replacement);
+
+        let prefix = text
+            .bytes()
+            .zip(next.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = text
+            .bytes()
+            .rev()
+            .zip(next.bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let expected = (prefix, suffix);
+        assert_eq!(Source::Tree(&edited).edges(&root), expected);
+        assert_eq!(Source::Tree(&root).edges(&edited), expected);
+        assert_eq!(Source::Flat(&next).edges(&root), expected);
+        assert_eq!(edited.same(&root), next == text);
+        assert!(edited.same(&Rope::new(&next)));
+        text = next;
+        root = edited;
+    };
+    // The first change is inside a UTF-8 scalar. Repeated text can
+    // share the entire shorter string at both ends.
+    edit(0, 2, "ê");
+    edit(0, 2, "é");
+    edit(0, 0, "é🙂\nம\n");
+    edit(BLOCK + 1, 7, &"abc\n".repeat(5_000));
+    edit(2 * BLOCK - 1, 4 * BLOCK + 7, "👩🏽‍💻");
+    edit(usize::MAX, 0, "\r\n");
+    edit(0, usize::MAX, "");
+    edit(0, 0, "");
+}

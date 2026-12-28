@@ -98,3 +98,7 @@ targets = []
 [[bench]]
 name = "message_allocations"
 harness = false
+
+[[bench]]
+name = "editor_snapshots"
+harness = false

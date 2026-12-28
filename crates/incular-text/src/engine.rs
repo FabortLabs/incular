@@ -2397,7 +2397,7 @@ impl TextEngine {
             .documents
             .iter()
             .find(|document| document.policy == *policy)?;
-        let suffix = common_suffix_len(&previous.text, text);
+        let suffix = crate::rope::common_suffix_len(previous.text.as_bytes(), text.as_bytes());
         // The hard break before a carried paragraph must be unchanged too.
         let from = text.len() - suffix + 1;
         (from <= text.len()).then(|| CarriedSuffix {
@@ -2418,7 +2418,8 @@ impl TextEngine {
             .enumerate()
             .filter(|(_, document)| document.policy == *policy)
             .map(|(index, document)| {
-                let prefix = common_prefix_len(&document.text, text);
+                let prefix =
+                    crate::rope::common_prefix_len(document.text.as_bytes(), text.as_bytes());
                 let carried = document
                     .starts
                     .partition_point(|start| start.byte <= prefix)
@@ -3729,38 +3730,6 @@ fn text_backgrounds(
 
 fn has_join_controls(text: &str) -> bool {
     text.contains('\u{200C}') || text.contains('\u{200D}')
-}
-
-/// Bytes that end both `left` and `right`.
-fn common_suffix_len(left: &str, right: &str) -> usize {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    let mut suffix = 0;
-    for (a, b) in left.rchunks(64).zip(right.rchunks(64)) {
-        if a == b {
-            suffix += a.len();
-        } else {
-            return suffix
-                + a.iter()
-                    .rev()
-                    .zip(b.iter().rev())
-                    .take_while(|(x, y)| x == y)
-                    .count();
-        }
-    }
-    suffix
-}
-
-fn common_prefix_len(left: &str, right: &str) -> usize {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    let mut prefix = 0;
-    for (a, b) in left.chunks(64).zip(right.chunks(64)) {
-        if a == b {
-            prefix += a.len();
-        } else {
-            return prefix + a.iter().zip(b).take_while(|(x, y)| x == y).count();
-        }
-    }
-    prefix
 }
 
 /// Whether text laid out with `options` can be [`width_independent`].
