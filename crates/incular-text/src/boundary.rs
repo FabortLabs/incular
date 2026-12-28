@@ -285,6 +285,11 @@ pub(crate) fn character_in_slice<const STARTS_AT_BREAK: bool>(
         return (None, None);
     }
     let mut leading = start;
+    // The scan proved a break on the left. If this is the last scalar,
+    // the end of the text supplies the other break (GB2).
+    if start == position && text.ceil_char_boundary(position + 1) == text.len() {
+        return (Some(position), Some(text.len()));
+    }
     for relative in GraphemeClusterSegmenter::new().segment_str(&text[start..]) {
         let boundary = start + relative;
         if boundary > position {
