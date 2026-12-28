@@ -1598,6 +1598,7 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
         .map(|item| (rect(&item), item))
         .collect();
     let mut sorted = Vec::with_capacity(items.len());
+    let mut wide_scans = 0;
     while !items.is_empty() {
         if !ordered_tops {
             sort_coordinate_runs(items.make_contiguous(), |(bounds, _)| bounds.origin.y);
@@ -1628,6 +1629,20 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
                 }
             }
         }
+        // One tall item can leave a wide band with the first pick.
+        // Pay for an index only after several wide scans, and only
+        // through the next vertical gap.
+        if candidates >= 64 && ordered_tops {
+            wide_scans += 1;
+            if wide_scans == 4
+                && let Some(end) = connected_prefix(&items)
+            {
+                order_wide_bands(&mut items.make_contiguous()[..end]);
+                sorted.extend(items.drain(..end).map(|(_, item)| item));
+                wide_scans = 0;
+                continue;
+            }
+        }
         // A degenerate topmost item can be outside its own band. Flutter
         // still picks it unless at least two candidates overlap the band.
         if candidates < 2 {
@@ -1637,6 +1652,97 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
         sorted.push(item);
     }
     sorted
+}
+
+// No pick within this component can include an item after the gap.
+// Leave empty or unordered rectangles to the general loop.
+fn connected_prefix<T>(items: &std::collections::VecDeque<(Rect, T)>) -> Option<usize> {
+    let mut bottom = items[0].0.origin.y + items[0].0.size.height;
+    for (index, (bounds, _)) in items.iter().enumerate() {
+        if bounds.origin.y >= bottom {
+            return Some(index);
+        }
+        if !regular_bounds(*bounds) {
+            return None;
+        }
+        bottom = bottom.max(bounds.origin.y + bounds.size.height);
+    }
+    Some(items.len())
+}
+
+// With sorted finite tops and nonempty rectangles, the band is exactly
+// the remaining prefix above the topmost item's bottom. The bottom can
+// *shrink* when that item leaves. A segment tree lets us pick the minimum
+// x in any such prefix and remove it in O(log n) each.
+fn order_wide_bands<T>(items: &mut [(Rect, T)]) {
+    let n = items.len();
+    let leftmost = |a: usize, b: usize| {
+        if a >= n {
+            return b;
+        }
+        if b >= n {
+            return a;
+        }
+        let left = items[a].0.origin.x;
+        let right = items[b].0.origin.x;
+        if left < right || (left == right && a < b) {
+            a
+        } else {
+            b
+        }
+    };
+    // Leaves n..2n hold the original index of each live item. Vacated
+    // leaves double as the permutation to apply at the end.
+    let mut tree = Vec::with_capacity(n * 2);
+    tree.resize(n, n);
+    tree.extend(0..n);
+    for node in (1..n).rev() {
+        tree[node] = leftmost(tree[2 * node], tree[2 * node + 1]);
+    }
+
+    let mut first = 0;
+    for rank in 0..n {
+        while tree[n + first] >= n {
+            first += 1;
+        }
+        let top = items[first].0;
+        let bottom = top.origin.y + top.size.height;
+        let end = items.partition_point(|(bounds, _)| bounds.origin.y < bottom);
+        let (mut start, mut stop) = (n + first, n + end);
+        let mut pick = first;
+        while start < stop {
+            if start % 2 == 1 {
+                pick = leftmost(pick, tree[start]);
+                start += 1;
+            }
+            if stop % 2 == 1 {
+                stop -= 1;
+                pick = leftmost(pick, tree[stop]);
+            }
+            start /= 2;
+            stop /= 2;
+        }
+        let mut node = n + pick;
+        tree[node] = n + rank;
+        while node > 1 {
+            node /= 2;
+            tree[node] = leftmost(tree[2 * node], tree[2 * node + 1]);
+        }
+    }
+    let destinations = &mut tree[n..];
+    for i in 0..n {
+        while destinations[i] != n + i {
+            let j = destinations[i] - n;
+            items.swap(i, j);
+            destinations.swap(i, j);
+        }
+    }
+}
+
+fn regular_bounds(bounds: Rect) -> bool {
+    bounds.origin.x.is_finite()
+        && bounds.size.width > 0.0
+        && bounds.origin.y + bounds.size.height > bounds.origin.y
 }
 
 // NaN compares equal to every position under the traversal tie rule.
@@ -1660,7 +1766,7 @@ fn has_disjoint_rows<T>(items: &[T], rect: &impl Fn(&T) -> Rect) -> bool {
         let bounds = rect(item);
         let top = bounds.origin.y;
         let bottom = top + bounds.size.height;
-        if !(bounds.origin.x.is_finite() && bounds.size.width > 0.0 && bottom > top) {
+        if !regular_bounds(bounds) {
             return false;
         }
         if top != row_top {
