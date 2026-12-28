@@ -264,6 +264,35 @@ fn an_unchanged_document_is_returned_whole() {
 }
 
 #[test]
+fn exact_match_refreshes_the_right_document_across_inputs_and_widths() {
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let text = document(80);
+    let editor = TextEditingController::with_text(&text);
+    let wide = options(None);
+    let narrow = options(Some(80.));
+    let first = engine.layout_editor(&editor, &style, wide);
+    let wrapped = engine.layout_editor(&editor, &style, narrow);
+    assert!(wrapped.line_count() > first.line_count());
+    for suffix in ["a", "b"] {
+        engine.layout_paragraphs(&format!("{text}{suffix}"), &style, wide);
+    }
+    let before = engine.diagnostics();
+    // The oldest entry must beat a more recent partial match and an exact
+    // text match with a different policy.
+    let hit = engine.layout_paragraphs(&text, &style, wide);
+    assert!(std::sync::Arc::ptr_eq(&first, &hit));
+    let after = engine.diagnostics();
+    assert_eq!(after.documents_reused, before.documents_reused + 1);
+    assert_eq!(after.cache_hits, before.cache_hits + 1);
+    assert_eq!(after.paragraphs_considered, before.paragraphs_considered);
+    // Evict one version. The recently used match must still be cached.
+    engine.layout_paragraphs(&format!("{text}c"), &style, wide);
+    let hit = engine.layout_editor(&editor, &style, wide);
+    assert!(std::sync::Arc::ptr_eq(&first, &hit));
+}
+
+#[test]
 fn lines_are_found_by_index_offset_and_position() {
     let mut engine = TextEngine::new();
     let style = TextStyle::default();

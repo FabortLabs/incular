@@ -277,44 +277,36 @@ impl TextEngine {
             ..options
         };
         let policy = LayoutKey::new("", style, paragraph_options, self.generation);
-        let carried = self
-            .retained_documents
-            .iter()
-            .enumerate()
-            .filter(|(_, document)| document.policy == policy)
-            .map(|(index, document)| {
-                let edges = text.edges(&document.text);
-                let (prefix, suffix) = carried_paragraphs(
-                    &document.layout.paragraphs,
-                    document.text.len(),
-                    text,
-                    edges,
-                );
-                let count = document.layout.paragraphs.len();
-                (index, prefix, suffix, edges, prefix + count - suffix)
-            })
-            .max_by_key(|(index, _, _, edges, carried)| {
-                // Prefer an exact version and, for equal paragraph reuse,
-                // the one with the largest matching byte spans.
-                let exact = edges.0 == text.len()
-                    && self.retained_documents[*index].text.len() == text.len();
-                (
-                    exact,
-                    *carried,
-                    edges.0 + edges.1,
-                    std::cmp::Reverse(*index),
-                )
-            });
-        if let Some((index, _, _, edges, _)) = carried
-            && edges.0 == text.len()
-            && self.retained_documents[index].text.len() == text.len()
-        {
-            self.diagnostics.cache_hits += 1;
-            self.diagnostics.documents_reused += 1;
-            let document = self.retained_documents.remove(index);
-            let layout = document.layout.clone();
-            self.retained_documents.insert(0, document);
-            return layout;
+        let mut carried = None;
+        for (index, document) in self.retained_documents.iter().enumerate() {
+            if document.policy != policy {
+                continue;
+            }
+            let edges = text.edges(&document.text);
+            if edges.0 == text.len() && document.text.len() == text.len() {
+                // The first exact match already wins every tie. Do not walk
+                // the older snapshots or search for paragraphs to carry.
+                self.diagnostics.cache_hits += 1;
+                self.diagnostics.documents_reused += 1;
+                self.retained_documents[..=index].rotate_right(1);
+                return self.retained_documents[0].layout.clone();
+            }
+            let (prefix, suffix) = carried_paragraphs(
+                &document.layout.paragraphs,
+                document.text.len(),
+                text,
+                edges,
+            );
+            // Prefer more carried paragraphs, then more matching bytes.
+            // In a tie keep the more recently used version.
+            let count = document.layout.paragraphs.len();
+            let score = (prefix + count - suffix, edges.0 + edges.1);
+            if let Some((_, _, _, _, best)) = carried
+                && best >= score
+            {
+                continue;
+            }
+            carried = Some((index, prefix, suffix, edges, score));
         }
         self.diagnostics.documents_composed += 1;
         let (snapshot, stored) = match text {
