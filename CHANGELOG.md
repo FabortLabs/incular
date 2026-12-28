@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Left and right arrow keys in long documents now locate the caret through
+  the layout's line index, keeping the same position at soft wraps.
 - `ListTile`, `CheckboxListTile`, `RadioListTile`, `SwitchListTile`, the chips,
   `SegmentedButton`, `ToggleButtons`, `CarouselView`, `SimpleDialogOption` and
   the destinations of `NavigationBar`, `NavigationRail` and `NavigationDrawer`
