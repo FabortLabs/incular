@@ -1288,6 +1288,8 @@ a version and date when publishing.
   `benches/hit_test.rs`).
 - Moving the caret, extending a selection and deleting a character in long
   text fields now scan from a nearby grapheme boundary when possible.
+- Moving the caret over the last character of a line of Japanese text
+  skips segmentation when the character is known to stand alone.
 - Added synchronous and awaitable typed asset loading, including shared font
   bytes, and per-bundle path overrides for alternate resources.
 - Changing text and scrolling long lists do less work. Text layout reuses

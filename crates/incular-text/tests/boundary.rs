@@ -102,6 +102,13 @@ fn character_queries_match_full_segmentation_at_every_byte() {
     for text in [
         "",
         "a",
+        "字",
+        "日本語字",
+        "x\n🦀",
+        "x\u{301}",
+        "a\u{600}字",
+        "x\r\n",
+        "🇺🇸",
         "hello\r\nworld\r\r\n\n",
         "a\0b\t!#\u{fe0f}\u{20e3}1\u{20e3}2",
         "ab\u{600}cde\u{301}fg\r\nhi",
