@@ -181,3 +181,40 @@ fn measured_popups_above_the_same_entry_follow_show_order() {
     assert_eq!(tree.hit_test(point), expected);
     assert_eq!(tree.pointer_hit_test(point).target(), expected);
 }
+
+#[test]
+fn an_independent_popup_still_gets_first_hit_above_a_measured_host() {
+    use incular_widgets::{OverlayHost, TransientPresentation};
+    use std::time::Instant;
+
+    let portal = |show, key: &'static str| {
+        Widget::from(
+            OverlayPortal::new(Widget::box_(Size::new(100., 100.), Color::BLACK))
+                .presentation(TransientPresentation::Overlay)
+                .show(show)
+                .overlay_child_layout_builder(move |_, _| {
+                    Widget::box_(Size::new(100., 100.), MENU).with_key(key)
+                }),
+        )
+    };
+    let content = |show| {
+        let measured = OverlayHost::with_rendered_bounds(Stack::new([portal(true, "measured")]));
+        Widget::from(Stack::new([portal(show, "independent"), measured.into()]))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(content(false)).unwrap();
+    let point = Offset::new(30., 30.);
+    for (show, winner) in [
+        (false, "measured"),
+        (true, "independent"),
+        (false, "measured"),
+    ] {
+        tree.update(root, content(show)).unwrap();
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let expected = tree.render_id(tree.element_with_key(&winner.into()).unwrap());
+        assert_eq!(tree.hit_test(point), expected, "{winner}");
+        assert_eq!(tree.pointer_hit_test(point).target(), expected, "{winner}");
+    }
+}

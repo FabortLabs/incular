@@ -1281,7 +1281,7 @@ a version and date when publishing.
   panics on long lists.
 - Pointer hits over a stack with measured overlay popups now walk its paint
   order on demand. Finding the top entry over 1,024 entries and 200 popups
-  takes about 6 µs instead of 207 µs in the widget hit-test benchmark.
+  takes about 0.38 µs instead of 137 µs in the widget hit-test benchmark.
 - Pointer events over a scroll view built from slivers no longer cost a
   pass over every row. Each hit test re-derived the viewport's sliver paint
   order, scanning all children and, with more than one sliver, copying and

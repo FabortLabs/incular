@@ -85,6 +85,7 @@ impl HitChildren<'_> {
 impl Iterator for HitChildren<'_> {
     type Item = RenderObjectId;
 
+    #[inline]
     fn next(&mut self) -> Option<RenderObjectId> {
         match self {
             Self::Listed(children) => children.split_off_last().copied(),

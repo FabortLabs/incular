@@ -651,6 +651,7 @@ impl WidgetTree {
         &mut self,
         constraints: Constraints,
     ) -> Result<(), TreeError> {
+        self.tracked.all_popups_grafted = false;
         self.attach_overlay_portal_controllers()?;
         self.view_space_overlay_roots.clear();
         self.layout_overlay_popups.clear();
@@ -761,6 +762,14 @@ impl WidgetTree {
                 (entry, order, popup.0)
             });
         }
+        // Check live children once for this layout, before pointer events.
+        self.tracked.all_popups_grafted = !slots.is_empty()
+            && self.tracked.transient_portals.iter().all(|&id| {
+                self.shown_portal(id).is_none_or(|(_, _, _, popup)| {
+                    self.render_id(popup)
+                        .is_none_or(|render| self.popup_is_grafted(render))
+                })
+            });
         self.measured_overlay_slots = slots;
     }
 
@@ -1845,18 +1854,9 @@ impl WidgetTree {
     }
 
     /// A measured popup is already in its host stack's hit order.
-    /// If every popup is there, avoid cloning and sorting the portal
-    /// records only to skip them all. Check the live children, since a
-    /// rebuild can replace a popup between layouts.
+    #[inline]
     pub(super) fn hit_test_portal_entries(&self) -> Vec<TransientPortalEntry> {
-        if !self.measured_overlay_slots.is_empty()
-            && self.tracked.transient_portals.iter().all(|&id| {
-                self.shown_portal(id).is_none_or(|(_, _, _, popup)| {
-                    self.render_id(popup)
-                        .is_none_or(|render| self.popup_is_grafted(render))
-                })
-            })
-        {
+        if self.tracked.transient_portals.is_empty() || self.tracked.all_popups_grafted {
             return Vec::new();
         }
         // Preserve the shared show order when the overlay also has
