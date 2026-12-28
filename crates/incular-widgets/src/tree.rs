@@ -2567,6 +2567,8 @@ pub struct WidgetTree {
     /// roots already use view coordinates.
     rendered_overlay_spaces: FastHashMap<RenderObjectId, RenderedOverlaySpace>,
     measured_overlay_declarations: FastHashMap<RenderObjectId, RenderObjectId>,
+    /// Each host's (entry, popup) pairs, grouped by entry and in the
+    /// order the popups paint above that entry.
     measured_overlay_slots: FastHashMap<RenderObjectId, Vec<(RenderObjectId, RenderObjectId)>>,
     /// Work lists of `resolve_transient_placements`, kept so a layout with
     /// open popups does not allocate them again.
@@ -2859,6 +2861,10 @@ struct TrackedElements {
     selection_boundaries: BTreeSet<ElementId>,
     notification_listeners: BTreeSet<ElementId>,
     transient_portals: BTreeSet<ElementId>,
+    /// The last placement pass found all shown popups in their host
+    /// stacks. Refiling or removing an element can change a live popup
+    /// before the next layout, so both invalidate this shortcut.
+    all_popups_grafted: bool,
     semantics_debuggers: BTreeSet<ElementId>,
     semantic_traversal_links: BTreeSet<ElementId>,
     child_semantics_delegates: BTreeSet<ElementId>,
@@ -2897,6 +2903,7 @@ impl TrackedElements {
     /// membership differs from `element.tracked` are touched, so mounting or
     /// updating an ordinary element costs no index operation at all.
     fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u32 {
+        self.all_popups_grafted = false;
         if element
             .widget
             .environment_value::<incular_config::ContentSensitivity>()
@@ -3143,6 +3150,7 @@ impl TrackedElements {
     /// Drops `id` from every index; `tracked` is its recorded membership.
     /// An element filed nowhere, as most are, costs nothing.
     fn untrack(&mut self, id: ElementId, tracked: u32) {
+        self.all_popups_grafted = false;
         if !self.semantic_order_inputs.is_empty() && self.semantic_order_inputs.remove(&id) {
             self.semantic_order_epoch += 1;
         }

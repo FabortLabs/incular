@@ -651,6 +651,7 @@ impl WidgetTree {
         &mut self,
         constraints: Constraints,
     ) -> Result<(), TreeError> {
+        self.tracked.all_popups_grafted = false;
         self.attach_overlay_portal_controllers()?;
         self.view_space_overlay_roots.clear();
         self.layout_overlay_popups.clear();
@@ -754,13 +755,21 @@ impl WidgetTree {
             }
         }
         for ordered in slots.values_mut() {
-            ordered.sort_by_cached_key(|&(_, popup)| {
+            ordered.sort_by_cached_key(|&(entry, popup)| {
                 let order = self
                     .transient_popup_marker(popup)
                     .and_then(|(_, marker)| marker.show_order);
-                (order, popup.0)
+                (entry, order, popup.0)
             });
         }
+        // Check live children once for this layout, before pointer events.
+        self.tracked.all_popups_grafted = !slots.is_empty()
+            && self.tracked.transient_portals.iter().all(|&id| {
+                self.shown_portal(id).is_none_or(|(_, _, _, popup)| {
+                    self.render_id(popup)
+                        .is_none_or(|render| self.popup_is_grafted(render))
+                })
+            });
         self.measured_overlay_slots = slots;
     }
 
@@ -1844,10 +1853,36 @@ impl WidgetTree {
             .downcast_ref()
     }
 
-    fn transient_portal_entry(&self, id: ElementId) -> Option<TransientPortalEntry> {
+    /// A measured popup is already in its host stack's hit order.
+    #[inline]
+    pub(super) fn hit_test_portal_entries(&self) -> Vec<TransientPortalEntry> {
+        if self.tracked.transient_portals.is_empty() || self.tracked.all_popups_grafted {
+            return Vec::new();
+        }
+        // Preserve the shared show order when the overlay also has
+        // independent popups.
+        self.ordered_transient_portal_entries()
+    }
+
+    fn shown_portal(
+        &self,
+        id: ElementId,
+    ) -> Option<(&TransientPortalMarker, ElementId, ElementId, ElementId)> {
         let marker = self
             .transient_portal_marker(id)
             .filter(|marker| marker.show)?;
+        let element = self.elements.get(id.0)?;
+        // Environment scopes materialize one transparent child. The
+        // open OverlayPortal materializes a Stack beneath that scope.
+        let stack = *element.children.first()?;
+        let stack_element = self.elements.get(stack.0)?;
+        let anchor = *stack_element.children.get(marker.anchor_child_index)?;
+        let popup = *stack_element.children.get(marker.popup_child_index)?;
+        Some((marker, stack, anchor, popup))
+    }
+
+    fn transient_portal_entry(&self, id: ElementId) -> Option<TransientPortalEntry> {
+        let (marker, stack, anchor, popup) = self.shown_portal(id)?;
         let element = self.elements.get(id.0)?;
         let mut parent = element.parent;
         let mut transient_parent = None;
@@ -1874,12 +1909,6 @@ impl WidgetTree {
             }
             parent = ancestor_element.parent;
         }
-        // Environment scopes materialize one transparent child. The
-        // open OverlayPortal materializes a Stack beneath that scope.
-        let stack = *element.children.first()?;
-        let stack_element = self.elements.get(stack.0)?;
-        let anchor = *stack_element.children.get(marker.anchor_child_index)?;
-        let popup = *stack_element.children.get(marker.popup_child_index)?;
         Some((
             TransientSurfaceId::from_parts(id.0.index(), id.0.generation()),
             marker.clone(),
@@ -1890,16 +1919,7 @@ impl WidgetTree {
         ))
     }
 
-    pub(super) fn ordered_transient_portal_entries(
-        &self,
-    ) -> Vec<(
-        TransientSurfaceId,
-        TransientPortalMarker,
-        Option<TransientSurfaceId>,
-        ElementId,
-        ElementId,
-        ElementId,
-    )> {
+    pub(super) fn ordered_transient_portal_entries(&self) -> Vec<TransientPortalEntry> {
         let mut entries = self.transient_portal_entries();
         entries.retain(|(_, marker, _, _, _, _)| !marker.suspended_outside_viewport());
         if entries
