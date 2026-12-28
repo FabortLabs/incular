@@ -14,7 +14,7 @@ Each example is a `cargo incular` app under examples/<name>/ (package
 needs a booted emulator or simulator to run. Desktop platforms build the
 examples with Cargo in one invocation, run each on
 this machine and capture only that example's window: `xdotool` and
-ImageMagick's `import` on the X display in `$DISPLAY` (Xvfb in CI) for Linux,
+ImageMagick's `import` and `identify` on the X display in `$DISPLAY` (Xvfb in CI) for Linux,
 `PrintWindow` from PowerShell on Windows, `screencapture -l` on macOS (which
 needs `swiftc` and the Screen Recording permission). Browser screenshots come
 from scripts/web-smoke.py. By default the apps run one at a time. Use
@@ -302,6 +302,13 @@ def blank_forensics(pid: int, screenshot: Path, wait: float, output) -> None:
     output.write(f"\n{RUNNER_NOTE} blank capture; {colors} colors {wait:.0f} s later\n".encode())
 
 
+def linux_colors(path: Path) -> int:
+    # ImageMagick's import encodes a blank X window as a 1-bit grayscale
+    # PNG, outside the 8-bit decoder above. Its color counter also handles
+    # indexed captures. Xvfb runs without a window manager or system bars.
+    return int(subprocess.check_output(["identify", "-format", "%k", path]))
+
+
 def run_desktop(
     platform: str, binary: Path, screenshot: Path, log: Path, wait: float, display: str | None
 ) -> int:
@@ -311,17 +318,31 @@ def run_desktop(
     screenshot.unlink(missing_ok=True)
     with log.open("wb") as output:
         process = subprocess.Popen([binary], cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, env=env)
-        time.sleep(wait)
-        running = process.poll() is None
-        captured, windows = False, ""
-        if running:
-            captured, windows = capture_window(platform, process.pid, screenshot, env)
-        if windows:
-            output.write(f"\n{WINDOW_NOTE} {windows}\n".encode())
-        if captured and platform == "macos" and png_content_colors(screenshot) == 1:
-            blank_forensics(process.pid, screenshot, wait, output)
-        process.kill()
-        process.wait()
+        try:
+            time.sleep(wait)
+            running = process.poll() is None
+            captured, windows = False, ""
+            if running:
+                captured, windows = capture_window(platform, process.pid, screenshot, env)
+            # With a cold shader cache the software renderer may still be
+            # compiling after the usual wait. Give the live window up to 20s
+            # more before the existing blank-image retry launches a fresh app.
+            if platform == "linux":
+                for _ in range(10):
+                    if not captured or linux_colors(screenshot) != 1:
+                        break
+                    time.sleep(2)
+                    running = process.poll() is None
+                    if not running:
+                        break
+                    captured, windows = capture_window(platform, process.pid, screenshot, env)
+            if windows:
+                output.write(f"\n{WINDOW_NOTE} {windows}\n".encode())
+            if captured and platform == "macos" and png_content_colors(screenshot) == 1:
+                blank_forensics(process.pid, screenshot, wait, output)
+        finally:
+            process.kill()
+            process.wait()
         if not running:
             note = f"exited with code {process.returncode} before the screenshot"
         elif not captured:
@@ -401,7 +422,7 @@ def main() -> int:
             outcome = "ok" if status == 0 else f"failed ({status})"
             colors = -1
             if not args.build_only and screenshot.is_file():
-                colors = png_content_colors(screenshot)
+                colors = linux_colors(screenshot) if args.platform == "linux" else png_content_colors(screenshot)
             if status != 0 or colors != 1:
                 break
             outcome = "blank"
@@ -438,9 +459,15 @@ def main() -> int:
     else:
         if args.platform == "macos":
             macos_window_finder()  # Compile the helper once before launching any windows.
+        results = []
+        if args.platform == "linux" and apps:
+            # Let Mesa populate its shader cache before four software
+            # renderers compete to compile the same shaders on first launch.
+            first, apps = apps[0], apps[1:]
+            results.append(capture(*first, displays[0]))
         with ThreadPoolExecutor(max_workers=len(displays)) as pool:
             groups = pool.map(capture_group, range(len(displays)))
-            results = sorted(result for group in groups for result in group)
+            results.extend(sorted(result for group in groups for result in group))
 
     failures = [name for name, outcome, _, _ in results if not outcome.startswith("ok")]
     # GitHub shows at most ten annotations of each level per step, so every

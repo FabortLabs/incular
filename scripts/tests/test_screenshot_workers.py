@@ -16,6 +16,41 @@ spec.loader.exec_module(web)
 
 
 class ScreenshotWorkers(unittest.TestCase):
+    def test_linux_waits_for_a_live_window_to_finish_drawing(self):
+        with (
+            TemporaryDirectory() as out,
+            patch.object(screenshots.subprocess, "Popen") as launch,
+            patch.object(screenshots.time, "sleep") as sleep,
+            patch.object(screenshots, "capture_window", return_value=(True, "")) as capture,
+            patch.object(screenshots, "linux_colors", side_effect=[1, 1, 42]),
+        ):
+            launch.return_value.poll.return_value = None
+            path = Path(out) / "counter"
+            self.assertEqual(screenshots.run_desktop(
+                "linux", path, path.with_suffix(".png"), path.with_suffix(".log"), 10, ":99"
+            ), 0)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 2, 2])
+            self.assertEqual(capture.call_count, 3)
+            launch.assert_called_once()
+            launch.return_value.kill.assert_called_once()
+
+    def test_an_early_exit_while_waiting_for_the_first_frame_still_fails(self):
+        with (
+            TemporaryDirectory() as out,
+            patch.object(screenshots.subprocess, "Popen") as launch,
+            patch.object(screenshots.time, "sleep"),
+            patch.object(screenshots, "capture_window", return_value=(True, "")) as capture,
+            patch.object(screenshots, "linux_colors", return_value=1),
+            redirect_stdout(io.StringIO()),
+        ):
+            launch.return_value.poll.side_effect = [None, 1]
+            path = Path(out) / "counter"
+            self.assertEqual(screenshots.run_desktop(
+                "linux", path, path.with_suffix(".png"), path.with_suffix(".log"), 10, ":99"
+            ), 1)
+            capture.assert_called_once()
+            launch.return_value.wait.assert_called_once()
+
     def test_each_display_gets_distinct_apps_and_a_blank_retries_on_its_own_display(self):
         seen = []
 
@@ -25,7 +60,9 @@ class ScreenshotWorkers(unittest.TestCase):
             log.write_text("Exception caught by widgets" if binary.name == "b" else "")
             return 0
 
-        def colors(path):
+        def colors(command):
+            self.assertEqual(command[:3], ["identify", "-format", "%k"])
+            path = command[3]
             return 1 if path.stem == "c" and not path.with_suffix(".blank.png").exists() else 5
 
         apps = [(name, "example-" + name) for name in "abcde"]
@@ -37,12 +74,12 @@ class ScreenshotWorkers(unittest.TestCase):
             patch.object(screenshots, "target_directory", return_value=out),
             patch.object(screenshots.subprocess, "check_call") as build,
             patch.object(screenshots, "run_desktop", desktop),
-            patch.object(screenshots, "png_content_colors", colors),
+            patch.object(screenshots.subprocess, "check_output", colors),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(screenshots.main(), 1)
             build.assert_called_once()
-            self.assertCountEqual(seen, [(":1", n) for n in "acce"] + [(":2", n) for n in "bd"])
+            self.assertCountEqual(seen, [(":1", n) for n in "abd"] + [(":2", n) for n in "cce"])
             summary = (Path(out) / "SUMMARY.md").read_text()
             self.assertIn("4/5 examples ok", summary)
             self.assertIn("reported an error", summary)
