@@ -1048,6 +1048,11 @@ a version and date when publishing.
   Breaks follow each platform's ICU data, so they can differ slightly from
   Linux's.
 
+- Editing a long document now shares blocks of unchanged paragraph positions
+  with earlier versions. A middle edit in 100,000 short paragraphs retained
+  about 34 KB of extra memory, down from 3.2 MB. Placing the first caret
+  in that document retained 3.3 KB, down from 40 KB.
+
 - Turning a shaped paragraph into Incular's text layout walks each line's
   clusters once instead of three times: a 300-paragraph document's first
   layout takes 11.9 ms instead of 14.9 ms, and mounting a column of 1,000 short

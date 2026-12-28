@@ -6,6 +6,9 @@ use incular_core::Offset;
 use incular_rendering::{GlyphPosition, GlyphRun};
 use std::sync::Arc;
 
+pub(crate) mod paragraphs;
+use paragraphs::{ParagraphIter, Paragraphs};
+
 /// Line geometry of laid-out text: lines in layout coordinates, their caret
 /// stops and the overall metrics.
 ///
@@ -277,45 +280,14 @@ impl<'a> TextLineRef<'a> {
     }
 }
 
-/// One paragraph of a document layout and where it sits in the document.
-#[derive(Clone, Debug)]
-pub(crate) struct ParagraphSlot {
-    /// Byte offset of the paragraph in the document's text.
-    pub(crate) byte: usize,
-    /// Vertical offset of the paragraph's top in the document.
-    pub(crate) y: f32,
-    /// Index of the paragraph's first line in the document.
-    pub(crate) first_line: usize,
-    /// The paragraph shaped on its own, in its own coordinates.
-    pub(crate) layout: Arc<TextLayout>,
-}
-
-/// Lines sharing one origin: a paragraph, or every line of a whole layout.
-#[derive(Clone, Copy, Debug)]
-struct LineSegment<'a> {
-    lines: &'a [TextLine],
-    first_line: usize,
-    byte: usize,
-    y: f32,
-}
-
-impl<'a> LineSegment<'a> {
-    fn of(slot: &'a ParagraphSlot) -> Self {
-        Self {
-            lines: &slot.layout.lines,
-            first_line: slot.first_line,
-            byte: slot.byte,
-            y: slot.y,
-        }
-    }
-}
-
 /// Iterator over the lines of a [`TextGeometry`].
 #[derive(Clone, Debug)]
 pub struct TextLines<'a> {
-    current: LineSegment<'a>,
-    next: usize,
-    rest: &'a [ParagraphSlot],
+    current: &'a [TextLine],
+    byte: usize,
+    y: f32,
+    index: usize,
+    rest: ParagraphIter<'a>,
     remaining: usize,
 }
 
@@ -323,45 +295,27 @@ impl<'a> TextLines<'a> {
     /// Lines `first..end` of a whole layout.
     fn flat(lines: &'a [TextLine], first: usize, end: usize) -> Self {
         Self {
-            current: LineSegment {
-                lines,
-                first_line: 0,
-                byte: 0,
-                y: 0.,
-            },
-            next: first,
-            rest: &[],
+            current: &lines[first..],
+            byte: 0,
+            y: 0.,
+            index: first,
+            rest: ParagraphIter::default(),
             remaining: end.saturating_sub(first),
         }
     }
 
-    /// Every line of `slots`.
-    pub(crate) fn paragraphs(slots: &'a [ParagraphSlot]) -> Self {
-        let remaining = slots.iter().map(|slot| slot.layout.lines.len()).sum();
-        match slots.split_first() {
-            Some((first, rest)) => Self {
-                current: LineSegment::of(first),
-                next: 0,
-                rest,
-                remaining,
-            },
-            None => Self::flat(&[], 0, 0),
-        }
-    }
-
-    /// Lines `first..end` of the document made of `slots`.
-    pub(crate) fn paragraph_lines(slots: &'a [ParagraphSlot], first: usize, end: usize) -> Self {
-        let slot = slots
-            .partition_point(|slot| slot.first_line <= first)
-            .saturating_sub(1);
-        match slots[slot..].split_first() {
-            Some((current, rest)) => Self {
-                current: LineSegment::of(current),
-                next: first - current.first_line,
-                rest,
-                remaining: end.saturating_sub(first),
-            },
-            None => Self::flat(&[], 0, 0),
+    /// Lines `first..end` of a paragraph document.
+    #[inline]
+    pub(crate) fn paragraph_lines(slots: &'a Paragraphs, first: usize, end: usize) -> Self {
+        let mut rest = slots.at_line(first);
+        let slot = rest.next().expect("a document has at least one paragraph");
+        Self {
+            current: &slot.layout.lines[first - slot.first_line..],
+            byte: slot.byte,
+            y: slot.y,
+            index: first,
+            rest,
+            remaining: end.saturating_sub(first),
         }
     }
 }
@@ -369,26 +323,23 @@ impl<'a> TextLines<'a> {
 impl<'a> Iterator for TextLines<'a> {
     type Item = TextLineRef<'a>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.remaining == 0 {
             return None;
         }
-        while self.next >= self.current.lines.len() {
-            let (slot, rest) = self.rest.split_first()?;
-            self.current = LineSegment::of(slot);
-            self.rest = rest;
-            self.next = 0;
+        while self.current.is_empty() {
+            let slot = self.rest.next()?;
+            self.current = &slot.layout.lines;
+            self.byte = slot.byte;
+            self.y = slot.y;
         }
-        let segment = self.current;
-        let index = self.next;
-        self.next += 1;
+        let (line, rest) = self.current.split_first()?;
+        self.current = rest;
+        let line = TextLineRef::new(line, self.index, self.byte, self.y);
+        self.index += 1;
         self.remaining -= 1;
-        Some(TextLineRef::new(
-            &segment.lines[index],
-            segment.first_line + index,
-            segment.byte,
-            segment.y,
-        ))
+        Some(line)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
