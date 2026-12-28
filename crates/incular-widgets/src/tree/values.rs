@@ -458,23 +458,102 @@ impl From<&str> for Key {
     }
 }
 
+/// The value is always available, even when no animation has ever run.
+/// A whole controller, including the lazily created transition, is shared by
+/// every handle. Only opacity carries a pending compositor fade.
+struct AnimatedValue<T, P = ()> {
+    value: Cell<T>,
+    transition: std::cell::OnceCell<Box<ValueTransition<T, P>>>,
+}
+
+struct ValueTransition<T, P> {
+    range: Cell<(T, T)>,
+    animation: RefCell<AnimationController>,
+    pending: P,
+}
+
+impl<T: Copy + PartialEq + incular_core::Lerp, P: Default> AnimatedValue<T, P> {
+    fn new(value: T) -> Self {
+        Self {
+            value: Cell::new(value),
+            transition: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn set(&self, value: T) -> bool {
+        if self.value.get() == value {
+            return false;
+        }
+        self.value.set(value);
+        true
+    }
+
+    fn install(&self, range: (T, T), animation: AnimationController) -> &ValueTransition<T, P> {
+        if let Some(transition) = self.transition.get() {
+            transition.range.set(range);
+            transition.animation.replace(animation);
+            return transition;
+        }
+        self.transition.get_or_init(|| {
+            Box::new(ValueTransition {
+                range: Cell::new(range),
+                animation: RefCell::new(animation),
+                pending: P::default(),
+            })
+        })
+    }
+
+    /// Before the first run, an explicitly requested handle still controls
+    /// the original, stationary range, even after a direct value change.
+    fn animation(&self, initial: T) -> AnimationController {
+        let transition = match self.transition.get() {
+            Some(transition) => transition,
+            None => self.install(
+                (initial, initial),
+                AnimationController::new(Duration::from_millis(300)),
+            ),
+        };
+        transition.animation.borrow().clone()
+    }
+
+    fn animate_to(&self, target: T, duration: Duration, curve: Curve, now: Option<Instant>) {
+        let animation = AnimationController::new(duration);
+        animation.set_curve(curve);
+        match now {
+            Some(now) => animation.forward(now),
+            None => animation.forward_on_next_tick(),
+        };
+        self.install((self.value.get(), target), animation);
+    }
+
+    fn is_active(&self) -> bool {
+        self.transition
+            .get()
+            .is_some_and(|t| t.animation.borrow().is_active())
+    }
+
+    fn tick(&self, now: Instant) -> Option<T> {
+        let transition = self.transition.get()?;
+        let animation = transition.animation.borrow();
+        if !animation.tick(now) {
+            return None;
+        }
+        let (from, to) = transition.range.get();
+        Some(from.lerp(&to, animation.value()))
+    }
+}
+
+/// Retained translation of a child in logical pixels.
 #[derive(Clone)]
 pub struct TranslationController {
-    pub(super) offset: Rc<Cell<Offset>>,
-    revision: Rc<Cell<u64>>,
-    animation: Rc<RefCell<AnimationController>>,
-    from: Rc<Cell<Offset>>,
-    to: Rc<Cell<Offset>>,
+    state: Rc<AnimatedValue<Offset>>,
 }
 
 /// Retained scalar scale state. Updates and animations change only an inner
 /// compositor affine layer; the child keeps its warm layout and picture.
 #[derive(Clone)]
 pub struct ScaleController {
-    scale: Rc<Cell<f32>>,
-    animation: Rc<RefCell<AnimationController>>,
-    from: Rc<Cell<f32>>,
-    to: Rc<Cell<f32>>,
+    state: Rc<AnimatedValue<f32>>,
 }
 impl std::fmt::Debug for ScaleController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -485,18 +564,13 @@ impl std::fmt::Debug for ScaleController {
 }
 impl PartialEq for ScaleController {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.scale, &other.scale)
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }
 impl Default for ScaleController {
     fn default() -> Self {
         Self {
-            scale: Rc::new(Cell::new(1.)),
-            animation: Rc::new(RefCell::new(AnimationController::new(
-                Duration::from_millis(300),
-            ))),
-            from: Rc::new(Cell::new(1.)),
-            to: Rc::new(Cell::new(1.)),
+            state: Rc::new(AnimatedValue::new(1.)),
         }
     }
 }
@@ -507,22 +581,14 @@ impl ScaleController {
     }
     #[must_use]
     pub fn scale(&self) -> f32 {
-        self.scale.get()
+        self.state.value.get()
     }
     pub fn set_scale(&self, scale: f32) -> bool {
         let scale = if scale.is_finite() { scale } else { 1. };
-        if self.scale.get() == scale {
-            return false;
-        }
-        self.scale.set(scale);
-        true
+        self.state.set(scale)
     }
     pub fn animate_to(&self, target: f32, duration: Duration, now: Instant) {
-        self.from.set(self.scale());
-        self.to.set(if target.is_finite() { target } else { 1. });
-        let animation = AnimationController::new(duration);
-        animation.forward(now);
-        *self.animation.borrow_mut() = animation;
+        self.animate_to_curved(target, duration, Curve::Linear, Some(now));
     }
     /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
     /// starts on the frame after the call. Use it from a build or handler
@@ -540,28 +606,27 @@ impl ScaleController {
         curve: Curve,
         now: Option<Instant>,
     ) {
-        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
-        restart_animation(&self.animation, curve, now);
+        self.state.animate_to(
+            if target.is_finite() { target } else { 1. },
+            duration,
+            curve,
+            now,
+        );
     }
     pub(super) fn tick(&self, now: Instant) -> bool {
-        let animation = self.animation.borrow();
-        if !animation.tick(now) {
-            return false;
-        }
-        self.set_scale(self.from.get() + (self.to.get() - self.from.get()) * animation.value())
+        self.state
+            .tick(now)
+            .is_some_and(|value| self.set_scale(value))
     }
     pub(super) fn is_active(&self) -> bool {
-        self.animation.borrow().is_active()
+        self.state.is_active()
     }
 }
 
 /// Retained clockwise rotation state in logical radians.
 #[derive(Clone)]
 pub struct RotationController {
-    radians: Rc<Cell<f32>>,
-    animation: Rc<RefCell<AnimationController>>,
-    from: Rc<Cell<f32>>,
-    to: Rc<Cell<f32>>,
+    state: Rc<AnimatedValue<f32>>,
 }
 impl std::fmt::Debug for RotationController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -572,18 +637,13 @@ impl std::fmt::Debug for RotationController {
 }
 impl PartialEq for RotationController {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.radians, &other.radians)
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }
 impl Default for RotationController {
     fn default() -> Self {
         Self {
-            radians: Rc::new(Cell::new(0.)),
-            animation: Rc::new(RefCell::new(AnimationController::new(
-                Duration::from_millis(300),
-            ))),
-            from: Rc::new(Cell::new(0.)),
-            to: Rc::new(Cell::new(0.)),
+            state: Rc::new(AnimatedValue::new(0.)),
         }
     }
 }
@@ -597,7 +657,7 @@ impl RotationController {
         self.radians().to_degrees()
     }
     pub fn radians(&self) -> f32 {
-        self.radians.get()
+        self.state.value.get()
     }
     /// Flutter-style turns (one turn is a full revolution).  Radians remain
     /// the retained primitive internally so callers that need mathematical
@@ -611,18 +671,10 @@ impl RotationController {
     }
     pub fn set_radians(&self, radians: f32) -> bool {
         let radians = finite_or_zero(radians);
-        if self.radians.get() == radians {
-            return false;
-        }
-        self.radians.set(radians);
-        true
+        self.state.set(radians)
     }
     pub fn animate_to(&self, target: f32, duration: Duration, now: Instant) {
-        self.from.set(self.radians());
-        self.to.set(finite_or_zero(target));
-        let animation = AnimationController::new(duration);
-        animation.forward(now);
-        *self.animation.borrow_mut() = animation;
+        self.animate_to_curved(target, duration, Curve::Linear, Some(now));
     }
     /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
     /// starts on the frame after the call. Use it from a build or handler
@@ -640,21 +692,19 @@ impl RotationController {
         curve: Curve,
         now: Option<Instant>,
     ) {
-        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
-        restart_animation(&self.animation, curve, now);
+        self.state
+            .animate_to(finite_or_zero(target), duration, curve, now);
     }
     pub fn animate_to_turns(&self, target: f32, duration: Duration, now: Instant) {
         self.animate_to(target * std::f32::consts::TAU, duration, now);
     }
     pub(super) fn tick(&self, now: Instant) -> bool {
-        let animation = self.animation.borrow();
-        if !animation.tick(now) {
-            return false;
-        }
-        self.set_radians(self.from.get() + (self.to.get() - self.from.get()) * animation.value())
+        self.state
+            .tick(now)
+            .is_some_and(|value| self.set_radians(value))
     }
     pub(super) fn is_active(&self) -> bool {
-        self.animation.borrow().is_active()
+        self.state.is_active()
     }
 }
 impl std::fmt::Debug for TranslationController {
@@ -666,19 +716,13 @@ impl std::fmt::Debug for TranslationController {
 }
 impl PartialEq for TranslationController {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.offset, &other.offset)
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }
 impl Default for TranslationController {
     fn default() -> Self {
         Self {
-            offset: Rc::new(Cell::new(Offset::ZERO)),
-            revision: Rc::new(Cell::new(0)),
-            animation: Rc::new(RefCell::new(AnimationController::new(
-                Duration::from_millis(300),
-            ))),
-            from: Rc::new(Cell::new(Offset::ZERO)),
-            to: Rc::new(Cell::new(Offset::ZERO)),
+            state: Rc::new(AnimatedValue::new(Offset::ZERO)),
         }
     }
 }
@@ -689,22 +733,13 @@ impl TranslationController {
     }
     #[must_use]
     pub fn offset(&self) -> Offset {
-        self.offset.get()
+        self.state.value.get()
     }
     pub fn set_offset(&self, offset: Offset) -> bool {
-        if self.offset.get() == offset {
-            return false;
-        }
-        self.offset.set(offset);
-        self.revision.set(self.revision.get() + 1);
-        true
+        self.state.set(offset)
     }
     pub fn animate_to(&self, target: Offset, duration: Duration, now: Instant) {
-        self.from.set(self.offset());
-        self.to.set(target);
-        let animation = AnimationController::new(duration);
-        animation.forward(now);
-        *self.animation.borrow_mut() = animation;
+        self.animate_to_curved(target, duration, Curve::Linear, Some(now));
     }
     /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
     /// starts on the frame after the call. Use it from a build or handler
@@ -722,27 +757,20 @@ impl TranslationController {
         curve: Curve,
         now: Option<Instant>,
     ) {
-        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
-        restart_animation(&self.animation, curve, now);
+        self.state.animate_to(target, duration, curve, now);
     }
     pub(super) fn tick(&self, now: Instant) -> bool {
-        let animation = self.animation.borrow();
-        if !animation.tick(now) {
-            return false;
-        }
-        let t = animation.value();
-        self.set_offset(Offset::new(
-            self.from.get().x + (self.to.get().x - self.from.get().x) * t,
-            self.from.get().y + (self.to.get().y - self.from.get().y) * t,
-        ))
+        self.state
+            .tick(now)
+            .is_some_and(|value| self.set_offset(value))
     }
     pub(super) fn is_active(&self) -> bool {
-        self.animation.borrow().is_active()
+        self.state.is_active()
     }
     /// The animation of the latest [`Self::animate_to`].
     #[must_use]
     pub fn animation(&self) -> AnimationController {
-        self.animation.borrow().clone()
+        self.state.animation(Offset::ZERO)
     }
 }
 
@@ -750,14 +778,7 @@ impl TranslationController {
 /// compositor layer; the child display list and layout remain untouched.
 #[derive(Clone)]
 pub struct OpacityController {
-    opacity: Rc<Cell<f32>>,
-    revision: Rc<Cell<u64>>,
-    animation: Rc<RefCell<AnimationController>>,
-    from: Rc<Cell<f32>>,
-    to: Rc<Cell<f32>>,
-    /// A fade waiting to be handed to the compositor; see
-    /// [`Self::fade_on_gpu`].
-    gpu_fade: Rc<Cell<Option<GpuFade>>>,
+    state: Rc<AnimatedValue<f32, Cell<Option<GpuFade>>>>,
 }
 
 /// A fade [`OpacityController::fade_on_gpu`] asked for.
@@ -775,20 +796,13 @@ impl std::fmt::Debug for OpacityController {
 }
 impl PartialEq for OpacityController {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.opacity, &other.opacity)
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }
 impl Default for OpacityController {
     fn default() -> Self {
         Self {
-            opacity: Rc::new(Cell::new(1.)),
-            revision: Rc::new(Cell::new(0)),
-            animation: Rc::new(RefCell::new(AnimationController::new(
-                Duration::from_millis(300),
-            ))),
-            from: Rc::new(Cell::new(1.)),
-            to: Rc::new(Cell::new(1.)),
-            gpu_fade: Rc::new(Cell::new(None)),
+            state: Rc::new(AnimatedValue::new(1.)),
         }
     }
 }
@@ -799,28 +813,14 @@ impl OpacityController {
     }
     #[must_use]
     pub fn opacity(&self) -> f32 {
-        self.opacity.get()
+        self.state.value.get()
     }
     pub fn set_opacity(&self, opacity: f32) -> bool {
         let opacity = normalize_opacity(opacity);
-        if self.opacity.get() == opacity {
-            return false;
-        }
-        self.opacity.set(opacity);
-        self.revision.set(
-            self.revision
-                .get()
-                .checked_add(1)
-                .expect("revision exhausted"),
-        );
-        true
+        self.state.set(opacity)
     }
     pub fn animate_to(&self, target: f32, duration: Duration, now: Instant) {
-        self.from.set(self.opacity());
-        self.to.set(normalize_opacity(target));
-        let animation = AnimationController::new(duration);
-        animation.forward(now);
-        *self.animation.borrow_mut() = animation;
+        self.animate_to_curved(target, duration, Curve::Linear, Some(now));
     }
     /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
     /// starts on the frame after the call. Use it from a build or handler
@@ -838,8 +838,8 @@ impl OpacityController {
         curve: Curve,
         now: Option<Instant>,
     ) {
-        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
-        restart_animation(&self.animation, curve, now);
+        self.state
+            .animate_to(normalize_opacity(target), duration, curve, now);
     }
     /// Fades to `target` over `duration` along `curve` from `now`, with the
     /// renderer evaluating the fade on the GPU when it can: the runtime then
@@ -863,8 +863,15 @@ impl OpacityController {
         match slot_curve {
             Some(slot_curve) if fractional(self.opacity()) && fractional(target) => {
                 // Stop a running fade where it is; the tree hands this one over.
-                *self.animation.borrow_mut() = AnimationController::new(duration);
-                self.gpu_fade.set(Some(GpuFade {
+                let range = self
+                    .state
+                    .transition
+                    .get()
+                    .map_or((1., 1.), |t| t.range.get());
+                let transition = self
+                    .state
+                    .install(range, AnimationController::new(duration));
+                transition.pending.set(Some(GpuFade {
                     to: target,
                     timing: incular_rendering::SlotTiming {
                         start: now,
@@ -880,12 +887,15 @@ impl OpacityController {
 
     /// Whether a fade is waiting for the compositor.
     pub(super) fn has_gpu_fade(&self) -> bool {
-        self.gpu_fade.get().is_some()
+        self.state
+            .transition
+            .get()
+            .is_some_and(|t| t.pending.get().is_some())
     }
 
     /// Takes the fade waiting for the compositor.
     pub(super) fn take_gpu_fade(&self) -> Option<GpuFade> {
-        self.gpu_fade.take()
+        self.state.transition.get()?.pending.take()
     }
 
     /// Runs a fade the compositor could not take on the CPU instead.
@@ -905,20 +915,17 @@ impl OpacityController {
     }
 
     pub(super) fn tick(&self, now: Instant) -> bool {
-        let animation = self.animation.borrow();
-        if !animation.tick(now) {
-            return false;
-        }
-        let t = animation.value();
-        self.set_opacity(self.from.get() + (self.to.get() - self.from.get()) * t)
+        self.state
+            .tick(now)
+            .is_some_and(|value| self.set_opacity(value))
     }
     pub(super) fn is_active(&self) -> bool {
-        self.animation.borrow().is_active()
+        self.state.is_active()
     }
     /// The animation of the latest [`Self::animate_to`].
     #[must_use]
     pub fn animation(&self) -> AnimationController {
-        self.animation.borrow().clone()
+        self.state.animation(1.)
     }
 }
 
@@ -926,10 +933,7 @@ impl OpacityController {
 /// parameters; the child render object is never marked for paint.
 #[derive(Clone)]
 pub struct BlurController {
-    sigma: Rc<Cell<f32>>,
-    animation: Rc<RefCell<AnimationController>>,
-    from: Rc<Cell<f32>>,
-    to: Rc<Cell<f32>>,
+    state: Rc<AnimatedValue<f32>>,
 }
 impl std::fmt::Debug for BlurController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -940,7 +944,7 @@ impl std::fmt::Debug for BlurController {
 }
 impl PartialEq for BlurController {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.sigma, &other.sigma)
+        Rc::ptr_eq(&self.state, &other.state)
     }
 }
 impl BlurController {
@@ -948,32 +952,19 @@ impl BlurController {
     pub fn new(sigma: f32) -> Self {
         let sigma = normalize_sigma(sigma);
         Self {
-            sigma: Rc::new(Cell::new(sigma)),
-            animation: Rc::new(RefCell::new(AnimationController::new(
-                Duration::from_millis(300),
-            ))),
-            from: Rc::new(Cell::new(sigma)),
-            to: Rc::new(Cell::new(sigma)),
+            state: Rc::new(AnimatedValue::new(sigma)),
         }
     }
     #[must_use]
     pub fn sigma(&self) -> f32 {
-        self.sigma.get()
+        self.state.value.get()
     }
     pub fn set_sigma(&self, sigma: f32) -> bool {
         let sigma = normalize_sigma(sigma);
-        if self.sigma() == sigma {
-            return false;
-        }
-        self.sigma.set(sigma);
-        true
+        self.state.set(sigma)
     }
     pub fn animate_to(&self, target: f32, duration: Duration, now: Instant) {
-        self.from.set(self.sigma());
-        self.to.set(normalize_sigma(target));
-        let animation = AnimationController::new(duration);
-        animation.forward(now);
-        *self.animation.borrow_mut() = animation;
+        self.animate_to_curved(target, duration, Curve::Linear, Some(now));
     }
     /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
     /// starts on the frame after the call. Use it from a build or handler
@@ -991,19 +982,16 @@ impl BlurController {
         curve: Curve,
         now: Option<Instant>,
     ) {
-        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
-        restart_animation(&self.animation, curve, now);
+        self.state
+            .animate_to(normalize_sigma(target), duration, curve, now);
     }
     pub(super) fn tick(&self, now: Instant) -> bool {
-        let animation = self.animation.borrow();
-        if !animation.tick(now) {
-            return false;
-        }
-        let t = animation.value();
-        self.set_sigma(self.from.get() + (self.to.get() - self.from.get()) * t)
+        self.state
+            .tick(now)
+            .is_some_and(|value| self.set_sigma(value))
     }
     pub(super) fn is_active(&self) -> bool {
-        self.animation.borrow().is_active()
+        self.state.is_active()
     }
 }
 impl Default for BlurController {
@@ -1197,17 +1185,6 @@ impl Default for DropShadowController {
     fn default() -> Self {
         Self::new(Offset::new(0., 4.), 8., Color::rgba(0, 0, 0, 96))
     }
-}
-
-/// Re-times a transition controller's fresh animation: eased by `curve`, and
-/// started at `now` or on the next tick.
-fn restart_animation(slot: &Rc<RefCell<AnimationController>>, curve: Curve, now: Option<Instant>) {
-    let animation = slot.borrow();
-    animation.set_curve(curve);
-    match now {
-        Some(now) => animation.forward(now),
-        None => animation.forward_on_next_tick(),
-    };
 }
 
 /// Independent transform components composed in a fixed order: the child is

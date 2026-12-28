@@ -1732,7 +1732,7 @@ impl PartialEq for WidgetKind {
                     controller: c,
                     child: d,
                 },
-            ) => Rc::ptr_eq(&a.offset, &c.offset) && b == d,
+            ) => a == c && b == d,
             (
                 Self::Transform {
                     transform: a,

@@ -884,6 +884,11 @@ a version and date when publishing.
   let an accessibility adapter skip changes no platform receives and tell
   moved nodes from changed ones.
 
+- Translation, scale, rotation, opacity and blur controllers share one
+  allocation per idle controller. They create animation state on the first
+  animation or explicit request for its handle. Writing a value directly
+  needs no animation state.
+
 - Animations, transforms and opacities that have settled no longer rewrite
   their layers on every frame. 100 settled nodes take 2.6 µs instead of
   7.6 µs.
