@@ -151,14 +151,25 @@ impl TextLine {
     /// the complete shaping cluster.
     #[must_use]
     pub fn selection_spans(&self, start: usize, end: usize) -> Vec<(f32, f32)> {
+        let mut spans = Vec::new();
+        self.collect_selection_spans(&self.clusters, start..end, &mut spans);
+        spans
+    }
+
+    fn collect_selection_spans(
+        &self,
+        clusters: &[TextClusterSpan],
+        Range { start, end }: Range<usize>,
+        spans: &mut Vec<(f32, f32)>,
+    ) {
+        spans.clear();
         if start >= end {
-            return Vec::new();
+            return;
         }
         // Most lines tile in visual order. Extend the current interval as
         // we go so a long selection never buffers every individual cluster.
-        let mut spans: Vec<(f32, f32)> = Vec::new();
         let mut ordered = true;
-        for span in self.clusters.iter() {
+        for span in clusters {
             let range = span.range();
             if !(span.left < span.right && range.start < end && start < range.end) {
                 continue;
@@ -187,7 +198,6 @@ impl TextLine {
                 true
             });
         }
-        spans
     }
 }
 
@@ -3549,6 +3559,69 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
         .into()
 }
 
+// A highlighted line can have thousands of background ranges. Check
+// the order of both edges once so each range only visits the clusters
+// that can contribute to it. Never reorder clusters for selection.
+#[derive(Clone, Copy)]
+enum ClusterOrder {
+    Forward,
+    Reverse,
+    Visual,
+    Unsorted,
+}
+
+impl ClusterOrder {
+    fn of(clusters: &[TextClusterSpan]) -> Self {
+        let before =
+            |a: &TextClusterSpan, b: &TextClusterSpan| a.start <= b.start && a.end() <= b.end();
+        if clusters.len() < 32 {
+            Self::Unsorted
+        } else if clusters.is_sorted_by(before) {
+            Self::Forward
+        } else if clusters.is_sorted_by(|a, b| before(b, a)) {
+            Self::Reverse
+        } else if clusters.is_sorted_by(|a, b| a.left <= b.left && a.right <= b.right) {
+            Self::Visual
+        } else {
+            Self::Unsorted
+        }
+    }
+
+    // In mixed-direction text the source bytes can jump around. The
+    // resulting backgrounds are clipped to the glyph run, so clusters
+    // wholly outside it cannot change the visible intervals.
+    fn for_run(self, clusters: &[TextClusterSpan], left: f32, right: f32) -> &[TextClusterSpan] {
+        if matches!(self, Self::Visual) && left < right {
+            let first = clusters.partition_point(|c| c.right <= left);
+            let rest = &clusters[first..];
+            &rest[..rest.partition_point(|c| c.left < right)]
+        } else {
+            clusters
+        }
+    }
+
+    fn overlapping(
+        self,
+        clusters: &[TextClusterSpan],
+        start: usize,
+        end: usize,
+    ) -> &[TextClusterSpan] {
+        match self {
+            Self::Forward => {
+                let first = clusters.partition_point(|c| c.end() as usize <= start);
+                let rest = &clusters[first..];
+                &rest[..rest.partition_point(|c| (c.start as usize) < end)]
+            }
+            Self::Reverse => {
+                let first = clusters.partition_point(|c| c.start as usize >= end);
+                let rest = &clusters[first..];
+                &rest[..rest.partition_point(|c| c.end() as usize > start)]
+            }
+            Self::Visual | Self::Unsorted => clusters,
+        }
+    }
+}
+
 fn text_backgrounds(
     source: &Layout<()>,
     lines: &[TextLine],
@@ -3567,11 +3640,17 @@ fn text_backgrounds(
         return None;
     }
 
+    let mut intervals = Vec::new();
     let mut backgrounds = Vec::new();
     for (line_index, (shaped, line)) in source.lines().zip(lines).enumerate() {
         if line.width <= 0. || line.runs.is_empty() {
             continue;
         }
+        let order = if plain {
+            ClusterOrder::Unsorted
+        } else {
+            ClusterOrder::of(&line.clusters)
+        };
         for item in shaped.items() {
             let PositionedLayoutItem::GlyphRun(placed) = item else {
                 continue;
@@ -3625,6 +3704,7 @@ fn text_backgrounds(
                 add(left, right, style, None);
             } else {
                 let range = run.text_range();
+                let visible = order.for_run(&line.clusters, left, right);
                 let first = spans.partition_point(|span| span.range.end <= range.start);
                 for span in spans[first..]
                     .iter()
@@ -3635,7 +3715,9 @@ fn text_backgrounds(
                     };
                     let start = span.range.start.max(range.start);
                     let end = span.range.end.min(range.end);
-                    for (x0, x1) in line.selection_spans(start, end) {
+                    let clusters = order.overlapping(visible, start, end);
+                    line.collect_selection_spans(clusters, start..end, &mut intervals);
+                    for &(x0, x1) in &intervals {
                         add(x0, x1, &span.style, Some(paint));
                     }
                 }
