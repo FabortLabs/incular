@@ -153,6 +153,9 @@ a version and date when publishing.
 - **Breaking (`incular-material`):** `RawMaterialButton::padding` pads the
   child as well, as in Flutter, not only a label. Drop the padding where it
   had no effect.
+- Dropping a row in a large `SliverReorderableList` updates the positions
+  between the source and destination and moves its measured height once.
+  Even a short move used to search the whole order for every item.
 - An item dragged with `reorder_item` or `draggable` paints above everything
   on the page and outside the clip of the list it came from until it has
   settled, as Flutter's drag feedback does. Later items used to cover it, and
