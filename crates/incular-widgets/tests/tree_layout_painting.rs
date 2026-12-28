@@ -1371,3 +1371,75 @@ fn replacing_effect_families_releases_the_old_attachment_subtree() {
         .expect("replace root");
     assert_eq!(tree.compositor_diagnostics().layers, 2);
 }
+#[test]
+fn idle_compositor_controllers_only_allocate_their_shared_value() {
+    let calls = incular_tests::alloc::allocations_during(|| {
+        let slide = TranslationController::new();
+        let alpha = OpacityController::new();
+        let scale = ScaleController::new();
+        let rotation = RotationController::new();
+        let blur = BlurController::default();
+        slide.clone().set_offset(Offset::new(4., 2.));
+        alpha.clone().set_opacity(0.75);
+        scale.clone().set_scale(2.);
+        rotation.clone().set_turns(0.5);
+        blur.clone().set_sigma(3.);
+        std::hint::black_box((slide, alpha, scale, rotation, blur));
+    });
+    assert!(calls <= 5, "five idle controllers allocated {calls} times");
+}
+
+#[test]
+fn retained_animation_handles_are_shared_until_retargeted() {
+    let slide = TranslationController::new();
+    let alpha = OpacityController::new();
+    let mut tree = WidgetTree::new();
+    tree.mount(Widget::translate(
+        slide.clone(),
+        Opacity::controlled(
+            alpha.clone(),
+            Widget::box_(Size::new(20., 20.), Color::WHITE),
+        )
+        .into(),
+    ))
+    .unwrap();
+    tree.layout(Constraints::tight(Size::new(80., 80.)))
+        .unwrap();
+    let start = Instant::now();
+    tree.update_compositor(start).unwrap();
+    slide.set_offset(Offset::new(4., 0.));
+    alpha.set_opacity(0.75);
+    let initial = slide.animation();
+    let initial_fade = alpha.animation();
+    assert_eq!(initial, slide.clone().animation());
+    assert_eq!(initial_fade, alpha.clone().animation());
+    assert_eq!(initial.duration(), Duration::from_millis(300));
+    assert_eq!(initial_fade.duration(), Duration::from_millis(300));
+    initial.forward(start);
+    initial_fade.forward(start);
+    tree.update_compositor(start + Duration::from_millis(150))
+        .unwrap();
+    assert_eq!(slide.offset(), Offset::ZERO);
+    assert_eq!(alpha.opacity(), 1.);
+
+    let run = Duration::from_millis(200);
+    let next = start + run;
+    slide.animate_to_on_next_frame(Offset::new(20., 8.), run);
+    alpha.animate_to_on_next_frame(0.5, run);
+    assert_ne!(initial, slide.animation());
+    assert_ne!(initial_fade, alpha.animation());
+    assert_eq!(slide.animation(), slide.clone().animation());
+    assert_eq!(alpha.animation(), alpha.clone().animation());
+    tree.update_compositor(next).unwrap();
+    tree.update_compositor(next + run / 2).unwrap();
+    assert_eq!(slide.offset(), Offset::new(10., 4.));
+    assert_eq!(alpha.opacity(), 0.75);
+    let prior = slide.animation();
+    slide
+        .clone()
+        .animate_to(Offset::new(2., 0.), run, next + run / 2);
+    assert_ne!(prior, slide.animation());
+    tree.update_compositor(next + run).unwrap();
+    assert_eq!(slide.offset(), Offset::new(6., 2.));
+    assert_eq!(alpha.opacity(), 0.5);
+}
