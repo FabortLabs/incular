@@ -24,6 +24,9 @@ struct SliverReorderState {
     order: Vec<usize>,
     next_item: usize,
     revision: u64,
+    // Each attached sliver can apply the last drop directly if it saw
+    // the preceding revision. A resize invalidates the move.
+    last_move: Option<(usize, usize)>,
 }
 
 /// Flutter's reorder animations (widgets/reorderable_list.dart): the proxy's
@@ -476,6 +479,14 @@ fn cancel_reorder(drag: &Rc<RefCell<ReorderDrag>>, item: usize) {
     }
 }
 
+fn move_row(order: &mut [usize], from: usize, to: usize) {
+    if from < to {
+        order[from..=to].rotate_left(1);
+    } else {
+        order[to..=from].rotate_right(1);
+    }
+}
+
 impl SliverReorderController {
     #[must_use]
     pub fn new(item_count: usize) -> Self {
@@ -483,6 +494,7 @@ impl SliverReorderController {
             state: Rc::new(RefCell::new(SliverReorderState {
                 order: (0..item_count).collect(),
                 next_item: item_count,
+                last_move: None,
                 revision: 0,
             })),
         }
@@ -525,8 +537,8 @@ impl SliverReorderController {
         if from >= state.order.len() || to >= state.order.len() || from == to {
             return false;
         }
-        let item = state.order.remove(from);
-        state.order.insert(to, item);
+        move_row(&mut state.order, from, to);
+        state.last_move = Some((from, to));
         state.revision = state.revision.checked_add(1).expect("revision exhausted");
         true
     }
@@ -566,6 +578,7 @@ impl SliverReorderController {
                 state.order.push(item);
             }
         }
+        state.last_move = None;
         state.revision = state.revision.checked_add(1).expect("revision exhausted");
     }
 }
@@ -672,6 +685,7 @@ impl ReorderableRenderSliver {
             require_drag_listener,
             find_child_index,
         } = params;
+        let controller_revision = controller.revision();
         let order = controller.order();
         let index = match item_extent_builder {
             Some(ListItemExtentBuilder::WithDimensions(builder)) => {
@@ -701,7 +715,7 @@ impl ReorderableRenderSliver {
         Self {
             index,
             builder,
-            controller_revision: controller.revision(),
+            controller_revision,
             controller,
             scroll,
             auto_scroll_velocity,
@@ -735,23 +749,53 @@ impl ReorderableRenderSliver {
         if revision == self.controller_revision {
             return;
         }
+        let last_move = self.controller.state.borrow().last_move;
+        if revision == self.controller_revision + 1
+            && let Some((from, to)) = last_move
+        {
+            self.apply_move(from, to);
+        } else {
+            self.sync_full_order();
+        }
+        self.controller_revision = revision;
+    }
+
+    fn apply_move(&mut self, from: usize, to: usize) {
+        match &mut self.index {
+            ReorderExtentIndex::Live(prefix) => prefix.invalidate(),
+            ReorderExtentIndex::Fixed(_) | ReorderExtentIndex::Prototype(_) => {}
+            ReorderExtentIndex::Measured { index, .. } => {
+                let moved = index.move_item(from, to);
+                debug_assert!(moved, "reorder source and destination are in range");
+            }
+        }
+        move_row(&mut self.order, from, to);
+        for slot in from.min(to)..=from.max(to) {
+            self.item_positions.insert(self.order[slot], slot);
+        }
+        // Drag targets capture their old slots. All row IDs and proxy keys
+        // remain valid because a move neither adds nor removes an item.
+        self.widgets.clear();
+    }
+
+    fn sync_full_order(&mut self) {
         let next_order = self.controller.order();
+        let changed = self.order != next_order;
         match &mut self.index {
             ReorderExtentIndex::Live(prefix) => prefix.invalidate(),
             ReorderExtentIndex::Fixed(_) | ReorderExtentIndex::Prototype(_) => {}
             ReorderExtentIndex::Measured { index, .. } if self.order.len() == next_order.len() => {
-                let mut current = self.order.clone();
                 for (destination, item) in next_order.iter().copied().enumerate() {
-                    let Some(source) = current.iter().position(|candidate| *candidate == item)
+                    if self.order[destination] == item {
+                        continue;
+                    }
+                    let Some(source) = self.order.iter().position(|candidate| *candidate == item)
                     else {
                         continue;
                     };
-                    if source != destination {
-                        let moved = index.move_item(source, destination);
-                        debug_assert!(moved, "reorder source and destination are in range");
-                        let moved = current.remove(source);
-                        current.insert(destination, moved);
-                    }
+                    let moved = index.move_item(source, destination);
+                    debug_assert!(moved, "reorder source and destination are in range");
+                    move_row(&mut self.order, source, destination);
                 }
             }
             ReorderExtentIndex::Measured { index, .. } => index.set_len(next_order.len()),
@@ -759,7 +803,7 @@ impl ReorderableRenderSliver {
         // A cached target captures its old destination position. Recreate the
         // lightweight drag wrappers after an order mutation while retaining
         // the underlying element by its stable logical item ID.
-        if self.order != next_order {
+        if changed {
             self.widgets.clear();
         }
         self.item_positions = item_position_map(&next_order);
@@ -770,7 +814,6 @@ impl ReorderableRenderSliver {
         self.proxy_child_keys
             .retain(|item, _| self.item_positions.contains_key(item));
         self.order = next_order;
-        self.controller_revision = revision;
     }
 
     pub(super) fn adopt_keyed_rows(&mut self, retained: &Self) {

@@ -58,6 +58,47 @@ fn bench(c: &mut Criterion) {
             })
         });
     }
+    // One dropped row, then layout of a phone-sized viewport. Alternate
+    // directions to restore the same pair of orders without rebuilding.
+    for (count, distance, fixed) in [
+        (16, 3, false),
+        (1024, 3, false),
+        (10_000, 3, false),
+        (10_000, 9_999, false),
+        (10_000, 3, true),
+    ] {
+        use incular_core::Color;
+        use incular_widgets::{SliverReorderController, SliverReorderableList};
+
+        let controller = SliverReorderController::new(count);
+        let mut rows = SliverReorderableList::new(count, |item| {
+            Widget::box_(Size::new(224., 28. + (item % 5) as f32), Color::BLACK)
+                .with_key(item as u64)
+        })
+        .controller(controller.clone());
+        if fixed {
+            rows = rows.item_extent(30.);
+        }
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(CustomScrollView::new(vec![Box::new(rows) as Box<dyn Sliver>]).into())
+            .unwrap();
+        let view = Constraints::tight(Size::new(240., 320.));
+        tree.layout(view).unwrap();
+        let second = tree.children(root).unwrap()[1];
+        assert!(controller.move_item(0, distance));
+        tree.layout(view).unwrap();
+        assert_eq!(tree.children(root).unwrap()[0], second);
+        let (mut from, mut to) = (distance, 0);
+        let kind = if fixed { "fixed" } else { "measured" };
+        group.bench_function(format!("reorder_{kind}_{count}/move_{distance}"), |b| {
+            b.iter(|| {
+                assert!(controller.move_item(from, to));
+                std::mem::swap(&mut from, &mut to);
+                std::hint::black_box(tree.layout(view).unwrap())
+            })
+        });
+    }
     group.finish();
 }
 
