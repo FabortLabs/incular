@@ -17,7 +17,9 @@ this machine and capture only that example's window: `xdotool` and
 ImageMagick's `import` on the X display in `$DISPLAY` (Xvfb in CI) for Linux,
 `PrintWindow` from PowerShell on Windows, `screencapture -l` on macOS (which
 needs `swiftc` and the Screen Recording permission). Browser screenshots come
-from scripts/web-smoke.py.
+from scripts/web-smoke.py. By default the apps run one at a time. Use
+--displays :99 :100 on Linux with separate X servers, or --jobs 2 on Windows
+and macOS to capture two windows concurrently.
 
 An example fails when it exits, shows a blank window, panics or logs an error
 report of the framework. Without `--release` the framework also checks its
@@ -41,6 +43,7 @@ import tempfile
 import time
 import tomllib
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -262,7 +265,7 @@ def macos_window_finder() -> Path:
     return directory / "window_id"
 
 
-def capture_window(platform: str, pid: int, png: Path) -> tuple[bool, str]:
+def capture_window(platform: str, pid: int, png: Path, env=None) -> tuple[bool, str]:
     """Saves the main window of process `pid` to `png`; false when the
     process has no visible window. Also returns a description of the
     process's windows where the platform gives one."""
@@ -278,11 +281,12 @@ def capture_window(platform: str, pid: int, png: Path) -> tuple[bool, str]:
         return bool(window) and subprocess.call(command) == 0, windows
     else:
         finder = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--pid", str(pid)], capture_output=True, text=True
+            ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
+            capture_output=True, text=True, env=env,
         )
         window = finder.stdout.split()[-1] if finder.stdout.split() else ""
         command = ["import", "-window", window, str(png)]
-    return bool(window) and subprocess.call(command) == 0, ""
+    return bool(window) and subprocess.call(command, env=env) == 0, ""
 
 
 def blank_forensics(pid: int, screenshot: Path, wait: float, output) -> None:
@@ -299,18 +303,19 @@ def blank_forensics(pid: int, screenshot: Path, wait: float, output) -> None:
 
 
 def run_desktop(
-    platform: str, binary: Path, screenshot: Path, log: Path, wait: float
+    platform: str, binary: Path, screenshot: Path, log: Path, wait: float, display: str | None
 ) -> int:
     """Runs a desktop example and captures its window; returns non-zero
     when the example exited early or showed no window."""
+    env = {**os.environ, "DISPLAY": display} if display else None
     screenshot.unlink(missing_ok=True)
     with log.open("wb") as output:
-        process = subprocess.Popen([binary], cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
+        process = subprocess.Popen([binary], cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, env=env)
         time.sleep(wait)
         running = process.poll() is None
         captured, windows = False, ""
         if running:
-            captured, windows = capture_window(platform, process.pid, screenshot)
+            captured, windows = capture_window(platform, process.pid, screenshot, env)
         if windows:
             output.write(f"\n{WINDOW_NOTE} {windows}\n".encode())
         if captured and platform == "macos" and png_content_colors(screenshot) == 1:
@@ -338,7 +343,15 @@ def main() -> int:
     parser.add_argument("--wait", type=float, default=10)
     parser.add_argument("--examples", help="comma-separated subset")
     parser.add_argument("--out", type=Path)
+    parallel = parser.add_mutually_exclusive_group()
+    parallel.add_argument("--displays", nargs="+", help="one isolated X display per Linux worker")
+    parallel.add_argument("--jobs", type=int, default=1, help="concurrent Windows or macOS windows")
     args = parser.parse_args()
+    if args.displays and (args.platform != "linux" or len(set(args.displays)) != len(args.displays)):
+        parser.error("--displays requires distinct Linux displays")
+    if args.jobs < 1 or (args.jobs != 1 and args.platform not in ("windows", "macos")):
+        parser.error("use --jobs with a positive count on Windows or macOS")
+    displays = args.displays or [None] * args.jobs
 
     selected = args.examples.split(",") if args.examples else None
     apps = examples(selected)
@@ -357,8 +370,7 @@ def main() -> int:
     else:
         cli = build_cli()
 
-    results: list[tuple[str, str, float, str]] = []
-    for name, package in apps:
+    def capture(name, package, display):
         screenshot = out / f"{name}.png"
         log = screenshot.with_suffix(".log")
         if args.platform in DESKTOP:
@@ -376,13 +388,16 @@ def main() -> int:
         # A cold emulator sometimes captures before the first frame lands,
         # so a blank screenshot gets one more launch.
         for attempt in range(2):
-            print(f"::group::{name}" + (" (retry)" if attempt else ""), flush=True)
+            # GitHub log groups cannot overlap.
+            prefix = "::group::" if len(displays) == 1 else ""
+            print(f"{prefix}{name}" + (" (retry)" if attempt else ""), flush=True)
             if command is None:
                 binary = binaries / (name + (".exe" if args.platform == "windows" else ""))
-                status = run_desktop(args.platform, binary, screenshot, log, args.wait)
+                status = run_desktop(args.platform, binary, screenshot, log, args.wait, display)
             else:
                 status = subprocess.call(command, cwd=ROOT)
-            print("::endgroup::", flush=True)
+            if len(displays) == 1:
+                print("::endgroup::", flush=True)
             outcome = "ok" if status == 0 else f"failed ({status})"
             colors = -1
             if not args.build_only and screenshot.is_file():
@@ -411,7 +426,21 @@ def main() -> int:
             outcome, problem = "reported an error", report
         if colors >= 0:
             outcome += f" ({colors} colors)"
-        results.append((name, outcome, time.monotonic() - started, problem))
+        return name, outcome, time.monotonic() - started, problem
+
+    def capture_group(index):
+        # Each worker owns its display for both attempts and every child
+        # process. Never set DISPLAY in the parent while threads are active.
+        return [capture(name, package, displays[index]) for name, package in apps[index::len(displays)]]
+
+    if len(displays) == 1:
+        results = capture_group(0)
+    else:
+        if args.platform == "macos":
+            macos_window_finder()  # Compile the helper once before launching any windows.
+        with ThreadPoolExecutor(max_workers=len(displays)) as pool:
+            groups = pool.map(capture_group, range(len(displays)))
+            results = sorted(result for group in groups for result in group)
 
     failures = [name for name, outcome, _, _ in results if not outcome.startswith("ok")]
     # GitHub shows at most ten annotations of each level per step, so every

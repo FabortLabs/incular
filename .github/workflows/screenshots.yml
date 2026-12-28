@@ -52,9 +52,11 @@ jobs:
           key: linux-debug-screenshots
       - name: Run examples and take screenshots
         run: |
-          Xvfb :99 -screen 0 1280x800x24 &
-          export DISPLAY=:99
-          python3 scripts/screenshots.py linux ${EXAMPLES:+--examples "$EXAMPLES"}
+          displays=(:99 :100 :101 :102)
+          for display in "${displays[@]}"; do
+            Xvfb "$display" -screen 0 1280x800x24 &
+          done
+          python3 scripts/screenshots.py linux --displays "${displays[@]}" ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -76,7 +78,7 @@ jobs:
           key: windows-screenshots
       - name: Run examples and take screenshots
         shell: bash
-        run: python scripts/screenshots.py windows --release ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python scripts/screenshots.py windows --release --jobs 4 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -97,7 +99,7 @@ jobs:
         with:
           key: macos-screenshots
       - name: Run examples and take screenshots
-        run: python3 scripts/screenshots.py macos --release ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/screenshots.py macos --release --jobs 3 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -127,7 +129,7 @@ jobs:
         # SwiftShader's WebGPU on the runner fails even small mapped buffer
         # allocations, so CI covers the WebGL2 path; run the WebGPU pass
         # locally on a real GPU before a release.
-        run: python3 scripts/web-smoke.py --software --backends webgl --out target/incular/screenshots/web ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/web-smoke.py --software --backends webgl --jobs 3 --out target/incular/screenshots/web ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
