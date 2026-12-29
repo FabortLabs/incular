@@ -6,6 +6,7 @@
 //! the package (its name and version fill the gaps) and validated, so an
 //! [`AppConfig`] always holds values every platform accepts.
 
+use crate::{links::Links, permissions::Permissions};
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use serde::Deserialize;
@@ -131,6 +132,8 @@ pub struct RawConfig {
     app: RawApp,
     build: RawBuild,
     network: NetworkConfig,
+    permissions: Permissions,
+    links: Links,
     android: RawAndroid,
     ios: RawIos,
     registry: RegistryConfig,
@@ -245,6 +248,8 @@ pub struct AppConfig {
     /// off.
     pub mobile_features: Vec<String>,
     pub network: NetworkConfig,
+    pub permissions: Permissions,
+    pub links: Links,
     pub android: AndroidConfig,
     pub ios: IosConfig,
     pub registry: RegistryConfig,
@@ -256,7 +261,7 @@ pub struct AndroidConfig {
     pub min_sdk: u32,
     /// What `cargo incular build android` packages.
     pub abis: Vec<Abi>,
-    /// `<uses-permission>`s beyond `INTERNET`, which every app gets.
+    /// `<uses-permission>`s that `[permissions]` has no name for.
     pub permissions: Vec<String>,
     /// Directories of the app's own Kotlin and Java, relative to
     /// `Incular.toml`: native views for `AndroidView`, for example.
@@ -286,6 +291,8 @@ impl AppConfig {
             app,
             build,
             network,
+            permissions,
+            links,
             android,
             ios,
             registry,
@@ -315,6 +322,8 @@ impl AppConfig {
             build: app.build.unwrap_or(1),
             mobile_features,
             network,
+            permissions,
+            links,
             android: AndroidConfig {
                 min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
                 abis: android.abis.unwrap_or_else(|| Abi::DEFAULT.to_vec()),
@@ -360,6 +369,8 @@ impl AppConfig {
                 dir.display()
             );
         }
+        self.permissions.validate()?;
+        self.links.validate()?;
         check_app_id(&self.id)?;
         check_version(&self.version)?;
         if !(1..=MAX_ANDROID_VERSION_CODE).contains(&self.build) {
@@ -444,7 +455,7 @@ impl AppConfig {
 }
 
 /// Non-empty ASCII letters and digits, plus the characters in `extra`.
-fn is_word(text: &str, extra: &str) -> bool {
+pub(crate) fn is_word(text: &str, extra: &str) -> bool {
     !text.is_empty()
         && text
             .chars()

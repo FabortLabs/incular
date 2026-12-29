@@ -95,14 +95,19 @@ mobile-features = ["mobile"]   # features of Android and iOS builds, which drop 
 [android]
 min-sdk = 26
 abis = ["arm64-v8a", "x86_64"] # what `build android` packages; also armeabi-v7a
-permissions = []               # beyond INTERNET, e.g. "android.permission.CAMERA"
+permissions = []               # those [permissions] has no name for, e.g. "android.permission.NFC"
 sources = []                   # directories of your own Kotlin or Java, e.g. "android"
 dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
 # signing = { keystore = "$MY_KEYSTORE", alias = "upload" }  # the release key; see Android below
 
 [ios]
 deployment-target = "16.0"
-info = {}                      # Info.plist entries, e.g. { NSCameraUsageDescription = "…" }
+info = {}                      # Info.plist entries, e.g. { UIFileSharingEnabled = true }
+
+[permissions]                  # none by default; see below
+[links]
+schemes = []                   # e.g. "notes", for notes://today
+domains = []                   # e.g. "example.com" or "*.example.com"
 
 [network]
 cleartext = false              # plain HTTP to any host
@@ -120,6 +125,63 @@ but not for shipping.
 The generated projects live under `target/incular/<binary>/{android,ios}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
+
+### Permissions
+
+Declare what the app asks the user for, with the reason the prompt shows:
+
+```toml
+[permissions]
+camera = "Scan receipts."
+location = { access = "always", precision = "approximate", reason = "Show shops nearby." }
+notifications = {}
+```
+
+| Name | Options besides `reason` |
+| --- | --- |
+| `camera`, `microphone`, `motion`, `speech-recognition`, `biometrics` | |
+| `location` | `access = "when-in-use"` (default) or `"always"`; `precision = "precise"` (default) or `"approximate"` |
+| `photos` | `access = "add-only"` or `"read"`, required. The system's photo picker needs no permission. |
+| `contacts` | `access = "read"` (default) or `"full"`; Apple has only one |
+| `calendar` | `access = "write-only"` or `"full"`, required |
+| `bluetooth` | `finds-location = true` when scans tell where the user is, as with beacons |
+| `local-network` | `services = ["_http._tcp"]`, the Bonjour services the app looks for |
+| `notifications` | no reason: `{}` |
+
+- **Android** gets the `<uses-permission>`s, limited to the versions that need
+  each, and `<uses-feature android:required="false">` so that Google Play still
+  offers the app to devices without the hardware.
+- **iOS and macOS** get the usage descriptions, and the Cargo features
+  `incular/permission-<name>` that hold Apple's code for them, when the app's
+  version of `incular` has them. Speech recognition from the microphone needs
+  `microphone` too.
+- **Windows, Linux and browsers** have nothing to declare.
+
+`[android] permissions` and `[ios] info` are for what has no name here; an
+entry in `[ios] info` replaces the generated one.
+
+### Links
+
+```toml
+[links]
+schemes = ["notes"]            # notes://today
+domains = ["example.com"]      # https://example.com/today
+```
+
+- **Android and iOS** open the app for both. A domain works once its site
+  names the app: Android reads
+  [`/.well-known/assetlinks.json`](https://developer.android.com/training/app-links/verify-android-applinks),
+  iOS
+  [`/.well-known/apple-app-site-association`](https://developer.apple.com/documentation/xcode/supporting-associated-domains).
+  iOS also wants a provisioning profile with Associated Domains; the
+  entitlements for it are in `target/incular/<binary>/ios/App.entitlements`
+  after `build ios --device`. The simulator opens schemes only.
+- **macOS** opens schemes.
+- **Linux** opens schemes once the desktop entry that `build desktop` writes to
+  `target/incular/<binary>/linux` is installed. It starts the executable of
+  that build: change `Exec` when you package the app.
+- **Windows** keeps schemes in the registry, where the app or its installer
+  must add them; the tool doesn't yet.
 
 ### Plain HTTP
 
@@ -172,7 +234,10 @@ licence asks for.
 ## Desktop and hot reload
 
 `cargo incular run` runs the app with `cargo run`, so it behaves the same
-with or without the tool. `cargo incular hot-run` serves it with
+with or without the tool. The exception is macOS, which reads permissions and
+links from an app bundle: an app that declares any is built and run as
+`target/incular/<binary>/macos/<binary>.app`, and `build desktop` prints that
+path. `hot-run` never makes the bundle. `cargo incular hot-run` serves it with
 `dx serve --hot-patch` instead. That needs the
 [Dioxus CLI](https://dioxuslabs.com/) (`cargo install dioxus-cli --locked`)
 and an app that can hot reload: it depends on Incular with the `hot-reload`
