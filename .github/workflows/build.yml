@@ -120,12 +120,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: linux-tests
+          cache-bin: false
       - name: Fetch Flutter test fixtures
         run: python scripts/fetch-test-fixtures.py
       - name: Check the Linux test runner
         run: python -m unittest discover -s scripts/tests
       - name: Install cargo-nextest
-        run: cargo install cargo-nextest --version 0.9.150 --locked
+        run: |
+          release=cargo-nextest-0.9.150
+          archive="$RUNNER_TEMP/nextest.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/nextest-rs/nextest/releases/download/$release/$release-x86_64-unknown-linux-gnu.tar.gz"
+          echo "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
+          cargo nextest --version
       - name: Run the test suite
         env:
           TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
