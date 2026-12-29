@@ -8,10 +8,10 @@
 
 use block2::RcBlock;
 use incular_platform::{
-    device::{DeviceError, DeviceReply},
+    device::{DeviceError, DeviceReply, post_to_ui_thread},
     permissions::{Permission, PermissionRequest, PermissionStatus, install_host},
 };
-use objc2_foundation::{NSBundle, NSOperationQueue, NSString};
+use objc2_foundation::{NSBundle, NSString};
 use std::cell::Cell;
 
 type Reply = DeviceReply<PermissionStatus>;
@@ -31,22 +31,13 @@ const DENIED: PermissionStatus = PermissionStatus::Denied {
 /// `open_settings` also runs.
 pub fn install_permissions(open_settings: fn(Permission, DeviceReply<()>)) {
     install_host(move |request| {
-        let request = Cell::new(Some(request));
-        let block = RcBlock::new(move || match request.take() {
-            Some(PermissionRequest::Status { permission, reply }) => {
-                answer(permission, reply, false);
-            }
-            Some(PermissionRequest::Prompt { permission, reply }) => {
-                answer(permission, reply, true);
-            }
-            Some(PermissionRequest::OpenSettings { permission, reply }) => {
+        post_to_ui_thread(move || match request {
+            PermissionRequest::Status { permission, reply } => answer(permission, reply, false),
+            PermissionRequest::Prompt { permission, reply } => answer(permission, reply, true),
+            PermissionRequest::OpenSettings { permission, reply } => {
                 open_settings(permission, reply);
             }
-            None => {}
         });
-        // SAFETY: requests may be sent between threads, and the queue runs the
-        // block once.
-        unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
     });
 }
 

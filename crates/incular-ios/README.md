@@ -41,6 +41,8 @@ iOS platform integration for Incular.
   touches back until Incular's gestures have decided.
 - The `media` feature plays videos and sounds with `AVPlayer`
   (`incular_host::install_media_player`, shared with macOS).
+- `native::view_controller` is the controller to present another from, for crates
+  that call UIKit.
 - The `permission-*` features answer `incular::permissions`
   (`incular_host::install_permissions`, shared with macOS). A permission without
   its feature or its text in `Info.plist` answers `NotDeclared`.
