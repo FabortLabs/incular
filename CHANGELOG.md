@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `#[derive(Store)]` makes a struct shared application state with a `Signal` for
+  each field, so a change rebuilds only that field's readers.
+  `store.provide(child)` passes it down and `Store::<Cart>::of(context)` finds
+  it. `store.get()` and `store.set(state)` copy and replace all of it. The
+  derive lives in the new `incular-macros` crate.
+- `Signal::with` reads a signal by reference, without a clone.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.
