@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular new` writes an `AGENTS.md` that tells coding agents the app's
+  layout, commands, core patterns and common mistakes. `init` writes it too when
+  it creates an app, and keeps one that is there.
+- Apps that depend on an Incular checkout build again: a new app resolved
+  `icu_segmenter` 2.4, which renamed the data markers `incular-segmenter` uses.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.
