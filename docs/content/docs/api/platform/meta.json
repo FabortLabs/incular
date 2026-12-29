@@ -6,6 +6,7 @@
     "web",
     "displays",
     "window-events",
+    "declarations",
     "file-dialogs",
     "clipboard",
     "device-apis",
