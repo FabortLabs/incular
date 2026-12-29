@@ -41,6 +41,11 @@ pub use incular_widgets::widget_previews;
 #[doc(inline)]
 pub use incular_platform::{device, permissions};
 
+/// Video frames, on the GPU or in memory, and the widget that shows them.
+#[cfg(feature = "video")]
+#[doc(inline)]
+pub use incular_video as video;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration

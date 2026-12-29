@@ -23,7 +23,7 @@ pub struct Texture {
     pub(super) raw: ID3D11Texture2D,
     pub(super) width: u32,
     pub(super) height: u32,
-    pub(super) format: TextureFormat,
+    pub(crate) format: TextureFormat,
     usage: TextureUsages,
     /// The render target view of a window's back buffer, which every frame
     /// draws into. Other textures keep their views with their owners.

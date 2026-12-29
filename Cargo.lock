@@ -2274,6 +2274,7 @@ dependencies = [
  "incular-scroll",
  "incular-semantics",
  "incular-text",
+ "incular-video",
  "incular-web",
  "incular-wgpu",
  "incular-widgets",
@@ -3168,6 +3169,7 @@ dependencies = [
  "incular-segmenter",
  "incular-semantics",
  "incular-text",
+ "incular-video",
  "incular-web",
  "incular-wgpu",
  "incular-widgets",
@@ -3264,6 +3266,27 @@ name = "incular-undecorated-window-example"
 version = "0.1.6"
 dependencies = [
  "incular",
+]
+
+[[package]]
+name = "incular-video"
+version = "0.1.6"
+dependencies = [
+ "incular-config",
+ "incular-core",
+ "incular-image",
+ "incular-platform",
+ "incular-rendering",
+ "incular-wgpu",
+ "incular-widgets",
+ "js-sys",
+ "ndk",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "thiserror 2.0.20",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

@@ -78,6 +78,7 @@ incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
 incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
+incular-video = { path = "crates/incular-video", version = "0.1.6" }
 incular-wgpu = { path = "crates/incular-wgpu", version = "0.1.6", default-features = false }
 incular-widgets = { path = "crates/incular-widgets", version = "0.1.6" }
 incular-devtools-protocol = { path = "crates/incular-devtools-protocol", version = "0.1.6" }

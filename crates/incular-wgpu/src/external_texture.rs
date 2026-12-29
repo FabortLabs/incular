@@ -34,7 +34,8 @@ mod dma_buf;
 pub(crate) mod hardware_buffer;
 #[cfg(all(target_vendor = "apple", feature = "metal"))]
 mod io_surface;
-#[cfg(any(incular_d3d11, all(windows, feature = "dx12")))]
+mod memory;
+#[cfg(all(windows, any(feature = "d3d11", feature = "dx12")))]
 mod shared_handle;
 #[cfg(all(
     feature = "vulkan",
@@ -45,6 +46,7 @@ mod yuv;
 
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 pub use dma_buf::{DmaBuf, DmaBufPlane};
+pub use memory::RgbLayout;
 pub use yuv::{YuvColor, YuvLayout, YuvMatrix, YuvPlane, YuvRange};
 
 /// The GPU device a renderer draws with, as a [`GpuTextureSource`] sees it.
@@ -401,26 +403,7 @@ impl GpuDevice {
         self.checked(|| {
             let planes = layout
                 .textures(size)
-                .map(|plane| {
-                    let texture = self.0.device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("incular YUV plane"),
-                        size: wgpu::Extent3d {
-                            width: plane.size.width,
-                            height: plane.size.height,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: plane.format,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::COPY_SRC
-                            | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    });
-                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                    Plane { texture, view }
-                })
+                .map(|plane| self.memory_plane("incular YUV plane", plane.format, plane.size))
                 .collect();
             Ok(self.wrap(planes, Some(layout), size))
         })
@@ -815,25 +798,7 @@ impl GpuTexture {
             ));
         }
         for ((memory, plane), texture) in writes().zip(&state.planes) {
-            state.gpu.0.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture.texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                memory.data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(memory.stride),
-                    rows_per_image: None,
-                },
-                wgpu::Extent3d {
-                    width: plane.size.width,
-                    height: plane.size.height,
-                    depth_or_array_layers: 1,
-                },
-            );
+            self.write_plane(&texture.texture, memory, plane.size);
         }
         Ok(())
     }

@@ -75,6 +75,8 @@ mod incular_segmenter;
 mod incular_semantics;
 #[path = "../../incular-text/tests/mod.rs"]
 mod incular_text;
+#[path = "../../incular-video/tests/mod.rs"]
+mod incular_video;
 #[path = "../../incular-web/tests/mod.rs"]
 mod incular_web;
 #[path = "../../incular-wgpu/tests/mod.rs"]

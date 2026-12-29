@@ -300,6 +300,7 @@
         "incular-scroll",
         "incular-semantics",
         "incular-text",
+        "incular-video",
         "incular-web",
         "incular-wgpu",
         "incular-widgets",
@@ -727,6 +728,23 @@
       ],
       "path": "crates/incular-web",
       "evidence": "crates/incular-web/README.md"
+    },
+    {
+      "name": "incular-video",
+      "default_api_class": "application",
+      "owner": "Video frames of cameras, screens and decoders, and the widget that shows them.",
+      "support": "Every system. The frames a system hands over on the GPU open without a copy where the renderer can; others are copied once.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-image",
+        "incular-platform",
+        "incular-rendering",
+        "incular-wgpu",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-video",
+      "evidence": "crates/incular-video/README.md"
     },
     {
       "name": "incular-wgpu",
