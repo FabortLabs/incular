@@ -5,12 +5,6 @@ a version and date when publishing.
 
 ## Unreleased
 
-- `[permissions]` in `Incular.toml` declares what the app asks the user for,
-  once for every system: `camera = "Scan receipts."` writes the Android
-  manifest entries and the iOS and macOS usage descriptions. `[links]` does the
-  same for the URL schemes and web domains that open the app, on Android, iOS,
-  macOS and Linux. On macOS an app that declares any of these is built and run
-  as an `.app` bundle.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.
