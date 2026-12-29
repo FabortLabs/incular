@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- On Windows, visible windows and popups draw at their new size during a
+  resize, reducing flashes of the old picture or an empty strip at the edge.
+  The wait for presentation and desktop composition is limited to 100 ms.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.

@@ -26,6 +26,10 @@ use winit::{
 /// this trait only for information or native relationship semantics that would
 /// otherwise require leaking HWND/NSWindow/X11 details into `incular-desktop`.
 pub trait DesktopPlatformServices {
+    /// Let the window manager consume a newly presented resize frame.
+    /// Never block the event loop past the resize's original deadline.
+    fn flush_resize(&self, _deadline: incular_core::time::Instant) {}
+
     /// Refines advanced-input capabilities owned by an OS facade rather than
     /// Winit itself (for example Win32 pen metadata captured from WM_POINTER).
     fn refine_advanced_input_capabilities(

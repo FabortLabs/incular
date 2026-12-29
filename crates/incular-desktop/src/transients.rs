@@ -69,6 +69,7 @@ pub(super) struct NativeTransientState {
     native_rect: incular_core::Rect,
     requested_position: Option<PhysicalPosition<i32>>,
     visible: bool,
+    occluded: bool,
     /// The renderer also owns this window through its surface target. Keeping
     /// the host reference last preserves renderer-before-window teardown.
     window: Arc<Window>,
@@ -480,6 +481,7 @@ impl TransientContext<'_> {
                 native_rect,
                 requested_position: Some(position),
                 visible: false,
+                occluded: false,
             },
         );
         true
@@ -657,22 +659,23 @@ impl TransientContext<'_> {
         Ok(true)
     }
 
-    pub(super) fn redraw_transient_host(&mut self, native_id: NativeWindowId) {
+    fn redraw_transient_host(&mut self, native_id: NativeWindowId) -> bool {
+        let mut presented = false;
         let Some(system) = self.window_system else {
-            return;
+            return false;
         };
         let mut failed = None;
         {
             let Some(state) = self.transient_windows.get_mut(&native_id) else {
-                return;
+                return false;
             };
             if state.snapshot.content_rect != state.native_rect {
-                return;
+                return false;
             }
             if !state.retry.attempt_due(incular_core::time::Instant::now()) {
                 // Same pacing as normal windows: backoff and dormancy gate
                 // every redraw path, with the armed deadline re-firing.
-                return;
+                return false;
             }
             if state.requires_opaque_surface_base
                 && !state
@@ -690,6 +693,7 @@ impl TransientContext<'_> {
                     .render(&state.display_list, state.metrics.scale_factor)
                 {
                     Ok(outcome) => {
+                        presented = matches!(outcome, incular_wgpu::FrameOutcome::Presented(_));
                         state
                             .retry
                             .note_outcome(&outcome, incular_core::time::Instant::now());
@@ -747,6 +751,7 @@ impl TransientContext<'_> {
                 self.application.note_frame_requested(key.owner);
             }
         }
+        presented
     }
 
     pub(super) fn route_transient_platform_event(
@@ -823,6 +828,38 @@ impl TransientContext<'_> {
         self.sync_transient_cursor(native_id);
     }
 
+    fn resize_transient(&mut self, native_id: NativeWindowId, physical: PhysicalSize, scale: f64) {
+        let Some(state) = self.transient_windows.get_mut(&native_id) else {
+            return;
+        };
+        let deadline = crate::resize::resize_deadline(
+            self.window_system,
+            state.metrics.physical_size,
+            physical,
+            state.visible,
+            state.occluded,
+            || {
+                self.shared_gpu
+                    .as_ref()
+                    .is_some_and(|shared| !shared.gpu().is_lost())
+            },
+            || state.window.is_minimized().unwrap_or(false),
+        );
+        state.metrics = WindowMetrics::new(physical, scale);
+        if state.renderer.physical_size() != physical {
+            state.renderer.resize(physical);
+        }
+        if let Some(deadline) = deadline {
+            // The popup owns an inline renderer and a partition already
+            // laid out by its parent. Reuse it without entering the owner.
+            if self.redraw_transient_host(native_id) {
+                self.platform_services.flush_resize(deadline);
+            }
+        } else if !physical.is_zero() {
+            state.window.request_redraw();
+        }
+    }
+
     pub(super) fn handle_transient_window_event(
         &mut self,
         native_id: NativeWindowId,
@@ -833,28 +870,20 @@ impl TransientContext<'_> {
         }
         match event {
             WindowEvent::Resized(size) => {
-                if let Some(state) = self.transient_windows.get_mut(&native_id) {
-                    let physical = PhysicalSize::new(size.width, size.height);
-                    state.metrics = WindowMetrics::new(physical, state.metrics.scale_factor);
-                    if state.renderer.physical_size() != physical {
-                        state.renderer.resize(physical);
-                    }
-                    if !physical.is_zero() {
-                        state.window.request_redraw();
-                    }
-                }
+                let scale = self.transient_windows[&native_id].metrics.scale_factor;
+                self.resize_transient(native_id, PhysicalSize::new(size.width, size.height), scale);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                let size = self.transient_windows[&native_id].window.inner_size();
+                self.resize_transient(
+                    native_id,
+                    PhysicalSize::new(size.width, size.height),
+                    *scale_factor,
+                );
+            }
+            WindowEvent::Occluded(occluded) => {
                 if let Some(state) = self.transient_windows.get_mut(&native_id) {
-                    let size = state.window.inner_size();
-                    let physical = PhysicalSize::new(size.width, size.height);
-                    state.metrics = WindowMetrics::new(physical, *scale_factor);
-                    if state.renderer.physical_size() != physical {
-                        state.renderer.resize(physical);
-                    }
-                    if !physical.is_zero() {
-                        state.window.request_redraw();
-                    }
+                    state.occluded = *occluded;
                 }
             }
             WindowEvent::Moved(position) => {
@@ -863,7 +892,9 @@ impl TransientContext<'_> {
                 }
             }
             WindowEvent::Focused(false) => self.cancel_transient_mouse_pointer(native_id),
-            WindowEvent::RedrawRequested => self.redraw_transient_host(native_id),
+            WindowEvent::RedrawRequested => {
+                self.redraw_transient_host(native_id);
+            }
             WindowEvent::CloseRequested | WindowEvent::Focused(true) => {}
             _ => self.handle_transient_input(native_id, event),
         }

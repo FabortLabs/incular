@@ -172,6 +172,7 @@ pub(crate) struct Rendered {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FrameRequests {
     deadline: Option<Instant>,
+    resize: Option<PhysicalSize>,
     capture: bool,
     present_unchanged: bool,
     draw_attribution: bool,
@@ -185,6 +186,9 @@ pub(crate) fn render_frame(
     requests: FrameRequests,
     pressure: Option<(&AtomicUsize, &AtomicUsize, usize)>,
 ) -> Rendered {
+    if let Some(size) = requests.resize {
+        renderer.resize(size);
+    }
     if requests.capture {
         renderer.request_capture();
     }
@@ -324,6 +328,7 @@ impl HostSurface {
         // renderer.
         let old = std::mem::take(&mut self.renderer);
         self.attached = false;
+        self.requests.resize = None;
         self.in_flight = 0;
         // Here, on the owning thread, after the frame the compositor may be
         // rendering with it.
@@ -416,6 +421,7 @@ impl HostSurface {
 
     /// Applies a new native surface size and scale factor.
     pub fn resize(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
+        self.requests.resize = None;
         let metrics = WindowMetrics::new(size, scale_factor);
         let metrics_changed = self.metrics != metrics;
         let mut slot = lock(&self.renderer);
@@ -434,8 +440,32 @@ impl HostSurface {
             renderer.resize(size);
         }
         drop(slot);
+        self.apply_metrics(metrics)
+    }
+
+    /// Update layout immediately but configure the swapchain together with
+    /// the first frame laid out for this size. A native size callback with a
+    /// deadline must not block on the renderer lock behind an older frame.
+    /// Repeated changes before the next submission keep only the latest size.
+    pub fn resize_on_present(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
+        let metrics = WindowMetrics::new(size, scale_factor);
+        if self.metrics == metrics {
+            return ResizeOutcome::default();
+        }
+        if self.metrics.physical_size != size && self.attached {
+            self.requests.resize = Some(size);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(link) = &mut self.compositor {
+            link.cancel();
+        }
+        self.apply_metrics(metrics)
+    }
+
+    fn apply_metrics(&mut self, metrics: WindowMetrics) -> ResizeOutcome {
+        let metrics_changed = self.metrics != metrics;
         self.metrics = metrics;
-        let redraw = !size.is_zero();
+        let redraw = !metrics.physical_size.is_zero();
         if redraw {
             // A usable size makes attempts useful again: clear any backoff
             // or dormancy so recovery is prompt.
