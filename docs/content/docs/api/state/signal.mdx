@@ -13,6 +13,7 @@ Clones share identity across windows on the same UI thread.
 | --- | --- |
 | `new(value)` | Create with initial value (no `Default`) |
 | `get()` | Tracked read, clones value |
+| `with(f)` | Tracked read by reference |
 | `get_untracked()` | Read without subscribing |
 | `set(value)` | Equality-checked write, returns `bool` |
 | `update(f)` | In-place mutation, always notifies |
@@ -43,12 +44,11 @@ Outside a build it just returns the value.
 
 Rules:
 
-- Write only from event callbacks, [`Effect`](/docs/api/state/effect)s, or [`Action`](/docs/api/state/action)s — calling `set`
-  while a widget builder runs panics.
+- Write only from event callbacks, [`Effect`](/docs/api/state/effect)s, or [`Action`](/docs/api/state/action)s. A write
+  while a widget builder runs is reported, and its readers rebuild in the next
+  frame.
 - Prefer `set` for replacements (skips redundant rebuilds), `update` for
   in-place mutation.
-
-## Devtools variants
 
 ## Devtools variants
 
@@ -87,7 +87,7 @@ fn main() {
 }
 ```
 
-Related: [`Memo`](/docs/api/state/memo), [`Effect`](/docs/api/state/effect),
+Related: [`Store`](/docs/api/state/store), [`Memo`](/docs/api/state/memo), [`Effect`](/docs/api/state/effect),
 [`Action`](/docs/api/state/action), [`Tasks`](/docs/api/state/tasks),
 [`Restoration`](/docs/api/application/restoration).
 
