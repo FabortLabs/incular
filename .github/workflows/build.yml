@@ -20,6 +20,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # PR cache entries are private to that PR and evict shared dependency
+  # builds. Restore everywhere, save only for branches.
+  SAVE_RUST_CACHE: ${{ github.event_name != 'pull_request' }}
 
 jobs:
   desktop:
@@ -119,6 +122,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: linux-tests
           cache-bin: false
       - name: Fetch Flutter test fixtures
@@ -162,6 +166,7 @@ jobs:
         run: rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: android-arm64
       - name: Build every example
         run: python3 scripts/screenshots.py android --build-only --release --abi arm64-v8a
