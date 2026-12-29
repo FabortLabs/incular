@@ -1,107 +1,86 @@
 name: Windowing
+
+# Opens real native windows of every kind on macOS, Linux and Windows and
+# checks where they go and how they behave. Separate from the build and
+# screenshot workflows because it answers in minutes, and only runs when
+# something windows depend on changed. Run it by hand on one system with
+# `gh workflow run windowing.yml -f os=macos-latest`.
+
 on:
+  push:
+    branches: [master]
+    paths:
+      - 'crates/incular-desktop/**'
+      - 'crates/incular-host/**'
+      - 'crates/incular-linux/**'
+      - 'crates/incular-macos/**'
+      - 'crates/incular-windows/**'
+      - 'crates/incular-platform/**'
+      - 'crates/incular-runtime/src/application.rs'
+      - 'crates/incular-runtime/src/auxiliary_view_host.rs'
+      - 'crates/incular-runtime/src/window_*.rs'
+      - 'harness/windows/**'
+      - '.github/workflows/windowing.yml'
   workflow_dispatch:
     inputs:
-      reuse:
-        description: Run whose base and Flutter builds to reuse
+      os:
+        description: Runner to use (empty for all)
+        required: false
         default: ''
-      apps:
-        description: base, flutter, or new with switches (new-map)
-        default: 'base flutter new-'
-      trials:
-        default: '4'
-      modes:
-        default: 'corner jump drag'
+        type: choice
+        options: ['', ubuntu-24.04, macos-latest, windows-latest]
+
 permissions:
   contents: read
-  actions: read
+
+concurrency:
+  group: windowing-${{ github.ref }}-${{ inputs.os }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: never
-  GH_TOKEN: ${{ github.token }}
+
 jobs:
-  build:
-    strategy:
-      matrix:
-        app: ${{ fromJSON(inputs.reuse && '["new"]' || '["base","new"]') }}
-    runs-on: windows-latest
-    timeout-minutes: 40
-    defaults: {run: {shell: bash}}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: matrix.app == 'new' || !inputs.reuse
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: matrix.app == 'new'
-        with: {key: resize}
-      - if: matrix.app == 'new' || !inputs.reuse
-        run: |
-          cp resize-qa/resize_incular.rs "$RUNNER_TEMP/app.rs"
-          if [ ${{ matrix.app }} = base ]; then git checkout -q --detach c21c268045078a9d1328d96a96b27915ea1b9f7a; fi
-          mkdir -p harness/windows/examples
-          cp "$RUNNER_TEMP/app.rs" harness/windows/examples/resize_incular.rs
-          cargo build --locked --release -p incular-window-harness --example resize_incular --features incular/default
-          mkdir out && cp target/release/examples/resize_incular.exe out/${{ matrix.app }}.exe
-      - if: matrix.app == 'new' || !inputs.reuse
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: "${{ matrix.app }}", path: out}
-  flutter:
-    if: ${{ !inputs.reuse }}
-    runs-on: windows-latest
-    timeout-minutes: 40
-    defaults: {run: {shell: bash}}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
-      - run: |
-          git clone -q --depth=1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/sdk"
-          test "$(git -C "$RUNNER_TEMP/sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
-          export PATH="$RUNNER_TEMP/sdk/bin:$PATH"
-          flutter config --no-analytics --enable-windows-desktop
-          flutter create --platforms=windows --empty resize_flutter
-          cp resize-qa/main.dart resize_flutter/lib/main.dart
-          cd resize_flutter && flutter build windows --release
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: flutter, path: resize_flutter/build/windows/x64/runner/Release}
-  measure:
-    needs: [build, flutter]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.flutter.result != 'failure' }}
+  windows:
+    name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2]
-    runs-on: windows-latest
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {persist-credentials: false}
-      - shell: pwsh
+        with:
+          persist-credentials: false
+      - name: Native dependencies, Xvfb and a window manager
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb openbox mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windowing
+      - name: Build the harness
+        run: cargo build -p incular-window-harness --locked
+      - name: Check native windows under X11
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
         run: |
-          $ErrorActionPreference = 'Stop'
-          python -m pip install -q --only-binary=:all: numpy==2.4.2
-          $old = '${{ inputs.reuse }}'; if (!$old) {$old = '${{ github.run_id }}'}
-          gh run download $old -n base -D apps
-          gh run download $old -n flutter -D apps/flutter
-          gh run download ${{ github.run_id }} -n new -D apps
-          Get-CimInstance Win32_VideoController | Format-List Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
-      - shell: pwsh
-        run: |
-          $apps = '${{ inputs.apps }}'.Split(' ')
-          $rejected = 0
-          foreach ($mode in '${{ inputs.modes }}'.Split(' ')) {
-            foreach ($trial in 1..${{ inputs.trials }}) {
-              foreach ($i in 0..($apps.Count - 1)) {
-                $name = $apps[($i + $trial * 3 + ${{ matrix.machine }}) % $apps.Count]
-                $exe = switch -wildcard ($name) {'base' {"$PWD\apps\base.exe"} 'flutter' {"$PWD\apps\flutter\resize_flutter.exe"} default {"$PWD\apps\new.exe"}}
-                $env:INCULAR_RZ = if ($name -like 'new-*') {$name.Substring(4)} else {''}
-                $film = "$env:RUNNER_TEMP\film"
-                Remove-Item "$film*" -ErrorAction Ignore
-                pwsh -NoProfile -STA -File resize-qa\resize.ps1 $exe $film $mode
-                python resize-qa\count.py $film $name $mode "${{ matrix.machine }}$trial"
-                if ($LASTEXITCODE) {$rejected++}
-                if ($name -like '*t*' -and $name -ne 'flutter') {Get-Content "$film.log" | Select-Object -Last 24}
-              }
-            }
-          }
-          if ($rejected) {throw "$rejected films rejected"}
+          Xvfb :99 -screen 0 1600x1000x24 &
+          export DISPLAY=:99
+          sleep 1
+          openbox &
+          sleep 1
+          target/debug/window-harness
+      - name: Check native windows
+        if: runner.os != 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: target/debug/window-harness
+      # Whether the view shows above what Incular draws, for a person to see.
+      - name: Keep the picture of the native view
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-view
+          path: target/native-view.png
+          if-no-files-found: ignore
