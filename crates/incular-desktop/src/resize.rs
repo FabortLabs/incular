@@ -70,53 +70,41 @@ impl DesktopHost {
                     self.windows[&native_id].window.request_redraw();
                     return;
                 }
+                // Win32 has not applied an announced size yet. Draw it now,
+                // and present when it does.
+                let gate = self.windows[&native_id]
+                    .surface
+                    .present_gate()
+                    .filter(|gate| gate.is_announcing())
+                    .cloned();
+                if let Some(gate) = &gate {
+                    gate.arm();
+                }
                 let t0 = Instant::now();
-                for (switch, ms) in [('s', 4), ('S', 8)] {
-                    // A busy loop: sleeping is far coarser than this.
+                for (switch, ms) in [('s', 4), ('S', 8), ('L', 30)] {
                     while rz(switch) && t0.elapsed() < Duration::from_millis(ms) {}
                 }
                 self.route_window_event(native_id, IncularWindowEvent::redraw_requested(id));
-                let presented = self.redraw_window(target, id)
-                    || self.finish_presentations(native_id, deadline) == Some(true);
-                let t1 = Instant::now();
-                if presented && !rz('f') {
-                    self.platform_services.flush_resize(deadline);
+                let presented = self.redraw_window(target, id);
+                if let Some(gate) = gate {
+                    // Winit reports the size again once it applies. Nothing
+                    // is left to do then, unless Win32 chose another one.
+                    if self.windows[&native_id].surface.frames_in_flight() == 0
+                        || !gate.wait_until_holding(deadline)
+                    {
+                        gate.open();
+                    }
+                    return;
                 }
-                if rz('t') {
-                    eprintln!(
-                        "RZ {}x{} before {:?} frame {:?} flush {:?} ok {presented}",
-                        size.width,
-                        size.height,
-                        t0 - (deadline - Duration::from_millis(100)),
-                        t1 - t0,
-                        t1.elapsed()
-                    );
+                let presented =
+                    presented || self.finish_presentations(native_id, deadline) == Some(true);
+                if presented {
+                    self.platform_services.flush_resize(deadline);
                 }
                 return;
             }
         }
         self.resize_window(id, size, scale);
-    }
-
-    /// Win32 reports the move of a window that also changed size first, while
-    /// the new size is already on the screen. Draw that size before doing the
-    /// bookkeeping of the move, which asks the system for every display.
-    pub(super) fn resize_before_move(
-        &mut self,
-        target: &ActiveEventLoop,
-        native_id: NativeWindowId,
-        id: IncularWindowId,
-    ) {
-        if self.window_system != Some(NativeWindowSystem::Win32) {
-            return;
-        }
-        let state = &self.windows[&native_id];
-        let metrics = state.surface.metrics();
-        let size = state.window.inner_size();
-        let size = PhysicalSize::new(size.width, size.height);
-        if size != metrics.physical_size && !size.is_zero() {
-            self.native_resize(target, native_id, id, size, metrics.scale_factor);
-        }
     }
 
     /// Some(true) means this window's last queued UI frame was presented.
@@ -143,7 +131,7 @@ impl DesktopHost {
 }
 
 // TEMPORARY: experiment switches, removed before review.
-pub(super) fn rz(c: char) -> bool {
+fn rz(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| std::env::var("INCULAR_RZ").unwrap_or_default())
         .contains(c)

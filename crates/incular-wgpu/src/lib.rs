@@ -89,6 +89,7 @@ mod pipelines;
 mod precompiled_shaders;
 #[cfg(not(target_arch = "wasm32"))]
 mod preparation;
+mod present_gate;
 mod render_passes;
 mod render_plan;
 mod renderer;
@@ -118,6 +119,7 @@ pub use glyphs::{
     GlyphRasterRequest, GlyphSizeClass, RasterizedGlyph, RendererGlyphPages, coverage_histogram,
 };
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
+pub use present_gate::PresentGate;
 pub use renderer::{LayerGpuImage, PrefetchBudget, WgpuRenderer};
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 pub use renderer::{ShaderWarmUp, ShaderWarmUpError};

@@ -25,6 +25,7 @@ mod surface;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use compositor::{COMPOSITOR_THREAD_ENV, Completion, Compositor};
+pub use incular_wgpu::PresentGate;
 #[cfg(all(feature = "media", any(target_os = "macos", target_os = "ios")))]
 pub use media::install_media_player;
 #[cfg(all(feature = "media", unix))]

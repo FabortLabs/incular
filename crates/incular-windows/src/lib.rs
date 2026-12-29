@@ -67,8 +67,12 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         self.resize.wait_until(deadline);
     }
 
-    fn align_resizes(&self, window: &winit::window::Window) {
-        resize::align(&self.resize, window);
+    fn align_resizes(
+        &self,
+        window: &winit::window::Window,
+        gate: Option<&std::sync::Arc<incular_desktop::PresentGate>>,
+    ) {
+        resize::align(&self.resize, window, gate);
     }
 
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {

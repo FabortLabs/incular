@@ -464,7 +464,7 @@ impl TransientContext<'_> {
             return false;
         }
 
-        self.platform_services.align_resizes(&window);
+        self.platform_services.align_resizes(&window, None);
         self.transient_native_ids.insert(key, native_id);
         self.transient_windows.insert(
             native_id,

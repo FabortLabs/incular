@@ -36,6 +36,7 @@ pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_e
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 pub use external_drag::ExternalFileDragState;
 pub use gpu_recovery::GpuContextChange;
+pub use incular_host::PresentGate;
 pub use owned_windows::{centered_origin, satellite_offset, satellite_origin};
 #[doc(hidden)]
 pub use platform_menus::{
@@ -1108,7 +1109,6 @@ impl DesktopHost {
         ) {
             platform_services::bind_desktop_system_alert(&sound, alert);
         }
-        self.platform_services.align_resizes(&window);
         self.platform_services.install_keyboard_traversal(&window);
         if let Some(browser) = self.platform_services.window_browser_selection(&window) {
             self.application.set_window_browser_selection(id, browser);
@@ -1185,6 +1185,8 @@ impl DesktopHost {
                 .current_monitor()
                 .and_then(|m| m.refresh_rate_millihertz()),
         );
+        self.platform_services
+            .align_resizes(&window, surface.present_gate());
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
@@ -2794,9 +2796,6 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Moved(_) => {
-                if resize::rz('m') {
-                    self.resize_before_move(target, native_id, id);
-                }
                 if let Some(state) = self.windows.get_mut(&native_id) {
                     state.surface.set_refresh_rate_millihertz(
                         state
