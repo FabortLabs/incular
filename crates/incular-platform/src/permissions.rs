@@ -22,6 +22,10 @@ pub enum Permission {
     Location,
     /// Showing notifications.
     Notifications,
+    /// Reading the clipboard. Only some browsers have a permission for it.
+    /// Elsewhere it is [`NotRequired`](PermissionStatus::NotRequired), though
+    /// iOS asks the user at a read of what another app copied.
+    Clipboard,
 }
 
 impl fmt::Display for Permission {
@@ -31,6 +35,7 @@ impl fmt::Display for Permission {
             Self::Microphone => "microphone",
             Self::Location => "location",
             Self::Notifications => "notifications",
+            Self::Clipboard => "clipboard",
         })
     }
 }

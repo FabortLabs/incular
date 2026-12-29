@@ -2,6 +2,8 @@
 #[cfg(target_os = "windows")]
 mod application_shell;
 #[cfg(target_os = "windows")]
+mod clipboard;
+#[cfg(target_os = "windows")]
 mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
@@ -94,6 +96,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         media::install(dispatcher);
+    }
+
+    fn install_clipboard(&self) {
+        clipboard::install();
     }
 
     fn install_permissions(&self) {

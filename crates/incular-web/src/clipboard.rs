@@ -13,23 +13,37 @@
 //!   then replayed to Winit, so the application reads the system clipboard.
 //!   A pasted image is decoded first, which delays the replay until it is.
 //!
+//! `incular_platform::clipboard` has no use for the buffer: its reads and
+//! writes are futures, so they go to the browser's own.
+//!
 //! URI lists, files and custom formats are reported unsupported.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::future::Future;
 
 use incular_platform::{
     CapabilitySupport, Clipboard, ClipboardCapabilities, ClipboardError,
     ClipboardTextReadCompletion, ClipboardWriteReport, DataTransfer, TransferData, TransferFormat,
     TransferFormatCapabilities, TransferImage, TransferItem, TransferReadRequest,
     TransferRepresentation,
+    clipboard::{Capabilities, ClipboardRequest, add_listener, install_host, report_change},
+    device::DeviceError,
+    permissions::Permission,
 };
-use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 /// How long a held-back paste chord waits for the browser's `paste` event
 /// before it is replayed with the current buffer.
 const PASTE_FALLBACK_MS: i32 = 100;
 
 /// The formats the page clipboard keeps and mirrors.
+const SUPPORT: TransferFormatCapabilities = TransferFormatCapabilities {
+    plain_text: CapabilitySupport::Supported,
+    html: CapabilitySupport::Supported,
+    rgba8_image: CapabilitySupport::Supported,
+    ..TransferFormatCapabilities::all(CapabilitySupport::Unsupported)
+};
 const FORMATS: [TransferFormat; 3] = [
     TransferFormat::PlainText,
     TransferFormat::Html,
@@ -57,15 +71,9 @@ pub(crate) struct PageClipboard;
 
 impl Clipboard for PageClipboard {
     fn capabilities(&self) -> ClipboardCapabilities {
-        let formats = TransferFormatCapabilities {
-            plain_text: CapabilitySupport::Supported,
-            html: CapabilitySupport::Supported,
-            rgba8_image: CapabilitySupport::Supported,
-            ..TransferFormatCapabilities::all(CapabilitySupport::Unsupported)
-        };
         ClipboardCapabilities {
-            read: formats,
-            write: formats,
+            read: SUPPORT,
+            write: SUPPORT,
             lazy_write: CapabilitySupport::Unsupported,
         }
     }
@@ -89,8 +97,8 @@ impl Clipboard for PageClipboard {
             return true;
         };
         let read = clipboard.read_text();
-        wasm_bindgen_futures::spawn_local(async move {
-            let result = wasm_bindgen_futures::JsFuture::from(read)
+        spawn_local(async move {
+            let result = JsFuture::from(read)
                 .await
                 .ok()
                 .and_then(|value| value.as_string())
@@ -201,30 +209,26 @@ impl Contents {
     /// `navigator.clipboard`, and the browser may refuse the write; the page
     /// buffer still holds the contents either way.
     fn write_system(&self) {
-        let Some(window) = web_sys::window() else {
-            return;
-        };
-        let Some(clipboard) = browser_clipboard() else {
-            return;
-        };
-        let promise = if self.html.is_none() && self.image.is_none() {
-            let Some(text) = &self.text else {
-                return;
-            };
-            clipboard.write_text(text)
-        } else {
-            match self.clipboard_item(&window) {
-                Some(item) => clipboard.write(&js_sys::Array::of1(&item)),
-                // Browsers without `ClipboardItem` still take the text.
-                None => match &self.text {
-                    Some(text) => clipboard.write_text(text),
-                    None => return,
-                },
-            }
-        };
-        IGNORE_REJECTION.with(|ignore| {
-            let _ = promise.catch(ignore);
-        });
+        let promise = browser_clipboard().and_then(|clipboard| self.write_to(&clipboard));
+        if let Some((promise, _)) = promise {
+            IGNORE_REJECTION.with(|ignore| {
+                let _ = promise.catch(ignore);
+            });
+        }
+    }
+
+    /// Starts the write, which browsers allow only in the handler of a click
+    /// or key press. Returns whether it is only the text. `None` when the
+    /// browser can write nothing of the contents.
+    fn write_to(&self, clipboard: &web_sys::Clipboard) -> Option<(js_sys::Promise, bool)> {
+        if (self.html.is_some() || self.image.is_some())
+            && let Some(item) = self.clipboard_item(&web_sys::window()?)
+        {
+            return Some((clipboard.write(&js_sys::Array::of1(&item)), false));
+        }
+        // Browsers without `ClipboardItem` still take the text.
+        let text = self.text.as_ref()?;
+        Some((clipboard.write_text(text), true))
     }
 
     fn clipboard_item(&self, window: &web_sys::Window) -> Option<JsValue> {
@@ -303,12 +307,11 @@ fn context_2d(canvas: &web_sys::HtmlCanvasElement) -> Option<web_sys::CanvasRend
 /// Decodes an image file to unpremultiplied RGBA.
 async fn decode_image(file: web_sys::Blob) -> Option<TransferImage> {
     let window = web_sys::window()?;
-    let bitmap =
-        wasm_bindgen_futures::JsFuture::from(window.create_image_bitmap_with_blob(&file).ok()?)
-            .await
-            .ok()?
-            .dyn_into::<web_sys::ImageBitmap>()
-            .ok()?;
+    let bitmap = JsFuture::from(window.create_image_bitmap_with_blob(&file).ok()?)
+        .await
+        .ok()?
+        .dyn_into::<web_sys::ImageBitmap>()
+        .ok()?;
     let (width, height) = (bitmap.width(), bitmap.height());
     let canvas = scratch_canvas(width, height)?;
     let context = context_2d(&canvas)?;
@@ -320,6 +323,246 @@ async fn decode_image(file: web_sys::Blob) -> Option<TransferImage> {
         .get_image_data(0.0, 0.0, f64::from(width), f64::from(height))
         .ok()?;
     TransferImage::new(width, height, data.data().0).ok()
+}
+
+/// Answers `incular_platform::clipboard`. What needs the user's click starts
+/// before this returns.
+pub(crate) fn install_device_clipboard() {
+    install_host(|request| match request {
+        ClipboardRequest::Capabilities { reply } => reply.send(Ok(device_capabilities())),
+        ClipboardRequest::ReadText { reply } => {
+            let attempt = Attempt::start("clipboard-read", |clipboard| Some(clipboard.read_text()));
+            spawn_local(async move {
+                let text = attempt.finish().await.map(|text| text.as_string());
+                // Browsers say "" when there is no text.
+                reply.send(text.map(|text| text.filter(|text| !text.is_empty())));
+            });
+        }
+        ClipboardRequest::WriteText { text, reply } => {
+            let contents = Contents {
+                text: Some(text),
+                ..Contents::default()
+            };
+            let written = write_device(contents);
+            spawn_local(async move { reply.send(written.await.map(drop)) });
+        }
+        ClipboardRequest::Read { request, reply } => {
+            let formats: Vec<_> = FORMATS
+                .into_iter()
+                .filter(|format| request.includes(format))
+                .collect();
+            if formats.is_empty() {
+                return reply.send(Err(DeviceError::Unsupported));
+            }
+            let attempt = Attempt::start("clipboard-read", |clipboard| {
+                has(clipboard, "read").then(|| clipboard.read())
+            });
+            spawn_local(async move {
+                reply.send(match attempt.finish().await {
+                    Ok(items) => read_items(&items, &formats).await,
+                    Err(error) => Err(error),
+                });
+            });
+        }
+        ClipboardRequest::Write { transfer, reply } => {
+            let contents = match Contents::from_transfer(&transfer) {
+                Ok(contents) if transfer.items().len() == 1 => contents,
+                Ok(_) => return reply.send(Err(DeviceError::Unsupported)),
+                Err(error) => return reply.send(Err(error.into())),
+            };
+            let written = write_device(contents);
+            spawn_local(async move {
+                reply.send(written.await.map(|written| {
+                    let (written, skipped) = transfer
+                        .formats()
+                        .into_iter()
+                        .partition(|format| written.contains(format));
+                    ClipboardWriteReport { written, skipped }
+                }));
+            });
+        }
+        ClipboardRequest::Changes { sender } => {
+            if watch_changes() {
+                add_listener(sender);
+            } else {
+                sender.fail(DeviceError::Unsupported);
+            }
+        }
+    });
+}
+
+fn device_capabilities() -> Capabilities {
+    let none = TransferFormatCapabilities::all(CapabilitySupport::Unsupported);
+    let text = TransferFormatCapabilities {
+        plain_text: CapabilitySupport::Supported,
+        ..none
+    };
+    let mut capabilities = Capabilities::new(none);
+    if let Some(clipboard) = browser_clipboard() {
+        let support = |method| {
+            if has(&clipboard, method) {
+                SUPPORT
+            } else {
+                text
+            }
+        };
+        capabilities.read = support("read");
+        capabilities.write = support("write");
+        if has(&clipboard, CHANGE_HANDLER) {
+            capabilities.changes = CapabilitySupport::Supported;
+        }
+    }
+    capabilities
+}
+
+/// Only Chromium has it so far.
+const CHANGE_HANDLER: &str = "onclipboardchange";
+
+fn has(object: &JsValue, key: &str) -> bool {
+    js_sys::Reflect::has(object, &JsValue::from_str(key)).unwrap_or(false)
+}
+
+/// Returns whether the browser reports changes. It does once the user has
+/// clicked somewhere in the page.
+fn watch_changes() -> bool {
+    thread_local! {
+        static WATCHES: Cell<bool> = const { Cell::new(false) };
+    }
+    if WATCHES.get() {
+        return true;
+    }
+    let Some(clipboard) = browser_clipboard().filter(|clipboard| has(clipboard, CHANGE_HANDLER))
+    else {
+        return false;
+    };
+    // The listener lives as long as the page.
+    let changed = Closure::<dyn FnMut()>::new(report_change).into_js_value();
+    let added = clipboard
+        .add_event_listener_with_callback("clipboardchange", changed.unchecked_ref())
+        .is_ok();
+    WATCHES.set(added);
+    added
+}
+
+/// A call of the browser's clipboard, started in the user's click, and what is
+/// needed to explain a refusal.
+struct Attempt {
+    promise: Result<js_sys::Promise, DeviceError>,
+    permission: &'static str,
+    in_gesture: bool,
+}
+
+impl Attempt {
+    fn start(
+        permission: &'static str,
+        call: impl FnOnce(&web_sys::Clipboard) -> Option<js_sys::Promise>,
+    ) -> Self {
+        let promise = browser_clipboard()
+            .ok_or_else(|| DeviceError::Platform {
+                code: 0,
+                message: "browsers offer the clipboard only to pages served over HTTPS".into(),
+            })
+            .and_then(|clipboard| call(&clipboard).ok_or(DeviceError::Unsupported));
+        Self {
+            promise,
+            permission,
+            in_gesture: crate::permissions::is_in_gesture(),
+        }
+    }
+
+    async fn finish(self) -> Result<JsValue, DeviceError> {
+        let error = match JsFuture::from(self.promise?).await {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        let name = js_sys::Reflect::get(&error, &JsValue::from_str("name"));
+        if name.ok().and_then(|name| name.as_string()).as_deref() != Some("NotAllowedError") {
+            return Err(crate::permissions::js_error(&error));
+        }
+        let refused = |can_ask_again| DeviceError::PermissionDenied {
+            permission: Permission::Clipboard,
+            can_ask_again,
+        };
+        let is_blocked = crate::permissions::is_blocked(self.permission).await;
+        let document = web_sys::window().and_then(|window| window.document());
+        Err(if is_blocked {
+            refused(false)
+        } else if !self.in_gesture {
+            DeviceError::NeedsUserGesture
+        } else if document.is_some_and(|document| !document.has_focus().unwrap_or(true)) {
+            // Another window, such as the browser's tools, has it.
+            DeviceError::Unavailable
+        } else {
+            refused(true)
+        })
+    }
+}
+
+/// Starts the write at once. Returns the formats written.
+fn write_device(
+    contents: Contents,
+) -> impl Future<Output = Result<Vec<TransferFormat>, DeviceError>> {
+    let mut only_text = false;
+    let attempt = Attempt::start("clipboard-write", |clipboard| {
+        let (promise, is_text) = contents.write_to(clipboard)?;
+        only_text = is_text;
+        Some(promise)
+    });
+    async move {
+        attempt.finish().await?;
+        let mut contents = contents;
+        if only_text {
+            contents.html = None;
+            contents.image = None;
+        }
+        // Paste in a text field without the browser's `paste` event finds it.
+        let kept = contents.into_transfer();
+        let written = kept.as_ref().map(DataTransfer::formats).unwrap_or_default();
+        BUFFER.set(kept);
+        Ok(written)
+    }
+}
+
+/// Reads the first of each of `formats` from an array of `ClipboardItem`s.
+async fn read_items(
+    items: &JsValue,
+    formats: &[TransferFormat],
+) -> Result<DataTransfer, DeviceError> {
+    let items: Vec<web_sys::ClipboardItem> = js_sys::Array::from(items)
+        .iter()
+        .map(JsCast::unchecked_into)
+        .collect();
+    let mut found = Contents::default();
+    for format in formats {
+        let media_type = match format {
+            TransferFormat::Rgba8Image => "image/png",
+            text => text.media_type(),
+        };
+        let Some(item) = items
+            .iter()
+            .find(|item| item.types().includes(&JsValue::from_str(media_type), 0))
+        else {
+            continue;
+        };
+        let blob = JsFuture::from(item.get_type(media_type))
+            .await
+            .map_err(|error| crate::permissions::js_error(&error))?
+            .unchecked_into::<web_sys::Blob>();
+        if *format == TransferFormat::Rgba8Image {
+            found.image = decode_image(blob).await;
+            continue;
+        }
+        let text = JsFuture::from(blob.text())
+            .await
+            .map_err(|error| crate::permissions::js_error(&error))?
+            .as_string();
+        if *format == TransferFormat::Html {
+            found.html = text;
+        } else {
+            found.text = text;
+        }
+    }
+    Ok(found.into_transfer().unwrap_or_default())
 }
 
 /// Installs the page-level `paste` listener once per page.
@@ -404,7 +647,7 @@ fn take_paste(event: web_sys::ClipboardEvent) {
         chord.replay();
         return;
     };
-    wasm_bindgen_futures::spawn_local(async move {
+    spawn_local(async move {
         contents.image = decode_image(image.into()).await;
         contents.store();
         chord.replay();

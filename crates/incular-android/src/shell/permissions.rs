@@ -23,6 +23,15 @@ pub(super) fn install() {
 
 fn answer(request: PermissionRequest) {
     match request {
+        // Android announces reads of the clipboard, and never asks.
+        PermissionRequest::Status {
+            permission: Permission::Clipboard,
+            reply,
+        }
+        | PermissionRequest::Prompt {
+            permission: Permission::Clipboard,
+            reply,
+        } => reply.send(Ok(PermissionStatus::NotRequired)),
         PermissionRequest::Status { permission, reply } => reply.send(status(permission)),
         PermissionRequest::Prompt { permission, reply } => {
             PROMPTS.with_borrow_mut(|prompts| prompts.add(permission, reply));
