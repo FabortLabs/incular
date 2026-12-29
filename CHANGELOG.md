@@ -9,6 +9,9 @@ a version and date when publishing.
   together. It used to show the old picture, cut off or beside an empty strip,
   for a frame or more. A resize waits at most 100 ms for its frame. Popups draw
   right after their size changes.
+- Long lists keep less memory: two repeated paddings, backgrounds or
+  constraints that hash alike no longer replace each other in the cache that
+  shares them. A list of 1,000 cards is 575 KB smaller.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.

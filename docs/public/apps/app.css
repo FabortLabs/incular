@@ -1,0 +1,15 @@
+body {
+  margin: 0;
+  background: Canvas;
+}
+
+#status {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  font:
+    16px system-ui,
+    sans-serif;
+}
