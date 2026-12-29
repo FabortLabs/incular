@@ -10,6 +10,10 @@ a version and date when publishing.
   `store.provide(child)` passes it down and `Store::<Cart>::of(context)` finds
   it. `store.get()` and `store.set(state)` copy and replace all of it. The
   derive lives in the new `incular-macros` crate.
+- `Preferences::<Settings>::open("com.example.app")` is a `Store` that saves
+  itself: its values load before the first frame, and each change is written in
+  the background on Android, iOS, Windows, Linux, macOS and the web. New,
+  renamed and unusable fields fall back to defaults one by one.
 - `Signal::with` reads a signal by reference, without a clone.
 - `Memo`, `Effect` and `Action` work in builders nested below the application
   root, such as `Builder`. Before, a memo read only there was not cached and

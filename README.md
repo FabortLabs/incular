@@ -259,7 +259,7 @@ Run `cargo incular doctor` to see what is missing. In short:
 
 ## What you can build
 
-- **Reactive interfaces:** `Signal`, `Store`, `Memo`, `Effect`, and `Action` for local and shared state, derived values, side effects, and asynchronous operations.
+- **Reactive interfaces:** `Signal`, `Store`, `Preferences`, `Memo`, `Effect`, and `Action` for local, shared and saved state, derived values, side effects, and asynchronous operations.
 - **Rich desktop UI:** flexible layout, text and text editing, images, scrolling lists, forms, and custom canvas painting.
 - **Interactive experiences:** pointer gestures, keyboard input, focus management, transitions, and animation.
 - **Accessible applications:** platform-neutral semantics projected into native accessibility systems.
