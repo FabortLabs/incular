@@ -46,5 +46,8 @@ iOS platform integration for Incular.
 - The `permission-*` features answer `incular::permissions`
   (`incular_host::install_permissions`, shared with macOS). A permission without
   its feature or its text in `Info.plist` answers `NotDeclared`.
+- Links arrive at the scene, when it connects and later: own schemes as URL
+  contexts, web addresses as user activities. `links::open` answers
+  `Unavailable` when no app takes the address.
 
 See `system-design/MOBILE.md` for the full design.

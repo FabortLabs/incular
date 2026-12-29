@@ -7,6 +7,8 @@ mod application_shell;
 #[cfg(target_os = "macos")]
 mod environment;
 #[cfg(target_os = "macos")]
+mod links;
+#[cfg(target_os = "macos")]
 pub mod native_views;
 #[cfg(target_os = "macos")]
 mod owned_windows;
@@ -105,6 +107,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn install_permissions(&self) {
         incular_host::install_permissions(permissions::open_settings);
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
     }
 
     fn take_exit_request(&self, ask: bool) -> bool {

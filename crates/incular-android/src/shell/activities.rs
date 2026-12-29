@@ -111,5 +111,6 @@ pub(super) extern "system" fn native_intent(env: *mut JNIEnv, _class: jclass, in
     // SAFETY: JNI passes this thread's environment and a live reference.
     if let Some(intent) = unsafe { keep(env, intent) } {
         INTENTS.send(&intent);
+        super::links::follow(&intent);
     }
 }

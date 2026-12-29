@@ -142,6 +142,8 @@ on the browser target.
 - `incular::permissions` reads the Permissions API and asks through the feature
   itself: `getUserMedia` (whose tracks stop at once), the Geolocation API and
   `Notification.requestPermission`.
+- `incular::links` opens web addresses in a new tab without access to the page, and
+  reports the address the page was opened with.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers

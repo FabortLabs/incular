@@ -40,6 +40,12 @@ crate has no executor of its own.
 `permissions` is the first such API: `permissions::install_host` is for shells
 and `permissions::fake` for tests.
 
+`links` opens addresses and reports the ones that open the app. Shells install
+what opens them (`links::install_host`). Incoming ones arrive through
+`Application::handle_application_activation`, which passes them to
+`links::deliver` and to the outermost mounted router; a host never does so
+itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
+
 ## Window contract
 
 `WindowId` is an Incular-owned `(slot, generation)` identity, never a Winit

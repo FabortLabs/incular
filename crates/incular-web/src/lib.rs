@@ -26,6 +26,8 @@ mod fonts;
 mod gpu_context;
 mod history;
 mod html_element_view;
+#[cfg(target_arch = "wasm32")]
+mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
@@ -417,6 +419,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_permissions(&self) {
         permissions::install();
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
     }
 
     fn apply_text_input_command(

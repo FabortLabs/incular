@@ -180,8 +180,13 @@ domains = ["example.com"]      # https://example.com/today
 - **Linux** opens schemes once the desktop entry that `build desktop` writes to
   `target/incular/<binary>/linux` is installed. It starts the executable of
   that build: change `Exec` when you package the app.
-- **Windows** keeps schemes in the registry, where the app or its installer
-  must add them; the tool doesn't yet.
+- **Windows** opens schemes once the app has started for the first time: it
+  registers them for the user, unless another app has them.
+
+The tool sets `INCULAR_LINKS` to the app's ID and schemes while it builds for
+Windows and Linux, so that the app knows which of its arguments is a link.
+[`incular::links`](../../docs/content/docs/api/platform/links.mdx) reads links
+and opens others.
 
 ### Plain HTTP
 

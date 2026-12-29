@@ -131,7 +131,8 @@ fn main() {
 `SingleInstancePolicyError::InvalidApplicationId` rejects bad app ids.
 [`ApplicationActivationSubscription`](/docs/api/application/application) keeps activation listeners alive;
 [`ActivationRouteBridge`](/docs/api/application/application) maps launch URLs to routes via
-`bridge_activation_routes`.
+`bridge_activation_routes`. Without one, the outermost router
+[follows links](/docs/api/platform/links) by itself.
 
 ## Policies and lifecycle
 
@@ -192,7 +193,7 @@ the computer sleeps, which Flutter does not report), `Stopping`,
 
 `activations()`, `global_shortcuts()`, `application_shell()`,
 `set_launch_activation`, `set_single_instance_policy`,
-`bridge_activation_routes`, `platform_capabilities()`, and the display
+`bridge_activation_routes`, `set_link_routing`, `platform_capabilities()`, and the display
 queries (`displays()` / `display(id)` / `primary_display()` /
 `current_display()`) expose native services without handles.
 
