@@ -11,7 +11,10 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::PCWSTR;
 
 use super::*;
-use crate::{GpuDevice, GpuTexture, TextureAlpha, WgpuRenderer, external_texture};
+use crate::{
+    GpuDevice, GpuTexture, TextureAlpha, WgpuRenderer, YuvLayout, YuvPlane, external_texture,
+};
+use incular_platform::PhysicalSize;
 
 type Pixel = [u8; 4];
 const RED: Pixel = [255, 0, 0, 255];
@@ -225,6 +228,143 @@ fn a_shared_handle_opens_on_the_renderers_device() {
     finish(&producer_gpu);
     external.advance();
     assert_eq!(row(&mut renderer, external.latest()).unwrap(), [GREEN, RED]);
+}
+
+fn assert_yuv(actual: &[Pixel], expected: Pixel, what: &str) {
+    for pixel in actual {
+        assert!(
+            pixel.iter().zip(expected).all(|(&a, b)| a.abs_diff(b) <= 3),
+            "{what}: {pixel:?}, not {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn yuv_frames_from_memory_show_and_can_be_held() {
+    let mut renderer = renderer();
+    let gpu = renderer.shared_context().gpu().clone();
+    // Red and then green in BT.709, in the bytes that repeat in each plane.
+    type Samples = &'static [&'static [u8]];
+    let layouts: [(YuvLayout, [Samples; 2]); 8] = [
+        (
+            YuvLayout::Nv12,
+            [&[&[63], &[102, 240]], &[&[173], &[42, 26]]],
+        ),
+        (
+            YuvLayout::Nv21,
+            [&[&[63], &[240, 102]], &[&[173], &[26, 42]]],
+        ),
+        (
+            YuvLayout::P010,
+            [
+                &[&[0, 63], &[0, 102, 0, 240]],
+                &[&[0, 173], &[0, 42, 0, 26]],
+            ],
+        ),
+        (
+            YuvLayout::I420,
+            [&[&[63], &[102], &[240]], &[&[173], &[42], &[26]]],
+        ),
+        (
+            YuvLayout::I422,
+            [&[&[63], &[102], &[240]], &[&[173], &[42], &[26]]],
+        ),
+        (
+            YuvLayout::I444,
+            [&[&[63], &[102], &[240]], &[&[173], &[42], &[26]]],
+        ),
+        (
+            YuvLayout::Yuy2,
+            [&[&[63, 102, 63, 240]], &[&[173, 42, 173, 26]]],
+        ),
+        (
+            YuvLayout::Uyvy,
+            [&[&[102, 63, 240, 63]], &[&[42, 173, 26, 173]]],
+        ),
+    ];
+    for (layout, [red, green]) in layouts {
+        let what = format!("{layout:?}");
+        let frame = gpu
+            .create_yuv_texture(layout, PhysicalSize::new(4, 4))
+            .unwrap();
+        let write = |samples: Samples| {
+            let planes: Vec<_> = samples
+                .iter()
+                .map(|samples| samples.repeat(64 / samples.len()))
+                .collect();
+            let planes: Vec<_> = planes
+                .iter()
+                .map(|data| YuvPlane { data, stride: 16 })
+                .collect();
+            frame.write_yuv(&planes).unwrap();
+        };
+        write(red);
+        let external = fixed(frame.clone());
+        assert_yuv(&row(&mut renderer, external.latest()).unwrap(), RED, &what);
+        let held = external.latest().hold();
+        assert_yuv(&row(&mut renderer, held.clone()).unwrap(), RED, &what);
+        write(green);
+        external.advance();
+        assert_yuv(
+            &row(&mut renderer, external.latest()).unwrap(),
+            GREEN,
+            &what,
+        );
+        assert_yuv(&row(&mut renderer, held).unwrap(), RED, &what);
+    }
+}
+
+#[test]
+fn a_decoders_nv12_texture_shows_and_can_be_held() {
+    let mut renderer = renderer();
+    let gpu = renderer.shared_context().gpu().clone();
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 4,
+        Height: 2,
+        ..desc(DXGI_FORMAT_NV12)
+    };
+    // Two rows of luma, then one of color.
+    let samples = [63, 63, 63, 63, 63, 63, 63, 63, 102, 240, 102, 240];
+    let data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: samples.as_ptr().cast(),
+        SysMemPitch: 4,
+        SysMemSlicePitch: 0,
+    };
+    let mut raw = None;
+    // SAFETY: the data covers both planes and outlives the call.
+    let made = unsafe {
+        gpu.d3d11_device()
+            .CreateTexture2D(&desc, Some(&data), Some(&mut raw))
+    };
+    if let Err(error) = made {
+        eprintln!("Not tested: this device has no NV12 textures: {error}");
+        return;
+    }
+    let frame = gpu.import_d3d11_texture(raw.unwrap()).unwrap();
+    assert_eq!(frame.yuv_layout(), Some(YuvLayout::Nv12));
+    assert_eq!(frame.size(), PhysicalSize::new(4, 2));
+    // Only textures made for it take frames from memory.
+    let refused = frame.write_yuv(&[
+        YuvPlane {
+            data: &samples[..8],
+            stride: 4,
+        },
+        YuvPlane {
+            data: &samples[8..],
+            stride: 4,
+        },
+    ]);
+    assert_eq!(
+        refused,
+        Err(GpuTextureError::MissingUsage(
+            ::wgpu::TextureUsages::COPY_DST
+        ))
+    );
+    let external = fixed(frame);
+    let shown = row(&mut renderer, external.latest()).unwrap();
+    assert_yuv(&shown, RED, "NV12");
+    let held = external.latest().hold();
+    assert_yuv(&row(&mut renderer, held).unwrap(), RED, "held NV12");
 }
 
 /// Waits until the device has done everything asked of it.

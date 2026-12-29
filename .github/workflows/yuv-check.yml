@@ -1,0 +1,25 @@
+# Temporary: runs the external texture tests on Windows and macOS, which no
+# other workflow does. Removed before merging.
+name: External textures check
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Direct3D 11
+        if: runner.os == 'Windows' && !cancelled()
+        run: cargo test -p incular-wgpu --lib --locked --no-default-features --features d3d11 external_texture -- --nocapture --test-threads=1
+      - name: wgpu
+        if: "!cancelled()"
+        run: cargo test -p incular-tests --locked incular_wgpu::external_texture -- --nocapture --test-threads=1
