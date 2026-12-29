@@ -10,6 +10,9 @@ a version and date when publishing.
   it creates an app, and keeps one that is there.
 - Apps that depend on an Incular checkout build again: a new app resolved
   `icu_segmenter` 2.4, which renamed the data markers `incular-segmenter` uses.
+- Long lists keep less memory: two repeated paddings, backgrounds or
+  constraints that hash alike no longer replace each other in the cache that
+  shares them. A list of 1,000 cards is 575 KB smaller.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.
