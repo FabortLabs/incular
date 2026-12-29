@@ -5,10 +5,6 @@ a version and date when publishing.
 
 ## Unreleased
 
-- On Windows, a window that changes size shows the new size and its picture
-  together. It used to show the old picture, cut off or beside an empty strip,
-  for a frame or more. A resize waits at most 100 ms for its frame. Popups draw
-  right after their size changes.
 - Long lists keep less memory: two repeated paddings, backgrounds or
   constraints that hash alike no longer replace each other in the cache that
   shares them. A list of 1,000 cards is 575 KB smaller.
