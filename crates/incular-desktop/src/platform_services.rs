@@ -30,6 +30,10 @@ pub trait DesktopPlatformServices {
     /// Never block the event loop past the resize's original deadline.
     fn flush_resize(&self, _deadline: incular_core::time::Instant) {}
 
+    /// Lines up later size changes of a new window with the window manager's
+    /// frames, so that a new size and its picture can reach the same one.
+    fn align_resizes(&self, _window: &Window) {}
+
     /// Refines advanced-input capabilities owned by an OS facade rather than
     /// Winit itself (for example Win32 pen metadata captured from WM_POINTER).
     fn refine_advanced_input_capabilities(

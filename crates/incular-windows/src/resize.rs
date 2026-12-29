@@ -1,7 +1,19 @@
 //! Keep DWM's unbounded wait off the thread delivering WM_SIZE.
-use incular_core::time::Instant;
+use incular_core::time::{Duration, Instant};
+use raw_window_handle::RawWindowHandle;
 use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::mpsc::{self, Sender, SyncSender};
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    UI::{
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{
+            GetWindowRect, IsIconic, IsWindowVisible, SWP_HIDEWINDOW, SWP_NOSIZE, WINDOWPOS,
+            WM_NCDESTROY, WM_WINDOWPOSCHANGING,
+        },
+    },
+};
 
 type Flush = (Instant, Sender<()>);
 
@@ -44,6 +56,104 @@ fn start() -> Option<SyncSender<Flush>> {
         })
         .ok()?;
     Some(worker)
+}
+
+const RESIZE_SUBCLASS: usize = 0x494E_4352;
+/// A little over one frame of a 60 Hz display.
+const ALIGN_LIMIT: Duration = Duration::from_millis(20);
+
+/// Holds back each size change of `window` until DWM has just composed. The
+/// new rectangle and the frame drawn for it then have a whole interval to
+/// reach the next composition together. Without this, a composition that
+/// falls between the two shows the old picture in the new rectangle.
+pub(crate) fn align(flush: &Rc<ResizeFlush>, window: &winit::window::Window) {
+    let RawWindowHandle::Win32(handle) =
+        incular_desktop::winit_adapter::raw_window_handles(window).window
+    else {
+        return;
+    };
+    if !rz('a') {
+        return;
+    }
+    let flush = Rc::into_raw(Rc::clone(flush));
+    // SAFETY: the window is alive on this thread. Its procedure owns the
+    // count behind `flush` and releases it when the window is destroyed.
+    unsafe {
+        if SetWindowSubclass(
+            handle.hwnd.get(),
+            Some(align_procedure),
+            RESIZE_SUBCLASS,
+            flush as usize,
+        ) == 0
+        {
+            drop(Rc::from_raw(flush));
+        }
+    }
+}
+
+unsafe extern "system" fn align_procedure(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    flush: usize,
+) -> LRESULT {
+    let flush = flush as *const ResizeFlush;
+    // SAFETY: forwards this very message along the subclass chain.
+    let result = unsafe { DefSubclassProc(window, message, wparam, lparam) };
+    match message {
+        // Last, because the rest of the chain may still change the size.
+        WM_WINDOWPOSCHANGING => {
+            // SAFETY: Windows passes a WINDOWPOS that lives for the length of
+            // this message, and `flush` lives as long as the window.
+            unsafe {
+                if changes_visible_size(window, &*(lparam as *const WINDOWPOS)) {
+                    let start = Instant::now();
+                    (*flush).wait_until(start + ALIGN_LIMIT);
+                    if rz('t') {
+                        eprintln!("RZ align {:?}", start.elapsed());
+                    }
+                }
+            }
+        }
+        WM_NCDESTROY => {
+            // SAFETY: removes exactly the subclass this procedure serves, and
+            // with it the only copy of the pointer `align` gave away.
+            unsafe {
+                RemoveWindowSubclass(window, Some(align_procedure), RESIZE_SUBCLASS);
+                drop(Rc::from_raw(flush));
+            }
+        }
+        _ => {}
+    }
+    result
+}
+
+fn changes_visible_size(window: HWND, next: &WINDOWPOS) -> bool {
+    if next.flags & (SWP_NOSIZE | SWP_HIDEWINDOW) != 0 {
+        return false;
+    }
+    let mut now = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: the window is alive on this thread and `now` is writable.
+    unsafe {
+        IsWindowVisible(window) != 0
+            && IsIconic(window) == 0
+            && GetWindowRect(window, &mut now) != 0
+            && (now.right - now.left, now.bottom - now.top) != (next.cx, next.cy)
+    }
+}
+
+// TEMPORARY: experiment switches, removed before review.
+fn rz(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::env::var("INCULAR_RZ").unwrap_or_default())
+        .contains(c)
 }
 
 #[cfg(test)]

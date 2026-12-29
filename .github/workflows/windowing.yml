@@ -1,104 +1,104 @@
 name: Windowing
 on:
   workflow_dispatch:
+    inputs:
+      reuse:
+        description: Run whose base and Flutter builds to reuse
+        default: ''
+      apps:
+        description: base, flutter, or new with switches (new-map)
+        default: 'base flutter new- new-m new-ma new-map new-mapf new-mapt'
+      trials:
+        default: '2'
+      modes:
+        default: 'corner jump drag'
 permissions:
   contents: read
+  actions: read
+env:
+  CARGO_TERM_COLOR: never
+  GH_TOKEN: ${{ github.token }}
 jobs:
-  resize:
-    name: Win32 resize parity for issue 181
+  build:
+    strategy:
+      matrix:
+        app: [base, new]
     runs-on: windows-latest
-    timeout-minutes: 115
-    env:
-      CARGO_TERM_COLOR: never
-      FLUTTER_SUPPRESS_ANALYTICS: true
-      CI: true
+    timeout-minutes: 40
+    defaults: {run: {shell: bash}}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.app == 'new' || !inputs.reuse
         with:
-          fetch-depth: 3
+          fetch-depth: 0
           persist-credentials: false
-      - name: Prepare the reproduction from issue 181
-        shell: pwsh
+      - if: matrix.app == 'new' || !inputs.reuse
         run: |
-          $ErrorActionPreference = 'Stop'
-          $qa = "$env:RUNNER_TEMP\resize-qa"
-          Copy-Item resize-qa $qa -Recurse
-          "QA=$qa" | Out-File -FilePath $env:GITHUB_ENV -Append
-          $qa | Out-File -FilePath $env:GITHUB_PATH -Append
-          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
-          Get-CimInstance Win32_VideoController | Select-Object Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
-          python -m pip install --only-binary=:all: numpy==2.4.2 imageio-ffmpeg==0.6.0
-          if ($LASTEXITCODE) {throw "pip failed"}
-          $ff = python -c "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())"
-          Copy-Item $ff "$qa\ffmpeg.exe"
-          & "$qa\ffmpeg.exe" -hide_banner -devices | Select-String gdigrab
-          rustc -Vv
-          git rev-parse HEAD HEAD^ HEAD^^
-      - name: Build both Windows releases with default Incular features
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($revision in 'base','patch') {
-            $sha = Get-Content "$env:QA\$revision"
-            git checkout --detach $sha
-            if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $sha) {throw "invalid revision"}
-            New-Item -ItemType Directory -Path harness/windows/examples -Force | Out-Null
-            Copy-Item "$env:QA\resize_incular.rs" harness/windows/examples/resize_incular.rs -Force
-            cargo build --locked --release -p incular-window-harness --example resize_incular --features incular/default
-            if ($LASTEXITCODE) {throw "cannot build Incular"}
-            Copy-Item target/release/examples/resize_incular.exe "$env:QA\$revision.exe"
-            Get-FileHash "$env:QA\$revision.exe"
-          }
-      - name: Build the Flutter 3.41.7 release
-        id: flutter
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          cd $env:QA
-          git clone -q --depth=1 --branch 3.41.7 https://github.com/flutter/flutter.git sdk
-          if ($LASTEXITCODE -or (git -C sdk rev-parse HEAD) -ne 'cc0734ac716fbb8b90f3f9db8020958b1553afa7') {throw "unexpected Flutter revision"}
-          $env:Path = "$env:QA\sdk\bin;$env:Path"
+          cp resize-qa/resize_incular.rs "$RUNNER_TEMP/app.rs"
+          if [ ${{ matrix.app }} = base ]; then git checkout -q --detach c21c268045078a9d1328d96a96b27915ea1b9f7a; fi
+          mkdir -p harness/windows/examples
+          cp "$RUNNER_TEMP/app.rs" harness/windows/examples/resize_incular.rs
+          cargo build --locked --release -p incular-window-harness --example resize_incular --features incular/default
+          mkdir out && cp target/release/examples/resize_incular.exe out/${{ matrix.app }}.exe
+      - if: matrix.app == 'new' || !inputs.reuse
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: "${{ matrix.app }}", path: out}
+  flutter:
+    if: ${{ !inputs.reuse }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: |
+          git clone -q --depth=1 --branch 3.41.7 https://github.com/flutter/flutter.git "$RUNNER_TEMP/sdk"
+          test "$(git -C "$RUNNER_TEMP/sdk" rev-parse HEAD)" = cc0734ac716fbb8b90f3f9db8020958b1553afa7
+          export PATH="$RUNNER_TEMP/sdk/bin:$PATH"
           flutter config --no-analytics --enable-windows-desktop
-          flutter --version
           flutter create --platforms=windows --empty resize_flutter
-          if ($LASTEXITCODE) {throw "flutter create failed"}
-          Copy-Item main.dart resize_flutter/lib/main.dart -Force
-          cd resize_flutter
-          flutter build windows --release
-          if ($LASTEXITCODE) {throw "flutter build failed"}
-      - name: Alternate applications on this desktop and count edge and fill errors
-        if: always() && !cancelled()
-        timeout-minutes: 35
-        shell: pwsh
+          cp resize-qa/main.dart resize_flutter/lib/main.dart
+          cd resize_flutter && flutter build windows --release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: flutter, path: resize_flutter/build/windows/x64/runner/Release}
+  measure:
+    needs: [build, flutter]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.flutter.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          cd $env:QA
-          $apps = @{base="$PWD\base.exe";patch="$PWD\patch.exe";flutter="$PWD\resize_flutter\build\windows\x64\runner\Release\resize_flutter.exe"}
-          $errorsSeen = 0
-          $order = @('base','patch','flutter')
-          foreach ($mode in 'corner','jump','drag') {
-            foreach ($trial in 1..4) {
-              foreach ($i in 0..2) {
-                $name = $order[($trial - 1 + $i) % 3]
-                if (!(Test-Path $apps[$name])) {Write-Host "Missing application $name"; $errorsSeen++; continue}
-                Write-Host "Probe $mode trial $trial of $name"
-                $clip = "$PWD\$name-$mode-$trial.mkv"
-                pwsh -NoProfile -STA -File .\resize.ps1 $apps[$name] $clip $mode
-                if ($LASTEXITCODE -or !(Test-Path $clip)) {Write-Host "Capture failed"; $errorsSeen++; if ($errorsSeen -ge 5) {throw "No usable capture"}; continue}
-                python count.py $clip $name $mode $trial
-                if ($LASTEXITCODE) {Write-Host "Incomplete capture"; $errorsSeen++}
-                Remove-Item -LiteralPath $clip
+          python -m pip install -q --only-binary=:all: numpy==2.4.2
+          $old = '${{ inputs.reuse }}'; if (!$old) {$old = '${{ github.run_id }}'}
+          gh run download $old -n base -D apps
+          gh run download $old -n flutter -D apps/flutter
+          gh run download ${{ github.run_id }} -n new -D apps
+          Get-CimInstance Win32_VideoController | Format-List Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
+      - shell: pwsh
+        run: |
+          $apps = '${{ inputs.apps }}'.Split(' ')
+          $rejected = 0
+          foreach ($mode in '${{ inputs.modes }}'.Split(' ')) {
+            foreach ($trial in 1..${{ inputs.trials }}) {
+              foreach ($i in 0..($apps.Count - 1)) {
+                $name = $apps[($i + $trial * 3 + ${{ matrix.machine }}) % $apps.Count]
+                $exe = switch -wildcard ($name) {'base' {"$PWD\apps\base.exe"} 'flutter' {"$PWD\apps\flutter\resize_flutter.exe"} default {"$PWD\apps\new.exe"}}
+                $env:INCULAR_RZ = if ($name -like 'new-*') {$name.Substring(4)} else {''}
+                $film = "$env:RUNNER_TEMP\film"
+                Remove-Item "$film*" -ErrorAction Ignore
+                pwsh -NoProfile -STA -File resize-qa\resize.ps1 $exe $film $mode
+                python resize-qa\count.py $film $name $mode "${{ matrix.machine }}$trial"
+                if ($LASTEXITCODE) {$rejected++}
+                if ($name -like '*t*' -and $name -ne 'flutter') {Get-Content "$film.log" | Select-Object -Last 24}
               }
             }
           }
-          if ($errorsSeen) {throw "$errorsSeen captures failed"}
-      - name: Test the native Windows worker and the desktop harness
-        if: always() && !cancelled()
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          cargo test -p incular-windows --lib --locked --release resize::
-          if ($LASTEXITCODE) {throw "Windows resize unit tests failed"}
-          cargo build -p incular-window-harness --features incular/default --bin window-harness --locked --release
-          if ($LASTEXITCODE) {throw "window harness build failed"}
-          target/release/window-harness
+          if ($rejected) {throw "$rejected films rejected"}

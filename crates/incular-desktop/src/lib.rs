@@ -1108,6 +1108,7 @@ impl DesktopHost {
         ) {
             platform_services::bind_desktop_system_alert(&sound, alert);
         }
+        self.platform_services.align_resizes(&window);
         self.platform_services.install_keyboard_traversal(&window);
         if let Some(browser) = self.platform_services.window_browser_selection(&window) {
             self.application.set_window_browser_selection(id, browser);
@@ -2793,6 +2794,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Moved(_) => {
+                if resize::rz('m') {
+                    self.resize_before_move(target, native_id, id);
+                }
                 if let Some(state) = self.windows.get_mut(&native_id) {
                     state.surface.set_refresh_rate_millihertz(
                         state

@@ -30,6 +30,8 @@ struct SwapChain {
     _composition: Composition,
     width: u32,
     height: u32,
+    /// No frame has been presented since the buffers changed size.
+    resized: bool,
 }
 /// The DirectComposition tree that shows a swapchain in its window, kept
 /// alive for as long as the swapchain is.
@@ -152,6 +154,7 @@ impl WindowSurface {
                     },
                     width: config.width,
                     height: config.height,
+                    resized: false,
                 })
             }
         };
@@ -171,6 +174,7 @@ impl WindowSurface {
             {
                 existing.width = config.width;
                 existing.height = config.height;
+                existing.resized = true;
                 return;
             }
         }
@@ -213,6 +217,7 @@ impl WindowSurface {
         CurrentSurfaceTexture::Success(SurfaceTexture {
             texture,
             chain: state.chain.clone(),
+            resized: std::mem::take(&mut state.resized),
         })
     }
 }
@@ -220,11 +225,13 @@ impl WindowSurface {
 pub struct SurfaceTexture {
     pub texture: Texture,
     chain: IDXGISwapChain1,
+    resized: bool,
 }
 impl Device {
     pub fn present(&self, frame: SurfaceTexture) -> Result<(), crate::RendererError> {
         // SAFETY: this frame owns its swapchain and the submitted back buffer.
-        unsafe { frame.chain.Present(1, DXGI_PRESENT(0)) }
+        let interval = u32::from(!(frame.resized && rz('p')));
+        unsafe { frame.chain.Present(interval, DXGI_PRESENT(0)) }
             .ok()
             .map_err(super::native_error)
     }
@@ -233,4 +240,11 @@ impl Device {
 pub enum CurrentSurfaceTexture {
     Success(SurfaceTexture),
     Lost,
+}
+
+// TEMPORARY: experiment switches, removed before review.
+fn rz(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| std::env::var("INCULAR_RZ").unwrap_or_default())
+        .contains(c)
 }
