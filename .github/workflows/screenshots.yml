@@ -1,7 +1,8 @@
 name: Screenshots
 
-# Runs every example on Linux, Windows and macOS, in the browser, on an
-# Android emulator and on an iOS simulator, and uploads a screenshot and log
+# Runs all examples on pushes and affected examples on pull requests.
+# Captures Linux, Windows and macOS desktops, the browser, an
+# Android emulator and an iOS simulator, and uploads a screenshot and log
 # of each as one artifact per platform. An example fails when it crashes,
 # panics, draws nothing or logs an error report of the framework.
 #
@@ -37,8 +38,35 @@ env:
   EXAMPLES: ${{ inputs.examples }}
 
 jobs:
+  changes:
+    name: Select examples
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      examples: ${{ steps.select.outputs.examples }}
+      skip: ${{ steps.select.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/select_screenshots.py
+            /examples/*/Incular.toml
+      - name: Determine the scope of this pull request
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/select_screenshots.py
+
+  # Pushes and manual runs skip selection. A missing output or failed
+  # selector also runs all platforms, unless the workflow was cancelled.
   linux:
     name: Linux desktop (debug)
+    needs: changes
+    if: &capture ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -48,6 +76,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &selection
+        name: Limit capture to changed examples
+        if: needs.changes.outputs.examples != ''
+        shell: bash
+        env:
+          CHANGED_APPS: ${{ needs.changes.outputs.examples }}
+        run: echo "EXAMPLES=$CHANGED_APPS" >> "$GITHUB_ENV"
       - name: Native dependencies, Xvfb and software Vulkan
         run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb xdotool imagemagick mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -69,12 +104,15 @@ jobs:
 
   windows:
     name: Windows desktop
+    needs: changes
+    if: *capture
     runs-on: windows-latest
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ env.SAVE_RUST_CACHE }}
@@ -92,12 +130,15 @@ jobs:
 
   macos:
     name: macOS desktop
+    needs: changes
+    if: *capture
     runs-on: macos-15
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ env.SAVE_RUST_CACHE }}
@@ -114,12 +155,15 @@ jobs:
 
   web:
     name: Browser (WebGL2)
+    needs: changes
+    if: *capture
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - name: Install Rust target
         run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -157,6 +201,8 @@ jobs:
 
   android:
     name: Android emulator
+    needs: changes
+    if: *capture
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -165,6 +211,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -220,12 +267,15 @@ jobs:
 
   ios:
     name: iOS simulator
+    needs: changes
+    if: *capture
     runs-on: macos-15
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - name: Start booting the simulator
         # A fresh simulator spends minutes on first-boot data migration;
         # let that run while the bundles build instead of after.
