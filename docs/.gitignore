@@ -16,3 +16,7 @@ node_modules
 .tanstack
 
 .source
+
+# scripts/build-apps.sh writes these.
+/public/apps/*/app.js
+/public/apps/*/app_bg.wasm

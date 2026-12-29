@@ -17,6 +17,20 @@ Open `http://localhost:3535/incular/`. Edit pages under `content/docs/`; each se
 `meta.json` controls its navigation order. Repository links are configured in
 `src/lib/shared.ts`.
 
+## The apps on the landing page
+
+The windows on the landing page are the `issue_tracker` and `counter`
+examples, built for the browser. Build them once with
+
+```sh
+rustup target add wasm32-unknown-unknown
+scripts/build-apps.sh
+```
+
+which needs the `wasm-bindgen` version of `Cargo.lock`. Until then, and on
+phones, the page shows their pictures in `public/apps/`. When an example looks
+different, take new pictures with `scripts/app-pictures.mjs`.
+
 ## Validation
 
 ```sh
