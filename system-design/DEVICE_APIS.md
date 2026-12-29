@@ -60,7 +60,9 @@ The same rules hold for every API, so knowing one is knowing all:
 5. **Slow readers never grow memory.** Frames keep only the newest. Events that
    must not vanish, such as Bluetooth notifications, sit in a fixed queue, and
    the stream reports how many were lost.
-6. **Cancelling is not failing.** A closed picker or prompt is `Ok(None)`.
+6. **Cancelling is not failing.** A closed picker is `Ok(None)`. The exception
+   is a check that guards something: closing it is an error, so that `?` can't
+   let the user past.
 7. **One error type.** `DeviceError` has `Unsupported`, `NotDeclared`,
    `PermissionDenied`, `NeedsUserGesture`, `Unavailable` (no camera, radio
    off), `Busy`, `Stopped` and `Platform { code, message }`. An API adds its own
@@ -85,6 +87,8 @@ The same rules hold for every API, so knowing one is knowing all:
   ordinary option that the system can't honour is an error.
 - **Three differences no wrapper can hide**, so the API shows them:
   - In a browser, prompts and pickers need a gesture (`NeedsUserGesture`).
+    Silence is not consent: with a timeout of 0, Chromium answers a location
+    request before it asks the user.
   - Browsers, Android and Wayland let the *user* choose the screen to capture.
     So the portable call opens the system's chooser; naming a display is an
     extra where `capabilities().choose_display` allows it.
@@ -150,7 +154,9 @@ started the app comes first. `Router` receives the same links without code.
 | --- | --- | --- | --- | --- | --- |
 | intents, `onNewIntent` | scene URL contexts, universal links | `openURLs` (exists) | registry scheme, single instance | `.desktop` handler, portal to open | the page's address; `window.open` needs a gesture |
 
-`[links]` in `Incular.toml` declares schemes and domains.
+`[links]` in `Incular.toml` declares schemes and domains. On the web, any link
+to the site opens the app. Custom schemes are an extra there: desktop Chromium
+and Firefox offer `registerProtocolHandler`, Safari and phones don't.
 
 ### Clipboard
 
@@ -158,7 +164,8 @@ started the app comes first. `Router` receives the same links without code.
 existing `DataTransfer`. Reads are futures because the browser's are. Mobile
 gains HTML, images and files. `changes()` is offered where the system reports
 changes; macOS has only a counter, so it is checked when the app becomes
-active, not on a timer. Text fields keep their synchronous path.
+active, not on a timer. On the web, Chromium reports changes since version 144;
+Safari and Firefox don't. Text fields keep their synchronous path.
 
 ### Files
 
@@ -181,16 +188,25 @@ also delivers the tap that started the app. It replaces the desktop-only
 
 Android and iOS schedule in the system. macOS does too. Windows can for a
 registered app. Linux and the web only show now, so `.at()` is *no* there: a
-timer that dies with the app would be a false promise.
+timer that dies with the app would be a false promise. Chrome tried scheduled
+notifications for the web and gave them up. A web app that needs them sends a
+push from its server, which is a later API.
 
 ### Biometrics
 
-`biometrics::verify(reason) -> Option<Verified>`; `BiometricError` adds
-`NotEnrolled` and `LockedOut`.
+`biometrics::verify(reason) -> Verified`; `BiometricError` adds `Cancelled`,
+`NotRecognized`, `NotEnrolled` and `LockedOut`. A closed prompt is
+`Err(Cancelled)` (rule 6): with `Ok(None)`, `verify(..).await?;` would let in
+anyone who presses Cancel.
 
 | Android | iOS, macOS | Windows | Linux | Web |
 | --- | --- | --- | --- | --- |
-| `BiometricPrompt` | `LAContext` | Windows Hello, for the app's window | fprintd, with our own prompt text | *no*: passkeys need a server and are a separate API |
+| `BiometricPrompt` | `LAContext` | Windows Hello, for the app's window | fprintd, with our own prompt text | the browser's passkey prompt (WebAuthn), over HTTPS or on localhost, from a gesture |
+
+On the web, the first check makes a passkey and later ones ask for it. Proving
+a login to a server needs a server; asking the person at the device does not.
+The answer must carry the "user verified" flag. The browser always accepts a
+PIN too and doesn't show the reason, and `capabilities()` says both.
 
 This is a check on screen, not protection for a secret. Protecting one needs
 a key the system releases after the check, which belongs with secure storage.
@@ -204,7 +220,9 @@ queue inside the framework, because Android runs one at a time.
 Web Bluetooth exists in Chromium browsers only, and shows the browser's chooser
 instead of a scan. So `bluetooth::choose(filter)` is there where
 `capabilities().choose` is set and `scan` where `capabilities().scan` is.
-Everything after finding the device is the same.
+Everything after finding the device is the same. Scanning and finding known
+devices again are still behind a flag in Chromium. Safari and Firefox have no
+Web Bluetooth, so there it is *no*.
 
 ### Camera
 
@@ -223,7 +241,7 @@ with `texture()` and `frames()`; `screenshot() -> Option<Image>` for one.
 
 | Android | iOS | macOS | Windows | Linux | Web |
 | --- | --- | --- | --- | --- | --- |
-| `MediaProjection` | ReplayKit, the app itself; the whole device needs an extension, later | ScreenCaptureKit | Windows.Graphics.Capture | ScreenCast portal and PipeWire, X11 as fallback | `getDisplayMedia`; not on phones |
+| `MediaProjection` | ReplayKit, the app itself; the whole device needs an extension, later | ScreenCaptureKit | Windows.Graphics.Capture | ScreenCast portal and PipeWire, X11 as fallback | `getDisplayMedia`: desktop browsers, and iOS from Safari 27; not on Android |
 
 Android 14 asks for consent on every session, allows one virtual display per
 consent, and requires a foreground service of type `mediaProjection`.
@@ -236,7 +254,8 @@ answer is. Frames are GPU handles; `to_rgba()` is the explicit slow way.
 
 MediaCodec with a surface, VideoToolbox, Media Foundation with D3D11, VA-API
 through GStreamer (which the Linux player uses already), WebCodecs. WebCodecs is
-missing in Firefox for Android and was partial in Safari before 26.
+missing in Firefox for Android and was partial in Safari before 26. Playing a
+file or stream doesn't need it: the video player uses the browser's own.
 
 ### Background work
 
@@ -254,9 +273,16 @@ user started going after they leave: a foreground service on Android, a
 `BGContinuedProcessingTask` on iOS 26, which must report progress.
 
 Android uses WorkManager and iOS `BGTaskScheduler`; both choose the moment.
-Desktop runs schedules only while the app runs, and `capabilities()` says so.
-The web is *no*: periodic sync is Chromium-only and runs in a service worker,
-where the app isn't loaded.
+Desktop and web run schedules while the app or page is open, and
+`capabilities()` says so. `finish` works there too, for as long as it is open.
+
+Chromium can also run a closed web app: once when the network returns
+(Background Sync), and now and then if the app is installed (Periodic
+Background Sync; the browser picks the times). Both call a service worker,
+which has no page or window. The plan is to load the same wasm module there,
+run the registered task, and let `run` return without an app, as on Android.
+This is untested, so piece 13 starts with a trial of it. Safari and Firefox
+have neither, so there schedules stop with the page.
 
 ## 7. waterkit
 
@@ -337,7 +363,13 @@ Checked on 2026-12-29; check again before building the piece.
 
 - [Web Bluetooth](https://caniuse.com/web-bluetooth),
   [WebCodecs](https://caniuse.com/webcodecs),
-  [periodic background sync](https://web-platform-dx.github.io/web-features-explorer/features/periodic-background-sync/)
+  [background sync](https://caniuse.com/background-sync),
+  [periodic background sync](https://developer.chrome.com/docs/capabilities/periodic-background-sync),
+  [`getDisplayMedia`](https://caniuse.com/mdn-api_mediadevices_getdisplaymedia),
+  [`clipboardchange`](https://caniuse.com/wf-clipboardchange),
+  [`registerProtocolHandler`](https://caniuse.com/registerprotocolhandler)
+- [Web Bluetooth status in Chromium](https://github.com/whatwg/bluetooth/blob/main/implementation-status.md),
+  [notification triggers, ended](https://developer.chrome.com/docs/web-platform/notification-triggers)
 - [Android media projection](https://developer.android.com/media/grow/media-projection)
 - [`UserConsentVerifier` in desktop apps](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.ui.userconsentverifier?view=winrt-26100)
 - [fprintd device interface](https://fprint-freedesktop-org-domdomegg-e7f72c563dee3c22e26dbe59524664.pages.freedesktop.org/fprintd-dev/Device.html)
