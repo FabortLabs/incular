@@ -14,7 +14,7 @@ use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::{
     cell::RefCell,
-    collections::{VecDeque, hash_map::Entry},
+    collections::VecDeque,
     rc::{Rc, Weak},
     sync::atomic::Ordering,
 };
@@ -149,7 +149,13 @@ pub(crate) trait ReactiveNode {
     fn run(&self, root: ReactiveRootId);
     fn record_dependency(&self, dependency: TrackedDependency);
     fn dispose(&self, root: ReactiveRootId);
-    fn owns_element(&self, _root: ReactiveRootId, _element: ElementId) -> bool {
+    /// The elements that keep this node mounted, if any do.
+    fn owner_elements(&self) -> Option<Vec<ElementId>> {
+        None
+    }
+    /// Ends the ownership of an element that left the tree. True if it was
+    /// the last owner, so that the caller disposes the node.
+    fn release_owner(&self, _root: ReactiveRootId, _element: ElementId) -> bool {
         false
     }
 }
@@ -169,28 +175,21 @@ pub(crate) trait Dependency {
     }
 }
 
-struct RegisteredNode {
-    node: Weak<dyn ReactiveNode>,
-    owner: Option<ElementId>,
-}
-
-/// A nonempty owner group. The first effect needs no separate allocation;
-/// owners with more effects store the remaining IDs in the Vec.
-struct OwnedNodes {
-    first: ReactiveNodeId,
-    additional: Vec<ReactiveNodeId>,
-}
-
 pub(crate) struct ReactiveQueue {
     pub(crate) root: ReactiveRootId,
     pub(crate) queued: FastHashSet<ElementId>,
     pub(crate) order: VecDeque<ElementId>,
     pub(crate) queued_nodes: FastHashSet<ReactiveNodeId>,
     pub(crate) node_order: VecDeque<ReactiveNodeId>,
-    nodes: FastHashMap<ReactiveNodeId, RegisteredNode>,
-    /// Effects are disposed with their retained owner. Memos can be shared
-    /// across elements and do not participate in this index.
-    owned_nodes: FastHashMap<ElementId, OwnedNodes>,
+    nodes: FastHashMap<ReactiveNodeId, Weak<dyn ReactiveNode>>,
+    /// How many nodes there may be before the dropped ones are swept out.
+    sweep_nodes_at: usize,
+    /// The effects each element mounted. An effect knows its live owners, so
+    /// an entry can outlast its effect. Memos can be shared across elements
+    /// and do not participate in this index.
+    owned_nodes: FastHashMap<ElementId, Vec<ReactiveNodeId>>,
+    /// Asks the host for a frame.
+    wake: Option<Rc<dyn Fn()>>,
     pub(crate) dependencies: FastHashMap<ElementId, Vec<TrackedDependency>>,
     /// Focus-scope subscriptions registered by builders. Keeping the token in
     /// the same lifetime bucket as signal dependencies makes unmount and
@@ -207,6 +206,8 @@ impl Drop for ReactiveQueue {
 }
 
 impl ReactiveQueue {
+    const MIN_SWEPT_NODES: usize = 64;
+
     pub(crate) fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             root: NEXT_REACTIVE_ROOT.next(),
@@ -215,7 +216,9 @@ impl ReactiveQueue {
             queued_nodes: FastHashSet::default(),
             node_order: VecDeque::new(),
             nodes: FastHashMap::default(),
+            sweep_nodes_at: Self::MIN_SWEPT_NODES,
             owned_nodes: FastHashMap::default(),
+            wake: None,
             dependencies: FastHashMap::default(),
             focus_scopes: FastHashMap::default(),
             #[cfg(feature = "devtools")]
@@ -231,80 +234,42 @@ impl ReactiveQueue {
             false
         }
     }
+    pub(crate) fn install_wake(&mut self, wake: impl Fn() + 'static) {
+        self.wake = Some(Rc::new(wake));
+    }
+    /// Queues a node, and wakes the host if nothing was waiting before.
     pub(crate) fn enqueue_node(
-        &mut self,
+        queue: &Rc<RefCell<Self>>,
         id: ReactiveNodeId,
         node: Weak<dyn ReactiveNode>,
-    ) -> bool {
-        self.register_node(id, node);
-        self.enqueue_registered_node(id)
-    }
-    fn enqueue_registered_node(&mut self, id: ReactiveNodeId) -> bool {
-        if self.queued_nodes.insert(id) {
-            self.node_order.push_back(id);
-            true
-        } else {
-            false
+    ) {
+        let wake = {
+            let mut queue = queue.borrow_mut();
+            let idle = !queue.has_work();
+            queue.register_node(id, node);
+            if queue.queued_nodes.insert(id) {
+                queue.node_order.push_back(id);
+            }
+            queue.wake.clone().filter(|_| idle)
+        };
+        if let Some(wake) = wake {
+            wake();
         }
     }
     pub(crate) fn register_node(&mut self, id: ReactiveNodeId, node: Weak<dyn ReactiveNode>) {
-        match self.nodes.entry(id) {
-            Entry::Occupied(mut entry) => {
-                // Dependency subscriptions and invalidations refresh the weak
-                // pointer without changing the effect's retained owner.
-                entry.get_mut().node = node;
-            }
-            Entry::Vacant(entry) => {
-                entry.insert(RegisteredNode { node, owner: None });
-            }
+        self.nodes.insert(id, node);
+        // A builder can create a memo each time it runs.
+        if self.nodes.len() > self.sweep_nodes_at {
+            self.nodes.retain(|_, node| node.strong_count() > 0);
+            self.sweep_nodes_at = (self.nodes.len() * 2).max(Self::MIN_SWEPT_NODES);
         }
     }
-    pub(crate) fn enqueue_owned_node(
-        &mut self,
-        id: ReactiveNodeId,
-        node: Weak<dyn ReactiveNode>,
-        owner: Option<ElementId>,
-    ) -> bool {
-        let previous = match self.nodes.entry(id) {
-            Entry::Occupied(mut entry) => {
-                let entry = entry.get_mut();
-                entry.node = node;
-                std::mem::replace(&mut entry.owner, owner)
-            }
-            Entry::Vacant(entry) => {
-                entry.insert(RegisteredNode { node, owner });
-                None
-            }
-        };
-        if previous != owner {
-            if let Some(previous) = previous
-                && let Entry::Occupied(mut entry) = self.owned_nodes.entry(previous)
-            {
-                let nodes = entry.get_mut();
-                if nodes.first == id {
-                    if let Some(first) = nodes.additional.pop() {
-                        nodes.first = first;
-                    } else {
-                        entry.remove();
-                    }
-                } else if let Some(index) = nodes.additional.iter().position(|node| *node == id) {
-                    nodes.additional.swap_remove(index);
-                }
-            }
-            if let Some(owner) = owner {
-                // The registry owner makes this insertion unique.
-                match self.owned_nodes.entry(owner) {
-                    Entry::Occupied(mut entry) => entry.get_mut().additional.push(id),
-                    Entry::Vacant(entry) => {
-                        entry.insert(OwnedNodes {
-                            first: id,
-                            additional: Vec::new(),
-                        });
-                    }
-                }
-            }
+    /// Notes that `element` keeps the effect `id` mounted.
+    pub(crate) fn own_node(&mut self, element: ElementId, id: ReactiveNodeId) {
+        let owned = self.owned_nodes.entry(element).or_default();
+        if !owned.contains(&id) {
+            owned.push(id);
         }
-        self.enqueue_registered_node(id)
     }
     #[cfg(feature = "devtools")]
     pub(crate) fn note_cause(&mut self, id: ElementId, cause: InvalidationCause) {
@@ -324,12 +289,14 @@ impl ReactiveQueue {
         self.queued.remove(&id);
         Some(id)
     }
-    pub(crate) fn take_node(&mut self) -> Option<(ReactiveRootId, Weak<dyn ReactiveNode>)> {
-        let id = self.node_order.pop_front()?;
-        self.queued_nodes.remove(&id);
-        self.nodes
-            .get(&id)
-            .map(|entry| (self.root, entry.node.clone()))
+    pub(crate) fn take_node(&mut self) -> Option<(ReactiveRootId, Rc<dyn ReactiveNode>)> {
+        while let Some(id) = self.node_order.pop_front() {
+            self.queued_nodes.remove(&id);
+            if let Some(node) = self.nodes.get(&id).and_then(Weak::upgrade) {
+                return Some((self.root, node));
+            }
+        }
+        None
     }
     pub(crate) fn has_work(&self) -> bool {
         !self.queued.is_empty() || !self.queued_nodes.is_empty()
@@ -358,20 +325,11 @@ impl ReactiveQueue {
     pub(crate) fn forget(&mut self, id: ElementId) {
         self.refresh(id);
         if let Some(owned) = remove_rare(&mut self.owned_nodes, &id) {
-            for node_id in std::iter::once(owned.first).chain(owned.additional) {
-                let node = self.nodes.get_mut(&node_id).and_then(|entry| {
-                    // The owner group is gone even if the live effect moved
-                    // to another runtime or has already been dropped.
-                    if entry.owner == Some(id) {
-                        entry.owner = None;
-                    }
-                    entry.node.upgrade()
-                });
-                // An effect can move to another runtime or be explicitly
-                // disposed after registration. Revalidate its live binding
-                // before disposing it, as the previous full scan did.
-                if let Some(node) = node
-                    && node.owns_element(self.root, id)
+            for node_id in owned {
+                // The effect may have been dropped, disposed or mounted in
+                // another runtime since.
+                if let Some(node) = self.nodes.get(&node_id).and_then(Weak::upgrade)
+                    && node.release_owner(self.root, id)
                 {
                     node.dispose(self.root);
                     self.nodes.remove(&node_id);
@@ -395,11 +353,7 @@ impl ReactiveQueue {
         self.focus_scopes.clear();
         self.queued.clear();
         self.order.clear();
-        let nodes: Vec<_> = self
-            .nodes
-            .values()
-            .filter_map(|entry| entry.node.upgrade())
-            .collect();
+        let nodes: Vec<_> = self.nodes.values().filter_map(Weak::upgrade).collect();
         self.queued_nodes.clear();
         self.node_order.clear();
         self.nodes.clear();

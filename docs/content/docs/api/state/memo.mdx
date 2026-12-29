@@ -49,5 +49,9 @@ get the caching.
 
 Inside a build, read with `doubled.get()` as the runnable program above does.
 
+Caching works the same in the root builder and in builders nested below it. A
+memo caches for as long as you keep it: create it once outside the builder that
+reads it, since a memo created inside a builder starts over with each build.
+
 Related: [`Signal`](/docs/api/state/signal),
 [`Effect`](/docs/api/state/effect).

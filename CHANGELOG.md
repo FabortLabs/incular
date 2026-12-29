@@ -11,6 +11,11 @@ a version and date when publishing.
   it. `store.get()` and `store.set(state)` copy and replace all of it. The
   derive lives in the new `incular-macros` crate.
 - `Signal::with` reads a signal by reference, without a clone.
+- `Memo`, `Effect` and `Action` work in builders nested below the application
+  root, such as `Builder`. Before, a memo read only there was not cached and
+  its builder rebuilt even when the result stayed the same, `Effect::mount`
+  did nothing, and an action could not be dispatched. An effect that several
+  builders mount now ends with the last of them instead of the first.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.
