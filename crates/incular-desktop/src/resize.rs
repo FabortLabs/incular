@@ -1,6 +1,10 @@
-//! Win32 can composite the new client rectangle as soon as WM_SIZE returns.
-//! Share one deadline across older frames, the new frame and DWM. Never pump
-//! native events or run the application's command queue while waiting.
+//! Win32 can composite a new window rectangle as soon as it applies, so its
+//! frame has to be there by then. The Windows backend announces a size before
+//! it applies: draw it, and leave it held at the surface's `PresentGate`. A
+//! size that comes without an announcement is drawn and presented before the
+//! handler returns. Share one deadline across older frames, the new frame and
+//! DWM. Never pump native events or run the application's command queue while
+//! waiting.
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::IncularWindowEvent;
@@ -80,10 +84,6 @@ impl DesktopHost {
                 if let Some(gate) = &gate {
                     gate.arm();
                 }
-                let t0 = Instant::now();
-                for (switch, ms) in [('s', 4), ('S', 8), ('L', 30)] {
-                    while rz(switch) && t0.elapsed() < Duration::from_millis(ms) {}
-                }
                 self.route_window_event(native_id, IncularWindowEvent::redraw_requested(id));
                 let presented = self.redraw_window(target, id);
                 if let Some(gate) = gate {
@@ -128,13 +128,6 @@ impl DesktopHost {
         }
         Some(presented)
     }
-}
-
-// TEMPORARY: experiment switches, removed before review.
-fn rz(c: char) -> bool {
-    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| std::env::var("INCULAR_RZ").unwrap_or_default())
-        .contains(c)
 }
 
 #[cfg(test)]

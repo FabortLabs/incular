@@ -7,7 +7,7 @@ on:
         default: ''
       apps:
         description: base, flutter, or new with switches (new-map)
-        default: 'base flutter new- new-s new-S new-L'
+        default: 'base flutter new-'
       trials:
         default: '4'
       modes:

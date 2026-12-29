@@ -44,5 +44,5 @@ print("QA_RESULT " + json.dumps(result), flush=True)
 # About the film alone, never about how many frames were wrong.
 # BitBlt itself waits for the desktop, so every film runs a little slow. One
 # with a coarse timer runs at 32 frames a second.
-if result["fps"] < 45 or gaps.max() > 100 or changes < 10:
+if result["fps"] < 40 or gaps.max() > 100 or changes < 10:
     sys.exit("rejected: the film is too slow or shows no resizing")

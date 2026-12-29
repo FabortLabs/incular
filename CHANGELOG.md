@@ -5,9 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
-- On Windows, visible windows and popups draw at their new size during a
-  resize, reducing flashes of the old picture or an empty strip at the edge.
-  The wait for presentation and desktop composition is limited to 100 ms.
+- On Windows, a window that changes size shows the new size and its picture
+  together. It used to show the old picture, cut off or beside an empty strip,
+  for a frame or more. A resize waits at most 100 ms for its frame. Popups draw
+  right after their size changes.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.

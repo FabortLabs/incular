@@ -113,6 +113,33 @@ fn a_resize_wait_settles_the_frame_at_the_latest_requested_size() {
 }
 
 #[test]
+fn an_armed_gate_holds_a_drawn_frame_until_its_size_applies() {
+    let Some(gpu) = renderer("held resize") else {
+        return;
+    };
+    let mut application = application();
+    let (mut compositor, wakes) = compositor();
+    let mut surface =
+        HostSurface::threaded(application.primary_window(), gpu, metrics(), &compositor);
+    let gate = surface.present_gate().expect("a threaded surface").clone();
+    let _ = surface.resize_on_present(PhysicalSize::new(12, 8), 1.);
+    gate.arm();
+    let _ = surface.present(&mut application, DisplayList::default());
+    assert!(gate.wait_until_holding(std::time::Instant::now() + TIMEOUT));
+    assert!(compositor.take_completion().is_none());
+    gate.open();
+    let completion = compositor
+        .wait_for_completion(std::time::Instant::now() + TIMEOUT)
+        .expect("the held frame was presented");
+    assert!(matches!(
+        surface.settle(&mut application, completion),
+        PresentOutcome::Presented { .. }
+    ));
+    drop(surface);
+    finish(compositor, wakes);
+}
+
+#[test]
 fn an_expired_resize_wait_leaves_completions_for_the_normal_drain() {
     use std::time::Instant;
 
