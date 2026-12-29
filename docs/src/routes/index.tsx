@@ -4,7 +4,7 @@ import { LandingPage } from "@/components/landing-page";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Incular — Native apps. Unbound ideas." },
+      { title: "Incular: native apps, written in Rust" },
       {
         name: "description",
         content:

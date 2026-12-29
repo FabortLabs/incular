@@ -14,6 +14,8 @@
     "format": "biome format --write"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "6.0.1",
+    "@fontsource-variable/national-park": "6.0.1",
     "@tanstack/react-router": "1.170.38",
     "@tanstack/react-router-devtools": "1.167.2",
     "@tanstack/react-start": "1.168.56",

@@ -5,10 +5,14 @@ on:
     branches: [master]
     paths:
       - 'docs/**'
+      - 'examples/counter/**'
+      - 'examples/issue_tracker/**'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
       - 'docs/**'
+      - 'examples/counter/**'
+      - 'examples/issue_tracker/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -38,8 +42,31 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run types:check
+      - name: Install Rust target
+        run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: docs-apps
+          cache-bin: false
+      - name: Install wasm-bindgen
+        working-directory: .
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          # A lockfile update can land before the new release checksum does.
+          if [ "$version" != 0.2.126 ]; then
+            cargo install wasm-bindgen-cli --version "=$version" --locked
+            exit 0
+          fi
+          release="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$release.tar.gz"
+          echo "064948d58e2d6c0a745216477a639ba696216d6309aaa902939d1b865b1d869d  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" --strip-components=1 "$release/wasm-bindgen"
+      - name: Build the apps on the landing page
+        run: scripts/build-apps.sh
       - run: npm run build
-      - run: npm run check:static
+      - run: npm run check:static -- --apps
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs/.output/public
