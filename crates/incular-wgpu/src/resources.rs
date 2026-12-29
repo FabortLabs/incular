@@ -1540,7 +1540,16 @@ impl SharedGpuContext {
         {
             required_features |= wgpu::Features::TIMESTAMP_QUERY;
         }
-        // Costs nothing until an application imports a texture.
+        // Cost nothing until an application imports a texture: frames of
+        // cameras and decoders in one two-plane texture, and their 10-bit
+        // samples.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            required_features |= adapter_features
+                & (wgpu::Features::TEXTURE_FORMAT_NV12
+                    | wgpu::Features::TEXTURE_FORMAT_P010
+                    | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM);
+        }
         #[cfg(target_os = "linux")]
         {
             required_features |= adapter_features & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;

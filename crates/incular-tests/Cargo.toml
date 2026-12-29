@@ -232,8 +232,8 @@ objc2 = { workspace = true }
 
 # `incular-wgpu`'s external texture tests export memory as other programs do.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-core-foundation = { workspace = true, features = ["CFDictionary", "CFNumber"] }
-objc2-io-surface = { workspace = true, features = ["objc2-core-foundation"] }
+objc2-core-foundation = { workspace = true, features = ["CFArray", "CFDictionary", "CFNumber"] }
+objc2-io-surface = { workspace = true, features = ["IOSurfaceTypes", "bitflags", "libc", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = { workspace = true }

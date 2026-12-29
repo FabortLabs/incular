@@ -106,9 +106,10 @@ pub use diagnostics::{
     SurfaceAcquisitionStatus, unsupported_effect,
 };
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
-pub use external_texture::DmaBuf;
+pub use external_texture::{DmaBuf, DmaBufPlane};
 pub use external_texture::{
-    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, external_texture,
+    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, YuvColor, YuvLayout,
+    YuvMatrix, YuvPlane, YuvRange, external_texture,
 };
 pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
 pub use glyph_rasterizer::GlyphHinting;
