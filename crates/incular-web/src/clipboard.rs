@@ -14,7 +14,9 @@
 //!   A pasted image is decoded first, which delays the replay until it is.
 //!
 //! `incular_platform::clipboard` has no use for the buffer: its reads and
-//! writes are futures, so they go to the browser's own.
+//! writes are futures, so they go to the browser's own. Only a read made by
+//! the application's own handler of Ctrl/Cmd+V is answered with what the
+//! `paste` event carried, for which no browser asks the user.
 //!
 //! URI lists, files and custom formats are reported unsupported.
 
@@ -53,6 +55,8 @@ const FORMATS: [TransferFormat; 3] = [
 thread_local! {
     static BUFFER: RefCell<Option<DataTransfer>> = const { RefCell::new(None) };
     static PENDING_PASTE: RefCell<Option<Chord>> = const { RefCell::new(None) };
+    /// What the `paste` event carried, while its chord is being handled.
+    static PASTED: RefCell<Option<DataTransfer>> = const { RefCell::new(None) };
     /// Keeps refused system writes out of the console as unhandled rejections.
     static IGNORE_REJECTION: Closure<dyn FnMut(JsValue)> = Closure::new(|_| {});
 }
@@ -331,6 +335,13 @@ pub(crate) fn install_device_clipboard() {
     install_host(|request| match request {
         ClipboardRequest::Capabilities { reply } => reply.send(Ok(device_capabilities())),
         ClipboardRequest::ReadText { reply } => {
+            if let Some(pasted) = PASTED.with_borrow(Clone::clone) {
+                let text = pasted.plain_text_value().map_err(ClipboardError::from);
+                return reply.send(
+                    text.map(|text| text.map(|text| text.to_string()))
+                        .map_err(DeviceError::from),
+                );
+            }
             let attempt = Attempt::start("clipboard-read", |clipboard| Some(clipboard.read_text()));
             spawn_local(async move {
                 let text = attempt.finish().await.map(|text| text.as_string());
@@ -353,6 +364,9 @@ pub(crate) fn install_device_clipboard() {
                 .collect();
             if formats.is_empty() {
                 return reply.send(Err(DeviceError::Unsupported));
+            }
+            if let Some(pasted) = PASTED.with_borrow(Clone::clone) {
+                return reply.send(Ok(pasted.filtered(&request)));
             }
             let attempt = Attempt::start("clipboard-read", |clipboard| {
                 has(clipboard, "read").then(|| clipboard.read())
@@ -643,27 +657,36 @@ fn take_paste(event: web_sys::ClipboardEvent) {
         .find(|item| item.kind() == "file" && item.type_().starts_with("image/"))
         .and_then(|item| item.get_as_file().ok().flatten());
     let Some(image) = image else {
-        contents.store();
-        chord.replay();
+        chord.replay_paste(contents);
         return;
     };
     spawn_local(async move {
         contents.image = decode_image(image.into()).await;
-        contents.store();
-        chord.replay();
+        chord.replay_paste(contents);
     });
 }
 
-impl Contents {
-    /// Replaces the buffer with pasted contents; an empty paste keeps it.
-    fn store(self) {
-        if let Some(transfer) = self.into_transfer() {
-            BUFFER.set(Some(transfer));
+impl Chord {
+    /// Replays the chord with `contents` as the clipboard. An empty paste
+    /// keeps the buffer.
+    fn replay_paste(self, contents: Contents) {
+        let pasted = contents.into_transfer();
+        if pasted.is_some() {
+            BUFFER.set(pasted.clone());
+        }
+        PASTED.set(Some(pasted.unwrap_or_default()));
+        self.replay();
+        // Futures that the application starts in its handler run as
+        // microtasks, which all come before a timer.
+        let done = Closure::once_into_js(|| PASTED.set(None));
+        let timer = web_sys::window().map(|window| {
+            window.set_timeout_with_callback_and_timeout_and_arguments_0(done.unchecked_ref(), 0)
+        });
+        if !matches!(timer, Some(Ok(_))) {
+            PASTED.set(None);
         }
     }
-}
 
-impl Chord {
     fn replay(self) {
         for kind in ["keydown", "keyup"] {
             let init = web_sys::KeyboardEventInit::new();

@@ -113,6 +113,8 @@ pub async fn watch() -> Result<(), DeviceError> {
 - **Browsers** may ask the user before a read, or show a small paste button. A
   refusal is `DeviceError::PermissionDenied`, and a call outside a click handler
   `NeedsUserGesture`.
+  A read made while the app handles Ctrl/Cmd+V needs no consent: it gets what
+  the user pasted.
 - **iOS** asks before the app reads what another one copied. After a refusal the
   clipboard reads as empty.
 - **Android** shows a notice at each read, and lets only the app in front read.
