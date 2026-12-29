@@ -1,7 +1,39 @@
 @import "tailwindcss";
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
+@import "@fontsource-variable/national-park";
+@import "@fontsource-variable/jetbrains-mono";
 @import "./landing.css";
+
+:root {
+  --font-sans: "National Park Variable", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+/* The documentation has the paper and ink of the landing page. */
+:root {
+  --color-fd-background: #f7f5f1;
+  --color-fd-foreground: #0b0b0b;
+  --color-fd-card: #f0eee9;
+  --color-fd-muted: #eeebe5;
+  --color-fd-muted-foreground: #5c5953;
+  --color-fd-secondary: #eae7e0;
+  --color-fd-accent: #e5e1d9;
+  --color-fd-border: #dcd8cf;
+  --color-fd-primary: #0b0b0b;
+}
+
+.dark {
+  --color-fd-background: #0f0e0e;
+  --color-fd-foreground: #f0eee9;
+  --color-fd-card: #181616;
+  --color-fd-muted: #1b1919;
+  --color-fd-muted-foreground: #b3afa8;
+  --color-fd-secondary: #211f1e;
+  --color-fd-accent: #2a2726;
+  --color-fd-border: #2e2b29;
+  --color-fd-primary: #f0eee9;
+}
 
 html {
   scrollbar-gutter: stable;
