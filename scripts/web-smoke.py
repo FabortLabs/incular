@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,7 +106,10 @@ def main():
     parser.add_argument("--lose-gpu", action="store_true", help="take the GPU context away and expect it to recover")
     parser.add_argument("--headed", action="store_true", help="show the browser window")
     parser.add_argument("--out", default=str(ROOT / "target" / "web-smoke"), help="pages and screenshots")
+    parser.add_argument("--jobs", type=int, default=1, help="independent headless browsers")
     args = parser.parse_args()
+    if args.jobs < 1 or (args.jobs > 1 and args.headed):
+        parser.error("--jobs must be positive and parallel runs require headless Chrome")
 
     out = Path(args.out)
     names = build(args.profile, args.examples, out)
@@ -114,10 +118,14 @@ def main():
     server, port = serve(out)
     failures = []
     report = []
-    try:
+
+    # Each browser owns its profile, DevTools socket and event stream. Only
+    # the read-only HTTP server is shared. Each example has one output writer.
+    def check_pages(examples):
+        results = []
         with Chrome(browser, args.headed, args.software) as chrome:
             for backend in backends:
-                for name in names:
+                for name in examples:
                     result = chrome.check(f"http://127.0.0.1:{port}/{name}/", backend, args.settle, args.lose_gpu)
                     (out / name / f"{backend}.png").write_bytes(result["screenshot"])
                     problems = result["problems"]
@@ -125,8 +133,17 @@ def main():
                     print(f"{backend:7} {name:32} frames={result['frames']:<5} {status}", flush=True)
                     # GitHub cuts long annotations; keep one short line each.
                     summary = status.splitlines()[0][:200]
-                    report.append(f"{backend} {name}: {summary} (frames={result['frames']})")
-                    if problems:
+                    results.append((backend, name, summary, result["frames"], bool(problems)))
+        return results
+
+    try:
+        jobs = min(args.jobs, len(names))
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            groups = pool.map(check_pages, (names[i::jobs] for i in range(jobs)))
+            for group in groups:
+                for backend, name, summary, frames, failed in group:
+                    report.append(f"{backend} {name}: {summary} (frames={frames})")
+                    if failed:
                         failures.append(f"{backend}/{name}")
     except Exception as error:
         report.append(f"aborted: {error!r}")
