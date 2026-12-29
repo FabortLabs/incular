@@ -249,7 +249,7 @@ pub(crate) fn build_connection(shared: Shared, bridge: ClientBridge, tick: Signa
         SizedBox::new().width(760.).child(column([
             gap(1., 12.),
             Row::new([
-                crate::logo::mark(44., crate::logo::BRAND_VIOLET),
+                crate::logo::mark(44., text_primary()),
                 gap(16., 1.),
                 Expanded::new(column([
                     heading("Connect to an application", 20.),

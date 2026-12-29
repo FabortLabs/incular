@@ -1,4 +1,5 @@
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
+import { Logo } from "@/components/logo";
 import { appName, gitConfig } from "./shared";
 
 export function baseOptions(): BaseLayoutProps {
@@ -7,11 +8,7 @@ export function baseOptions(): BaseLayoutProps {
       // JSX supported
       title: (
         <>
-          <img
-            src={`${import.meta.env.BASE_URL}incular.svg`}
-            alt="Incular logo"
-            className="size-6"
-          />
+          <Logo className="size-6" />
           {appName}
         </>
       ),

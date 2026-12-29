@@ -16,6 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Logo } from "@/components/logo";
 import { baseOptions } from "@/lib/layout.shared";
 import { gitConfig } from "@/lib/shared";
 
@@ -613,7 +614,7 @@ export function LandingPage() {
 
         <footer className="landing-footer landing-container">
           <div className="landing-footer-brand">
-            <img src={`${import.meta.env.BASE_URL}incular.svg`} alt="" />
+            <Logo className="landing-footer-logo" />
             <span>Incular</span>
             <span className="landing-footer-tagline">
               Rust at heart. Native by nature.

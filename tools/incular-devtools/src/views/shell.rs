@@ -503,10 +503,10 @@ fn build_sidebar(data: &ShellData, height: f32, collapsed: bool) -> Widget {
             Padding::new(
                 EdgeInsets::symmetric(if collapsed { 0. } else { 18. }, 0.),
                 if collapsed {
-                    crate::logo::mark(24., crate::logo::BRAND_VIOLET)
+                    crate::logo::mark(24., text_primary())
                 } else {
                     hrow([
-                        crate::logo::mark(24., crate::logo::BRAND_VIOLET),
+                        crate::logo::mark(24., text_primary()),
                         gap(10., 1.),
                         column([
                             strong("Incular", 14., text_primary()),

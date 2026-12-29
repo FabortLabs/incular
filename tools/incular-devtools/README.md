@@ -124,12 +124,12 @@ than outlines. It opens directly on the widget inspector.
 
 ## Themes and shortcuts
 
-The accent is the Incular brand violet in both themes (success states stay
+The accent is violet in both themes (success states stay
 green). Hover is a subtle translucent overlay, pressed a darker one, and
 keyboard focus draws a ring; all come from the palette, never literals. The
-header mark is the native Incular logo (also the window icon). The header
-button switches between the dark and light themes (labelled with
-the theme it switches to). Start in a theme with
+header mark is the native Incular logo in the text color; on a dark tile it is
+the window icon. The header button switches between the dark and light themes
+(labelled with the theme it switches to). Start in a theme with
 `INCULAR_DEVTOOLS_THEME=light|dark`; dark is the default. Both palettes are
 contrast-checked (text at least 4.5:1, accents at least 3:1).
 
