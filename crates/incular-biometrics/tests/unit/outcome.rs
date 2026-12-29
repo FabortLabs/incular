@@ -3,7 +3,8 @@
 use crate::{
     BiometricError,
     outcome::{
-        REFUSED, Scan, android_error, apple_error, fprintd_error, fprintd_scan, windows_result,
+        REFUSED, Scan, android_error, apple_error, fprintd_error, fprintd_scan, is_user_verified,
+        webauthn_error, windows_result,
     },
 };
 use incular_platform::device::DeviceError;
@@ -99,4 +100,29 @@ fn a_missing_fprintd_is_a_missing_sensor() {
         BiometricError::NotEnrolled
     );
     assert!(is_platform(&read("net.reactivated.Fprint.Error.Internal")));
+}
+
+#[test]
+fn a_browser_must_say_that_the_device_checked_its_user() {
+    let data = |flags| {
+        let mut data = vec![0xff; 32];
+        data.push(flags);
+        data.extend([0xff; 4]);
+        data
+    };
+    assert!(is_user_verified(&data(0b101)));
+    // Somebody touched it.
+    assert!(!is_user_verified(&data(0b001)));
+    assert!(!is_user_verified(&data(0)));
+    assert!(!is_user_verified(&[0xff; 32]));
+    assert!(!is_user_verified(&[]));
+
+    let read = |name| webauthn_error(name, "text".into());
+    assert_eq!(read("NotAllowedError"), BiometricError::Cancelled);
+    assert_eq!(read("ConstraintError"), BiometricError::NotEnrolled);
+    assert_eq!(
+        read("SecurityError"),
+        BiometricError::Device(DeviceError::Unsupported)
+    );
+    assert!(is_platform(&read("UnknownError")));
 }

@@ -35,6 +35,7 @@ async fn status(permission: Permission) -> StatusResult {
         Permission::Microphone => "microphone",
         Permission::Location => "geolocation",
         Permission::Notifications => return notification_status(),
+        Permission::Biometrics => return Ok(PermissionStatus::NotRequired),
         _ => return Err(DeviceError::Unsupported),
     };
     let navigator = secure_navigator()?;

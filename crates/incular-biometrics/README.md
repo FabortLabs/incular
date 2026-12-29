@@ -3,11 +3,11 @@
 | Contract | Status |
 | --- | --- |
 | Ownership | Fingerprint and face checks by the system, with fakes for tests. |
-| Support | Android 8.0+ (biometrics alone from 9), iOS, macOS, Windows Hello and Linux with fprintd. Unsupported on the web. |
+| Support | Android 8.0+ (biometrics alone from 9), iOS, macOS, Windows Hello and Linux with fprintd. The web through passkeys, over HTTPS. |
 | API class | application; reached as `incular::biometrics`. |
 
 Checks that the device's owner is there, by fingerprint or face, with one call
-on Android, iOS, macOS, Windows and Linux. Apps reach it as
+on Android, iOS, macOS, Windows, Linux and the web. Apps reach it as
 `incular::biometrics` with the `biometrics` feature of `incular`.
 
 ```rust
@@ -30,10 +30,10 @@ anyone past. Dropping the returned `Verification` closes the prompt.
 | iOS, macOS | `LAContext` | passcode or password |
 | Windows | Windows Hello, over the app's window | PIN, always |
 | Linux | fprintd, without a prompt of its own | nothing |
-| Web | `Unsupported` | |
+| Web | WebAuthn, with a passkey made at the first check | PIN, always |
 
-`VerifyOptions::biometrics_only` refuses the third column. Windows answers
-`Unsupported` to it.
+`VerifyOptions::biometrics_only` refuses the third column. Windows and the web
+answer `Unsupported` to it.
 
 This guards a screen. It does not protect a secret: that takes a key which the
 system releases only after the check.
@@ -45,6 +45,10 @@ system releases only after the check.
 - `outcome` says what each system's codes mean. It compiles on every host for
   the tests in `tests/unit`.
 - `android/` is the Kotlin half, which `cargo incular` adds to the app.
+
+The web half believes the browser, as the others believe their system. It checks
+the "user verified" flag of the answer and drops the signature, which only a
+server could use. Chromium's DevTools have a virtual authenticator to try it.
 
 To try the Linux half without a reader, run fprintd with libfprint's virtual
 device (`FP_VIRTUAL_DEVICE=<socket>`).

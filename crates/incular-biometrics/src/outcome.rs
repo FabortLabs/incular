@@ -4,15 +4,22 @@
 #![cfg_attr(test, allow(dead_code))]
 
 use crate::BiometricError;
-use incular_platform::{device::DeviceError, permissions::Permission};
+use incular_platform::device::DeviceError;
 
 /// The user or an administrator does not let the app use the sensor.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg(any(
+    target_os = "ios",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "windows",
+    test
+))]
 pub(crate) const REFUSED: BiometricError = BiometricError::Device(DeviceError::PermissionDenied {
-    permission: Permission::Biometrics,
+    permission: incular_platform::permissions::Permission::Biometrics,
     can_ask_again: false,
 });
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 const UNAVAILABLE: BiometricError = BiometricError::Device(DeviceError::Unavailable);
 
 /// `BiometricPrompt.BIOMETRIC_ERROR_*`.
@@ -107,6 +114,32 @@ pub(crate) fn fprintd_error(name: &str, message: String) -> BiometricError {
         _ if name.starts_with("org.freedesktop.DBus.Error.Spawn.") => UNAVAILABLE,
         _ => platform(0, format!("{name}: {message}")),
     }
+}
+
+/// The name of a `DOMException` that WebAuthn throws.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn webauthn_error(name: &str, message: String) -> BiometricError {
+    match name {
+        // Browsers do not tell a closed prompt from most other failures.
+        "NotAllowedError" | "AbortError" | "TimeoutError" => BiometricError::Cancelled,
+        // Nothing on this device checks its user.
+        "ConstraintError" => BiometricError::NotEnrolled,
+        // An address without a name, such as 192.168.0.2, or a device without
+        // the usual keys.
+        "SecurityError" | "NotSupportedError" => DeviceError::Unsupported.into(),
+        _ => platform(0, format!("{name}: {message}")),
+    }
+}
+
+/// Whether the browser's authenticator data says that the device checked its
+/// user, not only that somebody touched it.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn is_user_verified(data: &[u8]) -> bool {
+    // After the hash of the site's name.
+    const FLAGS: usize = 32;
+    const USER_VERIFIED: u8 = 1 << 2;
+    data.get(FLAGS)
+        .is_some_and(|flags| flags & USER_VERIFIED != 0)
 }
 
 fn platform(code: i64, message: String) -> BiometricError {

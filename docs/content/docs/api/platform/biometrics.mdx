@@ -1,6 +1,6 @@
 ---
 title: Biometrics
-description: Check the user by fingerprint or face on every platform that can.
+description: Check the user by fingerprint or face on every platform.
 icon: Fingerprint
 ---
 
@@ -25,7 +25,7 @@ fn main() {
         let label = match unlock.state() {
             ActionState::Idle => "Unlock",
             // Linux has no prompt of its own.
-            ActionState::Loading => "Touch the fingerprint reader",
+            ActionState::Loading => "Waiting for your finger or face",
             ActionState::Ready(_) => "Dear diary",
             ActionState::Error(ActionError::Operation(BiometricError::NotEnrolled)) => {
                 "Set up a fingerprint first"
@@ -47,11 +47,13 @@ fn main() {
 }
 ```
 
-In async code, `verify(reason).await?` is enough: everything but a recognized
+Call it in the click handler, because browsers open their prompt only then. In
+async code, `verify(reason).await?` is enough: everything but a recognized
 user is an error, a closed prompt too. Dropping the future closes the prompt.
 
 This guards a screen, not a secret. Someone who controls the device can skip
-it, so do not let it stand for a key or a login on a server.
+it, in a browser with its developer tools, so do not let it stand for a key or
+a login on a server.
 
 ## The PIN
 
@@ -86,11 +88,16 @@ pub async fn confirm_payment() -> Result<(), BiometricError> {
 | iOS, macOS | Face ID or Touch ID, then the passcode or password | yes |
 | Windows | Windows Hello, which always takes the PIN too | `Unsupported` |
 | Linux | fprintd, by fingerprint only | yes, always |
-| Web | `Unsupported` | `Unsupported` |
+| Web | the browser's passkey prompt: Touch ID, Face ID, Windows Hello or the phone's sensor, or the PIN | `Unsupported` |
 
-- **Linux** has no prompt. Show the reason and a way to cancel yourself while you
-  wait, where `capabilities().system_prompt` is not supported.
-- **Browsers** have passkeys instead, which prove something only to a server.
+- **Linux** has no prompt, and **browsers** do not show your reason. Where
+  `capabilities().shows_reason` is not supported, show it yourself while you wait,
+  with a way to cancel.
+- **Browsers** ask only for a passkey, so the first check makes one for the site,
+  with a prompt that says so. Nothing leaves the page. It needs HTTPS or
+  `localhost`, and no login of the site uses this passkey, but the user can see it
+  among theirs. A password manager that holds the passkeys answers in place of the
+  device. Without HTTPS or passkeys the answer is `Unsupported`.
 - **iOS** asks once whether the app may use Face ID. After a refusal,
   `biometrics_only` answers `PermissionDenied`, and
   `permissions::open_settings(Permission::Biometrics)` leads to the switch.

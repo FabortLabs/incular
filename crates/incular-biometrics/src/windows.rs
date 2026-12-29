@@ -28,7 +28,7 @@ use windows_future::IAsyncOperation;
 pub(crate) const CAPABILITIES: BiometricCapabilities = BiometricCapabilities {
     verify: Supported,
     biometrics_only: Unsupported,
-    system_prompt: Supported,
+    shows_reason: Supported,
 };
 
 pub(crate) fn answer(request: BiometricRequest) {

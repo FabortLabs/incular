@@ -17,7 +17,7 @@ use zbus::{Connection, zvariant::OwnedObjectPath};
 pub(crate) const CAPABILITIES: BiometricCapabilities = BiometricCapabilities {
     verify: Supported,
     biometrics_only: Supported,
-    system_prompt: Unsupported,
+    shows_reason: Unsupported,
 };
 
 /// Wrong fingers before the check fails, as at the login screen.

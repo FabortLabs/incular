@@ -365,7 +365,7 @@
       "name": "incular-biometrics",
       "default_api_class": "application",
       "owner": "Fingerprint and face checks by the system, with fakes for tests.",
-      "support": "Android 8.0+ (biometrics alone from 9), iOS, macOS, Windows Hello and Linux with fprintd. Unsupported on the web.",
+      "support": "Android 8.0+ (biometrics alone from 9), iOS, macOS, Windows Hello and Linux with fprintd. The web through passkeys, over HTTPS.",
       "allowed_dependencies": [
         "incular-android",
         "incular-platform"

@@ -25,7 +25,7 @@ use std::{
 pub(crate) const CAPABILITIES: BiometricCapabilities = BiometricCapabilities {
     verify: Supported,
     biometrics_only: Supported,
-    system_prompt: Supported,
+    shows_reason: Supported,
 };
 
 thread_local! {

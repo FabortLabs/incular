@@ -20,19 +20,20 @@
 //!
 //! The functions need no context and may be called from any thread.
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
 mod outcome;
 #[cfg_attr(target_os = "android", path = "android.rs")]
 #[cfg_attr(any(target_os = "ios", target_os = "macos"), path = "apple.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "windows", path = "windows.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "web.rs")]
 #[cfg_attr(
     not(any(
         target_os = "android",
         target_os = "ios",
         target_os = "macos",
         target_os = "linux",
-        target_os = "windows"
+        target_os = "windows",
+        target_arch = "wasm32"
     )),
     path = "unsupported.rs"
 )]
@@ -78,8 +79,8 @@ pub enum BiometricError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum BiometricStatus {
-    /// The user has set up a fingerprint or face. Windows also says so when
-    /// there is only a PIN, since it does not tell them apart.
+    /// The user has set up a fingerprint or face. Windows and browsers
+    /// also say so when there is only a PIN, since they do not tell them apart.
     Ready,
     /// Only the device's PIN, pattern or password can be asked for now, which
     /// [`VerifyOptions::biometrics_only`] refuses.
@@ -104,12 +105,13 @@ impl BiometricStatus {
 pub struct BiometricCapabilities {
     /// [`verify`] works.
     pub verify: CapabilitySupport,
-    /// [`VerifyOptions::biometrics_only`] works. Windows always takes a PIN
-    /// too. Android needs version 9.
+    /// [`VerifyOptions::biometrics_only`] works. Windows and browsers always
+    /// take a PIN too. Android needs version 9.
     pub biometrics_only: CapabilitySupport,
-    /// The system shows the reason and a way to cancel. Linux does not: show
-    /// them yourself while you wait, and drop the [`Verification`] to cancel.
-    pub system_prompt: CapabilitySupport,
+    /// The system's prompt shows the reason. Browsers show only their own
+    /// text, and Linux has no prompt at all: show the reason yourself while you
+    /// wait there, with a way to cancel that drops the [`Verification`].
+    pub shows_reason: CapabilitySupport,
 }
 
 /// What this platform can do. Asks neither the device nor the user; see
@@ -160,6 +162,9 @@ impl VerifyOptions {
 /// Asks the user to show that they own the device: by fingerprint or face, or
 /// where the system offers it by the device's PIN, pattern or password.
 /// `reason` tells them what for.
+///
+/// Browsers want the call in a click handler. The first one there makes a
+/// passkey for the site, which is how a page can ask. They want HTTPS too.
 pub fn verify(reason: impl Into<String>) -> Verification {
     verify_with(VerifyOptions::new(reason))
 }
