@@ -167,7 +167,7 @@ impl From<Switch> for Widget {
             if let Some(callback) = value.on_changed.clone() {
                 root = root.on_checked_change(move |next| callback(next));
             }
-            let widget = root.build(&theme);
+            let widget = root.build_shared(theme);
             if value.autofocus {
                 incular_widgets::Focus::new(widget).autofocus(true).into()
             } else {

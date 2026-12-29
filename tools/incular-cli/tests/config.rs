@@ -79,7 +79,7 @@ fn full_file_is_read() {
     assert_eq!(config.ios.info["X"], PlistValue::Integer(3));
     assert_eq!(
         config.ios.info["Y"],
-        PlistValue::Array(vec!["a".to_owned()])
+        PlistValue::Array(vec![PlistValue::String("a".to_owned())])
     );
 }
 
@@ -139,6 +139,14 @@ fn invalid_values_are_rejected() {
         ("[android]\nabis = []", "android.abis"),
         ("[android]\nabis = [\"x86_64\", \"x86_64\"]", "android.abis"),
         (
+            "[android]\nsigning = { keystore = \"\", alias = \"a\" }",
+            "android.signing",
+        ),
+        (
+            "[network]\ncleartext-domains = [\"http://example.com\"]",
+            "network.cleartext-domains",
+        ),
+        (
             "[android]\npermissions = [\"CAMERA\"]",
             "android.permissions",
         ),
@@ -174,4 +182,12 @@ fn abi_names_round_trip() {
     }
     assert_eq!(Abi::from_name("mips"), None);
     assert_eq!(Abi::Arm64V8a.triple(), "aarch64-linux-android");
+}
+
+#[test]
+fn the_component_directory_is_a_rust_module() {
+    let message = error("[app]\nid = \"a.b\"\n[registry]\ndir = \"src/my-ui\"\n");
+    assert!(message.contains("registry.dir"), "{message}");
+    let message = error("[app]\nid = \"a.b\"\n[registry]\ntoken = \"x\"\n");
+    assert!(message.contains("token"), "{message}");
 }

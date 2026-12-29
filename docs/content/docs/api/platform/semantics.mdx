@@ -93,15 +93,16 @@ use incular::prelude::*;
 use incular::widgets::SemanticsAnnouncer;
 
 fn main() {
-    let app = Application::new(|cx| {
-        let announcer = SemanticsAnnouncer::of(cx);
-        Directionality::new(
-            TextDirection::Ltr,
-            GestureDetector::new(Text::new("Save")).on_tap(move || {
-                announcer.announce("Saved", TextDirection::Ltr, Assertiveness::Polite);
-            }),
-        )
-        .into()
+    let app = Application::new(|_cx| {
+        let save = Builder::new(|cx| {
+            let announcer = SemanticsAnnouncer::of(cx);
+            GestureDetector::new(Text::new("Save"))
+                .on_tap(move || {
+                    announcer.announce("Saved", TextDirection::Ltr, Assertiveness::Polite);
+                })
+                .into()
+        });
+        Directionality::new(TextDirection::Ltr, save).into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");

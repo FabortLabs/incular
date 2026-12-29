@@ -213,6 +213,7 @@ impl WidgetTree {
             measured_overlay_slots: FastHashMap::default(),
             transient_scratch: TransientScratch::default(),
             detached_overlay_compositor: None,
+            raised: Vec::new(),
             recursion_diagnostics: RecursionDiagnostics::new(),
             tracked: TrackedElements::default(),
             hosted_focus_nodes: None,
@@ -650,6 +651,7 @@ impl WidgetTree {
         &mut self,
         constraints: Constraints,
     ) -> Result<(), TreeError> {
+        self.tracked.all_popups_grafted = false;
         self.attach_overlay_portal_controllers()?;
         self.view_space_overlay_roots.clear();
         self.layout_overlay_popups.clear();
@@ -753,13 +755,21 @@ impl WidgetTree {
             }
         }
         for ordered in slots.values_mut() {
-            ordered.sort_by_cached_key(|&(_, popup)| {
+            ordered.sort_by_cached_key(|&(entry, popup)| {
                 let order = self
                     .transient_popup_marker(popup)
                     .and_then(|(_, marker)| marker.show_order);
-                (order, popup.0)
+                (entry, order, popup.0)
             });
         }
+        // Check live children once for this layout, before pointer events.
+        self.tracked.all_popups_grafted = !slots.is_empty()
+            && self.tracked.transient_portals.iter().all(|&id| {
+                self.shown_portal(id).is_none_or(|(_, _, _, popup)| {
+                    self.render_id(popup)
+                        .is_none_or(|render| self.popup_is_grafted(render))
+                })
+            });
         self.measured_overlay_slots = slots;
     }
 
@@ -1539,7 +1549,37 @@ impl WidgetTree {
                 }
             }
         }
+        self.mark_raised_partitions();
         order
+    }
+
+    /// Lifts the subtrees of raised tickers like open popups, and forgets
+    /// the ones that came to rest or were unmounted.
+    fn mark_raised_partitions(&mut self) {
+        let mut raised = std::mem::take(&mut self.raised);
+        raised.retain(|&id| {
+            let Some(node) = self
+                .render_id(id)
+                .and_then(|render| self.renders.get(render.0))
+            else {
+                return false;
+            };
+            let up = matches!(
+                node.object.kind(),
+                RenderKind::AnimationTicker { frame: Some(frame), .. } if frame.is_raised()
+            );
+            if up {
+                let layer = node.object.layers.root;
+                let partition = incular_rendering::SurfacePartitionId::from_parts(
+                    id.0.index(),
+                    id.0.generation(),
+                );
+                self.compositor
+                    .set_surface_partition(layer, Some(partition));
+            }
+            up
+        });
+        self.raised = raised;
     }
 
     fn ordered_in_view_portal(&self, id: ElementId) -> Option<&TransientPortalMarker> {
@@ -1813,10 +1853,36 @@ impl WidgetTree {
             .downcast_ref()
     }
 
-    fn transient_portal_entry(&self, id: ElementId) -> Option<TransientPortalEntry> {
+    /// A measured popup is already in its host stack's hit order.
+    #[inline]
+    pub(super) fn hit_test_portal_entries(&self) -> Vec<TransientPortalEntry> {
+        if self.tracked.transient_portals.is_empty() || self.tracked.all_popups_grafted {
+            return Vec::new();
+        }
+        // Preserve the shared show order when the overlay also has
+        // independent popups.
+        self.ordered_transient_portal_entries()
+    }
+
+    fn shown_portal(
+        &self,
+        id: ElementId,
+    ) -> Option<(&TransientPortalMarker, ElementId, ElementId, ElementId)> {
         let marker = self
             .transient_portal_marker(id)
             .filter(|marker| marker.show)?;
+        let element = self.elements.get(id.0)?;
+        // Environment scopes materialize one transparent child. The
+        // open OverlayPortal materializes a Stack beneath that scope.
+        let stack = *element.children.first()?;
+        let stack_element = self.elements.get(stack.0)?;
+        let anchor = *stack_element.children.get(marker.anchor_child_index)?;
+        let popup = *stack_element.children.get(marker.popup_child_index)?;
+        Some((marker, stack, anchor, popup))
+    }
+
+    fn transient_portal_entry(&self, id: ElementId) -> Option<TransientPortalEntry> {
+        let (marker, stack, anchor, popup) = self.shown_portal(id)?;
         let element = self.elements.get(id.0)?;
         let mut parent = element.parent;
         let mut transient_parent = None;
@@ -1843,12 +1909,6 @@ impl WidgetTree {
             }
             parent = ancestor_element.parent;
         }
-        // Environment scopes materialize one transparent child. The
-        // open OverlayPortal materializes a Stack beneath that scope.
-        let stack = *element.children.first()?;
-        let stack_element = self.elements.get(stack.0)?;
-        let anchor = *stack_element.children.get(marker.anchor_child_index)?;
-        let popup = *stack_element.children.get(marker.popup_child_index)?;
         Some((
             TransientSurfaceId::from_parts(id.0.index(), id.0.generation()),
             marker.clone(),
@@ -1859,16 +1919,7 @@ impl WidgetTree {
         ))
     }
 
-    pub(super) fn ordered_transient_portal_entries(
-        &self,
-    ) -> Vec<(
-        TransientSurfaceId,
-        TransientPortalMarker,
-        Option<TransientSurfaceId>,
-        ElementId,
-        ElementId,
-        ElementId,
-    )> {
+    pub(super) fn ordered_transient_portal_entries(&self) -> Vec<TransientPortalEntry> {
         let mut entries = self.transient_portal_entries();
         entries.retain(|(_, marker, _, _, _, _)| !marker.suspended_outside_viewport());
         if entries
@@ -2601,14 +2652,16 @@ impl WidgetTree {
         let mut parent = element.parent;
         while let Some(ancestor) = parent.and_then(|id| self.elements.get(id.0)) {
             if let Some(scope) = &ancestor.environment_override {
-                let kind = scope.value_type();
-                if element
-                    .build_context
-                    .observes_local_provider(&ancestor.build_context, kind)
-                    || element
-                        .render_context
-                        .observes_local_provider(&ancestor.render_context, kind)
-                {
+                let observed = scope.values().any(|value| {
+                    let kind = value.value_type();
+                    element
+                        .build_context
+                        .observes_local_provider(&ancestor.build_context, kind)
+                        || element
+                            .render_context
+                            .observes_local_provider(&ancestor.render_context, kind)
+                });
+                if observed {
                     dependencies.push(self.diagnostic_widget_identity(ancestor));
                 }
             }
@@ -4130,7 +4183,7 @@ impl WidgetTree {
             .and_then(|render| self.renders.get(render.0))
             .is_some_and(|render| {
                 render.object.layers.picture.is_some()
-                    || render.object.layers.clip().is_some()
+                    || render.object.layers.may_clip()
                     || render.object.layers.opacity().is_some()
                     || render.object.layers.blur().is_some()
                     || render.object.layers.shadow().is_some()
@@ -4474,26 +4527,4 @@ impl WidgetTree {
             _ => (None, None),
         }
     }
-}
-
-/// Widget key marking the performance-overlay mount point. Applications place
-/// a placeholder with this key; `Runtime::install_performance_overlay`
-/// (runtime crate) replaces it with the live overlay.
-pub const PERFORMANCE_OVERLAY_KEY: &str = "incular-performance-overlay";
-
-/// Mount-point placeholder for `Runtime::install_performance_overlay`
-/// (runtime crate). Place this anywhere in an application tree; installing
-/// swaps its contents for the live overlay while keeping the same top-level
-/// widget kind so the retained update path stays compatible.
-#[must_use]
-pub fn performance_overlay_placeholder() -> Widget {
-    performance_overlay_mount(Widget::box_(Size::ZERO, incular_core::Color::TRANSPARENT))
-}
-
-pub(crate) fn performance_overlay_mount(child: Widget) -> Widget {
-    // Keep the mount point itself non-interactive. The live overlay is
-    // diagnostic chrome and must never prevent application widgets beneath it
-    // from receiving pointer events.
-    Widget::ignore_pointer(true, Widget::repaint_boundary(child))
-        .with_key(Key::String(PERFORMANCE_OVERLAY_KEY.to_owned()))
 }

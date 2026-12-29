@@ -686,13 +686,19 @@ impl TextField {
             .unwrap_or_else(|| Border::new(theme.input.border_width, theme.colors.border));
         let multiline = self.max_lines.is_none_or(|lines| lines != 1);
 
-        // The editor has no inset of its own (Flutter's `EditableText`);
-        // the field keeps its 8 px text inset and 32 px minimum height.
+        // The editor has no inset of its own (Flutter's `EditableText`).
+        // The plain field keeps its 8 px text inset and 32 px minimum
+        // height; a decorator's content padding already insets the text.
+        let text_inset = if self.material_decoration.is_some() {
+            incular_config::EdgeInsets::symmetric(0., 8.)
+        } else {
+            incular_config::EdgeInsets::all(8.)
+        };
         let mut raw = RawEditableText::new(self.controller.clone())
             .center_single_line_vertically(true)
             .platform_tap_selection(true)
             .size(self.size)
-            .content_padding(incular_config::EdgeInsets::all(8.))
+            .content_padding(text_inset)
             .multiline(multiline)
             .min_lines(self.min_lines)
             .max_lines(self.max_lines)
@@ -787,6 +793,14 @@ impl TextField {
             if decoration.error_text.is_none() {
                 decoration.error_text = self.error_text.clone();
             }
+            // `_InputDecoratorDefaultsM3`: 12 px text, onSurfaceVariant or
+            // for errors the error color.
+            let small = |color| Some(TextStyle::new().font_size(12.).color(color));
+            let muted = theme.colors.foreground_muted;
+            decoration.label_style = decoration.label_style.or_else(|| small(muted));
+            decoration.helper_style = decoration.helper_style.or_else(|| small(muted));
+            decoration.counter_style = decoration.counter_style.or_else(|| small(muted));
+            decoration.error_style = decoration.error_style.or_else(|| small(theme.colors.error));
             InputDecorator::new(decoration, editor)
                 .focused(focus_node.has_focus())
                 .empty(self.controller.with_value(|value| value.text.is_empty()))

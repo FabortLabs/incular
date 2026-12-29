@@ -33,6 +33,37 @@ fn bench(c: &mut Criterion) {
         });
     }
 
+    // Adjacent highlighted tokens on a single line. Alternating colors
+    // prevent the single-style shortcut, even for the same typeface.
+    for (case, token, count) in [
+        ("highlight_ltr", "abc ", 4),
+        ("highlight_ltr", "abc ", 2048),
+        ("highlight_ltr", "abc ", 8192),
+        ("highlight_rtl", "אבג ", 2048),
+        ("highlight_bidi", "aאב ", 1024),
+    ] {
+        use incular_core::Color;
+        use incular_text::StyledTextRun;
+
+        let text = token.repeat(count);
+        let colors = [
+            Color::rgba(240, 150, 40, 255),
+            Color::rgba(105, 180, 210, 255),
+        ];
+        let runs: Vec<_> = (0..count)
+            .map(|i| StyledTextRun {
+                text: token.to_owned(),
+                style: TextStyle::default().background_color(colors[i % 2]),
+                range: i * token.len()..(i + 1) * token.len(),
+            })
+            .collect();
+        let options = TextLayoutOptions::new(None, TextAlign::Start);
+        let mut engine = TextEngine::new();
+        group.bench_function(BenchmarkId::new(case, count), |b| {
+            b.iter(|| engine.layout_runs_with_options(&text, &runs, options))
+        });
+    }
+
     // Alternating directions create many short visual runs on one line.
     for pairs in [128, 2048] {
         let sample = "aא".repeat(pairs);
@@ -164,6 +195,27 @@ fn extended_bench(c: &mut Criterion) {
         );
     }
 
+    // Repainting a committed editor after a few keystrokes. Keep several
+    // similar versions in the layout cache, with the current one first.
+    for rows in [10, 10_000] {
+        use incular_text::{TextEditingController, TextRange};
+
+        let text =
+            "This line of a long document shares a text layout with its neighbors.\n".repeat(rows);
+        let editor = TextEditingController::with_text(text);
+        let mut engine = TextEngine::new();
+        let options = TextLayoutOptions::new(None, TextAlign::Start);
+        for replacement in ["a", "b", "c", "d"] {
+            editor
+                .replace_range_as_user_edit(TextRange::new(0, 1), replacement)
+                .unwrap();
+            engine.layout_editor(&editor, &style, options);
+        }
+        group.bench_function(BenchmarkId::new("editor_cache_hit", rows), |b| {
+            b.iter(|| engine.layout_editor(std::hint::black_box(&editor), &style, options))
+        });
+    }
+
     // Script coverage at ~4k chars.
     for (name, sample) in [
         ("latin_prose", paragraph()),
@@ -270,5 +322,36 @@ fn extended_bench(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench, extended_bench);
+// An edit followed by layout, including disposal of the oldest retained
+// document. Cycle through more versions than the engine keeps so this
+// cannot turn into a benchmark of exact document cache hits.
+fn editor_layout(c: &mut Criterion) {
+    use incular_text::{TextEditingController, TextRange};
+
+    let mut group = c.benchmark_group("editor_layout");
+    let style = TextStyle::default();
+    let options = TextLayoutOptions::new(None, TextAlign::Start);
+    for count in [1, 100, 10_000, 100_000] {
+        let text = "message\n".repeat(count - 1) + "message";
+        let editor = TextEditingController::with_text(text);
+        let mut engine = TextEngine::new();
+        engine.layout_editor(&editor, &style, options);
+        let first = count / 2 * "message\n".len();
+        let mut replacements = ["a", "b", "c", "d", "e", "f", "g", "h"].into_iter().cycle();
+        group.bench_function(BenchmarkId::new("replace_middle", count), |b| {
+            b.iter(|| {
+                editor
+                    .replace_range_as_user_edit(
+                        TextRange::new(first, first + 1),
+                        replacements.next().unwrap(),
+                    )
+                    .unwrap();
+                std::hint::black_box(engine.layout_editor(&editor, &style, options))
+            })
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, extended_bench, editor_layout);
 criterion_main!(benches);

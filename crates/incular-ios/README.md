@@ -39,5 +39,7 @@ iOS platform integration for Incular.
   or of the UIKit class its type names. It sits above the Metal layer, clipped
   to its slot. As in Flutter's embedder, gesture recognizers on it hold its
   touches back until Incular's gestures have decided.
+- The `media` feature plays videos and sounds with `AVPlayer`
+  (`incular_host::install_media_player`, shared with macOS).
 
 See `system-design/MOBILE.md` for the full design.

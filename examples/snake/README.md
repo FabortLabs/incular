@@ -7,8 +7,8 @@ Incular facade, not Ply, Macroquad, a browser, or a custom WGPU renderer.
 cargo run -p incular-snake-example
 ```
 
-Use **arrow keys or WASD** to steer. Press **Space** after losing or winning to
-restart. The game starts automatically, as in the original.
+Use **arrow keys or WASD** to steer, or swipe on a phone. Press **Space** or tap
+after losing or winning to restart. The game starts automatically, as in the original.
 
 ## Source layout
 
@@ -16,22 +16,23 @@ restart. The game starts automatically, as in the original.
   timer completion.
 - `game.rs`: dependency-free rules and seeded random food selection.
 - `view.rs`: checkerboard canvas, segment geometry/colors, responsive layout,
-  score badge, and terminal overlays.
+  score, and terminal overlay.
 - `tests/`: model, input, geometry, palette, layout, and simulation checks.
 
 ## Behavior
 
 The port keeps the original 20 x 15 grid, 120 ms step interval, three-cell
-starting snake, green head, 12-degree body hue steps, circular red food,
-direction-aware rounded ends/turns, score badge, and restart overlay. The board
-uses half the window width and its 4:3 aspect ratio; it also shrinks to fit a
-short window. Overlay text scales down only when the board is very narrow.
+starting snake, green head, circular red food, direction-aware rounded
+ends/turns, score, and restart overlay. The look is Incular's own: a body that
+fades from green to blue, eyes on the head, and the score above the board. The
+board keeps its 4:3 aspect ratio, fills narrow and short windows, and stops
+growing at 32 px per cell.
 
 Collision behavior intentionally matches Ply, including collision with the
 currently occupied tail cell. Queued direction changes are checked against
 the last executed direction. Auto-repeat events are ignored.
 
-Two edge cases are handled explicitly: filling the board shows `You Win!`
+Two edge cases are handled explicitly: filling the board shows `You win!`
 instead of looping forever while looking for food, and a restarted game gets
 a new full timer interval before it moves. Random food positions are not
 intended to match the original random sequence.
@@ -45,7 +46,7 @@ the example and integration-test targets in `crates/incular/Cargo.toml`.
 
 ## Tests
 
-Run all 31 included Rust tests, including the native-facade input/view checks:
+Run all 32 included Rust tests, including the native-facade input/view checks:
 
 ```text
 cargo test -p incular --test example_snake
@@ -87,7 +88,7 @@ simulation is an input/capture smoke test, not an image-diff assertion suite.
 
 ## Validation
 
-The example compiles against the workspace's public facade. All 31 model,
+The example compiles against the workspace's public facade. All 32 model,
 input, and view tests pass. Use the native simulation above to exercise
 rendering, food pickup, turns, collision, and restart through keyboard input.
 

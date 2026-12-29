@@ -31,7 +31,7 @@ use crate::simulation::{self, Simulation};
 use crate::system_assets::SystemEventObservers;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
-use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle};
+use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle, UiDispatcher};
 use crate::transient_presentation::{
     ResolvedTransientPresentation, TransientPresentationResolution,
 };
@@ -63,7 +63,7 @@ use incular_platform::{
     WindowFocusEvent, WindowId, WindowLifecycle, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
-use incular_widgets::internal::{Key, MouseCursor, PlatformMenuBinding, TreeError};
+use incular_widgets::internal::{MouseCursor, PlatformMenuBinding, TreeError};
 use incular_widgets::{RouteInformation, RouteInformationProvider, View, ViewCollection, Widget};
 use std::{
     cell::RefCell,
@@ -725,6 +725,17 @@ impl Application {
             .borrow()
             .get(window_id)
             .map(|record| record.runtime.effective_mouse_cursor())
+    }
+
+    /// Whether a window's app used its last key press, so that the text which
+    /// came with the key is not typed.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn window_key_press_handled(&self, window_id: WindowId) -> bool {
+        self.registry
+            .borrow()
+            .get(window_id)
+            .is_some_and(|record| record.runtime.key_press_handled())
     }
 
     /// Returns the default application-menu bridges mounted in one retained
@@ -1781,6 +1792,13 @@ impl Application {
         self.scheduler.borrow().tokio_handle()
     }
 
+    /// Runs callbacks on this thread for others, before and while the
+    /// application runs.
+    #[must_use]
+    pub fn dispatcher(&self) -> UiDispatcher {
+        tasks::TaskScheduler::spawner(&self.scheduler).dispatcher()
+    }
+
     fn dispatch_pending_platform_menu_intents(&mut self) {
         let events = std::mem::take(&mut *self.manager.pending_platform_menu_intents.borrow_mut());
         for (owner, intent) in events {
@@ -2183,6 +2201,7 @@ impl Application {
                 });
             }
             self.app_lifecycle.transition_to(step);
+            incular_widgets::internal::media_players_follow_app_lifecycle(step);
         }
     }
 
@@ -3392,36 +3411,6 @@ impl Application {
         &self.hub
     }
 
-    /// Installs the debug performance overlay into `window_id`.
-    ///
-    /// The application tree must contain a widget keyed with
-    /// [`PERFORMANCE_OVERLAY_KEY`]; that placeholder element is replaced by a
-    /// repaint-contained overlay whose builder re-runs **only** when the hub
-    /// publishes, so measured widget work is unaffected. Requires a profiler
-    /// mode of [`ProfilerMode::Diagnostic`] or higher to observe data.
-    pub fn install_performance_overlay(&mut self, window_id: WindowId) -> Result<(), TreeError> {
-        let hub = self.hub.clone();
-        let installed = self.with_window_mut(window_id, |record| {
-            let tree = record.runtime.tree();
-            let Some(target) = tree.element_with_key(&Key::from(PERFORMANCE_OVERLAY_KEY)) else {
-                return Err(TreeError::MissingElement(
-                    tree.root().expect("mounted window root"),
-                ));
-            };
-            record.runtime.register_builder(target, move || {
-                hub.set_observed(true);
-                // Reading the version subscribes this element alone.
-                let _version = hub.version();
-                overlay_widget(&hub.snapshot())
-            })?;
-            Ok(())
-        });
-        match installed {
-            Some(result) => result,
-            None => Err(TreeError::WindowUnknown),
-        }
-    }
-
     #[must_use]
     pub fn profiler_history(&self) -> &FrameHistory {
         self.profiler.history()
@@ -4629,8 +4618,6 @@ impl Application {
         primary_record.runtime
     }
 }
-/// Widget key that marks the performance-overlay mount point.
-pub const PERFORMANCE_OVERLAY_KEY: &str = incular_widgets::internal::PERFORMANCE_OVERLAY_KEY;
 
 /// Builds the repaint-contained overlay visual from one snapshot.
 fn overlay_widget(snapshot: &PerformanceSnapshot) -> incular_widgets::Widget {
@@ -4655,7 +4642,8 @@ fn overlay_widget(snapshot: &PerformanceSnapshot) -> incular_widgets::Widget {
             Widget::from(
                 DecoratedBox::new(Padding::all(
                     6.,
-                    Widget::from(incular_widgets::Column::new(rows)),
+                    incular_widgets::Column::new(rows)
+                        .cross_axis_alignment(incular_widgets::CrossAxisAlignment::Start),
                 ))
                 .background(incular_core::Color::rgba(12, 14, 18, 216))
                 .radius(4.)

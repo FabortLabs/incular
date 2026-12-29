@@ -1,11 +1,15 @@
 //! Native drawer surface built on the retained stack/interaction primitives.
 
 use crate::overlay::Side;
+use crate::theme::{ControlTheme, current_control_theme};
 use incular_config::EdgeInsets;
 use incular_core::Color;
 use incular_semantics::{Role as SemanticRole, SemanticState};
 use incular_widgets::internal::{ActionSurface, ExplicitSemantics};
-use incular_widgets::{BorderRadius, BoxDecoration, Container, Positioned, Stack, Widget};
+use incular_widgets::{
+    BorderRadius, BoxDecoration, Builder, ColoredBox, Container, Positioned, SizedBox, Stack,
+    StackFit, Widget,
+};
 use std::rc::Rc;
 use typed_builder::TypedBuilder;
 
@@ -105,58 +109,72 @@ impl Root {
     }
 }
 
-impl From<Root> for Widget {
-    fn from(value: Root) -> Self {
-        let base = value
-            .child
-            .unwrap_or_else(|| incular_widgets::SizedBox::shrink().into());
-        if !value.open {
-            return base;
-        }
-        let mut children = vec![base];
-        if value.modal {
-            let close = value.on_open_change.clone();
-            let hit = ActionSurface::with_child(
-                Container::new()
-                    .width(1.)
-                    .height(1.)
-                    .color(Color::rgba(0, 0, 0, 100)),
-            )
-            .color(Color::TRANSPARENT);
-            let hit = if let Some(close) = close {
-                hit.on_click(move || close(false))
+/// Flutter's `Colors.black54`, the scrim behind an open `Drawer`.
+const BARRIER: Color = Color::rgba(0, 0, 0, 138);
+
+impl Root {
+    fn build(&self, theme: &ControlTheme) -> Widget {
+        // Without a page, as in a scaffold's drawer slot, an open drawer
+        // covers the area it is given.
+        let base = self.child.clone().unwrap_or_else(|| {
+            if self.open {
+                SizedBox::square(f32::INFINITY).into()
             } else {
-                hit
-            };
-            children.push(Positioned::fill(hit).into());
+                SizedBox::shrink().into()
+            }
+        });
+        // The page is the first child of the same stack whether the drawer is
+        // open or not, so opening it neither rebuilds nor resizes the page.
+        let mut children = vec![base];
+        if self.open {
+            if self.modal {
+                let mut hit =
+                    ActionSurface::with_child(SizedBox::shrink()).color(Color::TRANSPARENT);
+                if let Some(close) = self.on_open_change.clone() {
+                    hit = hit.on_click(move || close(false));
+                }
+                children.push(Positioned::fill(ColoredBox::new(BARRIER, hit)).into());
+            }
+            let panel = Container::new()
+                .width(self.width)
+                .padding(self.panel_padding)
+                .decoration(
+                    BoxDecoration::new()
+                        .color(theme.colors.surface_elevated)
+                        .border_radius(self.panel_radius),
+                )
+                .child(
+                    self.panel
+                        .clone()
+                        .unwrap_or_else(|| SizedBox::shrink().into()),
+                );
+            children.push(
+                match self.side {
+                    Side::Left => Positioned::new(panel).left(0.).top(0.).bottom(0.),
+                    Side::Right => Positioned::new(panel).right(0.).top(0.).bottom(0.),
+                    Side::Top => Positioned::new(panel).left(0.).top(0.).right(0.),
+                    Side::Bottom => Positioned::new(panel).left(0.).right(0.).bottom(0.),
+                }
+                .into(),
+            );
         }
-        let panel = value
-            .panel
-            .unwrap_or_else(|| incular_widgets::SizedBox::shrink().into());
-        let panel: Widget = Container::with_child(panel)
-            .width(value.width)
-            .padding(value.panel_padding)
-            .decoration(
-                BoxDecoration::new()
-                    .color(Color::rgba(30, 33, 42, 255))
-                    .border_radius(value.panel_radius),
-            )
-            .into();
-        let panel = match value.side {
-            Side::Left => Positioned::new(panel).left(0.).top(0.).bottom(0.),
-            Side::Right => Positioned::new(panel).right(0.).top(0.).bottom(0.),
-            Side::Top => Positioned::new(panel).left(0.).top(0.).right(0.),
-            Side::Bottom => Positioned::new(panel).left(0.).right(0.).bottom(0.),
-        };
-        children.push(panel.into());
-        let visual: Widget = Stack::new(children).into();
-        visual.semantics(
+        let stack = Widget::from(Stack::new(children).fit(StackFit::Passthrough));
+        if !self.open {
+            return stack;
+        }
+        stack.semantics(
             ExplicitSemantics::new(SemanticRole::Dialog).state(SemanticState {
                 enabled: true,
                 expanded: Some(true),
                 ..SemanticState::default()
             }),
         )
+    }
+}
+
+impl From<Root> for Widget {
+    fn from(value: Root) -> Self {
+        Builder::new(move |context| value.build(&current_control_theme(context))).into()
     }
 }
 

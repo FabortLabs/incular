@@ -16,7 +16,9 @@ use incular_navigation::{Navigator, PopResult, RouteId, RoutePresentation};
 use incular_widgets::{
     BackGestureEvent, BackGestureNotification as Notification, NavigationBackButtonDispatcher,
     WidgetsAppController,
-    internal::{ElementId, dispatch_mounted_pop_route, run_mounted_back_callback},
+    internal::{
+        ElementId, dispatch_mounted_pop_route, observers_want_pop_route, run_mounted_back_callback,
+    },
 };
 
 use super::Runtime;
@@ -96,7 +98,12 @@ impl MountedPopRoute {
     fn can_handle_host_back(&self) -> bool {
         self.can_pop()
             || self.has_will_pop()
-            || matches!(self, Self::Animated(navigator) if navigator.current_page_blocks_pop())
+            || match self {
+                Self::Animated(navigator) => navigator.current_page_blocks_pop(),
+                Self::Named(_) => false,
+                // A listener may decline, but it has to be asked.
+                Self::Guarded(dispatcher) => dispatcher.has_listener(),
+            }
     }
 
     fn has_will_pop(&self) -> bool {
@@ -212,7 +219,8 @@ impl Runtime {
     #[must_use]
     pub fn framework_handles_back(&self) -> bool {
         self.tree
-            .has_dismissible_transient(incular_widgets::TransientDismissReason::Escape)
+            .has_dismissible_transient(incular_widgets::TransientDismissReason::Back)
+            || observers_want_pop_route()
             || self
                 .mounted_pop_routes()
                 .into_iter()

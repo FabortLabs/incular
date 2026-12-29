@@ -811,6 +811,59 @@ fn sliver_reorderable_list_reorder_permutes_identity() {
 }
 
 #[test]
+fn reordered_heights_follow_items_across_drops_and_resizes() {
+    let controller = SliverReorderController::new(8);
+    let mut tree = WidgetTree::new();
+    let height = |item: usize| 15.25 + 3.5 * item as f32;
+    let list = SliverReorderableList::new(8, move |item| {
+        Widget::box_(Size::new(80., height(item)), Color::WHITE).with_key(item as u64)
+    })
+    .controller(controller.clone());
+    let root = tree
+        .mount(CustomScrollView::new(vec![Box::new(list) as Box<dyn Sliver>]).into())
+        .unwrap();
+    let view = Constraints::tight(Size::new(100., 500.));
+    tree.layout(view).unwrap();
+    let original = tree.children(root).unwrap().to_vec();
+    let mut check = |items: &[usize]| {
+        tree.layout(view).unwrap();
+        assert_eq!(controller.order(), items);
+        let children = tree.children(root).unwrap();
+        assert_eq!(children.len(), items.len());
+        let mut top = 0.;
+        for (&item, &child) in items.iter().zip(children) {
+            if let Some(&before) = original.get(item) {
+                assert_eq!(child, before);
+            }
+            let rect = tree.element_bounds(child).unwrap();
+            assert_eq!(rect.origin.y, top);
+            assert_eq!(rect.size.height, height(item));
+            top += height(item);
+        }
+    };
+
+    assert!(controller.move_item(0, 7));
+    check(&[1, 2, 3, 4, 5, 6, 7, 0]);
+    assert!(controller.move_item(7, 1));
+    check(&[1, 0, 2, 3, 4, 5, 6, 7]);
+
+    // Two moves before the next frame, followed by a single move.
+    assert!(controller.move_item(4, 1));
+    assert!(controller.move_item(7, 0));
+    check(&[7, 1, 4, 0, 2, 3, 5, 6]);
+    assert!(controller.reorder(0, 4));
+    check(&[1, 4, 0, 7, 2, 3, 5, 6]);
+
+    controller.set_item_count(5);
+    check(&[1, 4, 0, 7, 2]);
+    controller.set_item_count(7);
+    assert!(controller.move_item(6, 2));
+    check(&[1, 4, 9, 0, 7, 2, 8]);
+    assert!(controller.move_item(2, 6));
+    check(&[1, 4, 0, 7, 2, 8, 9]);
+}
+
+#[test]
 fn sliver_reorderable_list_extents_and_replacement() {
     let row_key = |index: usize| incular_widgets::internal::Key::Value(850_100 + index as u64);
     let row = move |index| Widget::box_(Size::new(80., 40.), Color::WHITE).with_key(row_key(index));

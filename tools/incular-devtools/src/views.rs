@@ -897,7 +897,10 @@ pub(crate) fn create_application(
                     false
                 })
                 .into();
-            let mut control_theme = incular::controls::ControlTheme::default();
+            let mut control_theme = match theme::current() {
+                Theme::Dark => incular::controls::ControlTheme::dark(),
+                Theme::Light => incular::controls::ControlTheme::light(),
+            };
             control_theme.typography.body = shared::text_style(12., text_primary());
             incular::controls::ControlThemeScope::new(control_theme, keyboard).into()
         };

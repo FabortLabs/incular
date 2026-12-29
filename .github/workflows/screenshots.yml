@@ -1,7 +1,8 @@
 name: Screenshots
 
-# Runs every example on Linux, Windows and macOS, in the browser, on an
-# Android emulator and on an iOS simulator, and uploads a screenshot and log
+# Runs all examples on pushes and affected examples on pull requests.
+# Captures Linux, Windows and macOS desktops, the browser, an
+# Android emulator and an iOS simulator, and uploads a screenshot and log
 # of each as one artifact per platform. An example fails when it crashes,
 # panics, draws nothing or logs an error report of the framework.
 #
@@ -31,11 +32,41 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # PR cache entries are private to that PR and evict shared dependency
+  # builds. Restore everywhere, save only for branches.
+  SAVE_RUST_CACHE: ${{ github.event_name != 'pull_request' }}
   EXAMPLES: ${{ inputs.examples }}
 
 jobs:
+  changes:
+    name: Select examples
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      examples: ${{ steps.select.outputs.examples }}
+      skip: ${{ steps.select.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/select_screenshots.py
+            /examples/*/Incular.toml
+      - name: Determine the scope of this pull request
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/select_screenshots.py
+
+  # Pushes and manual runs skip selection. A missing output or failed
+  # selector also runs all platforms, unless the workflow was cancelled.
   linux:
     name: Linux desktop (debug)
+    needs: changes
+    if: &capture ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -45,10 +76,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &selection
+        name: Limit capture to changed examples
+        if: needs.changes.outputs.examples != ''
+        shell: bash
+        env:
+          CHANGED_APPS: ${{ needs.changes.outputs.examples }}
+        run: echo "EXAMPLES=$CHANGED_APPS" >> "$GITHUB_ENV"
       - name: Native dependencies, Xvfb and software Vulkan
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb xdotool imagemagick mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb xdotool imagemagick mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: linux-debug-screenshots
       - name: Run examples and take screenshots
         run: |
@@ -65,14 +104,18 @@ jobs:
 
   windows:
     name: Windows desktop
+    needs: changes
+    if: *capture
     runs-on: windows-latest
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: windows-screenshots
       - name: Run examples and take screenshots
         shell: bash
@@ -87,14 +130,18 @@ jobs:
 
   macos:
     name: macOS desktop
+    needs: changes
+    if: *capture
     runs-on: macos-15
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: macos-screenshots
       - name: Run examples and take screenshots
         run: python3 scripts/screenshots.py macos --release ${EXAMPLES:+--examples "$EXAMPLES"}
@@ -108,21 +155,37 @@ jobs:
 
   web:
     name: Browser (WebGL2)
+    needs: changes
+    if: *capture
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - name: Install Rust target
         run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: web-screenshots
+          cache-bin: false
       - name: Install wasm-bindgen
         run: |
           version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          wasm-bindgen --version 2>/dev/null | grep -q "$version" || cargo install wasm-bindgen-cli --version "$version" --locked
+          # A lockfile update can land before the new release checksum does.
+          if [ "$version" != 0.2.126 ]; then
+            cargo install wasm-bindgen-cli --version "=$version" --locked
+            exit 0
+          fi
+          release="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$release.tar.gz"
+          echo "064948d58e2d6c0a745216477a639ba696216d6309aaa902939d1b865b1d869d  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" --strip-components=1 "$release/wasm-bindgen"
+          wasm-bindgen --version
       - name: Run examples and take screenshots
         # SwiftShader's WebGPU on the runner fails even small mapped buffer
         # allocations, so CI covers the WebGL2 path; run the WebGPU pass
@@ -138,6 +201,8 @@ jobs:
 
   android:
     name: Android emulator
+    needs: changes
+    if: *capture
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -146,6 +211,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -161,6 +227,7 @@ jobs:
         run: rustup target add x86_64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: android-x86_64
       - name: Build APKs
         # Failures repeat in the run step, which reports every example.
@@ -175,33 +242,15 @@ jobs:
       # host-side SwiftShader of `swiftshader_indirect` (LLVM 10) presented
       # black frames for whole scenes with no Vulkan error, a different
       # example each run.
-      - name: Cache emulator snapshot
-        id: avd-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-${{ env.API_LEVEL }}-x86_64-guest-gpu
-      - name: Create emulator snapshot
-        if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: ${{ env.API_LEVEL }}
-          target: google_apis
-          arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-window -gpu guest -noaudio -no-boot-anim -camera-back none
-          disable-animations: false
-          script: echo "Generated AVD snapshot."
+      # Restoring a 3+ GB AVD and installing its system image takes
+      # longer than booting once. A miss used to boot the emulator twice.
       - name: Run examples and take screenshots
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
           target: google_apis
           arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-snapshot-save -no-window -gpu guest -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-snapshot -no-window -gpu guest -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: python3 scripts/screenshots.py android --release --abi x86_64 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Report results
@@ -218,12 +267,15 @@ jobs:
 
   ios:
     name: iOS simulator
+    needs: changes
+    if: *capture
     runs-on: macos-15
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *selection
       - name: Start booting the simulator
         # A fresh simulator spends minutes on first-boot data migration;
         # let that run while the bundles build instead of after.
@@ -237,6 +289,7 @@ jobs:
         run: rustup target add aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
           key: ios-sim
       - name: Build app bundles
         # Failures repeat in the run step, which reports every example.

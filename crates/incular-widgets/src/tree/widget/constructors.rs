@@ -800,6 +800,7 @@ impl Widget {
                 pressed_color: None,
                 focused_color: None,
                 disabled_color: None,
+                border_radius: CornerRadii::uniform(4.),
                 enabled: true,
                 focusable_when_disabled: false,
                 autofocus: false,
@@ -832,6 +833,11 @@ impl Widget {
                 } else {
                     Some(surface.label)
                 };
+                let content = if surface.padding == EdgeInsets::ZERO {
+                    content
+                } else {
+                    Self::padding(surface.padding, content)
+                };
                 (content, semantic_label)
             }
             None => {
@@ -853,6 +859,7 @@ impl Widget {
                 pressed_color: surface.pressed_color,
                 focused_color: surface.focused_color,
                 disabled_color: surface.disabled_color,
+                border_radius: surface.border_radius,
                 enabled: surface.enabled,
                 focusable_when_disabled: surface.focusable_when_disabled,
                 autofocus: surface.autofocus,
@@ -1189,15 +1196,6 @@ impl Widget {
             semantics: None,
         })
     }
-    /// Creates an explicit retained picture boundary around `child`.
-    ///
-    /// Descendant paint changes update their own cached picture without
-    /// repainting this boundary's otherwise empty retained picture.
-    #[must_use]
-    pub(crate) fn repaint_boundary(child: Self) -> Self {
-        Self::repaint_boundary_with(child, None, None)
-    }
-
     pub(crate) fn repaint_boundary_with(
         child: Self,
         enabled: Option<bool>,
@@ -1352,16 +1350,6 @@ impl Widget {
             semantics: None,
         })
     }
-    /// Removes this subtree from pointer hit testing while leaving painting and
-    /// semantics intact. Siblings behind it remain eligible for the event.
-    #[must_use]
-    pub(crate) fn ignore_pointer(ignoring: bool, child: Self) -> Self {
-        Self::from_node(WidgetNode {
-            key: None,
-            kind: WidgetKind::IgnorePointer { ignoring, child },
-            semantics: None,
-        })
-    }
     #[must_use]
     pub(crate) fn layout_builder(
         builder: impl for<'a> Fn(&BuildContext<'a>, Constraints) -> Self + 'static,
@@ -1432,7 +1420,7 @@ impl Widget {
         )
     }
 
-    fn scope_value(scope: InheritedScopeValue, child: Self) -> Self {
+    pub(crate) fn scope_value(scope: InheritedScopeValue, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
@@ -1484,58 +1472,17 @@ impl Widget {
         }
     }
 
-    pub(crate) fn with_theme_capture<T: Any>(
-        mut self,
-        wrap: impl Fn(Widget) -> Widget + 'static,
-    ) -> Self {
-        let WidgetKind::LayoutBuilder {
-            environment: Some(scope),
-            ..
-        } = self.kind_mut()
-        else {
-            panic!("theme capture requires an inherited scope");
+    /// The values this widget publishes to the builders below it.
+    pub(crate) fn published_values(&self) -> impl Iterator<Item = &InheritedScopeValue> {
+        let scope = match self.kind() {
+            WidgetKind::LayoutBuilder { environment, .. } => environment.as_ref(),
+            _ => None,
         };
-        scope.theme_capture = Some(Rc::new(crate::inherited_data::ThemeCapture {
-            theme_type: std::any::TypeId::of::<T>(),
-            wrap: Rc::new(wrap),
-        }));
-        self
-    }
-
-    pub(crate) fn theme_capture(&self) -> Option<&crate::inherited_data::ThemeCapture> {
-        if let WidgetKind::LayoutBuilder {
-            environment: Some(scope),
-            ..
-        } = self.kind()
-        {
-            scope.theme_capture.as_deref()
-        } else {
-            None
-        }
+        scope.into_iter().flat_map(InheritedScopeValue::values)
     }
 
     pub(crate) fn shared_environment_scope<T: Any>(value: Rc<T>, child: Self) -> Self {
-        Self::from_node(WidgetNode {
-            key: None,
-            kind: WidgetKind::LayoutBuilder {
-                preview_layout: Default::default(),
-                rebuild_key: None,
-                builder: Rc::new({
-                    let child = child.clone();
-                    move |_, _| child.clone()
-                }),
-                environment: Some(InheritedScopeValue::from_shared(value)),
-                environment_boundary: false,
-                revision: None,
-                constraint_dependent: false,
-                retained: None,
-                static_child: Some(child),
-                direction_requirement: None,
-                #[cfg(debug_assertions)]
-                build_source: None,
-            },
-            semantics: None,
-        })
+        Self::scope_value(InheritedScopeValue::from_shared(value), child)
     }
 
     /// Gives a composition widget its own key slot without changing layout.
@@ -2397,10 +2344,14 @@ impl Widget {
     pub(crate) fn tight_picture(size: Size, display_list: DisplayList, bounds: Rect) -> Self {
         Self::from_kind(WidgetKind::CustomPaint {
             size: Some(size),
-            display_list,
-            tight_bounds: Some(bounds),
+            drawing: Some(Rc::new(crate::painting_effects::FixedDrawing {
+                list: display_list,
+                bounds: Some(bounds),
+            })),
             painter: None,
-            foreground: false,
+            foreground_painter: None,
+            children: smallvec::SmallVec::new(),
+            child: None,
         })
     }
 

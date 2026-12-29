@@ -1,4 +1,11 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
+
+use super::destination::{
+    DestinationState, Indicator, appearing_label, destination, destination_label,
+};
+use crate::catalog::theme_of;
+use crate::feedback::Tooltip;
+use crate::surfaces::theme_ink;
 
 use crate::material_theme::{
     ComponentThemeData, NavigationBarThemeData, NavigationComponentThemes,
@@ -8,10 +15,16 @@ use crate::{
     TextButton,
 };
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisAlignment};
-use incular_controls::{ControlTheme, current_control_theme};
-use incular_core::Color;
-use incular_widgets::{Column, Container, Row, Text, Widget};
+use incular_controls::{ButtonStyle, ControlTheme, current_control_theme};
+use incular_core::{Color, Size};
+use incular_widgets::{BorderRadius, Column, Container, Expanded, Padding, Row, Text, Widget};
 use typed_builder::TypedBuilder;
+
+/// The button around a navigation destination or tab: its text and 24 px
+/// icons take `color` unless they state their own.
+pub(crate) fn destination_button(content: impl Into<Widget>, color: Color) -> TextButton {
+    TextButton::with_child(content).style(ButtonStyle::new().foreground(color).icon_size(24.0))
+}
 
 /// One destination in a [`BottomNavigationBar`].
 #[derive(Clone, TypedBuilder)]
@@ -156,20 +169,24 @@ impl BottomNavigationBar {
             } else {
                 item.icon.clone()
             };
-            let label = Text::new(item.label.clone()).color(if index == selected {
+            let color = if index == selected {
                 accent
             } else {
                 unselected
-            });
+            };
+            let label = Text::new(item.label.clone());
             let child: Widget = Column::new([icon, label.into()])
                 .spacing(2.0)
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .into();
-            let mut button = TextButton::with_child(child);
+            let mut button = destination_button(child, color);
             if let Some(on_tap) = self.on_tap.clone() {
                 button = button.on_click(move || on_tap(index));
             }
-            Widget::from(button)
+            match &item.tooltip {
+                Some(tooltip) => bar_tooltip(tooltip.clone(), 24.0 + 14.0, button),
+                None => Widget::from(button),
+            }
         });
         let row = Row::new(children)
             .spacing(
@@ -298,9 +315,20 @@ pub struct NavigationBar {
         )
     )]
     on_destination_selected: Option<Rc<dyn Fn(usize)>>,
+    #[builder(default, setter(strip_option))]
+    background_color: Option<Color>,
+    #[builder(default, setter(strip_option))]
+    indicator_color: Option<Color>,
+    #[builder(default, setter(strip_option))]
+    height: Option<f32>,
+    /// How long a selection takes to show. Defaults to 500 ms.
+    #[builder(default = Self::ANIMATION_DURATION)]
+    animation_duration: Duration,
 }
 
 impl NavigationBar {
+    const ANIMATION_DURATION: Duration = Duration::from_millis(500);
+
     #[must_use]
     pub fn new(destinations: impl IntoIterator<Item = NavigationDestination>) -> Self {
         Self {
@@ -308,7 +336,38 @@ impl NavigationBar {
             selected_index: 0,
             label_behavior: NavigationDestinationLabelBehavior::AlwaysShow,
             on_destination_selected: None,
+            background_color: None,
+            indicator_color: None,
+            height: None,
+            animation_duration: Self::ANIMATION_DURATION,
         }
+    }
+
+    #[must_use]
+    pub fn background_color(mut self, color: Color) -> Self {
+        self.background_color = Some(color);
+        self
+    }
+
+    /// The color of the pill behind the selected destination's icon.
+    #[must_use]
+    pub fn indicator_color(mut self, color: Color) -> Self {
+        self.indicator_color = Some(color);
+        self
+    }
+
+    /// The bar's height without the bottom safe area. Defaults to 80.
+    #[must_use]
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height.max(0.0));
+        self
+    }
+
+    /// How long a selection takes to show. Defaults to 500 ms.
+    #[must_use]
+    pub fn animation_duration(mut self, duration: Duration) -> Self {
+        self.animation_duration = duration;
+        self
     }
 
     #[must_use]
@@ -338,72 +397,95 @@ impl NavigationBar {
         let inherited = navigation
             .as_ref()
             .map_or(&default, |themes| &themes.navigation_bar_theme);
-        let controls = current_control_theme(context);
+        let theme = theme_of(context);
+        let colors = &theme.core().color_scheme;
         let selected = self
             .selected_index
             .min(self.destinations.len().saturating_sub(1));
-        let behavior = self.label_behavior;
-        let callback = self.on_destination_selected.clone();
-        let children = self
-            .destinations
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(index, item)| {
-                let icon = if index == selected {
-                    item.selected_icon.unwrap_or(item.icon)
-                } else {
-                    item.icon
-                };
-                let show_label = matches!(behavior, NavigationDestinationLabelBehavior::AlwaysShow)
-                    || (matches!(
-                        behavior,
-                        NavigationDestinationLabelBehavior::OnlyShowSelected
-                    ) && index == selected);
-                let label_color = if index == selected {
-                    inherited
-                        .label_color
-                        .or(inherited.selected_item_color)
-                        .unwrap_or(controls.colors.accent)
-                } else {
-                    inherited
-                        .unselected_label_color
-                        .or(inherited.unselected_item_color)
-                        .unwrap_or(controls.colors.foreground_muted)
-                };
-                let child: Widget = if show_label {
-                    Column::new([icon, Text::new(item.label).color(label_color).into()])
-                        .spacing(2.0)
-                        .into()
-                } else {
-                    icon
-                };
-                let mut button = TextButton::with_child(child).enabled(item.enabled);
-                if item.enabled
-                    && let Some(callback) = callback.clone()
-                {
-                    button = button.on_click(move || callback(index));
+        let children = self.destinations.iter().enumerate().map(|(index, item)| {
+            let state = DestinationState {
+                selected: index == selected,
+                enabled: item.enabled,
+            };
+            let item = item.clone();
+            let icon_color = state.color(
+                inherited
+                    .selected_icon_color
+                    .or(inherited.selected_item_color)
+                    .unwrap_or(colors.on_secondary_container),
+                inherited
+                    .icon_color
+                    .or(inherited.unselected_item_color)
+                    .unwrap_or(colors.on_surface_variant),
+            );
+            let label_color = state.color(
+                inherited
+                    .label_color
+                    .or(inherited.selected_item_color)
+                    .unwrap_or(colors.on_surface),
+                inherited
+                    .unselected_label_color
+                    .or(inherited.unselected_item_color)
+                    .unwrap_or(colors.on_surface_variant),
+            );
+            let indicator = Indicator {
+                size: Size::new(64.0, 32.0),
+                color: Some(
+                    self.indicator_color
+                        .or(inherited.indicator_color)
+                        .unwrap_or(colors.secondary_container),
+                ),
+                duration: self.animation_duration,
+                ink: theme_ink(&theme, BorderRadius::ZERO),
+            };
+            let on_tap = self
+                .on_destination_selected
+                .clone()
+                .map(|callback| Rc::new(move || callback(index)) as Rc<dyn Fn()>);
+            let behavior = self.label_behavior;
+            let theme = theme.clone();
+            let semantic_label = item.tooltip.clone().unwrap_or_else(|| item.label.clone());
+            let tooltip = semantic_label.clone();
+            let destination = destination(semantic_label, state, on_tap, move |ink| {
+                let icon = state.icon(&item.icon, item.selected_icon.as_ref(), icon_color);
+                let icon = indicator.behind(icon, state, ink);
+                let style = &theme.core().text_theme.label_medium;
+                let label = Padding::new(
+                    EdgeInsets::only(0.0, 4.0, 0.0, 0.0),
+                    destination_label(&item.label, style, label_color),
+                )
+                .into();
+                let mut column = vec![icon];
+                match behavior {
+                    NavigationDestinationLabelBehavior::AlwaysShow => column.push(label),
+                    NavigationDestinationLabelBehavior::OnlyShowSelected => {
+                        column.push(appearing_label(label, state.selected, indicator.duration));
+                    }
+                    NavigationDestinationLabelBehavior::AlwaysHide => {}
                 }
-                Widget::from(button)
+                Column::new(column)
+                    .main_axis_alignment(MainAxisAlignment::Center)
+                    .cross_axis_alignment(CrossAxisAlignment::Center)
+                    .into()
             });
+            Expanded::new(bar_tooltip(tooltip, 42.0, destination))
+        });
+        let height = self
+            .height
+            .or_else(|| inherited.minimum_size.map(|size| size.height))
+            .or_else(|| inherited.min_size.map(|size| size.height))
+            .unwrap_or(80.0);
         Container::new()
-            .height(
-                inherited
-                    .minimum_size
-                    .map(|size| size.height)
-                    .or_else(|| inherited.min_size.map(|size| size.height))
-                    .unwrap_or(80.0)
-                    + bottom_inset,
-            )
+            .height(height + bottom_inset)
             .color(
-                inherited
-                    .background_color
+                self.background_color
+                    .or(inherited.background_color)
                     .or(inherited.color)
                     .or(inherited.surface_color)
-                    .unwrap_or(controls.colors.surface),
+                    .unwrap_or(colors.surface_container),
             )
             .padding(EdgeInsets::only(0.0, 0.0, 0.0, bottom_inset))
-            .child(Row::new(children).main_axis_alignment(MainAxisAlignment::SpaceEvenly))
+            .child(Row::new(children).cross_axis_alignment(CrossAxisAlignment::Stretch))
             .into()
     }
 }
@@ -414,4 +496,14 @@ impl From<NavigationBar> for Widget {
             value.build(context)
         }))
     }
+}
+
+/// The tooltip of an item in a bar at the bottom: above it, and only for the
+/// eyes, because the item says its label itself.
+fn bar_tooltip(message: String, vertical_offset: f32, item: impl Into<Widget>) -> Widget {
+    Tooltip::new(message, item)
+        .prefer_below(false)
+        .vertical_offset(vertical_offset)
+        .exclude_from_semantics(true)
+        .into()
 }

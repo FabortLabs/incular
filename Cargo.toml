@@ -1,8 +1,8 @@
 [workspace]
 # Every example is its own `cargo incular` app; `examples/tests` holds the
-# support code their scenarios share.
+# support code their scenarios share, `examples/ui` the look and the icons.
 members = ["crates/*", "tools/*", "examples/*", "harness/incular", "harness/phone", "harness/windows"]
-exclude = ["examples/tests", "vendor"]
+exclude = ["examples/tests", "examples/ui", "vendor"]
 resolver = "3"
 
 [profile.dev]
@@ -66,6 +66,7 @@ incular-gestures = { path = "crates/incular-gestures", version = "0.1.6" }
 incular-layout = { path = "crates/incular-layout", version = "0.1.6" }
 incular-navigation = { path = "crates/incular-navigation", version = "0.1.6" }
 incular-scroll = { path = "crates/incular-scroll", version = "0.1.6" }
+incular-material-icons = { path = "crates/incular-material-icons", version = "0.1.6" }
 incular-material = { path = "crates/incular-material", version = "0.1.6" }
 incular-ios = { path = "crates/incular-ios", version = "0.1.6" }
 incular-desktop = { path = "crates/incular-desktop", version = "0.1.6" }
@@ -90,6 +91,7 @@ wgpu-profiler = "0.28"
 # `adwaita-decorations` feature (on through the facade's `desktop`) adds it.
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 raw-window-handle = "0.6"
+libloading = "0.8"
 x11-dl = "2.21"
 regex = "1"
 bytemuck = { version = "1.23", features = ["derive"] }
@@ -172,9 +174,14 @@ bitflags = "2"
 serde_json = "1.0"
 # Command-line tooling (`incular-cli`, the `cargo incular` command): argument parsing, error context and
 # `Incular.toml` parsing.
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
 anyhow = "1"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# `cargo incular add`: downloads, version requirements, digests and diffs.
+semver = "1.0"
+sha2 = "0.11"
+similar = "3"
+ureq = { version = "3", features = ["platform-verifier"] }
 base64 = "0.22.1"
 stacker = "0.1.25"
 tempfile = "3.27"
@@ -208,7 +215,10 @@ block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSNotification", "NSOperation", "NSString", "block2"] }
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
 objc2-quartz-core = "0.3.2"
-objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "libc", "objc2"] }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2", "objc2-io-surface"] }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef", "libc", "objc2"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
 # The version wgpu-hal uses, whose Vulkan objects are its types.
 ash = { version = "0.38", default-features = false }

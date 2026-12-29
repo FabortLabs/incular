@@ -1,107 +1,118 @@
-//! Native multi-window retained roots sharing one Signal, Tokio runtime, and
-//! GPU device. Close and reopen the auxiliary windows to exercise generation
-//! checks and independent environments.
-use incular::material::RawMaterialButton;
+//! Several native windows, each with its own widget tree, that share one
+//! Signal, the Tokio runtime and the GPU device. Close and reopen the
+//! auxiliary windows to exercise generation checks and independent
+//! environments.
+
+use incular::material::{FilledButton, OutlinedButton};
 use incular::prelude::*;
+use ui::Ui;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
 fn main() {
     let count = Signal::new(0_u32);
-    let primary_count = count.clone();
-    let app = Application::new(move |cx| -> Widget {
-        let root: Widget = {
-            let content: Widget = {
-                let shared_count = primary_count.clone();
-                let counter_opener = cx
-                    .window_opener()
-                    .expect("application owns a window opener");
-                let inspector_opener = counter_opener.clone();
-                let value = primary_count.get();
-
-                Widget::from(Column::new(Vec::<Widget>::from([
-                    Text::new("Incular Multi Window")
-                        .color(Color::rgba(215, 232, 255, 255))
-                        .into(),
-                    Padding::all(10., Text::new(format!("Shared count: {value}"))).into(),
-                    RawMaterialButton::new("Increment shared count")
-                        .on_press({
-                            let count = primary_count.clone();
-                            move || count.update(|value| *value += 1)
-                        })
-                        .into(),
-                    RawMaterialButton::new("Open Counter Window")
-                        .on_press(move || {
-                            let count = shared_count.clone();
-                            let _ = counter_opener.open_window_with(
-                                WindowOptions {
-                                    title: "Shared Counter".into(),
-                                    initial_logical_size: Size::new(420., 240.),
-                                    ..WindowOptions::default()
-                                },
-                                move |_cx| {
-                                    let value = count.get();
-                                    let root: Widget =
-                                        Widget::from(Column::new(Vec::<Widget>::from([
-                                            Text::new("Counter Window").into(),
-                                            Text::new(format!("Shared count: {value}")).into(),
-                                            RawMaterialButton::new("Increment")
-                                                .on_press({
-                                                    let count = count.clone();
-                                                    move || count.update(|value| *value += 1)
-                                                })
-                                                .into(),
-                                        ])));
-                                    Directionality::new(TextDirection::Ltr, root).into()
-                                },
-                            );
-                        })
-                        .into(),
-                    RawMaterialButton::new("Open Inspector Window")
-                        .on_press({
-                            let inspector_count = primary_count.clone();
-                            move || {
-                                let count = inspector_count.clone();
-                                let _ = inspector_opener.open_window_with(
-                                    WindowOptions {
-                                        title: "Window Inspector".into(),
-                                        initial_logical_size: Size::new(520., 310.),
-                                        ..WindowOptions::default()
-                                    },
-                                    move |cx| {
-                                        let value = count.get();
-                                        let viewport = cx.viewport();
-                                        let scale = cx.scale_factor();
-                                        let root: Widget =
-                                            Widget::from(Column::new(Vec::<Widget>::from([
-                                                Text::new("Independent window environment").into(),
-                                                Text::new(format!(
-                                                    "logical: {:.0} × {:.0}; scale: {scale:.2}",
-                                                    viewport.width, viewport.height
-                                                ))
-                                                .into(),
-                                                Text::new(format!("shared count: {value}")).into(),
-                                            ])));
-                                        Directionality::new(TextDirection::Ltr, root).into()
-                                    },
-                                );
-                            }
-                        })
-                        .into(),
-                ])))
-            };
-            Container::new()
-                .background(Color::rgba(14, 32, 33, 255))
-                .alignment(Alignment::TOP_LEFT)
-                .child(content)
-                .into()
+    let mut options = WindowOptions::new("Multiple windows");
+    options.initial_logical_size = Size::new(720.0, 580.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        let opener = cx
+            .window_opener()
+            .expect("application owns a window opener");
+        let shared = count.clone();
+        let counters = opener.clone();
+        let open_counter = move || {
+            let count = shared.clone();
+            let _ = counters.open_window_with(
+                WindowOptions {
+                    title: "Shared Counter".into(),
+                    initial_logical_size: Size::new(420.0, 260.0),
+                    ..WindowOptions::default()
+                },
+                move |cx| counter_window(&Ui::new(cx), &count),
+            );
         };
-        Directionality::new(TextDirection::Ltr, root).into()
+        let shared = count.clone();
+        let open_inspector = move || {
+            let count = shared.clone();
+            let _ = opener.open_window_with(
+                WindowOptions {
+                    title: "Window Inspector".into(),
+                    initial_logical_size: Size::new(460.0, 320.0),
+                    ..WindowOptions::default()
+                },
+                move |cx| inspector_window(cx, &count),
+            );
+        };
+        ui.page(
+            "Multiple windows",
+            "Every window has its own widgets and reads the same count.",
+            [
+                ui.section(
+                    "Shared count",
+                    "All open windows change together.",
+                    ui.stack([
+                        ui.heading(count.get().to_string()).into(),
+                        ui.flow([increment("Increment shared count", &count)]),
+                    ]),
+                ),
+                ui.section(
+                    "Windows",
+                    "Close them in any order and open them again.",
+                    ui.flow([
+                        OutlinedButton::new("Open Counter Window")
+                            .on_click(open_counter)
+                            .into(),
+                        OutlinedButton::new("Open Inspector Window")
+                            .on_click(open_inspector)
+                            .into(),
+                    ]),
+                ),
+            ],
+        )
     })
     .expect("valid multi-window application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native multi-window application");
+}
+
+fn increment(label: &str, count: &Signal<u32>) -> Widget {
+    let count = count.clone();
+    FilledButton::new(label)
+        .on_click(move || count.update(|value| *value += 1))
+        .into()
+}
+
+fn counter_window(ui: &Ui, count: &Signal<u32>) -> Widget {
+    ui.app(Padding::all(
+        24.0,
+        ui.stack([
+            ui.muted("Shared count").into(),
+            ui.heading(count.get().to_string()).into(),
+            ui.flow([increment("Increment", count)]),
+        ]),
+    ))
+}
+
+fn inspector_window(cx: &BuildContext, count: &Signal<u32>) -> Widget {
+    let ui = Ui::new(cx);
+    let size = cx.viewport();
+    ui.app(Padding::all(
+        24.0,
+        ui.stack([
+            ui.title("This window").into(),
+            ui.fact(
+                "Logical size",
+                format!("{:.0} × {:.0}", size.width, size.height),
+            ),
+            ui.fact("Scale", format!("{:.2}", cx.scale_factor())),
+            ui.fact("Brightness", format!("{:?}", cx.brightness())),
+            ui.divider(),
+            ui.fact("Shared count", count.get().to_string()),
+        ]),
+    ))
 }

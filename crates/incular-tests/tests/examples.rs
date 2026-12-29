@@ -5,6 +5,8 @@
 mod animation;
 #[path = "../../../examples/async_runtime/tests/example_tests.rs"]
 mod async_runtime;
+#[path = "../../../examples/audio/tests/example_tests.rs"]
+mod audio;
 #[path = "../../../examples/base_ui_controls/tests/example_tests.rs"]
 mod base_ui_controls;
 #[path = "../../../examples/canvas_layers/tests/example_tests.rs"]
@@ -85,6 +87,8 @@ mod text_quality;
 mod text_selection;
 #[path = "../../../examples/undecorated_window/tests/example_tests.rs"]
 mod undecorated_window;
+#[path = "../../../examples/video/tests/example_tests.rs"]
+mod video;
 #[path = "../../../examples/widget_basics/tests/example_tests.rs"]
 mod widget_basics;
 #[path = "../../../examples/workbench/tests/example_tests.rs"]

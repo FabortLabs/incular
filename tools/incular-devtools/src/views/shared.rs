@@ -9,7 +9,6 @@ use super::icons::{IconName, icon};
 use incular::controls::TextFieldStyle;
 use incular::material::RawMaterialButton;
 use incular::prelude::*;
-use incular::widgets::internal::ActionInteractionController;
 
 pub use super::theme::{
     accent_text, background, border, card_shadow, chrome, control, control_active, control_focus,
@@ -137,79 +136,23 @@ pub(crate) fn glyph(name: IconName, size: f32, color: Color) -> Widget {
     icon(name, size, color)
 }
 
-/// Paints `fill` under a transparent action surface, rounded to `radius`.
+/// Paints `fill` under a transparent action surface, both rounded to `radius`.
 ///
 /// Hover and pressed states are translucent overlays, so they read on any
-/// fill in both themes. The clip rounds the overlay with the fill. A
-/// transparent action surface also draws the keyboard-focus ring. Every
-/// interactive element goes through here or [`state_colors`], never a
-/// literal colour.
+/// fill in both themes. A transparent action surface also draws the
+/// keyboard-focus ring. Every interactive element goes through here or
+/// [`state_colors`], never a literal colour.
 pub(crate) fn state_surface(button: RawMaterialButton, fill: Color, radius: f32) -> Widget {
-    if radius <= 0. {
-        let button: Widget = state_colors(button).into();
-        return if fill.alpha == 0 {
-            button
-        } else {
-            DecoratedBox::new(button).background(fill).into()
-        };
-    }
-    // The action surface paints its hover and pressed overlays as square
-    // rectangles. Clipping each button to its rounded corners would cost a
-    // stencil push and pop per button (and break draw batching), so the
-    // surface stays transparent and a builder that observes its interaction
-    // state paints the rounded fill, overlay and focus ring instead. Only
-    // that builder reruns on hover.
-    let controller = ActionInteractionController::new();
-    let surface: Widget = button
-        .color(Color::TRANSPARENT)
-        .hover_color(Color::TRANSPARENT)
-        .pressed_color(Color::TRANSPARENT)
-        .focused_color(Color::TRANSPARENT)
-        .disabled_color(Color::TRANSPARENT)
-        .mouse_cursor(MouseCursor::Click)
-        .interaction_controller(controller.clone())
+    let button: Widget = state_colors(button)
+        .border_radius(BorderRadius::circular(radius))
         .into();
-    Widget::stateful_builder(controller.revision(), move |_| {
-        let state = controller.state();
-        let overlay = if state.pressed {
-            pressed_overlay()
-        } else if state.hovered {
-            hover_overlay()
-        } else {
-            Color::TRANSPARENT
-        };
-        let color = over(fill, overlay);
-        let mut decorated = DecoratedBox::new(surface.clone()).radius(radius);
-        if color.alpha > 0 {
-            decorated = decorated.background(color);
-        }
-        if state.focused {
-            decorated = decorated.border(Border::new(2., focus_ring()));
-        }
-        decorated.into()
-    })
-}
-
-/// `overlay` composited over `base` (source-over, straight alpha).
-pub(crate) fn over(base: Color, overlay: Color) -> Color {
-    if overlay.alpha == 0 {
-        return base;
+    if fill.alpha == 0 {
+        return button;
     }
-    if base.alpha == 0 {
-        return overlay;
-    }
-    let top = f32::from(overlay.alpha) / 255.;
-    let bottom = f32::from(base.alpha) / 255. * (1. - top);
-    let alpha = top + bottom;
-    let channel = |over: u8, under: u8| {
-        ((f32::from(over) * top + f32::from(under) * bottom) / alpha).round() as u8
-    };
-    Color::rgba(
-        channel(overlay.red, base.red),
-        channel(overlay.green, base.green),
-        channel(overlay.blue, base.blue),
-        (alpha * 255.).round() as u8,
-    )
+    DecoratedBox::new(button)
+        .background(fill)
+        .radius(radius)
+        .into()
 }
 
 /// The shared hover, pressed, focus, disabled colours and pointer cursor of a
@@ -225,8 +168,7 @@ pub(crate) fn state_colors(button: RawMaterialButton) -> RawMaterialButton {
 }
 
 /// Button content padded horizontally and centred vertically in `height`,
-/// hugging its own width. An action surface with custom content neither pads
-/// it nor bounds it, so every button lays its content out through here.
+/// hugging its own width.
 pub(crate) fn button_content(child: Widget, height: f32, horizontal: f32) -> Widget {
     SizedBox::new()
         .height(height)

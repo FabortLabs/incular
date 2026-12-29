@@ -1,165 +1,127 @@
-//! Command palette modal overlay for Incular Studio.
-//! Provides fast command execution and keyboard navigation.
+//! The command palette: type to filter commands and files, Enter runs the
+//! first match.
 
-use super::super::{
-    commands::StudioCommand,
-    state::StudioState,
-    theme::{StudioTheme, ThemeMode},
-};
-use incular::controls::TextField;
-use incular::material::RawMaterialButton;
+use super::super::{commands::StudioCommand, icons, project, state::StudioState};
+use super::components::View;
 use incular::prelude::*;
+use incular::widgets::EditableText;
+
+const ROWS: usize = 11;
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Command(StudioCommand),
+    File(&'static str),
+}
+
+impl Entry {
+    fn open(self, state: &StudioState) {
+        match self {
+            Self::Command(command) => state.run(command),
+            Self::File(path) => {
+                state.set_palette_open(false);
+                state.open(path);
+            }
+        }
+    }
+}
+
+/// The commands, then the files, whose name contains every word of `query`.
+fn matches(query: &str) -> Vec<Entry> {
+    let query = query.to_lowercase();
+    let hit = |name: &str| {
+        let name = name.to_lowercase();
+        query.split_whitespace().all(|word| name.contains(word))
+    };
+    let commands = StudioCommand::ALL
+        .into_iter()
+        .filter(|command| *command != StudioCommand::CommandPalette && hit(command.title()))
+        .map(Entry::Command);
+    let files = project::files()
+        .filter(|(path, _)| !query.is_empty() && hit(path))
+        .map(|(path, _)| Entry::File(path));
+    commands.chain(files).take(ROWS).collect()
+}
 
 #[must_use]
-pub fn build_command_palette(state: &StudioState, theme: &StudioTheme) -> Widget {
-    let all_commands = [
-        StudioCommand::NewFile,
-        StudioCommand::OpenFile,
-        StudioCommand::SaveFile,
-        StudioCommand::CloseTab,
-        StudioCommand::ToggleSidebar,
-        StudioCommand::ToggleInspector,
-        StudioCommand::ToggleBottomPanel,
-        StudioCommand::OpenSettings,
-        StudioCommand::ToggleTheme,
-        StudioCommand::ToggleWrap,
-        StudioCommand::ZoomIn,
-        StudioCommand::ZoomOut,
-        StudioCommand::ResetZoom,
-        StudioCommand::FindInWorkspace,
-    ];
+pub fn build(view: &View) -> Widget {
+    let state = &view.state;
+    let theme = &view.theme;
+    let entries = matches(&state.palette_query.get());
+    let first = entries.first().copied();
 
-    let open_sig = state.command_palette_open.clone();
-    let theme_mode_sig = state.theme_mode.clone();
-    let sidebar_sig = state.sidebar_visible.clone();
-    let inspector_sig = state.inspector_visible.clone();
-    let bottom_sig = state.bottom_panel_visible.clone();
-    let settings_sig = state.settings_open.clone();
-    let zoom_sig = state.zoom_level.clone();
-    let wrap_sig = state.settings.word_wrap.clone();
-
-    let mut command_items: Vec<Widget> = Vec::with_capacity(all_commands.len());
-    for cmd in all_commands {
-        let title = cmd.title();
-        let shortcut = cmd.shortcut_display();
-        let open_sig_item = open_sig.clone();
-        let theme_sig_item = theme_mode_sig.clone();
-        let side_sig_item = sidebar_sig.clone();
-        let insp_sig_item = inspector_sig.clone();
-        let bot_sig_item = bottom_sig.clone();
-        let set_sig_item = settings_sig.clone();
-        let zm_sig_item = zoom_sig.clone();
-        let wr_sig_item = wrap_sig.clone();
-
-        let cmd_row: Vec<Widget> = vec![
-            Text::new(title)
-                .style(TextStyle::new().font_size(12.0).color(theme.text_primary))
-                .into(),
-            Spacer::new().into(),
-            Text::new(shortcut)
-                .style(TextStyle::new().font_size(10.0).color(theme.text_muted))
-                .into(),
-        ];
-
-        let item = RawMaterialButton::with_child(
-            Container::new()
-                .padding(EdgeInsets::symmetric(12.0, 8.0))
-                .decoration(
-                    BoxDecoration::new()
-                        .color(theme.surface)
-                        .border(Border::new(1.0, theme.divider)),
-                )
-                .child(Row::new(cmd_row).alignment(CrossAxisAlignment::Center)),
-        )
-        .on_click(move || {
-            open_sig_item.set(false);
-            match cmd {
-                StudioCommand::ToggleTheme => {
-                    let next = match theme_sig_item.get() {
-                        ThemeMode::Dark => ThemeMode::Light,
-                        ThemeMode::Light => ThemeMode::HighContrast,
-                        ThemeMode::HighContrast => ThemeMode::Dark,
-                    };
-                    theme_sig_item.set(next);
+    let changed = state.clone();
+    let submitted = state.clone();
+    let input = view.field(
+        icons::SEARCH,
+        EditableText::new(state.palette_input.clone())
+            .placeholder("Search commands and files")
+            .focus_node(state.palette_focus.clone())
+            .on_changed(move |query| {
+                changed.palette_query.set(query.to_owned());
+            })
+            .on_submit(move |_| {
+                if let Some(entry) = first {
+                    entry.open(&submitted);
                 }
-                StudioCommand::ToggleSidebar => {
-                    side_sig_item.set(!side_sig_item.get());
-                }
-                StudioCommand::ToggleInspector => {
-                    insp_sig_item.set(!insp_sig_item.get());
-                }
-                StudioCommand::ToggleBottomPanel => {
-                    bot_sig_item.set(!bot_sig_item.get());
-                }
-                StudioCommand::OpenSettings => {
-                    set_sig_item.set(true);
-                }
-                StudioCommand::ToggleWrap => {
-                    wr_sig_item.set(!wr_sig_item.get());
-                }
-                StudioCommand::ZoomIn => {
-                    zm_sig_item.set((zm_sig_item.get() * 1.2).min(4.0));
-                }
-                StudioCommand::ZoomOut => {
-                    zm_sig_item.set((zm_sig_item.get() / 1.2).max(0.25));
-                }
-                StudioCommand::ResetZoom => {
-                    zm_sig_item.set(1.0);
-                }
-                _ => {}
-            }
-        });
-        command_items.push(item.into());
+            }),
+    );
+    let mut rows = vec![input, SizedBox::new().height(6.0).into()];
+    if entries.is_empty() {
+        rows.push(Padding::all(10.0, view.text(view.strings.no_results, theme.text_muted)).into());
     }
+    rows.extend(entries.into_iter().enumerate().map(|(index, entry)| {
+        let (icon, title, detail) = match entry {
+            Entry::Command(command) => (
+                icons::icon(icons::CHEVRON_RIGHT, 15.0, theme.text_muted),
+                command.title(),
+                command.shortcut_label(),
+            ),
+            Entry::File(path) => (view.file_icon(path, 15.0), path, "File"),
+        };
+        let content = Row::new([
+            icon,
+            Expanded::new(view.text(title, theme.text_primary)).into(),
+            view.small(detail, theme.text_muted).into(),
+        ])
+        .spacing(10.0);
+        let state = state.clone();
+        view.row(content, index == 0, 32.0, move || entry.open(&state))
+    }));
 
-    let box_items: Vec<Widget> = vec![
-        Container::new()
-            .padding(EdgeInsets::symmetric(10.0, 6.0))
-            .decoration(
-                BoxDecoration::new()
-                    .color(theme.surface)
-                    .border_radius(BorderRadius::all(Radius::circular(4.0))),
-            )
-            .child(
-                TextField::new(state.command_palette_controller.clone())
-                    .placeholder("Type a command or search..."),
-            )
-            .into(),
-        SizedBox::new().height(8.0).into(),
-        Column::new(command_items).into(),
-    ];
-
-    let palette_box = Container::new()
-        .width(480.0)
+    let panel = Container::new()
         .padding(EdgeInsets::all(8.0))
         .decoration(
             BoxDecoration::new()
-                .color(theme.surface_elevated)
-                .border(Border::new(1.0, theme.border_focus))
-                .border_radius(BorderRadius::all(Radius::circular(8.0)))
+                .color(theme.surface)
+                .border(Border::new(1.0, theme.border))
+                .border_radius(BorderRadius::circular(12.0))
                 .box_shadow(vec![BoxShadow::new(
-                    Color::rgba(0, 0, 0, 160),
-                    Offset::new(0.0, 8.0),
-                    24.0,
+                    Color::rgba(0, 0, 0, 90),
+                    Offset::new(0.0, 12.0),
+                    32.0,
                     0.0,
                 )]),
         )
-        .child(Column::new(box_items));
-
-    let dismiss_sig = state.command_palette_open.clone();
-    let backdrop =
-        GestureDetector::new(Container::new().color(Color::rgba(0, 0, 0, 100))).on_tap(move || {
-            dismiss_sig.set(false);
-        });
-
-    let stack_items: Vec<Widget> = vec![
-        backdrop.into(),
-        Positioned::new(Center::new(palette_box))
-            .top(60.0)
-            .left(0.0)
-            .right(0.0)
-            .into(),
-    ];
-
-    Stack::new(stack_items).into()
+        .child(
+            Column::new(rows)
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .spacing(2.0),
+        );
+    let dismiss = state.clone();
+    let backdrop = GestureDetector::new(Container::new().color(Color::rgba(0, 0, 0, 90)))
+        .on_tap(move || dismiss.set_palette_open(false));
+    Stack::new([
+        Widget::from(Positioned::fill(backdrop)),
+        Align::new(
+            Alignment::TOP_CENTER,
+            Padding::new(
+                EdgeInsets::only(16.0, 56.0, 16.0, 16.0),
+                ConstrainedBox::new(Constraints::new(0.0, 560.0, 0.0, f32::INFINITY), panel),
+            ),
+        )
+        .into(),
+    ])
+    .into()
 }

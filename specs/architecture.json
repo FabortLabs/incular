@@ -332,7 +332,8 @@
         "incular-mobile",
         "incular-platform",
         "incular-runtime",
-        "incular-wgpu"
+        "incular-wgpu",
+        "incular-widgets"
       ],
       "path": "crates/incular-android",
       "evidence": "crates/incular-android/README.md"
@@ -460,7 +461,8 @@
         "incular-platform",
         "incular-rendering",
         "incular-runtime",
-        "incular-wgpu"
+        "incular-wgpu",
+        "incular-widgets"
       ],
       "path": "crates/incular-host",
       "evidence": "crates/incular-host/README.md"
@@ -515,9 +517,12 @@
       "owner": "Linux desktop entry and native services over the shared desktop host.",
       "support": "Desktop adapter; Linux runtime behavior requires Linux validation.",
       "allowed_dependencies": [
+        "incular-core",
         "incular-desktop",
+        "incular-host",
         "incular-platform",
         "incular-runtime",
+        "incular-wgpu",
         "incular-widgets"
       ],
       "path": "crates/incular-linux",
@@ -546,9 +551,11 @@
       "owner": "Material presentation composed from controls and neutral widgets.",
       "support": "Curated subset; parity manifests record omissions.",
       "allowed_dependencies": [
+        "incular-animation",
         "incular-config",
         "incular-controls",
         "incular-core",
+        "incular-material-icons",
         "incular-navigation",
         "incular-rendering",
         "incular-scroll",
@@ -558,6 +565,19 @@
       ],
       "path": "crates/incular-material",
       "evidence": "crates/incular-material/README.md"
+    },
+    {
+      "name": "incular-material-icons",
+      "default_api_class": "application",
+      "owner": "The Material icon set: the outlines and names of Flutter's `Icons`.",
+      "support": "Available.",
+      "allowed_dependencies": [
+        "incular-core",
+        "incular-rendering",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-material-icons",
+      "evidence": "crates/incular-material-icons/README.md"
     },
     {
       "name": "incular-mobile",
@@ -702,6 +722,7 @@
         "incular-platform",
         "incular-runtime",
         "incular-text",
+        "incular-wgpu",
         "incular-widgets"
       ],
       "path": "crates/incular-web",
@@ -755,8 +776,10 @@
         "incular-config",
         "incular-core",
         "incular-desktop",
+        "incular-host",
         "incular-platform",
         "incular-runtime",
+        "incular-wgpu",
         "incular-widgets"
       ],
       "path": "crates/incular-windows",
@@ -836,7 +859,7 @@
       "evidence": "tools/incular-cli/README.md",
       "default_api_class": "application",
       "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`.",
-      "support": "Desktop runs, Android APKs and iOS simulator runs; device signing and store packaging are not yet supported.",
+      "support": "Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
       "allowed_dependencies": []
     },
     {

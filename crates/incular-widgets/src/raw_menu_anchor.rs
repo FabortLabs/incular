@@ -880,6 +880,7 @@ impl RawMenuAnchor {
                 // Escape resolves the nearest open menu in the focus
                 // route, rather than closing every window transient.
                 escape: false,
+                back: false,
                 focus_loss: false,
                 parent_deactivation: true,
             })

@@ -6,18 +6,18 @@ const NAVIGATION_LABELS: [&str; 15] = [
     "100k widgets",
     "1M fixed list",
     "1M variable list",
-    "large text",
-    "many images",
-    "many paths",
-    "gradients",
-    "effects",
-    "nested scroll",
-    "gesture stress",
-    "transform anim",
-    "multi-window",
-    "recon 10k",
-    "keyed reorder",
-    "doc edit",
+    "Large text",
+    "Many images",
+    "Many paths",
+    "Gradients",
+    "Effects",
+    "Nested scroll",
+    "Gesture stress",
+    "Transform anim",
+    "Multi-window",
+    "Recon 10k",
+    "Keyed reorder",
+    "Doc edit",
 ];
 
 pub const SCENARIO: ExampleScenario = ExampleScenario::new(
@@ -38,8 +38,8 @@ fn exercise_gallery(simulation: &Simulation) -> Result<(), SimulationError> {
 
         match index {
             9 => {
-                click(simulation, "gesture cell 0 (tap count 0)")?;
-                click(simulation, "gesture cell 0 (tap count 1)")?;
+                click(simulation, "Gesture cell 0 (tap count 0)")?;
+                click(simulation, "Gesture cell 0 (tap count 1)")?;
             }
             11 => {
                 click(simulation, "Shared counter: 1")?;
@@ -47,16 +47,16 @@ fn exercise_gallery(simulation: &Simulation) -> Result<(), SimulationError> {
                 click(simulation, "Open sibling window")?;
             }
             12 => {
-                click(simulation, "rebuild parent (generation 0)")?;
-                click(simulation, "rebuild parent (generation 1)")?;
+                click(simulation, "Rebuild parent (generation 0)")?;
+                click(simulation, "Rebuild parent (generation 1)")?;
             }
             13 => {
-                click(simulation, "reverse (generation 0)")?;
-                click(simulation, "reverse (generation 1)")?;
+                click(simulation, "Reverse (generation 0)")?;
+                click(simulation, "Reverse (generation 1)")?;
             }
             14 => {
-                click(simulation, "edit paragraph 150 (0)")?;
-                click(simulation, "edit paragraph 150 (1)")?;
+                click(simulation, "Edit paragraph 4 (0)")?;
+                click(simulation, "Edit paragraph 4 (1)")?;
             }
             _ => {}
         }

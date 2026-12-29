@@ -5,6 +5,241 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular add button dialog` copies components from
+  [Incular UI](https://github.com/FabortLabs/incular-registry) into
+  `src/ui`, with everything they need. The code is then the app's own.
+  `search` and `view` show what there is, `diff` compares it with the app's
+  copies, and `update` replaces only the files the app has not changed.
+  `[registry]` in `Incular.toml` chooses another registry or directory.
+  Components come in groups too: `magicui/marquee` goes in
+  `src/ui/magicui/marquee.rs`. Icons come one at a time:
+  `icons/lucide/house` is `HOUSE` in `src/ui/icons/lucide.rs`, and
+  `cargo incular icons` finds them by name or lists the libraries by maker.
+- Left and right arrow keys in long documents now locate the caret through
+  the layout's line index, keeping the same position at soft wraps.
+- `ListTile`, `CheckboxListTile`, `RadioListTile`, `SwitchListTile`, the chips,
+  `SegmentedButton`, `ToggleButtons`, `CarouselView`, `SimpleDialogOption` and
+  the destinations of `NavigationBar`, `NavigationRail` and `NavigationDrawer`
+  show ink as in Flutter: the hover and focus colours fade in, and a press
+  starts a ripple where the pointer is. List tiles showed nothing at all.
+- **Breaking (`incular-material`):** `InkWell` has Flutter's properties and ink.
+  `color` is gone: put a `Material`, `Ink` or `Container` around it.
+  `overlay_color` takes a `WidgetStateProperty`, for one colour
+  `WidgetStateProperty::all(color)`, next to the new `hover_color`,
+  `focus_color`, `highlight_color`, `splash_color`, `splash_factory`,
+  `border_radius`, `on_long_press`, `on_hover`, `mouse_cursor` and `autofocus`.
+  `InkResponse` is a type of its own, with a round highlight and a splash that
+  may leave it.
+- Material buttons have Flutter's state colours and elevations. Hover, focus and
+  press put 8%, 10% and 10% of the button's foreground over a background that
+  stays the same; the elevation is 0 for a `FilledButton`, 1 for an
+  `ElevatedButton` and 6 for a `FloatingActionButton`, and rises under a mouse;
+  disabled buttons are 12% of `on_surface`.
+- `ThemeData`'s default `hover_color`, `focus_color`, `highlight_color` and
+  `splash_color` are Flutter's neutral ones instead of tints of the primary
+  colour.
+- The ripple of a button goes on when the press rebuilds the page.
+- `IconButton`, `FloatingActionButton`, `PopupMenuButton`, `ButtonSegment`,
+  `DataColumn`, `BottomNavigationBarItem` and `NavigationDestination` show their
+  `tooltip`. It was only read to screen readers, or not used at all.
+  `PopupMenuButton` says "Show menu" unless told otherwise, as in Flutter; an
+  empty text turns that off.
+- **Breaking (`incular-material`):** `Tooltip` is Flutter's: it fades in and out,
+  appears after a long press on a touch screen, waits as `wait_duration` says,
+  closes on a tap, and has Flutter's colours without a shadow. The theme's
+  `tooltip_theme` applies. `TooltipController` and `TooltipTriggerMode` are now
+  those of `RawTooltip`: `LongPress` is the default mode, a mouse shows the
+  tooltip in every mode, and `controller` and `focus_node` of the builder are
+  optional.
+- An open tooltip without a controller of its own stays open when its parent
+  rebuilds.
+- `CarouselView` items shrink at the edges of the viewport, down to
+  `shrink_extent`, and `item_snapping` snaps to items, as in Flutter. Items are
+  built as they come into view and are never wider than the viewport.
+  `CarouselController::animate_to_item` is new.
+- The destinations of a `NavigationDrawer` scroll when they do not fit, below its
+  header. They ran past the bottom edge.
+- `PopScope` and `BackButtonListener` work in an app without routes, such as one
+  that returns its content straight from `Application::new`. They did nothing
+  there, so Android's Back left the app.
+- `VideoPlayerController`, `VideoPlayer` and `VideoProgressIndicator`: Flutter's
+  `video_player`. The new `media` feature of `incular` plays with each system's
+  own player: Media3 on Android, AVPlayer on iOS and macOS, `MediaPlayer` on
+  Windows, GStreamer on Linux and a `<video>` element on the web.
+  `set_media_player_platform` puts your own player, such as FFmpeg or mpv, behind
+  the same widgets.
+- `AudioPlayer` plays music and sound effects from an address, a file or memory,
+  with the same players.
+- Android apps are built against and target API level 36, which Media3 needs. The
+  first build downloads the platform if the SDK lacks it, and Gradle has to be
+  8.11.1 or newer. On tablets, Android 16 ignores the preferred orientations of
+  such apps.
+- `cargo incular run android` replaces a copy of the app that was signed with
+  another key, such as another computer's debug key, as Flutter does. It failed
+  with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
+- `cargo incular build android --release` builds a release. It ran Gradle's debug
+  task, so the APK was debuggable, which makes Android check every JNI call and
+  leave the Kotlin shell unoptimized. The release type also drops unused Kotlin
+  and Java code. `[android] signing` names your key, and `--bundle` makes the
+  `.aab` that Google Play takes. Without a key the APK has Android's debug
+  signature, as before. The file is now
+  `app/build/outputs/apk/release/app-release.apk`.
+- Android apps are less than half as large: the counter example's APK goes from
+  57.5 to 23.3 MB. The app's library exported every public Rust function, so the
+  linker could not drop any code of the framework. `--dist` strips the library's
+  symbols, which it did not on Android.
+- `[network] cleartext` and `cleartext-domains` in `Incular.toml` allow plain HTTP
+  on Android and iOS, which their media players, web views and HTTP clients refuse
+  by default.
+- `platform/android/AndroidManifest.xml`, `res` and `proguard-rules.pro` next to
+  `Incular.toml` add to the generated Android project, and `[ios.info]` takes
+  nested tables, so an app can set anything `Incular.toml` has no key for.
+- A crate can bring Kotlin sources and Maven artifacts to the Android apps that
+  use it, with `[package.metadata.incular.plugin.android]` in its `Cargo.toml`,
+  also for one of its Cargo features only.
+- **Breaking (`incular-widgets`):** a popup closed by Android's Back is told
+  `TransientDismissReason::Back`, not `Escape`, and `TransientDismissPolicy` has a
+  `back` switch. Add `back: true` to a policy written out in full, or build it from
+  `TransientDismissPolicy::interactive()`. An open tooltip no longer uses up a Back.
+- Android 13 and later ask an app about Back while it has only a
+  `BackButtonListener` or a callback on its `RootBackButtonDispatcher`. They left
+  the app without asking, unless a route or a `PopScope` claimed Back.
+- `TextTheme`'s roles have the weights, letter spacing and line heights of
+  Flutter's Material 3 type scale. They only had its sizes, so labels and titles
+  were too light and lines too close. Text in a `MaterialApp` or `Material`
+  inherits `body_medium` with them, which makes its lines 20 px high.
+- **Breaking (`incular-material`):** `NavigationBar`, `NavigationRail` and
+  `NavigationDrawer` look as Flutter's do in Material 3. A pill grows behind the
+  icon of the selected destination (the whole row in the drawer), icons and
+  labels take their colors from the `ColorScheme`, and a press anywhere in a
+  destination selects it. The rail widens and narrows over 200 ms and places its
+  destinations with `group_alignment`. New: `indicator_color` on all three and in
+  the component theme, `NavigationRail::use_indicator`, and
+  `NavigationBar::{background_color, height, animation_duration}`. The rail's and
+  drawer's `build(&ControlTheme)` are gone; convert the widget with `Widget::from`.
+- **Breaking (`incular-material`):** a `PopupMenuButton` menu covers its button,
+  with the item of the initial value on it, and lines up with the edge of the
+  window it is closer to, as in Flutter. Use
+  `position(PopupMenuPosition::Under)` to open it below the button. The value
+  type needs `PartialEq`. A `DropdownButton` opens with its value over the
+  button.
+- `PopupMenuDivider` is a thin line in the theme's color instead of a grey
+  block, and a menu is as tall as its items and dividers.
+- A `SearchAnchor` view covers its anchor and grows out of it, fills the window
+  on phones, focuses its field, and has a working back button and a button that
+  clears the query. It opened below the anchor. Without `view_constraints` it is
+  two thirds of the window high.
+- `search_suggestion` is a `ListTile`, so a press anywhere on the row picks the
+  suggestion. Only its text reacted.
+- **Breaking (`incular-widgets`):** `TransientPlacementMode` has `Over` and
+  `TransientAlignment` has `NearestEdge`; the mode is no longer `Eq` or `Hash`.
+  `TransientPlacement::over` places a popup over its anchor.
+- `ExpansionTile` and `ExpansionPanelList` animate their size, colors and gaps
+  as Flutter's do, instead of jumping. An expanded tile has a divider above
+  and below. A tile without a controller stays open when the page around it
+  rebuilds.
+- The time picker's dial has a hand. It turns to the time, follows a drag to
+  any minute, and shows the 24-hour format's afternoon on an inner ring. The
+  dialog keeps its time when the page around it rebuilds.
+- **Breaking (`incular-material`):** `Icons` has all 8,825 icons of Flutter's
+  `Icons`, in the four Material styles, instead of 21 text stand-ins such as
+  `"⚙"`. They are `MaterialIcon` values: use one as a widget, or in
+  `Icon::new`, where it was the text of a `Text`. The lowercase aliases are
+  gone. The outlines are path constants in the new `incular-material-icons`,
+  so an application contains the icons it names and no icon font.
+- The Material widgets paint Material's icons where they had text stand-ins:
+  data tables, expansion tiles, steppers, date pickers, search, reorderable
+  lists, segmented buttons, animated icons and the back, close and drawer
+  buttons.
+- **Breaking (`incular-material`):** `IconButton::new` takes a widget, such as
+  `Icons::ADD`, instead of a string, and `IconButton::icon` is gone. Write
+  `IconButton::new(Text::new("+"))` for a text label.
+- `Icon::match_text_direction` mirrors an icon in right-to-left text.
+- **Breaking (`incular-controls`):** controls without a `ControlThemeScope`
+  above them follow the brightness of the platform, or of the nearest
+  `MediaQuery`, and `ControlTheme::default()` is the light theme. Both were
+  always dark. Put `ControlThemeScope::new(ControlTheme::dark(), child)` above
+  the controls to keep them dark.
+- **Breaking (`incular-material`):** `RawMaterialButton::padding` pads the
+  child as well, as in Flutter, not only a label. Drop the padding where it
+  had no effect.
+- Dropping a row in a large `SliverReorderableList` updates the positions
+  between the source and destination and moves its measured height once.
+  Even a short move used to search the whole order for every item.
+- An item dragged with `reorder_item` or `draggable` paints above everything
+  on the page and outside the clip of the list it came from until it has
+  settled, as Flutter's drag feedback does. Later items used to cover it, and
+  a card vanished at the edge of its column.
+- `RawMaterialButton::border_radius` rounds the fill, the hover and pressed
+  overlays and the focus ring.
+- The controls `TextField`, `TextArea` and `DocumentEditor` take a
+  `focus_node` and `autofocus`.
+
+- **Breaking (`incular`, `incular-runtime`, `incular-widgets`):**
+  `install_performance_overlay`, `PERFORMANCE_OVERLAY_KEY` and
+  `performance_overlay_placeholder` are gone. Put
+  `PerformanceOverlay::all_enabled()` in the tree instead. An installed
+  overlay vanished when the application rebuilt; the widget stays. Its rows
+  are aligned at their start.
+- `IntrinsicHeight` around a `Row` with `Expanded` children is as tall as they
+  need at the width the row gives them. It measured each at the row's whole
+  width, which cut off wrapped text.
+- **Breaking (`incular-material`, `incular-controls`):** `Slider`,
+  `RangeSlider`, `LinearProgressIndicator`, `Progress` and `Meter` fill the
+  width their parent gives them, as in Flutter, instead of being 180 px wide
+  (or at most 480 for `RangeSlider`). Give them a width with `width` or
+  `track_extent`, or put them in a `SizedBox`, to keep the old size.
+
+- Indeterminate `LinearProgressIndicator` and `CircularProgressIndicator` move
+  as Flutter's do, and repaint for it without a rebuild or a layout. The
+  linear track is secondaryContainer. The circular one has no track unless it
+  is given a color, and its stroke is centered on the edge of its box.
+
+- An open controls `Drawer` dims the page behind it, takes its panel color
+  from the theme, and keeps the page's state when it opens or closes.
+
+- The caret of a controls `TextField` or `TextArea` has the color of its text
+  instead of always being white, which light themes hid.
+
+- The field inside a Material `InputDecorator` takes all the width that the
+  icons and texts beside it leave.
+
+- `DefaultTextStyle` takes one element instead of two, and a button, a
+  `ListTile` or an `AppBar` one for its text style and its icon theme
+  together.
+
+- The icons built-in controls draw (check, close, plus, minus and the
+  chevrons) have Material's thin shapes and the space its 24 px grid leaves
+  around them. `ControlIcon::icon` gives the bare `Icon`, and
+  `ControlIcon::DropDown` is the triangle of a drop-down button.
+
+- `DropdownButton` and `DropdownMenu` show Flutter's 24 px drop-down
+  triangle, and a `DropdownButton` centers its value or hint beside it. Its
+  `style` also applies when it has an item height.
+
+- A decorated Material `TextField` lines its text up with its label, shows
+  helper, error and counter text below the outline instead of inside it,
+  colors them for the theme, and draws an `InputBorder::Underline`, the
+  default, as a line along the bottom instead of a square box.
+
+- Buttons with an icon and a label (`FilledButton::icon`,
+  `FloatingActionButton::extended_with_icon` and the rest) are as wide as
+  their content instead of filling the width they are offered.
+
+- `NavigationRail` stacks each label under its icon unless it is extended, so
+  labels fit an 80 px rail.
+
+- `Card::outlined` takes its border color from the scheme's outlineVariant,
+  and a selected `ListTile`, `RadioListTile`, `CheckboxListTile` or
+  `SwitchListTile` no longer tints the whole tile. `ListTile::selected_tile_color` still tints it.
+
+- Text and icons given to a button, `ListTile` or navigation destination as
+  widgets take its foreground color, as in Flutter. Unstyled buttons have
+  Material 3's colors: `ElevatedButton` is primary on surfaceContainerLow,
+  `TextButton` and `OutlinedButton` are primary, `FloatingActionButton` is
+  onPrimaryContainer on primaryContainer, and `IconButton` takes the color of
+  the icon theme around it, or onSurfaceVariant.
+
 - Windows can belong to other windows, as with Flutter 3.50's window
   controllers. `WindowOptions::dialog`, `satellite`, `popup` and `tooltip`
   open each kind: a dialog with a parent is modal and centered on it (a
@@ -36,6 +271,9 @@ a version and date when publishing.
 - A text field inside a `GestureDetector` takes the taps on it, as in Flutter,
   so a page can dismiss the keyboard on taps outside its fields. The detector
   used to take them all.
+
+- A key press that a shortcut or `KeyboardListener` handled no longer types its
+  letter into the focused text field. Ctrl+Alt shortcuts did.
 
 - `OverlayPortal::overlay_child` accepts a `Positioned`, which places itself
   in the overlay.
@@ -457,6 +695,11 @@ a version and date when publishing.
   A custom painter whose single command changes updates about 20% faster.
 
 - Every element takes one allocation less, 10 of about 80 for a button.
+
+- Stacks, rows, columns and wraps that clip get their clip layer when they
+  first overflow, and buttons that paint nothing get no picture. A page of 100
+  buttons keeps about 3% less memory. `WidgetTree::render_compositing_layer`
+  returns the clip of such a widget only while it overflows, as in Flutter.
   `BuildContext::moved_to` now also panics in release builds when the two
   contexts come from different roots.
 
@@ -619,6 +862,10 @@ a version and date when publishing.
 - Buttons, checkboxes and text fields mount with about 40% fewer allocations.
   Opening a page of them takes about 9% less time.
 
+- Reusing a long editor's current layout skips comparisons with older
+  versions. Looking up a 10,000-line document after a few edits took
+  0.18 µs, down from 26 µs.
+
 - Closed tooltips, menus and text field popups no longer cost time in every
   frame. Typing into one of 30 text fields takes 16% less time per frame.
 
@@ -655,6 +902,11 @@ a version and date when publishing.
 - `SemanticsTree::exported_since` and `MobileAccessibilityUpdate::nodes_and_moves`
   let an accessibility adapter skip changes no platform receives and tell
   moved nodes from changed ones.
+
+- Translation, scale, rotation, opacity and blur controllers share one
+  allocation per idle controller. They create animation state on the first
+  animation or explicit request for its handle. Writing a value directly
+  needs no animation state.
 
 - Animations, transforms and opacities that have settled no longer rewrite
   their layers on every frame. 100 settled nodes take 2.6 µs instead of
@@ -730,6 +982,9 @@ a version and date when publishing.
 - A rebuild passes unchanged layout widgets faster: toggling a checkbox or
   updating a list takes 7 to 8% fewer instructions in the Material gallery.
   Widgets that read nothing from their context no longer collect dependencies.
+- Laying out highlighted text on a long line now skips clusters outside
+  each background. With 8,192 alternating highlights, one layout made 80
+  allocations instead of 8,271.
 - The platform's fonts are looked up on a thread of their own while the window
   and the GPU device open. The Counter example shows its window 12 ms earlier
   on a Linux machine with 119 fonts and a software GPU; before, reading them
@@ -771,6 +1026,10 @@ a version and date when publishing.
 - A window showing an anchored popup, tooltip or menu no longer walks its
   whole scene on every frame. Unchanged frames reuse the last scene, and
   frames that move the anchor walk only what changed.
+
+- Finding the Tab order beside a tall focusable pane no longer repeatedly
+  scans the whole form. With 10,000 controls and the pane on the right,
+  collecting and ordering the focus targets took 6.5 ms, down from 184 ms.
 
 - Building the focus order of a large group of controls that mixes reading
   directions no longer copies the group for every directional run. With
@@ -817,6 +1076,11 @@ a version and date when publishing.
   (`desktop-minimal`). The `bundled-dictionaries` feature links them again.
   Breaks follow each platform's ICU data, so they can differ slightly from
   Linux's.
+
+- Editing a long document now shares blocks of unchanged paragraph positions
+  with earlier versions. A middle edit in 100,000 short paragraphs retained
+  about 34 KB of extra memory, down from 3.2 MB. Placing the first caret
+  in that document retained 3.3 KB, down from 40 KB.
 
 - Turning a shaped paragraph into Incular's text layout walks each line's
   clusters once instead of three times: a 300-paragraph document's first
@@ -921,6 +1185,10 @@ a version and date when publishing.
 - Retained affine subtrees can rotate, scale, reflect and shear through GPU
   transform tables without re-uploading geometry. Custom renderers reading
   scene slots should use `SlotTable::placement` rather than just the offset.
+- Undo history and layout can skip unchanged branches of an editor snapshot
+  when comparing versions. Independently created text still compares by
+  its exact bytes.
+
 - Text layout no longer formats a debug label for every call it records for
   recursion reports; the label is built only when a report is written.
   Relaying out 1,000 labels after a window resize runs about 9% fewer
@@ -948,6 +1216,10 @@ a version and date when publishing.
 
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
+
+- In long text fields with an undo or layout snapshot, moving or deleting
+  a character usually reads directly from the document. Unicode clusters
+  can still cross storage boundaries.
 
 - Focused editors reuse the native IME text buffer during unchanged frames
   and selection-only updates. Caret geometry, ranges and keyboard traits
@@ -1051,6 +1323,9 @@ a version and date when publishing.
   faster in the focus reading-order benchmark. Forms with separate rows
   keep their existing fast path. NaN coordinates no longer cause sort
   panics on long lists.
+- Pointer hits over a stack with measured overlay popups now walk its paint
+  order on demand. Finding the top entry over 1,024 entries and 200 popups
+  takes about 0.38 µs instead of 137 µs in the widget hit-test benchmark.
 - Pointer events over a scroll view built from slivers no longer cost a
   pass over every row. Each hit test re-derived the viewport's sliver paint
   order, scanning all children and, with more than one sliver, copying and
@@ -1060,6 +1335,8 @@ a version and date when publishing.
   `benches/hit_test.rs`).
 - Moving the caret, extending a selection and deleting a character in long
   text fields now scan from a nearby grapheme boundary when possible.
+- Moving the caret over the last character of a line of Japanese text
+  skips segmentation when the character is known to stand alone.
 - Added synchronous and awaitable typed asset loading, including shared font
   bytes, and per-bundle path overrides for alternate resources.
 - Changing text and scrolling long lists do less work. Text layout reuses
@@ -1093,6 +1370,26 @@ a version and date when publishing.
   step takes about 5% fewer instructions per frame and a 40 px step about
   5% fewer; a page step, where every row changes, is unchanged
   (`benches/scroll_frame.rs`, callgrind).
+
+- A page of buttons with composed labels takes 12% fewer allocations to build:
+  the text in a button is gathered once and joined in one allocation.
+
+- `checkbox::Root::build_shared` and `switch::Root::build_shared` build with a
+  shared theme instead of a copy, and Material checkboxes, radios, switches
+  and sliders below one theme share the theme they resolve from it.
+
+- The accent of the control themes is a little darker, so that the white
+  labels on it are readable in the dark theme and while hovered: at least
+  4.5:1.
+
+- A Material `Drawer` that wraps no page now opens in `Scaffold::drawer` and
+  `Scaffold::end_drawer`, over the page and from the side of its slot. It was
+  zero pixels wide there.
+
+- The examples have a new look, in light and dark: neutral surfaces, hairline
+  borders and one accent, from phone to desktop width. `examples/ui` holds the
+  theme and icons they share, ready to copy into an app. The README pictures
+  are new too.
 
 ## 0.1.6 — 2026-12-12
 

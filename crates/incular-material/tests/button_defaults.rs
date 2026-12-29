@@ -43,7 +43,7 @@ fn text_buttons_are_40_tall_stadiums() {
 #[test]
 fn icon_button_is_40_square() {
     let rects = surfaces(
-        IconButton::icon(SizedBox::square(24.))
+        IconButton::new(SizedBox::square(24.))
             .on_click(|| {})
             .into(),
     );

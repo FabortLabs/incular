@@ -10,12 +10,14 @@ use incular_text::{
     TextAlign, TextHeightBehavior, TextOverflow, TextScaler, TextStyle, TextWidthBasis,
 };
 use std::{
-    any::Any,
+    any::{Any, TypeId},
     cell::{Cell, OnceCell},
     rc::Rc,
 };
 use typed_builder::TypedBuilder;
 
+use crate::inherited_data::ThemeCapture;
+use crate::tree::InheritedScopeValue;
 use crate::{BuildContext, Builder, LayoutBuilder, Widget};
 
 pub use incular_config::{ContentSensitivity, DisplayCornerRadii, MediaQueryEdges};
@@ -975,27 +977,30 @@ impl DefaultTextStyle {
     /// defaults. Ordinary DefaultTextStyle replaces them instead.
     #[must_use]
     pub fn merge(self) -> Widget {
-        Builder::new(move |context| {
-            let parent = context
-                .depend_on::<DefaultTextParagraph>()
-                .unwrap_or_default();
-            let style = context.depend_on_shared::<TextStyle>().map_or_else(
-                || TextStyle::default().merge(&self.style),
-                |base| base.merge(&self.style),
-            );
-            let overrides = self.paragraph;
-            Self::new(style, self.child.clone())
-                .with_paragraph(DefaultTextParagraph {
-                    align: overrides.align.or(parent.align),
-                    soft_wrap: overrides.soft_wrap.or(parent.soft_wrap),
-                    max_lines: overrides.max_lines.or(parent.max_lines),
-                    overflow: overrides.overflow.or(parent.overflow),
-                    height_behavior: overrides.height_behavior.or(parent.height_behavior),
-                    width_basis: overrides.width_basis.or(parent.width_basis),
-                })
-                .into()
+        Builder::new(move |context| self.merged_at(context).into()).into()
+    }
+
+    /// What [`Self::merge`] publishes for `context`, for a caller that
+    /// already is in a builder.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn merged_at(&self, context: &BuildContext<'_>) -> Self {
+        let parent = context
+            .depend_on::<DefaultTextParagraph>()
+            .unwrap_or_default();
+        let style = context.depend_on_shared::<TextStyle>().map_or_else(
+            || TextStyle::default().merge(&self.style),
+            |base| base.merge(&self.style),
+        );
+        let overrides = self.paragraph;
+        Self::new(style, self.child.clone()).with_paragraph(DefaultTextParagraph {
+            align: overrides.align.or(parent.align),
+            soft_wrap: overrides.soft_wrap.or(parent.soft_wrap),
+            max_lines: overrides.max_lines.or(parent.max_lines),
+            overflow: overrides.overflow.or(parent.overflow),
+            height_behavior: overrides.height_behavior.or(parent.height_behavior),
+            width_basis: overrides.width_basis.or(parent.width_basis),
         })
-        .into()
     }
 
     /// Sets every paragraph option at once; used by the animated variant.
@@ -1006,20 +1011,51 @@ impl DefaultTextStyle {
     }
 }
 
+impl DefaultTextStyle {
+    /// Splits the widget into what it publishes and its child. One element
+    /// publishes the style, the paragraph options and `also`.
+    pub(crate) fn into_scope(
+        self,
+        also: Option<InheritedScopeValue>,
+    ) -> (InheritedScopeValue, Widget) {
+        static CAPTURE: ThemeCapture = ThemeCapture {
+            theme_type: TypeId::of::<DefaultTextStyle>(),
+            snapshot: |scope| {
+                let style = scope.shared_value::<TextStyle>().expect("the text style");
+                let paragraph = *scope
+                    .shared_value::<DefaultTextParagraph>()
+                    .expect("the paragraph options");
+                Rc::new(move |child| {
+                    DefaultTextStyle::new((*style).clone(), child)
+                        .with_paragraph(paragraph)
+                        .into()
+                })
+            },
+        };
+        thread_local! {
+            /// Most styles come without paragraph options and share these.
+            static NO_OPTIONS: Rc<DefaultTextParagraph> = Rc::default();
+        }
+        let paragraph = if self.paragraph == DefaultTextParagraph::default() {
+            NO_OPTIONS.with(Rc::clone)
+        } else {
+            Rc::new(self.paragraph)
+        };
+        let mut options = InheritedScopeValue::from_comparable(paragraph);
+        if let Some(also) = also {
+            options = options.also(also);
+        }
+        let scope = InheritedScopeValue::from_comparable(Rc::new(self.style))
+            .also(options)
+            .captured_by(&CAPTURE);
+        (scope, self.child)
+    }
+}
+
 impl From<DefaultTextStyle> for Widget {
     fn from(value: DefaultTextStyle) -> Self {
-        let paragraph = value.paragraph;
-        let style = Rc::new(value.style);
-        let snapshot = style.clone();
-        Widget::compared_environment_scope(
-            Rc::new(paragraph),
-            Widget::compared_environment_scope(style, value.child),
-        )
-        .with_theme_capture::<DefaultTextStyle>(move |child| {
-            DefaultTextStyle::new((*snapshot).clone(), child)
-                .with_paragraph(paragraph)
-                .into()
-        })
+        let (scope, child) = value.into_scope(None);
+        Widget::scope_value(scope, child)
     }
 }
 

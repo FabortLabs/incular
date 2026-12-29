@@ -240,8 +240,6 @@ pub use image_paint_diagnostics::{
 };
 pub use painting::{PointerHitTest, SliverPaddingHit};
 pub use rendering::{image_fit_rects, image_repeat_destinations, render_kind};
-pub(crate) use retained::performance_overlay_mount;
-pub use retained::{PERFORMANCE_OVERLAY_KEY, performance_overlay_placeholder};
 pub use values::*;
 pub use widget::Widget;
 
@@ -1073,9 +1071,12 @@ pub enum RenderKind {
     },
     CustomPaint {
         desired: Option<Size>,
-        display_list: DisplayList,
-        tight_bounds: Option<Rect>,
+        drawing: Option<Rc<crate::painting_effects::FixedDrawing>>,
         painter: Option<crate::painting_effects::PainterDelegate>,
+        foreground_painter: Option<crate::painting_effects::PainterDelegate>,
+        /// Which render child is the widget's child, which sets the size. The
+        /// others are semantic regions of the painters.
+        child: Option<u8>,
     },
     Colored {
         color: crate::BoxColor,
@@ -1108,6 +1109,7 @@ pub enum RenderKind {
         pressed_color: Option<Color>,
         focused_color: Option<Color>,
         disabled_color: Option<Color>,
+        border_radius: CornerRadii,
         enabled: bool,
         focusable_when_disabled: bool,
     },
@@ -2565,11 +2567,16 @@ pub struct WidgetTree {
     /// roots already use view coordinates.
     rendered_overlay_spaces: FastHashMap<RenderObjectId, RenderedOverlaySpace>,
     measured_overlay_declarations: FastHashMap<RenderObjectId, RenderObjectId>,
+    /// Each host's (entry, popup) pairs, grouped by entry and in the
+    /// order the popups paint above that entry.
     measured_overlay_slots: FastHashMap<RenderObjectId, Vec<(RenderObjectId, RenderObjectId)>>,
     /// Work lists of `resolve_transient_placements`, kept so a layout with
     /// open popups does not allocate them again.
     transient_scratch: TransientScratch,
     detached_overlay_compositor: Option<Box<retained::DetachedOverlayCompositor>>,
+    /// Frame tickers whose subtree paints above the page
+    /// ([`FrameTick::is_raised`]).
+    raised: Vec<ElementId>,
     recursion_diagnostics: RecursionDiagnostics,
     tracked: TrackedElements,
     /// Runtime-only focus attachments; a standalone WidgetTree keeps its
@@ -2854,6 +2861,10 @@ struct TrackedElements {
     selection_boundaries: BTreeSet<ElementId>,
     notification_listeners: BTreeSet<ElementId>,
     transient_portals: BTreeSet<ElementId>,
+    /// The last placement pass found all shown popups in their host
+    /// stacks. Refiling or removing an element can change a live popup
+    /// before the next layout, so both invalidate this shortcut.
+    all_popups_grafted: bool,
     semantics_debuggers: BTreeSet<ElementId>,
     semantic_traversal_links: BTreeSet<ElementId>,
     child_semantics_delegates: BTreeSet<ElementId>,
@@ -2892,6 +2903,7 @@ impl TrackedElements {
     /// membership differs from `element.tracked` are touched, so mounting or
     /// updating an ordinary element costs no index operation at all.
     fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u32 {
+        self.all_popups_grafted = false;
         if element
             .widget
             .environment_value::<incular_config::ContentSensitivity>()
@@ -3138,6 +3150,7 @@ impl TrackedElements {
     /// Drops `id` from every index; `tracked` is its recorded membership.
     /// An element filed nowhere, as most are, costs nothing.
     fn untrack(&mut self, id: ElementId, tracked: u32) {
+        self.all_popups_grafted = false;
         if !self.semantic_order_inputs.is_empty() && self.semantic_order_inputs.remove(&id) {
             self.semantic_order_epoch += 1;
         }

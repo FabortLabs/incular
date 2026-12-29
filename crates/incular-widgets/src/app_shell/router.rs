@@ -841,10 +841,17 @@ impl<T: Clone + 'static> RouterDelegate<T> for BasicRouterDelegate<T> {
 
 type DispatcherCell = RefCell<BackDispatcherState>;
 
+struct BackCallbackEntry {
+    callback: Weak<dyn Fn() -> bool>,
+    /// A [`Router`]'s own callback. It pops routes, and the mounted navigator
+    /// already says whether there is one to pop.
+    is_router: bool,
+}
+
 #[derive(Default)]
 struct BackDispatcherState {
     next_id: u64,
-    callbacks: BTreeMap<u64, Weak<dyn Fn() -> bool>>,
+    callbacks: BTreeMap<u64, BackCallbackEntry>,
     /// Flutter `BackButtonDispatcher._children`: the child dispatchers that
     /// took priority, in order; the last has the highest priority.
     children: Vec<Weak<DispatcherCell>>,
@@ -889,7 +896,14 @@ impl BackButtonDispatcher {
     /// Adds a callback.  Newer callbacks get first refusal, matching nested
     /// Flutter back-dispatcher priority.
     pub fn add_callback(&self, callback: impl Fn() -> bool + 'static) -> BackCallbackSubscription {
-        let callback: Rc<dyn Fn() -> bool> = Rc::new(callback);
+        self.insert_callback(Rc::new(callback), false)
+    }
+
+    fn insert_callback(
+        &self,
+        callback: Rc<dyn Fn() -> bool>,
+        is_router: bool,
+    ) -> BackCallbackSubscription {
         let id = {
             let mut state = self.state.borrow_mut();
             if state.observes_platform_back && state.platform_observer.is_none() {
@@ -904,7 +918,13 @@ impl BackButtonDispatcher {
                 .checked_add(1)
                 .expect("back callback identity space exhausted");
             let id = state.next_id;
-            state.callbacks.insert(id, Rc::downgrade(&callback));
+            state.callbacks.insert(
+                id,
+                BackCallbackEntry {
+                    callback: Rc::downgrade(&callback),
+                    is_router,
+                },
+            );
             id
         };
         BackCallbackSubscription {
@@ -978,7 +998,7 @@ impl BackButtonDispatcher {
             let mut state = self.state.borrow_mut();
             state
                 .callbacks
-                .retain(|_, callback| callback.strong_count() > 0);
+                .retain(|_, entry| entry.callback.strong_count() > 0);
             state.children.retain(|child| child.strong_count() > 0);
             (
                 state
@@ -991,7 +1011,7 @@ impl BackButtonDispatcher {
                     .callbacks
                     .values()
                     .rev()
-                    .filter_map(Weak::upgrade)
+                    .filter_map(|entry| entry.callback.upgrade())
                     .collect::<Vec<_>>(),
             )
         };
@@ -1102,8 +1122,21 @@ impl BackDispatcherState {
     fn has_callbacks(&self) -> bool {
         self.callbacks
             .values()
-            .any(|entry| entry.strong_count() > 0)
+            .any(|entry| entry.callback.strong_count() > 0)
             || self.children.iter().any(|entry| entry.strong_count() > 0)
+    }
+
+    /// Whether the app's own callback, here or in a child that took priority,
+    /// may use the next Back.
+    fn wants_back(&self) -> bool {
+        self.callbacks
+            .values()
+            .any(|entry| !entry.is_router && entry.callback.strong_count() > 0)
+            || self
+                .children
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|child| child.borrow().wants_back())
     }
 }
 
@@ -1162,6 +1195,12 @@ impl BackGestureObserver for RootBackObserver {
         self.dispatcher
             .upgrade()
             .is_some_and(|state| BackButtonDispatcher { state }.dispatch_back())
+    }
+
+    fn wants_pop_route(&self) -> bool {
+        self.dispatcher
+            .upgrade()
+            .is_some_and(|state| state.borrow().wants_back())
     }
 }
 
@@ -1852,11 +1891,12 @@ impl<T: 'static> RouterRuntime<T> {
             .back_dispatcher
             .as_ref()
             .map(|dispatcher| {
-                dispatcher.add_callback(move || {
+                let handle_back = move || {
                     weak_runtime
                         .upgrade()
                         .is_some_and(|runtime| Self::handle_back(&runtime))
-                })
+                };
+                dispatcher.insert_callback(Rc::new(handle_back), true)
             });
 
         {

@@ -14,8 +14,12 @@ mod button_defaults;
 mod card_defaults;
 #[path = "card_policies.rs"]
 mod card_policies;
+#[path = "carousel.rs"]
+mod carousel;
 #[path = "catalog_components.rs"]
 mod catalog_components;
+#[path = "catalog_motion.rs"]
+mod catalog_motion;
 #[path = "checkbox_error.rs"]
 mod checkbox_error;
 #[path = "chip_defaults.rs"]
@@ -28,6 +32,8 @@ mod divider_defaults;
 mod drawer_defaults;
 #[path = "fab_defaults.rs"]
 mod fab_defaults;
+#[path = "ink.rs"]
+mod ink;
 #[path = "length_formatting.rs"]
 mod length_formatting;
 #[path = "list_tile_defaults.rs"]
@@ -40,6 +46,8 @@ mod material_surface_tint;
 mod menu_accelerators;
 #[path = "migrated_tests.rs"]
 mod migrated_tests;
+#[path = "navigation_drawer.rs"]
+mod navigation_drawer;
 #[path = "overscroll_selection.rs"]
 mod overscroll_selection;
 #[path = "page_transitions.rs"]
@@ -80,6 +88,8 @@ mod text_selection_toolbar;
 mod theme_data_safety;
 #[path = "tooltip_defaults.rs"]
 mod tooltip_defaults;
+#[path = "unstyled_look.rs"]
+mod unstyled_look;
 #[path = "w7_animated_theme.rs"]
 mod w7_animated_theme;
 #[path = "w7_menu_anchor.rs"]

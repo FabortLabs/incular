@@ -58,6 +58,19 @@ pub enum Command {
     /// Build and start the app on this computer and patch code edits into it
     /// while it runs, under `dx serve --hot-patch`.
     HotRun(HotRunArgs),
+    /// Copy components from the registry into the app, where they are yours
+    /// to change.
+    Add(AddArgs),
+    /// List the components in the registry.
+    Search(SearchArgs),
+    /// List the registry's icon libraries, or the icons in them.
+    Icons(IconsArgs),
+    /// Print a component's example and source without adding it.
+    View(ViewArgs),
+    /// Show how the app's components differ from the registry's.
+    Diff(DiffArgs),
+    /// Bring components you have not changed up to date.
+    Update(UpdateArgs),
     /// Show the app `cargo incular` would build here, as Incular.toml and
     /// the package resolve.
     Info(InfoArgs),
@@ -223,6 +236,10 @@ pub struct BuildArgs {
     /// Android ABIs to package [default: android.abis, else arm64-v8a,x86_64].
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     pub abi: Vec<Abi>,
+    /// Android: build an app bundle (.aab), which Google Play takes, instead
+    /// of an APK.
+    #[arg(long)]
+    pub bundle: bool,
     /// iOS: build for an iPhone instead of the simulator.
     #[arg(long)]
     pub device: bool,
@@ -271,6 +288,87 @@ pub struct HotRunArgs {
     /// Arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
+}
+
+/// Which registry.
+#[derive(Debug, Args)]
+pub struct RegistryArgs {
+    /// An https:// URL or a directory [default: registry.url in
+    /// Incular.toml, else Incular's own].
+    #[arg(long, value_name = "URL|DIR", env = "INCULAR_REGISTRY")]
+    pub registry: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AddArgs {
+    /// Components, like `button dialog`, and icons, like
+    /// `icons/lucide/house`; see `cargo incular search` and `icons`.
+    #[arg(required = true, value_name = "NAME")]
+    pub items: Vec<String>,
+    /// Replace files that you changed or wrote yourself.
+    #[arg(long)]
+    pub overwrite: bool,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    #[command(flatten)]
+    pub which: AppSelection,
+}
+
+#[derive(Debug, Args)]
+pub struct SearchArgs {
+    /// Words the name or description must have.
+    #[arg(value_name = "WORD")]
+    pub words: Vec<String>,
+    /// Include the shared code that components bring in.
+    #[arg(long)]
+    pub all: bool,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct IconsArgs {
+    /// Words an icon's name must have.
+    #[arg(value_name = "WORD")]
+    pub words: Vec<String>,
+    /// Only this library, like `lucide`, and all of its icons.
+    #[arg(long, value_name = "LIBRARY")]
+    pub from: Option<String>,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct ViewArgs {
+    #[arg(value_name = "NAME")]
+    pub item: String,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// Components [default: all that are installed].
+    #[arg(value_name = "NAME")]
+    pub items: Vec<String>,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    #[command(flatten)]
+    pub which: AppSelection,
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateArgs {
+    /// Components [default: all that are installed].
+    #[arg(value_name = "NAME")]
+    pub items: Vec<String>,
+    /// Replace files that you changed too.
+    #[arg(long)]
+    pub overwrite: bool,
+    #[command(flatten)]
+    pub registry: RegistryArgs,
+    #[command(flatten)]
+    pub which: AppSelection,
 }
 
 #[derive(Debug, Args)]

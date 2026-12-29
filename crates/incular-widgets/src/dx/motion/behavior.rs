@@ -28,6 +28,12 @@ pub(crate) trait SiteBehavior {
         false
     }
 
+    /// Whether the element paints above the page while it is dragged and
+    /// until it has settled, as Flutter's drag feedback does in the overlay.
+    fn raises(&self) -> bool {
+        false
+    }
+
     /// A drag began at `global`.
     fn drag_start(&self, _node: &Rc<MotionNode>, _global: Offset) {}
 

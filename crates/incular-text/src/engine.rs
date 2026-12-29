@@ -151,14 +151,25 @@ impl TextLine {
     /// the complete shaping cluster.
     #[must_use]
     pub fn selection_spans(&self, start: usize, end: usize) -> Vec<(f32, f32)> {
+        let mut spans = Vec::new();
+        self.collect_selection_spans(&self.clusters, start..end, &mut spans);
+        spans
+    }
+
+    fn collect_selection_spans(
+        &self,
+        clusters: &[TextClusterSpan],
+        Range { start, end }: Range<usize>,
+        spans: &mut Vec<(f32, f32)>,
+    ) {
+        spans.clear();
         if start >= end {
-            return Vec::new();
+            return;
         }
         // Most lines tile in visual order. Extend the current interval as
         // we go so a long selection never buffers every individual cluster.
-        let mut spans: Vec<(f32, f32)> = Vec::new();
         let mut ordered = true;
-        for span in self.clusters.iter() {
+        for span in clusters {
             let range = span.range();
             if !(span.left < span.right && range.start < end && start < range.end) {
                 continue;
@@ -187,7 +198,6 @@ impl TextLine {
                 true
             });
         }
-        spans
     }
 }
 
@@ -362,40 +372,57 @@ impl ClusterPosition {
     }
 }
 
-/// One lazily derived caret-stop list per laid-out line. A long layout
-/// keeps them in pages of [`Self::PAGE`] lines, so the first caret placed
-/// in a long document allocates one slot per page and one page, not a slot
-/// for every line; a short one keeps a slot per line, one lookup away.
+/// A short layout keeps a slot per line. A long layout allocates pages
+/// on demand, grouped so that a caret in a large document needs just
+/// one directory entry per 2048 lines, one group and one page.
 #[derive(Clone, Debug)]
 pub(crate) enum LineCaretStops {
     Flat(Arc<[CaretStopSlot]>),
     Paged(Arc<CaretStopPages>),
 }
 
+// Keep the paged variant a thin pointer. A second slice pointer in
+// LineCaretStops would add a word to every TextLayout.
 #[derive(Debug)]
 pub(crate) struct CaretStopPages {
-    pages: Box<[OnceLock<Box<[CaretStopSlot]>>]>,
-    lines: usize,
+    groups: Box<[OnceLock<Box<PageGroup>>]>,
 }
 
 type CaretStopSlot = OnceLock<Arc<[TextCaretPosition]>>;
+// Each level of a sparse lookup allocates a small table. A 32-line
+// page holds 768 bytes of slots on 64-bit platforms.
+const PAGE_SIZE: usize = 32;
+const PAGES_PER_GROUP: usize = 64;
+type CaretPage = [CaretStopSlot; PAGE_SIZE];
+type PageGroup = [OnceLock<Box<CaretPage>>; PAGES_PER_GROUP];
 
 impl LineCaretStops {
-    const PAGE: usize = 64;
-    /// Up to this many lines, slots for every line cost less than paging.
-    const FLAT_LINES: usize = 16 * Self::PAGE;
+    // Even one page, its group and the directory take about as much
+    // space as 80 slots. Prefer a single allocation on short layouts.
+    const FLAT_LINES: usize = 128;
 
     pub(crate) fn new(lines: usize) -> Self {
         if lines <= Self::FLAT_LINES {
             Self::Flat((0..lines).map(|_| OnceLock::new()).collect())
         } else {
+            let groups = lines.div_ceil(PAGE_SIZE * PAGES_PER_GROUP);
             Self::Paged(Arc::new(CaretStopPages {
-                pages: (0..lines.div_ceil(Self::PAGE))
-                    .map(|_| OnceLock::new())
-                    .collect(),
-                lines,
+                groups: (0..groups).map(|_| OnceLock::new()).collect(),
             }))
         }
+    }
+
+    /// Look up a line in a previous layout without populating its cache.
+    fn cached(&self, line: usize) -> Option<&Arc<[TextCaretPosition]>> {
+        let slot = match self {
+            Self::Flat(slots) => slots.get(line)?,
+            Self::Paged(pages) => {
+                let page = line / PAGE_SIZE;
+                let group = pages.groups.get(page / PAGES_PER_GROUP)?.get()?;
+                &group[page % PAGES_PER_GROUP].get()?[line % PAGE_SIZE]
+            }
+        };
+        slot.get()
     }
 
     /// The stops of `line`, derived by `derive` on first use. `line` must
@@ -407,12 +434,13 @@ impl LineCaretStops {
     ) -> &[TextCaretPosition] {
         let slot = match self {
             Self::Flat(slots) => &slots[line],
-            Self::Paged(paged) => {
-                let CaretStopPages { pages, lines } = &**paged;
-                let page = line / Self::PAGE;
-                let page_lines = Self::PAGE.min(lines - page * Self::PAGE);
-                &pages[page].get_or_init(|| (0..page_lines).map(|_| OnceLock::new()).collect())
-                    [line % Self::PAGE]
+            Self::Paged(pages) => {
+                let page = line / PAGE_SIZE;
+                let group = pages.groups[page / PAGES_PER_GROUP]
+                    .get_or_init(|| Box::new(std::array::from_fn(|_| OnceLock::new())));
+                let slots = group[page % PAGES_PER_GROUP]
+                    .get_or_init(|| Box::new(std::array::from_fn(|_| OnceLock::new())));
+                &slots[line % PAGE_SIZE]
             }
         };
         slot.get_or_init(derive)
@@ -796,6 +824,14 @@ impl TextLayout {
     /// left-to-right screen order.
     #[must_use]
     pub fn line_caret_positions(&self, line: usize) -> &[TextCaretPosition] {
+        // A document can carry many one-line paragraphs across edits.
+        // Their line cache would hold exactly the same stops as their
+        // full cache, with an extra allocation and indirection.
+        if line == 0 && self.lines.len() == 1 {
+            return self
+                .caret_positions
+                .get_or_init(|| self.derive_caret_positions());
+        }
         if let Some(caret_positions) = self.caret_positions.get() {
             // Retained stops are grouped by ascending line.
             let start = caret_positions.partition_point(|position| position.line < line);
@@ -2361,7 +2397,7 @@ impl TextEngine {
             .documents
             .iter()
             .find(|document| document.policy == *policy)?;
-        let suffix = common_suffix_len(&previous.text, text);
+        let suffix = crate::rope::common_suffix_len(previous.text.as_bytes(), text.as_bytes());
         // The hard break before a carried paragraph must be unchanged too.
         let from = text.len() - suffix + 1;
         (from <= text.len()).then(|| CarriedSuffix {
@@ -2382,7 +2418,8 @@ impl TextEngine {
             .enumerate()
             .filter(|(_, document)| document.policy == *policy)
             .map(|(index, document)| {
-                let prefix = common_prefix_len(&document.text, text);
+                let prefix =
+                    crate::rope::common_prefix_len(document.text.as_bytes(), text.as_bytes());
                 let carried = document
                     .starts
                     .partition_point(|start| start.byte <= prefix)
@@ -3523,6 +3560,69 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
         .into()
 }
 
+// A highlighted line can have thousands of background ranges. Check
+// the order of both edges once so each range only visits the clusters
+// that can contribute to it. Never reorder clusters for selection.
+#[derive(Clone, Copy)]
+enum ClusterOrder {
+    Forward,
+    Reverse,
+    Visual,
+    Unsorted,
+}
+
+impl ClusterOrder {
+    fn of(clusters: &[TextClusterSpan]) -> Self {
+        let before =
+            |a: &TextClusterSpan, b: &TextClusterSpan| a.start <= b.start && a.end() <= b.end();
+        if clusters.len() < 32 {
+            Self::Unsorted
+        } else if clusters.is_sorted_by(before) {
+            Self::Forward
+        } else if clusters.is_sorted_by(|a, b| before(b, a)) {
+            Self::Reverse
+        } else if clusters.is_sorted_by(|a, b| a.left <= b.left && a.right <= b.right) {
+            Self::Visual
+        } else {
+            Self::Unsorted
+        }
+    }
+
+    // In mixed-direction text the source bytes can jump around. The
+    // resulting backgrounds are clipped to the glyph run, so clusters
+    // wholly outside it cannot change the visible intervals.
+    fn for_run(self, clusters: &[TextClusterSpan], left: f32, right: f32) -> &[TextClusterSpan] {
+        if matches!(self, Self::Visual) && left < right {
+            let first = clusters.partition_point(|c| c.right <= left);
+            let rest = &clusters[first..];
+            &rest[..rest.partition_point(|c| c.left < right)]
+        } else {
+            clusters
+        }
+    }
+
+    fn overlapping(
+        self,
+        clusters: &[TextClusterSpan],
+        start: usize,
+        end: usize,
+    ) -> &[TextClusterSpan] {
+        match self {
+            Self::Forward => {
+                let first = clusters.partition_point(|c| c.end() as usize <= start);
+                let rest = &clusters[first..];
+                &rest[..rest.partition_point(|c| (c.start as usize) < end)]
+            }
+            Self::Reverse => {
+                let first = clusters.partition_point(|c| c.start as usize >= end);
+                let rest = &clusters[first..];
+                &rest[..rest.partition_point(|c| c.end() as usize > start)]
+            }
+            Self::Visual | Self::Unsorted => clusters,
+        }
+    }
+}
+
 fn text_backgrounds(
     source: &Layout<()>,
     lines: &[TextLine],
@@ -3541,11 +3641,17 @@ fn text_backgrounds(
         return None;
     }
 
+    let mut intervals = Vec::new();
     let mut backgrounds = Vec::new();
     for (line_index, (shaped, line)) in source.lines().zip(lines).enumerate() {
         if line.width <= 0. || line.runs.is_empty() {
             continue;
         }
+        let order = if plain {
+            ClusterOrder::Unsorted
+        } else {
+            ClusterOrder::of(&line.clusters)
+        };
         for item in shaped.items() {
             let PositionedLayoutItem::GlyphRun(placed) = item else {
                 continue;
@@ -3599,6 +3705,7 @@ fn text_backgrounds(
                 add(left, right, style, None);
             } else {
                 let range = run.text_range();
+                let visible = order.for_run(&line.clusters, left, right);
                 let first = spans.partition_point(|span| span.range.end <= range.start);
                 for span in spans[first..]
                     .iter()
@@ -3609,7 +3716,9 @@ fn text_backgrounds(
                     };
                     let start = span.range.start.max(range.start);
                     let end = span.range.end.min(range.end);
-                    for (x0, x1) in line.selection_spans(start, end) {
+                    let clusters = order.overlapping(visible, start, end);
+                    line.collect_selection_spans(clusters, start..end, &mut intervals);
+                    for &(x0, x1) in &intervals {
                         add(x0, x1, &span.style, Some(paint));
                     }
                 }
@@ -3621,38 +3730,6 @@ fn text_backgrounds(
 
 fn has_join_controls(text: &str) -> bool {
     text.contains('\u{200C}') || text.contains('\u{200D}')
-}
-
-/// Bytes that end both `left` and `right`.
-fn common_suffix_len(left: &str, right: &str) -> usize {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    let mut suffix = 0;
-    for (a, b) in left.rchunks(64).zip(right.rchunks(64)) {
-        if a == b {
-            suffix += a.len();
-        } else {
-            return suffix
-                + a.iter()
-                    .rev()
-                    .zip(b.iter().rev())
-                    .take_while(|(x, y)| x == y)
-                    .count();
-        }
-    }
-    suffix
-}
-
-fn common_prefix_len(left: &str, right: &str) -> usize {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    let mut prefix = 0;
-    for (a, b) in left.chunks(64).zip(right.chunks(64)) {
-        if a == b {
-            prefix += a.len();
-        } else {
-            return prefix + a.iter().zip(b).take_while(|(x, y)| x == y).count();
-        }
-    }
-    prefix
 }
 
 /// Whether text laid out with `options` can be [`width_independent`].

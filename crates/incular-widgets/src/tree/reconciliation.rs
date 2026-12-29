@@ -324,14 +324,6 @@ fn element_environment(
                                 next.value
                                     .downcast_ref::<crate::IconTheme>()
                                     .is_some_and(|next| next.data() == theme.data())
-                            })
-                        || previous
-                            .value
-                            .downcast_ref::<crate::environment::DefaultTextParagraph>()
-                            .is_some_and(|paragraph| {
-                                next.value
-                                    .downcast_ref::<crate::environment::DefaultTextParagraph>()
-                                    == Some(paragraph)
                             }) =>
                 {
                     Some(previous.clone())
@@ -964,6 +956,9 @@ impl WidgetTree {
             );
             for context in super::context::distinct_scopes(&build, &render) {
                 super::context::install_scope_aspects(context, scope, &self.media_query_aspects);
+                for value in scope.values().skip(1) {
+                    context.replace_erased(value.value_type(), value.value.clone(), false);
+                }
             }
         }
         (build, render, indexed_visibility)
@@ -1629,6 +1624,20 @@ impl WidgetTree {
         }
     }
 
+    fn update_layers_from_kind(&mut self, render: RenderObjectId, kind: &RenderKind) {
+        let content_transform = self.content_transform(render);
+        let node = self
+            .renders
+            .get(render.0)
+            .expect("updated render must remain live");
+        node.object.layers.update_from_kind(
+            &mut self.compositor,
+            kind,
+            node.size,
+            content_transform,
+        );
+    }
+
     /// A subscribed render object can change its compositor properties
     /// without changing either its widget descriptor or its layout.
     fn apply_inherited_composite_update(
@@ -1639,14 +1648,11 @@ impl WidgetTree {
         if !invalidation.contains(Invalidation::COMPOSITE) {
             return;
         }
-        let node = self.render_live(render, "inherited render must remain live");
-        let (layers, kind, size) = (
-            node.object.layers.clone(),
-            node.object.shared_kind(),
-            node.size,
-        );
-        let content_transform = self.content_transform(render);
-        layers.update_from_kind(&mut self.compositor, &kind, size, content_transform);
+        let kind = self
+            .render_live(render, "inherited render must remain live")
+            .object
+            .shared_kind();
+        self.update_layers_from_kind(render, &kind);
         if let Some(alpha) = super::painting::effective_opacity(&kind) {
             self.update_render_opacity(render, alpha);
         }
@@ -1655,7 +1661,12 @@ impl WidgetTree {
         if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&kind) {
             self.invalidate_debug_clip_shape(render);
         }
-        if layers.has_box_semantic_clip(&kind) {
+        if self
+            .render_live(render, "inherited render must remain live")
+            .object
+            .layers
+            .has_box_semantic_clip(&kind)
+        {
             // A live reclip can change the accessibility rectangle without
             // changing the retained widget or any child's layout.
             self.mark_render_semantics(render, SemanticsDirty::Subtree);
@@ -2446,24 +2457,22 @@ impl WidgetTree {
         };
         let (new_override, new_boundary) = element_environment(widget, old_override.as_ref());
         bind_scrollable_scope_to_owner(new_override.as_ref(), id);
-        let old_type = old_override.as_ref().map(|scope| scope.value_type());
-        let new_type = new_override.as_ref().map(|scope| scope.value_type());
+        let same_types = match (&old_override, &new_override) {
+            (Some(old), Some(new)) => new.publishes_like(old),
+            (None, None) => true,
+            _ => false,
+        };
         let implicit_scope_changed =
             old.has_implicit_keep_alive_scope() != widget.has_implicit_keep_alive_scope();
         let environment_topology_changed =
-            old_boundary != new_boundary || old_type != new_type || implicit_scope_changed;
-        let environment_value_changed = !environment_topology_changed
-            && match (&old_override, &new_override) {
-                (Some(old), Some(new)) => !Rc::ptr_eq(&old.value, &new.value),
-                (None, None) => false,
-                _ => false,
-            };
+            old_boundary != new_boundary || !same_types || implicit_scope_changed;
         // Asked once: an application may supply the comparison.
-        let environment_notifies = environment_value_changed
-            && match (&old_override, &new_override) {
-                (Some(old), Some(new)) => new.notifies_from(old),
-                _ => true,
-            };
+        let scope_changes = match (&old_override, &new_override) {
+            (Some(old), Some(new)) if !environment_topology_changed => new.changes_from(old),
+            _ => super::context::ScopeChanges::default(),
+        };
+        let environment_value_changed = scope_changes.replaced != 0;
+        let environment_notifies = scope_changes.notifies != 0;
         debug_assert_eq!(
             old.type_(),
             widget.type_(),
@@ -2509,12 +2518,12 @@ impl WidgetTree {
             (
                 WidgetKind::CustomPaint {
                     painter: old,
-                    foreground: old_foreground,
+                    foreground_painter: old_foreground,
                     ..
                 },
                 WidgetKind::CustomPaint {
                     painter: new,
-                    foreground: new_foreground,
+                    foreground_painter: new_foreground,
                     ..
                 },
             ) => old != new || old_foreground != new_foreground,
@@ -2659,12 +2668,7 @@ impl WidgetTree {
             if invalidation.contains(Invalidation::HIT_TEST) {
                 self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
             }
-            let (layers, size) = {
-                let node = self.render_live(render, "updated render must remain live");
-                (node.object.layers.clone(), node.size)
-            };
-            let content_transform = self.content_transform(render);
-            layers.update_from_kind(&mut self.compositor, new_kind, size, content_transform);
+            self.update_layers_from_kind(render, new_kind);
             #[cfg(debug_assertions)]
             if matches!(new_kind, RenderKind::ImageFilterChain { .. }) {
                 self.register_layer_debug_creator(id, widget);
@@ -2891,11 +2895,15 @@ impl WidgetTree {
                 }
             }
             for context in contexts {
-                context.replace_erased(
-                    scope.value_type(),
-                    scope.value.clone(),
-                    environment_notifies,
-                );
+                for (index, value) in scope.values().enumerate() {
+                    if scope_changes.replaced & (1 << index) != 0 {
+                        context.replace_erased(
+                            value.value_type(),
+                            value.value.clone(),
+                            scope_changes.notifies & (1 << index) != 0,
+                        );
+                    }
+                }
             }
             self.apply_inherited_invalidations();
         }
@@ -4284,7 +4292,7 @@ impl WidgetTree {
         };
         if !before_layout
             && revision_value != previous_revision
-            && !self.is_selection_accessory_layout_boundary(id)
+            && !self.is_accessory_layout_boundary(id)
         {
             // A revision-driven rebuild carries new content (not new
             // constraints): invalidate the enclosing sliver measurement so it
@@ -4396,7 +4404,7 @@ impl WidgetTree {
         }
         if before_layout
             && self.render_needs_layout(id) == Some(true)
-            && !self.is_selection_accessory_layout_boundary(id)
+            && !self.is_accessory_layout_boundary(id)
         {
             self.invalidate_enclosing_sliver_measurement(element_id);
         }

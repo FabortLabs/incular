@@ -1,126 +1,128 @@
-//! Visual smoke test for the unified sliver protocol.
-//!
-//! Scroll this window to see the app bar and the "Pinned section" header stay
-//! at the leading edge while the lazy grid moves underneath them.
+//! The sliver protocol: an app bar and a section header stay at the top while
+//! a lazy grid of 80 cards moves underneath them.
+
 use incular::prelude::*;
 use incular::widgets::internal::{Sliver, SliverAppBar};
-
-const NAVY: Color = Color::rgba(19, 31, 54, 255);
-const BLUE: Color = Color::rgba(48, 103, 190, 255);
-const TEAL: Color = Color::rgba(28, 148, 142, 255);
-
-fn label(text: impl Into<String>, color: Color, size: f32) -> Widget {
-    Text::new(text)
-        .style(TextStyle {
-            size,
-            color,
-            ..TextStyle::default()
-        })
-        .into()
-}
-
-fn app_bar() -> Widget {
-    DecoratedBox::new(Padding::all(
-        16.,
-        Row::new([
-            label("Incular", Color::WHITE, 24.),
-            label(
-                "  pinned SliverAppBar",
-                Color::rgba(190, 218, 255, 255),
-                16.,
-            ),
-        ]),
-    ))
-    .size(Size::new(720., 64.))
-    .background(NAVY)
-    .into()
-}
-
-fn pinned_header() -> Widget {
-    DecoratedBox::new(Padding::all(
-        12.,
-        label(
-            "Pinned section · scroll to keep this visible",
-            Color::WHITE,
-            17.,
-        ),
-    ))
-    .size(Size::new(720., 48.))
-    .background(TEAL)
-    .into()
-}
-
-fn tile(index: usize) -> Widget {
-    let colors = [
-        Color::rgba(48, 103, 190, 255),
-        Color::rgba(98, 72, 177, 255),
-        Color::rgba(194, 75, 122, 255),
-        Color::rgba(204, 128, 53, 255),
-    ];
-    DecoratedBox::new(Center::new(label(
-        format!("Card {index:02}"),
-        Color::WHITE,
-        18.,
-    )))
-    .size(Size::new(174., 64.))
-    .background(colors[index % colors.len()])
-    .radius(10.)
-    .into()
-}
-
-// Local lagoon palette.
-const DEMO_CANVAS: Color = Color::rgba(14, 32, 33, 255);
-const DEMO_TEXT: Color = Color::rgba(235, 247, 236, 255);
+use ui::{TONES, Ui, icons};
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
+
+const ALBUMS: [(&str, &str); 8] = [
+    ("Mountains", icons::IMAGE),
+    ("City walks", icons::GLOBE),
+    ("Family", icons::USERS),
+    ("Garden", icons::SUN),
+    ("Night sky", icons::MOON),
+    ("Favorites", icons::HEART),
+    ("Screenshots", icons::GRID),
+    ("Archive", icons::ARCHIVE),
+];
+const CARDS: usize = 80;
 
 fn main() {
     let controller = ScrollController::new();
-    let app = Application::new(move |_| -> Widget {
-        let root: Widget = {
-        let content: Widget = {
-        CustomScrollView::new(vec![
-            Box::new(SliverAppBar::new(app_bar()).expanded_height(64.).pinned(true))
-                as Box<dyn Sliver>,
-            Box::new(SliverToBoxAdapter::new(Padding::all(
-                20.,
-                Column::new([
-                    label("Unified slivers", BLUE, 30.),
-                    label(
-                        "The content below is lazy. Wheel-scroll to exercise retained viewport updates.",
-                        Color::rgba(215, 220, 230, 255),
-                        16.,
-                    ),
-                    SizedBox::from_size(Size::new(1., 18.))
-                        .child(Widget::box_(Size::new(1., 1.), Color::TRANSPARENT))
-                        .into(),
-                ]),
+    let app = Application::new(move |cx| {
+        let ui = Ui::new(cx);
+        let width = cx.viewport().width;
+        let margin = if ui.compact { 16.0 } else { 24.0 };
+        let columns = ((width - 2.0 * margin) / 170.0).floor().max(2.0) as usize;
+        let card = ui.clone();
+        let slivers: Vec<Box<dyn Sliver>> = vec![
+            Box::new(
+                SliverAppBar::new(bar(&ui, width, margin))
+                    .expanded_height(64.0)
+                    .pinned(true),
+            ),
+            Box::new(SliverToBoxAdapter::new(Padding::symmetric(
+                margin,
+                16.0,
+                ui.stack([ui
+                    .body("Scroll: the title and the section header stay, the albums are built as they come into view.")
+                    .color(ui.colors.on_surface_variant)
+                    .into()]),
             ))),
-            Box::new(SliverPersistentHeader::new(48., pinned_header()).pinned(true)),
+            Box::new(
+                SliverPersistentHeader::new(48.0, section(&ui, width, margin)).pinned(true),
+            ),
             Box::new(SliverPadding::new(
-                EdgeInsets::all(12.),
+                EdgeInsets::symmetric(margin, 12.0),
                 SliverGrid::builder(
-                    80,
-                    SliverGridDelegate::fixed_cross_axis_count(4).main_axis_extent(76.),
-                    tile,
+                    CARDS,
+                    SliverGridDelegate::fixed_cross_axis_count(columns)
+                        .main_axis_extent(132.0)
+                        .main_axis_spacing(12.0)
+                        .cross_axis_spacing(12.0),
+                    move |index| album(&card, index),
                 ),
             )),
-        ])
-        .controller(controller.clone())
-        .into()
-        };
-        Container::new()
-            .background(DEMO_CANVAS)
-            .alignment(Alignment::TOP_LEFT)
-            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), content))
-            .into()
-        };
-        Directionality::new(TextDirection::Ltr, root).into()
+        ];
+        ui.app(CustomScrollView::new(slivers).controller(controller.clone()))
     })
     .expect("valid sliver application");
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native sliver application");
+}
+
+/// A bar that hides what scrolls under it.
+fn strip(ui: &Ui, width: f32, height: f32, margin: f32, child: Widget) -> Widget {
+    let line = Align::new(Alignment::BOTTOM_LEFT, ui.divider());
+    Container::new()
+        .width(width)
+        .height(height)
+        .color(ui.canvas)
+        .child(Stack::new([
+            Align::new(
+                Alignment::CENTER_LEFT,
+                Padding::symmetric(margin, 0.0, child),
+            ),
+            line,
+        ]))
+        .into()
+}
+
+fn bar(ui: &Ui, width: f32, margin: f32) -> Widget {
+    strip(ui, width, 64.0, margin, ui.heading("Albums").into())
+}
+
+fn section(ui: &Ui, width: f32, margin: f32) -> Widget {
+    let row = Row::new([
+        Expanded::new(ui.title("All albums")).into(),
+        Widget::from(ui.muted(format!("{CARDS} albums"))),
+    ]);
+    strip(ui, width, 48.0, margin, row.into())
+}
+
+fn album(ui: &Ui, index: usize) -> Widget {
+    let (name, icon) = ALBUMS[index % ALBUMS.len()];
+    let tone = TONES[index % TONES.len()];
+    let cover = Container::new()
+        .color(ui::fade(tone, if ui.is_dark() { 90 } else { 34 }))
+        .alignment(Alignment::CENTER)
+        .child(icons::icon(
+            icon,
+            26.0,
+            if ui.is_dark() { Color::WHITE } else { tone },
+        ));
+    ui.surface(ClipRRect::new(
+        11.0,
+        Column::new([
+            Expanded::new(cover).into(),
+            ui.divider(),
+            Padding::symmetric(
+                12.0,
+                9.0,
+                Row::new([
+                    Expanded::new(ui.strong(name)).into(),
+                    Widget::from(ui.muted(format!("{}", 12 + index * 7 % 90))),
+                ]),
+            )
+            .into(),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Stretch),
+    ))
 }

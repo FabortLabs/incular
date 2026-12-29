@@ -1,18 +1,16 @@
 //! Flutter's `ReorderableListView` (`material/reorderable_list.dart`): a
 //! [`ReorderableList`] whose items get drag handles.
 
+use crate::Icons;
 use std::rc::Rc;
 
 use incular_config::{Axis, CrossAxisAlignment, EdgeInsets};
 use incular_widgets::{
-    Container, Expanded, ReorderableDelayedDragStartListener, ReorderableDragStartListener,
-    ReorderableList, Row, Stack, Text, Widget,
+    Container, Expanded, Icon, ReorderableDelayedDragStartListener, ReorderableDragStartListener,
+    ReorderableList, Row, Stack, Widget,
 };
 
 use super::theme_of;
-
-/// `Icons.drag_handle`.
-const DRAG_HANDLE: &str = "≡";
 
 /// Flutter's `ReorderableListView.builder`: on desktop each item gets a
 /// trailing drag handle (`buildDefaultDragHandles`); elsewhere a long press
@@ -111,7 +109,7 @@ impl From<ReorderableListView> for Widget {
                         index,
                         Container::new()
                             .padding(EdgeInsets::symmetric(8., 0.))
-                            .child(Text::new(DRAG_HANDLE).color(handle_color)),
+                            .child(Icon::new(Icons::DRAG_HANDLE).brush(handle_color)),
                     )
                     .into();
                     Row::new([Widget::from(Expanded::new(item)), handle])

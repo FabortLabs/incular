@@ -5,7 +5,8 @@ icon: ShieldAlert
 ---
 
 [`PopScope`](/docs/api/navigation/pop-scope) guards its subtree against pops; [`NavigatorPopHandlerController`](/docs/api/navigation/pop-scope)
-gives nested navigators first refusal with an optional result handler.
+gives nested navigators first refusal with an optional result handler. Around
+content without a route, `PopScope` guards the app's only page.
 
 ```rust
 use incular::prelude::*;

@@ -13,7 +13,7 @@ use incular_core::reactivity::DependencySource;
 use serde_json::Value;
 use std::{
     any::Any,
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     future::Future,
     rc::Rc,
 };
@@ -76,6 +76,17 @@ impl From<WillPopScope> for Widget {
 struct MountedBackRegistration {
     binding: RefCell<Option<BackBinding>>,
     routed: RefCell<Option<RouterBackBinding>>,
+    /// Set while no route and no router is around the scope.
+    own: OnceCell<Rc<BackButtonDispatcher>>,
+}
+
+impl MountedBackRegistration {
+    /// Stands for the home route of an app that has no routes, as long as this
+    /// scope is mounted. Scopes and listeners below it use it too.
+    fn own_dispatcher(&self) -> Rc<BackButtonDispatcher> {
+        let dispatcher = || BackButtonDispatcher::for_mounted_route(|| true, PopAttempt::unhandled);
+        self.own.get_or_init(|| Rc::new(dispatcher())).clone()
+    }
 }
 
 struct RouterBackBinding {
@@ -108,6 +119,7 @@ fn mount_back_registration(
         |_| MountedBackRegistration {
             binding: RefCell::new(None),
             routed: RefCell::new(None),
+            own: OnceCell::new(),
         },
         move |state, context| {
             if let (Some(callback), None) = (&routed_callback, &explicit_dispatcher)
@@ -135,28 +147,31 @@ fn mount_back_registration(
                 return child.clone();
             }
             drop(state.routed.take());
-            let dispatcher = explicit_dispatcher
+            let around = explicit_dispatcher
                 .clone()
                 .or_else(|| context.depend_on::<BackButtonDispatcher>());
-            let mut binding = state.binding.borrow_mut();
-            if let Some(dispatcher) = dispatcher {
-                let unchanged = binding.as_ref().is_some_and(|old| {
-                    old.dispatcher.same_dispatcher(&dispatcher)
-                        && Rc::ptr_eq(&old.installer, &install)
-                });
-                if !unchanged {
-                    *binding = None;
-                    let token = install(&dispatcher);
-                    *binding = Some(BackBinding {
-                        dispatcher,
-                        installer: install.clone(),
-                        _token: token,
-                    });
+            let (dispatcher, content) = match around {
+                Some(dispatcher) => (dispatcher, child.clone()),
+                None => {
+                    let own = state.own_dispatcher();
+                    let content = Widget::shared_environment_scope(own.clone(), child.clone());
+                    ((*own).clone(), content)
                 }
-            } else {
+            };
+            let mut binding = state.binding.borrow_mut();
+            let unchanged = binding.as_ref().is_some_and(|old| {
+                old.dispatcher.same_dispatcher(&dispatcher) && Rc::ptr_eq(&old.installer, &install)
+            });
+            if !unchanged {
                 *binding = None;
+                let token = install(&dispatcher);
+                *binding = Some(BackBinding {
+                    dispatcher,
+                    installer: install.clone(),
+                    _token: token,
+                });
             }
-            child.clone()
+            content
         },
     )
 }
@@ -405,7 +420,8 @@ impl PopScopeController {
 }
 
 /// Reports attempted route pops and can block the route stack before the
-/// navigation fallback runs.
+/// navigation fallback runs. Around content without a route, it guards the
+/// app's only page: while it blocks, Android's Back does not leave the app.
 #[derive(Clone)]
 pub struct PopScope {
     controller: PopScopeController,

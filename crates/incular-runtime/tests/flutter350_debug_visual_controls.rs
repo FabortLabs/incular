@@ -100,10 +100,7 @@ fn widgets_app_frame(show_banner: Option<bool>) -> DisplayList {
     };
     let mut app = Application::new(move |_| app.clone().into()).unwrap();
     let list = frame(&mut app);
-    assert!(
-        app.install_performance_overlay(app.primary_window())
-            .is_err()
-    );
+    assert!(!app.performance_hub().observed());
     list
 }
 

@@ -201,3 +201,41 @@ fn unordered_coordinates_preserve_registration_barriers() {
     let horizontal = reading_order_by(items, |&i| rect(positions[i], 0., 1., 1.));
     assert_eq!(horizontal, expected);
 }
+
+#[test]
+fn wide_bands_can_shrink_grow_and_tie() {
+    let mut rng = Lcg(0xae43);
+    for count in [127, 128, 129, 200, 255, 256, 257, 400] {
+        for first_x in [-100., 0., 100.] {
+            let mut rects = vec![rect(first_x, -1., 80., 400.)];
+            for _ in 1..count {
+                let x = rng.pick(&[-0., 0., -1., 1., 2., 4., 8., 9.]);
+                let top = (rng.next() % 64) as f32;
+                let height = rng.pick(&[1., 5., 9., 30., 100.]);
+                rects.push(rect(x, top, 12., height));
+            }
+            assert_matches(rects.clone());
+            // A later horizontal NaN or empty target must still use the
+            // ordinary band rules, even after many regular candidates.
+            rects.push(rect(f32::NAN, 64., 12., 1.));
+            assert_matches(rects.clone());
+            rects.pop();
+            rects.push(rect(-4., 64., 0., 1.));
+            assert_matches(rects);
+        }
+    }
+}
+
+#[test]
+fn separate_wide_bands_do_not_pull_each_other_into_order() {
+    let mut fields = vec![rect(-1., -8., 40., 8.)];
+    for top in [0., 400., 801.] {
+        // A tall right pane with many fields on the left. The first
+        // two components touch at an edge without overlapping.
+        fields.push(rect(200., top, 30., 400.));
+        for i in (1..180).rev() {
+            fields.push(rect((i % 5 * 36) as f32, top + i as f32, 30., 22.));
+        }
+    }
+    assert_matches(fields);
+}

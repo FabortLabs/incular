@@ -210,6 +210,14 @@ whose device was lost, holds nothing, so the next frame replaces it.
 Registrations belong to the UI thread. Producers on other threads take a
 `TextureFrameNotifier` along and use it in a `UiDispatcher` callback.
 
+## Video and audio
+
+`VideoPlayerController`, `VideoPlayer` and `VideoProgressIndicator` follow
+Flutter's `video_player`. A `MediaPlayerPlatform` makes the players: host shells
+install the system's with their `media` feature, and applications their own with
+`set_media_player_platform`. `AudioPlayer` plays sounds with the same ones. A controller initialized before the app runs waits
+for one. The picture is a `Texture`, so frames do not build or lay out anything.
+
 ## Sliver viewport cache extents
 
 `Viewport::scroll_cache_extent` and `CustomScrollView::scroll_cache_extent`

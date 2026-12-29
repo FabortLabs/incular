@@ -137,6 +137,8 @@ impl BackHandlerResult {
 struct HandlerEntry {
     id: u64,
     callback: BackHandler,
+    /// Whether [`BackButtonDispatcher::add_callback`] added it.
+    is_listener: bool,
 }
 
 struct ChildEntry {
@@ -363,6 +365,18 @@ impl BackButtonDispatcher {
         guards.iter().any(|can_pop| !can_pop())
     }
 
+    /// Whether a boolean callback, such as a [`crate::BackButtonListener`]'s,
+    /// has to be asked about the next Back. It may still decline it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_listener(&self) -> bool {
+        self.state
+            .borrow()
+            .handlers
+            .iter()
+            .any(|entry| entry.is_listener)
+    }
+
     /// Whether this mounted route has a legacy async veto to consult.
     #[doc(hidden)]
     #[must_use]
@@ -490,11 +504,18 @@ impl BackButtonDispatcher {
         &self,
         callback: impl Fn() -> BackHandlerResult + 'static,
     ) -> BackRegistration {
-        let callback = Rc::new(callback);
+        self.insert_handler(Rc::new(callback), false)
+    }
+
+    fn insert_handler(&self, callback: BackHandler, is_listener: bool) -> BackRegistration {
         let (id, state) = {
             let mut state = self.state.borrow_mut();
             let id = next_id(&mut state);
-            state.handlers.push(HandlerEntry { id, callback });
+            state.handlers.push(HandlerEntry {
+                id,
+                callback,
+                is_listener,
+            });
             (id, Rc::downgrade(&self.state))
         };
         BackRegistration {
@@ -506,13 +527,14 @@ impl BackButtonDispatcher {
 
     /// Registers a Flutter-style boolean back callback.
     pub fn add_callback(&self, callback: impl Fn() -> bool + 'static) -> BackRegistration {
-        self.add_handler(move || {
+        let handler = move || {
             if callback() {
                 BackHandlerResult::handled()
             } else {
                 BackHandlerResult::unhandled()
             }
-        })
+        };
+        self.insert_handler(Rc::new(handler), true)
     }
 
     /// Alias for [`Self::add_callback`] useful to retained scope adapters.

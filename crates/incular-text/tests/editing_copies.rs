@@ -347,3 +347,75 @@ fn edits_keep_listener_order_and_values_when_a_callback_changes_registration() {
     controller.set_selection(TextSelection::collapsed(3));
     assert_eq!(calls.borrow().len(), 4);
 }
+
+#[test]
+fn snapshot_arrows_do_not_copy_an_unwrapped_line() {
+    use incular_tests::alloc::allocations_during;
+
+    for text in ["x".repeat(65_536), "日本語".repeat(8_192)] {
+        let editor = TextEditingController::with_text(text);
+        let snapshot = editor.snapshot();
+        // The middle of the input is also a storage boundary.
+        for end in [editor.text_len(), editor.text_len() / 2] {
+            editor.set_selection(TextSelection::collapsed(end));
+            let calls = allocations_during(|| {
+                editor.move_left(false);
+                assert!(editor.selection().extent < end);
+                assert_eq!(
+                    snapshot.grapheme_at(end as isize - 1).0,
+                    Some(editor.selection().extent)
+                );
+                editor.move_right(false);
+                assert_eq!(editor.selection().extent, end);
+            });
+            assert_eq!(calls, 0);
+        }
+    }
+}
+
+#[test]
+fn snapshot_graphemes_match_flat_text_across_a_leaf_seam() {
+    use incular_text::TextBoundaryKind::Character;
+    // The initial rope splits the 8192-byte input at byte 4096, rounded
+    // down to a scalar boundary. A leaf edge need not be a grapheme edge.
+    for (prefix, cluster) in [
+        (4095, "\r\n"),
+        (4095, "e\u{301}"),
+        (4094, "\u{600}a"),
+        (4090, "👩🏽‍💻"),
+        (4090, "क्षि"),
+        (4088, "🇨🇦🇦🇺🇫🇷"),
+        (4020, &"🇨".repeat(80)),
+        (4095, &format!("a{}", "\u{301}".repeat(80))),
+    ] {
+        let end = prefix + cluster.len();
+        let text = format!(
+            "{}{}{}",
+            "x".repeat(prefix),
+            cluster,
+            "y".repeat(8192 - end)
+        );
+        let editor = TextEditingController::with_text(&text);
+        let snapshot = editor.snapshot();
+        for i in prefix - 1..=end + 1 {
+            assert_eq!(
+                snapshot.grapheme_at(i as isize),
+                Character.at(&text, i as isize),
+                "byte {i}, {cluster:?}"
+            );
+            editor.set_selection(TextSelection::collapsed(i));
+            let start = editor.selection().extent;
+            editor.move_left(false);
+            assert_eq!(
+                editor.selection().extent,
+                Character.move_beyond(&text, start, false)
+            );
+            editor.set_selection(TextSelection::collapsed(start));
+            editor.move_right(false);
+            assert_eq!(
+                editor.selection().extent,
+                Character.move_beyond(&text, start, true)
+            );
+        }
+    }
+}

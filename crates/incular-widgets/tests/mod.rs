@@ -1154,6 +1154,8 @@ mod layout_stack;
 mod layout_table;
 #[path = "layout_wrap.rs"]
 mod layout_wrap;
+#[path = "lazy_layers.rs"]
+mod lazy_layers;
 #[path = "length_formatter.rs"]
 mod length_formatter;
 #[path = "linked_layers.rs"]

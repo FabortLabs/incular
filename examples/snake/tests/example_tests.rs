@@ -98,19 +98,34 @@ fn manual_steps_are_disabled_in_normal_play() {
 }
 
 #[test]
-fn board_keeps_half_width_and_square_cells() {
-    let cell = example::view::cell_size(1000.0, 760.0);
-    assert_eq!(cell, 25.0);
-    assert_eq!(cell * 20.0, 500.0);
-    assert_eq!(cell * 15.0, 375.0);
+fn board_fills_the_window_with_square_cells_up_to_a_limit() {
+    // 20 px margins on every side, 52 px for the score and 36 px for the hint.
+    let cell = example::view::cell_size(390.0, 780.0);
+    assert_eq!(cell, 17.5);
+    assert_eq!(cell * 20.0, 350.0);
+    assert_eq!(cell * 15.0, 262.5);
+    assert_eq!(example::view::cell_size(1000.0, 760.0), 32.0);
 }
 
 #[test]
 fn board_fits_short_and_degenerate_windows() {
-    let cell = example::view::cell_size(1000.0, 100.0);
-    assert!((cell * 15.0 - 68.0).abs() < 0.001);
+    let cell = example::view::cell_size(1000.0, 200.0);
+    assert!((cell * 15.0 - 72.0).abs() < 0.001);
     assert_eq!(example::view::cell_size(0.0, 760.0), 0.0);
     assert_eq!(example::view::cell_size(1000.0, 0.0), 0.0);
+}
+
+#[test]
+fn a_swipe_steers_along_its_longer_axis() {
+    for (x, y, expected) in [
+        (9.0, 2.0, Some(Dir::Right)),
+        (-9.0, 2.0, Some(Dir::Left)),
+        (2.0, 9.0, Some(Dir::Down)),
+        (2.0, -9.0, Some(Dir::Up)),
+        (1.0, 1.0, None),
+    ] {
+        assert_eq!(example::swipe(Offset::new(x, y)), expected);
+    }
 }
 
 #[test]
@@ -181,10 +196,14 @@ fn straight_body_has_no_rounded_corners() {
 }
 
 #[test]
-fn body_palette_matches_the_original_hue_steps() {
-    assert_eq!(example::view::body_color(1), Color::rgba(197, 82, 82, 255));
-    assert_eq!(example::view::body_color(6), Color::rgba(197, 197, 82, 255));
-    assert_eq!(example::view::body_color(1), example::view::body_color(31));
+fn body_palette_fades_to_the_second_color_and_back() {
+    assert_eq!(example::view::body_color(1), Color::rgba(86, 205, 128, 255));
+    assert_eq!(
+        example::view::body_color(17),
+        Color::rgba(52, 150, 190, 255)
+    );
+    assert_eq!(example::view::body_color(9), example::view::body_color(25));
+    assert_eq!(example::view::body_color(1), example::view::body_color(33));
 }
 
 #[test]

@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tick_pending = Rc::new(Cell::new(false));
     let focus = FocusNode::new();
     let options = WindowOptions {
-        initial_logical_size: Size::new(1000.0, 760.0),
+        initial_logical_size: Size::new(800.0, 680.0),
         ..WindowOptions::new("Snake - Incular")
     };
 
@@ -62,7 +62,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             let keyboard_game = game.clone();
-            KeyboardListener::new(view::root(snapshot, cx.viewport()))
+            let swiped = game.clone();
+            let tapped = game.clone();
+            let page = GestureDetector::new(view::root(snapshot, cx.viewport()))
+                .on_pan_update(move |details| {
+                    if let Some(direction) = swipe(details.delta) {
+                        swiped.update(|game| game.set_dir(direction));
+                    }
+                })
+                .on_tap(move || restart(&tapped));
+            KeyboardListener::new(page)
                 .focus_node(focus.clone())
                 .autofocus(true)
                 .on_key(move |event| {
@@ -97,10 +106,29 @@ pub(crate) fn handle_key(game: &Signal<Game>, event: &KeyboardEvent) -> bool {
         return true;
     }
     if event.code == Code::Space {
-        if !game.get().is_playing() {
-            game.update(Game::restart);
-        }
+        restart(game);
         return true;
     }
     false
+}
+
+/// Starts over once the game has ended.
+fn restart(game: &Signal<Game>) {
+    if !game.get().is_playing() {
+        game.update(Game::restart);
+    }
+}
+
+/// The direction of a finger that moved by `delta`, unless it barely moved.
+pub(crate) fn swipe(delta: Offset) -> Option<Dir> {
+    if delta.x.abs().max(delta.y.abs()) < 3.0 {
+        return None;
+    }
+    Some(if delta.x.abs() > delta.y.abs() {
+        if delta.x > 0.0 { Dir::Right } else { Dir::Left }
+    } else if delta.y > 0.0 {
+        Dir::Down
+    } else {
+        Dir::Up
+    })
 }

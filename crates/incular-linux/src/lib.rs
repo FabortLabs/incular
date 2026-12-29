@@ -4,10 +4,15 @@
 mod application_shell;
 #[cfg(target_os = "linux")]
 mod environment;
+#[cfg(all(feature = "media", target_os = "linux"))]
+mod media;
 #[cfg(target_os = "linux")]
 mod owned_windows;
 
 pub use incular_desktop::RunError;
+#[doc(hidden)]
+#[cfg(all(feature = "media", target_os = "linux"))]
+pub use media::install as install_media_player;
 
 /// Returns the static application-shell capability matrix advertised by the
 /// Linux adapter for a concrete native window system.
@@ -57,6 +62,11 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) {
         self.environment.start_watch(tokio(), wake);
+    }
+
+    #[cfg(feature = "media")]
+    fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
+        media::install(dispatcher);
     }
 
     fn take_system_environment_change(&self) -> bool {

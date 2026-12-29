@@ -26,6 +26,8 @@ mod fonts;
 mod gpu_context;
 mod history;
 mod html_element_view;
+#[cfg(all(feature = "media", target_arch = "wasm32"))]
+mod media;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
@@ -404,6 +406,11 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     fn start_system_environment_watch(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         HOST_WAKE.set(Some(wake.clone()));
         self.environment.start_watch(wake);
+    }
+
+    #[cfg(feature = "media")]
+    fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
+        media::install(dispatcher);
     }
 
     fn apply_text_input_command(

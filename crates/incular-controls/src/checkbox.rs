@@ -2,6 +2,7 @@
 
 use crate::{Checkbox, ControlTheme};
 use incular_core::Color;
+use incular_widgets::internal::shared_environment_scope;
 use incular_widgets::{Border, BorderRadius, Widget};
 use std::{cell::Cell, rc::Rc};
 use typed_builder::TypedBuilder;
@@ -182,7 +183,13 @@ impl Root {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        Widget::environment_scope(theme.clone(), self.build_with_group(None))
+        self.build_shared(Rc::new(theme.clone()))
+    }
+
+    /// Builds like [`Root::build`] without copying the theme.
+    #[must_use]
+    pub fn build_shared(&self, theme: Rc<ControlTheme>) -> Widget {
+        shared_environment_scope(theme, self.build_with_group(None))
     }
 
     /// Builds a checkbox that reads the control theme above it.

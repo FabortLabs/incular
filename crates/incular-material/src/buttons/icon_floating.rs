@@ -2,7 +2,8 @@
 
 use super::common::ButtonSpec;
 use super::style::{ButtonKind, ButtonStyleConfig};
-use incular_config::{CrossAxisAlignment, EdgeInsets, EdgeInsetsDirectional};
+use crate::feedback::labelled_tooltip;
+use incular_config::{CrossAxisAlignment, EdgeInsets, EdgeInsetsDirectional, MainAxisSize};
 use incular_controls::{ButtonStyle, ButtonVariant};
 use incular_core::Size;
 use incular_widgets::{Row, SizedBox, Widget};
@@ -59,16 +60,7 @@ impl Default for IconButton {
 
 impl IconButton {
     #[must_use]
-    pub fn new(icon: impl Into<String>) -> Self {
-        Self {
-            spec: ButtonSpec::child(ButtonKind::Icon, incular_widgets::Text::new(icon)),
-            selected: false,
-            tooltip: None,
-        }
-    }
-
-    #[must_use]
-    pub fn icon(icon: impl Into<Widget>) -> Self {
+    pub fn new(icon: impl Into<Widget>) -> Self {
         Self::with_child(icon)
     }
 
@@ -141,12 +133,10 @@ impl IconButton {
 
 impl From<IconButton> for Widget {
     fn from(mut value: IconButton) -> Self {
-        if let Some(tooltip) = value.tooltip.take() {
-            value.spec.semantic_label = Some(tooltip);
-        } else {
-            value.spec.semantic_label = Some("Icon button".to_owned());
-        }
-        value.spec.into_widget()
+        let tooltip = value.tooltip.take();
+        let label = tooltip.clone().unwrap_or_else(|| "Icon button".to_owned());
+        value.spec.semantic_label = Some(label);
+        labelled_tooltip(tooltip, value.spec.into_widget())
     }
 }
 
@@ -282,6 +272,7 @@ impl FloatingActionButton {
                 SizedBox::new().width(8.0).into(),
                 incular_widgets::Text::new(label.clone()).into(),
             ])
+            .main_axis_size(MainAxisSize::Min)
             .alignment(CrossAxisAlignment::Center),
         );
         value.size = FloatingActionButtonSize::Extended { icon: true };
@@ -361,7 +352,8 @@ impl From<FloatingActionButton> for Widget {
             FloatingActionButtonSize::Large => (96.0, 28.0),
             FloatingActionButtonSize::Extended { .. } => (56.0, 16.0),
         };
-        value.spec.semantic_label = value.tooltip.take().or(value.spec.semantic_label);
+        let tooltip = value.tooltip.take();
+        value.spec.semantic_label = tooltip.clone().or(value.spec.semantic_label);
         if value.spec.semantic_label.is_none() {
             value.spec.semantic_label = Some("Floating action button".to_owned());
         }
@@ -375,10 +367,10 @@ impl From<FloatingActionButton> for Widget {
                     .minimum_size(Size::new(size, size))
                     .fixed_size(Size::new(size, size)),
             );
-            return value.spec.into_widget();
+            return labelled_tooltip(tooltip, value.spec.into_widget());
         };
         let spec = value.spec;
-        incular_widgets::Builder::new(move |context| {
+        let button = incular_widgets::Builder::new(move |context| {
             let start = if icon { 16.0 } else { 20.0 };
             let padding = EdgeInsetsDirectional::only(start, 0.0, 20.0, 0.0)
                 .resolve(context.text_direction().unwrap_or_default());
@@ -390,7 +382,7 @@ impl From<FloatingActionButton> for Widget {
                         .padding(padding),
                 )
                 .into_widget()
-        })
-        .into()
+        });
+        labelled_tooltip(tooltip, button.into())
     }
 }

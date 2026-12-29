@@ -50,17 +50,19 @@ impl WidgetTree {
                 }
             }
             RenderKind::CustomPaint {
-                ref display_list,
+                ref drawing,
                 ref painter,
                 ..
             } => {
-                // Flutter paints the painter before the child; the child is
-                // a separate sibling node in this composition.
+                // Flutter paints the painter before the child. The foreground
+                // painter has a picture of its own, above the child.
                 if let Some(painter) = painter {
                     cache.extend_from(&painter.paint(size));
                 }
-                cache.extend_from(display_list);
-                cache.set_picture_cache_hints(display_list.picture_cache_hints());
+                if let Some(drawing) = drawing {
+                    cache.extend_from(&drawing.list);
+                    cache.set_picture_cache_hints(drawing.list.picture_cache_hints());
+                }
             }
             RenderKind::Colored {
                 ref color,
@@ -160,6 +162,7 @@ impl WidgetTree {
                 pressed_color,
                 focused_color,
                 disabled_color,
+                border_radius,
                 enabled,
                 ..
             } => {
@@ -188,7 +191,10 @@ impl WidgetTree {
                 .unwrap_or(color);
                 if base.alpha > 0 {
                     cache.push(PaintCommand::RRect {
-                        rrect: RRect::uniform(Rect::from_origin_size(Offset::ZERO, size), 4.),
+                        rrect: RRect::new(
+                            Rect::from_origin_size(Offset::ZERO, size),
+                            border_radius,
+                        ),
                         brush: base.into(),
                     });
                 }

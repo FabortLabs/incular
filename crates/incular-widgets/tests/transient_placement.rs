@@ -193,3 +193,33 @@ fn tooltip_policy_never_dismisses_for_pointer_escape_or_logical_focus() {
     assert!(!policy.allows(TransientDismissReason::FocusLost));
     assert!(policy.allows(TransientDismissReason::ParentDeactivated));
 }
+
+#[test]
+fn a_popup_over_its_anchor_moves_only_as_far_as_it_must() {
+    let window = Rect::from_origin_size(Offset::ZERO, Size::new(400.0, 300.0));
+    let button = |x, y| Rect::from_origin_size(Offset::new(x, y), Size::new(40.0, 40.0));
+    let over = |anchor, line| {
+        let placement = TransientPlacement::new()
+            .over(line)
+            .alignment(TransientAlignment::NearestEdge);
+        place(
+            anchor,
+            Size::new(100.0, 120.0),
+            window,
+            TextDirection::Ltr,
+            placement,
+        )
+    };
+    // From the anchor's top, its middle and its bottom, along its left edge.
+    for (line, top) in [(0.0, 50.0), (0.5, 70.0), (1.0, 90.0)] {
+        let result = over(button(50.0, 50.0), line);
+        assert_eq!(result.rect.origin, Offset::new(50.0, top));
+        assert!(!result.shifted);
+    }
+    // Nearer to the right edge, the right edges line up.
+    assert_eq!(over(button(300.0, 50.0), 0.0).rect.origin.x, 240.0);
+    // Near the bottom it moves up and does not flip.
+    let low = over(button(50.0, 250.0), 1.0);
+    assert_eq!(low.rect.origin.y, 172.0);
+    assert!(low.shifted && !low.flipped);
+}

@@ -24,15 +24,17 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         },
         WidgetKind::CustomPaint {
             size,
-            display_list,
-            tight_bounds,
+            drawing,
             painter,
-            ..
+            foreground_painter,
+            child,
+            children: _,
         } => RenderKind::CustomPaint {
             desired: *size,
-            display_list: display_list.clone(),
-            tight_bounds: *tight_bounds,
+            drawing: drawing.clone(),
             painter: painter.clone(),
+            foreground_painter: foreground_painter.clone(),
+            child: *child,
         },
         WidgetKind::Colored {
             color,
@@ -110,6 +112,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             pressed_color: spec.pressed_color,
             focused_color: spec.focused_color,
             disabled_color: spec.disabled_color,
+            border_radius: spec.border_radius,
             enabled: spec.enabled,
             focusable_when_disabled: spec.focusable_when_disabled,
         },

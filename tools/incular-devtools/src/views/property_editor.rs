@@ -208,7 +208,6 @@ fn square_button(
     state_surface(
         RawMaterialButton::new(label)
             .size(Size::new(width, CONTROL_HEIGHT))
-            .padding(EdgeInsets::symmetric(4., 3.))
             .label_style(text_style(
                 12.,
                 if selected {
@@ -852,7 +851,6 @@ fn segmented(edit: &Rc<Edit>, name: &str, options: &[String], current: &str) -> 
                     option.chars().count() as f32 * 7. + 20.,
                     CONTROL_HEIGHT,
                 ))
-                .padding(EdgeInsets::symmetric(9., 4.))
                 .label_style(text_style(
                     11.,
                     if selected { primary() } else { text_muted() },
@@ -901,7 +899,6 @@ fn menu(env: &RowEnv, edit: &Rc<Edit>, name: &str, options: &[String], current: 
     let header = state_surface(
         RawMaterialButton::new(format!("Choose {name}"))
             .size(Size::new(0., FIELD_HEIGHT))
-            .padding(EdgeInsets::symmetric(9., 4.))
             .content(Padding::new(
                 EdgeInsets::symmetric(9., 0.),
                 Row::new([
@@ -1022,7 +1019,6 @@ fn bool_switch(edit: &Rc<Edit>, name: &str, value: &DebugValue) -> Widget {
     let button = state_surface(
         RawMaterialButton::new(format!("Toggle {name}"))
             .size(Size::new(0., FIELD_HEIGHT))
-            .padding(EdgeInsets::symmetric(2., 2.))
             .content(
                 Row::new([
                     Widget::from(track),

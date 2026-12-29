@@ -10,6 +10,7 @@ mod custom_box_border;
 pub(crate) mod custom_paint;
 
 pub use custom_box_border::{BoxBorderValue, CustomBoxBorder, CustomBoxBorderHandle};
+pub(crate) use custom_paint::FixedDrawing;
 pub use custom_paint::PainterDelegate;
 mod decoration;
 mod geometry;

@@ -107,6 +107,8 @@ pub struct Card {
     margin: Option<EdgeInsets>,
     #[builder(default, setter(strip_option))]
     border: Option<Border>,
+    #[builder(default, setter(skip))]
+    outlined: bool,
     #[builder(default, setter(transform = |value: Clip| Some(value)))]
     clip_behavior: Option<Clip>,
     #[builder(default, setter(transform = |value: bool| Some(value)))]
@@ -130,6 +132,7 @@ impl Card {
             padding: None,
             margin: None,
             border: None,
+            outlined: false,
             clip_behavior: None,
             border_on_foreground: None,
             semantic_container: true,
@@ -153,9 +156,10 @@ impl Card {
     /// Material outlined-card defaults.
     #[must_use]
     pub fn outlined(child: impl Into<Widget>) -> Self {
-        Self::new(child)
-            .elevation(0.0)
-            .border(Border::new(1.0, Color::rgba(121, 116, 126, 255)))
+        Self {
+            outlined: true,
+            ..Self::new(child).elevation(0.0)
+        }
     }
 
     #[must_use]
@@ -248,7 +252,11 @@ impl Card {
             .padding
             .or(inherited.padding)
             .unwrap_or(EdgeInsets::ZERO);
-        let border = self.border.or(inherited.side);
+        // `_OutlinedCardDefaultsM3`: a 1 px outlineVariant side.
+        let border = self.border.or(inherited.side).or_else(|| {
+            self.outlined
+                .then(|| Border::new(1.0, theme.colors.border_subtle))
+        });
         let border_on_foreground = self
             .border_on_foreground
             .or(inherited.border_on_foreground)

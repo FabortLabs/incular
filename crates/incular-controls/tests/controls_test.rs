@@ -5,7 +5,7 @@ use incular_controls::prelude::*;
 use incular_controls::{
     alert_dialog, avatar, checkbox, drawer, meter, progress, scroll_area, tabs, toast,
 };
-use incular_core::{Offset, Size};
+use incular_core::{Color, Offset, Size};
 use incular_rendering::{Brush, PaintCommand};
 use incular_widgets::{
     Directionality, MouseCursor, TextDirection, Widget,
@@ -42,6 +42,36 @@ fn control_theme_contrast_and_defaults() {
     assert_ne!(light.colors.foreground, dark.colors.foreground);
     assert_eq!(light.metrics.border_radius, 4.0);
     assert_eq!(light.density, ControlDensity::Standard);
+
+    // WCAG AA: 4.5:1 for a label on the accent, 3:1 for a filled control on
+    // the page.
+    for theme in [light, dark] {
+        let colors = theme.colors;
+        for fill in [colors.accent, colors.accent_hover, colors.accent_active] {
+            let label = contrast(fill, colors.accent_foreground);
+            assert!(label >= 4.5, "{fill:?} under its label: {label}");
+        }
+        for fill in [colors.accent, colors.accent_hover] {
+            let page = contrast(fill, colors.background);
+            assert!(page >= 3., "{fill:?} on the page: {page}");
+        }
+    }
+}
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let luminance = |color: Color| {
+        let linear = |channel: u8| {
+            let value = f32::from(channel) / 255.;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 #[test]
@@ -452,4 +482,112 @@ fn button_grows_with_multi_line_content() {
         "short button height {}",
         bounds.size.height
     );
+}
+
+#[test]
+fn an_open_drawer_dims_the_whole_page_and_keeps_it() {
+    let theme = ControlTheme::light();
+    let page = Widget::from(ControlThemeScope::new(
+        theme.clone(),
+        drawer::Root::new()
+            .width(100.0)
+            .child(Widget::box_(Size::new(400.0, 300.0), Color::WHITE))
+            .panel(Widget::box_(Size::new(50.0, 50.0), Color::BLACK))
+            .open(true),
+    ));
+    let mut tree = WidgetTree::new();
+    tree.mount(page).expect("mount");
+    tree.layout(Constraints::tight(Size::new(400.0, 300.0)))
+        .expect("layout");
+    let filled: Vec<(Size, Color)> = tree
+        .paint()
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { rect, color, .. } => Some((rect.size, *color)),
+            PaintCommand::RRect {
+                rrect,
+                brush: Brush::Solid(color),
+            } => Some((rrect.rect.size, *color)),
+            _ => None,
+        })
+        .collect();
+    let barrier = (Size::new(400.0, 300.0), Color::rgba(0, 0, 0, 138));
+    assert!(filled.contains(&barrier), "{filled:?}");
+    let panel = (Size::new(100.0, 300.0), theme.colors.surface_elevated);
+    assert!(filled.contains(&panel), "{filled:?}");
+}
+
+/// Flutter's `Theme.of` and `CupertinoTheme.of` never fall back to dark on a
+/// light platform.
+#[test]
+fn controls_without_a_theme_follow_the_platform_brightness() {
+    use incular_config::Brightness;
+    use incular_controls::{ControlTheme, current_control_theme};
+    use incular_widgets::{MediaQuery, MediaQueryData};
+    use std::{cell::RefCell, rc::Rc};
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    for platform in [None, Some(Brightness::Light), Some(Brightness::Dark)] {
+        let record = seen.clone();
+        let probe = incular_widgets::Builder::new(move |context| {
+            record
+                .borrow_mut()
+                .push(current_control_theme(context).colors.background);
+            incular_widgets::SizedBox::shrink().into()
+        });
+        let widget: Widget = match platform {
+            None => probe.into(),
+            Some(brightness) => MediaQuery::new(
+                MediaQueryData {
+                    brightness,
+                    ..MediaQueryData::default()
+                },
+                probe,
+            )
+            .into(),
+        };
+        let mut tree = WidgetTree::new();
+        mount_ltr(&mut tree, widget);
+        tree.layout(Constraints::loose(Size::new(100., 100.)))
+            .expect("layout");
+    }
+    let light = ControlTheme::light().colors.background;
+    let dark = ControlTheme::dark().colors.background;
+    assert_eq!(*seen.borrow(), [light, light, dark]);
+}
+
+#[test]
+fn a_text_field_takes_a_focus_node_and_autofocus() {
+    use incular_controls::{DocumentEditor, TextArea};
+
+    let node = incular_widgets::FocusNode::new();
+    let fields: [Widget; 3] = [
+        TextField::new(TextEditingController::new())
+            .focus_node(node.clone())
+            .autofocus(true)
+            .into(),
+        TextArea::new(TextEditingController::new())
+            .focus_node(node.clone())
+            .autofocus(true)
+            .into(),
+        DocumentEditor::new(TextEditingController::new())
+            .focus_node(node.clone())
+            .autofocus(true)
+            .into(),
+    ];
+    for field in fields {
+        let mut tree = WidgetTree::new();
+        mount_ltr(&mut tree, field);
+        tree.layout(Constraints::loose(Size::new(400., 300.)))
+            .expect("layout");
+        let editor = tree
+            .focusable_elements()
+            .into_iter()
+            .find(|id| tree.is_text_field(*id))
+            .expect("editable text");
+        assert_eq!(tree.autofocus_element(), Some(editor));
+        assert!(tree.focus_node_at(editor).is_some_and(|held| held == node));
+    }
 }

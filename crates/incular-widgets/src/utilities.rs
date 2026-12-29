@@ -544,20 +544,24 @@ impl From<CheckedModeBanner> for Widget {
 
 /// Standalone runtime performance overlay.
 ///
-/// The default constructor stays inert and can also serve as the legacy
-/// mount point for explicit runtime installation. Use [Self::all_enabled] to
-/// subscribe to the owning application's diagnostics declaratively.
+/// Shows the owning application's diagnostics while it is mounted: all of
+/// them with [`Self::all_enabled`], or graphs of the statistics selected with
+/// [`Self::with_options_mask`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PerformanceOverlay {
     mode: PerformanceOverlayMode,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PerformanceOverlayMode {
-    #[default]
-    Dormant,
     Full,
     Selected(u32),
+}
+
+impl Default for PerformanceOverlayMode {
+    fn default() -> Self {
+        Self::Selected(0)
+    }
 }
 
 /// Selects a statistic or graph in a masked performance overlay.
@@ -577,19 +581,15 @@ impl PerformanceOverlayOption {
     }
 }
 
-/// Preserves the shorthand for the original default overlay mount point.
-#[allow(non_upper_case_globals)]
-pub const PerformanceOverlay: PerformanceOverlay = PerformanceOverlay::new();
-
 impl PerformanceOverlay {
     /// The preferred logical height of one selected graph row.
     pub const GRAPH_HEIGHT: f32 = 80.;
 
+    /// An overlay that selects no statistic and takes no height, as Flutter's
+    /// `PerformanceOverlay()` does.
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            mode: PerformanceOverlayMode::Dormant,
-        }
+        Self::with_options_mask(0)
     }
 
     /// Shows the host's complete performance panel while the widget is mounted.
@@ -616,14 +616,16 @@ impl PerformanceOverlay {
 impl From<PerformanceOverlay> for Widget {
     fn from(value: PerformanceOverlay) -> Self {
         match value.mode {
-            PerformanceOverlayMode::Dormant => crate::tree::performance_overlay_placeholder(),
-            PerformanceOverlayMode::Full => crate::tree::performance_overlay_mount(
-                crate::Directionality::new(
+            PerformanceOverlayMode::Full => {
+                let panel = crate::Directionality::new(
                     crate::TextDirection::Ltr,
                     HostPerformanceOverlay::widget(),
-                )
-                .into(),
-            ),
+                );
+                // Diagnostics never keep input from the widgets beneath them.
+                crate::IgnorePointer::new(crate::RepaintBoundary::new(panel))
+                    .ignoring(true)
+                    .into()
+            }
             PerformanceOverlayMode::Selected(mask) => {
                 let rows = (mask & 0b0011 != 0) as u32 + (mask & 0b1100 != 0) as u32;
                 let size = crate::SizedBox::new()

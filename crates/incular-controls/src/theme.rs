@@ -90,8 +90,8 @@ impl ControlColors {
             foreground_disabled: Color::rgba(165, 172, 185, 255),
 
             accent: Color::rgba(40, 110, 230, 255),
-            accent_hover: Color::rgba(55, 125, 245, 255),
-            accent_active: Color::rgba(30, 95, 210, 255),
+            accent_hover: Color::rgba(32, 100, 222, 255),
+            accent_active: Color::rgba(24, 86, 200, 255),
             accent_foreground: Color::rgba(255, 255, 255, 255),
 
             border: Color::rgba(220, 225, 235, 255),
@@ -127,9 +127,9 @@ impl ControlColors {
             foreground_muted: Color::rgba(150, 156, 172, 255),
             foreground_disabled: Color::rgba(90, 95, 110, 255),
 
-            accent: Color::rgba(65, 135, 245, 255),
-            accent_hover: Color::rgba(85, 150, 255, 255),
-            accent_active: Color::rgba(50, 115, 225, 255),
+            accent: Color::rgba(32, 100, 222, 255),
+            accent_hover: Color::rgba(44, 113, 232, 255),
+            accent_active: Color::rgba(24, 86, 200, 255),
             accent_foreground: Color::rgba(255, 255, 255, 255),
 
             border: Color::rgba(50, 54, 68, 255),
@@ -586,24 +586,30 @@ impl ControlTheme {
 
 impl Default for ControlTheme {
     fn default() -> Self {
-        Self::dark()
+        Self::light()
     }
 }
 
 /// Reads the nearest retained control theme and registers the caller as a
 /// dependent of that exact inherited scope. The theme is shared, so controls
 /// can keep it without a copy of their own.
+///
+/// Without a theme above it, a control follows the brightness of the
+/// platform, or of the nearest `MediaQuery`.
 #[must_use]
 pub fn current_control_theme(context: &incular_widgets::BuildContext<'_>) -> Rc<ControlTheme> {
     context
         .depend_on_shared::<ControlTheme>()
         .unwrap_or_else(|| {
-            // Without a theme above it every control resolves the default
-            // on every build; one shared copy serves them all instead of
-            // each control retaining its own.
+            // One shared copy of each default serves every control instead
+            // of each control retaining its own.
             thread_local! {
-                static DEFAULT: Rc<ControlTheme> = Rc::new(ControlTheme::default());
+                static LIGHT: Rc<ControlTheme> = Rc::new(ControlTheme::light());
+                static DARK: Rc<ControlTheme> = Rc::new(ControlTheme::dark());
             }
-            DEFAULT.with(Rc::clone)
+            match incular_widgets::MediaQuery::platform_brightness_of(context) {
+                incular_config::Brightness::Light => LIGHT.with(Rc::clone),
+                incular_config::Brightness::Dark => DARK.with(Rc::clone),
+            }
         })
 }

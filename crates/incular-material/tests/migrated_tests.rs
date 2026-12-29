@@ -215,8 +215,8 @@ mod button_tests {
         let _: Widget = FilledButton::tonal("Tonal").into();
         let _: Widget = OutlinedButton::new("Outlined").into();
         let _: Widget = TextButton::new("Text").into();
-        let _: Widget = IconButton::new("⚙").into();
-        let _: Widget = IconButton::icon(SizedBox::square(16.0))
+        let _: Widget = IconButton::new(Icons::SETTINGS).into();
+        let _: Widget = IconButton::new(SizedBox::square(16.0))
             .tooltip("Settings")
             .into();
         let _: Widget = FloatingActionButton::small(SizedBox::square(20.0)).into();

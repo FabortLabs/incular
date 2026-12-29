@@ -44,4 +44,10 @@ and [`BottomNavigationBar`](/docs/api/design/material-navigation) share the same
 (default) / `Start` / `StartOffset` / [`Center`](/docs/api/layout-widgets/center).
 `K_BOTTOM_NAVIGATION_BAR_HEIGHT = 56`.
 
+A `NavigationBar` marks the selected destination with a pill in the scheme's
+`secondary_container`, or `indicator_color`, that grows over
+`animation_duration`. `NavigationRail` does too unless `use_indicator(false)`,
+and `group_alignment` places its destinations between the top (-1, the default)
+and the bottom (1).
+
 Related: [`Navigator`](/docs/api/navigation/navigator).

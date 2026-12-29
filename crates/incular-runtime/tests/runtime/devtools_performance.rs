@@ -1,26 +1,11 @@
 use super::*;
 
 #[test]
-fn installed_performance_overlay_receives_presented_renderer_metrics() {
-    let mut app = Application::new(|_| {
-        incular_widgets::Directionality::new(
-            incular_widgets::TextDirection::Ltr,
-            incular_widgets::internal::performance_overlay_placeholder(),
-        )
-        .into()
-    })
-    .expect("performance application");
+fn a_performance_overlay_receives_presented_renderer_metrics() {
+    let mut app = Application::new(|_| incular_widgets::PerformanceOverlay::all_enabled().into())
+        .expect("performance application");
     app.set_profiler_mode(ProfilerMode::Diagnostic);
     let window = app.primary_window();
-    // The inherited scope builds the keyed placeholder during layout.
-    app.run_window_frame_at(
-        window,
-        Constraints::tight(Size::new(320.0, 180.0)),
-        Instant::now(),
-    )
-    .expect("materialize overlay placeholder");
-    app.install_performance_overlay(window)
-        .expect("install performance overlay");
     app.run_window_frame_at(
         window,
         Constraints::tight(Size::new(320.0, 180.0)),

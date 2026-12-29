@@ -100,6 +100,7 @@ pub(super) fn reads(parent: &RenderNode, child: &RenderNode) -> Option<ChildRead
         | RenderKind::ClipOval { .. }
         | RenderKind::ClipPath { .. }
         | RenderKind::Colored { .. }
+        | RenderKind::CustomPaint { .. }
         | RenderKind::Decorated { .. }
         | RenderKind::Gesture
         | RenderKind::RepaintBoundary

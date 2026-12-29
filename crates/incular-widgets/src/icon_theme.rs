@@ -3,13 +3,17 @@
 use incular_core::Color;
 use incular_rendering::Shadow;
 use std::{
+    any::{Any, TypeId},
     borrow::Cow,
     hash::{Hash, Hasher},
+    rc::Rc,
     sync::Arc,
 };
 
 use crate::glyph_icon::{GlyphIconAxes, validated_icon_fill, validated_positive_axis};
-use crate::{BuildContext, Builder, Widget};
+use crate::inherited_data::ThemeCapture;
+use crate::tree::InheritedScopeValue;
+use crate::{BuildContext, Builder, DefaultTextStyle, Widget};
 
 /// Optional icon properties, reusable independently of the widget subtree.
 #[derive(Clone, Debug, Default)]
@@ -408,12 +412,35 @@ impl IconThemeBuilder<Widget> {
 impl From<IconTheme> for Widget {
     fn from(value: IconTheme) -> Self {
         let child = value.child.clone();
-        let snapshot = value.data.clone();
-        Widget::environment_scope_with_notification(value, child, |previous, next| {
-            previous.data != next.data
-        })
-        .with_theme_capture::<IconTheme>(move |child| {
-            IconTheme::from_data(snapshot.clone(), child).into()
-        })
+        Widget::scope_value(value.into_scope(), child)
     }
+}
+
+impl IconTheme {
+    fn into_scope(self) -> InheritedScopeValue {
+        static CAPTURE: ThemeCapture = ThemeCapture {
+            theme_type: TypeId::of::<IconTheme>(),
+            snapshot: |scope| {
+                let theme = scope.shared_value::<IconTheme>().expect("the icon theme");
+                let data = theme.data.clone();
+                Rc::new(move |child| IconTheme::from_data(data.clone(), child).into())
+            },
+        };
+        fn data(theme: &dyn Any) -> Option<&IconThemeData> {
+            Some(&theme.downcast_ref::<IconTheme>()?.data)
+        }
+        InheritedScopeValue::compared_with(Rc::new(self), |previous, next| {
+            data(previous) != data(next)
+        })
+        .captured_by(&CAPTURE)
+    }
+}
+
+/// The text style and the icon theme of a surface, published by one element:
+/// `DefaultTextStyle` around an `IconTheme` around the child of `text`.
+#[must_use]
+pub fn text_and_icon_theme(text: DefaultTextStyle, icons: IconThemeData) -> Widget {
+    let icons = IconTheme::from_data(icons, text.child.clone()).into_scope();
+    let (scope, child) = text.into_scope(Some(icons));
+    Widget::scope_value(scope, child)
 }

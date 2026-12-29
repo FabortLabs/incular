@@ -9,6 +9,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular_config::EdgeInsets;
 use incular_core::{Color, Size};
+use incular_rendering::CornerRadii;
 use incular_text::TextStyle;
 
 pub use crate::environment::ContentSensitivityDelivery;
@@ -19,6 +20,8 @@ pub use crate::recursion::FramePhase;
 pub use crate::tree::{
     DirectionalFocusResolution, PointerLocalTransform, RenderObjectId, SequentialFocusResolution,
 };
+
+pub use crate::media::{install_media_player_platform, media_players_follow_app_lifecycle};
 
 /// Host callback for one window's counted initial-frame holds.
 #[doc(hidden)]
@@ -115,6 +118,7 @@ pub use crate::advanced_slivers::{
 pub use crate::forms::*;
 pub use crate::gestures::PointerEvent;
 pub use crate::gestures::*;
+pub use crate::icon_theme::text_and_icon_theme;
 pub use crate::layout::*;
 pub use crate::navigation::BackButtonDispatcher as NavigationBackButtonDispatcher;
 pub use crate::navigation::{
@@ -139,12 +143,11 @@ pub use crate::tree::{
     Diagnostics, DropShadow, DropShadowController, EditableText, Effects, Element, ElementAddress,
     ElementId, ExplicitSemantics, FadeTransition, GeneratedChildIdentity, GlobalKey, Icon, Image,
     ImageFit, ImageRepeat, InheritedScopeValue, InvariantCategory, InvariantViolation, Key,
-    MAX_ANIMATION_TIME_SCALE, OpacityController, PERFORMANCE_OVERLAY_KEY, PathView, PointerHitTest,
-    RenderKind, RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics,
-    SlideTransition, SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot,
-    TextFieldSpec, TextInputActionHint, TextInputTypeHint, Transform, Transition,
-    TranslationController, TreeError, Widget, WidgetTree, image_fit_rects,
-    image_repeat_destinations, performance_overlay_placeholder, render_kind,
+    MAX_ANIMATION_TIME_SCALE, OpacityController, PathView, PointerHitTest, RenderKind,
+    RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics, SlideTransition,
+    SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot, TextFieldSpec,
+    TextInputActionHint, TextInputTypeHint, Transform, Transition, TranslationController,
+    TreeError, Widget, WidgetTree, image_fit_rects, image_repeat_destinations, render_kind,
 };
 pub use crate::tree::{
     DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,
@@ -215,9 +218,16 @@ pub enum ActionInkEvent {
 #[doc(hidden)]
 #[derive(Clone, Default)]
 pub struct ActionInteractionController {
-    state: Rc<Cell<ActionInteractionState>>,
+    surface: Rc<ActionInteraction>,
     revision: Rc<Cell<u64>>,
-    ink: Rc<std::cell::RefCell<Vec<ActionInkEvent>>>,
+}
+
+/// What an action surface tells its observers.
+#[derive(Default)]
+struct ActionInteraction {
+    state: Cell<ActionInteractionState>,
+    ink: std::cell::RefCell<Vec<ActionInkEvent>>,
+    ink_box: Cell<Option<crate::tree::ElementId>>,
 }
 
 impl ActionInteractionController {
@@ -228,7 +238,7 @@ impl ActionInteractionController {
 
     #[must_use]
     pub fn state(&self) -> ActionInteractionState {
-        self.state.get()
+        self.surface.state.get()
     }
 
     #[must_use]
@@ -239,16 +249,26 @@ impl ActionInteractionController {
     /// The ink events since the last call, oldest first.
     #[must_use]
     pub fn take_ink_events(&self) -> Vec<ActionInkEvent> {
-        std::mem::take(&mut *self.ink.borrow_mut())
+        std::mem::take(&mut *self.surface.ink.borrow_mut())
+    }
+
+    /// Makes the box of `context` the one that ink events are local to, in
+    /// place of the whole surface: Flutter's `getRectCallback`.
+    pub fn set_ink_box(&self, context: &crate::BuildContext<'_>) {
+        self.surface.ink_box.set(context.element());
+    }
+
+    pub(crate) fn ink_box(&self) -> Option<crate::tree::ElementId> {
+        self.surface.ink_box.get()
     }
 
     pub(crate) fn push_ink(&self, event: ActionInkEvent) {
-        self.ink.borrow_mut().push(event);
+        self.surface.ink.borrow_mut().push(event);
         self.revision.set(self.revision.get().wrapping_add(1));
     }
 
     pub(crate) fn update(&self, next: ActionInteractionState) {
-        if self.state.replace(next) != next {
+        if self.surface.state.replace(next) != next {
             self.revision.set(
                 self.revision
                     .get()
@@ -261,7 +281,7 @@ impl ActionInteractionController {
 
 impl PartialEq for ActionInteractionController {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.state, &other.state) && Rc::ptr_eq(&self.revision, &other.revision)
+        Rc::ptr_eq(&self.surface, &other.surface) && Rc::ptr_eq(&self.revision, &other.revision)
     }
 }
 
@@ -319,6 +339,7 @@ pub struct ActionSurface {
     pub(crate) pressed_color: Option<Color>,
     pub(crate) focused_color: Option<Color>,
     pub(crate) disabled_color: Option<Color>,
+    pub(crate) border_radius: CornerRadii,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
     pub(crate) autofocus: bool,
@@ -344,6 +365,7 @@ impl ActionSurface {
             pressed_color: None,
             focused_color: None,
             disabled_color: None,
+            border_radius: CornerRadii::uniform(4.),
             enabled: true,
             focusable_when_disabled: false,
             autofocus: false,
@@ -389,6 +411,13 @@ impl ActionSurface {
         self.on_press(callback)
     }
 
+    /// Like [`Self::on_click`] for a callback that is shared already.
+    #[must_use]
+    pub fn on_click_shared(mut self, callback: Rc<dyn Fn()>) -> Self {
+        self.callback = Some(callback);
+        self
+    }
+
     #[must_use]
     pub fn on_hover(mut self, callback: impl Fn() + 'static) -> Self {
         self.hover_callback = Some(Rc::new(callback));
@@ -431,6 +460,14 @@ impl ActionSurface {
         self
     }
 
+    /// The corners of the fill, of the hover and pressed overlays and of the
+    /// focus ring. Defaults to a radius of 4.
+    #[must_use]
+    pub fn border_radius(mut self, border_radius: crate::BorderRadius) -> Self {
+        self.border_radius = border_radius.to_corner_radii();
+        self
+    }
+
     #[must_use]
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -463,6 +500,7 @@ impl ActionSurface {
         self
     }
 
+    /// Space around the label or the child.
     #[must_use]
     pub fn padding(mut self, padding: EdgeInsets) -> Self {
         self.padding = padding;
@@ -516,5 +554,6 @@ pub use incular_gestures::constants as gesture_constants;
 
 // Retained view routing keeps platform observers separate from mounted navigators.
 pub use crate::back_gesture::{
-    dispatch_mounted_pop_route, dispatch_non_navigator_back_gesture, run_mounted_back_callback,
+    dispatch_mounted_pop_route, dispatch_non_navigator_back_gesture, observers_want_pop_route,
+    run_mounted_back_callback,
 };

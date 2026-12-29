@@ -566,7 +566,6 @@ fn frame_chart(
             let tick = tick.clone();
             let button: Widget = RawMaterialButton::new(format!("Frame #{}", frame.frame))
                 .size(Size::new(BAR_STEP, PLOT_HEIGHT))
-                .padding(EdgeInsets::symmetric(0., 0.))
                 .content(Widget::box_(Size::new(1., 1.), Color::TRANSPARENT))
                 .color(Color::TRANSPARENT)
                 .hover_color(hover_overlay())

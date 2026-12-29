@@ -249,12 +249,25 @@ fn clamp_position(text: &str, position: isize) -> usize {
 // ----- Character -----
 
 fn character_at(text: &str, position: isize) -> (Option<usize>, Option<usize>) {
+    character_in_slice::<true>(text, position)
+}
+
+/// As for the whole string, but return no boundaries if the grapheme
+/// depends on context before the slice. A caller with more text after
+/// the slice must also reject a stop at its artificial end.
+pub(crate) fn character_in_slice<const STARTS_AT_BREAK: bool>(
+    text: &str,
+    position: isize,
+) -> (Option<usize>, Option<usize>) {
     if position < 0 {
         return (None, Some(0));
     }
     let position = clamp_position(text, position);
     if position >= text.len() {
         return (Some(text.len()), None);
+    }
+    if position == 0 && !STARTS_AT_BREAK {
+        return (None, None);
     }
     // The only non-break between two ASCII scalars is CR × LF (GB3).
     // Require both neighboring boundaries: a non-ASCII Prepend or Extend
@@ -268,7 +281,15 @@ fn character_at(text: &str, position: isize) -> (Option<usize>, Option<usize>) {
         return (Some(position), Some(position + 1));
     }
     let start = grapheme_scan_start(text, position);
+    if start == 0 && !STARTS_AT_BREAK {
+        return (None, None);
+    }
     let mut leading = start;
+    // The scan proved a break on the left. If this is the last scalar,
+    // the end of the text supplies the other break (GB2).
+    if start == position && text.ceil_char_boundary(position + 1) == text.len() {
+        return (Some(position), Some(text.len()));
+    }
     for relative in GraphemeClusterSegmenter::new().segment_str(&text[start..]) {
         let boundary = start + relative;
         if boundary > position {
@@ -282,6 +303,9 @@ fn character_at(text: &str, position: isize) -> (Option<usize>, Option<usize>) {
 // ICU segments forward. Restart only at a guaranteed break under UAX #29:
 // after LF (GB4), or between two ordinary scalars (GB999). Neither can
 // split a CRLF, Indic conjunct, emoji sequence or regional-indicator pair.
+// Keep this scan inside both segmenters. An out-of-line call here
+// slowed flat-text CJK movement in the caret_editing benchmark.
+#[inline(always)]
 fn grapheme_scan_start(text: &str, position: usize) -> usize {
     let classes = CodePointMapData::<GraphemeClusterBreak>::new();
     let mut right = classes.get(

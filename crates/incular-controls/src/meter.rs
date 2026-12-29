@@ -21,9 +21,8 @@ pub struct Root {
     high: Option<f32>,
     #[builder(default, setter(strip_option))]
     optimum: Option<f32>,
-    #[default(180.)]
-    #[builder(default = 180., setter(transform = |width: f32| width.max(0.)))]
-    width: f32,
+    #[builder(default, setter(transform = |width: f32| Some(width.max(0.))))]
+    width: Option<f32>,
     #[builder(default, setter(transform = |height: f32| Some(height.max(0.))))]
     height: Option<f32>,
     #[builder(default, setter(strip_option, into))]
@@ -74,9 +73,10 @@ impl Root {
         self
     }
 
+    /// Fixes the width. A meter without one fills the width it may have.
     #[must_use]
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width.max(0.);
+        self.width = Some(width.max(0.));
         self
     }
 
@@ -106,13 +106,17 @@ impl Root {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        let visual = progress::Root::new()
+        let mut visual = progress::Root::new()
             .value(self.value)
             .range(self.min, self.max)
-            .width(self.width)
-            .height(self.height.unwrap_or(theme.meter.height))
-            .child_if_present(self.child.clone())
-            .build(theme);
+            .height(self.height.unwrap_or(theme.meter.height));
+        if let Some(width) = self.width {
+            visual = visual.width(width);
+        }
+        if let Some(child) = &self.child {
+            visual = visual.child(child.clone());
+        }
+        let visual = visual.build(theme);
         let value = format!("{:.0}%", self.normalized_value() * 100.);
         let mut description = format!("Value {value}");
         if let (Some(low), Some(high)) = (self.low, self.high) {
@@ -143,18 +147,5 @@ impl From<Root> for Widget {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)
         }))
-    }
-}
-
-trait ProgressChild {
-    fn child_if_present(self, child: Option<Widget>) -> Self;
-}
-
-impl ProgressChild for progress::Root {
-    fn child_if_present(self, child: Option<Widget>) -> Self {
-        match child {
-            Some(child) => self.child(child),
-            None => self,
-        }
     }
 }

@@ -66,7 +66,13 @@ makes them (iOS and macOS). It turns `PlatformViewCommand`s into calls of a
 which part of a view shows. `NativeViewFactories` finds the factory of a view
 type.
 
-This crate has no Winit, raw-window-handle or operating-system dependency.
+With the `media` feature, `install_media_player` plays videos and sounds with
+`AVPlayer` on iOS and macOS. The players of the other systems use `MediaLink`,
+which takes events from their threads to the controller, and `MediaFile`, which
+keeps a sound from memory in a temporary file.
+
+Apart from that player, this crate has no Winit, raw-window-handle or
+operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
 ticks; see the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md)
 for how the Winit and embedder shells share it.

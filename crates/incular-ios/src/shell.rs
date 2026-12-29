@@ -345,6 +345,10 @@ fn start_engine(mtm: MainThreadMarker) {
     let Some(application) = PENDING.with(|pending| pending.borrow_mut().take()) else {
         return;
     };
+    #[cfg(feature = "media")]
+    incular_host::install_media_player(|| {
+        with_shell(|_| ());
+    });
     let target: Retained<IncularTarget> =
         // SAFETY: plain NSObject subclass with no ivars.
         unsafe { msg_send![IncularTarget::alloc(), init] };

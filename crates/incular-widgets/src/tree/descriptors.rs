@@ -410,19 +410,35 @@ pub struct Icon {
     view_box: Option<Rect>,
     stroke: Option<Stroke>,
     fill: bool,
+    match_text_direction: bool,
 }
-impl Icon {
-    #[must_use]
-    pub fn new(path: impl Into<Arc<Path>>) -> Self {
+
+impl From<Arc<Path>> for Icon {
+    fn from(path: Arc<Path>) -> Self {
         Self {
-            path: path.into(),
+            path,
             size: None,
             apply_text_scaling: None,
             brush: None,
             view_box: None,
             stroke: None,
             fill: true,
+            match_text_direction: false,
         }
+    }
+}
+
+impl From<Path> for Icon {
+    fn from(path: Path) -> Self {
+        Arc::new(path).into()
+    }
+}
+
+impl Icon {
+    /// An icon from a path or from an icon set, such as Material's `Icons`.
+    #[must_use]
+    pub fn new(icon: impl Into<Self>) -> Self {
+        icon.into()
     }
     /// Builds a font-backed icon using the same paragraph renderer as text.
     #[must_use]
@@ -463,6 +479,12 @@ impl Icon {
     pub fn stroke(mut self, stroke: Stroke) -> Self {
         self.stroke = Some(stroke);
         self.fill = false;
+        self
+    }
+    /// Mirrors the icon in right-to-left text, for icons that point along it.
+    #[must_use]
+    pub fn match_text_direction(mut self, value: bool) -> Self {
+        self.match_text_direction = value;
         self
     }
     /// Fills the path in addition to the outline set by [`Self::stroke`].
@@ -520,14 +542,16 @@ impl From<Icon> for Widget {
                     }
                 }
             }
-            value.path_widget(size, brush)
+            let mirrored = value.match_text_direction
+                && crate::Directionality::of(context) == TextDirection::Rtl;
+            value.path_widget(size, mirrored, brush)
         })
         .into()
     }
 }
 
 impl Icon {
-    fn path_widget(&self, size: f32, brush: Brush) -> Widget {
+    fn path_widget(&self, size: f32, mirrored: bool, brush: Brush) -> Widget {
         // A PathView's `size` controls layout only, so the geometry itself
         // is mapped into the square: a 12px check authored on a 24px canvas
         // must paint at 1.5..10.5, not at 3..21. Without a view box the
@@ -543,15 +567,22 @@ impl Icon {
                 let scale = (size / canvas.size.width).min(size / canvas.size.height);
                 let fitted = Size::new(canvas.size.width * scale, canvas.size.height * scale);
                 let offset = Offset::new(
-                    (size - fitted.width) * 0.5 - canvas.origin.x * scale,
+                    if mirrored {
+                        (size + fitted.width) * 0.5 + canvas.origin.x * scale
+                    } else {
+                        (size - fitted.width) * 0.5 - canvas.origin.x * scale
+                    },
                     (size - fitted.height) * 0.5 - canvas.origin.y * scale,
                 );
                 (
                     Arc::new(
-                        self.path.transformed(
-                            CoreTransform::translation(offset)
-                                .then(CoreTransform::scale_non_uniform(scale, scale)),
-                        ),
+                        self.path
+                            .transformed(CoreTransform::translation(offset).then(
+                                CoreTransform::scale_non_uniform(
+                                    if mirrored { -scale } else { scale },
+                                    scale,
+                                ),
+                            )),
                     ),
                     scale,
                 )
@@ -574,162 +605,60 @@ impl Icon {
     }
 }
 
-/// Small shared demo icons. Each function returns the same immutable `Path`,
-/// so repeated icons share PathId and retained tessellation/GPU meshes.
+/// The icons built-in controls draw: the Material glyphs on their 24-unit
+/// grid, two units thick. Each function returns the same immutable `Path`,
+/// so repeated icons share its `PathId` and GPU mesh, and need no icon font.
 pub mod icons {
     use super::*;
-    use std::sync::OnceLock;
-    fn path(build: impl FnOnce(&mut incular_painting::PathBuilder)) -> Arc<Path> {
+    use std::sync::LazyLock;
+
+    /// One closed polygon through `points`.
+    fn polygon(points: &[(f32, f32)]) -> Arc<Path> {
         let mut builder = Path::builder();
-        build(&mut builder);
+        for (index, &(x, y)) in points.iter().enumerate() {
+            if index == 0 {
+                builder.move_to(Offset::new(x, y));
+            } else {
+                builder.line_to(Offset::new(x, y));
+            }
+        }
+        builder.close();
         Arc::new(builder.build())
     }
-    #[must_use]
-    pub fn check() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(3., 12.))
-                    .line_to(Offset::new(9., 18.))
-                    .line_to(Offset::new(21., 4.))
-                    .line_to(Offset::new(18., 2.))
-                    .line_to(Offset::new(9., 14.))
-                    .line_to(Offset::new(5., 10.))
-                    .close();
-            })
-        })
-        .clone()
-    }
-    #[must_use]
-    pub fn close() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(3., 5.))
-                    .line_to(Offset::new(5., 3.))
-                    .line_to(Offset::new(12., 10.))
-                    .line_to(Offset::new(19., 3.))
-                    .line_to(Offset::new(21., 5.))
-                    .line_to(Offset::new(14., 12.))
-                    .line_to(Offset::new(21., 19.))
-                    .line_to(Offset::new(19., 21.))
-                    .line_to(Offset::new(12., 14.))
-                    .line_to(Offset::new(5., 21.))
-                    .line_to(Offset::new(3., 19.))
-                    .line_to(Offset::new(10., 12.))
-                    .close();
-            })
-        })
-        .clone()
-    }
-    #[must_use]
-    pub fn plus() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(10., 3.))
-                    .line_to(Offset::new(14., 3.))
-                    .line_to(Offset::new(14., 10.))
-                    .line_to(Offset::new(21., 10.))
-                    .line_to(Offset::new(21., 14.))
-                    .line_to(Offset::new(14., 14.))
-                    .line_to(Offset::new(14., 21.))
-                    .line_to(Offset::new(10., 21.))
-                    .line_to(Offset::new(10., 14.))
-                    .line_to(Offset::new(3., 14.))
-                    .line_to(Offset::new(3., 10.))
-                    .line_to(Offset::new(10., 10.))
-                    .close();
-            })
-        })
-        .clone()
-    }
-    #[must_use]
-    pub fn minus() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(3., 10.))
-                    .line_to(Offset::new(21., 10.))
-                    .line_to(Offset::new(21., 14.))
-                    .line_to(Offset::new(3., 14.))
-                    .close();
-            })
-        })
-        .clone()
-    }
-    #[must_use]
-    pub fn chevron_right() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(7., 3.))
-                    .line_to(Offset::new(10., 0.))
-                    .line_to(Offset::new(22., 12.))
-                    .line_to(Offset::new(10., 24.))
-                    .line_to(Offset::new(7., 21.))
-                    .line_to(Offset::new(16., 12.))
-                    .close();
-            })
-        })
-        .clone()
+
+    macro_rules! icons {
+        ($($(#[$doc:meta])* $name:ident: $(($x:literal, $y:literal))*;)*) => {$(
+            $(#[$doc])*
+            #[must_use]
+            pub fn $name() -> Arc<Path> {
+                static PATH: LazyLock<Arc<Path>> =
+                    LazyLock::new(|| polygon(&[$(($x, $y)),*]));
+                PATH.clone()
+            }
+        )*};
     }
 
-    /// A compact downward chevron used by select, disclosure, and menu
-    /// controls.  Keeping each direction as a shared immutable path avoids
-    /// per-control path construction and makes the icon independent of font
-    /// fallback or glyph metrics.
-    #[must_use]
-    pub fn chevron_down() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(3., 7.))
-                    .line_to(Offset::new(6., 4.))
-                    .line_to(Offset::new(12., 10.))
-                    .line_to(Offset::new(18., 4.))
-                    .line_to(Offset::new(21., 7.))
-                    .line_to(Offset::new(12., 16.))
-                    .close();
-            })
-        })
-        .clone()
-    }
-
-    /// A compact upward chevron.
-    #[must_use]
-    pub fn chevron_up() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(3., 17.))
-                    .line_to(Offset::new(6., 20.))
-                    .line_to(Offset::new(12., 14.))
-                    .line_to(Offset::new(18., 20.))
-                    .line_to(Offset::new(21., 17.))
-                    .line_to(Offset::new(12., 8.))
-                    .close();
-            })
-        })
-        .clone()
-    }
-
-    /// A compact left-pointing chevron.
-    #[must_use]
-    pub fn chevron_left() -> Arc<Path> {
-        static PATH: OnceLock<Arc<Path>> = OnceLock::new();
-        PATH.get_or_init(|| {
-            path(|p| {
-                p.move_to(Offset::new(17., 3.))
-                    .line_to(Offset::new(20., 6.))
-                    .line_to(Offset::new(14., 12.))
-                    .line_to(Offset::new(20., 18.))
-                    .line_to(Offset::new(17., 21.))
-                    .line_to(Offset::new(8., 12.))
-                    .close();
-            })
-        })
-        .clone()
+    icons! {
+        /// Material's `check`.
+        check: (9., 16.17) (4.83, 12.) (3.41, 13.41) (9., 19.) (21., 7.) (19.59, 5.59);
+        /// Material's `close`.
+        close: (19., 6.41) (17.59, 5.) (12., 10.59) (6.41, 5.) (5., 6.41) (10.59, 12.)
+            (5., 17.59) (6.41, 19.) (12., 13.41) (17.59, 19.) (19., 17.59) (13.41, 12.);
+        /// Material's `add`.
+        plus: (11., 5.) (13., 5.) (13., 11.) (19., 11.) (19., 13.) (13., 13.)
+            (13., 19.) (11., 19.) (11., 13.) (5., 13.) (5., 11.) (11., 11.);
+        /// Material's `remove`.
+        minus: (5., 11.) (19., 11.) (19., 13.) (5., 13.);
+        /// Material's `chevron_right`.
+        chevron_right: (10., 6.) (8.59, 7.41) (13.17, 12.) (8.59, 16.59) (10., 18.) (16., 12.);
+        /// Material's `chevron_left`.
+        chevron_left: (14., 6.) (15.41, 7.41) (10.83, 12.) (15.41, 16.59) (14., 18.) (8., 12.);
+        /// Material's `expand_more`.
+        chevron_down: (6., 10.) (7.41, 8.59) (12., 13.17) (16.59, 8.59) (18., 10.) (12., 16.);
+        /// Material's `expand_less`.
+        chevron_up: (6., 14.) (7.41, 15.41) (12., 10.83) (16.59, 15.41) (18., 14.) (12., 8.);
+        /// Material's `arrow_drop_down`.
+        drop_down: (7., 10.) (12., 15.) (17., 10.);
     }
 }
 

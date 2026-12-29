@@ -32,5 +32,34 @@ Widget report adds `pop: Option<PopAttempt>`; [`PopAttempt`](/docs/api/navigatio
 registrations. App-shell [`RootBackButtonDispatcher`](/docs/api/navigation/back-dispatch): `add_callback(f)` →
 [`BackCallbackSubscription`](/docs/api/navigation/back-dispatch), `dispatch_back() -> bool`.
 
+## Android's Back
+
+Back never arrives as Escape. It goes through these, until one uses it:
+
+1. the focused widgets, as the key `NamedKey::BrowserBack` (Flutter's
+   `goBack`), on Android 13 and older;
+2. an open popup or menu, which closes with `TransientDismissReason::Back`;
+3. the mounted routes, `PopScope`s and `BackButtonListener`s, from the inside
+   out;
+4. callbacks on the root dispatcher.
+
+If none does, the app closes. Android 13 and later ask the app only while a
+route can be popped, or a `PopScope` that blocks, a `BackButtonListener` or a
+root callback is mounted. Handle Back with one of those rather than as a key.
+To leave full screen first, for example:
+
+```rust ignore
+PopScope::new(player)
+    .can_pop(!full_screen.get())
+    .on_pop_invoked(move |did_pop| {
+        if !did_pop {
+            full_screen.set(false);
+        }
+    })
+```
+
+This works with or without routes: around the content of an app that has none,
+the scope guards its only page.
+
 Related: [`Navigator`](/docs/api/navigation/navigator),
 [`PopScope`](/docs/api/navigation/pop-scope).

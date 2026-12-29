@@ -155,17 +155,27 @@ impl Rope {
         let (p, s) = self.leaf(i);
         p + s.floor_char_boundary(i - p)
     }
+    fn chunks(&self, mut range: Range<usize>) -> impl Iterator<Item = &str> {
+        std::iter::from_fn(move || {
+            if range.is_empty() {
+                return None;
+            }
+            let (base, leaf) = self.leaf(range.start);
+            let start = range.start - base;
+            range.start = range.end.min(base + leaf.len());
+            Some(&leaf[start..range.start - base])
+        })
+    }
     pub fn slice(&self, range: Range<usize>) -> Cow<'_, str> {
-        let (mut p, mut s) = self.leaf(range.start);
-        if range.end <= p + s.len() {
-            return Cow::Borrowed(&s[range.start - p..range.end - p]);
+        let len = range.len();
+        let mut chunks = self.chunks(range);
+        let first = chunks.next().unwrap_or_default();
+        if first.len() == len {
+            return Cow::Borrowed(first);
         }
-        let mut out = String::with_capacity(range.len());
-        out.push_str(&s[range.start - p..]);
-        while range.start + out.len() < range.end {
-            (p, s) = self.leaf(range.start + out.len());
-            out.push_str(&s[..s.len().min(range.end - p)]);
-        }
+        let mut out = String::with_capacity(len);
+        out.push_str(first);
+        out.extend(chunks);
         Cow::Owned(out)
     }
     pub fn byte(&self, i: usize) -> u8 {
@@ -202,24 +212,65 @@ impl Rope {
             }
         }
     }
-    /// LF is a guaranteed grapheme break *after* the newline (including
-    /// CRLF). Never truncate a regional-indicator or combining sequence.
-    pub fn step(&self, i: usize, forward: bool) -> usize {
-        let i = self.floor(i);
-        let before = if forward {
-            i
-        } else {
-            self.floor(i.saturating_sub(1))
+
+    /// The grapheme containing a byte of the document. A leaf always
+    /// contains whole scalars, but its edges can split a cluster.
+    pub fn grapheme(&self, i: usize) -> Range<usize> {
+        let (base, leaf) = self.leaf(i);
+        let byte = base + leaf.floor_char_boundary(i - base);
+        let probe = |start, text: &str, whole_line: bool| {
+            use crate::boundary::character_in_slice;
+
+            let position = (byte - start) as isize;
+            let (left, right) = if whole_line || start == 0 {
+                character_in_slice::<true>(text, position)
+            } else {
+                character_in_slice::<false>(text, position)
+            };
+            let (left, right) = (left?, right?);
+            (whole_line || right < text.len() || start + right == self.len())
+                .then_some(start + left..start + right)
         };
-        let start = self.line_start(before);
-        let end = (self.line_end(i) + 1).min(self.len());
-        start
-            + crate::TextBoundaryKind::Character.move_beyond(
-                &self.slice(start..end),
-                i - start,
-                forward,
-            )
+        if let Some(range) = probe(base, leaf, false) {
+            return range;
+        }
+
+        // Near a seam try a small neighborhood before joining a long
+        // line. Its size is only a cost limit, never a segmentation rule.
+        let mut buffer = [0; 64];
+        let from = self.floor(byte.saturating_sub(buffer.len() / 2));
+        let to = self.floor(from + buffer.len());
+        let mut len = 0;
+        for chunk in self.chunks(from..to) {
+            buffer[len..len + chunk.len()].copy_from_slice(chunk.as_bytes());
+            len += chunk.len();
+        }
+        let context = str::from_utf8(&buffer[..len]).expect("chunks are whole UTF-8 strings");
+        if let Some(range) = probe(from, context, false) {
+            return range;
+        }
+
+        // LF is a guaranteed break after the newline, including CRLF.
+        // Keep the full context for e.g. long regional-indicator sequences.
+        let start = self.line_start(byte);
+        let end = (self.line_end(byte) + 1).min(self.len());
+        probe(start, &self.slice(start..end), true)
+            .expect("a complete line supplies both grapheme boundaries")
     }
+
+    pub fn step(&self, i: usize, forward: bool) -> usize {
+        if forward {
+            if i >= self.len() {
+                return self.len();
+            }
+            self.grapheme(i).end
+        } else {
+            self.floor(i)
+                .checked_sub(1)
+                .map_or(0, |byte| self.grapheme(byte).start)
+        }
+    }
+
     pub fn splice(&self, r: Range<usize>, insert: &str) -> (Self, usize) {
         // Repack adjacent boundary leaves even for zero-width inserts at
         // a leaf seam so a run of keystrokes cannot create tiny leaves.
@@ -255,23 +306,25 @@ impl Rope {
         if self.len() != b.len() {
             return false;
         }
-        let mut i = 0;
-        while i < self.len() {
-            let (p, s) = self.leaf(i);
-            let (q, t) = b.leaf(i);
-            let n = (p + s.len()).min(q + t.len()) - i;
-            if s.as_bytes()[i - p..i - p + n] != t.as_bytes()[i - q..i - q + n] {
-                return false;
+        match (&self.0.kind, &b.0.kind) {
+            (Kind::Leaf(a), Kind::Leaf(b)) => a == b,
+            (Kind::Branch(a, b), Kind::Branch(c, d)) if b.identical(d) => a.same(c),
+            (Kind::Branch(a, b), Kind::Branch(c, d)) if a.len() == c.len() => {
+                a.same(c) && b.same(d)
             }
-            i += n;
+            // Rotations or repacking may have moved a leaf boundary.
+            // Equality can stop without locating the first differing byte.
+            _ => {
+                Source::Tree(self).matching::<false>(Source::Tree(b), (0, 0), self.len(), |_, _| 0)
+                    == self.len()
+            }
         }
-        true
     }
 }
 
-/// A borrowed input can be a legacy contiguous paragraph source or a
-/// live persistent editor. Walk only leaf boundaries, skipping identical
-/// spans by pointer and comparing all remaining bytes exactly.
+/// A borrowed input can be a contiguous paragraph source or a persistent
+/// editor. Identical subtrees match as a unit, including after rotations
+/// have put them at different depths in the two trees.
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     Flat(&'a str),
@@ -284,65 +337,116 @@ impl<'a> Source<'a> {
             Self::Tree(r) => r.len(),
         }
     }
-    fn leaf(self, i: usize) -> (usize, &'a str) {
-        match self {
-            Self::Flat(s) => (0, s),
-            Self::Tree(r) => r.leaf(i),
-        }
-    }
     pub fn byte(self, i: usize) -> u8 {
         match self {
             Self::Flat(s) => s.as_bytes()[i],
             Self::Tree(r) => r.byte(i),
         }
     }
-    pub fn edges(self, old: &Rope) -> (usize, usize) {
-        if matches!(self,Self::Tree(r) if r.identical(old)) {
-            return (old.len(), old.len());
+    fn height(self) -> u8 {
+        match self {
+            Self::Flat(_) => 1,
+            Self::Tree(root) => root.0.height,
         }
-        let limit = self.len().min(old.len());
-        let mut prefix = 0;
-        while prefix < limit {
-            let (p, a) = self.leaf(prefix);
-            let (q, b) = old.leaf(prefix);
-            let n = (p + a.len()).min(q + b.len()) - prefix;
-            let (a, b) = (
-                &a.as_bytes()[prefix - p..prefix - p + n],
-                &b.as_bytes()[prefix - q..prefix - q + n],
-            );
-            if !std::ptr::eq(a, b) && a != b {
-                prefix += a.iter().zip(b).take_while(|(x, y)| x == y).count();
-                break;
+    }
+
+    fn leaf_bytes<const BACK: bool>(self, skip: usize, len: usize) -> &'a [u8] {
+        let bytes = match self {
+            Self::Flat(s) => s.as_bytes(),
+            Self::Tree(root) => match &root.0.kind {
+                Kind::Leaf(s) => s.as_bytes(),
+                Kind::Branch(..) => unreachable!("both sources have leaf height"),
+            },
+        };
+        let start = if BACK { bytes.len() - skip - len } else { skip };
+        &bytes[start..start + len]
+    }
+
+    // Compare aligned byte ranges from the front or back. Descend the
+    // taller tree first so neither side splits a potentially shared node.
+    // The first differing byte need not be a scalar boundary.
+    fn matching<const BACK: bool>(
+        self,
+        other: Self,
+        (i, j): (usize, usize),
+        len: usize,
+        mismatch: impl Fn(&[u8], &[u8]) -> usize + Copy,
+    ) -> usize {
+        if i == j
+            && let (Self::Tree(a), Self::Tree(b)) = (self, other)
+            && a.identical(b)
+        {
+            return len;
+        }
+        let (a, b, i, j) = if self.height() < other.height() {
+            (other, self, j, i)
+        } else {
+            (self, other, i, j)
+        };
+        if let Self::Tree(root) = a
+            && let Kind::Branch(left, right) = &root.0.kind
+        {
+            let (first, second) = if BACK { (right, left) } else { (left, right) };
+            if i >= first.len() {
+                return Self::Tree(second).matching::<BACK>(b, (i - first.len(), j), len, mismatch);
             }
-            prefix += n;
+            let take = len.min(first.len() - i);
+            let matched = Self::Tree(first).matching::<BACK>(b, (i, j), take, mismatch);
+            if matched < take || take == len {
+                return matched;
+            }
+            return take
+                + Self::Tree(second).matching::<BACK>(b, (0, j + take), len - take, mismatch);
         }
+        let a = a.leaf_bytes::<BACK>(i, len);
+        let b = b.leaf_bytes::<BACK>(j, len);
+        if a == b { len } else { mismatch(a, b) }
+    }
+
+    pub fn edges(self, old: &'a Rope) -> (usize, usize) {
+        let limit = self.len().min(old.len());
+        let old = Self::Tree(old);
+        let prefix = self.matching::<false>(old, (0, 0), limit, common_prefix_len);
         if prefix == self.len() && prefix == old.len() {
             return (prefix, prefix);
         }
-        let mut suffix = 0;
-        while suffix < limit {
-            let (i, j) = (self.len() - suffix, old.len() - suffix);
-            let (p, a) = self.leaf(i - 1);
-            let (q, b) = old.leaf(j - 1);
-            let n = (i - p).min(j - q);
-            let (a, b) = (
-                &a.as_bytes()[i - p - n..i - p],
-                &b.as_bytes()[j - q - n..j - q],
-            );
-            if !std::ptr::eq(a, b) && a != b {
-                suffix += a
-                    .iter()
+        // Repeated text permits the prefix and suffix to overlap.
+        let suffix = self.matching::<true>(old, (0, 0), limit, common_suffix_len);
+        (prefix, suffix)
+    }
+}
+
+/// Bytes that end both `left` and `right`.
+pub(crate) fn common_suffix_len(left: &[u8], right: &[u8]) -> usize {
+    let mut suffix = 0;
+    for (a, b) in left.rchunks(64).zip(right.rchunks(64)) {
+        if a == b {
+            suffix += a.len();
+        } else {
+            return suffix
+                + a.iter()
                     .rev()
                     .zip(b.iter().rev())
                     .take_while(|(x, y)| x == y)
                     .count();
-                break;
-            }
-            suffix += n;
         }
-        (prefix, suffix)
     }
+    suffix
 }
+
+/// Bytes that start both `left` and `right`.
+pub(crate) fn common_prefix_len(left: &[u8], right: &[u8]) -> usize {
+    let mut prefix = 0;
+    for (a, b) in left.chunks(64).zip(right.chunks(64)) {
+        if a == b {
+            prefix += a.len();
+        } else {
+            return prefix + a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        }
+    }
+    prefix
+}
+
 impl Rope {
     pub fn reconcile(&self, s: &str, edges: (usize, usize)) -> (Self, usize) {
         if edges.0 == s.len() && self.len() == s.len() {

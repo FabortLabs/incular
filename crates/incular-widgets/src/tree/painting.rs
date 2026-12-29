@@ -48,62 +48,73 @@ pub(super) fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
     }
 }
 
-/// A render's children in hit-test paint order: see
-/// [`WidgetTree::hit_children`]. A sliver viewport reads its children through
-/// its retained paint slots instead of copying them into paint order.
-pub(super) struct HitChildren<'a> {
-    children: std::borrow::Cow<'a, [RenderObjectId]>,
-    /// Paint order as slots into `children`, which is then the render's
-    /// whole child list.
-    slots: Option<&'a [usize]>,
+type PopupSlot = (RenderObjectId, RenderObjectId);
+
+/// The popups painting above one overlay entry, in their show order.
+/// Layout groups these pairs by owner. Only visible entries are visited.
+fn popups_for(slots: &[PopupSlot], entry: RenderObjectId) -> &[PopupSlot] {
+    let start = slots.partition_point(|&(owner, _)| owner < entry);
+    let tail = &slots[start..];
+    &tail[..tail.partition_point(|&(owner, _)| owner == entry)]
 }
 
-impl<'a> HitChildren<'a> {
-    fn listed(children: impl Into<std::borrow::Cow<'a, [RenderObjectId]>>) -> Self {
-        Self {
-            children: children.into(),
-            slots: None,
-        }
-    }
+/// Children from the top of the paint order down. Keep the walk borrowed
+/// so a hit near the top of a large stack need not build the entire order.
+enum HitChildren<'a> {
+    Listed(&'a [RenderObjectId]),
+    Viewport(&'a [RenderObjectId], &'a [usize]),
+    Excluding(&'a [RenderObjectId], RenderObjectId),
+    Overlay {
+        entries: &'a [RenderObjectId],
+        slots: &'a [PopupSlot],
+        pending: Option<&'a [PopupSlot]>,
+    },
+}
 
-    fn len(&self) -> usize {
-        self.slots.map_or(self.children.len(), <[usize]>::len)
-    }
-
-    fn contains(&self, child: RenderObjectId) -> bool {
-        // Slots are a permutation of the child list.
-        self.children.contains(&child)
-    }
-
-    /// Children from the top of the paint order down, the order hits are
-    /// tested in.
-    fn rev(&self) -> HitChildrenRev<'_> {
-        HitChildrenRev {
-            children: &self.children,
-            slots: self.slots,
-            end: self.len(),
+impl HitChildren<'_> {
+    fn contains(mut self, child: RenderObjectId) -> bool {
+        match self {
+            // Viewport slots are a permutation of the child list.
+            Self::Listed(children) | Self::Viewport(children, _) => children.contains(&child),
+            Self::Excluding(children, popup) => popup != child && children.contains(&child),
+            Self::Overlay { .. } => self.any(|entry| entry == child),
         }
     }
 }
 
-pub(super) struct HitChildrenRev<'a> {
-    children: &'a [RenderObjectId],
-    slots: Option<&'a [usize]>,
-    end: usize,
-}
-
-impl Iterator for HitChildrenRev<'_> {
+impl Iterator for HitChildren<'_> {
     type Item = RenderObjectId;
 
+    #[inline]
     fn next(&mut self) -> Option<RenderObjectId> {
-        while self.end > 0 {
-            self.end -= 1;
-            let slot = self.slots.map_or(self.end, |slots| slots[self.end]);
-            if let Some(&child) = self.children.get(slot) {
-                return Some(child);
+        match self {
+            Self::Listed(children) => children.split_off_last().copied(),
+            Self::Viewport(children, slots) => loop {
+                let &slot = slots.split_off_last()?;
+                if let Some(&child) = children.get(slot) {
+                    return Some(child);
+                }
+            },
+            Self::Excluding(children, popup) => loop {
+                let &child = children.split_off_last()?;
+                if child != *popup {
+                    return Some(child);
+                }
+            },
+            Self::Overlay {
+                entries,
+                slots,
+                pending,
+            } => {
+                let &entry = entries.last()?;
+                let remaining = pending.get_or_insert_with(|| popups_for(slots, entry));
+                if let Some(&(_, popup)) = remaining.split_off_last() {
+                    return Some(popup);
+                }
+                *pending = None;
+                entries.split_off_last().copied()
             }
         }
-        None
     }
 }
 
@@ -340,6 +351,16 @@ fn half_open_hit(size: Size, local: Offset) -> bool {
     local.x >= 0.0 && local.y >= 0.0 && local.x < size.width && local.y < size.height
 }
 
+/// Whether the foreground painter of a custom paint takes the hit before the
+/// child is asked (`RenderCustomPaint.hitTestChildren`).
+fn foreground_painter_hit(kind: Option<&WidgetKind>, local: Offset) -> bool {
+    matches!(
+        kind,
+        Some(WidgetKind::CustomPaint { foreground_painter: Some(painter), .. })
+            if painter.hit_test(local) == Some(true)
+    )
+}
+
 /// Whether a node whose bounds hold the point is hit itself once its
 /// children declined it: only when its hit-test behavior claims its bounds
 /// or it paints its own surface. A childless layout (an empty `Column`,
@@ -352,17 +373,15 @@ fn self_hit_after_children(
     direction: impl FnOnce() -> Option<TextDirection>,
 ) -> bool {
     if let Some(WidgetKind::CustomPaint {
-        painter,
-        display_list,
-        foreground,
-        ..
+        painter, drawing, ..
     }) = kind
     {
-        return painter
-            .as_ref()
-            .map_or(!display_list.is_empty(), |painter| {
-                painter.hit_test(local).unwrap_or(!foreground)
-            });
+        return foreground_painter_hit(kind, local)
+            || painter
+                .as_ref()
+                .map_or(drawing.as_ref().is_some_and(|it| it.draws()), |painter| {
+                    painter.hit_test(local).unwrap_or(true)
+                });
     }
     if let Some(WidgetKind::CustomLayout {
         delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
@@ -1070,14 +1089,10 @@ impl WidgetTree {
                     && entry_node.participates_in_paint()
                 {
                     layers.push(entry_node.object.layers.root);
-                    layers.extend(popups.iter().filter_map(|(owner, popup)| {
-                        (*owner == entry)
-                            .then(|| {
-                                self.renders
-                                    .get(popup.0)
-                                    .map(|node| node.object.layers.root)
-                            })
-                            .flatten()
+                    layers.extend(popups_for(popups, entry).iter().filter_map(|&(_, popup)| {
+                        self.renders
+                            .get(popup.0)
+                            .map(|node| node.object.layers.root)
                     }));
                 }
             }
@@ -1115,6 +1130,7 @@ impl WidgetTree {
             .is_some_and(|node| !node.subtree_needs_paint)
             && self.tracked.transient_portals.is_empty()
             && self.detached_overlay_compositor.is_none()
+            && self.raised.is_empty()
             && self.rendered_overlay_spaces.is_empty()
             && self.measured_overlay_declarations.is_empty()
             && !self.compositor.has_surface_partitions()
@@ -1264,8 +1280,7 @@ impl WidgetTree {
         // layout bounds. Test visible transient roots first so Clip::None popup
         // content remains interactive without weakening ordinary ancestor hit
         // testing for the rest of the tree.
-        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
-        {
+        for (_, _, _, stack, _, popup) in self.hit_test_portal_entries().into_iter().rev() {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
@@ -1401,8 +1416,7 @@ impl WidgetTree {
         let mut pointer_spans = Vec::new();
         let mut target = None;
         let mut coincident_gestures = Vec::new();
-        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
-        {
+        for (_, _, _, stack, _, popup) in self.hit_test_portal_entries().into_iter().rev() {
             if raw.is_some() && target.is_some() {
                 break;
             }
@@ -1661,8 +1675,7 @@ impl WidgetTree {
     /// visual child, while ordinary retained hit testing continues to return
     /// one target for buttons and text editing.
     pub(super) fn raw_hit_elements(&self, point: Offset) -> Vec<ElementId> {
-        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
-        {
+        for (_, _, _, stack, _, popup) in self.hit_test_portal_entries().into_iter().rev() {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
@@ -1851,7 +1864,11 @@ impl WidgetTree {
             }
             kind => hit_child_origin(kind, current),
         };
-        let hit_children = self.hit_children(id, node);
+        let hit_children = if foreground_painter_hit(kind, point - current) {
+            HitChildren::Listed(&[])
+        } else {
+            self.hit_children(id, node)
+        };
         let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         let mut result = RawHitResult {
             subtree_hit: true,
@@ -1871,7 +1888,7 @@ impl WidgetTree {
                 ),
                 None => self.collect_pointer_hit_children(
                     id,
-                    hit_children.rev(),
+                    hit_children,
                     node.wheel_state(),
                     children_point,
                     child_origin,
@@ -2332,6 +2349,14 @@ impl WidgetTree {
             None
         };
         let node = self.render_live(id, "retained render must remain live");
+        let foreground_painter = node.dirty.contains(DirtyFlags::PAINT)
+            && matches!(
+                node.object.kind(),
+                RenderKind::CustomPaint {
+                    foreground_painter: Some(_),
+                    ..
+                }
+            );
         if node.dirty.contains(DirtyFlags::PAINT) {
             if node.flow_paint_order().is_some() {
                 self.paint_flow(id);
@@ -2399,6 +2424,9 @@ impl WidgetTree {
             if self.child_paint_pending(child) {
                 still_pending.push(child);
             }
+        }
+        if foreground_painter {
+            self.repaint_foreground_painter(id);
         }
         if let Some(config) = capture {
             self.finish_snapshot_paint(id, config);
@@ -2705,10 +2733,35 @@ impl WidgetTree {
         }
     }
 
+    fn repaint_foreground_painter(&mut self, id: RenderObjectId) {
+        let node = self.render_live(id, "custom paint remains live while painting");
+        let (kind, size) = (node.object.shared_kind(), node.size);
+        let RenderKind::CustomPaint {
+            foreground_painter: Some(painter),
+            drawing,
+            ..
+        } = &*kind
+        else {
+            return;
+        };
+        let layer = node
+            .object
+            .layers
+            .foreground_picture
+            .expect("a foreground painter has a picture layer");
+        let mut picture = painter.paint(size);
+        if let Some(drawing) = drawing {
+            picture.set_picture_cache_hints(drawing.list.picture_cache_hints());
+        }
+        let bounds = painted_bounds(picture.commands(), size);
+        self.compositor
+            .update_picture_if_changed(layer, &picture, bounds);
+    }
+
     fn repaint_pictures(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "retained render must remain live");
         let (kind, size) = (node.object.shared_kind(), node.size);
-        let (picture_layer, foreground_layer) = (
+        let (picture_layer, mut foreground_layer) = (
             node.object.layers.picture,
             node.object.layers.foreground_picture,
         );
@@ -2741,13 +2794,14 @@ impl WidgetTree {
         // the edge); effect layers above it size their input from these
         // bounds, so they cover what was painted, as Flutter's layers do.
         let bounds = if let RenderKind::CustomPaint {
-            tight_bounds: Some(bounds),
+            drawing: Some(drawing),
             ..
         } = &*kind
+            && let Some(bounds) = drawing.bounds
         {
             // Static framework masks specify what they paint independently
             // of the layout size their siblings use.
-            *bounds
+            bounds
         } else if matches!(&*kind, RenderKind::Image { .. }) {
             #[cfg(debug_assertions)]
             let bounds = if let Some(transform) = debug_image_flip {
@@ -2819,7 +2873,22 @@ impl WidgetTree {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
         }
-        if let Some(layer) = foreground_layer {
+        let focus_ring = focus_ring.filter(|color| color.alpha > 0);
+        if focus_ring.is_some() && foreground_layer.is_none() {
+            let node = self
+                .renders
+                .get_mut(id.0)
+                .expect("focused button remains live while painting");
+            foreground_layer = Some(
+                node.object
+                    .layers
+                    .ensure_focus_ring_picture(&mut self.compositor),
+            );
+        }
+        // A foreground painter runs after the children have painted.
+        if let Some(layer) = foreground_layer
+            && !matches!(&*kind, RenderKind::CustomPaint { .. })
+        {
             picture.clear();
             let mut foreground_bounds = bounds;
             if let RenderKind::Table {
@@ -2847,16 +2916,18 @@ impl WidgetTree {
                     &mut picture,
                 );
                 foreground_bounds = painted_bounds(picture.commands(), size);
-            } else if let Some(focus_ring) = focus_ring.filter(|color| color.alpha > 0) {
+            } else if let Some(focus_ring) = focus_ring
+                && let RenderKind::Button { border_radius, .. } = *kind
+            {
                 let inset = 1.0;
                 let ring_size = Size::new(
                     (size.width - 2. * inset).max(0.),
                     (size.height - 2. * inset).max(0.),
                 );
                 picture.push(PaintCommand::Border {
-                    rrect: RRect::uniform(
+                    rrect: RRect::new(
                         Rect::from_origin_size(Offset::new(inset, inset), ring_size),
-                        4.,
+                        border_radius,
                     ),
                     border: Border::new(2.0, focus_ring),
                 });
@@ -3499,20 +3570,20 @@ impl WidgetTree {
             }
             kind => hit_child_origin(kind, current),
         };
-        let hit_children = self.hit_children(id, node);
+        let hit_children = if foreground_painter_hit(kind, point - current) {
+            HitChildren::Listed(&[])
+        } else {
+            self.hit_children(id, node)
+        };
         let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         let child_hit =
             match self.indexed_hit_order(id, node, &hit_children, children_point, child_origin) {
                 Some(order) => {
                     self.hit_test_children(id, node, order, children_point, child_origin)
                 }
-                None => self.hit_test_children(
-                    id,
-                    node,
-                    hit_children.rev(),
-                    children_point,
-                    child_origin,
-                ),
+                None => {
+                    self.hit_test_children(id, node, hit_children, children_point, child_origin)
+                }
             };
         if child_hit.is_some() {
             return child_hit;
@@ -3979,6 +4050,9 @@ impl WidgetTree {
         point: Offset,
         origin: Offset,
     ) -> Option<impl Iterator<Item = RenderObjectId> + 'a> {
+        let HitChildren::Listed(children) = children else {
+            return None;
+        };
         if children.len() < super::hit_index::MIN_INDEXED_CHILDREN {
             return None;
         }
@@ -4000,7 +4074,7 @@ impl WidgetTree {
         &self,
         id: RenderObjectId,
         node: &'a RenderNode,
-        children: &HitChildren<'_>,
+        children: &[RenderObjectId],
     ) -> Option<&'a super::hit_index::ChildHitIndex> {
         let horizontal = match node.object.kind() {
             RenderKind::Flex { flex, .. } => Some(flex.direction == Axis::Horizontal),
@@ -4012,8 +4086,7 @@ impl WidgetTree {
             | RenderKind::CustomLayout { .. } => None,
             _ => return None,
         };
-        if children.slots.is_some()
-            || !std::ptr::eq(children.children.as_ref(), node.children.as_slice())
+        if !std::ptr::eq(children, node.children.as_slice())
             || node.wheel_state().is_some()
             || self
                 .rendered_overlay_spaces
@@ -4080,47 +4153,32 @@ impl WidgetTree {
         bounds.with_child(self.child_hit_bounds(inner, depth + 1)?)
     }
 
-    /// Children in paint order, hit-tested in reverse. Sliver viewports paint
+    /// Children in reverse paint order. Sliver viewports paint
     /// whole slivers in their SliverPaintOrder; an indexed stack shows one child.
     fn hit_children<'a>(&'a self, id: RenderObjectId, node: &'a RenderNode) -> HitChildren<'a> {
         if children_hidden_by_empty_extent(node)
             || self.viewport_ignores_child_pointers(id, node.object.kind())
         {
-            return HitChildren::listed(&[]);
+            return HitChildren::Listed(&[]);
         }
-        if let Some(popups) = self.measured_overlay_slots.get(&id) {
-            let visible = visible_paint_children(node);
-            let mut combined = Vec::with_capacity(visible.len() + popups.len());
-            for &entry in visible {
-                combined.push(entry);
-                combined.extend(
-                    popups
-                        .iter()
-                        .filter_map(|&(owner, popup)| (owner == entry).then_some(popup)),
-                );
-            }
-            return HitChildren::listed(combined);
+        if let Some(slots) = self.measured_overlay_slots.get(&id) {
+            return HitChildren::Overlay {
+                entries: visible_paint_children(node),
+                slots,
+                pending: None,
+            };
         }
         if matches!(node.object.kind(), RenderKind::Stack { .. })
             && let Some(popup) = self.independent_overlay_popup_child(id)
         {
-            return HitChildren::listed(
-                visible_paint_children(node)
-                    .iter()
-                    .copied()
-                    .filter(|&child| child != popup)
-                    .collect::<Vec<_>>(),
-            );
+            return HitChildren::Excluding(visible_paint_children(node), popup);
         }
         match self.viewport_paint_slots(id, node) {
             // Read through the slots rather than collected: a pointer event
             // over a long list under a pinned header would otherwise copy
             // every row.
-            Some(slots) => HitChildren {
-                children: std::borrow::Cow::Borrowed(&node.children),
-                slots: Some(slots),
-            },
-            None => HitChildren::listed(visible_paint_children(node)),
+            Some(slots) => HitChildren::Viewport(&node.children, slots),
+            None => HitChildren::Listed(visible_paint_children(node)),
         }
     }
 

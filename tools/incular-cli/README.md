@@ -26,6 +26,12 @@ cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
 cargo incular devices               # connected Android devices and booted iOS simulators
 cargo incular info                  # the package, binary, Incular.toml and features the tool uses
+cargo incular search                # the components in the registry; words filter them
+cargo incular icons house           # find icons; without words, their libraries by maker
+cargo incular view button           # a component's example and source
+cargo incular add button dialog     # copy components into src/ui
+cargo incular diff                  # how your components differ from the registry's
+cargo incular update                # update the components you haven't changed
 cargo incular clean                 # remove the app's generated projects; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
@@ -50,7 +56,7 @@ workspace, both say how to add the app to its members.
 - `--features a,b` to replace the build's features.
 - `--locked`, `--offline` or `--frozen`, passed to every Cargo command.
 
-`info` and `clean` take the same `--app`, `-p`, `--bin` and `--example`.
+`info`, `clean`, `add`, `diff` and `update` take the same `--app`, `-p`, `--bin` and `--example`.
 
 `run` also takes:
 
@@ -92,10 +98,19 @@ abis = ["arm64-v8a", "x86_64"] # what `build android` packages; also armeabi-v7a
 permissions = []               # beyond INTERNET, e.g. "android.permission.CAMERA"
 sources = []                   # directories of your own Kotlin or Java, e.g. "android"
 dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
+# signing = { keystore = "$MY_KEYSTORE", alias = "upload" }  # the release key; see Android below
 
 [ios]
 deployment-target = "16.0"
 info = {}                      # Info.plist entries, e.g. { NSCameraUsageDescription = "…" }
+
+[network]
+cleartext = false              # plain HTTP to any host
+cleartext-domains = []         # plain HTTP to these hosts and their subdomains
+
+[registry]
+url = "https://raw.githubusercontent.com/FabortLabs/incular-registry/dist" # or a directory
+dir = "src/ui"                 # default: `ui` beside the file with `main`
 ```
 
 Unknown keys and invalid values are errors. Without an `Incular.toml` the app
@@ -105,6 +120,54 @@ but not for shipping.
 The generated projects live under `target/incular/<binary>/{android,ios}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
+
+### Plain HTTP
+
+Android and iOS refuse `http://` addresses to their own HTTP clients, media
+players and web views. `[network]` allows them, for every host or for the ones
+you name; it writes `usesCleartextTraffic` or a network security configuration
+on Android, and `NSAppTransportSecurity` on iOS. iOS takes no exceptions for
+addresses like `192.168.1.10`, so naming one there allows the whole local
+network. Sockets opened from Rust, as `reqwest` does, are never restricted.
+
+## Components
+
+`cargo incular add` copies components from
+[Incular UI](https://github.com/FabortLabs/incular-registry) into the
+app instead of adding a dependency, so you can change anything about them.
+It also copies what they require, adds the crates they use with `cargo add`,
+and declares the modules.
+
+A component in a group is named with it: `cargo incular add magicui/marquee`
+writes `src/ui/magicui/marquee.rs`.
+
+Icons are added by library and name, and drawn by the component `vector`,
+which comes with them:
+
+```sh
+cargo incular icons --from lucide                         # all of a library
+cargo incular add icons/lucide/house icons/fa7-solid/user
+```
+
+This writes `src/ui/icons/lucide.rs` with `pub const HOUSE`, and
+`src/ui/icons/fa7_solid.rs` with `pub const USER`. Icons you add later join
+them, also when you have changed the file. `add` says what the library's
+licence asks for.
+
+- `registry.lock`, beside the components, records what was installed. Keep it
+  in version control.
+- `update` replaces files that are still as they were installed and leaves
+  the ones you changed. When the registry changed such a file too, it says
+  so: compare them with `diff`, or take the registry's with `--overwrite`.
+- `add` stops before it writes anything when a file of the same name did not
+  come from the registry.
+- `--registry <url or directory>` or `INCULAR_REGISTRY` uses another registry
+  than `Incular.toml` says. A registry is a set of static files, so any web
+  host or a directory in your repository can be one. URLs must be `https://`,
+  except on this computer.
+- Each file is checked against its digest, and nothing is written outside the
+  component directory. A registry's components are code that your app
+  compiles and runs, so use only registries you trust.
 
 ## Desktop and hot reload
 
@@ -131,6 +194,36 @@ feature, or has a feature that turns it on (`hot-reload =
   does), the generated Gradle project fetches its Kotlin component from the
   crate's Maven repository, pinned to the lockfile version. Enable
   `incular/platform-verifier` so the shell initializes it.
+- `--release` and `--dist` build Gradle's release type: not debuggable, with
+  unused Kotlin and Java code dropped by R8 and the library's symbols
+  stripped. Android checks every JNI call of a debuggable app and does not
+  optimize its Kotlin, so measure speed in a release.
+- `build android --release --bundle` makes the `.aab` that Google Play takes.
+- `[android] signing` names the release key: a keystore file, relative to
+  `Incular.toml`, and the key's alias. A value starting with `$` is read from
+  that environment variable. The passwords come only from
+  `INCULAR_ANDROID_KEYSTORE_PASSWORD` and, when the key has its own,
+  `INCULAR_ANDROID_KEY_PASSWORD`. Without `signing` a release has Android's
+  debug key: it installs, but no store takes it.
+- For anything `Incular.toml` has no key for, put these next to it:
+  - `platform/android/AndroidManifest.xml` is merged over the generated
+    manifest, with `tools:replace` and the like: an icon, services, intent
+    filters.
+  - `platform/android/res` adds resources.
+  - `platform/android/proguard-rules.pro` adds R8 rules. Classes in the
+    packages of `sources` are kept already, since Rust code finds them by name.
+- A crate can bring its own Kotlin, and the Maven artifacts it uses, in its
+  `Cargo.toml`. Apps that use the crate need no setting:
+
+  ```toml
+  [package.metadata.incular.plugin.android]
+  sources = ["android/src/main/kotlin"]
+  dependencies = ["group:name:1.0"]
+
+  # Only in builds that turn on the crate's `camera` feature:
+  [package.metadata.incular.plugin.android.features.camera]
+  sources = ["android/src/camera/kotlin"]
+  ```
 - The app's binary is linked as a shared object. `incular-android`'s
   `JNI_OnLoad` registers the shell's native methods, and the activity calls
   the binary's C `main` once it starts, so apps keep an ordinary `fn main`.
@@ -148,7 +241,7 @@ feature, or has a feature that turns it on (`hot-reload =
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`. |
+| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
-| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; no framework crates. |
-| Support | Desktop runs, Android APKs and iOS simulator runs; device signing and store packaging are not yet supported. |
+| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; no framework crates. |
+| Support | Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |

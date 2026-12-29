@@ -104,6 +104,8 @@ pub(crate) struct MotionNode {
     pub(crate) drag_axis: Cell<Option<crate::dx::drag::DragAxis>>,
     /// Touch drags start with a long press (reorder items).
     pub(crate) long_press_touch: Cell<bool>,
+    /// Dragged by a behavior that raises it, and not settled since.
+    raised: Cell<bool>,
     pub(crate) timeline: RefCell<Option<Rc<super::timeline::Timeline>>>,
     /// Playing the exit pose as a departing element.
     exiting: Cell<bool>,
@@ -145,6 +147,9 @@ impl FrameTick for NodeTicker {
         if let Some(node) = self.0.upgrade() {
             super::geometry::report(&node, geometry);
         }
+    }
+    fn is_raised(&self) -> bool {
+        self.0.upgrade().is_some_and(|node| node.is_raised())
     }
     fn begin_exit(&self, done: Rc<dyn Fn()>) -> bool {
         self.0.upgrade().is_some_and(|node| node.begin_exit(done))
@@ -290,6 +295,7 @@ impl MotionNode {
             geometry_listeners: RefCell::new(Vec::new()),
             drag_axis: Cell::new(None),
             long_press_touch: Cell::new(false),
+            raised: Cell::new(false),
             timeline: RefCell::new(None),
             exiting: Cell::new(false),
             exit_done: RefCell::new(None),
@@ -725,6 +731,25 @@ impl MotionNode {
             }
         }
         self.extras.borrow().iter().any(|extra| extra.is_active())
+    }
+
+    /// Whether the element is lifted off the page: from the start of its drag
+    /// until it has settled where it was dropped.
+    fn is_raised(&self) -> bool {
+        if self.interactions().contains(Interaction::Dragging) {
+            if !self.raised.get() {
+                self.raised
+                    .set(self.behaviors().iter().any(|behavior| behavior.raises()));
+            }
+        } else if self.raised.get() {
+            let drag = self.drag_channel.borrow();
+            let layout = self.layout_channel.borrow();
+            self.raised.set(
+                drag.as_ref().is_some_and(|channel| channel.is_active())
+                    || layout.as_ref().is_some_and(|channel| channel.is_active()),
+            );
+        }
+        self.raised.get()
     }
 
     /// The compositor stages the configuration writes.

@@ -13,6 +13,7 @@ use incular_core::{
     Transform as CoreTransform,
 };
 use incular_gestures::{PointerDeviceKind, RawPointerEvent};
+use incular_rendering::{PaintCommand, expand_pictures};
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::motion::{
     Collision, Move, Placeholder, ReorderExt, ReorderGroup, Reorderable, ms,
@@ -509,4 +510,59 @@ fn dragging_near_a_scroll_edge_scrolls() {
         controller.offset()
     );
     h.release(Offset::new(50., 112.));
+}
+
+const BACK: Color = Color::rgba(200, 0, 0, 255);
+const LIFTED: Color = Color::rgba(0, 0, 200, 255);
+
+/// Whether the lifted card is painted after every other card, and how many
+/// clips it is painted under.
+fn lifted_paint(tree: &mut WidgetTree) -> (bool, usize) {
+    let scene = tree.paint();
+    let (mut clips, mut found, mut last) = (0, 0, None);
+    for command in expand_pictures(scene.commands()) {
+        match command {
+            PaintCommand::PushClip { .. } => clips += 1,
+            PaintCommand::PopClip => clips -= 1,
+            PaintCommand::Rect { color, .. } if *color == LIFTED || *color == BACK => {
+                if *color == LIFTED {
+                    found = clips;
+                }
+                last = Some(*color);
+            }
+            _ => {}
+        }
+    }
+    (last == Some(LIFTED), found)
+}
+
+/// Flutter paints a dragged item in the overlay: above the items after it
+/// and outside the clip of the list it came from.
+#[test]
+fn a_dragged_item_paints_above_the_page_until_it_settles() {
+    let card = |key: &'static str| -> Widget {
+        let color = if key == "a" { LIFTED } else { BACK };
+        Widget::box_(Size::new(100., 50.), color)
+            .with_key(key)
+            .reorder_item(key)
+            .into()
+    };
+    let list = Column::new(["a", "b", "c", "d"].into_iter().map(card))
+        .reorderable(|_: Move<&'static str>| {});
+    let view = SizedBox::new()
+        .width(100.)
+        .height(120.)
+        .child(SingleChildScrollView::new(list));
+    let mut h = Harness::new(Directionality::new(TextDirection::Ltr, view).into());
+    assert_eq!(lifted_paint(&mut h.tree), (false, 1), "in place at rest");
+
+    h.drag(Offset::new(50., 25.), Offset::new(50., 60.));
+    assert_eq!(lifted_paint(&mut h.tree), (true, 0), "lifted by the drag");
+
+    h.pointer(Offset::new(50., 25.), PointerPhase::Move);
+    h.frame();
+    h.release(Offset::new(50., 25.));
+    assert!(lifted_paint(&mut h.tree).0, "lifted while it settles");
+    h.run(ms(1500));
+    assert_eq!(lifted_paint(&mut h.tree), (false, 1), "back in place");
 }

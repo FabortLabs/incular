@@ -1,123 +1,172 @@
-//! Opt-in, declarative session restoration. Close and relaunch to verify the
-//! counter, editor selection, scroll offset, navigator stack, and inspector
-//! window are reconstructed without serializing the retained widget tree.
-use std::{cell::RefCell, rc::Rc};
+//! Opt-in, declarative session restoration. Close and relaunch to see the
+//! counter, the text with its selection, the scroll offset, the routes and
+//! the inspector window come back, without serializing the widget tree.
 
-use incular::material::{RawMaterialButton, TextField};
+use incular::material::{FilledButton, OutlinedButton};
 use incular::prelude::*;
 use incular::widgets::internal::{ScrollView, TextEditingController};
 use serde_json::json;
+use std::{cell::RefCell, rc::Rc};
+use ui::{BLUE, TEAL, TONES, Ui};
+
+#[path = "../tests/support/mod.rs"]
+pub(crate) mod example_support;
+#[path = "tests/simulations.rs"]
+pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
+
+const NOTES: [(&str, &str); 6] = [
+    ("Call the printer", "Monday"),
+    ("Send the invoice", "Monday"),
+    ("Pick up the bikes", "Tuesday"),
+    ("Water the plants", "Wednesday"),
+    ("Book the train", "Thursday"),
+    ("Return the books", "Friday"),
+];
 
 fn key(value: &str) -> RestorationKey {
     RestorationKey::new(value).expect("example restoration keys are stable")
 }
 
-fn route_page(title: &str, color: Color) -> Page {
-    Page::new(
-        title,
-        DecoratedBox::new(Padding::all(
-            14.,
-            Text::new(title).style(TextStyle {
-                inherit: false,
-                size: 22.,
-                color: Color::WHITE,
-                ..TextStyle::default()
-            }),
-        ))
-        .size(Size::new(680., 64.))
-        .background(color)
-        .radius(12.),
-    )
-}
-
-fn inspector_options() -> WindowOptions {
-    WindowOptions {
-        title: "Restoration Inspector".into(),
-        initial_logical_size: Size::new(420., 260.),
-        ..WindowOptions::default()
-    }
-}
-
-fn inspector_builder(
-    shared_count: Restorable<u32>,
-) -> impl Fn(&mut BuildContext) -> Widget + 'static {
-    let inspector_count = Rc::new(RefCell::new(None::<Restorable<u32>>));
-    move |cx| {
-        let local_count = {
-            let mut slot = inspector_count.borrow_mut();
-            if slot.is_none() {
-                *slot = cx.restored_signal(key("inspector-count"), 0_u32);
-            }
-            slot.as_ref()
-                .expect("restoration is enabled for this example")
-                .clone()
-        };
-        let shared_value = shared_count.get();
-        let local_value = local_count.get();
-        let root: Widget = Padding::all(
-            22.,
-            Widget::from(Column::new(Vec::<Widget>::from([
-                Text::new("Restorable inspector")
-                    .style(TextStyle { inherit: false,
-                        size: 24.,
-                        color: Color::rgba(196, 224, 255, 255),
-                        ..TextStyle::default()
-                    })
-                    .into(),
-                Text::new(format!("Shared counter: {shared_value}")).into(),
-                Text::new(format!("Inspector-local counter: {local_value}")).into(),
-                RawMaterialButton::new("Increment shared counter")
-                    .on_press({
-                        let shared_count = shared_count.clone();
-                        move || shared_count.update(|value| *value += 1)
-                    })
-                    .into(),
-                RawMaterialButton::new("Increment inspector state")
-                    .on_press(move || local_count.update(|value| *value += 1))
-                    .into(),
-                Text::new(
-                    "Close this window to omit it next launch; leave it open and relaunch to restore it.",
-                )
-                .into(),
-            ]))),
-        )
-        .into();
-        Directionality::new(TextDirection::Ltr, root).into()
-    }
-}
-
+/// Everything the main window restores, created on its first build.
+#[derive(Clone)]
 struct MainState {
     count: Restorable<u32>,
     editor: TextEditingController,
+    editor_focus: FocusNode,
     scroll: ScrollController,
     navigator: Navigator,
     navigation: Restorable<NavigatorSnapshot>,
     restoration: RestorationHandle,
 }
 
-#[path = "../tests/support/mod.rs"]
-pub(crate) mod example_support;
-#[path = "tests/simulations.rs"]
-pub(crate) mod simulations;
+impl MainState {
+    fn restore(cx: &mut BuildContext, registry: &RouteRegistry, home: &RestorableRouteId) -> Self {
+        const ENABLED: &str = "restoration is enabled for this example";
+        let scope = cx.restoration_scope().expect(ENABLED);
+        let count = cx.restored_signal(key("counter"), 0_u32).expect(ENABLED);
+        let editor =
+            TextEditingController::with_text("This text and its selection survive a relaunch.");
+        editor.bind_restoration(scope.child_unchecked(key("editor")), key("document"));
+        let scroll = ScrollController::restored(scope.child_unchecked(key("scroll")), key("items"));
+        let navigation = cx
+            .restorable(key("navigation"), NavigatorSnapshot::default())
+            .expect(ENABLED);
+        let navigator = Navigator::new();
+        let report = registry.restore_navigator(&navigator, &navigation.get());
+        if report.restored_routes == 0 {
+            registry
+                .navigate_restorable(&navigator, RestorableRoute::new(home.clone(), json!({})))
+                .expect("registered home route");
+            // Seed the snapshot after this build has returned: signals must not
+            // be written while building.
+            let snapshot = navigator.restoration_snapshot();
+            let navigation = navigation.clone();
+            cx.spawn_into(async {}, move |_, _| {
+                let _ = navigation.set(snapshot);
+            });
+        }
+        Self {
+            count,
+            editor,
+            editor_focus: FocusNode::new(),
+            scroll,
+            navigator,
+            navigation,
+            restoration: cx.restoration().expect(ENABLED),
+        }
+    }
+}
+
+/// The page of a route: a colored panel with the name of the route.
+fn route_page(title: &str, note: &str, color: Color) -> Page {
+    let line =
+        |text: &str, size, weight| Text::new(text).style(ui::style(size, weight, Color::WHITE));
+    let panel = Container::new()
+        .padding(EdgeInsets::all(20.0))
+        .decoration(
+            BoxDecoration::new()
+                .color(color)
+                .border_radius(BorderRadius::circular(10.0)),
+        )
+        .child(
+            Column::new([
+                line(title, 18.0, FontWeight::W600),
+                line(note, 13.0, FontWeight::W400),
+            ])
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(2.0),
+        );
+    Page::new(title, SizedBox::new().width(f32::INFINITY).child(panel))
+}
+
+fn inspector_options() -> WindowOptions {
+    WindowOptions {
+        title: "Restoration Inspector".into(),
+        initial_logical_size: Size::new(460.0, 360.0),
+        ..WindowOptions::default()
+    }
+}
+
+fn increment(count: &Restorable<u32>) -> impl Fn() + 'static {
+    let count = count.clone();
+    move || count.update(|value| *value += 1)
+}
+
+/// The second window: it shows the shared count and keeps one of its own.
+fn inspector(shared: Restorable<u32>) -> impl Fn(&mut BuildContext) -> Widget + 'static {
+    let own = RefCell::new(None::<Restorable<u32>>);
+    move |cx| {
+        let own = own
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                cx.restored_signal(key("inspector-count"), 0_u32)
+                    .expect("restoration is enabled for this example")
+            })
+            .clone();
+        let ui = Ui::new(cx);
+        ui.app(SingleChildScrollView::new(Padding::all(
+            24.0,
+            ui.stack([
+                ui.title("Restorable inspector").into(),
+                ui.muted("Leave this window open and it returns with the next launch.")
+                    .into(),
+                ui.fact("Shared counter", shared.get().to_string()),
+                ui.fact("Counter of this window", own.get().to_string()),
+                ui.flow([
+                    FilledButton::new("Increment shared counter")
+                        .on_click(increment(&shared))
+                        .into(),
+                    OutlinedButton::new("Increment inspector state")
+                        .on_click(increment(&own))
+                        .into(),
+                ]),
+            ]),
+        )))
+    }
+}
 
 fn main() {
     let registry = RouteRegistry::new();
-    let home_route = registry
+    let home = registry
         .register_restorable("/home", |_| {
-            Ok(route_page("Home route", Color::rgba(41, 92, 169, 255)))
+            Ok(route_page("Home", "The first route.", BLUE))
         })
         .expect("unique example route");
-    let details_route = registry
+    let details = registry
         .register_restorable("/details", |_| {
-            Ok(route_page("Details route", Color::rgba(111, 72, 174, 255)))
+            Ok(route_page(
+                "Details",
+                "Pushed on top, and restored there.",
+                TEAL,
+            ))
         })
         .expect("unique example route");
 
     let state = Rc::new(RefCell::new(None::<MainState>));
     let state_for_build = state.clone();
-    let registry_for_build = registry.clone();
-    let home_for_build = home_route.clone();
-    let details_for_build = details_route.clone();
     let config = RestorationConfig::file_backed("dev.incular.examples.restoration", 1)
         .expect("a platform application-state directory");
     let mut app = Application::new_restorable(
@@ -125,226 +174,43 @@ fn main() {
         "main",
         WindowOptions {
             title: "Incular Restoration".into(),
-            initial_logical_size: Size::new(780., 720.),
+            initial_logical_size: Size::new(860.0, 760.0),
             ..WindowOptions::default()
         },
         config,
-        move |cx| -> Widget {
-            let root: Widget = {
-                let content: Widget = {
-                    let (count, editor, scroll, navigator, navigation, restoration) = {
-                        let mut slot = state_for_build.borrow_mut();
-                        if slot.is_none() {
-                            let scope = cx
-                                .restoration_scope()
-                                .expect("restoration is enabled for this example");
-                            let count = cx
-                                .restored_signal(key("counter"), 0_u32)
-                                .expect("restoration is enabled for this example");
-                            let editor = TextEditingController::with_text(
-                                "This committed text and its selection survive relaunch.",
-                            );
-                            editor.bind_restoration(
-                                scope.child_unchecked(key("editor")),
-                                key("document"),
-                            );
-                            let scroll = ScrollController::restored(
-                                scope.child_unchecked(key("scroll")),
-                                key("items"),
-                            );
-                            let navigation = cx
-                                .restorable(key("navigation"), NavigatorSnapshot::default())
-                                .expect("restoration is enabled for this example");
-                            let navigator = Navigator::new();
-                            let report =
-                                registry_for_build.restore_navigator(&navigator, &navigation.get());
-                            if report.restored_routes == 0 {
-                                registry_for_build
-                                    .navigate_restorable(
-                                        &navigator,
-                                        RestorableRoute::new(home_for_build.clone(), json!({})),
-                                    )
-                                    .expect("registered home route");
-                                // Seed the initial snapshot after this root build has
-                                // returned; signal writes are forbidden while building.
-                                let snapshot = navigator.restoration_snapshot();
-                                let initial_navigation = navigation.clone();
-                                cx.spawn_into(async {}, move |_, _| {
-                                    let _ = initial_navigation.set(snapshot);
-                                });
-                            }
-                            *slot = Some(MainState {
-                                count,
-                                editor,
-                                scroll,
-                                navigator,
-                                navigation,
-                                restoration: cx
-                                    .restoration()
-                                    .expect("restoration is enabled for this example"),
-                            });
-                        }
-                        let state = slot.as_ref().expect("main restoration state");
-                        (
-                            state.count.clone(),
-                            state.editor.clone(),
-                            state.scroll.clone(),
-                            state.navigator.clone(),
-                            state.navigation.clone(),
-                            state.restoration.clone(),
-                        )
-                    };
-
-                    let count_value = count.get();
-                    let current = navigator.current().expect("home route is always present");
-                    let route_depth = navigator.routes().len();
-                    let opener = cx
-                        .window_opener()
-                        .expect("application owns a window opener");
-                    let snapshot_path = restoration
-                        .path()
-                        .map(|path| path.display().to_string())
-                        .unwrap_or_else(|| "custom/in-memory restoration store".into());
-                    let items = (1..=48)
-                        .map(|index| {
-                            RawMaterialButton::new(format!("Persistent scroll item {index:02}"))
-                                .color(Color::rgba(42, 70 + (index % 5) as u8 * 20, 116, 255))
-                                .into()
-                        })
-                        .collect::<Vec<Widget>>();
-
-                    Padding::all(
-                        20.,
-                        Widget::from(Column::new(Vec::<Widget>::from([
-                            Text::new("Incular state restoration")
-                                .style(TextStyle {
-                                    inherit: false,
-                                    size: 30.,
-                                    color: Color::rgba(219, 231, 255, 255),
-                                    ..TextStyle::default()
-                                })
-                                .into(),
-                            Text::new(format!("Snapshot: {snapshot_path}"))
-                                .color(Color::rgba(174, 196, 226, 255))
-                                .into(),
-                            Text::new(format!(
-                                "Counter: {count_value}   •   route stack: {route_depth}"
-                            ))
-                            .into(),
-                            Wrap::new(Vec::<Widget>::from([
-                                RawMaterialButton::new("Increment persistent counter")
-                                    .on_press({
-                                        let count = count.clone();
-                                        move || count.update(|value| *value += 1)
-                                    })
-                                    .into(),
-                                RawMaterialButton::new("Open restorable inspector")
-                                    .on_press({
-                                        let opener = opener.clone();
-                                        let count = count.clone();
-                                        move || {
-                                            let _ = opener.open_restorable_window_with(
-                                                WindowRestorationId::new("inspector")
-                                                    .expect("stable inspector window ID"),
-                                                "inspector",
-                                                inspector_options(),
-                                                inspector_builder(count.clone()),
-                                            );
-                                        }
-                                    })
-                                    .into(),
-                                RawMaterialButton::new("Reset restoration for next launch")
-                                    .on_press({
-                                        let restoration = restoration.clone();
-                                        move || restoration.reset()
-                                    })
-                                    .into(),
-                            ]))
-                            .spacing(8.)
-                            .run_spacing(8.)
-                            .into(),
-                            TextField::new(editor)
-                                .multiline(true)
-                                .placeholder("Persistent text")
-                                .size(Size::new(720., 92.))
-                                .into(),
-                            current.presented_child(),
-                            Wrap::new(Vec::<Widget>::from([
-                                RawMaterialButton::new("Push restorable details")
-                                    .on_press({
-                                        let registry = registry_for_build.clone();
-                                        let navigator = navigator.clone();
-                                        let navigation = navigation.clone();
-                                        let details = details_for_build.clone();
-                                        move || {
-                                            if registry
-                                                .navigate_restorable(
-                                                    &navigator,
-                                                    RestorableRoute::new(
-                                                        details.clone(),
-                                                        json!({ "source": "restoration example" }),
-                                                    ),
-                                                )
-                                                .is_ok()
-                                            {
-                                                let _ = navigation
-                                                    .set(navigator.restoration_snapshot());
-                                            }
-                                        }
-                                    })
-                                    .into(),
-                                RawMaterialButton::new("Pop route")
-                                    .on_press({
-                                        let navigator = navigator.clone();
-                                        let navigation = navigation.clone();
-                                        move || {
-                                            if navigator.can_pop() {
-                                                let _ = navigator.pop();
-                                                let _ = navigation
-                                                    .set(navigator.restoration_snapshot());
-                                            }
-                                        }
-                                    })
-                                    .into(),
-                                RawMaterialButton::new("Flush snapshot")
-                                    .on_press(move || restoration.flush())
-                                    .into(),
-                            ]))
-                            .spacing(8.)
-                            .run_spacing(8.)
-                            .into(),
-                            SizedBox::from_size(Size::new(720., 220.))
-                                .child(ScrollView::vertical(
-                                    scroll,
-                                    Widget::from(Column::new(items)),
-                                ))
-                                .into(),
-                        ]))),
-                    )
-                    .into()
-                };
-                Container::new()
-                    .background(Color::rgba(30, 27, 25, 255))
-                    .alignment(Alignment::TOP_LEFT)
-                    .child(SingleChildScrollView::new(content))
-                    .into()
-            };
-            Directionality::new(TextDirection::Ltr, root).into()
+        move |cx| {
+            let state = state_for_build
+                .borrow_mut()
+                .get_or_insert_with(|| MainState::restore(cx, &registry, &home))
+                .clone();
+            let ui = Ui::new(cx);
+            let opener = cx
+                .window_opener()
+                .expect("application owns a window opener");
+            ui.page(
+                "State restoration",
+                "Change something, close the window and start the app again.",
+                [
+                    ui.pair(
+                        counter(&ui, &state, opener),
+                        routes(&ui, &state, &registry, &details),
+                    ),
+                    ui.pair(document(&ui, &state), notes(&ui, &state)),
+                    snapshot(&ui, &state),
+                ],
+            )
         },
     )
     .expect("valid restoration application");
 
-    let inspector_count = state
+    let count = state
         .borrow()
         .as_ref()
         .expect("main window mounts before restoration factories run")
         .count
         .clone();
-    let inspector_factory = inspector_builder(inspector_count);
-    app.register_restorable_window_factory("inspector", inspector_options(), move |cx| {
-        inspector_factory(cx)
-    })
-    .expect("valid inspector factory");
+    app.register_restorable_window_factory("inspector", inspector_options(), inspector(count))
+        .expect("valid inspector factory");
     let restored = app
         .restore_restorable_windows()
         .expect("valid restored inspector descriptor");
@@ -355,4 +221,143 @@ fn main() {
 
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native restoration application");
+}
+
+fn counter(ui: &Ui, state: &MainState, opener: WindowOpener) -> Widget {
+    let count = state.count.clone();
+    let open = move || {
+        let _ = opener.open_restorable_window_with(
+            WindowRestorationId::new("inspector").expect("stable inspector window ID"),
+            "inspector",
+            inspector_options(),
+            inspector(count.clone()),
+        );
+    };
+    ui.section(
+        "Counter and windows",
+        "A signal and an open window.",
+        ui.stack([
+            ui.fact("Counter", state.count.get().to_string()),
+            ui.flow([
+                FilledButton::new("Increment persistent counter")
+                    .on_click(increment(&state.count))
+                    .into(),
+                OutlinedButton::new("Open restorable inspector")
+                    .on_click(open)
+                    .into(),
+            ]),
+        ]),
+    )
+}
+
+fn routes(
+    ui: &Ui,
+    state: &MainState,
+    registry: &RouteRegistry,
+    details: &RestorableRouteId,
+) -> Widget {
+    let current = state
+        .navigator
+        .current()
+        .expect("home route is always present");
+    let push = {
+        let (registry, details) = (registry.clone(), details.clone());
+        let (navigator, navigation) = (state.navigator.clone(), state.navigation.clone());
+        move || {
+            let arguments = json!({ "source": "restoration example" });
+            let route = RestorableRoute::new(details.clone(), arguments);
+            if registry.navigate_restorable(&navigator, route).is_ok() {
+                let _ = navigation.set(navigator.restoration_snapshot());
+            }
+        }
+    };
+    let pop = {
+        let (navigator, navigation) = (state.navigator.clone(), state.navigation.clone());
+        move || {
+            if navigator.can_pop() {
+                let _ = navigator.pop();
+                let _ = navigation.set(navigator.restoration_snapshot());
+            }
+        }
+    };
+    ui.section(
+        "Routes",
+        "The stack of the navigator, with its arguments.",
+        ui.stack([
+            current.presented_child(),
+            ui.fact(
+                "Routes on the stack",
+                state.navigator.routes().len().to_string(),
+            ),
+            ui.flow([
+                FilledButton::new("Push restorable details")
+                    .on_click(push)
+                    .into(),
+                OutlinedButton::new("Pop route").on_click(pop).into(),
+            ]),
+        ]),
+    )
+}
+
+fn document(ui: &Ui, state: &MainState) -> Widget {
+    ui.section(
+        "Text",
+        "The committed text and the selection.",
+        ui.field(&state.editor, &state.editor_focus)
+            .multiline(true)
+            .placeholder("Persistent text")
+            .size(Size::new(0.0, 176.0)),
+    )
+}
+
+fn notes(ui: &Ui, state: &MainState) -> Widget {
+    let rows = (0..48_usize).map(|index| {
+        let (title, day) = NOTES[index % NOTES.len()];
+        let dot = Container::new().width(8.0).height(8.0).decoration(
+            BoxDecoration::new()
+                .color(TONES[index % TONES.len()])
+                .border_radius(BorderRadius::circular(4.0)),
+        );
+        Padding::symmetric(
+            0.0,
+            7.0,
+            Row::new([
+                dot.into(),
+                Expanded::new(ui.body(title)).into(),
+                Widget::from(ui.muted(day)),
+            ])
+            .spacing(12.0),
+        )
+    });
+    ui.section(
+        "Scroll offset",
+        "The list opens where you left it.",
+        SizedBox::new().height(182.0).child(ScrollView::vertical(
+            state.scroll.clone(),
+            Column::new(rows),
+        )),
+    )
+}
+
+fn snapshot(ui: &Ui, state: &MainState) -> Widget {
+    let path = state
+        .restoration
+        .path()
+        .map_or_else(|| "In memory".to_owned(), |path| path.display().to_string());
+    let (reset, flush) = (state.restoration.clone(), state.restoration.clone());
+    ui.section(
+        "Snapshot",
+        "Written a moment after each change, and when the app closes.",
+        ui.stack([
+            ui.muted(path).into(),
+            ui.flow([
+                OutlinedButton::new("Flush snapshot")
+                    .on_click(move || flush.flush())
+                    .into(),
+                OutlinedButton::new("Reset restoration for next launch")
+                    .on_click(move || reset.reset())
+                    .into(),
+            ]),
+        ]),
+    )
 }

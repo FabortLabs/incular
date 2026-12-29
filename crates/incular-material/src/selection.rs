@@ -9,18 +9,59 @@ mod switch;
 #[path = "selection/vocabulary.rs"]
 mod vocabulary;
 
+use crate::material_theme::SelectionControlThemes;
+use incular_controls::ControlTheme;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
 pub use checkbox_radio::*;
 pub use slider_range::*;
 pub use switch::*;
 pub use vocabulary::*;
 
+/// The control theme a selection control builds with, and the Material themes
+/// it was resolved from. Controls below one theme share one copy.
 fn resolved_control_theme(
     context: &incular_widgets::BuildContext<'_>,
-) -> (
-    incular_controls::ControlTheme,
-    Option<std::rc::Rc<crate::material_theme::SelectionControlThemes>>,
-) {
-    let mut controls = (*incular_controls::current_control_theme(context)).clone();
+) -> (Rc<ControlTheme>, Option<Rc<SelectionControlThemes>>) {
+    struct Resolved {
+        controls: Weak<ControlTheme>,
+        selection: Option<Weak<SelectionControlThemes>>,
+        theme: Rc<ControlTheme>,
+    }
+    thread_local! {
+        /// The last answer. The weak handles keep the addresses they compare
+        /// from being reused.
+        static LAST: RefCell<Option<Resolved>> = const { RefCell::new(None) };
+    }
+    let controls = incular_controls::current_control_theme(context);
+    let selection = context.depend_on_shared::<SelectionControlThemes>();
+    let known = LAST.with_borrow(|last| {
+        last.as_ref()
+            .filter(|last| {
+                last.controls.as_ptr() == Rc::as_ptr(&controls)
+                    && last.selection.as_ref().map(Weak::as_ptr)
+                        == selection.as_ref().map(Rc::as_ptr)
+            })
+            .map(|last| Rc::clone(&last.theme))
+    });
+    let theme = known.unwrap_or_else(|| {
+        let theme = Rc::new(resolve_control_theme(&controls, selection.as_deref()));
+        LAST.set(Some(Resolved {
+            controls: Rc::downgrade(&controls),
+            selection: selection.as_ref().map(Rc::downgrade),
+            theme: Rc::clone(&theme),
+        }));
+        theme
+    });
+    (theme, selection)
+}
+
+fn resolve_control_theme(
+    controls: &ControlTheme,
+    selection: Option<&SelectionControlThemes>,
+) -> ControlTheme {
+    let mut controls = controls.clone();
     // Flutter's Material 3 defaults: `_SwitchConfigM3` (a 52x32 track, a
     // 16 px thumb that grows to 24 px when on), `_CheckboxDefaultsM3`'s
     // 2 px corner radius and `_SliderDefaultsM3Year2023` (a 4 px track,
@@ -33,8 +74,7 @@ fn resolved_control_theme(
     controls.slider.track_height = 4.0;
     controls.slider.radius = 2.0;
     controls.slider.thumb_size = 20.0;
-    let selection = context.depend_on_shared::<crate::material_theme::SelectionControlThemes>();
-    if let Some(selection) = selection.as_ref() {
+    if let Some(selection) = selection {
         if let Some(size) = selection.checkbox_theme.icon_size {
             controls.checkbox.indicator_size = size.max(1.0);
         }
@@ -56,7 +96,7 @@ fn resolved_control_theme(
             controls.slider.thumb_size = size.max(1.0);
         }
     }
-    (controls, selection)
+    controls
 }
 
 /// `_SliderDefaultsM3Year2023.thumbColor` and `disabledThumbColor`.

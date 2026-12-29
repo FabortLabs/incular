@@ -23,5 +23,6 @@ pub use progress::{
     ProgressIndicatorStrokeCap, ProgressIndicatorTheme, ProgressIndicatorThemeData,
     current_progress_indicator_theme,
 };
+pub(crate) use transient::labelled_tooltip;
 pub use transient::{SnackBar, SnackBarAction, Tooltip, TooltipController, TooltipTriggerMode};
 pub use vocabulary::*;

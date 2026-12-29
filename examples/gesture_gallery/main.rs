@@ -1,131 +1,122 @@
-//! A hands-on retained gesture surface.
-//!
-//! Tap the panel, drag with one pointer, or use a touchscreen to pinch with
-//! two contacts. The status labels and the translated card are rebuilt from
-//! the callbacks owned by `GestureDetector`.
-use incular::material::RawMaterialButton;
+//! Taps, drags and pinches on one `GestureDetector`. The callbacks write to
+//! signals, and the page shows their values.
+
+use incular::material::OutlinedButton;
 use incular::prelude::*;
 use incular::widgets::internal::{GestureCallbacks, TranslationController};
 use std::rc::Rc;
-
-fn label(value: impl Into<String>) -> Widget {
-    Text::new(value).color(DEMO_TEXT).into()
-}
-
-// Local orchid palette.
-const DEMO_CANVAS: Color = Color::rgba(35, 25, 39, 255);
-const DEMO_SURFACE: Color = Color::rgba(51, 37, 56, 255);
-const DEMO_TEXT: Color = Color::rgba(253, 240, 237, 255);
+use ui::{Ui, icons};
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
 #[path = "tests/simulations.rs"]
 pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
 
 fn main() {
     let taps = Signal::new(0_u32);
     let pan = Signal::new(Offset::ZERO);
-    let scale = Signal::new(1_f32);
+    let scale = Signal::new(1.0_f32);
     let translation = TranslationController::new();
 
-    let app_taps = taps.clone();
-    let app_pan = pan.clone();
-    let app_scale = scale.clone();
-    let app_translation = translation.clone();
-    let app = Application::new(move |_| -> Widget {
-        let root: Widget = {
-        let content: Widget = {
-            let tap_value = app_taps.get();
-            let pan_value = app_pan.get();
-            let scale_value = app_scale.get();
-
-            let tap_target = app_taps.clone();
-            let pan_target = app_pan.clone();
-            let scale_target = app_scale.clone();
-            let move_target = app_translation.clone();
-            let callbacks = GestureCallbacks {
-                on_tap: Some(Rc::new(move || tap_target.update(|value| *value += 1))),
-                // Updates carry the movement since the previous event, so the
-                // gallery accumulates them into its pan position.
-                on_pan_update: Some(Rc::new(move |details| {
-                    let panned = pan_target.get() + details.delta;
-                    pan_target.set(panned);
-                    move_target.set_offset(panned);
-                })),
-                on_scale_update: Some(Rc::new(move |details| {
-                    scale_target.set(details.scale);
-                })),
-                ..GestureCallbacks::default()
-            };
-
-            let reset_pan = app_pan.clone();
-            let reset_scale = app_scale.clone();
-            let reset_translation = app_translation.clone();
-            Widget::from(Column::new(Vec::<Widget>::from([
-                Text::new("Gesture gallery")
-                    .style(TextStyle {
-                        inherit: false,
-                        size: 30.,
-                        color: Color::rgba(255, 224, 145, 255),
-                        ..TextStyle::default()
-                    })
-                    .into(),
-                label("Tap the panel; drag one pointer; pinch on a touchscreen with two contacts."),
-                label(format!(
-                    "taps: {tap_value}  pan: ({:.0}, {:.0})  scale: {scale_value:.2}×",
-                    pan_value.x, pan_value.y
-                )),
-                GestureDetector::new(
-                    DecoratedBox::new(Widget::from(Stack::aligned(
-                        Alignment::CENTER,
-                        Vec::<Widget>::from([
-                            Widget::box_(Size::new(460., 280.), DEMO_SURFACE),
-                            Widget::translate(
-                                app_translation.clone(),
-                                DecoratedBox::new(Text::new("gesture target").style(TextStyle {
-                                    inherit: false,
-                                    size: 24.,
-                                    color: Color::WHITE,
-                                    ..TextStyle::default()
-                                }))
-                                .size(Size::new(
-                                    180. * scale_value.clamp(0.5, 2.),
-                                    80. * scale_value.clamp(0.5, 2.),
-                                ))
-                                .background(Color::rgba(72, 136, 235, 255))
-                                .radius(16.)
-                                .into(),
-                            ),
-                        ]),
-                    )))
-                    .size(Size::new(460., 280.))
-                    .background(DEMO_SURFACE)
-                    .radius(18.),
-                )
-                .callbacks(callbacks)
-                .into(),
-                RawMaterialButton::new("Reset interaction")
-                    .on_press(move || {
-                        reset_pan.set(Offset::ZERO);
-                        reset_scale.set(1.);
-                        reset_translation.set_offset(Offset::ZERO);
-                    })
-                    .into(),
-            ])))
+    let mut options = WindowOptions::new("Gestures");
+    options.initial_logical_size = Size::new(800.0, 760.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        let callbacks = GestureCallbacks {
+            on_tap: Some(Rc::new({
+                let taps = taps.clone();
+                move || taps.update(|count| *count += 1)
+            })),
+            // An update carries the movement since the one before it.
+            on_pan_update: Some(Rc::new({
+                let (pan, translation) = (pan.clone(), translation.clone());
+                move |details| {
+                    let moved = pan.get() + details.delta;
+                    pan.set(moved);
+                    translation.set_offset(moved);
+                }
+            })),
+            on_scale_update: Some(Rc::new({
+                let scale = scale.clone();
+                move |details| {
+                    scale.set(details.scale);
+                }
+            })),
+            ..GestureCallbacks::default()
         };
-        Container::new()
-            .background(DEMO_CANVAS)
-            .alignment(Alignment::TOP_LEFT)
-            .child(DefaultTextStyle::new(
-                TextStyle::new().color(DEMO_TEXT),
-                SingleChildScrollView::new(content),
-            ))
-            .into()
+        let reset = {
+            let (pan, scale, translation) = (pan.clone(), scale.clone(), translation.clone());
+            move || {
+                pan.set(Offset::ZERO);
+                scale.set(1.0);
+                translation.set_offset(Offset::ZERO);
+            }
         };
-        Directionality::new(TextDirection::Ltr, root).into()
+        let offset = pan.get();
+        let area = Container::new()
+            .height(300.0)
+            .decoration(
+                BoxDecoration::new()
+                    .color(ui.canvas)
+                    .border(ui.hairline())
+                    .border_radius(BorderRadius::circular(8.0)),
+            )
+            .child(ClipRRect::new(
+                8.0,
+                Stack::aligned(
+                    Alignment::CENTER,
+                    [
+                        SizedBox::expand().into(),
+                        Widget::translate(translation.clone(), target(scale.get())),
+                    ],
+                ),
+            ));
+        ui.page(
+            "Gestures",
+            "Tap the area, drag in it, or pinch with two fingers on a touchscreen.",
+            [ui.section(
+                "GestureDetector",
+                "The arena decides which gesture a movement becomes.",
+                ui.stack([
+                    GestureDetector::new(area).callbacks(callbacks).into(),
+                    ui.fact("Taps", taps.get().to_string()),
+                    ui.fact("Drag", format!("{:.0}, {:.0}", offset.x, offset.y)),
+                    ui.fact("Scale", format!("{:.2}×", scale.get())),
+                    ui.flow([OutlinedButton::new("Reset interaction")
+                        .on_click(reset)
+                        .into()]),
+                ]),
+            )],
+        )
     })
     .expect("valid gesture gallery application");
 
     example_support::spawn_if_requested(app.simulation(), simulations::run);
     incular::run(app).expect("native gesture gallery application");
+}
+
+/// The card that follows the drag and grows with the pinch.
+fn target(scale: f32) -> Widget {
+    let scale = scale.clamp(0.5, 2.0);
+    let label = Text::new("Drag me").style(ui::style(15.0, FontWeight::W600, Color::WHITE));
+    Container::new()
+        .width(150.0 * scale)
+        .height(72.0 * scale)
+        .alignment(Alignment::CENTER)
+        .decoration(
+            BoxDecoration::new()
+                .color(ui::BLUE)
+                .border_radius(BorderRadius::circular(12.0)),
+        )
+        .child(
+            Row::new([
+                icons::icon(icons::MOVE, 20.0, Color::WHITE),
+                Widget::from(label),
+            ])
+            .main_axis_size(MainAxisSize::Min)
+            .spacing(10.0),
+        )
+        .into()
 }

@@ -11,8 +11,6 @@ mod catalog;
 mod feedback;
 mod inputs;
 mod lists;
-#[path = "icons.rs"]
-mod material_icons;
 #[path = "selection.rs"]
 mod material_selection;
 #[path = "theme.rs"]
@@ -37,7 +35,7 @@ pub use feedback::{
     SnackBarBehavior, SnackBarClosedReason, StepState, StepperType, Tooltip, TooltipController,
     TooltipTriggerMode, current_progress_indicator_theme, show_dialog, show_dialog_result,
 };
-pub use material_icons::Icons;
+pub use incular_material_icons::{Icons, MaterialIcon};
 pub use material_selection::{
     Checkbox, Radio, RadioGroup, RangeLabels, RangeSlider, RangeValues, ShowValueIndicator, Slider,
     SliderInteraction, SliderThemeData, Switch,
@@ -170,7 +168,7 @@ pub mod prelude {
         InkWell, InputBorder, InputChip, InputDecoration, InputDecorationTheme,
         InputDecorationThemeData, InputDecorator, LinearProgressIndicator, ListTile,
         ListTileControlAffinity, ListTileStyle, ListTileThemeData, ListTileTitleAlignment,
-        Material, MaterialApp, MaterialButton, MaterialColor, MaterialPointerDevice,
+        Material, MaterialApp, MaterialButton, MaterialColor, MaterialIcon, MaterialPointerDevice,
         MaterialScrollBehavior, MaterialState, MaterialStateProperty, MaterialStatePropertyAll,
         MaterialStates, MaterialStatesController, MaterialTapTargetSize, MaterialType, MenuAnchor,
         MenuBar, MenuBarThemeData, MenuButtonThemeData, MenuController, MenuItemButton, MenuStyle,
@@ -249,7 +247,7 @@ pub mod components {
         InputDecoration, InputDecorationTheme, InputDecorationThemeData, InputDecorator,
         LinearProgressIndicator, ListTile, ListTileControlAffinity, ListTileStyle,
         ListTileThemeData, ListTileTitleAlignment, Material, MaterialApp, MaterialButton,
-        MaterialColor, MaterialPointerDevice, MaterialScrollBehavior, MaterialState,
+        MaterialColor, MaterialIcon, MaterialPointerDevice, MaterialScrollBehavior, MaterialState,
         MaterialStateProperty, MaterialStatePropertyAll, MaterialStates, MaterialStatesController,
         MaterialTapTargetSize, MaterialType, Menu, MenuAnchor, MenuBar, MenuBarThemeData,
         MenuButtonThemeData, MenuController, MenuItemButton, MenuStyle, MenuThemeData, Meter,

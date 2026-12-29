@@ -124,6 +124,130 @@ fn an_edit_near_the_top_lays_out_only_the_edited_paragraph() {
 }
 
 #[test]
+fn document_carets_follow_only_unchanged_origins_across_edits() {
+    use incular_text::TextRange;
+    use std::sync::Arc;
+
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let editor = TextEditingController::with_text("old\n".repeat(8_300));
+    let first = engine.layout_editor(&editor, &style, options(None));
+    let weak = Arc::downgrade(&first);
+    // Query both sides of a page group boundary in a nonsequential order.
+    for line in [8_192, 4_096, 4_095, 0] {
+        assert_eq!(first.line_caret_positions(line)[0].offset, line * 4);
+    }
+    editor
+        .replace_range_as_user_edit(TextRange::new(4_096 * 4, 4_096 * 4 + 3), "new")
+        .unwrap();
+    let changed = engine.layout_editor(&editor, &style, options(None));
+    for line in [4_095, 8_192] {
+        assert!(std::ptr::eq(
+            first.line_caret_positions(line),
+            changed.line_caret_positions(line),
+        ));
+    }
+    assert!(!std::ptr::eq(
+        first.line_caret_positions(4_096),
+        changed.line_caret_positions(4_096),
+    ));
+    editor
+        .replace_range_as_user_edit(TextRange::new(0, 3), "longer")
+        .unwrap();
+    let shifted = engine.layout_editor(&editor, &style, options(None));
+    assert_eq!(shifted.line_caret_positions(8_192)[0].offset, 8_192 * 4 + 3);
+
+    // Keeping a new version must not keep its source alive. A cache miss
+    // must also work once the old document has gone away.
+    drop(engine);
+    drop(first);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(changed.line_caret_positions(7)[0].offset, 7 * 4);
+    assert!(
+        shifted
+            .line_caret_positions(shifted.line_count())
+            .is_empty()
+    );
+}
+
+#[test]
+fn edits_move_paragraphs_across_blocks_without_moving_old_snapshots() {
+    use incular_text::{BoxHeightStyle, BoxWidthStyle, TextRange};
+
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let options = options(Some(90.));
+    let original = "message\n".repeat(780) + "last";
+    let editor = TextEditingController::with_text(&original);
+    let first = engine.layout_editor(&editor, &style, options);
+    let mut text = original.clone();
+    // Vary byte, paragraph and visual line counts independently, including
+    // edits at block edges, a whole block deletion and a multi-line paste.
+    for (row, remove, insert) in [
+        (
+            26,
+            1,
+            "this paragraph wraps many times on a narrow screen\n",
+        ),
+        (27, 0, "\nשלום world\n"),
+        (256, 150, "replacement\n"),
+        (0, 0, "head\n"),
+        (510, 2, "near the end\n"),
+        (1, 0, &"pasted\n".repeat(300)),
+        (0, 130, ""),
+    ] {
+        let start = text
+            .split_inclusive('\n')
+            .take(row)
+            .map(str::len)
+            .sum::<usize>();
+        let removed = text[start..]
+            .split_inclusive('\n')
+            .take(remove)
+            .map(str::len)
+            .sum::<usize>();
+        editor
+            .replace_range_as_user_edit(TextRange::new(start, start + removed), insert)
+            .unwrap();
+        text.replace_range(start..start + removed, insert);
+        let edited = engine.layout_editor(&editor, &style, options);
+        let fresh = TextEngine::new().layout_paragraphs(&text, &style, options);
+        assert_same_geometry(&edited, &fresh);
+        assert_eq!(edited.paragraph_count(), fresh.paragraph_count());
+        assert_eq!(edited.glyph_count(), fresh.glyph_count());
+        assert_eq!(edited.lines().len(), edited.line_count());
+        for index in (0..edited.line_count()).step_by(31) {
+            let line = fresh.line(index);
+            assert_eq!(edited.line(index).start(), line.start());
+            assert_eq!(
+                edited.line_for_offset(line.start()),
+                fresh.line_for_offset(line.start())
+            );
+            let viewport = |doc: &dyn TextGeometry| {
+                doc.lines_between(line.top(), line.top() + 80.)
+                    .map(|line| (line.index(), line.start(), line.baseline()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(viewport(edited.as_ref()), viewport(fresh.as_ref()));
+        }
+        let range = TextRange::new(
+            start.saturating_sub(1),
+            (start + insert.len() + 15).min(text.len()),
+        );
+        let boxes = |doc: &incular_text::TextDocumentLayout| {
+            doc.boxes_for_selection(
+                range,
+                BoxHeightStyle::IncludeLineSpacingMiddle,
+                BoxWidthStyle::Max,
+            )
+        };
+        assert_eq!(boxes(&edited), boxes(&fresh));
+    }
+    let unedited = TextEngine::new().layout_paragraphs(&original, &style, options);
+    assert_same_geometry(&first, &unedited);
+}
+
+#[test]
 fn an_unchanged_document_is_returned_whole() {
     let mut engine = TextEngine::new();
     let style = TextStyle::default();
@@ -137,6 +261,35 @@ fn an_unchanged_document_is_returned_whole() {
         before.paragraphs_considered
     );
     assert_eq!(first.paragraph_count(), 50);
+}
+
+#[test]
+fn exact_match_refreshes_the_right_document_across_inputs_and_widths() {
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let text = document(80);
+    let editor = TextEditingController::with_text(&text);
+    let wide = options(None);
+    let narrow = options(Some(80.));
+    let first = engine.layout_editor(&editor, &style, wide);
+    let wrapped = engine.layout_editor(&editor, &style, narrow);
+    assert!(wrapped.line_count() > first.line_count());
+    for suffix in ["a", "b"] {
+        engine.layout_paragraphs(&format!("{text}{suffix}"), &style, wide);
+    }
+    let before = engine.diagnostics();
+    // The oldest entry must beat a more recent partial match and an exact
+    // text match with a different policy.
+    let hit = engine.layout_paragraphs(&text, &style, wide);
+    assert!(std::sync::Arc::ptr_eq(&first, &hit));
+    let after = engine.diagnostics();
+    assert_eq!(after.documents_reused, before.documents_reused + 1);
+    assert_eq!(after.cache_hits, before.cache_hits + 1);
+    assert_eq!(after.paragraphs_considered, before.paragraphs_considered);
+    // Evict one version. The recently used match must still be cached.
+    engine.layout_paragraphs(&format!("{text}c"), &style, wide);
+    let hit = engine.layout_editor(&editor, &style, wide);
+    assert!(std::sync::Arc::ptr_eq(&first, &hit));
 }
 
 #[test]
@@ -216,6 +369,35 @@ fn arrow_keys_cross_paragraphs_in_a_document_layout() {
     assert_eq!(controller.value().selection.extent, 3);
     controller.move_left_visual(&layout, false);
     assert_eq!(controller.value().selection.extent, 2);
+}
+
+#[test]
+fn visual_arrows_use_the_first_line_at_a_shared_edge() {
+    let text = "abcdef\n\nghi";
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem", incular_tests::fonts::ahem()));
+    let style = TextStyle::default().font_family("Ahem").font_size(14.);
+    let editor = TextEditingController::with_text(text);
+    let layout = engine.layout_editor(&editor, &style, options(Some(42.)));
+    assert_eq!(layout.line(0).end(), 3);
+    assert_eq!(layout.line(1).start(), 3);
+    // At a wrap, a left arrow starts on the preceding line even with
+    // downstream affinity. Starting on the next line would leave the
+    // selection collapsed on the last stop of the preceding line.
+    editor.set_selection(TextSelection::collapsed(3));
+    editor.move_left_visual(&layout, true);
+    assert_eq!(editor.selection(), TextSelection::new(3, 2));
+    assert_eq!(
+        editor.caret_affinity(),
+        incular_text::TextAffinity::Downstream
+    );
+    // An empty paragraph is itself a stop, in either direction.
+    editor.set_selection(TextSelection::collapsed(7));
+    editor.move_right_visual(&layout, false);
+    assert_eq!(editor.selection(), TextSelection::collapsed(8));
+    editor.set_selection(TextSelection::collapsed(7));
+    editor.move_left_visual(&layout, false);
+    assert_eq!(editor.selection(), TextSelection::collapsed(6));
 }
 
 /// A whole-text layout composed after an edit matches a fresh layout of the

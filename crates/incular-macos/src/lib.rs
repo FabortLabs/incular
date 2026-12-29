@@ -96,6 +96,11 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         self.environment.start_watch(wake);
     }
 
+    #[cfg(feature = "media")]
+    fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
+        incular_host::install_media_player(move || dispatcher.dispatch(|_| ()));
+    }
+
     fn take_exit_request(&self, ask: bool) -> bool {
         termination::take_request(ask)
     }

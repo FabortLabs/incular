@@ -5,7 +5,7 @@ use crate::config::{AppConfig, Defaults, FILE_NAME, RawConfig};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -112,6 +112,8 @@ pub struct Project {
     /// Cargo's target directory; generated projects go under `incular/`.
     pub target_dir: PathBuf,
     pub hot_reload: HotReload,
+    main_source: PathBuf,
+    dependencies: Vec<String>,
     /// The `Incular.toml` the config came from, when there is one.
     pub config_file: Option<PathBuf>,
     cargo_flags: Vec<&'static str>,
@@ -136,12 +138,73 @@ struct Package {
     features: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
+    #[serde(default)]
+    metadata: Option<PackageMetadata>,
+}
+
+/// `[package.metadata]`, as far as `cargo incular` reads it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PackageMetadata {
+    incular: IncularMetadata,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct IncularMetadata {
+    plugin: PluginMetadata,
+}
+
+/// `[package.metadata.incular.plugin]`: what a crate needs in the native
+/// projects of the apps that use it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PluginMetadata {
+    android: AndroidPlugin,
+}
+
+/// `[package.metadata.incular.plugin.android]`. Unknown keys are for newer
+/// versions of this tool: they come from crates the app's author doesn't edit.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AndroidPlugin {
+    /// Directories of Kotlin and Java, relative to the crate.
+    pub sources: Vec<PathBuf>,
+    /// Maven artifacts those sources use, as `group:name:version`.
+    pub dependencies: Vec<String>,
+    /// The same for builds that use a Cargo feature of the crate.
+    pub features: BTreeMap<String, AndroidPluginFeature>,
+}
+
+/// `[package.metadata.incular.plugin.android.features.<name>]`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AndroidPluginFeature {
+    pub sources: Vec<PathBuf>,
+    pub dependencies: Vec<String>,
+}
+
+impl AndroidPlugin {
+    /// The sources and Maven artifacts of a build with `enabled` Cargo
+    /// features.
+    pub fn parts<'a>(
+        &'a self,
+        enabled: &'a BTreeSet<&str>,
+    ) -> impl Iterator<Item = (&'a [PathBuf], &'a [String])> {
+        let features = self
+            .features
+            .iter()
+            .filter(|(name, _)| enabled.contains(name.as_str()))
+            .map(|(_, part)| (part.sources.as_slice(), part.dependencies.as_slice()));
+        std::iter::once((self.sources.as_slice(), self.dependencies.as_slice())).chain(features)
+    }
 }
 
 #[derive(Debug, Deserialize)]
 struct CargoTarget {
     name: String,
     kind: Vec<String>,
+    src_path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -214,6 +277,13 @@ impl Project {
         )
         .with_context(|| format!("in {}", dir.join(FILE_NAME).display()))?;
         let hot_reload = package.hot_reload();
+        let main_source = package.source_of(&target)?.to_path_buf();
+        let dependencies = package
+            .dependencies
+            .iter()
+            .filter(|dependency| dependency.kind.is_none())
+            .map(|dependency| dependency.name.clone())
+            .collect();
         Ok(Self {
             manifest: package.manifest_path.clone(),
             package: package.name.clone(),
@@ -222,6 +292,8 @@ impl Project {
             target,
             config,
             hot_reload,
+            main_source,
+            dependencies,
             config_file,
             cargo_flags: selection.cargo_flags.clone(),
             metadata,
@@ -244,20 +316,39 @@ impl Project {
             .join(platform)
     }
 
-    /// The directory of a package in the app's dependency graph, found
-    /// through Cargo so registry and path dependencies both work.
-    pub fn dependency_dir(&self, name: &str) -> Result<&Path> {
-        self.metadata
+    /// The packages a build for `triple` with `features`, and no default
+    /// ones, compiles into the app.
+    pub fn build_graph(&self, triple: &str, features: &[String]) -> Result<BuildGraph<'_>> {
+        let mut command = Command::new(cargo_program());
+        command
+            .args(["tree", "--manifest-path"])
+            .arg(&self.manifest)
+            .args(["--edges", "normal", "--prefix", "none"])
+            .args(["--format", "{p}\t{f}", "--target", triple])
+            .arg("--no-default-features")
+            .args(&self.cargo_flags)
+            .current_dir(&self.dir);
+        if !features.is_empty() {
+            command.arg("--features").arg(features.join(","));
+        }
+        let tree = crate::process::output(&mut command)?;
+        let tree = String::from_utf8_lossy(&tree.stdout);
+        let mut used = BTreeMap::<_, BTreeSet<String>>::new();
+        for (name, version, features) in tree.lines().filter_map(tree_package) {
+            used.entry((name, version))
+                .or_default()
+                .extend(features.map(str::to_owned));
+        }
+        let packages = self
+            .metadata
             .packages
             .iter()
-            .find(|package| package.name == name)
-            .and_then(|package| package.manifest_path.parent())
-            .with_context(|| {
-                format!(
-                    "{name} is not in the app's dependency graph; enable incular's `mobile` \
-                     feature (build.mobile-features in {FILE_NAME})"
-                )
+            .filter_map(|package| {
+                let features = used.remove(&(package.name.as_str(), package.version.as_str()))?;
+                Some((package, features))
             })
+            .collect();
+        Ok(BuildGraph { packages })
     }
 
     /// The resolved version of a package in the dependency graph.
@@ -268,6 +359,42 @@ impl Project {
             .iter()
             .find(|package| package.name == name)
             .map(|package| package.version.as_str())
+    }
+
+    /// The source file holding the app's `main`.
+    #[must_use]
+    pub fn main_source(&self) -> &Path {
+        &self.main_source
+    }
+
+    /// Whether the app itself depends on `name`, other than for its tests
+    /// and build script.
+    #[must_use]
+    pub fn depends_on(&self, name: &str) -> bool {
+        self.dependencies
+            .iter()
+            .any(|dependency| dependency == name)
+    }
+
+    /// Whether `--offline` or `--frozen` rules out the network.
+    #[must_use]
+    pub fn is_offline(&self) -> bool {
+        self.cargo_flags
+            .iter()
+            .any(|flag| ["--offline", "--frozen"].contains(flag))
+    }
+
+    /// `cargo add` for this app's package; the crates come after it.
+    #[must_use]
+    pub fn cargo_add(&self) -> Command {
+        let mut command = Command::new(cargo_program());
+        command
+            .arg("add")
+            .arg("--manifest-path")
+            .arg(&self.manifest)
+            .args(&self.cargo_flags)
+            .current_dir(&self.dir);
+        command
     }
 
     /// A `cargo` command for this app's package and target, run from the
@@ -284,6 +411,55 @@ impl Project {
             .current_dir(&self.dir);
         command
     }
+}
+
+/// The packages one build uses.
+#[derive(Debug)]
+pub struct BuildGraph<'a> {
+    /// With the Cargo features they are built with.
+    packages: Vec<(&'a Package, BTreeSet<String>)>,
+}
+
+impl BuildGraph<'_> {
+    /// The version of a package, when the build uses it.
+    #[must_use]
+    pub fn version(&self, name: &str) -> Option<&str> {
+        self.packages
+            .iter()
+            .find(|(package, _)| package.name == name)
+            .map(|(package, _)| package.version.as_str())
+    }
+
+    /// The Kotlin directories and Maven artifacts that the crates in the build
+    /// add to an Android project.
+    #[must_use]
+    pub fn android_plugins(&self) -> (Vec<PathBuf>, BTreeSet<String>) {
+        let (mut sources, mut dependencies) = (Vec::new(), BTreeSet::new());
+        for (package, features) in &self.packages {
+            let (Some(metadata), Some(dir)) = (&package.metadata, package.manifest_path.parent())
+            else {
+                continue;
+            };
+            let enabled = features.iter().map(String::as_str).collect();
+            for (dirs, artifacts) in metadata.incular.plugin.android.parts(&enabled) {
+                sources.extend(dirs.iter().map(|source| dir.join(source)));
+                dependencies.extend(artifacts.iter().cloned());
+            }
+        }
+        (sources, dependencies)
+    }
+}
+
+/// The name, version and features in a line of
+/// `cargo tree --format "{p}\t{f}"`, such as
+/// `incular v0.1.6 (/path)\tmobile,video (*)`.
+pub fn tree_package(line: &str) -> Option<(&str, &str, impl Iterator<Item = &str>)> {
+    let (package, features) = line.split_once('\t')?;
+    let mut words = package.split(' ');
+    let name = words.next().filter(|name| !name.is_empty())?;
+    let version = words.next()?.strip_prefix('v')?;
+    let features = features.trim_end_matches(" (*)").split(',');
+    Some((name, version, features.filter(|name| !name.is_empty())))
 }
 
 /// Cargo's target directory for the workspace around `dir`.
@@ -366,19 +542,27 @@ impl Package {
     }
 
     fn check_target(&self, target: &Target) -> Result<()> {
+        self.source_of(target).map(drop)
+    }
+
+    fn source_of(&self, target: &Target) -> Result<&Path> {
         let kind = match target {
             Target::Bin(_) => "bin",
             Target::Example(_) => "example",
         };
-        if self.targets_of(kind).any(|name| name == target.name()) {
-            Ok(())
-        } else {
-            bail!(
-                "package {} has no {kind} named {}",
-                self.name,
-                target.name()
-            )
-        }
+        self.targets
+            .iter()
+            .find(|candidate| {
+                candidate.name == target.name() && candidate.kind.iter().any(|name| name == kind)
+            })
+            .map(|found| found.src_path.as_path())
+            .with_context(|| {
+                format!(
+                    "package {} has no {kind} named {}",
+                    self.name,
+                    target.name()
+                )
+            })
     }
 
     /// `[build] bin` from `Incular.toml`, else the package's only binary.

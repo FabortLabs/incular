@@ -84,6 +84,13 @@ pub trait FrameTick {
     }
     /// The ticker node's laid-out geometry, reported in the compositor pass.
     fn geometry(&self, _geometry: FrameGeometry) {}
+    /// Whether the ticker's subtree is lifted off the page, as a dragged item
+    /// is: it paints above everything beneath it and outside the clips of its
+    /// ancestors, like an entry of the overlay, and keeps its place in the
+    /// layout. A repeatable query, like [`Self::is_active`].
+    fn is_raised(&self) -> bool {
+        false
+    }
     /// The element owning this ticker is being removed: start an exit and
     /// call `done` once it settles. Returns `false` to be removed at once.
     fn begin_exit(&self, _done: Rc<dyn Fn()>) -> bool {
@@ -155,6 +162,9 @@ impl FrameDelegate {
     }
     pub(crate) fn geometry(&self, geometry: FrameGeometry) {
         self.tick.geometry(geometry);
+    }
+    pub(crate) fn is_raised(&self) -> bool {
+        self.tick.is_raised()
     }
     pub(crate) fn begin_exit(&self, done: Rc<dyn Fn()>) -> bool {
         self.tick.begin_exit(done)
@@ -682,6 +692,7 @@ pub struct ButtonSpec {
     pub(crate) pressed_color: Option<Color>,
     pub(crate) focused_color: Option<Color>,
     pub(crate) disabled_color: Option<Color>,
+    pub(crate) border_radius: CornerRadii,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
     pub(crate) autofocus: bool,
@@ -987,10 +998,13 @@ pub(crate) enum WidgetKind {
     },
     CustomPaint {
         size: Option<Size>,
-        display_list: DisplayList,
-        tight_bounds: Option<Rect>,
+        drawing: Option<Rc<crate::painting_effects::FixedDrawing>>,
         painter: Option<crate::painting_effects::PainterDelegate>,
-        foreground: bool,
+        foreground_painter: Option<crate::painting_effects::PainterDelegate>,
+        /// The child and the semantic regions of the painters around it.
+        children: smallvec::SmallVec<[Widget; 1]>,
+        /// Which of `children` is the child, which sets the size.
+        child: Option<u8>,
     },
     Colored {
         color: crate::BoxColor,

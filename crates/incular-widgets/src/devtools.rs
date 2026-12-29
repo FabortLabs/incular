@@ -387,7 +387,7 @@ impl WidgetTree {
             bounds,
             content_bounds,
             baseline_y,
-            clip_bounds: render.object.layers.clip().map(|_| bounds),
+            clip_bounds: render.object.layers.may_clip().then_some(bounds),
         })
     }
 
@@ -511,7 +511,7 @@ impl WidgetTree {
                 None
             },
             baseline: render_node.baseline,
-            clip: (measured && render_node.object.layers.clip().is_some()).then(|| {
+            clip: (measured && render_node.object.layers.may_clip()).then(|| {
                 [
                     render_node.offset.x,
                     render_node.offset.y,
@@ -630,7 +630,7 @@ impl WidgetTree {
             world_bounds,
             content_bounds,
             padding,
-            clip: render.object.layers.clip().map(|_| world_bounds),
+            clip: render.object.layers.may_clip().then_some(world_bounds),
             baseline: render.baseline,
             parent_flex: self
                 .devtools_flex_parent_data(id)

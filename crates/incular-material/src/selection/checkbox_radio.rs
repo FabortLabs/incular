@@ -148,7 +148,7 @@ impl Checkbox {
 
     fn build(
         &self,
-        theme: &incular_controls::ControlTheme,
+        theme: Rc<incular_controls::ControlTheme>,
         inherited: Option<&ComponentThemeData>,
     ) -> Widget {
         let state = match self.value {
@@ -217,7 +217,7 @@ impl Checkbox {
         // The shared root owns checkbox interaction. Attach a retained focus
         // node only for the explicit Material autofocus request so ordinary
         // checkboxes do not gain an extra traversal target.
-        let widget = root.build(theme);
+        let widget = root.build_shared(theme);
         if self.autofocus {
             incular_widgets::Focus::new(widget).autofocus(true).into()
         } else {
@@ -231,7 +231,7 @@ impl From<Checkbox> for Widget {
         incular_widgets::Builder::new(move |context| {
             let (theme, selection) = super::resolved_control_theme(context);
             value.build(
-                &theme,
+                theme,
                 selection
                     .as_ref()
                     .map(|selection| &selection.checkbox_theme),

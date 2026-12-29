@@ -1,3 +1,4 @@
+use crate::icons::ControlIcon;
 use crate::theme::ControlTheme;
 use incular_config::Alignment;
 use incular_core::time::Instant;
@@ -7,8 +8,8 @@ use incular_widgets::internal::{
     ActionSurface, ExplicitSemantics, OpacityController, ScaleController, TranslationController,
 };
 use incular_widgets::{
-    Border, BorderRadius, BoxDecoration, Container, Icon, Positioned, Row, SizedBox, Stack,
-    StackFit, Text, Widget,
+    Border, BorderRadius, BoxDecoration, Container, Positioned, Row, SizedBox, Stack, StackFit,
+    Text, Widget,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -237,20 +238,19 @@ impl Checkbox {
 
         // The default indicator is a retained vector path, not a font glyph.
         // This keeps baselines and fallback-font behavior stable.
-        let check_icon: Widget = if self.indeterminate {
-            Icon::new(incular_widgets::internal::icons::minus())
-                .size(12.0)
-                .brush(self.check_color.unwrap_or(theme.colors.accent_foreground))
-                .into()
+        // Flutter's `_CheckboxPainter` draws the check across 0.15..0.85 of
+        // the box, which is what the glyph covers of its own grid.
+        let check_icon = if self.indeterminate {
+            ControlIcon::Minus
         } else {
-            Icon::new(incular_widgets::internal::icons::check())
-                .size(12.0)
-                .brush(self.check_color.unwrap_or(theme.colors.accent_foreground))
-                .into()
-        };
+            ControlIcon::Check
+        }
+        .icon()
+        .size(theme.checkbox.indicator_size)
+        .brush(self.check_color.unwrap_or(theme.colors.accent_foreground));
         let check_icon = Widget::controlled_scale(
             self.check_scale.clone(),
-            Widget::controlled_opacity(self.check_opacity.clone(), check_icon),
+            Widget::controlled_opacity(self.check_opacity.clone(), check_icon.into()),
         );
         let box_widget = Container::new()
             .width(theme.checkbox.indicator_size)

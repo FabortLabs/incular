@@ -29,7 +29,12 @@ incular-runtime = { workspace = true }
 incular-widgets = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+incular-core = { workspace = true, optional = true }
+incular-host = { workspace = true, optional = true }
 incular-platform = { workspace = true }
+incular-wgpu = { workspace = true, optional = true }
+libloading = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
 raw-window-handle = { workspace = true }
 winit = { workspace = true }
 x11-dl = { workspace = true }
@@ -51,6 +56,9 @@ notifications = ["dep:notify-rust"]
 # compositors that do not draw server-side decorations, such as GNOME.
 # Without it, Winit draws its plain fallback frame there.
 adwaita-decorations = ["winit/wayland-csd-adwaita"]
+# Plays videos and sounds with GStreamer, which is loaded when
+# the first one opens and not needed to build.
+media = ["dep:incular-core", "dep:incular-host", "dep:incular-wgpu", "dep:libloading", "dep:tracing", "incular-host/media"]
 # Target-side DevTools agent plus debug overlays / Select Widget mode.
 devtools = ["incular-desktop/devtools"]
 hot-reload = ["incular-desktop/hot-reload"]

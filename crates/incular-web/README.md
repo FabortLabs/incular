@@ -136,6 +136,9 @@ on the browser target.
   Winit reports the color scheme per window. A hidden page is `Suspended`
   (restoration is flushed, since the browser may discard it) and `Resumed`
   when shown again.
+- The `media` feature plays videos and sounds in `<video>` elements. The renderer
+  reads the frames; a video whose site forbids that shows as an element above the
+  canvas.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers

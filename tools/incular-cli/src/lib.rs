@@ -11,6 +11,7 @@
 //! cargo incular build ios           # an .app bundle for the simulator
 //! cargo incular info                # the app and config resolved here
 //! cargo incular devices             # phones, emulators and simulators
+//! cargo incular add button          # copy components in from the registry
 //! cargo incular clean               # delete the generated native projects
 //! cargo incular doctor              # what each platform still needs
 //! ```
@@ -36,6 +37,7 @@ pub mod ios;
 pub mod new;
 pub mod process;
 pub mod project;
+pub mod registry;
 
 use anyhow::{Result, bail};
 use cli::{BuildArgs, CleanArgs, Cli, Command, HotRunArgs, InfoArgs, Platform, RunArgs};
@@ -75,6 +77,21 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
         Command::HotRun(args) => hot_run(&args),
+        Command::Add(args) => Ok(registry::add(
+            &Project::find(&args.which.selection())?,
+            &args,
+        )?),
+        Command::Search(args) => Ok(registry::search(&args)?),
+        Command::Icons(args) => Ok(registry::icons(&args)?),
+        Command::View(args) => Ok(registry::view(&args)?),
+        Command::Diff(args) => Ok(registry::diff(
+            &Project::find(&args.which.selection())?,
+            &args,
+        )?),
+        Command::Update(args) => Ok(registry::update(
+            &Project::find(&args.which.selection())?,
+            &args,
+        )?),
         Command::Info(args) => info(&args),
         Command::Devices => devices::list(),
         Command::Clean(args) => clean(&args),
@@ -92,6 +109,9 @@ fn build(args: &BuildArgs) -> Result<()> {
     if !args.abi.is_empty() && args.platform != Platform::Android {
         bail!("--abi is for Android builds");
     }
+    if args.bundle && args.platform != Platform::Android {
+        bail!("--bundle is for Android builds");
+    }
     if args.device && args.platform != Platform::Ios {
         bail!("--device is for iOS builds; on Android, `run --device <serial>` picks a device");
     }
@@ -107,7 +127,12 @@ fn build(args: &BuildArgs) -> Result<()> {
                 &args.abi
             };
             let sdk = android::Sdk::find()?;
-            android::build(&project, &sdk, profile, features, abis)?
+            let package = if args.bundle {
+                android::PackageKind::Bundle
+            } else {
+                android::PackageKind::Apk
+            };
+            android::build(&project, &sdk, profile, features, abis, package)?
         }
         Platform::Ios => {
             let destination = if args.device {
@@ -144,7 +169,14 @@ fn run_app(args: &RunArgs) -> Result<()> {
             // one, and only its ABI needs building.
             let device = android::Device::find(&sdk, args.device.as_deref())?;
             let abi = args.abi.unwrap_or(device.abi);
-            let apk = android::build(&project, &sdk, profile, features, &[abi])?;
+            let apk = android::build(
+                &project,
+                &sdk,
+                profile,
+                features,
+                &[abi],
+                android::PackageKind::Apk,
+            )?;
             android::run(&project, &sdk, &device, &apk, &Attach::from_args(args))
         }
         Platform::Ios => {

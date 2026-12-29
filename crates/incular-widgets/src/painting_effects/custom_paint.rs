@@ -10,7 +10,7 @@ use incular_core::{
     DiagnosticLevel, ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorDetails, Offset,
     Rect, Size,
 };
-use incular_rendering::{DisplayList, PaintCommand};
+use incular_rendering::{DisplayList, PaintCommand, PictureCacheHints};
 
 use crate::Semantics;
 use crate::tree::Key;
@@ -407,5 +407,26 @@ impl std::fmt::Debug for PainterDelegate {
 impl PartialEq for PainterDelegate {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// What a custom paint draws besides its painters. Few have one, so it is
+/// kept out of line.
+#[derive(Debug, PartialEq)]
+pub struct FixedDrawing {
+    pub(crate) list: DisplayList,
+    /// The painted area, when it isn't the bounds of the list.
+    pub(crate) bounds: Option<Rect>,
+}
+
+impl FixedDrawing {
+    /// `None` if `list` neither draws nor has cache hints for the painters.
+    pub(crate) fn of(list: DisplayList) -> Option<Rc<Self>> {
+        let plain = list.is_empty() && list.picture_cache_hints() == PictureCacheHints::NONE;
+        (!plain).then(|| Rc::new(Self { list, bounds: None }))
+    }
+
+    pub(crate) fn draws(&self) -> bool {
+        !self.list.is_empty()
     }
 }
