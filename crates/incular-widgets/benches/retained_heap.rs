@@ -6,11 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use incular_config::Constraints;
-use incular_core::{Size, time::Instant};
+use incular_core::{Color, Size, time::Instant};
 use incular_image::ImageHandle;
 use incular_text::{TextAlign, TextEngine, TextStyle};
 use incular_widgets::internal::{Element, RenderKind, WidgetTree};
-use incular_widgets::{Column, Directionality, Image, Row, Text, TextDirection, Widget};
+use incular_widgets::{
+    Column, Container, Directionality, Image, Padding, Row, SizedBox, Text, TextDirection, Widget,
+};
 
 struct CountingAllocator;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -166,4 +168,43 @@ fn main() {
         let calls = CALLS.load(Relaxed) - before;
         println!("consumer_{source_count}_sources_allocations={calls}");
     }
+    cards();
+}
+
+/// A list of cards, which repeats a few plain configurations in turn. Their
+/// render objects are to share them, also those that hash alike.
+fn cards() {
+    let cards: Vec<Widget> = (0..1_000)
+        .map(|index| {
+            let line = Row::new(vec![
+                Widget::from(Text::new("Read")),
+                SizedBox::new().width(8.).into(),
+                Text::new("Reply").into(),
+            ]);
+            let content = Column::new(vec![
+                Widget::from(Text::new(format!("Card {index}"))),
+                line.into(),
+            ]);
+            Padding::all(
+                4.,
+                Container::new()
+                    .background(Color::rgba(240, 240, 240, 255))
+                    .radius(8.)
+                    .child(Padding::all(12., content)),
+            )
+            .into()
+        })
+        .collect();
+    let (start, calls) = (LIVE.load(Relaxed), CALLS.load(Relaxed));
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, Column::new(cards)).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(640., 80_000.)))
+        .unwrap();
+    println!(
+        "cards_elements={} cards_layout_live={} cards_layout_allocations={}",
+        tree.element_count(),
+        LIVE.load(Relaxed) - start,
+        CALLS.load(Relaxed) - calls
+    );
 }
