@@ -112,8 +112,9 @@ unsafe extern "system" fn align_procedure(
                 if changes_visible_size(window, &*(lparam as *const WINDOWPOS)) {
                     let start = Instant::now();
                     (*flush).wait_until(start + ALIGN_LIMIT);
-                    if rz('d') {
-                        (*flush).wait_until(start + ALIGN_LIMIT);
+                    if rz('b') {
+                        let end = Instant::now() + Duration::from_millis(4);
+                        while Instant::now() < end {}
                     }
                     if rz('t') {
                         eprintln!("RZ align {:?}", start.elapsed());

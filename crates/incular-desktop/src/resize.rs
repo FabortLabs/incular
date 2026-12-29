@@ -71,6 +71,10 @@ impl DesktopHost {
                     return;
                 }
                 let t0 = Instant::now();
+                for (switch, ms) in [('s', 4), ('S', 8)] {
+                    // A busy loop: sleeping is far coarser than this.
+                    while rz(switch) && t0.elapsed() < Duration::from_millis(ms) {}
+                }
                 self.route_window_event(native_id, IncularWindowEvent::redraw_requested(id));
                 let presented = self.redraw_window(target, id)
                     || self.finish_presentations(native_id, deadline) == Some(true);
