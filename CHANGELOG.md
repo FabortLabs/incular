@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `incular::permissions` asks for the camera, the microphone, the location and
+  notifications with the same calls on Android, iOS, Windows, macOS, Linux and
+  the web: `request(Permission::Camera).await?.is_allowed()`. `status` looks
+  without asking and `open_settings` opens the system's page. What the app
+  forgot to declare is an error that names the missing line, not a crash. On iOS
+  and macOS each permission is a Cargo feature, such as `permission-camera`.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.

@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Permissions follow the mobile spec phases. |
+| Support | Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Runtime permissions work for camera, microphone, location and notifications. |
 
 Android platform integration for Incular.
 
@@ -34,6 +34,10 @@ Android platform integration for Incular.
   thread turns the decoder's frames into RGB in an `ImageReader`, and the
   Vulkan renderer shows its hardware buffers without copying them. The OpenGL
   renderer, and drivers without the extension, copy them through the CPU.
+- `incular::permissions` opens Android's prompts one at a time through the
+  activity (`Permissions.kt`). Android reports a final refusal like a permission
+  that was never asked for, so the shell remembers earlier refusals in its
+  `dev.incular.permissions` preferences.
 - System settings follow Flutter's Android embedder: `nativeSettings` reports
   the night-mode flag as brightness, `fontScale` as text scale, bold text from
   the font weight adjustment (API 31+), reduced motion from

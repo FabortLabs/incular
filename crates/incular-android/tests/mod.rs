@@ -8,3 +8,5 @@ mod accessibility;
 mod activity_reports;
 #[path = "back_bridge.rs"]
 mod back_bridge;
+#[path = "permissions.rs"]
+mod permissions;
