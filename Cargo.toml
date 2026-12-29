@@ -56,6 +56,7 @@ incular-android = { path = "crates/incular-android", version = "0.1.6" }
 incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
+incular-biometrics = { path = "crates/incular-biometrics", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
 incular-image = { path = "crates/incular-image", version = "0.1.6", default-features = false }
 incular-segmenter = { path = "crates/incular-segmenter", version = "0.1.6", default-features = false }
@@ -208,6 +209,8 @@ minidump-writer = "0.13.0"
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Accessibility", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
 # WinRT's typed projection is used only for UISettings accessibility values
 # whose evented object model is not exposed by windows-sys.
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+windows-future = "0.3"
 windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFLocale", "CFString", "CFStringTokenizer"] }
@@ -220,6 +223,7 @@ objc2-core-location = { version = "0.3.2", default-features = false, features = 
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2", "objc2-io-surface"] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef", "libc", "objc2"] }
+objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LABiometryType", "LAContext", "LAError", "block2"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
 # The version wgpu-hal uses, whose Vulkan objects are its types.
 ash = { version = "0.38", default-features = false }

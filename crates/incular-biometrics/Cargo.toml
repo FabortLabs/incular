@@ -1,0 +1,57 @@
+[package]
+name = "incular-biometrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Fingerprint and face checks for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-biometrics"
+keywords = ["biometrics", "fingerprint", "ui", "incular"]
+categories = ["gui", "authentication"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "android/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+incular-platform = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+# Its macros need the crate itself, not only `incular_android::native::jni`.
+jni = { workspace = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSError", "NSString"] }
+objc2-local-authentication = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
+zbus = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = ["Security_Credentials_UI", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-future = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]
+
+# The Kotlin half, which `cargo incular` compiles into Android apps.
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]

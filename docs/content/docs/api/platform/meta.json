@@ -10,6 +10,7 @@
     "clipboard",
     "device-apis",
     "permissions",
+    "biometrics",
     "text-input",
     "shortcuts-tray",
     "capabilities",

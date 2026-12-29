@@ -23,6 +23,14 @@ pub(super) fn install() {
 
 fn answer(request: PermissionRequest) {
     match request {
+        PermissionRequest::Status {
+            permission: Permission::Biometrics,
+            reply,
+        }
+        | PermissionRequest::Prompt {
+            permission: Permission::Biometrics,
+            reply,
+        } => reply.send(Ok(PermissionStatus::NotRequired)),
         PermissionRequest::Status { permission, reply } => reply.send(status(permission)),
         PermissionRequest::Prompt { permission, reply } => {
             PROMPTS.with_borrow_mut(|prompts| prompts.add(permission, reply));
