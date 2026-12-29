@@ -112,5 +112,6 @@ pub(super) extern "system" fn native_intent(env: *mut JNIEnv, _class: jclass, in
     if let Some(intent) = unsafe { keep(env, intent) } {
         INTENTS.send(&intent);
         super::links::follow(&intent);
+        super::notifications::follow(&intent);
     }
 }

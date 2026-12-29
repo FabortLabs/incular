@@ -118,6 +118,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         // Asking the package manager takes a while; nothing needs it before the first frame.
         Looper.myQueue().addIdleHandler {
             if (isShown) textServices.sendProcessTextActions()
+            Notifications.restore(applicationContext)
             false
         }
     }

@@ -120,7 +120,7 @@ fn write_scheme(scheme: &str, app_id: &str, command: &str) -> Result<(), WIN32_E
 
 /// Sets a text value for this user, with the keys it needs. The name "" is the
 /// key's default value.
-fn write(key: &str, name: &str, value: &str) -> Result<(), WIN32_ERROR> {
+pub(crate) fn write(key: &str, name: &str, value: &str) -> Result<(), WIN32_ERROR> {
     let (key, name, value) = (wide(key), wide(name), wide(value));
     let bytes = u32::try_from(size_of_val(value.as_slice())).unwrap_or(u32::MAX);
     // SAFETY: the strings end with NUL and outlive the call, and `value` has

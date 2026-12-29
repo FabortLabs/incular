@@ -39,7 +39,7 @@ pub use incular_widgets::widget_previews;
     feature = "mobile-host"
 ))]
 #[doc(inline)]
-pub use incular_platform::{device, links, permissions};
+pub use incular_platform::{device, links, notifications, permissions};
 
 /// Public scrolling policies and notifications.
 ///
@@ -251,7 +251,6 @@ pub mod prelude {
         LogicalSizeLimitsError, LogicalWindowPosition, LogicalWindowPositionError, MediaType,
         MemoryContentSensitivityBackend, MemoryTextInputAdapter, NativeMenuCapabilities,
         NativeOperationCompletion, NativeRequestId, NoopContentSensitivityBackend,
-        NotificationAction, NotificationActionId, NotificationId, NotificationPresentation,
         PhysicalDisplayPosition, PhysicalScreenPosition, PhysicalScreenRect, PlatformCapabilities,
         PlatformOperationError, PlatformOperationErrorKind, PlatformOperationResult,
         PointerMetadata, SingleInstancePolicy, SingleInstancePolicyError, SystemUiMode,
@@ -312,7 +311,7 @@ pub mod prelude {
         ActivationRouteBridge, ApplicationActivationService, ApplicationActivationSubscription,
         ApplicationShellService, FileDialogRequest, FileDialogService, GlobalShortcutRegistration,
         GlobalShortcutRegistrationRequest, GlobalShortcutService,
-        GlobalShortcutUnregistrationRequest, NotificationHandle, TrayItemHandle,
+        GlobalShortcutUnregistrationRequest, TrayItemHandle,
     };
     pub use incular_runtime::{FirstFrameController, FocusKeySubscription};
     pub use incular_runtime::{
@@ -619,10 +618,18 @@ pub use incular_windows as windows;
 ))]
 const DECLARED_LINKS: Option<&str> = option_env!("INCULAR_LINKS");
 
+/// The app's id and name, for its notifications; set like [`DECLARED_LINKS`].
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "linux", target_os = "windows")
+))]
+const DECLARED_APP: Option<&str> = option_env!("INCULAR_APP");
+
 /// Runs an application on the native backend selected by the compilation target.
 #[cfg(all(feature = "desktop-host", target_os = "linux"))]
 pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_linux::RunError> {
     application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_linux::run_application(application)
 }
 /// Runs the native Windows event loop on the calling main thread.
@@ -630,6 +637,7 @@ pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_
 #[cfg(all(feature = "desktop-host", target_os = "windows"))]
 pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_windows::RunError> {
     application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_windows::run_application(application)
 }
 /// Runs the native macOS event loop on the calling main thread.

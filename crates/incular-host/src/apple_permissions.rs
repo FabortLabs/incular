@@ -71,7 +71,7 @@ fn answer(permission: Permission, reply: Reply, ask: bool) {
 
 /// What the app must have for the system to answer: the Cargo feature and,
 /// for all but notifications, the text of the prompt.
-fn check_declared(permission: Permission) -> Result<(), DeviceError> {
+pub(crate) fn check_declared(permission: Permission) -> Result<(), DeviceError> {
     let (feature, add_feature, text, add_text) = match permission {
         Permission::Camera => (
             cfg!(feature = "permission-camera"),

@@ -86,9 +86,8 @@ pub use application_activations::{
 };
 pub use application_shell::{
     ApplicationShellRequestId, ApplicationShellService, MemoryApplicationShellAdapter,
-    NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellEvent, NativeApplicationShellOperation, NativeApplicationShellRequest,
-    NotificationHandle, TrayItemHandle,
+    NativeApplicationShellCompletion, NativeApplicationShellEvent, NativeApplicationShellOperation,
+    NativeApplicationShellRequest, TrayItemHandle,
 };
 pub use application_types::{
     ApplicationLifecycle, LastWindowPolicy, LifecycleTransition, RestorableWindowFactory,
