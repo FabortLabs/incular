@@ -90,7 +90,8 @@ child scopes (`scope()`) and spawns in them (`spawn_in`,
 `spawn*` returns `Task<T>` (not a `Future`; poll via `.value()`).
 `spawn_into*` returns [`TaskHandle`](/docs/api/state/tasks) and runs `complete` on the UI thread (may
 capture non-`Send` signals). Late-cancelled blocking results are discarded.
+Futures must be `Send`, except in browsers, where they run on the page.
 [`TaskFailure`](/docs/api/state/tasks): `Cancelled` / `Panicked` / `RuntimeStopped`.
 
-Related: [`Action`](/docs/api/state/action),
+Related: [`Query`](/docs/api/state/query) for server data, [`Action`](/docs/api/state/action),
 [`Signal`](/docs/api/state/signal).

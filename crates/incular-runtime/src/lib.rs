@@ -36,6 +36,7 @@ mod image_playback;
 mod preferences;
 mod profile_overlay;
 mod profiling;
+mod query;
 mod raw_keyboard;
 mod reactive;
 mod render_debug;
@@ -159,6 +160,7 @@ pub use profiling::{
     PerformanceSnapshot, ProfilerMode, RenderFrameMetrics, SchedulerCounters, TextCacheSnapshot,
     WidgetWorkSnapshot, WindowPerformance,
 };
+pub use query::{Query, QueryCache, QueryError, QueryHandle, QueryPages, QueryState};
 pub use raw_keyboard::{LegacyRawKeyboardError, LegacyRawKeyboardState, RawKeyboardSubscription};
 pub use reactive::{
     Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, MemoCycleError,
@@ -194,8 +196,8 @@ pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
 pub use tasks::{
-    AsyncState, AsyncValue, RuntimeDiagnostics, RuntimeSpawner, RuntimeWake, Task, TaskFailure,
-    TaskHandle, TaskScope, UiDispatcher,
+    AsyncState, AsyncValue, MaybeSend, MaybeSync, RuntimeDiagnostics, RuntimeSpawner, RuntimeWake,
+    Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher,
 };
 pub use text_shortcuts::TextShortcutPlatform;
 pub use timing_callbacks::{

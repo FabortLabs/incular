@@ -469,7 +469,7 @@ fn reactive_mutation_in_build() -> bool {
 }
 
 /// Queues a deferred invalidation for the next frame.
-fn defer_invalidation(invalidate: impl FnOnce() + 'static) {
+pub(crate) fn defer_invalidation(invalidate: impl FnOnce() + 'static) {
     DEFERRED_INVALIDATIONS.with(|queue| queue.borrow_mut().push(Box::new(invalidate)));
 }
 

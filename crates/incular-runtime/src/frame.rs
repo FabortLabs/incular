@@ -13,6 +13,7 @@ use crate::environment::{
 use crate::focus_keys::{FocusKeyHandlers, FocusKeySubscription};
 use crate::profiling;
 use crate::profiling::FrameTimings;
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{
@@ -1749,7 +1750,7 @@ impl Runtime {
     /// work whose completion must be tied to a mounted declarative owner.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner().spawn_in(&self.window_scope, future)
@@ -1761,7 +1762,7 @@ impl Runtime {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner()

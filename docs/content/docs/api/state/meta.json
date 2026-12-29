@@ -5,6 +5,7 @@
     "signal",
     "store",
     "preferences",
+    "query",
     "memo",
     "effect",
     "action",

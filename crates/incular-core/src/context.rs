@@ -123,6 +123,9 @@ struct Collection {
     read: usize,
     /// Unread registrations moved out when the list became a table.
     unread: Vec<SourceRegistration>,
+    /// The table of the build before. A build of so many sources starts a new
+    /// list, but until it ends, its consumer still observes what it did.
+    replaced: Option<ArenaId>,
     /// Whether the consumer had registrations when the build started or got
     /// one during it. Most builds have none and end without a lookup.
     registered: bool,
@@ -365,14 +368,13 @@ impl TrackerInner {
             group.observer.renew();
             matches!(group.sources, ObservedSources::Many(_))
         });
-        if is_table {
-            let place = self.take_dependencies_of(consumer);
-            self.release_dependencies(place);
-        }
         self.collections.borrow_mut().push(Collection {
             consumer: consumer.id,
             read: 0,
             unread: Vec::new(),
+            replaced: is_table
+                .then(|| self.take_dependencies_of(consumer))
+                .flatten(),
             registered: place.is_some(),
         });
         let guard = CollectionGuard {
@@ -404,6 +406,7 @@ impl TrackerInner {
             }
         }
         let mut unread = smallvec::SmallVec::<[SourceRegistration; 4]>::new();
+        let replaced;
         {
             let mut collections = self.collections.borrow_mut();
             let innermost = collections
@@ -412,6 +415,7 @@ impl TrackerInner {
                 .expect("every collection ends once");
             let mut finished = collections.remove(innermost);
             unread.extend(finished.unread.drain(..));
+            replaced = finished.replaced;
             let mut dependencies = self.dependencies.borrow_mut();
             let mut read = 0;
             if let Some(place) = self.dependencies_of(consumer)
@@ -438,6 +442,7 @@ impl TrackerInner {
                 }
             }
         }
+        self.release_dependencies(replaced);
     }
 
     /// Ends every subscription of `consumer`, whose dependencies the caller
