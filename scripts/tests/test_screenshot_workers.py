@@ -3,10 +3,12 @@ from contextlib import redirect_stdout
 import importlib.util
 import io
 from pathlib import Path
+import struct
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
+import zlib
 
 from scripts import screenshots
 
@@ -16,6 +18,21 @@ spec.loader.exec_module(web)
 
 
 class ScreenshotWorkers(unittest.TestCase):
+    def test_title_bar_and_border_do_not_count_as_rendered_content(self):
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        header = struct.pack(">IIBBBBB", 80, 240, 8, 0, 0, 0, 0)
+        # One filter byte followed by 80 grayscale pixels per row.
+        title = bytes(81) * 28
+        body = (bytes(2) + bytes([246]) * 78 + bytes(1)) * 212
+        png = (screenshots.PNG_SIGNATURE + chunk(b"IHDR", header)
+               + chunk(b"IDAT", zlib.compress(title + body)) + chunk(b"IEND", b""))
+        path = MagicMock()
+        path.read_bytes.return_value = png
+        self.assertGreater(screenshots.png_content_colors(path), 1)
+        self.assertEqual(screenshots.png_content_colors(path, window=True), 1)
+
     def test_linux_waits_for_a_live_window_to_finish_drawing(self):
         with (
             TemporaryDirectory() as out,

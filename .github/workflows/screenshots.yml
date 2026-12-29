@@ -99,7 +99,8 @@ jobs:
         with:
           key: macos-screenshots
       - name: Run examples and take screenshots
-        run: python3 scripts/screenshots.py macos --release --jobs 3 ${EXAMPLES:+--examples "$EXAMPLES"}
+        # A fully covered AppKit window can stop drawing its contents.
+        run: python3 scripts/screenshots.py macos --release ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

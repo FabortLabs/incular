@@ -19,7 +19,7 @@ ImageMagick's `import` and `identify` on the X display in `$DISPLAY` (Xvfb in CI
 needs `swiftc` and the Screen Recording permission). Browser screenshots come
 from scripts/web-smoke.py. By default the apps run one at a time. Use
 --displays :99 :100 on Linux with separate X servers, or --jobs 2 on Windows
-and macOS to capture two windows concurrently.
+to capture two windows concurrently.
 
 An example fails when it exits, shows a blank window, panics or logs an error
 report of the framework. Without `--release` the framework also checks its
@@ -152,7 +152,7 @@ def examples(selected: list[str] | None) -> list[tuple[str, str]]:
     return sorted(found)
 
 
-def png_content_colors(path: Path) -> int:
+def png_content_colors(path: Path, *, window: bool = False) -> int:
     """Distinct colors in a PNG below the status bar, sampled on a grid.
 
     One color means the app drew nothing but its background."""
@@ -181,6 +181,11 @@ def png_content_colors(path: Path) -> int:
     colors: set[bytes] = set()
     # Skip the status and navigation bars, which the system draws.
     top, bottom = height // 20, height * 19 // 20
+    # A title bar alone can add multiple colors to an otherwise blank
+    # window. On a small window it can be taller than 5% of the image.
+    if window:
+        top = max(top, min(64, height // 4))
+    inset = min(12, width // 8) if window else 0
     step = max(1, width // 256)
     for row in range(bottom):
         start = row * (stride + 1)
@@ -201,7 +206,7 @@ def png_content_colors(path: Path) -> int:
                 predictor = left if pa <= pb and pa <= pc else up if pb <= pc else corner
                 line[i] = (line[i] + predictor) & 0xFF
         if row >= top and row % step == 0:
-            for x in range(0, width, step):
+            for x in range(inset, width - inset, step):
                 colors.add(bytes(line[x * channels : x * channels + min(channels, 3)]))
         previous = line
     return len(colors)
@@ -298,7 +303,7 @@ def blank_forensics(pid: int, screenshot: Path, wait: float, output) -> None:
     time.sleep(wait)
     late = screenshot.with_suffix(".late.png")
     captured, _ = capture_window("macos", pid, late)
-    colors = png_content_colors(late) if captured and late.is_file() else -1
+    colors = png_content_colors(late, window=True) if captured and late.is_file() else -1
     output.write(f"\n{RUNNER_NOTE} blank capture; {colors} colors {wait:.0f} s later\n".encode())
 
 
@@ -338,7 +343,7 @@ def run_desktop(
                     captured, windows = capture_window(platform, process.pid, screenshot, env)
             if windows:
                 output.write(f"\n{WINDOW_NOTE} {windows}\n".encode())
-            if captured and platform == "macos" and png_content_colors(screenshot) == 1:
+            if captured and platform == "macos" and png_content_colors(screenshot, window=True) == 1:
                 blank_forensics(process.pid, screenshot, wait, output)
         finally:
             process.kill()
@@ -366,12 +371,12 @@ def main() -> int:
     parser.add_argument("--out", type=Path)
     parallel = parser.add_mutually_exclusive_group()
     parallel.add_argument("--displays", nargs="+", help="one isolated X display per Linux worker")
-    parallel.add_argument("--jobs", type=int, default=1, help="concurrent Windows or macOS windows")
+    parallel.add_argument("--jobs", type=int, default=1, help="concurrent Windows captures")
     args = parser.parse_args()
     if args.displays and (args.platform != "linux" or len(set(args.displays)) != len(args.displays)):
         parser.error("--displays requires distinct Linux displays")
-    if args.jobs < 1 or (args.jobs != 1 and args.platform not in ("windows", "macos")):
-        parser.error("use --jobs with a positive count on Windows or macOS")
+    if args.jobs < 1 or (args.jobs != 1 and args.platform != "windows"):
+        parser.error("use --jobs with a positive count on Windows")
     displays = args.displays or [None] * args.jobs
 
     selected = args.examples.split(",") if args.examples else None
@@ -422,7 +427,10 @@ def main() -> int:
             outcome = "ok" if status == 0 else f"failed ({status})"
             colors = -1
             if not args.build_only and screenshot.is_file():
-                colors = linux_colors(screenshot) if args.platform == "linux" else png_content_colors(screenshot)
+                if args.platform == "linux":
+                    colors = linux_colors(screenshot)
+                else:
+                    colors = png_content_colors(screenshot, window=args.platform in DESKTOP)
             if status != 0 or colors != 1:
                 break
             outcome = "blank"
@@ -457,8 +465,6 @@ def main() -> int:
     if len(displays) == 1:
         results = capture_group(0)
     else:
-        if args.platform == "macos":
-            macos_window_finder()  # Compile the helper once before launching any windows.
         results = []
         if args.platform == "linux" and apps:
             # Let Mesa populate its shader cache before four software
