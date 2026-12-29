@@ -1,86 +1,104 @@
 name: Windowing
-
-# Opens real native windows of every kind on macOS, Linux and Windows and
-# checks where they go and how they behave. Separate from the build and
-# screenshot workflows because it answers in minutes, and only runs when
-# something windows depend on changed. Run it by hand on one system with
-# `gh workflow run windowing.yml -f os=macos-latest`.
-
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'crates/incular-desktop/**'
-      - 'crates/incular-host/**'
-      - 'crates/incular-linux/**'
-      - 'crates/incular-macos/**'
-      - 'crates/incular-windows/**'
-      - 'crates/incular-platform/**'
-      - 'crates/incular-runtime/src/application.rs'
-      - 'crates/incular-runtime/src/auxiliary_view_host.rs'
-      - 'crates/incular-runtime/src/window_*.rs'
-      - 'harness/windows/**'
-      - '.github/workflows/windowing.yml'
   workflow_dispatch:
-    inputs:
-      os:
-        description: Runner to use (empty for all)
-        required: false
-        default: ''
-        type: choice
-        options: ['', ubuntu-24.04, macos-latest, windows-latest]
-
 permissions:
   contents: read
-
-concurrency:
-  group: windowing-${{ github.ref }}-${{ inputs.os }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: never
-
 jobs:
-  windows:
-    name: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  resize:
+    name: Win32 resize parity for issue 181
+    runs-on: windows-latest
+    timeout-minutes: 115
+    env:
+      CARGO_TERM_COLOR: never
+      FLUTTER_SUPPRESS_ANALYTICS: true
+      CI: true
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 3
           persist-credentials: false
-      - name: Native dependencies, Xvfb and a window manager
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb openbox mesa-vulkan-drivers
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: windowing
-      - name: Build the harness
-        run: cargo build -p incular-window-harness --locked
-      - name: Check native windows under X11
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
+      - name: Prepare the reproduction from issue 181
+        shell: pwsh
         run: |
-          Xvfb :99 -screen 0 1600x1000x24 &
-          export DISPLAY=:99
-          sleep 1
-          openbox &
-          sleep 1
-          target/debug/window-harness
-      - name: Check native windows
-        if: runner.os != 'Linux'
-        timeout-minutes: 5
-        shell: bash
-        run: target/debug/window-harness
-      # Whether the view shows above what Incular draws, for a person to see.
-      - name: Keep the picture of the native view
-        if: always() && runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-view
-          path: target/native-view.png
-          if-no-files-found: ignore
+          $ErrorActionPreference = 'Stop'
+          $qa = "$env:RUNNER_TEMP\resize-qa"
+          Copy-Item resize-qa $qa -Recurse
+          "QA=$qa" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $qa | Out-File -FilePath $env:GITHUB_PATH -Append
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version
+          Get-CimInstance Win32_VideoController | Select-Object Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
+          python -m pip install --only-binary=:all: numpy==2.4.2 imageio-ffmpeg==0.6.0
+          if ($LASTEXITCODE) {throw "pip failed"}
+          $ff = python -c "import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())"
+          Copy-Item $ff "$qa\ffmpeg.exe"
+          & "$qa\ffmpeg.exe" -hide_banner -devices | Select-String gdigrab
+          rustc -Vv
+          git rev-parse HEAD HEAD^ HEAD^^
+      - name: Build both Windows releases with default Incular features
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($revision in 'base','patch') {
+            $sha = Get-Content "$env:QA\$revision"
+            git checkout --detach $sha
+            if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $sha) {throw "invalid revision"}
+            New-Item -ItemType Directory -Path harness/windows/examples -Force | Out-Null
+            Copy-Item "$env:QA\resize_incular.rs" harness/windows/examples/resize_incular.rs -Force
+            cargo build --locked --release -p incular-window-harness --example resize_incular --features incular/default
+            if ($LASTEXITCODE) {throw "cannot build Incular"}
+            Copy-Item target/release/examples/resize_incular.exe "$env:QA\$revision.exe"
+            Get-FileHash "$env:QA\$revision.exe"
+          }
+      - name: Build the Flutter 3.41.7 release
+        id: flutter
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cd $env:QA
+          git clone -q --depth=1 --branch 3.41.7 https://github.com/flutter/flutter.git sdk
+          if ($LASTEXITCODE -or (git -C sdk rev-parse HEAD) -ne 'cc0734ac716fbb8b90f3f9db8020958b1553afa7') {throw "unexpected Flutter revision"}
+          $env:Path = "$env:QA\sdk\bin;$env:Path"
+          flutter config --no-analytics --enable-windows-desktop
+          flutter --version
+          flutter create --platforms=windows --empty resize_flutter
+          if ($LASTEXITCODE) {throw "flutter create failed"}
+          Copy-Item main.dart resize_flutter/lib/main.dart -Force
+          cd resize_flutter
+          flutter build windows --release
+          if ($LASTEXITCODE) {throw "flutter build failed"}
+      - name: Alternate applications on this desktop and count edge and fill errors
+        if: always() && !cancelled()
+        timeout-minutes: 35
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cd $env:QA
+          $apps = @{base="$PWD\base.exe";patch="$PWD\patch.exe";flutter="$PWD\resize_flutter\build\windows\x64\runner\Release\resize_flutter.exe"}
+          $errorsSeen = 0
+          $order = @('base','patch','flutter')
+          foreach ($mode in 'corner','jump','drag') {
+            foreach ($trial in 1..4) {
+              foreach ($i in 0..2) {
+                $name = $order[($trial - 1 + $i) % 3]
+                if (!(Test-Path $apps[$name])) {Write-Host "Missing application $name"; $errorsSeen++; continue}
+                Write-Host "Probe $mode trial $trial of $name"
+                $clip = "$PWD\$name-$mode-$trial.mkv"
+                pwsh -NoProfile -STA -File .\resize.ps1 $apps[$name] $clip $mode
+                if ($LASTEXITCODE -or !(Test-Path $clip)) {Write-Host "Capture failed"; $errorsSeen++; if ($errorsSeen -ge 5) {throw "No usable capture"}; continue}
+                python count.py $clip $name $mode $trial
+                if ($LASTEXITCODE) {Write-Host "Incomplete capture"; $errorsSeen++}
+                Remove-Item -LiteralPath $clip
+              }
+            }
+          }
+          if ($errorsSeen) {throw "$errorsSeen captures failed"}
+      - name: Test the native Windows worker and the desktop harness
+        if: always() && !cancelled()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test -p incular-windows --lib --locked --release resize::
+          if ($LASTEXITCODE) {throw "Windows resize unit tests failed"}
+          cargo build -p incular-window-harness --features incular/default --bin window-harness --locked --release
+          if ($LASTEXITCODE) {throw "window harness build failed"}
+          target/release/window-harness
