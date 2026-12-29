@@ -287,23 +287,36 @@ fn yuv_frames_from_memory_show_and_can_be_held() {
         let frame = gpu
             .create_yuv_texture(layout, PhysicalSize::new(4, 4))
             .unwrap();
-        let write = |samples: Samples| {
+        // Rows without padding, as webcams give them, and with some.
+        let write = |samples: Samples, padding: u32| {
             let planes: Vec<_> = samples
                 .iter()
-                .map(|samples| samples.repeat(64 / samples.len()))
+                .enumerate()
+                .map(|(index, samples)| {
+                    let row = match (layout, index) {
+                        (YuvLayout::P010 | YuvLayout::Yuy2 | YuvLayout::Uyvy, _) => 8,
+                        (YuvLayout::I420 | YuvLayout::I422, 1..) => 2,
+                        _ => 4,
+                    };
+                    let stride = row + padding;
+                    (samples.repeat(4 * stride as usize / samples.len()), stride)
+                })
                 .collect();
             let planes: Vec<_> = planes
                 .iter()
-                .map(|data| YuvPlane { data, stride: 16 })
+                .map(|(data, stride)| YuvPlane {
+                    data,
+                    stride: *stride,
+                })
                 .collect();
             frame.write_yuv(&planes).unwrap();
         };
-        write(red);
+        write(red, 0);
         let external = fixed(frame.clone());
         assert_yuv(&row(&mut renderer, external.latest()).unwrap(), RED, &what);
         let held = external.latest().hold();
         assert_yuv(&row(&mut renderer, held.clone()).unwrap(), RED, &what);
-        write(green);
+        write(green, 8);
         external.advance();
         assert_yuv(
             &row(&mut renderer, external.latest()).unwrap(),
