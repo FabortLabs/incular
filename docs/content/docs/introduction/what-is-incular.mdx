@@ -47,8 +47,8 @@ Neutral widgets carry no theme. Add one layer:
 
 Windows, Linux, and macOS share a Winit/WGPU host behind the `desktop`
 feature. The same host runs in the browser on `wasm32` behind the `web`
-feature (experimental; see [Web](/docs/api/platform/web)). Android/iOS crates
-are semantic adapters for a native host, not full runners.
+feature (experimental; see [Web](/docs/api/platform/web)). Android and
+iOS have shells of their own behind the `mobile` feature, also experimental.
 
 ## Status
 
