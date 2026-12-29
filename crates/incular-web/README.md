@@ -142,12 +142,18 @@ on the browser target.
 - `incular::permissions` reads the Permissions API and asks through the feature
   itself: `getUserMedia` (whose tracks stop at once), the Geolocation API and
   `Notification.requestPermission`.
+- `incular::files` picks files with an `<input type=file>`, saves with the save
+  picker of Chromium browsers or as a download, and picks folders where the
+  browser has a picker for them. App storage is the origin private file system.
+  Safari before version 26 writes there only from a worker, which the crate then
+  starts from a `blob:` address; a page with a content security policy has to
+  allow it (`worker-src blob:`).
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers
 
 These capabilities are reported `Unsupported` rather than emulated:
-URI-list, file and custom clipboard formats, external drag and drop, native file dialogs, global shortcuts, trays,
+URI-list, file and custom clipboard formats, external drag and drop, `FileDialogService` (use `incular::files`), global shortcuts, trays,
 notifications and taskbar state, single-instance ownership (launch fails with
 a typed error when a policy is set), native transient popups (they stay in the
 in-window overlay), window position, level, icon, decorations and display

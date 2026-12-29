@@ -45,6 +45,7 @@ use crate::{
 mod accessibility;
 pub(crate) mod activities;
 mod feedback;
+mod files;
 mod java;
 #[cfg(feature = "media")]
 mod media;
@@ -471,6 +472,7 @@ extern "system" fn native_create(
         Some(files_dir) => _ = incular_platform::set_application_data_root(files_dir.into()),
         None => eprintln!("Incular: cannot read the app's files directory"),
     }
+    files::set_cache_root();
     #[cfg(feature = "media")]
     media::install();
     // SAFETY: the app binary's C `main` runs its Rust `main` on this (main)
@@ -504,6 +506,7 @@ extern "system" fn native_create(
     ui_work::install(wake.clone());
     application.install_background_work();
     permissions::install();
+    files::install();
     let mut engine = MobileEngine::new(application, wake);
     engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(text_input::AndroidClipboard));

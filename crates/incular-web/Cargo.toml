@@ -59,13 +59,24 @@ web-sys = { workspace = true, features = [
     "Event",
     "EventTarget",
     "File",
+    "FileList",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemHandle",
+    "FileSystemHandleKind",
+    "FileSystemRemoveOptions",
+    "FileSystemWritableFileStream",
     "FocusEvent",
     "FocusOptions",
     "Geolocation",
     "History",
+    "HtmlAnchorElement",
     "HtmlCanvasElement",
     "HtmlCollection",
     "HtmlElement",
+    "HtmlInputElement",
     "HtmlTextAreaElement",
     "ImageBitmap",
     "ImageData",
@@ -89,8 +100,12 @@ web-sys = { workspace = true, features = [
     "PositionError",
     "PositionOptions",
     "Response",
+    "StorageManager",
+    "Url",
     "VisibilityState",
     "Window",
+    "Worker",
+    "WritableStream",
 ] }
 
 [features]
@@ -107,7 +122,6 @@ media = [
     "web-sys/HtmlVideoElement",
     "web-sys/MediaError",
     "web-sys/TimeRanges",
-    "web-sys/Url",
 ]
 
 [package.metadata.docs.rs]

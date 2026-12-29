@@ -193,17 +193,17 @@ async fn ask_for_notifications() -> StatusResult {
     })
 }
 
-fn get(object: &JsValue, key: &str) -> Option<JsValue> {
+pub(crate) fn get(object: &JsValue, key: &str) -> Option<JsValue> {
     Reflect::get(object, &key.into())
         .ok()
         .filter(|value| !value.is_undefined())
 }
 
-fn text(object: &JsValue, key: &str) -> Option<String> {
+pub(crate) fn text(object: &JsValue, key: &str) -> Option<String> {
     get(object, key)?.as_string()
 }
 
-fn js_error(error: &JsValue) -> DeviceError {
+pub(crate) fn js_error(error: &JsValue) -> DeviceError {
     DeviceError::Platform {
         code: 0,
         message: text(error, "message").unwrap_or_else(|| format!("{error:?}")),

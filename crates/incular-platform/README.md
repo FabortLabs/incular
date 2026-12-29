@@ -40,6 +40,19 @@ crate has no executor of its own.
 `permissions` is the first such API: `permissions::install_host` is for shells
 and `permissions::fake` for tests.
 
+## Files
+
+`files` has the pickers and the app's own folders. A `FileHandle` is a path, an
+opener for a `std::fs::File`, a reader of slices (browsers) or bytes in memory;
+a `FolderHandle` is a handler of `FolderRequest`s, so each shell brings only
+what differs. `files::answer_storage` and `FolderHandle::from_path` serve
+folders on the disk: a write goes to a file named `.incular-*` beside the target
+and then takes its place. A `Turn` keeps the calls for one file in order.
+`FolderHandle::in_memory` answers at once, for tests.
+
+`FileDialogService` in the runtime stays for desktop apps that need a title, a
+first folder or a certain window; the desktop shell opens its dialogs through it.
+
 ## Window contract
 
 `WindowId` is an Incular-owned `(slot, generation)` identity, never a Winit
