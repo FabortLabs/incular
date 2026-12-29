@@ -9,7 +9,7 @@
 
 Incular combines composable widgets, reactive state, and a retained rendering pipeline. Describe your interface in Rust, connect it to application state, and let Incular update and render the parts that change. Its shared Winit host and WGPU renderer run on Windows, Linux, and macOS, with experimental browser, Android, and iOS hosts.
 
-Ready-made components and icons are in the [Incular registry](https://github.com/FabortLabs/incular-registry): [browse and try them](https://fabortlabs.github.io/incular-registry/) in the browser, then [copy the ones you want](#components-and-icons) into your app.
+Ready-made components and icons are in [Incular UI](https://github.com/FabortLabs/incular-registry): [browse and try them](https://fabortlabs.github.io/incular-registry/) in the browser, then [copy the ones you want](#components-and-icons) into your app.
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero_dark.png"><img src=".github/readme/hero.png" alt="Incular example apps: an issue tracker in front of a code editor and a Material 3 gallery, which also runs at the width of a phone" width="100%"></picture>
@@ -184,7 +184,7 @@ Then `cargo run`. Clicking the button updates the signal, and only the text that
 
 ## Components and icons
 
-The [Incular registry](https://github.com/FabortLabs/incular-registry) works the way shadcn/ui does: a component is not a dependency, its Rust source is copied into your app and is yours to change. It has more than 600 components, from buttons, dialogs and data tables to charts, chat and animated text, many of them ported from open-source web libraries, and over 300,000 icons from 222 icon libraries such as Lucide, Heroicons and Material Symbols.
+[Incular UI](https://github.com/FabortLabs/incular-registry) works the way shadcn/ui does: a component is not a dependency, its Rust source is copied into your app and is yours to change. It has more than 600 components, from buttons, dialogs and data tables to charts, chat and animated text, many of them ported from open-source web libraries, and over 300,000 icons from 222 icon libraries such as Lucide, Heroicons and Material Symbols.
 
 [See them all running in the browser](https://fabortlabs.github.io/incular-registry/components/), or search from the terminal. In an app with [`cargo incular`](#cargo-incular) installed:
 
@@ -218,8 +218,8 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular build ios` | Builds a simulator app; `--device` builds for an iPhone |
 | `cargo incular devices` | Lists connected Android devices and booted iOS simulators |
 | `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
-| `cargo incular search` | Lists the components in the [registry](#components-and-icons); `view <name>` prints one |
-| `cargo incular icons house` | Finds icons in the registry; without words, lists the icon libraries |
+| `cargo incular search` | Lists the components in [Incular UI](#components-and-icons); `view <name>` prints one |
+| `cargo incular icons house` | Finds icons in Incular UI; without words, lists the icon libraries |
 | `cargo incular add button dialog` | Copies components into `src/ui`, where the code is yours to change |
 | `cargo incular update` | Updates the components you have not changed; `diff` shows how yours differ |
 | `cargo incular clean` | Removes the app's generated Android and iOS projects; `--all` removes every app's |

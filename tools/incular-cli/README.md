@@ -132,8 +132,8 @@ network. Sockets opened from Rust, as `reqwest` does, are never restricted.
 
 ## Components
 
-`cargo incular add` copies components from the
-[Incular registry](https://github.com/FabortLabs/incular-registry) into the
+`cargo incular add` copies components from
+[Incular UI](https://github.com/FabortLabs/incular-registry) into the
 app instead of adding a dependency, so you can change anything about them.
 It also copies what they require, adds the crates they use with `cargo add`,
 and declares the modules.

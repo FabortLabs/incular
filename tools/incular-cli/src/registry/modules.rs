@@ -3,7 +3,7 @@
 
 /// A new component directory's `mod.rs`.
 pub const NEW_FILE: &str = "\
-//! Components from the Incular registry. They are yours: change them freely.
+//! Components from Incular UI. They are yours: change them freely.
 
 // Nothing uses every part of every component.
 #![allow(dead_code)]
