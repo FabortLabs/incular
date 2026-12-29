@@ -2,8 +2,10 @@
 //!
 //! A page repeats a few paddings, constraints, alignments and backgrounds
 //! many times over: of 6000 render objects of a gallery, 240 configurations
-//! were different. Those made of plain values are compared with the last one
-//! of the same hash, and share its allocation when they are equal.
+//! were different. Those made of plain values are compared with the last two
+//! of the same hash, and share the allocation of the one they are equal to.
+//! Two, because a list repeats its few configurations in turn: two of them
+//! that met in a slot for one would replace each other on every row.
 
 use crate::tree::RenderKind;
 use incular_core::Color;
@@ -13,9 +15,12 @@ use std::rc::Rc;
 
 const SLOT_BITS: u32 = 6;
 
+/// The last two configurations of one hash, the latest first.
+type Slot = [Option<Rc<RenderKind>>; 2];
+
 thread_local! {
-    static RECENT: RefCell<[Option<Rc<RenderKind>>; 1 << SLOT_BITS]> =
-        const { RefCell::new([const { None }; 1 << SLOT_BITS]) };
+    static RECENT: RefCell<[Slot; 1 << SLOT_BITS]> =
+        const { RefCell::new([const { [const { None }; 2] }; 1 << SLOT_BITS]) };
 }
 
 /// `kind` as a render object keeps it.
@@ -23,12 +28,18 @@ pub(super) fn retained_kind(kind: RenderKind) -> Rc<RenderKind> {
     let Some(slot) = slot(&kind) else {
         return Rc::new(kind);
     };
-    RECENT.with_borrow_mut(|recent| match &recent[slot] {
-        Some(known) if **known == kind => known.clone(),
-        _ => {
-            let kind = Rc::new(kind);
-            recent[slot] = Some(kind.clone());
-            kind
+    RECENT.with_borrow_mut(|recent| {
+        let [latest, older] = &mut recent[slot];
+        if let Some(known) = latest
+            && **known == kind
+        {
+            return known.clone();
+        }
+        // Either the older one becomes the latest, or it makes room.
+        std::mem::swap(latest, older);
+        match latest {
+            Some(known) if **known == kind => known.clone(),
+            _ => latest.insert(Rc::new(kind)).clone(),
         }
     })
 }
