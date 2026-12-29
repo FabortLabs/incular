@@ -71,10 +71,16 @@ on one side of zero. The table is also written to `<out>/ab.md`.
 
 [`.github/workflows/benchmarks.yml`](../.github/workflows/benchmarks.yml)
 runs on every push to `master` and every pull request, separately from the
-build workflow. It splits the targets into four shards that take about
-equally long and gives each shard its own `ubuntu-24.04` runner. Each shard
-benchmarks its targets for the new commit, then the same targets for the
-commit it is compared with:
+build workflow. It builds each revision in two groups on `ubuntu-24.04`.
+The `widgets` group covers widgets and runtime. The `other` group covers
+everything else, including any new packages. Within each build Cargo can
+compile targets of the same package and required features together.
+Each group sends its executables to four measurement jobs. A filtered
+manual run uses just one build per side and one measurement job.
+
+Each measurement job restores both revisions, runs its part of the new
+commit, then measures the same cases on the same runner for the base
+commit. The workflow chooses the base as follows.
 
 - for a push, the previous head of the branch;
 - for a pull request, the base branch;
@@ -82,24 +88,30 @@ commit it is compared with:
 
 Each shard's comparison table is in the run's summary page, and the
 `Benchmarks (Linux)` check passes only when every shard does. The raw
-results are uploaded as one `benchmarks-<sha>-<shard>` artifact per shard.
+results are uploaded as one `benchmarks-<sha>-<suite>-<shard>` artifact
+per shard.
 
-Shards are balanced by the seconds each target took in CI, kept in
-[`ci-target-seconds.json`](ci-target-seconds.json). A target missing there
-counts as the median, so a new target needs no entry, but when shards drift
-apart refresh the file from the `seconds` of recent result files:
-`run --shard K/N` runs one shard locally, and `run --targets-of <file>` runs
-exactly the targets an earlier result file measured.
+Shards are balanced by measurement time, kept in
+[`ci-target-seconds.json`](ci-target-seconds.json). Missing targets use the
+median. Refresh the file from the `seconds` of recent prebuilt runs,
+summing the times of any split target across shards. When the large
+`incular-rendering/flatten` target would exceed the average shard time,
+it is divided by the first letter of the Criterion ID. Its cases each
+build a fresh tree. The two filters cover every name, including previously
+unseen names. `run --suite other --shard K/4` runs one shard of the other
+group locally. `run --targets-of <file>` reuses the target list and case
+filters of an earlier run.
 
 Measuring both commits on the same machine back to back matters. Hosted
 runners are shared virtual machines on varying CPUs, so numbers from
 different runs differ by 5–15% with no code change. Within one job the
 noise is much smaller, but not gone: the runner drifts over a long job, and
 even two passes minutes apart have flagged the same workload as slower.
-For each target with a flagged timing, CI builds and copies both executables
-before running them back to back in **base → head → head → base** order. The
-copies matter because Cargo can overwrite the same artifact path. For
-targets in `INDEPENDENT_CASES`, only the exact flagged Criterion IDs are
+For each target with a flagged timing, CI reuses both measured executables
+in **base → head → head → base** order. Local comparisons without
+`--programs` build and copy both executables first because Cargo can
+overwrite the same artifact path. For targets in `INDEPENDENT_CASES`,
+only the exact flagged Criterion IDs are
 remeasured. Other targets run in full so earlier benchmarks still warm any
 shared state. Each pass uses a fresh Criterion directory and the usual
 warm-up and measurement times.

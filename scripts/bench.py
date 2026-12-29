@@ -11,8 +11,9 @@ Benchmarks live in `crates/<crate>/benches/` and come in two kinds:
 Usage:
 
     python scripts/bench.py list
+    python scripts/bench.py build --out .tmp/programs/head [--filter text] [--suite other] [--root dir]
     python scripts/bench.py run --label head --out .tmp/bench [--filter text] [--root dir]
-        [--shard 1/4] [--targets-of .tmp/bench/head.json]
+        [--suite other --shard 1/4] [--targets-of .tmp/bench/head.json] [--programs .tmp/programs]
     python scripts/bench.py compare .tmp/bench/base.json .tmp/bench/head.json \
         [--threshold 10] [--summary report.md]
     python scripts/bench.py ab --base-root ../base-worktree --filter text_layout [--rounds 4]
@@ -24,8 +25,8 @@ different crates never overwrite each other. Results are keyed
 
 `--shard K/N` runs the K-th of N groups of targets, balanced by the CI
 seconds recorded in `benchmarks/ci-target-seconds.json`, so CI can measure
-the groups on separate runners. `--targets-of` runs exactly the targets of
-an earlier result file, so the base of a shard measures what its head did.
+the groups on separate runners. `--targets-of` reuses the targets and case
+filters of an earlier result file so the base measures what its head did.
 
 `compare` prints a Markdown table and exits with status 1 when a timing
 benchmark slowed down by more than the threshold with non-overlapping
@@ -58,9 +59,8 @@ from pathlib import Path
 # (CI benchmarks the base commit with this script from the head commit).
 ROOT = Path(__file__).resolve().parent.parent
 METRIC = re.compile(r"([A-Za-z][\w.]*)=(-?\d+(?:\.\d+)?)")
-# Short timing windows keep a full run under ~15 minutes; Criterion's
-# defaults (3 s warm-up, 5 s measurement) would take about twice as long
-# with no tighter intervals on a shared runner.
+# Criterion's defaults (3 s warm-up, 5 s measurement) would take about
+# twice as long with no tighter intervals on a shared runner.
 CRITERION_ARGS = ["--warm-up-time", "1", "--measurement-time", "3", "--noplot"]
 # Count metrics named with one of these must never grow.
 MUST_NOT_GROW = ("allocations", "misses")
@@ -86,6 +86,7 @@ def targets(root: Path | None = None) -> list[dict]:
             found.append(
                 {
                     "package": package["name"],
+                    "directory": Path(package["manifest_path"]).parent,
                     "name": target["name"],
                     "kind": "timing" if "criterion_main!" in source else "allocation",
                     "features": target.get("required-features", []),
@@ -94,9 +95,24 @@ def targets(root: Path | None = None) -> list[dict]:
     return sorted(found, key=lambda t: (t["package"], t["name"]))
 
 
-def shard(keys: list[str], spec: str) -> set[str]:
-    """The keys of shard `K/N`: longest targets first, each to the group
-    with the fewest seconds so far, so every shard takes about as long."""
+def selected_targets(root: Path, args: argparse.Namespace):
+    """Build and measure exactly the same subset on each revision."""
+    suite = getattr(args, "suite", "all")
+    for target in targets(root):
+        key = f"{target['package']}/{target['name']}"
+        if args.filter and args.filter not in key:
+            continue
+        if getattr(args, "targets", None) is not None and key not in args.targets:
+            continue
+        # These two packages share the widget dependency graph and account
+        # for half the measurement time. New packages enter the other set.
+        group = "widgets" if target["package"] in ("incular-widgets", "incular-runtime") else "other"
+        if suite in ("all", group):
+            yield key, target
+
+
+def shard(keys: list[str], spec: str) -> dict[str, str | None]:
+    """Assign longest targets first. A value limits a target to those Criterion cases."""
     index, _, count = spec.partition("/")
     index, count = int(index), int(count)
     if not 1 <= index <= count:
@@ -105,11 +121,23 @@ def shard(keys: list[str], spec: str) -> set[str]:
     known = sorted(seconds.values())
     default = known[len(known) // 2] if known else 1
     totals = [0.0] * count
-    groups: list[set[str]] = [set() for _ in range(count)]
-    for key in sorted(keys, key=lambda key: (-seconds.get(key, default), key)):
-        group = min(range(count), key=lambda group: (totals[group], group))
-        totals[group] += seconds.get(key, default)
-        groups[group].add(key)
+    groups = [{} for _ in range(count)]
+    parts = []
+    total = sum(seconds.get(key, default) for key in keys)
+    for key in sorted(keys):
+        cost = seconds.get(key, default)
+        if key == "incular-rendering/flatten" and cost * count > total:
+            # This target alone would take longer than a balanced shard.
+            # Every case builds a fresh tree. The complementary filters also
+            # cover new names, including those present on only one revision.
+            parts.extend([(cost / 2, key, "^[a-f]"), (cost / 2, key, "^(?:[^a-f]|$)")])
+        else:
+            parts.append((cost, key, None))
+    for cost, key, pattern in sorted(parts, key=lambda part: -part[0]):
+        available = (i for i, group in enumerate(groups) if key not in group)
+        group = min(available, key=lambda i: totals[i])
+        totals[group] += cost
+        groups[group][key] = pattern
     return groups[index - 1]
 
 
@@ -132,12 +160,17 @@ def build_env() -> dict:
     return env
 
 
-def cargo_bench(target: dict, extra: list[str], env: dict) -> subprocess.CompletedProcess:
-    command = bench_command(target)
-    if extra:
-        command += ["--", *extra]
+def run_bench(target: dict, extra: list[str], env: dict, program: Path | None):
+    if program is not None:
+        command = [str(program), "--bench", *extra]
+        cwd = target["directory"]
+    else:
+        command = bench_command(target)
+        if extra:
+            command += ["--", *extra]
+        cwd = ROOT
     print("+", " ".join(command), flush=True)
-    return subprocess.run(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE)
+    return subprocess.run(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE)
 
 
 def criterion_results(home: Path, label: str) -> dict:
@@ -300,30 +333,34 @@ def run(args: argparse.Namespace) -> int:
     }
     print("Environment:", json.dumps(report["environment"], indent=1), flush=True)
     run_started = time.monotonic()
-    selected = []
-    for target in targets():
-        key = f"{target['package']}/{target['name']}"
-        if args.filter and args.filter not in key:
-            continue
-        if getattr(args, "targets", None) is not None and key not in args.targets:
-            continue
-        selected.append((key, target))
+    selected = list(selected_targets(ROOT, args))
+    filters = getattr(args, "case_filters", {})
     if spec := getattr(args, "shard", None):
         chosen = shard([key for key, _ in selected], spec)
         selected = [(key, target) for key, target in selected if key in chosen]
+        filters = {key: pattern for key, pattern in chosen.items() if pattern}
+    report["case_filters"] = filters
     for key, target in selected:
         report["targets"].append(key)
         env = build_env()
         started = time.monotonic()
+        program = args.programs.resolve() / args.label / key if getattr(args, "programs", None) else None
+        if program is not None and program.with_suffix(".failed").is_file():
+            print(f"Could not compile {key} on this revision", file=sys.stderr)
+            report["failed"].append(key)
+            continue
         if target["kind"] == "timing":
             home = out / "criterion" / target["package"] / target["name"]
             env["CRITERION_HOME"] = str(home)
-            done = cargo_bench(target, [*CRITERION_ARGS, "--save-baseline", args.label], env)
+            options = [*CRITERION_ARGS, "--save-baseline", args.label]
+            if key in filters:
+                options.append(filters[key])
+            done = run_bench(target, options, env, program)
             sys.stdout.write(done.stdout)
             for name, value in criterion_results(home, args.label).items():
                 report["timing"][f"{key}/{name}"] = value
         else:
-            done = cargo_bench(target, [], env)
+            done = run_bench(target, [], env, program)
             sys.stdout.write(done.stdout)
             for name, value in METRIC.findall(done.stdout):
                 report["allocation"][f"{key}/{name}"] = float(value)
@@ -396,23 +433,68 @@ INDEPENDENT_CASES = {
 }
 
 
-def prepare_bench(root: Path, target: dict, directory: Path) -> tuple[Path, Path]:
-    """Snapshot Cargo's actual executable, so that nothing rebuilds it between passes."""
-    command = [*bench_command(target), "--no-run", "--message-format=json-render-diagnostics"]
+def compile_benches(root: Path, group: list[dict]) -> dict[str, tuple[Path, Path]]:
+    """Build targets from one package with the same features in parallel."""
+    command = bench_command(group[0])
+    for target in group[1:]:
+        command += ["--bench", target["name"]]
+    command += ["--no-run", "--message-format=json-render-diagnostics"]
     print("+", " ".join(command), flush=True)
     output = subprocess.check_output(command, cwd=root, env=build_env(), text=True)
-    artifacts = [
-        event for event in map(json.loads, output.splitlines())
-        if event.get("reason") == "compiler-artifact" and event.get("executable")
-        and "bench" in event["target"]["kind"] and event["target"]["name"] == target["name"]
-    ]
-    if len(artifacts) != 1:
-        raise RuntimeError(f"expected one executable for {target['name']}, got {len(artifacts)}")
-    artifact = artifacts[0]
+    programs = {}
+    for event in map(json.loads, output.splitlines()):
+        if (event.get("reason") != "compiler-artifact" or not event.get("executable")
+                or "bench" not in event["target"]["kind"]):
+            continue
+        name = event["target"]["name"]
+        if name in programs:
+            raise RuntimeError(f"duplicate benchmark executable for {name}")
+        programs[name] = Path(event["executable"]), Path(event["manifest_path"]).parent
+    if programs.keys() != {target["name"] for target in group}:
+        raise RuntimeError(f"unexpected benchmark executables for {command}")
+    return programs
+
+
+def build(args: argparse.Namespace) -> int:
+    """Produce the programs for one revision, without timing anything."""
+    root = Path(args.root).resolve()
+    args.out.mkdir(parents=True, exist_ok=True)
+    if any(args.out.iterdir()):
+        raise ValueError(f"Expected an empty output directory: {args.out}")
+    groups = {}
+    for _, target in selected_targets(root, args):
+        # Never unify features across packages or differently gated benches.
+        groups.setdefault((target["package"], tuple(target["features"])), []).append(target)
+
+    def save(group):
+        directory = args.out / group[0]["package"]
+        directory.mkdir(parents=True, exist_ok=True)
+        for name, (executable, _) in compile_benches(root, group).items():
+            shutil.copy2(executable, directory / name)
+
+    for group in groups.values():
+        try:
+            save(group)
+        except subprocess.CalledProcessError:
+            if not args.allow_failed_targets:
+                raise
+            # On an older base one broken target must not hide the others.
+            for target in group:
+                try:
+                    save([target])
+                except subprocess.CalledProcessError:
+                    # Distinguish a known build failure from an incomplete
+                    # transfer, which must still fail the measurement job.
+                    program = args.out / target["package"] / target["name"]
+                    program.with_suffix(".failed").touch()
+    return 0
+
+
+def prepare_bench(root: Path, target: dict, directory: Path) -> tuple[Path, Path]:
+    """Snapshot Cargo's actual executable, so that nothing rebuilds it between passes."""
+    executable, cwd = compile_benches(root, [target])[target["name"]]
     directory.mkdir()
-    executable = Path(shutil.copy2(artifact["executable"], directory))
-    # Match cargo bench's working directory, even when invoked from the workspace.
-    return executable, Path(artifact["manifest_path"]).parent
+    return Path(shutil.copy2(executable, directory)), cwd
 
 
 def measure_pass(program: tuple[Path, Path], home: Path, side: str, key: str, cases: list[str]) -> dict:
@@ -466,7 +548,11 @@ def confirm(args: argparse.Namespace, names: list[str], threshold: float) -> dic
             for side, root in roots.items():
                 if key not in available[side]:
                     raise RuntimeError(f"{side} missing timing target {key}")
-                programs[side] = prepare_bench(root, available[side][key], work / side)
+                target = available[side][key]
+                if getattr(args, "programs", None):
+                    programs[side] = args.programs.resolve() / side / key, target["directory"]
+                else:
+                    programs[side] = prepare_bench(root, target, work / side)
                 digest = hashlib.sha256()
                 with programs[side][0].open("rb") as binary:
                     while block := binary.read(1024 * 1024):
@@ -686,14 +772,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="list benchmark targets")
+    builder = commands.add_parser("build", help="compile benchmark executables for CI")
+    builder.add_argument("--out", required=True, type=Path, help="empty directory for this revision")
+    builder.add_argument("--root", default=str(ROOT), help="checkout to compile")
+    builder.add_argument("--filter", help="only targets whose <crate>/<target> contains this")
+    builder.add_argument("--allow-failed-targets", action="store_true",
+                         help="record individual base build failures for comparison")
     runner = commands.add_parser("run", help="run benchmarks and save results")
     runner.add_argument("--label", required=True, help="result name, e.g. base or head")
     runner.add_argument("--out", default=".tmp/bench", help="results directory")
     runner.add_argument("--filter", help="only targets whose <crate>/<target> contains this")
     runner.add_argument("--root", default=str(ROOT), help="checkout to benchmark")
+    for command in (runner, builder):
+        command.add_argument("--suite", choices=("all", "widgets", "other"), default="all",
+                             help="CI build group, defaulting to all packages")
+    runner.add_argument("--programs", type=Path, help="executables under <dir>/<label>/<crate>/<target>")
     runner.add_argument("--shard", help="K/N: only the K-th of N balanced groups of targets")
     runner.add_argument(
-        "--targets-of", type=Path, help="only the targets an earlier result file measured"
+        "--targets-of", type=Path, help="reuse the targets and case filters of an earlier result"
     )
     comparer = commands.add_parser("compare", help="compare two saved runs")
     comparer.add_argument("base")
@@ -705,6 +801,7 @@ def main() -> int:
         help="base checkout: confirm flagged timings in both orders against --head-root",
     )
     comparer.add_argument("--head-root", default=str(ROOT), help="head checkout for --confirm-base")
+    comparer.add_argument("--programs", type=Path, help="confirm with the original head and base executables")
     paired = commands.add_parser(
         "ab", help="alternate two checkouts several times and report the paired change"
     )
@@ -718,14 +815,14 @@ def main() -> int:
         for target in targets():
             print(f"{target['kind']:<10} {target['package']}/{target['name']}")
         return 0
+    if args.command == "build":
+        return build(args)
     if args.command == "ab":
         return ab(args)
-    if args.command == "run":
-        args.targets = (
-            json.loads(args.targets_of.read_text(encoding="utf-8"))["targets"]
-            if args.targets_of
-            else None
-        )
+    if args.command == "run" and args.targets_of:
+        report = json.loads(args.targets_of.read_text(encoding="utf-8"))
+        args.targets = report["targets"]
+        args.case_filters = report.get("case_filters", {})
     return run(args) if args.command == "run" else compare(args)
 
 
