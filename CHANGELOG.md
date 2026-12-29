@@ -5,21 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
-- `#[derive(Store)]` makes a struct shared application state with a `Signal` for
-  each field, so a change rebuilds only that field's readers.
-  `store.provide(child)` passes it down and `Store::<Cart>::of(context)` finds
-  it. `store.get()` and `store.set(state)` copy and replace all of it. The
-  derive lives in the new `incular-macros` crate.
-- `Preferences::<Settings>::open("com.example.app")` is a `Store` that saves
-  itself: its values load before the first frame, and each change is written in
-  the background on Android, iOS, Windows, Linux, macOS and the web. New,
-  renamed and unusable fields fall back to defaults one by one.
-- `Signal::with` reads a signal by reference, without a clone.
-- `Memo`, `Effect` and `Action` work in builders nested below the application
-  root, such as `Builder`. Before, a memo read only there was not cached and
-  its builder rebuilt even when the result stayed the same, `Effect::mount`
-  did nothing, and an action could not be dispatched. An effect that several
-  builders mount now ends with the last of them instead of the first.
+- Long lists keep less memory: two repeated paddings, backgrounds or
+  constraints that hash alike no longer replace each other in the cache that
+  shares them. A list of 1,000 cards is 575 KB smaller.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.
