@@ -7,7 +7,7 @@ on:
         default: ''
       apps:
         description: base, flutter, or new with switches (new-map)
-        default: 'base flutter new- new-m new-ma new-map new-mapf new-mapt'
+        default: 'base flutter new-m new-ma new-mad new-mat'
       trials:
         default: '2'
       modes:
@@ -32,6 +32,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.app == 'new'
+        with: {key: resize}
       - if: matrix.app == 'new' || !inputs.reuse
         run: |
           cp resize-qa/resize_incular.rs "$RUNNER_TEMP/app.rs"

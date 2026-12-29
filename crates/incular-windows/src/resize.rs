@@ -59,8 +59,9 @@ fn start() -> Option<SyncSender<Flush>> {
 }
 
 const RESIZE_SUBCLASS: usize = 0x494E_4352;
-/// A little over one frame of a 60 Hz display.
-const ALIGN_LIMIT: Duration = Duration::from_millis(20);
+/// Several frames of a busy compositor, but too short for a stalled one to
+/// make the window seem frozen.
+const ALIGN_LIMIT: Duration = Duration::from_millis(100);
 
 /// Holds back each size change of `window` until DWM has just composed. The
 /// new rectangle and the frame drawn for it then have a whole interval to
@@ -111,6 +112,9 @@ unsafe extern "system" fn align_procedure(
                 if changes_visible_size(window, &*(lparam as *const WINDOWPOS)) {
                     let start = Instant::now();
                     (*flush).wait_until(start + ALIGN_LIMIT);
+                    if rz('d') {
+                        (*flush).wait_until(start + ALIGN_LIMIT);
+                    }
                     if rz('t') {
                         eprintln!("RZ align {:?}", start.elapsed());
                     }
