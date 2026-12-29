@@ -36,12 +36,13 @@ for _, text in bad:
 result = dict(
     app=app, mode=mode, trial=int(trial), wrong=len(bad), changes=changes,
     distinct=len(set(sizes)), missing=sizes.count(None),
+    fps=round(1000 * len(gaps) / float(times[-1] - times[0]), 1),
     late=int((gaps > 25).sum()), longest_gap_ms=round(float(gaps.max()), 1),
     kinds=sorted(kinds.items(), key=lambda k: -k[1])[:4],
 )
 print("QA_RESULT " + json.dumps(result), flush=True)
 # About the film alone, never about how many frames were wrong.
-# BitBlt itself waits for the desktop while it changes, so single frames come
-# late in every film. The film catches up, unlike one with a coarse timer.
-if times[-1] > 8100 or gaps.max() > 100 or changes < 10:
-    sys.exit("rejected: the film fell behind or shows no resizing")
+# BitBlt itself waits for the desktop, so every film runs a little slow. One
+# with a coarse timer runs at 32 frames a second.
+if result["fps"] < 45 or gaps.max() > 100 or changes < 10:
+    sys.exit("rejected: the film is too slow or shows no resizing")
