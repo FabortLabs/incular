@@ -22,6 +22,17 @@ for (const page of data.pages) {
 for (const path of ["index.html", "404.html", "llms.txt", "llms-full.txt"]) {
   assert(existsSync(join(root, path)), `Missing static export: ${path}`);
 }
+// The apps on the landing page need Rust to build, so only CI insists on them.
+if (process.argv.includes("--apps")) {
+  for (const app of ["issue_tracker", "counter"]) {
+    for (const file of ["app.js", "app_bg.wasm"]) {
+      assert(
+        existsSync(join(root, "apps", app, file)),
+        `Missing ${file} of the app ${app}: run scripts/build-apps.sh`,
+      );
+    }
+  }
+}
 JSON.parse(readFileSync(join(root, "api/search.json"), "utf8"));
 
 let links = 0;
