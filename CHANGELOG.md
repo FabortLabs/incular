@@ -5,10 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
-- `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
-  equal: a parent that rebuilds for something else neither builds, lays out nor
-  paints it. Signals and inherited values read below still update it. DevTools
-  uses it for its sidebar and top bar.
+- Long lists keep less memory: two repeated paddings, backgrounds or
+  constraints that hash alike no longer replace each other in the cache that
+  shares them. A list of 1,000 cards is 575 KB smaller.
 - `cargo incular add button dialog` copies components from
   [Incular UI](https://github.com/FabortLabs/incular-registry) into
   `src/ui`, with everything they need. The code is then the app's own.
