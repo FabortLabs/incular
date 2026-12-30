@@ -1270,8 +1270,13 @@ impl SemanticsTree {
         }
         old.bounds = bounds;
         if children_changed {
-            old.children.clear();
-            old.children.extend_from_slice(children);
+            if old.children.capacity() == 0 {
+                // Most lists never change, so the first one gets no spare room.
+                old.children = children.to_vec();
+            } else {
+                old.children.clear();
+                old.children.extend_from_slice(children);
+            }
         }
         if let Some(hidden) = hidden {
             old.state.hidden = hidden;
