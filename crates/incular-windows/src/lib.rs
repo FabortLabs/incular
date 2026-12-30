@@ -16,6 +16,8 @@ mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
+mod resize;
+#[cfg(target_os = "windows")]
 mod system_listener;
 
 pub use incular_desktop::RunError;
@@ -54,6 +56,7 @@ pub fn advanced_input_capabilities(
 #[cfg(target_os = "windows")]
 #[derive(Clone, Default)]
 struct WindowsDesktopPlatformServices {
+    resize: std::rc::Rc<resize::ResizeFlush>,
     application_shell: application_shell::WindowsApplicationShell,
     menus: std::rc::Rc<platform_menus::WindowsPlatformMenuDelegate>,
     environment: environment::WindowsEnvironmentState,
@@ -62,6 +65,18 @@ struct WindowsDesktopPlatformServices {
 
 #[cfg(target_os = "windows")]
 impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices {
+    fn flush_resize(&self, deadline: incular_core::time::Instant) {
+        self.resize.wait_until(deadline);
+    }
+
+    fn align_resizes(
+        &self,
+        window: &winit::window::Window,
+        gate: Option<&std::sync::Arc<incular_desktop::PresentGate>>,
+    ) {
+        resize::align(&self.resize, window, gate);
+    }
+
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }

@@ -1,4 +1,5 @@
 use incular_config::TransientRole;
+use incular_host::PresentGate;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
@@ -28,6 +29,17 @@ use winit::{
 /// this trait only for information or native relationship semantics that would
 /// otherwise require leaking HWND/NSWindow/X11 details into `incular-desktop`.
 pub trait DesktopPlatformServices {
+    /// Let the window manager consume a newly presented resize frame.
+    /// Never block the event loop past the resize's original deadline.
+    fn flush_resize(&self, _deadline: incular_core::time::Instant) {}
+
+    /// Lets the size changes of a new window reach the screen together with
+    /// the frame drawn for them. A backend that is told of a size before it
+    /// applies reports it to Winit right away; the host draws it behind
+    /// `gate`, which the backend opens once the size applies. Without a gate
+    /// the frame is drawn after the change, as soon as it applies.
+    fn align_resizes(&self, _window: &Window, _gate: Option<&Arc<PresentGate>>) {}
+
     /// Refines advanced-input capabilities owned by an OS facade rather than
     /// Winit itself (for example Win32 pen metadata captured from WM_POINTER).
     fn refine_advanced_input_capabilities(
