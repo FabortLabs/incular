@@ -113,6 +113,28 @@ pub(super) fn is_building() -> bool {
         || incular_core::active_build().is_some()
 }
 
+/// The builder a write comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum RunningBuilder {
+    /// The first build of an application root, which has no element yet.
+    ApplicationRoot,
+    Element(ElementId),
+}
+
+/// The builder that runs, registered or nested, unless a memo it reads or a
+/// painter's callback does.
+pub(super) fn running_builder() -> Option<RunningBuilder> {
+    if current_node().is_some() {
+        return None;
+    }
+    if super::BUILD_SCOPE.with(|scope| scope.borrow().is_some()) {
+        return Some(
+            current_element().map_or(RunningBuilder::ApplicationRoot, RunningBuilder::Element),
+        );
+    }
+    building_element().map(RunningBuilder::Element)
+}
+
 fn current_element() -> Option<ElementId> {
     super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().and_then(|scope| scope.element))
 }

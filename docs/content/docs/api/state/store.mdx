@@ -71,6 +71,8 @@ fn add_button() -> Widget {
 - Provide a store outside the navigator when several routes use it. A route
   does not see stores that another route provides.
 - Several writes before a frame rebuild a reader once.
+- Inside `store.field.update(..)`, use the value the closure gets. Reading the
+  field or `store.get()` there panics.
 
 ## Derived values and tests
 

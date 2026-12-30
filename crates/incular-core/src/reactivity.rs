@@ -7,7 +7,7 @@ use crate::IdGenerator;
 use crate::context::{Consumer, TrackerInner};
 use std::{
     any::Any,
-    cell::{Cell, Ref, RefCell, RefMut},
+    cell::{BorrowError, Cell, Ref, RefCell, RefMut},
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::{Rc, Weak},
@@ -473,6 +473,14 @@ impl<T> ReactiveCell<T> {
     }
     pub fn borrow(&self) -> Ref<'_, T> {
         self.value.borrow()
+    }
+    /// [`Self::borrow`] returning an error while the value is being changed.
+    ///
+    /// # Errors
+    ///
+    /// [`BorrowError`] while a [`Self::borrow_mut`] guard is alive.
+    pub fn try_borrow(&self) -> Result<Ref<'_, T>, BorrowError> {
+        self.value.try_borrow()
     }
     pub fn borrow_mut(&self) -> RefMut<'_, T> {
         self.value.borrow_mut()

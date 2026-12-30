@@ -1,4 +1,4 @@
-use crate::reactive::{self, ReactiveBinding};
+use crate::reactive::{self, ReactiveBinding, RunningBuilder};
 use crate::scheduler_counters;
 use crate::tasks;
 use incular_config::RuntimeEnvironment;
@@ -13,7 +13,7 @@ use std::any::{Any, TypeId};
 #[cfg(feature = "devtools")]
 use std::cell::Cell;
 use std::{
-    cell::RefCell,
+    cell::{Ref, RefCell},
     collections::VecDeque,
     rc::{Rc, Weak},
     sync::atomic::Ordering,
@@ -447,37 +447,33 @@ thread_local! {
     /// Invalidations of signals written while a builder ran, applied at
     /// the start of the next frame.
     static DEFERRED_INVALIDATIONS: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
-    /// Build owners already reported for a write during their build.
-    static REPORTED_BUILD_WRITES: RefCell<std::collections::HashSet<Option<ElementId>>> =
+    /// Builders already reported for a write while they ran.
+    static REPORTED_BUILD_WRITES: RefCell<std::collections::HashSet<RunningBuilder>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
-/// Whether a reactive write happens while a builder runs. Builders must stay
-/// free of side effects, but like Flutter's `setState` during build, a
-/// stray write is reported (once per build owner) instead of closing the
-/// application: the value changes at once and its dependents rebuild in
-/// the next frame.
+/// Whether a reactive write happens while a builder runs, the application
+/// root's or one nested below it. Builders must stay free of side effects,
+/// but like Flutter's `setState` during build, a stray write is reported
+/// (once per builder) instead of closing the application, which a panic
+/// would do on the web: the value changes at once and its dependents rebuild
+/// in the next frame. A write in a memo or a painter's semantics is rejected.
 fn reactive_mutation_in_build() -> bool {
-    incular_core::reactivity::assert_mutation_allowed();
-    BUILD_SCOPE.with(|scope| {
-        let current = scope.borrow();
-        let Some(scope) = current.as_ref() else {
-            return false;
+    let Some(builder) = reactive::running_builder() else {
+        incular_core::reactivity::assert_mutation_allowed();
+        return false;
+    };
+    if REPORTED_BUILD_WRITES.with(|reported| reported.borrow_mut().insert(builder)) {
+        let owner = match builder {
+            RunningBuilder::ApplicationRoot => "the application root".to_owned(),
+            RunningBuilder::Element(id) => format!("element {id:?}"),
         };
-        let first =
-            REPORTED_BUILD_WRITES.with(|reported| reported.borrow_mut().insert(scope.element));
-        if first {
-            let owner = scope.element.map_or_else(
-                || "the application root".to_owned(),
-                |id| format!("element {id:?}"),
-            );
-            tracing::error!(owner = %owner, "reactive state was mutated while building");
-            incular_core::console_error!(
-                "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
-            );
-        }
-        true
-    })
+        tracing::error!(owner = %owner, "reactive state was mutated while building");
+        incular_core::console_error!(
+            "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
+        );
+    }
+    true
 }
 
 /// Queues a deferred invalidation for the next frame.
@@ -723,26 +719,49 @@ impl<T: 'static> Signal<T> {
         self
     }
 
+    /// Reads the value and registers a dependency.
+    ///
+    /// # Panics
+    ///
+    /// Panics inside this signal's own [`Self::update`] or
+    /// [`Self::update_if_changed`].
+    #[track_caller]
     pub fn get(&self) -> T
     where
         T: Clone,
     {
         scheduler_counters::SIGNAL_READS.fetch_add(1, Ordering::Relaxed);
         reactive::track_dependency(self.inner.clone());
-        self.inner.value.borrow().clone()
+        self.value().clone()
     }
     /// Reads by reference and registers a dependency, as [`Self::get`] does
     /// without cloning. `read` must not write this signal.
+    #[track_caller]
     pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
         scheduler_counters::SIGNAL_READS.fetch_add(1, Ordering::Relaxed);
         reactive::track_dependency(self.inner.clone());
-        read(&self.inner.value.borrow())
+        read(&self.value())
+    }
+    #[track_caller]
+    fn value(&self) -> Ref<'_, T> {
+        match self.inner.value.try_borrow() {
+            Ok(value) => value,
+            Err(_) => panic!(
+                "a signal was read inside its own `update`: read it before, or use the value `update` passes in"
+            ),
+        }
     }
     /// Replaces the value and invalidates dependents when it changed.
     ///
-    /// Reactive state must be changed from an event callback, effect, or
-    /// action. Mutating a signal while a widget builder is running is
-    /// rejected because builders must remain side-effect free.
+    /// Change reactive state from an event callback, effect, or action. A
+    /// write while a widget builder runs is reported as an error, since
+    /// builders must stay free of side effects; the value changes at once
+    /// and its dependents rebuild in the next frame.
+    ///
+    /// # Panics
+    ///
+    /// Panics in the computation of a [`Memo`](crate::Memo) and in a
+    /// painter's semantics callback, which may not change state.
     pub fn set(&self, value: T) -> bool
     where
         T: PartialEq,
@@ -777,11 +796,12 @@ impl<T: 'static> Signal<T> {
         self.inner.source().subscriber_count()
     }
     /// Reads the value without registering a dependency.
+    #[track_caller]
     pub fn get_untracked(&self) -> T
     where
         T: Clone,
     {
-        self.inner.value.borrow().clone()
+        self.value().clone()
     }
     pub(crate) fn with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> R {
         read(&self.inner.value.borrow())
@@ -789,7 +809,9 @@ impl<T: 'static> Signal<T> {
 
     /// Mutates the value once and schedules only the Elements that read it.
     ///
-    /// See [`Signal::set`] for the builder-side-effect rule.
+    /// `update` must not read this signal, directly or through a memo or
+    /// [`Store::get`](crate::Store::get): it already has the value. See
+    /// [`Signal::set`] for the builder-side-effect rule.
     pub fn update(&self, update: impl FnOnce(&mut T)) {
         let in_build = reactive_mutation_in_build();
         #[cfg(feature = "devtools")]
@@ -817,7 +839,8 @@ impl<T: 'static> Signal<T> {
 
     /// Mutates the value and invalidates dependents only when the value
     /// changed. This is the equality-aware counterpart to [`Signal::update`]
-    /// for mutable values that implement [`Clone`] and [`PartialEq`].
+    /// for mutable values that implement [`Clone`] and [`PartialEq`]. As there,
+    /// `update` must not read this signal.
     pub fn update_if_changed(&self, update: impl FnOnce(&mut T)) -> bool
     where
         T: Clone + PartialEq,
