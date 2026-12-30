@@ -413,9 +413,12 @@ fn registered_fonts_advance_generation_and_invalidate_layouts() {
 fn a_joiner_the_font_lacks_does_not_change_the_font_of_the_letter_before_it() {
     const FONT: &str = "Joinerless";
     let mut engine = TextEngine::new();
-    let font = incular_tests::fonts::flutter_test_without("\u{200c}\u{200d}");
-    engine.register_font_bytes_as(FONT, font);
-    let style = TextStyle::new().font_family(FONT);
+    // Inter has neither joiner, and the fallback has both.
+    let fallback = incular_tests::fonts::flutter_test_with("\u{200c}\u{200d}");
+    engine.register_font_bytes_as(FONT, incular_tests::fonts::inter());
+    engine.register_font_bytes_as("Fallback", fallback);
+    let mut style = TextStyle::new().font_family(FONT);
+    style.fallback_families = vec![FontFamily::Named("Fallback".into())].into();
     let mut widths = |text: &str| {
         let layout = engine.layout(text, &style, None, TextAlign::Left);
         let spans = &layout.lines[0].clusters;

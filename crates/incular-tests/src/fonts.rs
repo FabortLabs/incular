@@ -42,7 +42,12 @@ pub fn flutter_test() -> Vec<u8> {
 #[must_use]
 pub fn flutter_test_with(characters: &str) -> Vec<u8> {
     let mut font = flutter_test();
-    let mut glyphs = character_map(&font);
+    let face = FontRef::new(&font).expect("FlutterTest is a font");
+    let mut glyphs: BTreeMap<u32, u32> = face
+        .charmap()
+        .mappings()
+        .map(|(character, glyph)| (character, glyph.to_u32()))
+        .collect();
     let square = glyphs[&u32::from('a')];
     let zero_width = glyphs[&u32::from('\u{feff}')];
     for character in characters.chars() {
@@ -53,16 +58,6 @@ pub fn flutter_test_with(characters: &str) -> Vec<u8> {
         };
         glyphs.insert(character.into(), glyph);
     }
-    replace_character_map(&mut font, &glyphs);
-    font
-}
-
-/// [`flutter_test`] without glyphs for `characters`.
-#[must_use]
-pub fn flutter_test_without(characters: &str) -> Vec<u8> {
-    let mut font = flutter_test();
-    let mut glyphs = character_map(&font);
-    glyphs.retain(|&character, _| !characters.chars().any(|c| u32::from(c) == character));
     replace_character_map(&mut font, &glyphs);
     font
 }
@@ -100,14 +95,6 @@ fn flutter_file(path: &str) -> Vec<u8> {
             path.display()
         )
     })
-}
-
-fn character_map(font: &[u8]) -> BTreeMap<u32, u32> {
-    let face = FontRef::new(font).expect("the font parses");
-    face.charmap()
-        .mappings()
-        .map(|(character, glyph)| (character, glyph.to_u32()))
-        .collect()
 }
 
 /// Points the font's `cmap` record at a new table, appended to the file.
