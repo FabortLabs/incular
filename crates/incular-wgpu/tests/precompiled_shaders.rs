@@ -155,7 +155,9 @@ fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
         }
         BindingKind::UintTexture | BindingKind::SlotPage => texture(wgpu::TextureSampleType::Uint),
         BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        BindingKind::Uniform | BindingKind::SlotTable => uniform(false),
+        BindingKind::Uniform | BindingKind::SizedUniform(_) | BindingKind::SlotTable => {
+            uniform(false)
+        }
         BindingKind::ClipState | BindingKind::EffectParams => uniform(true),
     };
     wgpu::BindGroupLayoutEntry {

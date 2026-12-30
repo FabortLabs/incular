@@ -51,6 +51,7 @@ impl Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let child = value
             .child
@@ -80,6 +81,7 @@ impl Viewport {
     }
 }
 impl From<Viewport> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Viewport) -> Self {
         value.child
     }
@@ -100,6 +102,7 @@ impl Thumb {
     }
 }
 impl From<Thumb> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Thumb) -> Self {
         value.child
     }
@@ -118,6 +121,7 @@ impl Corner {
     }
 }
 impl From<Corner> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Corner) -> Self {
         value.child
     }

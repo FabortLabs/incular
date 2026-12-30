@@ -10,6 +10,7 @@ use crate::file_dialogs::{FileDialogBridge, FileDialogService};
 use crate::frame::Runtime;
 use crate::global_shortcuts::GlobalShortcutBridge;
 use crate::profiling::{FrameRecord, GpuSample, RenderFrameMetrics};
+use crate::reactive::ReactiveBinding;
 use crate::restoration;
 use crate::semantics_activation::GlobalSemanticsActivation;
 use crate::tasks::{self, TaskScope};
@@ -749,12 +750,9 @@ impl WindowManager {
         );
         let initial = {
             let _build_scope = BuildScopeGuard::enter(BuildScope {
-                root: reactive.borrow().root,
                 element: None,
-                queue: Rc::downgrade(&reactive),
+                binding: ReactiveBinding::new(&reactive, spawner.clone(), root_scope.clone()),
                 initial_dependencies: Some(initial_dependencies.clone()),
-                spawner: spawner.clone(),
-                owner_scope: root_scope.clone(),
             });
             incular_core::hot_reload::call_with(&mut *build.borrow_mut(), &mut build_context)
         };
@@ -809,6 +807,7 @@ impl WindowManager {
         let id = registry.borrow_mut().reserve();
         runtime.window_id = Some(id);
         runtime.window_manager = Some(self.clone());
+        runtime.rebind_builders();
         runtime.rebind_semantics_dispatcher();
         runtime.refresh_default_auxiliary_view_host();
         runtime.window_scope.bind_window(id);

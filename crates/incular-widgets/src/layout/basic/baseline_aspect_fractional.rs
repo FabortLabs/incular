@@ -34,6 +34,7 @@ impl Default for FractionallySizedBox {
 impl FractionallySizedBox {
     /// Creates a FractionallySizedBox.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self::empty().child(child)
     }
@@ -51,6 +52,7 @@ impl FractionallySizedBox {
 
     /// Sets the child sized by the incoming constraints and configured factors.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -93,6 +95,7 @@ pub struct Baseline {
 impl Baseline {
     /// Creates a Baseline widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(baseline: f32, child: impl Into<Widget>) -> Self {
         Self {
             baseline: incular_core::finite_or_zero(baseline),
@@ -123,6 +126,7 @@ pub struct AspectRatio {
 impl AspectRatio {
     /// Creates an AspectRatio widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(aspect_ratio: f32, child: impl Into<Widget>) -> Self {
         Self {
             aspect_ratio: aspect_ratio.max(f32::EPSILON),
@@ -145,6 +149,7 @@ impl AspectRatio {
 }
 
 impl From<AspectRatio> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AspectRatio) -> Self {
         Widget::from_kind(WidgetKind::AspectRatio {
             ratio: value.aspect_ratio,
@@ -169,6 +174,7 @@ pub struct FittedBox {
 impl FittedBox {
     /// Creates a FittedBox.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             fit: BoxFit::Contain,
@@ -201,6 +207,7 @@ impl FittedBox {
 }
 
 impl From<FittedBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FittedBox) -> Self {
         Widget::fitted_box(value.fit, value.alignment, value.clip_behavior, value.child)
     }

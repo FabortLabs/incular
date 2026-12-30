@@ -446,7 +446,7 @@ fn a_hero_is_not_allowed_below_another_hero_even_across_deferred_builders() {
     for child in descendants {
         let result = Runtime::new(Hero::new("outer", child).into())
             .and_then(|mut runtime| runtime.run_frame(constraints).map(|_| ()));
-        match result {
+        match result.map_err(TreeError::into_cause) {
             Err(TreeError::InvalidWidgetConfiguration { widget, reason }) => {
                 assert_eq!(widget, "Hero");
                 assert_eq!(

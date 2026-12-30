@@ -4,12 +4,15 @@
 //! is included where the case calls for fresh descriptors; subsequent layout,
 //! paint, and GPU work are excluded. Every changed-content case alternates its
 //! color on every iteration, so it cannot settle into unchanged updates.
+//!
+//! `frame_*` cases time a whole frame of a page whose clock ticks above rows
+//! that stay the same: describing it, updating, laying out and painting.
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_widgets::internal::{ActionSurface, ElementId, Key, WidgetTree};
-use incular_widgets::{Column, Padding, SizedBox, Widget};
+use incular_widgets::{Column, GestureDetector, Keep, Padding, SizedBox, Widget};
 use std::hint::black_box;
 
 fn leaf(key: u64, generation: u64) -> Widget {
@@ -32,6 +35,28 @@ fn subtree(items: usize, generation: u64) -> Widget {
 
 fn with_changed_leaf(cached: &Widget, generation: u64) -> Widget {
     Column::new(vec![leaf(u64::MAX, generation), cached.clone()]).into()
+}
+
+/// Rows of nested wrappers. One that takes taps carries a closure, so its
+/// description never equals the one before.
+fn rows(count: usize, tappable: bool) -> Widget {
+    Column::new((0..count).map(|index| {
+        let row = Padding::all(1., Column::new([leaf(0, 0), leaf(1, 0)]));
+        if tappable {
+            GestureDetector::new(row)
+                .on_tap(move || {
+                    black_box(index);
+                })
+                .into()
+        } else {
+            Widget::from(row)
+        }
+    }))
+    .into()
+}
+
+fn clock_page(generation: u64, rows: Widget) -> Widget {
+    Column::new([leaf(0, generation), rows]).into()
 }
 
 fn prepared(widget: Widget, items: usize) -> (WidgetTree, ElementId) {
@@ -114,6 +139,35 @@ fn bench(c: &mut Criterion) {
                 b.iter(|| black_box(tree.action_ids()));
             },
         );
+    }
+    for (name, tappable, keep) in [
+        ("frame_plain", false, false),
+        ("frame_keep", false, true),
+        ("frame_tappable_plain", true, false),
+        ("frame_tappable_keep", true, true),
+    ] {
+        let page = move |generation, items| {
+            let rows = if keep {
+                Keep::new(items, move |_, items| rows(*items, tappable)).into()
+            } else {
+                rows(items, tappable)
+            };
+            clock_page(generation, rows)
+        };
+        for items in [100_usize, 1_000] {
+            group.bench_with_input(BenchmarkId::new(name, items), &items, |b, &items| {
+                let constraints = Constraints::tight(Size::new(80., items as f32 * 8. + 20.));
+                let (mut tree, root) = prepared(page(0, items), items * 4);
+                black_box(tree.paint());
+                let mut generation = 0_u64;
+                b.iter(|| {
+                    generation = generation.wrapping_add(1);
+                    tree.update(root, page(generation, items)).expect("tick");
+                    tree.layout(constraints).expect("layout");
+                    black_box(tree.paint());
+                });
+            });
+        }
     }
     group.finish();
 }

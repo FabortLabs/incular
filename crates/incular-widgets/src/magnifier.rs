@@ -526,6 +526,7 @@ impl RawMagnifier {
 
 impl From<RawMagnifier> for Widget {
     /// `RawMagnifier.build`.
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawMagnifier) -> Self {
         let RawMagnifier {
             child,

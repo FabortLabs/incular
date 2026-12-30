@@ -59,7 +59,13 @@ impl WidgetTree {
                     } else if has_text_decoration(style) {
                         for line in layout.lines() {
                             let end = line.decoration_end(text);
-                            push_text_decoration(cache, line, 0..end, style, &mut metrics);
+                            push_text_decoration(
+                                cache,
+                                &mut LineDecorations::new(line),
+                                0..end,
+                                style,
+                                &mut metrics,
+                            );
                         }
                     }
                 }
@@ -426,7 +432,8 @@ impl WidgetTree {
                     let caret_alpha = cursor_frame.sampled_alpha().unwrap_or_else(|| {
                         editable_cursor_alpha(
                             cursor_color.alpha,
-                            controller.caret_opacity(Instant::now(), cursor_opacity_animates),
+                            controller
+                                .caret_opacity(incular_core::time::now(), cursor_opacity_animates),
                         )
                     });
                     let apple_view = self.editable_apple_view(id);
@@ -1005,6 +1012,8 @@ struct DecorationMetricsCache {
         u32,
         Option<TextDecorationFontMetrics>,
     )>,
+    // Where each glyph run of the current line starts.
+    run_starts: Vec<f32>,
 }
 
 impl DecorationMetricsCache {
@@ -1034,15 +1043,54 @@ fn push_line_decorations(
     // Flattened spans and editable decorations are ordered by source byte,
     // even when the glyphs on a line are in a different visual order.
     let first = runs.partition_point(|run| run.range.end <= line.start());
+    let mut decorated = LineDecorations::new(line);
     for run in runs[first..].iter().take_while(|run| run.range.start < end) {
         let range = run.range.start..run.range.end.min(end);
-        push_text_decoration(cache, line, range, &run.style, metrics);
+        push_text_decoration(cache, &mut decorated, range, &run.style, metrics);
+    }
+}
+
+/// What the decorated ranges of one line share. A long line can have
+/// thousands of them, each over a few of its clusters and glyph runs.
+struct LineDecorations<'a> {
+    line: incular_text::TextLineRef<'a>,
+    selection: incular_text::LineSelectionReader<'a>,
+    /// Whether the line has a decorated range yet, and with it the starts of
+    /// its glyph runs.
+    measured: bool,
+    /// Whether the glyph runs start in the order they are painted in.
+    ordered: bool,
+}
+
+impl<'a> LineDecorations<'a> {
+    fn new(line: incular_text::TextLineRef<'a>) -> Self {
+        Self {
+            line,
+            selection: line.selection_reader(),
+            measured: false,
+            ordered: false,
+        }
+    }
+
+    fn measure_runs(&mut self, starts: &mut Vec<f32>) {
+        if self.measured {
+            return;
+        }
+        starts.clear();
+        starts.extend(self.line.runs().iter().map(|run| {
+            run.glyphs
+                .iter()
+                .map(|glyph| run.origin.x + glyph.offset.x)
+                .fold(f32::INFINITY, f32::min)
+        }));
+        self.measured = true;
+        self.ordered = starts.is_sorted();
     }
 }
 
 fn push_text_decoration(
     cache: &mut DisplayList,
-    line: incular_text::TextLineRef<'_>,
+    decorated: &mut LineDecorations<'_>,
     range: std::ops::Range<usize>,
     style: &TextStyle,
     metrics_cache: &mut DecorationMetricsCache,
@@ -1050,35 +1098,48 @@ fn push_text_decoration(
     let Some(decoration) = style.decoration.filter(|decoration| !decoration.is_empty()) else {
         return;
     };
+    let line = decorated.line;
     let start = range.start.max(line.start());
     let end = range.end.min(line.caret_end());
     if start >= end {
         return;
     }
-    let spans = line.selection_spans(start, end);
+    decorated.measure_runs(&mut metrics_cache.run_starts);
+    let spans = decorated.selection.spans(start, end);
+    if line.runs().is_empty() {
+        push_run_decoration(cache, line, spans, style, decoration, None);
+        return;
+    }
+    let (Some(&(leftmost, _)), Some(&(_, rightmost))) = (spans.first(), spans.last()) else {
+        return;
+    };
     // Every run of glyphs, in one font and one direction, has its own lines:
     // patterns start over there and the font sets the place and thickness.
-    let left_of = |run: &incular_rendering::GlyphRun| {
-        run.glyphs
-            .iter()
-            .map(|glyph| run.origin.x + glyph.offset.x)
-            .fold(f32::INFINITY, f32::min)
-    };
-    let mut from = f32::NEG_INFINITY;
-    let mut runs = line.runs().iter().peekable();
-    if runs.peek().is_none() {
-        push_run_decoration(cache, line, &spans, style, decoration, None);
+    // One reaches from its first glyph to the next run's.
+    let count = line.runs().len();
+    let mut index = 0;
+    if decorated.ordered {
+        index = metrics_cache.run_starts[1..].partition_point(|&next| next <= leftmost);
     }
-    while let Some(run) = runs.next() {
-        let to = runs.peek().map_or(f32::INFINITY, |next| left_of(next));
-        let metrics = metrics_cache.for_run(run);
-        for &(left, right) in &spans {
+    while index < count {
+        let starts = &metrics_cache.run_starts;
+        let from = if index == 0 {
+            f32::NEG_INFINITY
+        } else {
+            starts[index]
+        };
+        let to = starts.get(index + 1).copied().unwrap_or(f32::INFINITY);
+        if decorated.ordered && from >= rightmost {
+            break;
+        }
+        let metrics = metrics_cache.for_run(&line.runs()[index]);
+        for &(left, right) in spans {
             let span = (left.max(from), right.min(to));
             if span.0 < span.1 {
                 push_run_decoration(cache, line, &[span], style, decoration, metrics);
             }
         }
-        from = to;
+        index += 1;
     }
 }
 

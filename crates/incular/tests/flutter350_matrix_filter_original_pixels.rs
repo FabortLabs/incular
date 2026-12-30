@@ -492,7 +492,7 @@ fn half_scale_keeps_glyph_ink_outside_the_shape_hull() {
     let family = "Matrix glyph overflow";
     register_application_font_as(
         family,
-        include_bytes!("../../incular-web/fonts/Inter-Regular.ttf").to_vec(),
+        include_bytes!("../../incular-assets/fonts/Inter-Regular.ttf").to_vec(),
     );
     let scene = Directionality::new(
         TextDirection::Ltr,

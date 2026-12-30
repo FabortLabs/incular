@@ -170,6 +170,7 @@ pub use object_keys::GlobalObjectKey;
 mod interaction;
 mod invariants;
 mod layout;
+mod layout_error;
 mod painting;
 mod pan_zoom;
 pub(crate) mod password_echo;
@@ -196,6 +197,7 @@ mod widget;
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
+pub use context::building_element;
 pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
     RawGestureLayoutError, debug_check_has_media_query, debug_check_has_table,
@@ -203,7 +205,6 @@ pub use context::{
 };
 pub(crate) use context::{missing_media_query, missing_widgets_localizations};
 pub use descriptors::*;
-pub(crate) use specs::WidgetKind;
 pub use specs::{
     AnimationRetargetBridge, ButtonSpec, ExplicitSemantics, FrameDelegate, FrameGeometry,
     FrameTick, RasterSourceEffects, TextFieldSpec,
@@ -211,6 +212,7 @@ pub use specs::{
 pub(crate) use specs::{
     ChildLayoutMode, DecorationHitGeometry, DirectionRequirement, GestureSemanticPolicy,
 };
+pub(crate) use specs::{RebuildWhen, WidgetKind};
 use specs::{SemanticCallbacks, SemanticProperties};
 
 use semantics::widget_text;
@@ -225,6 +227,7 @@ use widget::{
 pub use flex_overflow::{ConstraintOverflowDiagnostic, FlexOverflowDiagnostic};
 #[doc(hidden)]
 pub use invariants::{InvariantCategory, InvariantViolation};
+pub use layout_error::{LayoutError, WidgetSite};
 #[cfg(debug_assertions)]
 mod debug_clip_shapes;
 mod debug_dumps;
@@ -241,7 +244,7 @@ pub use image_paint_diagnostics::{
 pub use painting::{PointerHitTest, SliverPaddingHit};
 pub use rendering::{image_fit_rects, image_repeat_destinations, render_kind};
 pub use values::*;
-pub use widget::Widget;
+pub use widget::{CreationSite, Widget};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Diagnostics {
@@ -420,6 +423,13 @@ pub enum TreeError {
     #[doc(hidden)]
     #[error("{0}")]
     PreviewLayoutCallback(String),
+    /// A widget could not be laid out: which one, where it was written, what
+    /// it received and how to fix it. [`Self::cause`] has the bare problem.
+    #[error(transparent)]
+    Layout(Box<LayoutError>),
+    /// A scroll view fills an axis that has no limit.
+    #[error(transparent)]
+    UnboundedViewport(incular_rendering::ViewportConstraintError),
     /// A structured render layout diagnostic with summary, description, and hints.
     #[error(transparent)]
     LayoutDiagnostics(incular_core::FlutterError),
@@ -467,6 +477,26 @@ pub enum TreeError {
     /// No live window record matched the requested window identity.
     #[error("window is not mounted")]
     WindowUnknown,
+}
+
+impl TreeError {
+    /// The problem itself, without the widget it happened in.
+    #[must_use]
+    pub fn cause(&self) -> &Self {
+        match self {
+            Self::Layout(error) => &error.cause,
+            _ => self,
+        }
+    }
+
+    /// [`Self::cause`], by value.
+    #[must_use]
+    pub fn into_cause(self) -> Self {
+        match self {
+            Self::Layout(error) => error.cause,
+            _ => self,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
