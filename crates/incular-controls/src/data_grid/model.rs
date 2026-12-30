@@ -81,10 +81,13 @@ pub(super) struct Model<T: 'static> {
     copy_limit: usize,
 }
 
+type KeyOf<T> = Rc<dyn Fn(&T) -> Rc<dyn Any>>;
+type HasKey<T> = Rc<dyn Fn(&T, &dyn Any) -> bool>;
+
 /// How to tell rows apart, without the type of their key.
 pub(super) struct RowKey<T> {
-    of: Rc<dyn Fn(&T) -> Rc<dyn Any>>,
-    is: Rc<dyn Fn(&T, &dyn Any) -> bool>,
+    of: KeyOf<T>,
+    is: HasKey<T>,
 }
 
 impl<T> Clone for RowKey<T> {

@@ -298,10 +298,10 @@ impl DataGridController {
     /// so an application can add a row and select it at once.
     pub fn select_range(&self, range: CellRange) {
         let clamped = self.clamp(range);
-        self.0.wanted.set(Some(range).filter(|_| {
-            self.grid()
-                .is_some_and(|grid| range.active.row.max(range.anchor.row) >= grid.row_count())
-        }));
+        let is_past_end = self
+            .grid()
+            .is_some_and(|grid| range.active.row.max(range.anchor.row) >= grid.row_count());
+        self.0.wanted.set(is_past_end.then_some(range));
         if let Some(range) = clamped {
             self.0.header.set(None);
             self.set_selection(Some(range));

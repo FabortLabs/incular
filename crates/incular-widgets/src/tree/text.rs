@@ -2690,7 +2690,7 @@ impl WidgetTree {
 
     /// What `pick` takes from the nearest [`CopyScope`](crate::CopyScope)
     /// around `target` that has it, unless a selectable region comes first.
-    fn from_copy_scope<T>(
+    fn find_in_copy_scope<T>(
         &self,
         target: ElementId,
         pick: impl Fn(&crate::copy_scope::CopyCallbacks) -> Option<T>,
@@ -2717,7 +2717,8 @@ impl WidgetTree {
     /// Dispatches Select All to the custom selectable containing focus.
     #[doc(hidden)]
     pub fn select_all_in_custom_surface(&self, target: ElementId) -> bool {
-        if let Some(select_all) = self.from_copy_scope(target, |scope| scope.select_all.clone()) {
+        if let Some(select_all) = self.find_in_copy_scope(target, |scope| scope.select_all.clone())
+        {
             select_all();
             return true;
         }
@@ -2732,7 +2733,7 @@ impl WidgetTree {
     /// is its live payload, which may be absent without ignoring Copy.
     #[doc(hidden)]
     pub fn copy_from_custom_surface(&self, target: ElementId) -> Option<Option<String>> {
-        if let Some(copy) = self.from_copy_scope(target, |scope| Some(scope.copy.clone())) {
+        if let Some(copy) = self.find_in_copy_scope(target, |scope| Some(scope.copy.clone())) {
             return Some(copy());
         }
         self.custom_selection_keyboard(target).map(|(_, surface)| {

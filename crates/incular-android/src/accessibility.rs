@@ -437,7 +437,7 @@ impl AccessibilityBridge {
                 described.collection_item = Some(CollectionItem {
                     row,
                     column,
-                    heading: entry.semantic.role == Role::ColumnHeader,
+                    heading: entry.semantic.role == incular_accessibility::Role::ColumnHeader,
                 });
             }
         }
