@@ -39,7 +39,7 @@ pub use incular_widgets::widget_previews;
     feature = "mobile-host"
 ))]
 #[doc(inline)]
-pub use incular_platform::{device, links, notifications, permissions};
+pub use incular_platform::{background, device, links, notifications, permissions};
 
 /// Public scrolling policies and notifications.
 ///

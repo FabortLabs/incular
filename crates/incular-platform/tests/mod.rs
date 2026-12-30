@@ -10,6 +10,8 @@ mod application_activation;
 mod application_shell;
 #[path = "back_gesture.rs"]
 mod back_gesture;
+#[path = "background.rs"]
+mod background;
 #[path = "data_root.rs"]
 mod data_root;
 #[path = "data_transfer.rs"]

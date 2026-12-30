@@ -480,6 +480,41 @@ fn permissions_reach_both_apple_plists() {
     assert!(macos.contains("<string>Find friends.</string>"));
 }
 
+#[test]
+fn background_work_reaches_phones_and_desktops() {
+    let nothing = manifest("");
+    assert!(!nothing.contains("<service"), "{nothing}");
+    let tasks = manifest("[background]\ntasks = true\n");
+    assert!(tasks.contains("dev.incular.BackgroundTaskService"));
+    assert!(tasks.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
+    assert!(!tasks.contains("FOREGROUND_SERVICE"));
+    let finish = manifest("[background]\nfinish = true\n");
+    assert!(finish.contains("dev.incular.BackgroundWorkService"));
+    assert!(finish.contains("android:foregroundServiceType=\"dataSync\""));
+    assert!(finish.contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC"));
+    assert!(!finish.contains("RECEIVE_BOOT_COMPLETED"));
+
+    let plist = |background: &str| {
+        let config = config(&format!("{APP}[background]\n{background}\n"));
+        ios::info_plist(&config, "demo", Destination::Device)
+    };
+    let id = config(APP).ios_bundle_id();
+    let both = plist("tasks = true\nfinish = true");
+    assert!(both.contains(
+        "<key>UIBackgroundModes</key><array><string>fetch</string>\
+         <string>processing</string></array>"
+    ));
+    assert!(both.contains(&format!(
+        "<key>BGTaskSchedulerPermittedIdentifiers</key><array>\
+         <string>{id}.incular.refresh</string><string>{id}.incular.process</string>\
+         <string>{id}.incular.finish.*</string></array>"
+    )));
+    assert!(!plist("finish = true").contains("UIBackgroundModes"));
+
+    let config = config(&format!("{APP}[background]\ntasks = true\n"));
+    assert!(desktop::app_variable(&config).is_some());
+}
+
 const LINKS: &str = "[links]\nschemes = [\"notes\", \"notes-beta\"]\n\
                      domains = [\"example.com\", \"*.example.com\"]\n";
 

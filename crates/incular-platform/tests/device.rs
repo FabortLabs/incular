@@ -305,6 +305,7 @@ fn background_work_answers_and_goes_on_without_a_listener() {
                 assert!(future.as_mut().poll(context).is_ready());
             }
             BackgroundWork::Blocking(work) => work(),
+            BackgroundWork::Sleep(_, reply) => reply.send(Ok(())),
         }
     }
     assert_eq!(answer(&mut task), Poll::Ready(Ok(1)));

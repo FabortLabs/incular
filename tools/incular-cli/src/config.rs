@@ -6,7 +6,7 @@
 //! the package (its name and version fill the gaps) and validated, so an
 //! [`AppConfig`] always holds values every platform accepts.
 
-use crate::{links::Links, permissions::Permissions};
+use crate::{background::Background, links::Links, permissions::Permissions};
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use serde::Deserialize;
@@ -134,6 +134,7 @@ pub struct RawConfig {
     network: NetworkConfig,
     permissions: Permissions,
     links: Links,
+    background: Background,
     android: RawAndroid,
     ios: RawIos,
     registry: RegistryConfig,
@@ -250,6 +251,7 @@ pub struct AppConfig {
     pub network: NetworkConfig,
     pub permissions: Permissions,
     pub links: Links,
+    pub background: Background,
     pub android: AndroidConfig,
     pub ios: IosConfig,
     pub registry: RegistryConfig,
@@ -293,6 +295,7 @@ impl AppConfig {
             network,
             permissions,
             links,
+            background,
             android,
             ios,
             registry,
@@ -324,6 +327,7 @@ impl AppConfig {
             network,
             permissions,
             links,
+            background,
             android: AndroidConfig {
                 min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
                 abis: android.abis.unwrap_or_else(|| Abi::DEFAULT.to_vec()),

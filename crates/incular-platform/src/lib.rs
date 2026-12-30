@@ -15,6 +15,7 @@ mod application_locale;
 mod application_shell;
 pub mod autofill;
 mod back_gesture;
+pub mod background;
 mod browser_context_menu;
 #[cfg(target_arch = "wasm32")]
 mod browser_tab_handoff;

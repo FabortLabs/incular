@@ -56,7 +56,10 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
 
 /// Whether this computer needs an `.app` to see what the app declares.
 fn needs_bundle(config: &AppConfig) -> bool {
-    let declares = !config.permissions.names().is_empty() || !config.links.schemes.is_empty();
+    // Tasks are kept under the id of the bundle.
+    let declares = !config.permissions.names().is_empty()
+        || !config.links.schemes.is_empty()
+        || config.background.tasks;
     cfg!(target_os = "macos") && declares
 }
 
@@ -188,11 +191,12 @@ fn declare(command: &mut Command, config: &AppConfig) {
     }
 }
 
-/// The app's id and its name, which its notifications show, as
+/// The app's id, under which its background tasks are kept, and its name,
+/// which its notifications show, as
 /// `incular::notifications::DeclaredApp` reads them.
 #[must_use]
 pub fn app_variable(config: &AppConfig) -> Option<String> {
-    let declared = config.permissions.notifications.is_some();
+    let declared = config.permissions.notifications.is_some() || config.background.tasks;
     declared.then(|| format!("{} {}", config.id, config.name))
 }
 
