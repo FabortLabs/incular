@@ -79,6 +79,7 @@ pub use dx::motion;
 pub use dx::transition::{TransitionExt, Transitionable};
 mod external_drop;
 mod fade_in_image;
+mod field_binding;
 mod flutter_logo;
 mod flutter_logo_decoration;
 mod focus_keyboard;
@@ -306,6 +307,7 @@ pub use explicit_animations::{
 };
 pub use fade_in_image::{FadeInImage, FadeInImageTransition};
 pub use feedback::Feedback;
+pub use field_binding::{FieldBinding, TextFieldBinding};
 pub use flutter_logo::{FlutterLogo, FlutterLogoLayout, FlutterLogoStyle};
 pub use flutter_logo_decoration::FlutterLogoDecoration;
 #[doc(hidden)]

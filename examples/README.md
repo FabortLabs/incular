@@ -111,6 +111,8 @@ Additional visual feature demos:
 - `cargo run -p incular-async-runtime-example` — Tokio timers,
   component-scoped cancellation, Tokio `spawn_blocking`, UI-thread signal
   completion, and direct Tokio-handle access without networking.
+- `cargo run -p incular-forms-example` — a sign-up form derived from a
+  struct, with a check that asks a server and focus on the first error.
 - `cargo run -p incular-reactive-example` — no-`cx` `Memo`, owner-mounted
   `Effect`, and explicitly dispatched `Action` primitives.
 - `cargo run -p incular-environment-example` — typed logical viewport/DPI,

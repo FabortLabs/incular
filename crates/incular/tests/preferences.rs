@@ -320,3 +320,21 @@ fn settings_opened_inside_a_builder_do_not_subscribe_it() {
     frame(&mut app);
     assert_eq!(builds.get(), 1);
 }
+
+#[derive(TypedForm, Default)]
+struct SignIn {
+    user: String,
+}
+
+#[test]
+fn settings_that_open_when_a_form_is_sent_are_saved() {
+    let (memory, opened) = (Memory::default(), Rc::new(RefCell::new(None)));
+    TypedForm::<SignIn>::default().submit({
+        let (memory, opened) = (memory.clone(), opened.clone());
+        move |_| *opened.borrow_mut() = Some(open(&memory))
+    });
+    let settings = opened.take().expect("the form was sent");
+    settings.volume.set(0.75);
+    settings.flush().expect("saved");
+    assert_eq!(saved(&memory)["volume"], json!(0.75));
+}

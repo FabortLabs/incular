@@ -14,3 +14,5 @@ crate that derives needs `incular` as a dependency under that name.
 
 - `#[derive(Store)]` turns a struct with named fields into shared application
   state with one signal per field. See `Store` in `incular-runtime`.
+- `#[derive(TypedForm)]` turns one into a form with typed values and errors.
+  See `TypedForm` in `incular-runtime`.

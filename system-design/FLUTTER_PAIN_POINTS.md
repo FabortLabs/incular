@@ -51,8 +51,10 @@ is a recommendation: impact first, then how well it fits what exists.
 ## Everyday friction
 
 11. **Forms.** Validation in Flutter is strings and callbacks, and async checks
-    are manual. Derive a form from a struct: typed errors, async validators,
-    dirty tracking and focus on the first error.
+    are manual. Incular has `#[derive(TypedForm)]`, which makes a form of a
+    struct: typed values and errors, checks that wait on a server, unsaved
+    changes, and focus on the first error. Still missing: nested structs and
+    lists of rows, and restoration of a half-filled form.
 12. **Typed routes.** `go_router` needs code generation for typed parameters. A
     derive on an enum can parse and print paths and check them at compile time.
 13. **Layout errors that explain themselves.** "RenderFlex overflowed" and

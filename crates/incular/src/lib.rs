@@ -71,11 +71,11 @@ pub mod scroll {
 /// keeps [`reactive::Effect`] and [`reactive::Action`] distinct from Incular's rendering and
 /// widget types with the same conventional names.
 pub mod reactive {
-    pub use incular_macros::Store;
+    pub use incular_macros::{Store, TypedForm};
     pub use incular_runtime::{
-        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, Preferences,
+        Action, ActionDispatchError, ActionError, ActionState, Effect, Field, Memo, Preferences,
         PreferencesError, Query, QueryCache, QueryError, QueryHandle, QueryPages, QueryState,
-        Store, StoreState,
+        ShowErrors, Store, StoreState, TextValue, TypedForm, TypedFormState,
     };
 }
 
@@ -220,8 +220,9 @@ pub mod prelude {
         NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
         NetworkImageRequest, NetworkImageResponse,
     };
-    /// `#[derive(Store)]`, next to the [`Store`](struct@Store) type.
-    pub use incular_macros::Store;
+    /// `#[derive(Store)]` and `#[derive(TypedForm)]`, next to the
+    /// [`Store`](struct@Store) and [`TypedForm`](struct@TypedForm) types.
+    pub use incular_macros::{Store, TypedForm};
     pub use incular_navigation::{
         BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
         DelegatedTransition, Dialog, GeneralDialog, GeneralDialogError, HeroController,
@@ -308,10 +309,11 @@ pub mod prelude {
         RestorationHandoffError, RestorationMigration, RestorationOwnershipConflict,
         RestorationRelocationError, RestorationStore, RestorationStoreError, RouteFocusOwner,
         RouteFocusState, RouteOutlet, RouteOutletObservers, RouteTaskBinding, Runtime,
-        RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters, Signal, Store, Task,
-        TaskFailure, TaskHandle, TaskScope, UiDispatcher, UndoHistoryController, UndoHistoryState,
-        WindowCommandEnqueueError, WindowDiagnostics, WindowError, WindowFocusSubscription,
-        WindowHandle, WindowOpener, WindowPlacementError, WindowRestorationId,
+        RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters, ShowErrors, Signal, Store, Task,
+        TaskFailure, TaskHandle, TaskScope, TextValue, TypedForm, UiDispatcher,
+        UndoHistoryController, UndoHistoryState, WindowCommandEnqueueError, WindowDiagnostics,
+        WindowError, WindowFocusSubscription, WindowHandle, WindowOpener, WindowPlacementError,
+        WindowRestorationId,
     };
     #[cfg(any(
         feature = "desktop-host",

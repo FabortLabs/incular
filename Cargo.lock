@@ -2626,6 +2626,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-forms-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-gesture-gallery-example"
 version = "0.1.6"
 dependencies = [
