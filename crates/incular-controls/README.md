@@ -28,7 +28,7 @@ use incular::prelude::*;
 use incular_controls::prelude::*;
 
 fn build_ui() -> Widget {
-    ControlThemeScope::new(ControlTheme::dark(), GridColumn::new([
+    ControlThemeScope::new(ControlTheme::dark(), Column::new([
         Button::new("Standard Button").on_click(|| println!("Clicked")),
         PrimaryButton::new("Primary Action").on_click(|| println!("Primary")),
         TextField::new(TextEditingController::new()).placeholder("Type here..."),
