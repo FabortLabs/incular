@@ -45,7 +45,8 @@ fn main() {
 - The system asks the user what to capture. `None` means that they closed the
   dialog, which is not an error.
 - There is no permission to ask for first, and nothing to declare. Only macOS
-  has one, for [a display that the app names](#without-a-dialog).
+  has one, for [a display that the app names](#without-a-dialog) and before
+  version 14.
 - Browsers open the dialog only during a click. Call `start` in the click
   handler, not after an `await`, or it answers `NeedsUserGesture`.
 - `ScreenCapture` can be cloned. Dropping the last one ends the capture.
@@ -139,7 +140,7 @@ pub async fn quick_shot() -> Result<Option<Screenshot>, DeviceError> {
 | --- | --- | --- | --- | --- |
 | Android 8 and later | `MediaProjection` | what the user chooses | no | has none |
 | iOS 16 and later | ReplayKit | only your app | no | has none |
-| macOS | ScreenCaptureKit | what the user chooses; before macOS 14 the main display | yes | yes |
+| macOS 12.3 and later | ScreenCaptureKit | what the user chooses; before macOS 14 the main display | yes | yes |
 | Windows 10 1903 and later | Windows.Graphics.Capture | what the user chooses | yes | yes, from version 2004 |
 | Linux with Wayland | the ScreenCast portal and PipeWire | what the user chooses | no | yes |
 | Linux with X11 | the portal, or X11 itself | what the user chooses, or the main display | yes | yes |
@@ -147,9 +148,16 @@ pub async fn quick_shot() -> Result<Option<Screenshot>, DeviceError> {
 
 - **Android** shows a notification for as long as an app captures the screen.
   The service and the permissions for it are in your app's manifest as soon as
-  the feature is on. One capture runs at a time.
+  the feature is on, and Google Play asks about them in its console. A string
+  resource named `incular_screen_capture` replaces the notification's text. One
+  capture runs at a time.
 - **iPhones** let an app capture only itself, and stop when it leaves the
-  screen. `capabilities().other_apps` says so.
+  screen. `capabilities().other_apps` says so. A new capture right after the
+  last one ended may answer `Busy` for a moment.
+- **macOS** before 12.3 answers `Unsupported`. Before macOS 14 every capture
+  needs the permission.
+- **Windows** may draw a yellow border around what is captured. HDR content is
+  reduced to 8 bits a color.
 - **Browsers** on phones mostly cannot capture. The others want HTTPS or
   `localhost`.
 - Sound is not captured.

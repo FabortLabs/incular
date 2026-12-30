@@ -25,7 +25,7 @@ async fn share() -> Result<(), DeviceError> {
 | Contract | Value |
 | --- | --- |
 | API class | application; items are Beta unless the crate-root contract states otherwise. |
-| Support | Android 8+, iOS 16+ (the app itself), macOS, Windows 10 1903+, Linux (the ScreenCast portal with PipeWire, or X11) and browsers with `getDisplayMedia`. Any other target answers `Unsupported`. |
+| Support | Android 8+, iOS 16+ (the app itself), macOS 12.3+, Windows 10 1903+, Linux (the ScreenCast portal with PipeWire, or X11) and browsers with `getDisplayMedia`. Any other target answers `Unsupported`. |
 | Ownership | Captures the screen, as frames or a screenshot. |
 
 ## What each system does
