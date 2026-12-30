@@ -8,6 +8,7 @@ mod asset_image;
 mod bundled_cache;
 #[cfg(not(all(feature = "gif", feature = "webp")))]
 mod disabled_formats;
+mod encoded_reader;
 mod file_worker;
 #[cfg(feature = "gif")]
 mod gif_animation;
@@ -72,6 +73,7 @@ pub use stream::{
     ImageFrameSubscription, ImageLoadState, ImageStream, ImageStreamCompleter,
 };
 
+use encoded_reader::EncodedReader;
 use incular_core::finite_non_negative;
 use smart_default::SmartDefault;
 use std::{
@@ -1059,7 +1061,7 @@ impl ImageHandle {
         // strict dimensions — so the reader is configured directly instead.
         // Limit rejections are preserved with the known dimensions; nothing
         // is ever retried under weaker settings.
-        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        let mut reader = image::ImageReader::new(EncodedReader::new(bytes))
             .with_guessed_format()
             .map_err(|error| ImageError::Decode(error.to_string()))?;
         reader.limits(Self::decode_policy_limits());
