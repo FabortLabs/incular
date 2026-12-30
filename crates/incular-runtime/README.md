@@ -178,14 +178,19 @@ application default but resolve through the owning `BuildContext`.
 the readers of that field. `T` implements `StoreState` through the facade's
 `#[derive(Store)]`. `Store::provide` publishes the store to a subtree and
 `Store::of` finds the nearest one; replacing the provided store rebuilds its
-readers. The state is dropped with the last clone and provider.
+readers. The state is dropped with the last clone and provider. Stores compare by
+identity, so a store can be a field of another.
 
 `Preferences<T>` is a `Store<T>` for settings. `Preferences::open` loads it
 synchronously from `preferences.json` next to the restoration snapshot, or from
 `localStorage`. A changed field is merged into the stored document after at
 most 250 ms on a short-lived thread, and by the runtime on suspend and shutdown.
 In browsers it is written in the next microtask. Fields another process or
-version saved are kept.
+version saved are kept: `RestorationStore::exclusively` lets processes take turns,
+and `RestorationStore::keep_damaged` copies content that is not JSON before it is
+replaced. A value that does not serialize costs only its own field. Changes are
+saved for as long as a signal of the settings lives, also after the last
+`Preferences` is dropped.
 
 ## Server data
 
