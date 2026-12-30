@@ -28,7 +28,7 @@ class BuildEnvironmentTests(unittest.TestCase):
         target = {"package": "incular-text", "name": "text_layout", "features": []}
         with patch.dict(bench.os.environ, {"CARGO_TARGET_DIR": "shared", "CARGO_TERM_COLOR": "never"}):
             with patch.object(bench.subprocess, "run", side_effect=execute):
-                bench.cargo_bench(target, [], bench.build_env())
+                bench.run_bench(target, [], bench.build_env(), None)
             with patch.object(bench.subprocess, "check_output", side_effect=lambda command, **options:
                               execute(command, **options).stdout):
                 with self.assertRaises(RuntimeError):
@@ -68,7 +68,7 @@ class ConfirmationTests(unittest.TestCase):
                 "allocation": {"allocations": ns} if allocation else {}, "failed": [],
             }
             (self.root / f"{side}.json").write_text(json.dumps(report))
-        with patch.object(bench, "targets", return_value=[target]), \
+        with patch.object(bench, "targets", side_effect=lambda root: [dict(target, directory=root)]), \
              patch.object(subprocess, "check_output", self.build), \
              patch.object(subprocess, "run", self.execute), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -121,6 +121,15 @@ class ConfirmationTests(unittest.TestCase):
         artifact = json.loads((self.root / "confirm/incular-text--text_layout.json").read_text())
         self.assertEqual(len(artifact["passes"]), 4)
         self.assertNotEqual(artifact["sha256"]["base"], artifact["sha256"]["head"])
+
+    def test_confirmation_reuses_the_exact_measured_programs(self):
+        self.args.programs = self.root / "programs"
+        for side in ("base", "head"):
+            program = self.args.programs / side / self.key
+            program.parent.mkdir(parents=True)
+            program.write_text(side)
+        self.assertEqual(self.compare(), 1)
+        self.assertEqual(self.events, [("run", side) for side in ["base", "head", "head", "base"]])
 
     def test_equal_executable_bytes_do_not_exempt_a_runtime_regression(self):
         self.same_binary = True
@@ -188,3 +197,110 @@ class ConfirmationTests(unittest.TestCase):
         self.values = [100, 0]
         self.assertEqual(self.compare(), 1)
         self.assertIn("invalid confirmation result", self.args.summary.read_text(encoding="utf-8"))
+
+
+class PrebuiltTests(unittest.TestCase):
+    def test_suites_partition_all_packages_with_and_without_a_filter(self):
+        targets = [{"package": package, "name": name}
+                   for package in ["incular-widgets", "incular-runtime", "incular-new"]
+                   for name in ["one", "two"]]
+
+        def keys(suite, pattern):
+            args = argparse.Namespace(suite=suite, filter=pattern)
+            return set(dict(bench.selected_targets(Path("."), args)))
+
+        with patch.object(bench, "targets", return_value=targets):
+            for pattern in [None, "one"]:
+                widgets = keys("widgets", pattern)
+                others = keys("other", pattern)
+                self.assertFalse(widgets & others)
+                self.assertEqual(widgets | others, keys("all", pattern))
+                self.assertIn("incular-new/one", others)
+                self.assertIn("incular-runtime/one", widgets)
+                self.assertEqual(len(widgets | others), 3 if pattern else 6)
+
+    def test_base_replays_head_case_filter_even_when_more_targets_exist(self):
+        key = "incular-rendering/flatten"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = root / "head.json"
+            report.write_text(json.dumps({"targets": [key], "case_filters": {key: "^[a-f]"}}))
+            targets = [{"package": "incular-rendering", "name": name, "kind": "timing", "directory": root}
+                       for name in ["flatten", "base_only"]]
+            argv = ["bench.py", "run", "--root", temp, "--out", temp, "--label", "base",
+                    "--targets-of", str(report), "--programs", temp]
+            with (patch.object(bench, "ROOT", root), patch.object(bench, "targets", return_value=targets),
+                  patch.object(bench, "environment", return_value={}), patch.object(bench.sys, "stdout"),
+                  patch.object(bench.sys, "argv", argv), patch.object(bench, "run_bench") as execute):
+                execute.return_value = subprocess.CompletedProcess([], 0, stdout="")
+                self.assertEqual(bench.main(), 0)
+            self.assertEqual(execute.call_count, 1)
+            self.assertEqual(execute.call_args.args[1][-1], "^[a-f]")
+            self.assertEqual(execute.call_args.args[3], root / "base" / key)
+            data = json.loads((root / "base.json").read_text())
+            self.assertEqual(data["targets"], [key])
+            self.assertEqual(data["case_filters"], {key: "^[a-f]"})
+
+    def test_shards_cover_each_case_once_including_future_and_removed_names(self):
+        flat = "incular-rendering/flatten"
+        other = "new-crate/some_bench"
+        for count in [1, 4, 8]:
+            groups = [bench.shard([other, flat], f"{i + 1}/{count}") for i in range(count)]
+            self.assertEqual(sum(other in group for group in groups), 1)
+            for name in ["anchored/item", "flatten/scroll", "repaints/40", "new", "2", "Δ"]:
+                matches = [group[flat] for group in groups if flat in group
+                           and (not group[flat] or re.search(group[flat], name))]
+                self.assertEqual(len(matches), 1, (count, name))
+
+    def test_group_by_crate_and_features_and_preserve_other_base_targets(self):
+        targets = [
+            {"package": "pkg", "name": "one", "features": []},
+            {"package": "pkg", "name": "broken", "features": []},
+            {"package": "pkg", "name": "extra", "features": ["opt"]},
+            {"package": "second", "name": "one", "features": []},
+        ]
+        builds = []
+
+        def compile_group(root, group):
+            names = [t["name"] for t in group]
+            builds.append(names)
+            if "broken" in names:
+                raise subprocess.CalledProcessError(1, "cargo")
+            return {n: (root / "source", root) for n in names}
+
+        with (tempfile.TemporaryDirectory() as temp,
+              patch.object(bench, "targets", return_value=targets),
+              patch.object(bench, "compile_benches", compile_group)):
+            root = Path(temp)
+            (root / "source").write_bytes(b"program")
+            args = argparse.Namespace(root=root, out=root / "head", filter=None, allow_failed_targets=False)
+            with self.assertRaises(subprocess.CalledProcessError):
+                bench.build(args)
+            builds.clear()
+            args.allow_failed_targets = True
+            args.out = root / "base"
+            self.assertEqual(bench.build(args), 0)
+            self.assertEqual(builds, [["one", "broken"], ["one"], ["broken"], ["extra"], ["one"]])
+            self.assertTrue((args.out / "pkg/broken.failed").exists())
+            for key in ["pkg/one", "pkg/extra", "second/one"]:
+                self.assertEqual((args.out / key).read_bytes(), b"program")
+            # A previous build's failure marker must never mask a new executable.
+            with self.assertRaises(ValueError):
+                bench.build(args)
+
+    def test_prebuilt_program_uses_cargo_working_directory_and_arguments(self):
+        target = {"directory": Path("crates/foo")}
+        with patch.object(bench.subprocess, "run") as execute:
+            bench.run_bench(target, ["--save-baseline", "head"], {}, Path("/tmp/foo"))
+            self.assertEqual(execute.call_args.args[0], ["/tmp/foo", "--bench", "--save-baseline", "head"])
+            self.assertEqual(execute.call_args.kwargs["cwd"], target["directory"])
+
+    def test_missing_program_is_not_a_successful_base_run(self):
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(temp)
+            target = {"package": "p", "name": "absent", "directory": root, "kind": "allocation"}
+            args = argparse.Namespace(root=root, out=root, label="base", programs=root, filter=None)
+            with (patch.object(bench, "ROOT", root), patch.object(bench, "environment", return_value={}),
+                  patch.object(bench, "targets", return_value=[target]), self.assertRaises(FileNotFoundError)):
+                bench.run(args)
+            self.assertFalse((root / "base.json").exists())

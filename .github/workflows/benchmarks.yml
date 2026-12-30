@@ -6,11 +6,9 @@ name: Benchmarks
 # measured back to back on one machine cancels most of the noise of shared
 # hosted runners; comparing against numbers stored from other runs would not.
 #
-# The targets are split into four shards of about equal length (balanced by
-# benchmarks/ci-target-seconds.json), each measured on its own runner. Every
-# shard still runs head and base of its own targets back to back on one
-# machine, so the pairing above holds; the job "Benchmarks (Linux)" passes
-# only when every shard does.
+# Compile each target once per revision. The measurement jobs run both revisions
+# on the same runner, including all confirmation passes. Weights in
+# benchmarks/ci-target-seconds.json balance the time spent measuring.
 #
 # Compared with: the previous head of the branch for a push, the base branch
 # for a pull request, or the `base` input for a manual run. The job fails
@@ -51,92 +49,157 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Each checkout builds into its own target directory: Cargo would take
-  # crates the head build compiled for current ones of the base.
   CARGO_TERM_COLOR: always
 
 jobs:
-  shard:
-    name: Benchmarks (Linux, ${{ matrix.shard }}/4)
+  build:
+    name: Compile benchmarks (${{ matrix.side }}, ${{ matrix.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        side: [head, base]
+        suite: &suites ${{ fromJSON(inputs.filter && '["all"]' || '["widgets","other"]') }}
+    env:
+      SIDE: ${{ matrix.side }}
+      SUITE: ${{ matrix.suite }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - &python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
       - name: Test benchmark comparisons
-        if: matrix.shard == 1
+        if: matrix.side == 'head'
         run: python -m unittest discover -s scripts -p test_bench.py
-      - name: Linux native dependencies
+      - &dependencies
+        name: Linux native dependencies
         run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers
-      - name: Install Rust
+      - &rust
+        name: Install Rust
         run: rustup toolchain install stable --profile minimal
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: benchmarks-${{ matrix.shard }}
-      - name: Choose the base commit
-        id: base
+      - name: Select the revision and keep the benchmark driver from the head
         env:
           INPUT_BASE: ${{ github.event.inputs.base }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
+          cp scripts/bench.py "$RUNNER_TEMP/bench.py"
+          if [ "$SIDE" = head ]; then exit 0; fi
           base="${INPUT_BASE:-${PR_BASE:-$PUSH_BEFORE}}"
           if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] \
               || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base=HEAD^
           fi
           sha=$(git rev-parse "$base^{commit}")
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Comparing $(git rev-parse --short HEAD) with $(git rev-parse --short "$sha")"
-          git worktree add --detach "$RUNNER_TEMP/base" "$sha"
+          # These are separate runners. Use the same absolute build path
+          # on both, since GitHub includes paths in the cache version.
+          git checkout --detach "$sha"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: benchmarks-${{ matrix.suite }}
+          save-if: ${{ github.event_name != 'pull_request' && matrix.side == 'head' }}
+      - name: Compile the selected targets
+        env:
+          FILTER: ${{ inputs.filter }}
+        run: |
+          options=()
+          if [ "$SIDE" = base ]; then
+            options+=(--allow-failed-targets)
+          fi
+          out="$RUNNER_TEMP/programs/$SIDE"
+          python "$RUNNER_TEMP/bench.py" build --suite "$SUITE" --root "$GITHUB_WORKSPACE" --out "$out" "${options[@]}" ${FILTER:+--filter "$FILTER"}
+          git rev-parse HEAD > "$out/revision"
+          rustc -vV > "$out/compiler"
+      - name: Pack executables with permissions
+        run: tar -C "$RUNNER_TEMP/programs" -I 'zstd --long=27 -T0 -3' -cf "$RUNNER_TEMP/$SIDE.tar.zst" "$SIDE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-programs-${{ matrix.suite }}-${{ matrix.side }}
+          path: ${{ runner.temp }}/${{ matrix.side }}.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  shard:
+    name: Benchmarks (Linux, ${{ matrix.suite }}, ${{ matrix.shard }})
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # Avoid provisioning eight machines to time a filtered manual run.
+        suite: *suites
+        shard: ${{ fromJSON(inputs.filter && '[1]' || '[1,2,3,4]') }}
+    steps:
+      - *checkout
+      - *python
+      - *dependencies
+      - *rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: benchmark-programs-${{ matrix.suite }}-*
+          path: ${{ runner.temp }}/programs
+          merge-multiple: true
+      - name: Restore both programs and their working directories
+        run: |
+          dir="$RUNNER_TEMP/programs"
+          for side in head base; do
+            tar -C "$dir" --zstd -xf "$dir/$side.tar.zst"
+          done
+          cmp "$dir/head/compiler" "$dir/base/compiler"
+          test "$(cat "$dir/head/revision")" = "$(git rev-parse HEAD)"
+          git worktree add --detach "$RUNNER_TEMP/base" "$(cat "$dir/base/revision")"
       - name: Benchmark the head commit
-        run: python scripts/bench.py run --label head --out bench-results --shard "$SHARD/4" ${FILTER:+--filter "$FILTER"}
+        run: python scripts/bench.py run --suite "$SUITE" --programs "$RUNNER_TEMP/programs" --label head --out bench-results --shard "$SHARD" ${FILTER:+--filter "$FILTER"}
         env:
           FILTER: ${{ github.event.inputs.filter }}
-          SHARD: ${{ matrix.shard }}
+          SUITE: ${{ matrix.suite }}
+          SHARD: ${{ matrix.shard }}/${{ inputs.filter && 1 || 4 }}
       - name: Benchmark the base commit
         # The base may predate a benchmark or fail to build one; compare
         # reports what is missing rather than stopping here.
         # It measures exactly the targets the head did, so both sides of a
         # shard cover the same set even when the base has other targets.
-        continue-on-error: true
-        run: python scripts/bench.py run --label base --out bench-results --root "$RUNNER_TEMP/base" --targets-of bench-results/head.json
+        run: |
+          python scripts/bench.py run --programs "$RUNNER_TEMP/programs" --label base --out bench-results \
+            --root "$RUNNER_TEMP/base" --targets-of bench-results/head.json || test -s bench-results/base.json
       - name: Compare
         # Recheck flagged timings in both orders, with no intervening builds.
         # A missing or failed confirmation must not clear a slowdown.
-        run: python scripts/bench.py compare bench-results/base.json bench-results/head.json --threshold "${THRESHOLD:-10}" --summary "$GITHUB_STEP_SUMMARY" --confirm-base "$RUNNER_TEMP/base"
+        run: python scripts/bench.py compare bench-results/base.json bench-results/head.json --threshold "${THRESHOLD:-10}" --summary "$GITHUB_STEP_SUMMARY" --confirm-base "$RUNNER_TEMP/base" --programs "$RUNNER_TEMP/programs"
         env:
           THRESHOLD: ${{ github.event.inputs.threshold }}
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: benchmarks-${{ github.sha }}-${{ matrix.shard }}
+          name: benchmarks-${{ github.sha }}-${{ matrix.suite }}-${{ matrix.shard }}
           path: |
             bench-results/*.json
             bench-results/confirm/*.json
           if-no-files-found: ignore
 
   benchmarks:
-    # One stable check name for the four shards.
+    # One stable check name for the build and all measurements.
     name: Benchmarks (Linux)
-    needs: shard
+    needs: [build, shard]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Every shard passed
         env:
+          BUILD: ${{ needs.build.result }}
           RESULT: ${{ needs.shard.result }}
         run: |
           echo "Shards: $RESULT"
-          [ "$RESULT" = success ]
+          [ "$BUILD" = success ] && [ "$RESULT" = success ]
