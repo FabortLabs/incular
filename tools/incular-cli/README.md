@@ -167,10 +167,11 @@ included, and the app registers them under the family before its first frame.
 
 Every package has them in a directory named `incular_assets`. `cargo incular
 build` prints the program in `target/incular/<binary>/desktop`, which holds both;
-an app without files is still just the program Cargo built. A macOS `.app` has them
-in `Contents/Resources`.
-`cargo incular assets --out dist` makes `dist/incular_assets` for a page with
-`<meta name="incular-assets" content="incular_assets/">`.
+an app without files is still just the program Cargo built. Installers have the
+directory beside the program too, and a macOS `.app` in `Contents/Resources`.
+In a site its name ends with a digest of the files, and the page names it.
+`cargo incular assets --out dist` makes `dist/incular_assets` for a page of your
+own with `<meta name="incular-assets" content="incular_assets/">`.
 
 ### Permissions
 
@@ -356,16 +357,18 @@ needs neither.
   build installs the `wasm-bindgen` version of the app's `Cargo.lock` with
   `cargo install`, in Cargo's home directory, unless that version is on `PATH`.
 - `build web` writes `target/incular/<binary>/web`: `index.html`, a script and
-  the `.wasm` module. Copy it to any static web server. The script's and the
-  module's names change with every version, so browsers can keep them for good
-  and need to ask only for `index.html` again.
+  the `.wasm` module. Copy it to any static web server. The names of the
+  script, the module and the directory with the app's files change with every
+  version, so browsers can keep them for good and need to ask only for
+  `index.html` again.
 - Ship `--dist`, the smallest build. `--release` and `--dist` also run
   [Binaryen](https://github.com/WebAssembly/binaryen)'s `wasm-opt` when it is on
   `PATH`. Let the server compress the files. Debug builds are large and slow.
 - `run web` serves the site at `http://localhost:8080`, to this computer only,
   and shows the page's console and errors in the terminal.
 - `hot-run web` builds again and reloads the page when a source, a local crate,
-  `Incular.toml` or a file in `platform/web` changes. The app starts over, with
+  `Incular.toml`, a file that ships with the app or one in `platform/web`
+  changes. The app starts over, with
   what it restores from the browser's storage. When a build fails, the page
   stays as it is.
 - `run web --screenshot shot.png` uses a headless Chrome, Chromium or Edge, from

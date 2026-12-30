@@ -102,12 +102,13 @@ only in case, which some systems can't store.
 | `cargo incular build` | A directory in `target/incular` with the program and `incular_assets/`; keep them together |
 | `cargo incular build android` | In the APK or app bundle; fonts are mapped from it, not copied |
 | `cargo incular build ios` | In the `.app` bundle |
-| Web | See below |
+| `cargo incular build web` | In the site, in a directory named after their contents, so that a browser never mixes two versions |
+| `cargo incular package` | In the [installer](/docs/api/platform/packaging) and the app it installs |
 
-An installer can also put `incular_assets/` in `Contents/Resources` of a macOS
-app bundle, or in `share/<program>` beside a Linux `bin`.
-
-For the web, copy the files next to the page and name their directory in it:
+An installer you make yourself can also put `incular_assets/` in
+`Contents/Resources` of a macOS app bundle, or in `share/<program>` beside a
+Linux `bin`. For a page you make without `cargo incular build web`, copy the
+files next to it and name their directory:
 
 ```text
 cargo incular assets --out dist
@@ -117,8 +118,9 @@ cargo incular assets --out dist
 <meta name="incular-assets" content="incular_assets/">
 ```
 
-The fonts load before the first frame, so text never changes its look. The
-other files load when the app asks for them.
+In a browser the fonts load before the first frame, so text never changes its
+look. The other files load when the app asks for them. `cargo incular hot-run
+web` reloads the page when a file changes or a new one appears.
 
 Related: [Image providers](/docs/api/content/image-providers),
 [Fonts](/docs/api/content/fonts), [Web](/docs/api/platform/web).
