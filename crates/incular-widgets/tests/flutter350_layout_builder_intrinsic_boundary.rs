@@ -44,7 +44,7 @@ fn mounted_intrinsic_width_rejects_speculative_layout_builder_execution_even_ins
         };
         tree.mount(Center::new(IntrinsicWidth::new(child)).into())
             .unwrap();
-        let error = tree.layout(bounds()).unwrap_err();
+        let error = tree.layout(bounds()).unwrap_err().into_cause();
         assert!(matches!(error, TreeError::LayoutDiagnostics(_)));
         assert_eq!(
             error.to_string(),
@@ -123,7 +123,7 @@ fn participating_stack_children_cannot_run_a_layout_builder_speculatively() {
         let mut tree = WidgetTree::new();
         tree.mount(Center::new(IntrinsicWidth::new(stack_fixture(indexed, dynamic))).into())
             .unwrap();
-        let error = tree.layout(bounds()).unwrap_err();
+        let error = tree.layout(bounds()).unwrap_err().into_cause();
         assert_eq!(
             error.to_string(),
             format!("{INTRINSIC}\n{INTRINSIC_REASON}")
@@ -168,7 +168,10 @@ fn intrinsic_overflow_bar_height_never_executes_a_layout_builder_to_find_the_wra
     let bar = OverflowBar::new([builder(&calls)]).text_direction(TextDirection::Ltr);
     let mut tree = WidgetTree::new();
     tree.mount(IntrinsicHeight::new(bar).into()).unwrap();
-    let error = tree.layout(Constraints::at_most(100., 100.)).unwrap_err();
+    let error = tree
+        .layout(Constraints::at_most(100., 100.))
+        .unwrap_err()
+        .into_cause();
     assert_eq!(
         error.to_string(),
         format!("{INTRINSIC}\n{INTRINSIC_REASON}")
@@ -185,7 +188,7 @@ fn fitted_box_must_not_execute_a_layout_builder_during_an_intrinsic_probe() {
     let mut tree = WidgetTree::new();
     tree.mount(Center::new(IntrinsicWidth::new(FittedBox::new(builder(&calls)))).into())
         .unwrap();
-    let error = tree.layout(bounds()).unwrap_err();
+    let error = tree.layout(bounds()).unwrap_err().into_cause();
     assert_eq!(
         error.to_string(),
         format!("{INTRINSIC}\n{INTRINSIC_REASON}")

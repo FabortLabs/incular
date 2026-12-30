@@ -51,9 +51,34 @@ default = ["jpeg", "webp", "gif"]
 jpeg = ["image/jpeg", "dep:jpeg-decoder"]
 webp = ["image/webp", "dep:image-webp"]
 gif = ["image/gif", "dep:gif"]
+# `NetworkImage::new` and the shared loader: HTTPS and a disk cache natively,
+# `fetch` in browsers.
+network = [
+    "dep:incular-platform",
+    "dep:js-sys",
+    "dep:sha2",
+    "dep:ureq",
+    "dep:url",
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:web-sys",
+]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1.53", default-features = false, features = ["sync"] }
+incular-platform = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+ureq = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = [
+    "AbortController", "AbortSignal", "Headers", "ReadableStream", "ReadableStreamDefaultReader",
+    "Request", "RequestInit", "Response", "Window",
+] }
 
 [dev-dependencies]
 criterion = { workspace = true }

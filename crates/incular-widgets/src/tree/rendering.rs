@@ -225,7 +225,11 @@ pub(super) fn carry_replaced_transition(old: &RenderKind, new: &RenderKind) {
                 .map_or(*old_alpha, OpacityController::opacity);
             if replaced && (current_alpha - new_alpha).abs() > f32::EPSILON {
                 new_controller.set_opacity(current_alpha);
-                new_controller.animate_to(*new_alpha, REPLACED_TRANSITION, Instant::now());
+                new_controller.animate_to(
+                    *new_alpha,
+                    REPLACED_TRANSITION,
+                    incular_core::time::now(),
+                );
             }
         }
         (
@@ -240,7 +244,11 @@ pub(super) fn carry_replaced_transition(old: &RenderKind, new: &RenderKind) {
             let new_offset = new_controller.offset();
             if old_offset != new_offset {
                 new_controller.set_offset(old_offset);
-                new_controller.animate_to(new_offset, REPLACED_TRANSITION, Instant::now());
+                new_controller.animate_to(
+                    new_offset,
+                    REPLACED_TRANSITION,
+                    incular_core::time::now(),
+                );
             }
         }
         (
@@ -257,7 +265,11 @@ pub(super) fn carry_replaced_transition(old: &RenderKind, new: &RenderKind) {
             let new_scale = new_controller.scale();
             if (old_scale - new_scale).abs() > f32::EPSILON {
                 new_controller.set_scale(old_scale);
-                new_controller.animate_to(new_scale, REPLACED_TRANSITION, Instant::now());
+                new_controller.animate_to(
+                    new_scale,
+                    REPLACED_TRANSITION,
+                    incular_core::time::now(),
+                );
             }
         }
         (
@@ -274,7 +286,11 @@ pub(super) fn carry_replaced_transition(old: &RenderKind, new: &RenderKind) {
             let new_radians = new_controller.radians();
             if (old_radians - new_radians).abs() > f32::EPSILON {
                 new_controller.set_radians(old_radians);
-                new_controller.animate_to(new_radians, REPLACED_TRANSITION, Instant::now());
+                new_controller.animate_to(
+                    new_radians,
+                    REPLACED_TRANSITION,
+                    incular_core::time::now(),
+                );
             }
         }
         _ => {}

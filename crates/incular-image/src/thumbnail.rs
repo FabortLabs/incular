@@ -4,9 +4,11 @@
 #[cfg(feature = "jpeg")]
 use jpeg_decoder::{Decoder, PixelFormat};
 
+use image::metadata::Orientation;
+
 use crate::{
     DecodedImage, ImageConfiguration, ImageError, ImageHandle, ImageResizeOptions, ImageSource,
-    MAX_DECODE_OUTPUT_BYTES, resize,
+    MAX_DECODE_OUTPUT_BYTES, encoded_reader::EncodedReader, resize,
 };
 
 impl ImageHandle {
@@ -187,7 +189,7 @@ pub(super) fn sample_native(
 // fallback before pixel decode. Once rows start, errors are terminal.
 fn png_rows(bytes: &[u8], options: ImageResizeOptions) -> Option<Result<DecodedImage, ImageError>> {
     let mut decoder = png::Decoder::new_with_limits(
-        std::io::Cursor::new(bytes),
+        EncodedReader::new(bytes),
         png::Limits {
             bytes: MAX_DECODE_OUTPUT_BYTES as usize,
         },
@@ -201,6 +203,12 @@ fn png_rows(bytes: &[u8], options: ImageResizeOptions) -> Option<Result<DecodedI
     }
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().ok()?;
+    let exif = reader.info().exif_metadata.as_deref();
+    let orientation = exif.and_then(Orientation::from_exif_chunk);
+    if orientation.is_some_and(|orientation| orientation != Orientation::NoTransforms) {
+        // The normal decoder turns it.
+        return None;
+    }
     if reader.info().animation_control.is_some() || reader.info().frame_control.is_some() {
         return None;
     }
@@ -269,7 +277,7 @@ fn png_rows(bytes: &[u8], options: ImageResizeOptions) -> Option<Result<DecodedI
 fn gif_rows(bytes: &[u8], options: ImageResizeOptions) -> Option<Result<DecodedImage, ImageError>> {
     let mut decoder = gif::DecodeOptions::new();
     decoder.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = decoder.read_info(bytes).ok()?;
+    let mut reader = decoder.read_info(EncodedReader::new(bytes)).ok()?;
     let original = (u32::from(reader.width()), u32::from(reader.height()));
     let target = reduced_target(original, options)?;
     let frame = reader.next_frame_info().ok()??;

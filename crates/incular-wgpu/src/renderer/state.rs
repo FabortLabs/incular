@@ -2,7 +2,7 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::resources::NativeGpuSurface;
-use crate::surface::configure_surface;
+use crate::surface::{configure_new_surface, configure_surface};
 use incular_core::fast_hash::FastHashMap;
 use std::collections::HashSet;
 #[cfg(feature = "gpu-profiling")]
@@ -30,6 +30,7 @@ pub struct WgpuRenderer {
     pub(super) profiler_frames: VecDeque<u64>,
     pub(super) latest_gpu_timing: Option<GpuFrameTimings>,
     pub(super) capture_requested: bool,
+    pub(super) present_gate: Option<Arc<crate::PresentGate>>,
     /// The scene (and scale) the surface currently shows, while its
     /// contents are known to be intact. A frame asking for the same scene
     /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
@@ -62,6 +63,7 @@ pub struct WgpuRenderer {
     pub(super) image_tables: FastHashMap<crate::image_tables::ImageTable, wgpu::BindGroup>,
     pub(super) image_pipeline: DeferredPipeline,
     pub(super) filtered_image_pipeline: DeferredPipeline,
+    pub(super) yuv_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
     pub(super) square_rect_pipeline: DeferredPipeline,
     pub(super) solid_rounded_rect_pipeline: DeferredPipeline,
@@ -74,7 +76,10 @@ pub struct WgpuRenderer {
     pub(super) erase_alpha_path_pipeline: DeferredPipeline,
     pub(super) dst_atop_rgb_path_pipeline: DeferredPipeline,
     pub(super) add_alpha_path_pipeline: DeferredPipeline,
-    pub(super) covered_path_blend_pipelines: [DeferredPipeline; 4],
+    pub(super) src_out_rgb_path_pipeline: DeferredPipeline,
+    pub(super) src_out_alpha_path_pipeline: DeferredPipeline,
+    pub(super) covered_path_blend_pipelines:
+        [DeferredPipeline; crate::pipelines::COVERED_PATH_BLEND_MODES.len()],
     pub(super) convex_path_pipeline: DeferredPipeline,
     pub(super) composite_pipeline: DeferredPipeline,
     pub(super) straight_alpha_present_pipeline: DeferredPipeline,
@@ -342,9 +347,7 @@ impl WgpuRenderer {
             background_color,
         );
         if !size.is_zero() {
-            configure_surface(&surface, &device, &config);
-            #[cfg(incular_d3d11)]
-            surface.check_configuration()?;
+            configure_new_surface(&surface, &device, &config)?;
         }
         // Device-level resources (layouts, samplers, unit quad, gradient LUT,
         // and deferred pipelines) are shared by all windows on a target format.
@@ -384,7 +387,20 @@ impl WgpuRenderer {
     /// Creates an offscreen-only renderer for retained layer images. It
     /// does not open a native window or configure a swapchain.
     pub async fn new_headless() -> Result<Self, RendererError> {
-        Self::new_headless_with_shared(SharedGpuContext::new_headless().await?).await
+        Self::new_headless_with_shared(SharedGpuContext::new_headless(false).await?).await
+    }
+
+    /// [`Self::new_headless`] on the renderer that draws with the CPU: WARP
+    /// on Windows and Mesa's lavapipe on Linux. Its pictures do not depend on
+    /// the machine's GPU. Where the system has none, as on macOS, this uses
+    /// the GPU.
+    ///
+    /// Every system's own text looks a little different, so `hinting` says
+    /// which one's to draw.
+    pub async fn new_headless_software(hinting: GlyphHinting) -> Result<Self, RendererError> {
+        let shared = SharedGpuContext::new_headless(true).await?;
+        shared.set_glyph_hinting(hinting);
+        Self::new_headless_with_shared(shared).await
     }
 
     /// Creates an offscreen renderer sharing a device and its caches with
@@ -496,6 +512,7 @@ impl WgpuRenderer {
             tiles: super::tile_raster::TileRaster::new(&device, &shared.inner.adapter),
             view_charge: shared.register_view(),
             renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
+            present_gate: None,
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
             shared,
             window_gpu: WindowGpuState {
@@ -539,6 +556,7 @@ impl WgpuRenderer {
             image_tables: FastHashMap::default(),
             image_pipeline: pipelines.image_pipeline.clone(),
             filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
+            yuv_image_pipeline: pipelines.yuv_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
             square_rect_pipeline: pipelines.square_rect_pipeline.clone(),
             solid_rounded_rect_pipeline: pipelines.solid_rounded_rect_pipeline.clone(),
@@ -551,6 +569,8 @@ impl WgpuRenderer {
             erase_alpha_path_pipeline: pipelines.erase_alpha_path_pipeline.clone(),
             dst_atop_rgb_path_pipeline: pipelines.dst_atop_rgb_path_pipeline.clone(),
             add_alpha_path_pipeline: pipelines.add_alpha_path_pipeline.clone(),
+            src_out_rgb_path_pipeline: pipelines.src_out_rgb_path_pipeline.clone(),
+            src_out_alpha_path_pipeline: pipelines.src_out_alpha_path_pipeline.clone(),
             covered_path_blend_pipelines: pipelines.covered_path_blend_pipelines.clone(),
             convex_path_pipeline: pipelines.convex_path_pipeline.clone(),
             composite_pipeline: pipelines.composite_pipeline.clone(),
@@ -743,6 +763,7 @@ impl WgpuRenderer {
             + u64::from(self.snapped_clear_text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created())
             + u64::from(self.filtered_image_pipeline.is_created())
+            + u64::from(self.yuv_image_pipeline.is_created())
             + u64::from(
                 self.table_pipeline
                     .as_ref()

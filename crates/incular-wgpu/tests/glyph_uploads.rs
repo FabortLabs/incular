@@ -1,7 +1,9 @@
 #![cfg(not(incular_d3d11))] // Exercises the WGPU mapped-buffer staging implementation.
 //! Real-GPU readback of the production upload batch, including sparse writes,
 //! page replacement, padding, automatic budget flush and warm no-op behavior.
+use incular_tests::alloc::LIVE;
 use incular_wgpu::{AtlasEntry, GLYPH_ATLAS_PADDING, GlyphAtlasClass};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 #[path = "../src/glyph_uploads.rs"]
@@ -127,17 +129,23 @@ fn sparse_uploads_preserve_neighbors_and_zero_padding_across_page_generations() 
         &queue,
         old.clone(),
         entry(1, 1, 3, 2),
-        &[10, 20, 30, 40, 50, 60],
+        vec![10, 20, 30, 40, 50, 60],
     );
     uploads.push(
         &device,
         &queue,
         replacement.clone(),
         entry(1, 1, 3, 2),
-        &[101, 102, 103, 104, 105, 106],
+        vec![101, 102, 103, 104, 105, 106],
     );
     assert!(uploads.flush(&device, &queue));
-    uploads.push(&device, &queue, old.clone(), entry(20, 15, 2, 1), &[7, 8]);
+    uploads.push(
+        &device,
+        &queue,
+        old.clone(),
+        entry(20, 15, 2, 1),
+        vec![7, 8],
+    );
     assert!(uploads.flush(&device, &queue));
     assert!(!uploads.flush(&device, &queue));
     assert_eq!(pixel(&device, &queue, &old, 3, 2), 60);
@@ -162,7 +170,7 @@ fn upload_budget_flushes_automatically_and_subsequent_copies_remain_ordered() {
             &queue,
             target.clone(),
             entry(1, 1, 1022, 1022),
-            &vec![value; 1022 * 1022],
+            vec![value; 1022 * 1022],
         );
     }
     assert!(
@@ -170,7 +178,7 @@ fn upload_budget_flushes_automatically_and_subsequent_copies_remain_ordered() {
         "budget must already have flushed"
     );
     assert_eq!(pixel(&device, &queue, &target, 512, 512), 4);
-    uploads.push(&device, &queue, target.clone(), entry(1, 1, 1, 1), &[99]);
+    uploads.push(&device, &queue, target.clone(), entry(1, 1, 1, 1), vec![99]);
     assert!(uploads.flush(&device, &queue));
     assert_eq!(pixel(&device, &queue, &target, 1, 1), 99);
     assert_eq!(pixel(&device, &queue, &target, 512, 512), 4);
@@ -188,7 +196,7 @@ fn shelf_neighbors_share_one_copy_without_clobbering_earlier_glyphs() {
         &queue,
         target.clone(),
         entry(1, 1, 3, 2),
-        &[1, 2, 3, 4, 5, 6],
+        vec![1, 2, 3, 4, 5, 6],
     );
     assert!(uploads.flush(&device, &queue));
     // Two glyphs allocated after it on the same shelf, with different heights:
@@ -198,14 +206,14 @@ fn shelf_neighbors_share_one_copy_without_clobbering_earlier_glyphs() {
         &queue,
         target.clone(),
         entry(6, 1, 2, 3),
-        &[11, 12, 13, 14, 15, 16],
+        vec![11, 12, 13, 14, 15, 16],
     );
     uploads.push(
         &device,
         &queue,
         target.clone(),
         entry(10, 1, 2, 1),
-        &[21, 22],
+        vec![21, 22],
     );
     assert!(uploads.flush(&device, &queue));
     assert_eq!(
@@ -223,4 +231,31 @@ fn shelf_neighbors_share_one_copy_without_clobbering_earlier_glyphs() {
             "padding at {x},{y}"
         );
     }
+}
+
+#[test]
+fn a_batch_keeps_the_masks_it_is_given_instead_of_copying_them() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let page = texture(&device);
+    let masks: Vec<Vec<u8>> = (0..60).map(|shade| vec![shade + 1; 100 * 100]).collect();
+    let mut uploads = glyph_uploads::GlyphUploads::default();
+    let before = LIVE.load(Relaxed);
+    for (index, mask) in masks.into_iter().enumerate() {
+        let (column, row) = (index as u16 % 10, index as u16 / 10);
+        let place = entry(1 + column * 102, 1 + row * 102, 100, 100);
+        uploads.push(&device, &queue, page.clone(), place, mask);
+    }
+    let grown = LIVE.load(Relaxed) - before;
+    assert!(grown < 100 * 100, "600000 bytes of masks took {grown} more");
+    assert!(uploads.flush(&device, &queue));
+    assert!(LIVE.load(Relaxed) <= before, "the masks outlived the flush");
+    assert_eq!(pixel(&device, &queue, &page, 1, 1), 1);
+    assert_eq!(pixel(&device, &queue, &page, 9 * 102 + 100, 1), 10);
+    assert_eq!(
+        pixel(&device, &queue, &page, 9 * 102 + 100, 6 * 102 - 2),
+        60
+    );
+    assert_eq!(pixel(&device, &queue, &page, 101, 1), 0);
 }

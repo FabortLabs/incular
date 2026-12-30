@@ -245,6 +245,7 @@ impl RetainedState for SharedAppDataState {
 }
 
 impl From<SharedAppData> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SharedAppData) -> Self {
         Widget::mount_scoped_builder(
             |_| SharedAppDataState(Rc::new(SharedAppDataStore::default())),
@@ -416,6 +417,7 @@ impl<M: InheritedModelData> InheritedModel<M> {
 }
 
 impl<M: InheritedModelData> From<InheritedModel<M>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: InheritedModel<M>) -> Self {
         Widget::mount_scoped_builder(
             |_| {
@@ -506,6 +508,7 @@ impl<N: Clone + 'static> InheritedNotifier<N> {
 }
 
 impl<N: Clone + 'static> From<InheritedNotifier<N>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: InheritedNotifier<N>) -> Self {
         let child = if let Some(notifier) = value.notifier.clone() {
             // Keep the earlier direct typed environment lookup available.

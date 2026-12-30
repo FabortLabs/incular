@@ -4,8 +4,8 @@ use std::rc::Rc;
 use super::Dialog;
 use incular_controls::current_control_theme;
 use incular_core::Color;
-use incular_widgets::internal::ActionSurface;
-use incular_widgets::{Container, OverlayPortal, Positioned, SizedBox, Stack, Widget};
+use incular_widgets::internal::Modal;
+use incular_widgets::{SizedBox, Widget};
 
 /// A retained, local dialog presentation handle.
 ///
@@ -80,37 +80,22 @@ impl DialogHandle {
         set_open_cells(&self.open, &self.revision, open);
     }
 
-    fn build_overlay(&self, context: &incular_widgets::BuildContext<'_>) -> Widget {
-        let open = Rc::clone(&self.open);
-        let revision = Rc::clone(&self.revision);
-        let barrier = ActionSurface::with_child(Container::new().color(self.barrier_color))
-            .color(Color::TRANSPARENT)
-            .hover_color(Color::TRANSPARENT)
-            .pressed_color(Color::TRANSPARENT)
-            .focused_color(Color::TRANSPARENT)
-            .enabled(self.barrier_dismissible)
-            .focusable_when_disabled(false);
-        let barrier = if self.barrier_dismissible {
-            barrier.on_click(move || set_open_cells(&open, &revision, false))
-        } else {
-            barrier
-        };
-        let barrier: Widget = Positioned::fill(barrier).into();
-        Stack::new([barrier, self.dialog.build(&current_control_theme(context))]).into()
-    }
-
     /// Presents the dialog over `child` when this handle is open.
     #[must_use]
     pub fn present(&self, child: impl Into<Widget>) -> Widget {
         let child = child.into();
         let handle = self.clone();
         Widget::stateful_builder(self.revision.clone(), move |context| {
-            let portal = OverlayPortal::new(child.clone());
-            if !handle.is_open() {
-                return portal.show(false).into();
-            }
-            let overlay = handle.build_overlay(context);
-            Widget::from(portal.overlay_child(overlay).show(true)).block_semantics()
+            let modal = handle.is_open().then(|| {
+                let close = handle.clone();
+                Modal {
+                    content: handle.dialog.build(&current_control_theme(context)),
+                    barrier_color: handle.barrier_color,
+                    barrier_dismissible: handle.barrier_dismissible,
+                    close: Rc::new(move || close.close()),
+                }
+            });
+            Modal::over(child.clone(), modal)
         })
     }
 

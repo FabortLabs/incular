@@ -10,6 +10,8 @@ mod asset_variants;
 mod cache_policy;
 #[path = "defaults.rs"]
 mod defaults;
+#[path = "encoded_reader.rs"]
+mod encoded_reader;
 #[path = "flutter350_allocation_publishers.rs"]
 mod flutter350_allocation_publishers;
 #[path = "flutter350_asset_image_keys.rs"]
@@ -50,6 +52,10 @@ mod flutter350_resize_image;
 mod flutter350_widget_image_listener_errors;
 #[path = "image_stream.rs"]
 mod image_stream;
+#[path = "network_loader.rs"]
+mod network_loader;
+#[path = "orientation.rs"]
+mod orientation;
 #[path = "public_api.rs"]
 mod public_api;
 #[path = "resize_kernel.rs"]

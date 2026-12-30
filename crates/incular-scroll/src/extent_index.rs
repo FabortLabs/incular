@@ -55,15 +55,26 @@ impl ExtentSample {
 
 #[derive(Clone)]
 struct ExtentChunk {
-    values: Vec<ExtentSample>,
+    /// Whole chunks nobody has measured a row of share one allocation, so an
+    /// index costs little per row until rows are laid out. Edits go through
+    /// [`Rc::make_mut`].
+    values: Rc<Vec<ExtentSample>>,
     measured_sum: f64,
     measured: usize,
 }
 
 impl ExtentChunk {
     fn unmeasured(count: usize) -> Self {
+        thread_local! {
+            static WHOLE: Rc<Vec<ExtentSample>> =
+                Rc::new(vec![ExtentSample::UNMEASURED; EXTENT_CHUNK_SIZE]);
+        }
         Self {
-            values: vec![ExtentSample::UNMEASURED; count],
+            values: if count == EXTENT_CHUNK_SIZE {
+                WHOLE.with(Rc::clone)
+            } else {
+                Rc::new(vec![ExtentSample::UNMEASURED; count])
+            },
             measured_sum: 0.,
             measured: 0,
         }
@@ -258,7 +269,12 @@ impl MeasuredExtentState {
             } else {
                 chunk.values.len()
             };
-            let slice = &mut chunk.values[start..end];
+            if chunk.measured == 0 && carry.get().is_none() {
+                // Every row looks the same: leave a shared chunk shared.
+                chunk.measured_sum = 0.;
+                return;
+            }
+            let slice = &mut Rc::make_mut(&mut chunk.values)[start..end];
             if from < to {
                 let displaced = slice[0];
                 slice.copy_within(1.., 0);
@@ -427,7 +443,7 @@ impl MeasuredExtentState {
         let (mut chunk, mut local) = self.locate_in_range(start);
         let mut left = end - start;
         while left > 0 {
-            let values = &mut self.chunks[chunk].values;
+            let values = Rc::make_mut(&mut self.chunks[chunk].values);
             let take = (values.len() - local).min(left);
             values.drain(local..local + take);
             left -= take;
@@ -456,7 +472,7 @@ impl MeasuredExtentState {
         }
         let next = self.chunks.remove(chunk);
         let previous = &mut self.chunks[chunk - 1];
-        previous.values.extend_from_slice(&next.values);
+        Rc::make_mut(&mut previous.values).extend_from_slice(&next.values);
         previous.rebuild();
     }
 
@@ -935,7 +951,7 @@ impl MeasuredExtentIndex {
         if previous.is_none() {
             chunk.measured += 1;
         }
-        chunk.values[local] = ExtentSample::measured(extent);
+        Rc::make_mut(&mut chunk.values)[local] = ExtentSample::measured(extent);
         let delta = f64::from(extent) - f64::from(previous.unwrap_or(0.));
         chunk.measured_sum += delta;
         state.measured_extent_tree.add(chunk_index, delta);
@@ -972,7 +988,7 @@ impl MeasuredExtentIndex {
         let Some(previous) = chunk.values[local].get() else {
             return false;
         };
-        chunk.values[local] = ExtentSample::UNMEASURED;
+        Rc::make_mut(&mut chunk.values)[local] = ExtentSample::UNMEASURED;
         chunk.measured -= 1;
         let delta = -f64::from(previous);
         chunk.measured_sum += delta;
@@ -1028,13 +1044,14 @@ impl MeasuredExtentIndex {
         let mut displaced = None;
         if let Some(chunk) = state.chunks.get_mut(chunk_index) {
             let take = remaining.min(EXTENT_CHUNK_SIZE);
-            chunk.values.splice(
+            let values = Rc::make_mut(&mut chunk.values);
+            values.splice(
                 local..local,
                 std::iter::repeat_n(ExtentSample::UNMEASURED, take),
             );
             remaining -= take;
             if remaining > 0 {
-                displaced = Some(chunk.values.split_off(local + take));
+                displaced = Some(values.split_off(local + take));
             }
             chunk.rebuild();
         }
@@ -1053,7 +1070,7 @@ impl MeasuredExtentIndex {
         }
         if let Some(values) = displaced.filter(|values| !values.is_empty()) {
             let mut chunk = ExtentChunk {
-                values,
+                values: Rc::new(values),
                 measured_sum: 0.,
                 measured: 0,
             };
@@ -1064,10 +1081,11 @@ impl MeasuredExtentIndex {
         let mut cursor = chunk_index.saturating_sub(1);
         while cursor < state.chunks.len() {
             if state.chunks[cursor].values.len() > EXTENT_CHUNK_SIZE * 2 {
-                let tail = state.chunks[cursor].values.split_off(EXTENT_CHUNK_SIZE);
+                let tail =
+                    Rc::make_mut(&mut state.chunks[cursor].values).split_off(EXTENT_CHUNK_SIZE);
                 state.chunks[cursor].rebuild();
                 let mut next = ExtentChunk {
-                    values: tail,
+                    values: Rc::new(tail),
                     measured_sum: 0.,
                     measured: 0,
                 };
@@ -1133,13 +1151,15 @@ impl MeasuredExtentIndex {
             let count = (state.chunks[read_chunk].values.len() - read_local)
                 .min(EXTENT_CHUNK_SIZE - write_local);
             let source = read_local..read_local + count;
-            if read_chunk == write_chunk {
-                state.chunks[write_chunk]
-                    .values
+            // Rows ahead of `write` are as they were, so these counts hold.
+            if state.chunks[read_chunk].measured == 0 && state.chunks[write_chunk].measured == 0 {
+                // One unmeasured row is as good as another.
+            } else if read_chunk == write_chunk {
+                Rc::make_mut(&mut state.chunks[write_chunk].values)
                     .copy_within(source, write_local);
             } else {
                 let (before, after) = state.chunks.split_at_mut(read_chunk);
-                before[write_chunk].values[write_local..write_local + count]
+                Rc::make_mut(&mut before[write_chunk].values)[write_local..write_local + count]
                     .copy_from_slice(&after[0].values[source]);
             }
             read += count;
@@ -1148,7 +1168,7 @@ impl MeasuredExtentIndex {
         state.chunks.truncate(new_len.div_ceil(EXTENT_CHUNK_SIZE));
         if let Some(tail) = state.chunks.last_mut() {
             let final_len = (new_len - 1) % EXTENT_CHUNK_SIZE + 1;
-            tail.values.truncate(final_len);
+            Rc::make_mut(&mut tail.values).truncate(final_len);
         }
         // Rebuild in canonical chunk order just as the old full copy did.
         // Unchanged chunks with no measurements can reset their sum directly.
@@ -1198,12 +1218,12 @@ impl MeasuredExtentIndex {
         state.remove_from_chunks(from, from + 1);
         // The count tree still describes the chunks before the removal.
         let (chunk, local) = state.locate_by_scan(to);
-        state.chunks[chunk].values.insert(local, value);
+        Rc::make_mut(&mut state.chunks[chunk].values).insert(local, value);
         if state.chunks[chunk].values.len() > EXTENT_CHUNK_SIZE * 2 {
             // Bound chunk size as insertion does.
-            let tail = state.chunks[chunk].values.split_off(EXTENT_CHUNK_SIZE);
+            let tail = Rc::make_mut(&mut state.chunks[chunk].values).split_off(EXTENT_CHUNK_SIZE);
             let mut next = ExtentChunk {
-                values: tail,
+                values: Rc::new(tail),
                 measured_sum: 0.,
                 measured: 0,
             };

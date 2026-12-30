@@ -1,0 +1,192 @@
+---
+title: Typed routes
+description: An enum for the app's paths, checked when it is compiled, and a router that shows its pages.
+icon: Signpost
+---
+
+`#[derive(Routes)]` reads paths into an enum and prints them from it. A path
+that doesn't agree with its fields, or that two routes of the enum share, doesn't
+compile.
+`AppRouter` shows the page of a route. There is no code to generate.
+
+```rust
+use incular::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum AppRoute {
+    #[route("/")]
+    Home,
+    #[route("/notes/{id}?{tab}")]
+    Note { id: u64, tab: Option<Tab> },
+    #[route("/{..path}")]
+    NotFound { path: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, RouteParam)]
+enum Tab {
+    Edit,
+    History,
+}
+
+fn main() {
+    let router = AppRouter::new(AppRoute::Home, |route, context| match route {
+        AppRoute::Home => {
+            let router = AppRouter::of(context);
+            GestureDetector::new(Text::new("Open note 3"))
+                .on_tap(move || {
+                    router.push(AppRoute::Note { id: 3, tab: Some(Tab::Edit) });
+                })
+                .into()
+        }
+        AppRoute::Note { id, .. } => Text::new(format!("Note {id}")).into(),
+        AppRoute::NotFound { path } => Text::new(format!("No page /{path}")).into(),
+    });
+    let shell = WidgetsApp::empty().router_widget(router);
+    let app = Application::new(move |_cx| shell.clone().into_widget())
+        .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+On every system, with no more code:
+
+- A [link that opens the app](/docs/api/application/router) goes to its route.
+- The system's Back closes the page on show.
+- In a browser, routes are in the address (`#/notes/3?tab=edit`), and its back and
+  forward buttons bring back the pages that were open.
+
+## Paths
+
+| In the path | Takes | The field |
+| --- | --- | --- |
+| `/notes/{id}` | One part of the path | Any `FromStr` and `Display` type |
+| `?{tab}` | `?tab=...` | The same, in an `Option` or a `Vec` too |
+| `?q={text}&{page}` | `?q=...&page=...` | The same |
+| `#{section}` | What follows `#` | The same, in an `Option` too |
+| `/settings/{..page}` | The rest of the path | Another `Routes` enum, or a `String` |
+
+- Tuple variants number their fields: `#[route("/notes/{0}")] Note(u64)`.
+- Without a query value that fits, an `Option` is `None` and a `Vec` leaves it
+  out. With another type the route doesn't match.
+- Where several routes fit, fixed text wins over a field, and a field over
+  `{..rest}`. The order of the variants doesn't matter: `/notes/new` is its own
+  route next to `/notes/{id}`.
+- `#[derive(RouteParam)]` lets an enum without fields stand in a path, in
+  lowercase words: `SortBy::LastEdit` is `last-edit`.
+- Values are escaped and read back as they were, with four exceptions in a path:
+  - An empty value at the end is lost.
+  - Browsers take `.` and `..` for steps, even escaped.
+  - A `String` in `{..path}` loses a `/` at its start, and does not tell an
+    escaped `/` from one between parts. It holds the path without the query.
+  - With `{..page}`, both enums read the same query and fragment, so give their
+    keys different names. A path that the outer enum also has opens its route.
+
+Anyone can write a path. Check a route's values before you use them, for example
+that a file path from `{..path}` stays inside its folder.
+
+The enum works without a router too:
+
+```rust
+use incular::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum AppRoute {
+    #[route("/projects/{project}/{..page}")]
+    Project { project: String, page: ProjectRoute },
+}
+
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum ProjectRoute {
+    #[route("/")]
+    Overview,
+    #[route("/files/{..0}?{1}")]
+    File(String, Option<u32>),
+}
+
+fn main() {
+    let route = AppRoute::Project {
+        project: "tea shop".into(),
+        page: ProjectRoute::File("src/main.rs".into(), Some(7)),
+    };
+    let path = route.to_path();
+    assert_eq!(path, "/projects/tea%20shop/files/src/main.rs?1=7");
+    assert_eq!(AppRoute::from_path(&path), Ok(route));
+
+    let error = AppRoute::from_path("/project/tea").unwrap_err();
+    println!("{error}"); // "/project/tea" is none of "/projects/{project}/{..page}"
+}
+```
+
+`From<AppRoute>` for [`RouteInformation`](/docs/api/navigation/route-information)
+lets APIs that take a location take a route.
+
+## Router
+
+| Method | Effect |
+| --- | --- |
+| `AppRouter::new(first, page)` | Starts at `first`, unless a link or saved state names a route. Create it once, outside the builders |
+| `AppRouter::of(context)` | The router above a page; `maybe_of` returns an `Option` |
+| `go(route)` | Shows a route over the ones its path starts with: `/` and `/notes` for `/notes/3` |
+| `push(route)` | Opens a route over the current page |
+| `replace(route)` | Shows a route in place of the current page |
+| `pop()` | Closes the current page, unless it is the only one. A browser gets a new entry for the page below |
+| `current()`, `stack()`, `can_pop()` | What is open. A builder that reads them follows them |
+| `redirect(f)` | Asks `f` before each route. It does not follow signals: call `refresh()` when its answers change |
+| `restoration_id(key)` | Saves the open pages in the surrounding [restoration](/docs/api/application/restoration) scope |
+| `provider(provider)` | Another source of addresses, such as paths instead of `#` in a browser |
+
+Clones are handles to the same router. Covered pages stay mounted with their
+state. `go` and `replace` keep a page whose path stays the same, so a change of
+the query only builds it again.
+
+The start goes by what names a route: first a link or the browser's address, then
+saved pages, then `first`. `#/` names the route `/`, an address without `#` names
+none. With real paths, `/` counts as none.
+
+One router has the browser's address: the first in the tree. Another `AppRouter`
+in one of its pages, for tabs, keeps its routes to itself.
+
+A link that no route fits is ignored, and reported in debug builds. End the enum
+with `#[route("/{..path}")]` to show a page for it.
+
+### Sign-in
+
+```rust
+use incular::prelude::*;
+
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum AppRoute {
+    #[route("/")]
+    Home,
+    #[route("/sign-in")]
+    SignIn,
+}
+
+fn main() {
+    let user = Signal::new(None::<String>);
+    let signed_in = user.clone();
+    let router = AppRouter::new(AppRoute::Home, |route, _context| {
+        Text::new(route.to_path()).into()
+    })
+    .redirect(move |route| {
+        let guarded = *route != AppRoute::SignIn;
+        (guarded && signed_in.get().is_none()).then_some(AppRoute::SignIn)
+    });
+    assert_eq!(router.current(), AppRoute::SignIn);
+
+    user.set(Some("Ada".into()));
+    router.go(AppRoute::Home);
+    assert_eq!(router.current(), AppRoute::Home);
+
+    user.set(None);
+    router.refresh();
+    assert_eq!(router.current(), AppRoute::SignIn);
+}
+```
+
+The redirect holds for links, Back and history as well. The page a redirect leads
+to takes the history entry of the one it guards, so Back does not get stuck.
+
+Related: [`Router`](/docs/api/application/router),
+[`Navigator`](/docs/api/navigation/navigator),
+[`PopScope`](/docs/api/navigation/pop-scope).

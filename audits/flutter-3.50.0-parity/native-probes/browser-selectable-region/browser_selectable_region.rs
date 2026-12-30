@@ -82,7 +82,7 @@ pub async fn observation() -> String {
     std::panic::set_hook(Box::new(|info| wasm_bindgen::throw_str(&info.to_string())));
     incular_text::register_application_font(include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../crates/incular-web/fonts/Inter-Regular.ttf"
+        "/../../../../crates/incular-assets/fonts/Inter-Regular.ttf"
     )));
     outside_tap(true);
     outside_tap(false);

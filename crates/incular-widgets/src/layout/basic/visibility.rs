@@ -49,6 +49,7 @@ pub struct Visibility {
 impl Visibility {
     /// Creates a Visibility wrapper.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             visible: true,
@@ -67,6 +68,7 @@ impl Visibility {
     /// Flutter `Visibility.maintain`: keeps the hidden child's state,
     /// animations, size, semantics, interactivity and focusability.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn maintain(child: impl Into<Widget>) -> Self {
         Self {
             maintain_state: true,
@@ -135,6 +137,7 @@ impl Visibility {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn replacement(mut self, replacement: impl Into<Widget>) -> Self {
         self.replacement = Some(replacement.into());
         self
@@ -266,6 +269,7 @@ impl Widget {
 }
 
 impl From<Visibility> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Visibility) -> Self {
         value.into_widget(VisibilityLowering::Box)
     }
@@ -286,6 +290,7 @@ pub struct Offstage {
 impl Offstage {
     /// Creates an Offstage widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             offstage: true,
@@ -301,6 +306,7 @@ impl Offstage {
 }
 
 impl From<Offstage> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Offstage) -> Self {
         Visibility::new(value.child)
             .visible(!value.offstage)
