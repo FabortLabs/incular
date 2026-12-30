@@ -225,6 +225,11 @@ fn msix_publishers_match_the_certificate() {
     let unsigned = windows::manifest(&config(""), "notes.exe", "x86_64").unwrap();
     assert!(unsigned.contains("OID.2.25.311729368913984317654407730594956997722=1\""));
     assert!(!unsigned.contains("<Extensions>"));
+    // Outside the Store, Windows tells builds of one version apart.
+    for (build, version) in [("", "1.2.0.0"), ("build = 9\n", "1.2.0.8")] {
+        let manifest = windows::manifest(&config(build), "notes.exe", "x86_64").unwrap();
+        assert!(manifest.contains(version), "no {version} in {manifest}");
+    }
     let short = config("[links]\nschemes = [\"n\"]\n");
     let error = windows::manifest(&short, "notes.exe", "x86_64").unwrap_err();
     assert!(error.to_string().contains("links.schemes"), "{error}");

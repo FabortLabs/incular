@@ -79,10 +79,8 @@ ways to sign:
 
 The Microsoft Store signs packages itself. Set `publisher` and `identity` to
 the values it gives you, and leave `signing` out. It refuses versions that
-start with 0.
-
-Windows compares only `app.version`, not `app.build`, so give every package
-that you hand out a new version.
+start with 0, and does not look at `app.build`: give every package that you
+send there a new `app.version`.
 
 ### macOS
 
