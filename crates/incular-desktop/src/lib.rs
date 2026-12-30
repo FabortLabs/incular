@@ -3132,8 +3132,12 @@ fn logical_cursor_position(cursor: PhysicalPosition<f64>, metrics: WindowMetrics
 
 fn platform_menu_key(event: &winit::event::KeyEvent) -> Option<std::borrow::Cow<'_, str>> {
     match &event.logical_key {
+        // A Cyrillic keyboard types no letter that a menu shortcut names.
         winit::keyboard::Key::Character(value) if !value.is_empty() => {
-            Some(std::borrow::Cow::Borrowed(value.as_str()))
+            Some(match winit_adapter::shortcut_letter(event) {
+                Some(letter) => std::borrow::Cow::Owned(letter.to_string()),
+                None => std::borrow::Cow::Borrowed(value.as_str()),
+            })
         }
         winit::keyboard::Key::Named(value) => Some(std::borrow::Cow::Owned(format!("{value:?}"))),
         _ => None,

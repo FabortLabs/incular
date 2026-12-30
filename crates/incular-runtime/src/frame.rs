@@ -6598,12 +6598,8 @@ impl Runtime {
             |key| {
                 focused_editor
                     && key.state.is_down()
-                    && (crate::text_shortcuts::resolve(
-                        platform,
-                        key.code,
-                        key.modifiers | held_locks,
-                    )
-                    .is_some()
+                    && (crate::text_shortcuts::resolve(platform, key, key.modifiers | held_locks)
+                        .is_some()
                         || (self.browser_text_input
                             && crate::text_shortcuts::delegates_to_web_editor(
                                 platform,
@@ -6779,7 +6775,7 @@ impl Runtime {
             return result == KeyEventResult::Handled;
         }
         let intent =
-            crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
+            crate::text_shortcuts::resolve(self.text_shortcut_platform, &event, lock_modes);
         if !browser_owns_editing_chord
             && let Some(focused) = self.focused.filter(|id| !self.tree.is_text_field(*id))
             && let Some(undo @ (TextIntent::Undo | TextIntent::Redo)) = intent
