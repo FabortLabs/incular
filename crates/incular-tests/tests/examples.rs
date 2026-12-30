@@ -7,10 +7,16 @@ mod animation;
 mod async_runtime;
 #[path = "../../../examples/audio/tests/example_tests.rs"]
 mod audio;
+#[path = "../../../examples/background/tests/example_tests.rs"]
+mod background;
 #[path = "../../../examples/base_ui_controls/tests/example_tests.rs"]
 mod base_ui_controls;
+#[path = "../../../examples/camera/tests/example_tests.rs"]
+mod camera;
 #[path = "../../../examples/canvas_layers/tests/example_tests.rs"]
 mod canvas_layers;
+#[path = "../../../examples/codec/tests/example_tests.rs"]
+mod codec;
 #[path = "../../../examples/color_effects/tests/example_tests.rs"]
 mod color_effects;
 #[path = "../../../examples/controls_gallery/tests/example_tests.rs"]
@@ -21,6 +27,8 @@ mod core_defaults;
 mod counter;
 #[path = "../../../examples/custom/tests/example_tests.rs"]
 mod custom;
+#[path = "../../../examples/data_grid/tests/example_tests.rs"]
+mod data_grid;
 #[path = "../../../examples/devtools_playground/tests/example_tests.rs"]
 mod devtools_playground;
 #[path = "../../../examples/effects/tests/example_tests.rs"]
@@ -31,6 +39,8 @@ mod environment;
 mod external_texture;
 #[path = "../../../examples/flutter_widgets_gallery/tests/example_tests.rs"]
 mod flutter_widgets_gallery;
+#[path = "../../../examples/forms/tests/example_tests.rs"]
+mod forms;
 #[path = "../../../examples/gesture_gallery/tests/example_tests.rs"]
 mod gesture_gallery;
 #[path = "../../../examples/images/tests/example_tests.rs"]
@@ -51,22 +61,32 @@ mod material_workbench;
 mod multi_window;
 #[path = "../../../examples/navigation_showcase/tests/example_tests.rs"]
 mod navigation_showcase;
+#[path = "../../../examples/notifications/tests/example_tests.rs"]
+mod notifications;
 #[path = "../../../examples/opacity/tests/example_tests.rs"]
 mod opacity;
 #[path = "../../../examples/painting/tests/example_tests.rs"]
 mod painting;
 #[path = "../../../examples/performance_gallery/tests/example_tests.rs"]
 mod performance_gallery;
+#[path = "../../../examples/printing/tests/example_tests.rs"]
+mod printing;
 #[path = "../../../examples/reactive/tests/example_tests.rs"]
 mod reactive;
 #[path = "../../../examples/responsive_layout/tests/example_tests.rs"]
 mod responsive_layout;
 #[path = "../../../examples/restoration/tests/example_tests.rs"]
 mod restoration;
+#[path = "../../../examples/routes/tests/example_tests.rs"]
+mod routes;
+#[path = "../../../examples/screen_capture/tests/example_tests.rs"]
+mod screen_capture;
 #[path = "../../../examples/scroll/tests/example_tests.rs"]
 mod scroll;
 #[path = "../../../examples/scrolling_complete/tests/example_tests.rs"]
 mod scrolling_complete;
+#[path = "../../../examples/secrets/tests/example_tests.rs"]
+mod secrets;
 #[path = "../../../examples/semantics_gallery/tests/example_tests.rs"]
 mod semantics_gallery;
 #[path = "../../../examples/simulation/tests/example_tests.rs"]
@@ -85,8 +105,12 @@ mod text_field;
 mod text_quality;
 #[path = "../../../examples/text_selection/tests/example_tests.rs"]
 mod text_selection;
+#[path = "../../../examples/tree_view/tests/example_tests.rs"]
+mod tree_view;
 #[path = "../../../examples/undecorated_window/tests/example_tests.rs"]
 mod undecorated_window;
+#[path = "../../../examples/updater/tests/example_tests.rs"]
+mod updater;
 #[path = "../../../examples/video/tests/example_tests.rs"]
 mod video;
 #[path = "../../../examples/widget_basics/tests/example_tests.rs"]

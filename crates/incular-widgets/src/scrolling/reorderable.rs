@@ -203,6 +203,7 @@ pub struct ReorderableDragStartListener {
 impl ReorderableDragStartListener {
     /// Creates an enabled immediate drag-start listener for `index`.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(index: usize, child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -214,6 +215,7 @@ impl ReorderableDragStartListener {
     /// Alternative child-first spelling for callers mirroring Flutter's
     /// named `child`/`index` constructor arguments.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_child(child: impl Into<Widget>, index: usize) -> Self {
         Self::new(index, child)
     }
@@ -237,6 +239,7 @@ impl ReorderableDragStartListener {
 }
 
 impl From<ReorderableDragStartListener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ReorderableDragStartListener) -> Self {
         listener_widget(
             value.child,
@@ -262,6 +265,7 @@ pub struct ReorderableDelayedDragStartListener {
 impl ReorderableDelayedDragStartListener {
     /// Creates an enabled delayed drag-start listener for `index`.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(index: usize, child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -273,6 +277,7 @@ impl ReorderableDelayedDragStartListener {
     /// Alternative child-first spelling for callers mirroring Flutter's
     /// named `child`/`index` constructor arguments.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_child(child: impl Into<Widget>, index: usize) -> Self {
         Self::new(index, child)
     }
@@ -296,6 +301,7 @@ impl ReorderableDelayedDragStartListener {
 }
 
 impl From<ReorderableDelayedDragStartListener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ReorderableDelayedDragStartListener) -> Self {
         listener_widget(
             value.child,
@@ -344,6 +350,7 @@ impl ReorderableList {
     /// let invalid = ReorderableList::new(-1, |_| SizedBox::shrink());
     /// ```
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
         W: Into<Widget> + 'static,
@@ -375,6 +382,7 @@ impl ReorderableList {
     /// Builder-named alias matching Flutter's `ReorderableList.builder`
     /// spelling while retaining the crate's ordinary Rust constructor.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn builder<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
         W: Into<Widget> + 'static,
@@ -478,6 +486,7 @@ impl ReorderableList {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn prototype_item(mut self, prototype: impl Into<Widget>) -> Self {
         self.prototype_item = Some(prototype.into());
         self.item_extent = None;
@@ -535,6 +544,7 @@ impl ReorderableList {
 }
 
 impl From<ReorderableList> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ReorderableList) -> Self {
         let controller = value.controller.unwrap_or_default();
         let order_controller = value.order_controller;

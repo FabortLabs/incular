@@ -1,7 +1,7 @@
 ---
-title: Shortcuts, Tray & Notifications
-description: Global shortcuts, tray items, notifications, taskbar, and badges.
-icon: Bell
+title: Shortcuts & Tray
+description: Global shortcuts, tray items, taskbar, and badges.
+icon: Keyboard
 ---
 
 ```rust
@@ -21,11 +21,12 @@ fn main() {
 [`TaskbarProgress`](/docs/api/platform/shortcuts-tray): `None` / `Indeterminate` / `Normal(f)` / `Paused(f)` /
 `Error(f)` (`fraction()` reads back; non-finite/out-of-range rejected:
 [`TaskbarProgressError`](/docs/api/platform/shortcuts-tray)). [`ApplicationBadge`](/docs/api/platform/shortcuts-tray): `None` (default) / `Count(u64)` / `Text(String)`.
-Runtime handles ([`GlobalShortcutRegistration`](/docs/api/platform/shortcuts-tray), [`NotificationHandle`](/docs/api/platform/shortcuts-tray),
+Runtime handles ([`GlobalShortcutRegistration`](/docs/api/platform/shortcuts-tray),
 [`TrayItemHandle`](/docs/api/platform/shortcuts-tray)) live in `incular-runtime`; platform holds the stable ids
-([`GlobalShortcutId`](/docs/api/platform/shortcuts-tray), [`NotificationId`](/docs/api/platform/shortcuts-tray) /
-[`NotificationActionId`](/docs/api/platform/shortcuts-tray), [`TrayItemId`](/docs/api/platform/shortcuts-tray)).
+([`GlobalShortcutId`](/docs/api/platform/shortcuts-tray),
+[`TrayItemId`](/docs/api/platform/shortcuts-tray)).
 [`GlobalShortcutUnregistrationRequest`](/docs/api/platform/shortcuts-tray) awaits unregistration like its
 registration counterpart.
 
-Related: [`Application`](/docs/api/application/application).
+Related: [`Application`](/docs/api/application/application),
+[Notifications](/docs/api/platform/notifications).

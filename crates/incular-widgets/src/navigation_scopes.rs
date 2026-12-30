@@ -227,6 +227,7 @@ impl OverlayHost {
 }
 
 impl From<OverlayHost> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: OverlayHost) -> Self {
         crate::Builder::new(move |context| {
             let padding = context.media_query_padding();
@@ -553,6 +554,7 @@ fn anchor_wrapper(child: Widget) -> Widget {
 }
 
 impl From<OverlayPortal> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: OverlayPortal) -> Self {
         let Some(controller) = value.controller.take() else {
             return OverlayPortal::build(value, None, None);

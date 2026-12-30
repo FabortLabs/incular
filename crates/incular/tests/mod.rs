@@ -194,8 +194,12 @@ mod material_stress;
 mod material_surface;
 #[path = "modal_layers.rs"]
 mod modal_layers;
+#[path = "preferences.rs"]
+mod preferences;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "query.rs"]
+mod query;
 #[path = "reconciliation_allocations.rs"]
 mod reconciliation_allocations;
 #[path = "semantics_geometry_frames.rs"]
@@ -218,6 +222,10 @@ mod text_overflow_surface;
 mod theme_invalidation;
 #[path = "token_screens.rs"]
 mod token_screens;
+#[path = "typed_form.rs"]
+mod typed_form;
+#[path = "typed_routes.rs"]
+mod typed_routes;
 #[path = "widgets_api.rs"]
 mod widgets_api;
 #[path = "workspace_layout.rs"]

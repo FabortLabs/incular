@@ -16,8 +16,10 @@ pub enum UrlStrategy {
     #[default]
     Hash,
     /// The route is the URL path (`/settings`). The server must answer every
-    /// route path with the application page, and the application must be
-    /// served from the site root.
+    /// route path with the application page. An application that is not at the
+    /// site's root names its folder in the page's `<base href="/folder/">`,
+    /// which `base` under `[web]` in `Incular.toml` writes; the folder is not
+    /// part of the routes.
     Path,
 }
 
@@ -94,6 +96,15 @@ impl RouteInformationProvider for BrowserRouteInformationProvider {
         self.routes.value()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn names_route(&self) -> bool {
+        // `#/` is a route, no fragment is none. The path always has a `/`.
+        match self.strategy {
+            UrlStrategy::Hash => !page::address(self.strategy).is_empty(),
+            UrlStrategy::Path => page::address(self.strategy) != "/",
+        }
+    }
+
     fn set_platform_route_information(&self, information: RouteInformation) {
         self.routes.set_platform_route_information(information);
     }
@@ -123,6 +134,7 @@ mod page {
     use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
     use super::UrlStrategy;
+    use crate::base_path;
 
     /// Delivers history traversal to the provider until dropped.
     pub(super) struct HistoryListener {
@@ -174,6 +186,11 @@ mod page {
         RouteInformation::with_state(location(&window, strategy), state)
     }
 
+    /// The part of the page's address that holds the route, as it stands.
+    pub(super) fn address(strategy: UrlStrategy) -> String {
+        web_sys::window().map_or_else(String::new, |window| location(&window, strategy))
+    }
+
     fn location(window: &web_sys::Window, strategy: UrlStrategy) -> String {
         let location = window.location();
         match strategy {
@@ -182,13 +199,27 @@ mod page {
                 .unwrap_or_default()
                 .trim_start_matches('#')
                 .to_owned(),
-            UrlStrategy::Path => format!(
-                "{}{}{}",
-                location.pathname().unwrap_or_default(),
-                location.search().unwrap_or_default(),
-                location.hash().unwrap_or_default()
-            ),
+            UrlStrategy::Path => {
+                let path = location.pathname().unwrap_or_default();
+                format!(
+                    "{}{}{}",
+                    base_path::route_of(&base(window), &path),
+                    location.search().unwrap_or_default(),
+                    location.hash().unwrap_or_default()
+                )
+            }
         }
+    }
+
+    /// The folder that the page's `<base>` element names. Without the element
+    /// the document's base is its own address, which changes with the route.
+    fn base(window: &web_sys::Window) -> String {
+        window
+            .document()
+            .filter(|document| matches!(document.query_selector("base[href]"), Ok(Some(_))))
+            .and_then(|document| document.base_uri().ok().flatten())
+            .and_then(|address| web_sys::Url::new(&address).ok())
+            .map_or_else(|| "/".to_owned(), |address| address.pathname())
     }
 
     /// Writes a route the router chose into session history.
@@ -203,7 +234,7 @@ mod page {
             .map_err(|error| RouterError::Provider(format!("{error:?}")))?;
         let url = match strategy {
             UrlStrategy::Hash => format!("#{}", information.location()),
-            UrlStrategy::Path => information.location().to_owned(),
+            UrlStrategy::Path => base_path::path_of(&base(&window), information.location()),
         };
         let state = information
             .state()

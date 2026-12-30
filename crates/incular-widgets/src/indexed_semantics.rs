@@ -34,6 +34,7 @@ impl IndexedSemantics {
 }
 
 impl From<IndexedSemantics> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: IndexedSemantics) -> Self {
         Widget::indexed_semantics(value.index, value.child)
     }

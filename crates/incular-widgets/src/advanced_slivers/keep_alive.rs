@@ -333,6 +333,7 @@ impl KeepAlive {
 }
 
 impl From<KeepAlive> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(keep_alive: KeepAlive) -> Self {
         keep_alive.into_child()
     }
@@ -409,6 +410,7 @@ impl AutomaticKeepAlive {
 }
 
 impl From<AutomaticKeepAlive> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(automatic: AutomaticKeepAlive) -> Self {
         automatic.into_child()
     }

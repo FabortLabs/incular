@@ -51,7 +51,8 @@ fn main() {
 ```
 
 Bounds: input `I: 'static`, output `O: Clone + Send`, error `E: Clone + Send`,
-operation returns `Future<Output = Result<O, E>> + Send`.
+operation returns `Future<Output = Result<O, E>> + Send`. In browsers the future
+need not be `Send`, so it can await `fetch`.
 
 ## Dispatching and reading
 
@@ -72,7 +73,15 @@ scope (`Err(NotMounted)` before mount); `cancel()` aborts and reports
 
 Initial state is `Idle` — matched in the runnable program above.
 
-`ActionDispatchError::NotMounted` when dispatched before mount or after the
-scope was cancelled.
+`ActionDispatchError::NotMounted` when dispatched before mount or after every
+window that mounted the action closed.
 
-Related: [`Signal`](/docs/api/state/signal), [`Tasks`](/docs/api/state/tasks).
+Windows can share an action. The operation runs in the first of them that is
+still open. If that one closes meanwhile, the others show
+`Error(Runtime(Cancelled))` and can dispatch again.
+
+The item builders of lists and grids run during layout and mount nothing. Read
+the action in a `Builder` around the item, or in a builder above the list.
+
+Related: [`Query`](/docs/api/state/query) to load and keep data,
+[`Signal`](/docs/api/state/signal), [`Tasks`](/docs/api/state/tasks).

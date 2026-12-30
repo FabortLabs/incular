@@ -165,6 +165,7 @@ impl StatefulBuilder {
 }
 
 impl From<StatefulBuilder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: StatefulBuilder) -> Self {
         Widget::mount_scoped_builder(
             |_| StatefulBuilderState {
@@ -218,6 +219,7 @@ impl DependencyEffect {
 }
 
 impl From<DependencyEffect> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(effect: DependencyEffect) -> Self {
         Widget::environment_scope(effect.callback, effect.child)
     }

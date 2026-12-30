@@ -641,6 +641,7 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
 }
 
 impl<T: Clone + 'static, E: Clone + 'static> From<FutureBuilder<T, E>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FutureBuilder<T, E>) -> Self {
         let config = Rc::new(value);
         Widget::mount_scoped_builder(
@@ -1132,6 +1133,7 @@ impl<T: Clone + 'static, E: Clone + 'static> StreamBuilderBase for StreamBuilder
 }
 
 impl<T: Clone + 'static, E: Clone + 'static> From<StreamBuilder<T, E>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: StreamBuilder<T, E>) -> Self {
         value.into_widget()
     }
