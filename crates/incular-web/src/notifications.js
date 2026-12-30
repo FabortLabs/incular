@@ -68,6 +68,11 @@ const shown = new Map();
 let deliver;
 let worker;
 
+// Runs `work` while no other tab of the app shows or lists notifications.
+// Chrome keeps a notification before it displays it, and forgets one that is not
+// on the screen when any tab or worker asks for the list: a click on it is lost.
+const alone = (work) => (navigator.locks ? navigator.locks.request(box, work) : work());
+
 const workers = () => {
   try {
     return navigator.serviceWorker;
@@ -131,11 +136,13 @@ async function start() {
       check();
     });
   }
-  for (const old of await registrations()) {
-    if (old.scope !== registration.scope && (await old.getNotifications()).length === 0) {
-      old.unregister();
+  await alone(async () => {
+    for (const old of await registrations()) {
+      if (old.scope !== registration.scope && (await old.getNotifications()).length === 0) {
+        old.unregister();
+      }
     }
-  }
+  });
   return registration;
 }
 
@@ -172,9 +179,6 @@ export async function show(id, title, body, silent, tap, actions) {
   const options = { body, tag: id, ...(silent ? { silent } : { renotify: true }) };
   const registration = await active();
   if (registration) {
-    for (const other of await registrations()) {
-      if (other.scope !== registration.scope) await close(other, id);
-    }
     const buttons = [];
     const responses = [];
     for (let index = 0; index < actions.length; index += 3) {
@@ -182,10 +186,15 @@ export async function show(id, title, body, silent, tap, actions) {
       buttons.push({ action, title });
       responses.push([action, response]);
     }
-    await registration.showNotification(title, {
-      ...options,
-      actions: buttons,
-      data: { tap, actions: responses, box, open: address() },
+    await alone(async () => {
+      for (const other of await registrations()) {
+        if (other.scope !== registration.scope) await close(other, id);
+      }
+      await registration.showNotification(title, {
+        ...options,
+        actions: buttons,
+        data: { tap, actions: responses, box, open: address() },
+      });
     });
     return;
   }
@@ -216,5 +225,7 @@ export async function cancel(id) {
   for (const [name, notification] of shown) {
     if (id === undefined || name === id) notification.close();
   }
-  for (const registration of await registrations()) await close(registration, id);
+  await alone(async () => {
+    for (const registration of await registrations()) await close(registration, id);
+  });
 }
