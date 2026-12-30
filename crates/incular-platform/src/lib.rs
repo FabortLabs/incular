@@ -247,7 +247,7 @@ pub use system_context_menu::{
 };
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
-    canonicalize_system_locales,
+    canonicalize_system_locales, system_text_scale,
 };
 pub use system_navigator::{RouteInformationUpdate, SystemNavigator};
 pub use system_sound::{SystemSound, SystemSoundType};
