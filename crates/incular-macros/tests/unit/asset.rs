@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use super::missing;
+use super::{expand, missing};
 
 /// This crate's own directory, as if it were an app.
 fn problem(key: &str) -> Option<String> {
@@ -61,4 +61,11 @@ fn a_picture_may_exist_for_some_pixel_ratios_only() {
     fs::remove_dir_all(&root).unwrap();
     assert_eq!(found, None);
     assert!(other.is_some());
+}
+
+#[test]
+fn a_library_has_no_files_of_its_own() {
+    let key = syn::parse_quote!("src/lib.rs");
+    let error = expand(&key, Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap_err();
+    assert!(error.to_string().contains("no Incular.toml"), "{error}");
 }

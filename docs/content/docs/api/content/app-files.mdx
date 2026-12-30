@@ -60,6 +60,11 @@ Every text engine has them from the first frame:
 `TextStyle::new().font_family("Brand Sans")`. TrueType and OpenType files and
 collections work (`.ttf`, `.otf`, `.ttc`, `.otc`).
 
+Your family replaces an installed one of that name, and the Inter that Incular
+brings for browsers. A browser has no fonts of its own: text without a family
+uses that Inter there or, without the `default-font` feature, the first family
+under `[fonts]`.
+
 ## Other files
 
 `root_asset_bundle()` reads any file by its key.
@@ -90,10 +95,13 @@ preload = ["data"]                    # on the web, loaded before the app starts
 
 A path to a directory takes everything in it. `*` and `?` stand for characters
 of one name and `**` for any number of directories. Hidden files never ship.
-A pattern that matches nothing is an error, and so are two names that differ
-only in case, which some systems can't store.
+A pattern that matches nothing is an error, and so are names that some platform
+can't store: two that differ only in case, those Windows keeps for devices such
+as `con.txt`, and `.gz` files, which Android unpacks and renames.
 
-`cargo incular assets` lists what ships, with sizes.
+`cargo incular assets` lists what ships, with sizes. `asset!` checks only that
+the file exists when the source is compiled; for one that doesn't ship, the app
+says so when it asks for it.
 
 ## Where they go
 
@@ -103,6 +111,10 @@ only in case, which some systems can't store.
 | `cargo incular build android` | In the APK or app bundle; fonts are mapped from it, not copied |
 | `cargo incular build ios` | In the `.app` bundle |
 | Web | See below |
+
+A program that Cargo built has no files when it is started without Cargo, as
+`./target/release/app`. Start it with `cargo run`, or start the copy that
+`cargo incular build` makes.
 
 An installer can also put `incular_assets/` in `Contents/Resources` of a macOS
 app bundle, or in `share/<program>` beside a Linux `bin`.
@@ -117,8 +129,9 @@ cargo incular assets --out dist
 <meta name="incular-assets" content="incular_assets/">
 ```
 
-The fonts load before the first frame, so text never changes its look. The
-other files load when the app asks for them.
+The app starts when its fonts are there, so text doesn't change its look. It
+waits for three seconds at most; a font that takes longer is used once it
+arrives. The other files load when the app asks for them.
 
 Related: [Image providers](/docs/api/content/image-providers),
 [Fonts](/docs/api/content/fonts), [Web](/docs/api/platform/web).

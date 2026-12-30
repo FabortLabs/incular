@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
+    io::Read as _,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -60,8 +61,25 @@ impl FontFiles {
     }
 }
 
-/// `[fonts]` in `Incular.toml`: the font files of each family.
-pub type FontsConfig = BTreeMap<String, FontFiles>;
+/// `[fonts]` in `Incular.toml`: the families in the order written, each with
+/// its font files.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontsConfig(Vec<(String, FontFiles)>);
+
+impl<'de> Deserialize<'de> for FontsConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The parser sorts the families, but knows where each one stands.
+        let families = BTreeMap::<toml::Spanned<String>, FontFiles>::deserialize(deserializer)?;
+        let mut families: Vec<_> = families.into_iter().collect();
+        families.sort_by_key(|(family, _)| family.span().start);
+        let families = families.into_iter();
+        Ok(Self(
+            families
+                .map(|(family, files)| (family.into_inner(), files))
+                .collect(),
+        ))
+    }
+}
 
 /// Something in `[assets]` or `[fonts]` that can't ship as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,7 +166,7 @@ impl AppFiles {
         keys.retain(|key| !exclude.iter().any(|pattern| pattern.covers(key)));
 
         let mut index = Index::default();
-        for (family, files) in fonts {
+        for (family, files) in &fonts.0 {
             let config_key = format!("fonts.{family:?}");
             let mut family_files = Vec::new();
             for pattern in patterns(&config_key, files.patterns())? {
@@ -164,6 +182,10 @@ impl AppFiles {
                 return Err(AppFilesError(format!(
                     "{config_key} needs a family name and a font file"
                 )));
+            }
+            for key in &family_files {
+                check_font(&directory.join(key))
+                    .map_err(|problem| AppFilesError(format!("{config_key}: {key:?} {problem}")))?;
             }
             keys.extend(family_files.iter().cloned());
             index.fonts.push(IndexedFamily {
@@ -279,6 +301,11 @@ impl SourceAssetBundle {
             .find(|shipped| shipped.to_lowercase() == key.to_lowercase());
         let reason = if let Some(similar) = similar {
             format!("the file is {similar:?}, and names are case-sensitive in a package")
+        } else if self.files.path(key).is_file() && self.files.lists(key) {
+            // A Mac finds a file by any Unicode form of its name.
+            "its name on disk has the same letters in another Unicode form, and a package tells \
+             them apart; copy the name from `cargo incular assets`"
+                .to_owned()
         } else if self.files.path(key).is_file() {
             format!("add it to `include` under [assets] in {CONFIG_FILE}")
         } else {
@@ -348,9 +375,16 @@ fn check_names(keys: &BTreeSet<String>) -> Result<(), AppFilesError> {
             || key.contains(char::is_control)
             || key.contains(char::REPLACEMENT_CHARACTER)
             || key.split('/').any(|name| name.ends_with(['.', ' ']))
+            || key.split('/').any(is_device)
         {
             return Err(AppFilesError(format!(
                 "{key:?} can't have that name on every platform; rename the file"
+            )));
+        }
+        if key.to_ascii_lowercase().ends_with(".gz") {
+            return Err(AppFilesError(format!(
+                "{key:?}: Android's build tools unpack .gz files and drop the ending from their \
+                 names; give the file another ending"
             )));
         }
         if let Some(other) = lowercase.insert(key.to_lowercase(), key) {
@@ -361,6 +395,27 @@ fn check_names(keys: &BTreeSet<String>) -> Result<(), AppFilesError> {
         }
     }
     Ok(())
+}
+
+/// Names Windows keeps for devices, with any ending.
+fn is_device(name: &str) -> bool {
+    let name = name.split('.').next().unwrap_or(name).trim_end();
+    let name = name.to_ascii_uppercase();
+    matches!(&*name, "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|device| {
+            name.strip_prefix(device).is_some_and(|number| {
+                number.len() == 1 && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+}
+
+/// Why the text engine can't use the file, going by how it starts.
+fn check_font(path: &Path) -> Result<(), String> {
+    let mut start = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(4).read_to_end(&mut start))
+        .map_err(|error| format!("can't be read: {error}"))?;
+    super::font_problem(&start).map_or(Ok(()), |problem| Err(problem.to_owned()))
 }
 
 /// Whether `directory` has `key` by its exact name, also where the file

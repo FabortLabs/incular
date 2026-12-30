@@ -5,16 +5,19 @@ use std::{fs, path::Path, sync::Arc};
 
 use incular_assets::{
     AppFiles, AssetBundle, AssetError, AssetManifest, AssetManifestFormat, INDEX_KEY,
-    PACKAGE_DIRECTORY, app_fonts, open_packaged, set_app_asset_bundle, startup_keys,
+    PACKAGE_DIRECTORY, app_fonts, font_families, open_packaged, set_app_asset_bundle, startup_keys,
 };
 use tempfile::TempDir;
 
-/// An app directory with `files`, each holding its own name.
+/// An app directory with `files`, each holding its own name. A font starts as
+/// fonts do.
 fn app(config: &str, files: &[&str]) -> TempDir {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join("Incular.toml"), config).unwrap();
     for file in files {
-        write(app.path(), file, file.as_bytes());
+        let font = file.ends_with("tf");
+        let start = if font { "OTTO" } else { "" };
+        write(app.path(), file, format!("{start}{file}").as_bytes());
     }
     app
 }
@@ -124,6 +127,18 @@ fn mistakes_in_the_list_name_the_key() {
 fn names_that_other_systems_cannot_hold_are_refused() {
     let message = error("", &["assets/what?.txt"]);
     assert!(message.contains("rename the file"), "{message}");
+    for device in [
+        "assets/con.png",
+        "assets/Aux/a.png",
+        "assets/com1",
+        "assets/NUL.txt",
+    ] {
+        let message = error("", &[device]);
+        assert!(message.contains("rename the file"), "{message}");
+    }
+    assert_eq!(keys("", &["assets/console.png", "assets/com10"]).len(), 2);
+    let message = error("", &["assets/words.json.gz"]);
+    assert!(message.contains("another ending"), "{message}");
     let message = error("", &["assets/Logo.png", "assets/logo.png"]);
     assert!(message.contains("differ only in case"), "{message}");
 }
@@ -146,6 +161,60 @@ fn a_family_takes_its_font_files_from_anywhere() {
     ];
     assert_eq!(fonts, [("Brand Sans", &brand[..])]);
     assert_eq!(files.keys().len(), 2);
+}
+
+#[test]
+fn families_keep_the_order_they_are_written_in() {
+    let config = "[fonts]\nInter = \"b.ttf\"\n\"A Family\" = \"a.ttf\"\nCode = \"c.ttf\"\n";
+    let files = read(&app(config, &["a.ttf", "b.ttf", "c.ttf"]));
+    let families: Vec<_> = files.fonts().map(|(family, _)| family).collect();
+    assert_eq!(families, ["Inter", "A Family", "Code"]);
+    let [(_, index), _] = files.metadata(AssetManifestFormat::Binary);
+    let families = font_families(&index).unwrap();
+    assert_eq!(families[1], ("A Family".into(), vec!["a.ttf".into()]));
+}
+
+#[test]
+fn a_file_that_is_no_font_says_what_it_is() {
+    let config = "[fonts]\nInter = \"assets/f.ttf\"\n";
+    for (start, problem) in [
+        ("version https://git-lfs", "git lfs pull"),
+        ("wOF2", "WOFF"),
+        ("<!DOCTYPE html>", "not a TrueType"),
+        ("", "not a TrueType"),
+    ] {
+        let app = app(config, &[]);
+        write(app.path(), "assets/f.ttf", start.as_bytes());
+        let error = AppFiles::read(app.path()).unwrap_err().to_string();
+        assert!(error.contains("\"assets/f.ttf\" is"), "{error}");
+        assert!(error.contains(problem), "{error}");
+    }
+}
+
+#[test]
+fn a_pattern_does_not_find_a_package_made_from_it() {
+    let app = app(
+        "[assets]\ninclude = [\"**/*.png\"]\n",
+        &["art/a.png", "dist/b.png"],
+    );
+    package(&read(&app), &app.path().join("dist"));
+    let files = read(&app);
+    let keys: Vec<_> = files.keys().collect();
+    assert_eq!(keys, ["art/a.png", "dist/b.png"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_in_a_circle_end() {
+    use std::os::unix::fs::symlink;
+
+    let app = app("", &["assets/a.txt", "shared/b.txt"]);
+    symlink(app.path().join("shared"), app.path().join("assets/shared")).unwrap();
+    symlink(app.path(), app.path().join("shared/back")).unwrap();
+    symlink(app.path().join("assets"), app.path().join("assets/again")).unwrap();
+    let files = read(&app);
+    let keys: Vec<_> = files.keys().collect();
+    assert_eq!(keys, ["assets/a.txt", "assets/shared/b.txt"]);
 }
 
 #[test]
@@ -254,7 +323,10 @@ fn a_package_is_found_from_the_executable() {
         package(&files, &install.path().join(place));
         let bundle = open_packaged(&executable).expect(place);
         assert_eq!(&*bundle.load("assets/a.txt").unwrap(), b"assets/a.txt");
-        assert_eq!(&*bundle.load_font("assets/f.ttf").unwrap(), b"assets/f.ttf");
+        assert_eq!(
+            &*bundle.load_font("assets/f.ttf").unwrap(),
+            b"OTTOassets/f.ttf"
+        );
         assert!(bundle.load_font("assets/g.ttf").is_err());
     }
 }
@@ -289,5 +361,5 @@ fn the_app_bundle_is_the_root_bundle() {
         panic!("one font is listed");
     };
     assert_eq!(&*font.family, "Inter");
-    assert_eq!(&*font.bytes, b"assets/f.ttf");
+    assert_eq!(&*font.bytes, b"OTTOassets/f.ttf");
 }

@@ -23,8 +23,8 @@ pub use app_files::open_packaged;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub use app_files::{AppFiles, AppFilesError, AssetsConfig, FontFiles, FontsConfig};
 pub use app_files::{
-    AppFont, INDEX_KEY, PACKAGE_DIRECTORY, app_asset_bundle, app_fonts, set_app_asset_bundle,
-    startup_keys,
+    AppFont, INDEX_KEY, PACKAGE_DIRECTORY, app_asset_bundle, app_fonts, font_families,
+    font_problem, set_app_asset_bundle, startup_keys,
 };
 pub use bundle::{
     AssetBundle, AssetError, CachingAssetBundle, DirectoryAssetBundle, MemoryAssetBundle,

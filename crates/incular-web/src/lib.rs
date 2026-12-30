@@ -99,6 +99,7 @@ pub fn run_application_in(
         let page_owned = matches!(canvas, CanvasTarget::Element(_));
         let services = WebPlatformServices::new(resolve_canvas(canvas)?, page_owned);
         let Some(directory) = files::directory() else {
+            register_default_font();
             incular_desktop::run_application_with_services(application, services)?;
             return Ok(());
         };
@@ -128,6 +129,7 @@ pub fn run_window(
     #[cfg(target_arch = "wasm32")]
     {
         let services = WebPlatformServices::new(resolve_canvas(CanvasTarget::Page)?, false);
+        register_default_font();
         incular_desktop::run_window_with_services(runtime, on_action, services)?;
         Ok(())
     }
@@ -204,11 +206,20 @@ fn resolve_canvas(target: CanvasTarget) -> Result<Option<web_sys::HtmlCanvasElem
     Ok(Some(canvas))
 }
 
+/// The family of the font this crate brings.
+#[cfg(target_arch = "wasm32")]
+const DEFAULT_FONT_FAMILY: &str = if cfg!(feature = "default-font") {
+    "Inter"
+} else {
+    ""
+};
+
 /// Registers the bundled Inter faces with every text engine on this thread.
 /// Engines pick them up at their next layout, so text measured before launch
 /// is re-laid out with them.
-#[cfg(all(target_arch = "wasm32", feature = "default-font"))]
+#[cfg(target_arch = "wasm32")]
 fn register_default_font() {
+    #[cfg(feature = "default-font")]
     incular_text::register_application_font(include_bytes!("../fonts/Inter.ttc"));
 }
 
@@ -230,8 +241,6 @@ struct WebPlatformServices {
 #[cfg(target_arch = "wasm32")]
 impl WebPlatformServices {
     fn new(canvas: Option<web_sys::HtmlCanvasElement>, page_owned: bool) -> Self {
-        #[cfg(feature = "default-font")]
-        register_default_font();
         page_events::install();
         fonts::install();
         segmentation::install();
