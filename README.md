@@ -208,7 +208,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 
 | Command | Does |
 | --- | --- |
-| `cargo incular new my_app` | Creates an app with `Cargo.toml`, `Incular.toml` and a counter in `src/main.rs` |
+| `cargo incular new my_app` | Creates an app with `Cargo.toml`, `Incular.toml`, a counter in `src/main.rs` and an `AGENTS.md` for coding agents |
 | `cargo incular init` | Makes the current directory an app, keeping the files already there |
 | `cargo incular run` | Runs on this computer, like `cargo run`; arguments after `--` go to the app |
 | `cargo incular hot-run` | Runs on this computer with hot reload, served by `dx` |
