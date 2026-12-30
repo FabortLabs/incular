@@ -42,17 +42,22 @@ KEEP_STREAMS = """
 })()
 """
 STOP = "streams.at(-1).getVideoTracks()[0].dispatchEvent(new Event('ended'))"
+HIDE_WEBGPU = "Object.defineProperty(Navigator.prototype, 'gpu', {get: () => undefined})"
 RUNNING = "streams.filter(stream => stream.getTracks().some(track => track.readyState === 'live')).length"
 
 
 class Page:
-    def __init__(self, chrome, url):
+    def __init__(self, chrome, url, webgl):
         self.chrome = chrome
-        target = chrome.call("Target.createTarget", {"url": url})["targetId"]
+        target = chrome.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.session = chrome.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
         # All of the example is in view, so that a click finds each button.
         chrome.call("Emulation.setDeviceMetricsOverride",
                     {"width": 1024, "height": 1400, "deviceScaleFactor": 1, "mobile": False}, session=self.session)
+        chrome.call("Page.enable", session=self.session)
+        if webgl:
+            chrome.call("Page.addScriptToEvaluateOnNewDocument", {"source": HIDE_WEBGPU}, session=self.session)
+        chrome.call("Page.navigate", {"url": url}, session=self.session)
 
     def evaluate(self, expression):
         answer = self.chrome.call("Runtime.evaluate", {"expression": expression, "returnByValue": True},
@@ -83,6 +88,29 @@ class Page:
             sys.exit(f"{running} captures run, not {count}")
 
 
+def check(chrome, url, webgl):
+    page = Page(chrome, url, webgl)
+    page.find("Nothing is captured")
+    page.evaluate(KEEP_STREAMS)
+
+    page.click("Capture")
+    page.find("Stop")
+    page.expect_running(1)
+    page.click("Stop")
+    page.find("Nothing is captured")
+    page.expect_running(0)
+    print("The app ends its capture.")
+
+    page.click("Capture")
+    page.find("Stop")
+    page.evaluate(STOP)
+    page.find("Nothing is captured")
+    print("The user ends it in the browser.")
+
+    page.click("Take a screenshot")
+    print(f"A screenshot has {page.find('[1-9][0-9]* by [1-9][0-9]* pixels')['text']}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("page", help="directory that web-smoke.py built the example to")
@@ -90,27 +118,12 @@ def main():
     args = parser.parse_args()
 
     server, port = web_smoke.serve(Path(args.page))
-    with web_smoke.Chrome(args.browser or web_smoke.find_browser(), headed=False, software=True) as chrome:
-        page = Page(chrome, f"http://127.0.0.1:{port}/index.html")
-        page.find("Nothing is captured")
-        page.evaluate(KEEP_STREAMS)
-
-        page.click("Capture")
-        page.find("Stop")
-        page.expect_running(1)
-        page.click("Stop")
-        page.find("Nothing is captured")
-        page.expect_running(0)
-        print("The app ends its capture.")
-
-        page.click("Capture")
-        page.find("Stop")
-        page.evaluate(STOP)
-        page.find("Nothing is captured")
-        print("The user ends it in the browser.")
-
-        page.click("Take a screenshot")
-        print(f"A screenshot has {page.find('[1-9][0-9]* by [1-9][0-9]* pixels')['text']}.")
+    # Software rendering loses the WebGL context when a capture starts, so the
+    # second page also has to get over that.
+    for webgl in (False, True):
+        print("WebGL2:" if webgl else "The browser's best:", flush=True)
+        with web_smoke.Chrome(args.browser or web_smoke.find_browser(), headed=False, software=True) as chrome:
+            check(chrome, f"http://127.0.0.1:{port}/index.html", webgl)
     server.shutdown()
 
 

@@ -129,6 +129,27 @@ impl PartialEq for GpuDevice {
 }
 impl Eq for GpuDevice {}
 
+/// Logs an error of a WebGL context, unless the context turns out to be lost.
+///
+/// Its calls fail some time before the page can learn of a loss: even
+/// `isContextLost` answers `false` until then. A panic would end a page that
+/// is about to recover.
+#[cfg(target_arch = "wasm32")]
+fn log_unless_lost(error: wgpu::Error, loss: Arc<Loss>) {
+    const DELAY_MS: i32 = 5_000;
+    let log = wasm_bindgen::closure::Closure::once_into_js(move || {
+        if !loss.lost.load(Ordering::Acquire) {
+            incular_core::console_error!("wgpu error: {error}");
+        }
+    });
+    let _ = web_sys::window().map(|window| {
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            wasm_bindgen::JsCast::unchecked_ref(&log),
+            DELAY_MS,
+        )
+    });
+}
+
 impl GpuDevice {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let loss = Arc::new(Loss::default());
@@ -138,12 +159,15 @@ impl GpuDevice {
             device.set_device_lost_callback(move |_, _| loss.report());
         }
         // Whatever fails after a loss fails because of it, and the renderer
-        // reports that. Other errors stay as fatal as `wgpu` makes them. With
-        // WebGPU the browser logs them itself.
+        // reports that. Other errors stay as fatal as `wgpu` makes them. In a
+        // page they are logged, which the browser itself does with WebGPU.
         #[cfg(not(incular_d3d11))]
         if device.adapter_info().backend != wgpu::Backend::BrowserWebGpu {
             let loss = Arc::clone(&loss);
             device.on_uncaptured_error(Arc::new(move |error| {
+                #[cfg(target_arch = "wasm32")]
+                log_unless_lost(error, Arc::clone(&loss));
+                #[cfg(not(target_arch = "wasm32"))]
                 assert!(loss.lost.load(Ordering::Acquire), "wgpu error: {error}");
             }));
         }
