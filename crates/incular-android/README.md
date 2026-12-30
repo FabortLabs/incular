@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Permissions follow the mobile spec phases. |
+| Support | Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Runtime permissions work for camera, microphone, location and notifications. |
 
 Android platform integration for Incular.
 
@@ -34,6 +34,32 @@ Android platform integration for Incular.
   thread turns the decoder's frames into RGB in an `ImageReader`, and the
   Vulkan renderer shows its hardware buffers without copying them. The OpenGL
   renderer, and drivers without the extension, copy them through the CPU.
+- `incular::permissions` opens Android's prompts one at a time through the
+  activity (`Permissions.kt`). Android reports a final refusal like a permission
+  that was never asked for, so the shell remembers earlier refusals in its
+  `dev.incular.permissions` preferences.
+- `incular::files` uses the Storage Access Framework and, from Android 13 or with
+  its update for Android 11 and 12, the photo picker (`Files.kt`). Picked files
+  open as file descriptors, so Rust reads them without a copy through Java. In a
+  picked folder Android finds documents by its own IDs, so a path takes one query
+  for each name, and a write is not atomic. Access ends with the process or the
+  next restart of the device.
+- A link arrives as the `VIEW` intent of the activity and goes to the router and
+  `incular::links`. `links::open` starts only activities that accept links from a
+  browser (`BROWSABLE`).
+- `Notifications.kt` shows notifications. Alarms wake its receiver for later
+  ones, in a process that need not have the native library, and it sets them
+  again after a restart. A tap starts the activity with a token that only the
+  app knows, so that other apps can't fake a response.
+- `BackgroundTasks.kt` has a job of Android's `JobScheduler` for each task of
+  `incular::background`. A job may start the process without an activity: the
+  shell then runs `main` and the engine as usual, and an activity that comes
+  later shows that engine. `BackgroundWorkService.kt` is the foreground service
+  of `background::finish`. Both need `[background]` in `Incular.toml`.
+- `native` is for crates that call Android: a JNI environment on any thread
+  that finds the app's classes, the current activity, `start_activity_for_result`
+  and the intents that open the app. An answer survives an activity that Android
+  recreates. An intent that Android repeats on restoring the app is left out.
 - System settings follow Flutter's Android embedder: `nativeSettings` reports
   the night-mode flag as brightness, `fontScale` as text scale, bold text from
   the font weight adjustment (API 31+), reduced motion from
@@ -45,6 +71,10 @@ Android platform integration for Incular.
   mirror, and the runtime rejects late edits or actions from its old client.
   Hardware keys go to key handlers and fields; copy and paste use the
   system clipboard.
+- `incular::clipboard` carries text, HTML, images and files
+  (`SystemClipboard`, on a background thread). Images and files cross between
+  apps as `content:` addresses: `ClipboardProvider` serves what the app copied,
+  and what it pastes is copied into its cache directory.
 - Password managers see each field of the focused `AutofillGroup` as a virtual
   view (`AutofillFields`), fill them together and offer to save them.
 - The status and navigation bar icons and colours follow `SystemUiOverlayStyle`:

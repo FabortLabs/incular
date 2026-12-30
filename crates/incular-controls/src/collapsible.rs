@@ -153,6 +153,7 @@ impl Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let child = value
             .child
@@ -210,6 +211,7 @@ impl Trigger {
 }
 
 impl From<Trigger> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Trigger) -> Self {
         let child = value.child;
         let label = child.semantic_text().unwrap_or_default();
@@ -257,6 +259,7 @@ impl Panel {
 }
 
 impl From<Panel> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Panel) -> Self {
         let child = value.child;
         let label = child.semantic_text().unwrap_or_default();
@@ -304,6 +307,7 @@ impl Accordion {
 }
 
 impl From<Accordion> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Accordion) -> Self {
         let revision = Rc::new(Cell::new(0_u64));
         let scope = AccordionScope {

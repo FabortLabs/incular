@@ -4,6 +4,11 @@ description: Locales, catalogs, messages, and plural rules with ICU fallback.
 icon: Languages
 ---
 
+For the texts of an application, use
+[`translations!`](/docs/api/environment/translations): it checks them when the
+application compiles. This page is about what lies below it, for texts that come
+from somewhere else.
+
 `Localizations { locale: Locale, catalog, child: Widget }` scopes a typed
 locale plus an app-owned catalog.
 
@@ -65,7 +70,7 @@ fn main() {
 | [`PluralForms`](/docs/api/environment/localization) | Per-category message forms |
 
 `RuntimeEnvironment::resolve_locale(&supported)` and
-`BuildContext::resolve_locale` pick the best match; arabic locales flip
+`AppContext::resolve_locale` pick the best match; arabic locales flip
 [`Directionality`](/docs/api/environment/directionality) to `Rtl`.
 
 Related: [`Directionality`](/docs/api/environment/directionality),

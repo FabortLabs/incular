@@ -12,6 +12,7 @@
     "text-selection",
     "selectable-region",
     "text-layout",
+    "app-files",
     "image",
     "image-providers",
     "svg",

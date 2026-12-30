@@ -86,6 +86,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Pictures from the web
+
+`Image::network` takes an address and works on every platform. It downloads
+in the background and keeps the picture in memory and on disk for the next
+time.
+
+```rust
+use incular::prelude::*;
+
+fn avatar(url: &str) -> Widget {
+    let grey = Color::rgba(225, 228, 233, 255);
+    Image::network(url)
+        .width(48.0)
+        .height(48.0)
+        .fit(BoxFit::Cover)
+        // Saves memory: decodes a large photo at twice this width, enough to
+        // cover the box with pictures up to twice as wide as they are high.
+        .cache_width(96)
+        .use_logical_cache_size(true)
+        .placeholder(Container::new().color(grey))
+        .error_builder(|_, _| Text::new("?"))
+        .semantic_label("Profile picture")
+        .into()
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = Application::new(|_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            avatar("https://avatars.githubusercontent.com/u/9919"),
+        )
+        .into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+- **While it loads:** `placeholder(widget)` fills the image's box.
+  `loading_builder` gets the bytes received so far, and
+  [`FadeInImage`](/docs/api/content/image) fades from one image to the other.
+- **When it fails:** `error_builder` gets the
+  [`ImageError`](/docs/api/content/image-providers), and `semantic_label`
+  still describes the picture. A failure is not
+  remembered: a widget with another key (`Widget::with_key`) tries again.
+- **When it is not needed:** a download ends once no widget waits for it, for
+  example because its list scrolled on.
+- **Headers:** pass `NetworkImageRequest::new(url).header("Authorization", token)`
+  instead of the address.
+- **In a browser:** a server on another origin has to allow the page with an
+  `Access-Control-Allow-Origin` header.
+
+An animated GIF or WebP shows its first frame.
+[Image providers](/docs/api/content/image-providers#network-images) has the
+limits, the disk cache and how to use an HTTP client of your own.
+
 [`ImageFit`](/docs/api/values/box-fit): `Fill` / `Contain` / `Cover` / `FitWidth` / `FitHeight` /
 `None` / `ScaleDown`. The default is `ScaleDown`, or `Fill` when a center slice is set.
 Image scale maps source pixels to logical units for both measurement and painting.

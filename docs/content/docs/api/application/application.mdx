@@ -19,8 +19,12 @@ and [`Restoration`](/docs/api/application/restoration).
 
 ## Constructors
 
-The build closure takes `&mut BuildContext` and returns the root [`Widget`](/docs/api/layout-widgets/widget). It
+The build closure takes `&mut AppContext` and returns the root [`Widget`](/docs/api/layout-widgets/widget). It
 re-runs when state or environment it read changes. Keep it side-effect free.
+
+`AppContext` can also start tasks and open windows. Everything below the root,
+such as a `Builder` or `local`, builds with a `BuildContext`, which is the type
+for a helper: `fn title(cx: &BuildContext) -> Widget`.
 
 Use `Application::with_explicit_views(|_| View::primary(child()))` when the
 root must explicitly own its views. The builder can also return a
@@ -85,7 +89,7 @@ diagnostics.
 
 | Constructor | Parameters | When to use |
 | --- | --- | --- |
-| `new(build)` | `impl FnMut(&mut BuildContext) -> Widget` | Default; default window options, no restoration |
+| `new(build)` | `impl FnMut(&mut AppContext) -> Widget` | Default; default window options, no restoration |
 | `new_with_options(options, build)` | [`WindowOptions`](/docs/api/application/application), closure | Custom title/size/chrome |
 | `new_with_restoration(options, config, build)` | [`WindowOptions`](/docs/api/application/application), [`RestorationConfig`](/docs/api/application/restoration), closure | Persist state across launches |
 | `new_restorable(id, kind, options, config, build)` | [`WindowRestorationId`](/docs/api/application/restoration), kind `impl Into<String>`, options, config, closure | Stable primary-window identity |
@@ -132,7 +136,8 @@ fn main() {
 `SingleInstancePolicyError::InvalidApplicationId` rejects bad app ids.
 [`ApplicationActivationSubscription`](/docs/api/application/application) keeps activation listeners alive;
 [`ActivationRouteBridge`](/docs/api/application/application) maps launch URLs to routes via
-`bridge_activation_routes`.
+`bridge_activation_routes`. Without one, the outermost router
+[follows links](/docs/api/platform/links) by itself.
 
 ## Policies and lifecycle
 
@@ -159,7 +164,7 @@ fn main() {
 }
 ```
 
-`app_lifecycle()`, on the application and on `BuildContext`, returns a handle
+`app_lifecycle()`, on the application and on `AppContext`, returns a handle
 for the rest of the code. Its `state()` reads the current state, which is
 `None` until the system reports one, and its `listen(options)` returns a
 listener to keep in a widget's state: its callbacks end when it is dropped.
@@ -193,7 +198,7 @@ the computer sleeps, which Flutter does not report), `Stopping`,
 
 `activations()`, `global_shortcuts()`, `application_shell()`,
 `set_launch_activation`, `set_single_instance_policy`,
-`bridge_activation_routes`, `platform_capabilities()`, and the display
+`bridge_activation_routes`, `set_link_routing`, `platform_capabilities()`, and the display
 queries (`displays()` / `display(id)` / `primary_display()` /
 `current_display()`) expose native services without handles.
 
@@ -204,10 +209,9 @@ ownership (ASCII 1–128 chars). [`ApplicationActivation`](/docs/api/application
 `DocumentActivation::from_paths`, [`UrlActivation`](/docs/api/application/application), and
 `ApplicationBadge::None` / `Count(n)` / `Text(s)`. [`ApplicationShellError`](/docs/api/application/application):
 unsupported facility, denied permission, stale resource, stopped app.
-[`ApplicationShellFeature`](/docs/api/application/application) enumerates tray, notifications (+actions/update/
-dismiss), taskbar progress, badge, and overlay icons.
+[`ApplicationShellFeature`](/docs/api/application/application) enumerates tray, taskbar progress, badge, and overlay icons.
 
-## BuildContext environment reads
+## AppContext environment reads
 
 Each records a fine-grained dependency — environment, viewport/scale/text,
 insets and padding, brightness/locales/direction, focus/motion/contrast,

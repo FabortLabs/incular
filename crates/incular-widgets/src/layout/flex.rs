@@ -11,7 +11,7 @@ use incular_config::{
 use incular_text::TextBaseline;
 use typed_builder::TypedBuilder;
 
-use crate::{SizedBox, Widget, WidgetKind};
+use crate::{CreationSite, SizedBox, Widget, WidgetKind};
 
 #[track_caller]
 fn checked_flex_spacing(spacing: f32) -> f32 {
@@ -52,9 +52,13 @@ macro_rules! axis_flex {
             pub spacing: f32,
             #[builder(default = Clip::None)]
             pub clip_behavior: Clip,
+            #[doc(hidden)]
+            #[builder(default, setter(skip))]
+            pub created_at: CreationSite,
         }
 
         impl Default for $name {
+            #[cfg_attr(debug_assertions, track_caller)]
             fn default() -> Self {
                 Self::empty()
             }
@@ -63,6 +67,7 @@ macro_rules! axis_flex {
         impl $name {
             /// Creates an empty flex container, also usable in constants.
             #[must_use]
+            #[cfg_attr(debug_assertions, track_caller)]
             pub const fn empty() -> Self {
                 Self {
                     children: Vec::new(),
@@ -74,25 +79,28 @@ macro_rules! axis_flex {
                     vertical_direction: VerticalDirection::Down,
                     spacing: 0.,
                     clip_behavior: Clip::None,
+                    created_at: CreationSite::here(),
                 }
             }
 
             /// Creates the flex container.
             #[must_use]
+            #[cfg_attr(debug_assertions, track_caller)]
             pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
                 Self {
-                    children: children.into_iter().map(Into::into).collect(),
+                    children: crate::util::widgets(children),
                     ..Self::default()
                 }
             }
 
             /// Replaces the children.
             #[must_use]
+            #[cfg_attr(debug_assertions, track_caller)]
             pub fn children(
                 mut self,
                 children: impl IntoIterator<Item = impl Into<Widget>>,
             ) -> Self {
-                self.children = children.into_iter().map(Into::into).collect();
+                self.children = crate::util::widgets(children);
                 self
             }
 
@@ -181,6 +189,7 @@ macro_rules! axis_flex {
         }
 
         impl From<$name> for Widget {
+            #[cfg_attr(debug_assertions, track_caller)]
             fn from(value: $name) -> Self {
                 Widget::from_kind(WidgetKind::Flex {
                     axis: Axis::$axis,
@@ -195,6 +204,7 @@ macro_rules! axis_flex {
                     clip_behavior: value.clip_behavior,
                     children: value.children,
                 })
+                .created_at(value.created_at)
             }
         }
     };
@@ -234,9 +244,13 @@ pub struct Flex {
     pub spacing: f32,
     #[builder(default = Clip::None)]
     pub clip_behavior: Clip,
+    #[doc(hidden)]
+    #[builder(default, setter(skip))]
+    pub created_at: CreationSite,
 }
 
 impl Default for Flex {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn default() -> Self {
         Self::empty(Axis::Horizontal)
     }
@@ -245,6 +259,7 @@ impl Default for Flex {
 impl Flex {
     /// Creates an empty flex container, also usable in constants.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub const fn empty(direction: Axis) -> Self {
         Self {
             direction,
@@ -257,25 +272,29 @@ impl Flex {
             vertical_direction: VerticalDirection::Down,
             spacing: 0.,
             clip_behavior: Clip::None,
+            created_at: CreationSite::here(),
         }
     }
 
     /// Creates a flex container with explicit direction.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(direction: Axis, children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             direction,
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             ..Self::empty(direction)
         }
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn horizontal(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self::new(Axis::Horizontal, children)
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn vertical(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self::new(Axis::Vertical, children)
     }
@@ -339,6 +358,7 @@ impl Flex {
 }
 
 impl From<Flex> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Flex) -> Self {
         Widget::from_kind(WidgetKind::Flex {
             axis: value.direction,
@@ -353,6 +373,7 @@ impl From<Flex> for Widget {
             clip_behavior: value.clip_behavior,
             children: value.children,
         })
+        .created_at(value.created_at)
     }
 }
 
@@ -370,6 +391,7 @@ pub struct Flexible {
 impl Flexible {
     /// Creates a flexible wrapper around a child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             flex: 1,
@@ -381,6 +403,7 @@ impl Flexible {
     /// Convenience constructor with explicit flex factor. Zero makes the
     /// child inflexible, as in Flutter.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn flex_factor(flex: u32, child: impl Into<Widget>) -> Self {
         Self {
             flex,
@@ -412,6 +435,7 @@ impl Flexible {
 }
 
 impl From<Flexible> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Flexible) -> Self {
         Widget::from_kind(WidgetKind::Flexible {
             flex: value.flex,
@@ -434,6 +458,7 @@ pub struct Expanded {
 impl Expanded {
     /// Creates an expanded child with a default flex of 1.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             flex: 1,
@@ -444,6 +469,7 @@ impl Expanded {
     /// Convenience constructor with explicit flex factor. Zero makes the
     /// child inflexible, as in Flutter.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn flex_factor(flex: u32, child: impl Into<Widget>) -> Self {
         Self {
             flex,
@@ -460,6 +486,7 @@ impl Expanded {
 }
 
 impl From<Expanded> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Expanded) -> Self {
         Widget::from_kind(WidgetKind::Flexible {
             flex: value.flex,
@@ -518,7 +545,9 @@ impl Spacer {
 }
 
 impl From<Spacer> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Spacer) -> Self {
-        Expanded::new(SizedBox::shrink()).flex(value.flex).into()
+        Widget::from(Expanded::new(SizedBox::shrink()).flex(value.flex))
+            .written_as("Spacer", CreationSite::here())
     }
 }

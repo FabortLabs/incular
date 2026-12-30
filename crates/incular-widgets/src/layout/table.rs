@@ -29,11 +29,12 @@ pub struct TableRow {
 
 impl TableRow {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             key: None,
             decoration: None,
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
         }
     }
 
@@ -225,10 +226,11 @@ pub struct Table {
 impl Table {
     /// Creates a table with a fixed number of columns and children in row-major order.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(columns: usize, children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             columns: columns.max(1),
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             ..Self::default()
         }
     }
@@ -244,6 +246,7 @@ impl Table {
     ///
     /// Returns [SparseTableError] for zero columns, an out-of-bounds cell,
     /// or duplicate coordinates.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn sparse(
         rows: usize,
         columns: usize,

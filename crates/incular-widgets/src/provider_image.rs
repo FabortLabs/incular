@@ -61,6 +61,7 @@ pub struct ProviderImage {
     frame_builder: Option<ImageFrameBuilder>,
     loading_builder: Option<ImageLoadingBuilder>,
     error_builder: Option<ImageErrorBuilder>,
+    placeholder: Option<Widget>,
     gapless_playback: bool,
     semantic_label: Option<String>,
     exclude_from_semantics: bool,
@@ -158,6 +159,7 @@ impl ProviderImage {
             frame_builder: None,
             loading_builder: None,
             error_builder: None,
+            placeholder: None,
             gapless_playback: false,
             semantic_label: None,
             exclude_from_semantics: false,
@@ -190,6 +192,16 @@ impl ProviderImage {
     #[must_use]
     pub fn use_logical_cache_size(mut self, use_logical: bool) -> Self {
         self.cache_resize.use_logical_size = use_logical;
+        self
+    }
+
+    /// Shows `placeholder` in the image's box until there is an image. It
+    /// also stays after a failure, unless [`Self::error_builder`] or, in
+    /// debug builds, the error itself replaces it. For a fade between the
+    /// two, see [`FadeInImage`](crate::FadeInImage).
+    #[must_use]
+    pub fn placeholder(mut self, placeholder: impl Into<Widget>) -> Self {
+        self.placeholder = Some(placeholder.into());
         self
     }
 
@@ -238,14 +250,15 @@ impl ProviderImage {
     }
 
     /// Flutter `semanticLabel`: the image's description for assistive
-    /// technology.
+    /// technology. It also describes what [`Self::error_builder`] shows.
     #[must_use]
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
         self.semantic_label = Some(label.into());
         self
     }
 
-    /// Flutter `excludeFromSemantics`. Defaults to `false`.
+    /// Flutter `excludeFromSemantics`. Defaults to `false`. What
+    /// [`Self::error_builder`] shows is never excluded.
     #[must_use]
     pub fn exclude_from_semantics(mut self, exclude: bool) -> Self {
         self.exclude_from_semantics = exclude;
@@ -261,7 +274,8 @@ impl ProviderImage {
         local_image_configuration(context, size)
     }
 
-    /// The image, or an empty box of the explicit size while there is none
+    /// The image, or the placeholder or an empty box of the explicit size
+    /// while there is none
     /// (Flutter's `RawImage` with a null image).
     fn raw(
         &self,
@@ -288,9 +302,49 @@ impl ProviderImage {
             }
             // Keep the same RawImage render object and semantic identity
             // when the provider changes from pending to decoded.
-            None => Widget::image(None, self.options.clone()),
+            None => match &self.placeholder {
+                None => Widget::image(None, self.options.clone()),
+                Some(placeholder) => crate::SizedBox::from_dimensions(
+                    self.options.width,
+                    self.options.height,
+                    Some(placeholder.clone()),
+                )
+                .into(),
+            },
         }
     }
+    /// Adds the image's description for assistive technology.
+    fn describe(&self, image: Widget) -> Widget {
+        if self.exclude_from_semantics {
+            ExcludeSemantics::new(image).into()
+        } else if let Some(label) = &self.semantic_label {
+            Semantics::new(image)
+                .label(label.clone())
+                .image(true)
+                .into()
+        } else {
+            image
+        }
+    }
+
+    /// What `builder` shows instead of a failed image. It needs the image's
+    /// description even more; Flutter leaves it out there. It is never
+    /// hidden from assistive technology, because it may hold a button that
+    /// tries again.
+    fn failed(
+        &self,
+        context: &BuildContext<'_>,
+        builder: &ImageErrorBuilder,
+        error: &ImageError,
+    ) -> Widget {
+        let shown = builder(context, error);
+        if self.exclude_from_semantics {
+            shown
+        } else {
+            self.describe(shown)
+        }
+    }
+
     fn decorate(
         &self,
         context: &BuildContext<'_>,
@@ -299,14 +353,7 @@ impl ProviderImage {
         synchronous: bool,
         progress: Option<ImageChunkEvent>,
     ) -> Widget {
-        if self.exclude_from_semantics {
-            result = ExcludeSemantics::new(result).into();
-        } else if let Some(label) = &self.semantic_label {
-            result = Semantics::new(result)
-                .label(label.clone())
-                .image(true)
-                .into();
-        }
+        result = self.describe(result);
         if let Some(builder) = &self.frame_builder {
             result = builder(context, result, frame, synchronous);
         }
@@ -612,7 +659,7 @@ impl ProviderImageState {
         let error = self.error.borrow().clone();
         if let Some(error) = &error {
             if let Some(builder) = &config.error_builder {
-                return builder(context, error);
+                return config.failed(context, builder, error);
             }
             #[cfg(debug_assertions)]
             return debug_picture_failure(
@@ -831,7 +878,7 @@ impl PlaybackImageState {
         };
         if let Some(error) = &error {
             if let Some(builder) = &config.error_builder {
-                return builder(context, error);
+                return config.failed(context, builder, error);
             }
             #[cfg(debug_assertions)]
             {
@@ -1001,6 +1048,7 @@ pub(crate) fn take_retiring_image_stream(
 }
 
 impl From<ProviderImage> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ProviderImage) -> Self {
         let config = Rc::new(value);
         match &config.source {
