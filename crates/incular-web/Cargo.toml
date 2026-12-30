@@ -90,6 +90,7 @@ web-sys = { workspace = true, features = [
     "PositionError",
     "PositionOptions",
     "Response",
+    "Url",
     "VisibilityState",
     "Window",
 ] }
@@ -108,7 +109,6 @@ media = [
     "web-sys/HtmlVideoElement",
     "web-sys/MediaError",
     "web-sys/TimeRanges",
-    "web-sys/Url",
 ]
 
 [package.metadata.docs.rs]

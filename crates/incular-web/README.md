@@ -18,8 +18,16 @@ or source-include the shared host.
 
 ## Building
 
-Enable the facade's `web` feature with default features disabled and build
-for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli)
+builds the module, its JavaScript and a page, and serves them:
+
+```text
+cargo incular run web -p incular-counter-example
+cargo incular build web -p incular-counter-example --dist
+```
+
+By hand, enable the facade's `web` feature with default features disabled and
+build for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
 `wasm-bindgen-cli` matching the locked `wasm-bindgen` version:
 
 ```text
@@ -30,14 +38,14 @@ wasm-bindgen --target web --out-dir dist \
 ```
 
 Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not
-`release`: the `counter` module is 6.0 MB (2.3 MB gzip) instead of 10.7 MB
-(3.2 MB gzip). Running `wasm-opt -Oz` over the generated module and serving
-it compressed shrink the download further. The default Inter Regular and Bold
-fonts share identical tables in one 776,900-byte TrueType collection
-(see `default-font` below).
+`release`: the `counter` module is 11.1 MB, 4.4 MB with gzip. Running
+`wasm-opt -Oz` over the generated module, which `cargo incular` does when it is
+installed, and serving it compressed shrink the download further. The default
+Inter Regular and Bold fonts share identical tables in one 776,900-byte TrueType
+collection (see `default-font` below).
 
-Load the generated module from a page (`import init from "./counter.js";
-await init();`) served over HTTP. `incular::run` returns as soon as the host is
+A page of your own loads the module with `import init from "./counter.js";
+await init();`, served over HTTP. `incular::run` returns as soon as the host is
 installed: the page owns the event loop and the application keeps running in
 browser callbacks.
 

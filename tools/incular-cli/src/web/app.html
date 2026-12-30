@@ -1,0 +1,21 @@
+  <meta charset="utf-8">{{base}}
+  <meta name="viewport" content="width=device-width, initial-scale=1">{{icon}}{{files}}
+  <link rel="modulepreload" href="./{{script}}.js">
+  <link rel="preload" href="./{{script}}_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <script type="module">
+    // `data-incular` on the <html> element says how far the app is: "loading",
+    // "ready" once it has drawn, "failed" or "unsupported".
+    const page = document.documentElement.dataset;
+    const fail = () => { if (page.incular === "loading") page.incular = "failed"; };
+    page.incular = "loading";
+    addEventListener("flutter-first-frame", () => { page.incular = "ready"; }, { once: true });
+    addEventListener("error", fail);
+    if (navigator.gpu || document.createElement("canvas").getContext("webgl2")) {
+      import("./{{script}}.js")
+        .then(({ default: init }) => init())
+        .catch((error) => { fail(); throw error; });
+    } else {
+      page.incular = "unsupported";
+      console.error("This browser has neither WebGPU nor WebGL2.");
+    }
+  </script>

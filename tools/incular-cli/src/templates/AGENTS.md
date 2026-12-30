@@ -21,7 +21,7 @@ code is plain Rust, with hardly a macro and no `StatefulWidget`.
 cargo check                       # fastest feedback
 cargo test                        # headless UI tests, no window needed
 cargo incular run                 # opens a window and blocks until it closes
-cargo incular run android --screenshot shot.png  # or ios: save a picture, then stop
+cargo incular run android --screenshot shot.png  # or ios, web: save a picture and log, then stop
 cargo incular search dialog       # look here before writing a component
 cargo incular view button         # its example and source
 cargo incular add button          # copy it into src/ui
