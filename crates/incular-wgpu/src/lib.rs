@@ -55,6 +55,8 @@ mod prelude {
 
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
+#[cfg(not(incular_d3d11))]
+mod backend_turns;
 mod batch_vecs;
 mod batching;
 mod bind_layouts;
