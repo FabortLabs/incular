@@ -124,7 +124,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Linux native dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb
       # Exports ordinary memory as a dma-buf for the external texture tests,
       # which skip that part without it.
       - name: Let tests make dma-bufs
@@ -157,6 +157,9 @@ jobs:
         env:
           TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/check_linux_tests.py
+      # Without a display, this test skips in the suite.
+      - name: Capture a real screen
+        run: xvfb-run -a -s "-screen 0 1280x720x24" cargo test-all --locked --features incular-tests/vulkan -E 'test(/^incular_screen_capture::x11/)'
 
   android:
     name: Android APKs (arm64-v8a)
