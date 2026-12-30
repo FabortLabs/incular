@@ -21,6 +21,8 @@ mod core_defaults;
 mod counter;
 #[path = "../../../examples/custom/tests/example_tests.rs"]
 mod custom;
+#[path = "../../../examples/data_grid/tests/example_tests.rs"]
+mod data_grid;
 #[path = "../../../examples/devtools_playground/tests/example_tests.rs"]
 mod devtools_playground;
 #[path = "../../../examples/effects/tests/example_tests.rs"]

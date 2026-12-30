@@ -37,7 +37,7 @@ with `#[path = "../ui/mod.rs"] mod ui;`. Copy `ui/` along with an example to
 start your own app from it. `widget_basics`, `flutter_widgets_gallery`,
 `workbench` and `core_defaults` also build without Material and take the same
 look from [`ui/plain.rs`](ui/plain.rs). `studio`, `issue_tracker`, `controls_gallery`,
-`counter`, `hot_reload` and `snake` bring their own colors. None of this
+`data_grid`, `counter`, `hot_reload` and `snake` bring their own colors. None of this
 changes framework defaults.
 
 The examples follow the system's light or dark mode. Set
@@ -70,6 +70,8 @@ The newer visual integration galleries are:
 
 - `canvas_layers` — direct `Canvas` commands, clips, transforms, generated
   images, paths, gradients, and a retained `CustomPaint` boundary.
+- `data_grid` — a hundred thousand orders in a `DataGrid`, with sorting,
+  resizing, a frozen column, range selection and editing in place.
 - `external_texture` — a wgpu render pass on the renderer's own device, shown
   by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
   Windows renderer uses wgpu.

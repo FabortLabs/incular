@@ -2688,9 +2688,35 @@ impl WidgetTree {
         None
     }
 
+    /// The nearest [`CopyScope`](crate::CopyScope) around `target` that no
+    /// selectable region inside it comes before.
+    fn copy_scope(&self, target: ElementId) -> Option<crate::copy_scope::CopyCallbacks> {
+        let mut element = Some(target);
+        while let Some(id) = element {
+            let node = self.elements.get(id.0)?;
+            if let Some(callbacks) = node.widget.environment_value() {
+                return Some(crate::copy_scope::CopyCallbacks::clone(callbacks));
+            }
+            if matches!(node.widget.kind(), WidgetKind::SelectionArea { .. })
+                || node
+                    .widget
+                    .environment_value::<crate::selection_surface::CustomSelectionKeyboard>()
+                    .is_some()
+            {
+                return None;
+            }
+            element = node.parent;
+        }
+        None
+    }
+
     /// Dispatches Select All to the custom selectable containing focus.
     #[doc(hidden)]
     pub fn select_all_in_custom_surface(&self, target: ElementId) -> bool {
+        if let Some(select_all) = self.copy_scope(target).and_then(|scope| scope.select_all) {
+            select_all();
+            return true;
+        }
         let Some((_, surface)) = self.custom_selection_keyboard(target) else {
             return false;
         };
@@ -2702,6 +2728,9 @@ impl WidgetTree {
     /// is its live payload, which may be absent without ignoring Copy.
     #[doc(hidden)]
     pub fn copy_from_custom_surface(&self, target: ElementId) -> Option<Option<String>> {
+        if let Some(scope) = self.copy_scope(target) {
+            return Some((scope.copy)());
+        }
         self.custom_selection_keyboard(target).map(|(_, surface)| {
             surface
                 .selected_content()

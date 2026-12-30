@@ -37,10 +37,10 @@ is a recommendation: impact first, then how well it fits what exists.
 
 ## Desktop, where Flutter is weakest
 
-6. **A real data table.** Flutter's `DataTable` builds every row, and
-   `TableView` is bare. Build one on the two-dimensional viewport: virtual rows
-   and columns, sticky headers, resizing, sorting, range selection, keyboard
-   navigation, copy as text and inline editing.
+6. **A real data table.** Done: `DataGrid` in the controls crate draws only the
+   cells on screen, over the two-dimensional viewport. Still open: moving
+   columns by dragging, several separate ranges, pasting, rows of different
+   heights and grouped rows.
 7. **A tree view** with virtual rows, keyboard navigation and drag and drop.
    DevTools already contains a private one to start from.
 8. **Dockable panes and tabs that tear off** into windows. Satellite windows,

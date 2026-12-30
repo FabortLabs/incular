@@ -39,6 +39,8 @@ pub enum TwoDimensionalConfigError {
     InvalidMaxXIndex,
     /// The inclusive vertical maximum was below -1.
     InvalidMaxYIndex,
+    /// An explicit row or column extent was not finite and positive.
+    InvalidExtent,
 }
 
 impl std::fmt::Display for TwoDimensionalConfigError {
@@ -50,6 +52,7 @@ impl std::fmt::Display for TwoDimensionalConfigError {
             Self::InvalidCacheExtent => "cache extent must be finite and non-negative",
             Self::InvalidMaxXIndex => "max x index must be at least -1",
             Self::InvalidMaxYIndex => "max y index must be at least -1",
+            Self::InvalidExtent => "row and column extents must be finite and positive",
         })
     }
 }
@@ -980,10 +983,14 @@ pub struct TwoDimensionalViewportLayout<T> {
     pub size: Size,
     /// Logical content size.
     pub content_size: Size,
-    /// Independently materialized row range.
+    /// Independently materialized row range, without the pinned rows.
     pub row_range: Range<usize>,
-    /// Independently materialized column range.
+    /// Independently materialized column range, without the pinned columns.
     pub column_range: Range<usize>,
+    /// Leading rows that stay in place while the others scroll.
+    pub pinned_rows: usize,
+    /// Leading columns that stay in place while the others scroll.
+    pub pinned_columns: usize,
     /// Rectangular cache window in logical viewport coordinates.
     pub cache_rect: Rect,
     /// Children sorted in main-axis paint order.
@@ -997,6 +1004,14 @@ pub struct TwoDimensionalViewportLayout<T> {
 }
 
 impl<T> TwoDimensionalViewportLayout<T> {
+    /// Whether this layout holds the cell, pinned or inside the cache window.
+    #[must_use]
+    pub fn materializes(&self, vicinity: ChildVicinity) -> bool {
+        (vicinity.y_index < self.pinned_rows || self.row_range.contains(&vicinity.y_index))
+            && (vicinity.x_index < self.pinned_columns
+                || self.column_range.contains(&vicinity.x_index))
+    }
+
     /// Hit-tests visible child boxes from front to back in viewport coordinates.
     /// Paint overflow is not interactive. Like a render-box hit test, left
     /// and top edges are included, and right and bottom edges are excluded.
@@ -1026,6 +1041,42 @@ impl<T> TwoDimensionalViewportLayout<T> {
     }
 }
 
+/// Caller-supplied geometry of the columns or rows along one axis.
+#[derive(Clone, Debug, Default)]
+struct Tracks {
+    /// Leading tracks that do not scroll.
+    pinned: usize,
+    /// Exact extents of the leading tracks. The others use the estimate.
+    extents: Option<Rc<[f32]>>,
+}
+
+impl PartialEq for Tracks {
+    fn eq(&self, other: &Self) -> bool {
+        self.pinned == other.pinned
+            && match (&self.extents, &other.extents) {
+                (Some(left), Some(right)) => Rc::ptr_eq(left, right) || left == right,
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Tracks {
+    fn extents(&self) -> &[f32] {
+        self.extents.as_deref().unwrap_or_default()
+    }
+
+    /// Writes the extents that differ from `previous` into the index, so
+    /// that resizing one of many columns touches that column alone.
+    fn apply(&self, previous: &Self, index: &MeasuredExtentIndex) {
+        for (item, extent) in self.extents().iter().enumerate().take(index.len()) {
+            if previous.extents().get(item) != Some(extent) {
+                let _ = index.set_measured_extent(item, *extent);
+            }
+        }
+    }
+}
+
 /// Independent row/column viewport state and cache.
 pub struct TwoDimensionalViewport<T> {
     delegate: TwoDimensionalChildDelegate<T>,
@@ -1042,6 +1093,7 @@ pub struct TwoDimensionalViewport<T> {
     clip_behavior: Clip,
     row_estimate: f32,
     column_estimate: f32,
+    tracks: [Tracks; 2],
     rows: MeasuredExtentIndex,
     columns: MeasuredExtentIndex,
     cache: BTreeMap<ChildVicinity, T>,
@@ -1082,6 +1134,7 @@ pub struct TwoDimensionalViewportConfig<T> {
     clip_behavior: Clip,
     row_estimate: f32,
     column_estimate: f32,
+    tracks: [Tracks; 2],
 }
 
 impl<T> std::fmt::Debug for TwoDimensionalViewportConfig<T> {
@@ -1105,6 +1158,8 @@ impl<T> std::fmt::Debug for TwoDimensionalViewportConfig<T> {
             .field("clip_behavior", &self.clip_behavior)
             .field("row_estimate", &self.row_estimate)
             .field("column_estimate", &self.column_estimate)
+            .field("column_tracks", &self.tracks[0])
+            .field("row_tracks", &self.tracks[1])
             .finish()
     }
 }
@@ -1148,6 +1203,7 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
             && self.clip_behavior == other.clip_behavior
             && self.row_estimate == other.row_estimate
             && self.column_estimate == other.column_estimate
+            && self.tracks == other.tracks
     }
 }
 
@@ -1213,6 +1269,7 @@ impl<T> TwoDimensionalViewport<T> {
             clip_behavior: Clip::HardEdge,
             row_estimate,
             column_estimate,
+            tracks: Default::default(),
             cache: BTreeMap::new(),
             last_layout: None,
         })
@@ -1259,6 +1316,7 @@ impl<T> TwoDimensionalViewport<T> {
             clip_behavior: self.clip_behavior,
             row_estimate: self.row_estimate,
             column_estimate: self.column_estimate,
+            tracks: self.tracks,
         }
     }
 
@@ -1401,6 +1459,50 @@ impl<T> TwoDimensionalViewport<T> {
         self.clip_behavior = clip_behavior;
     }
 
+    /// Keeps the first tracks along `axis` in place while the others scroll:
+    /// columns for [`Axis::Horizontal`], rows for [`Axis::Vertical`].
+    ///
+    /// Pinned cells paint above the ones that scroll beneath them and are hit
+    /// first, so give them an opaque background. When the pinned tracks fill
+    /// the viewport, the others have no room until it grows.
+    pub fn set_pinned(&mut self, axis: Axis, count: usize) {
+        self.tracks[usize::from(axis == Axis::Vertical)].pinned = count;
+    }
+
+    /// Gives the first tracks along `axis` exact extents: column widths for
+    /// [`Axis::Horizontal`], row heights for [`Axis::Vertical`]. Tracks after
+    /// the last one keep the estimate.
+    ///
+    /// Changing the extents of a mounted viewport lays its cells out again
+    /// without building them again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TwoDimensionalConfigError::InvalidExtent`] unless every extent
+    /// is finite and positive.
+    pub fn try_set_extents(
+        &mut self,
+        axis: Axis,
+        extents: impl Into<Rc<[f32]>>,
+    ) -> Result<(), TwoDimensionalConfigError> {
+        let extents = extents.into();
+        if !extents
+            .iter()
+            .all(|extent| extent.is_finite() && *extent > 0.0)
+        {
+            return Err(TwoDimensionalConfigError::InvalidExtent);
+        }
+        let vertical = axis == Axis::Vertical;
+        let next = Tracks {
+            pinned: self.tracks[usize::from(vertical)].pinned,
+            extents: Some(extents),
+        };
+        let index = if vertical { &self.rows } else { &self.columns };
+        next.apply(&Tracks::default(), index);
+        self.tracks[usize::from(vertical)] = next;
+        Ok(())
+    }
+
     /// Records an exact measured row extent.
     pub fn set_row_extent(&self, index: usize, extent: f32) -> bool {
         self.rows.set_measured_extent(index, extent)
@@ -1426,10 +1528,29 @@ impl<T> TwoDimensionalViewport<T> {
     /// Returns a cell's estimated/measured logical offset.
     #[must_use]
     pub fn logical_offset(&self, vicinity: ChildVicinity) -> Offset {
+        let scrolled = |index: usize, tracks: &Tracks, controller: &ScrollController| {
+            if index < tracks.pinned {
+                0.0
+            } else {
+                controller.offset()
+            }
+        };
+        let [columns, rows] = &self.tracks;
         Offset::new(
-            self.columns.offset_for_index(vicinity.x_index) - self.horizontal_controller.offset(),
-            self.rows.offset_for_index(vicinity.y_index) - self.vertical_controller.offset(),
+            self.columns.offset_for_index(vicinity.x_index)
+                - scrolled(vicinity.x_index, columns, &self.horizontal_controller),
+            self.rows.offset_for_index(vicinity.y_index)
+                - scrolled(vicinity.y_index, rows, &self.vertical_controller),
         )
+    }
+
+    /// How many leading tracks stay in place, and how much room they take.
+    fn pinned_extent(tracks: &Tracks, index: &MeasuredExtentIndex) -> (usize, f32) {
+        match tracks.pinned.min(index.len()) {
+            0 => (0, 0.0),
+            count if count == index.len() => (count, index.total_extent()),
+            count => (count, index.offset_for_index(count)),
+        }
     }
 
     fn controller_offsets(&self) -> Offset {
@@ -1605,19 +1726,35 @@ impl<T> TwoDimensionalViewport<T> {
 
         let (cache_x, cache_y) = self.cache_padding(size);
         let window_offset = self.controller_offsets();
-        let row_range = self
-            .rows
-            .materialized_range(window_offset.y, size.height, cache_y);
-        let column_range = self
-            .columns
-            .materialized_range(window_offset.x, size.width, cache_x);
+        // The other tracks scroll in the room the pinned ones leave.
+        let scrolled_range =
+            |index: &MeasuredExtentIndex, (pinned, pinned_extent), offset, room: f32, cache| {
+                let range = index.materialized_range(offset + pinned_extent, room, cache);
+                range.start.max(pinned)..range.end.max(pinned)
+            };
+        let (pinned_columns, pinned_width) = Self::pinned_extent(&self.tracks[0], &self.columns);
+        let (pinned_rows, pinned_height) = Self::pinned_extent(&self.tracks[1], &self.rows);
+        let row_range = scrolled_range(
+            &self.rows,
+            (pinned_rows, pinned_height),
+            window_offset.y,
+            size.height - pinned_height,
+            cache_y,
+        );
+        let column_range = scrolled_range(
+            &self.columns,
+            (pinned_columns, pinned_width),
+            window_offset.x,
+            size.width - pinned_width,
+            cache_x,
+        );
 
         let mut raw_children = Vec::new();
         let mut measured_rows = BTreeMap::<usize, f32>::new();
         let mut measured_columns = BTreeMap::<usize, f32>::new();
-        for y_index in row_range.clone() {
+        for y_index in (0..pinned_rows).chain(row_range.clone()) {
             let row_extent = extent_at(&self.rows, y_index);
-            for x_index in column_range.clone() {
+            for x_index in (0..pinned_columns).chain(column_range.clone()) {
                 let vicinity = ChildVicinity::new(x_index, y_index);
                 let child = match self.cache.entry(vicinity) {
                     Entry::Occupied(entry) => entry.into_mut(),
@@ -1678,20 +1815,48 @@ impl<T> TwoDimensionalViewport<T> {
             Size::new(size.width + cache_x * 2.0, size.height + cache_y * 2.0),
         );
         self.cache.retain(|vicinity, _| {
-            row_range.contains(&vicinity.y_index) && column_range.contains(&vicinity.x_index)
+            (vicinity.y_index < pinned_rows || row_range.contains(&vicinity.y_index))
+                && (vicinity.x_index < pinned_columns || column_range.contains(&vicinity.x_index))
                 || keep_alive(*vicinity)
         });
 
-        let viewport_rect = Rect::from_origin_size(Offset::ZERO, size);
+        // Measuring may have replaced an estimate among the pinned tracks.
+        let (_, pinned_width) = Self::pinned_extent(&self.tracks[0], &self.columns);
+        let (_, pinned_height) = Self::pinned_extent(&self.tracks[1], &self.rows);
+        // The part of the viewport a cell can show in: the pinned tracks
+        // cover the cells that scroll beneath them.
+        let pane = |vicinity: ChildVicinity| {
+            let left = if vicinity.x_index < pinned_columns {
+                0.0
+            } else {
+                pinned_width
+            };
+            let top = if vicinity.y_index < pinned_rows {
+                0.0
+            } else {
+                pinned_height
+            };
+            let pane = Size::new((size.width - left).max(0.0), (size.height - top).max(0.0));
+            Rect::from_origin_size(
+                Offset::new(
+                    if self.horizontal_axis_direction == AxisDirection::Left {
+                        0.0
+                    } else {
+                        left
+                    },
+                    if self.vertical_axis_direction == AxisDirection::Up {
+                        0.0
+                    } else {
+                        top
+                    },
+                ),
+                pane,
+            )
+        };
         let mut children = raw_children
             .into_iter()
             .map(|(vicinity, child, child_size, constraints)| {
-                let logical_offset = Offset::new(
-                    self.columns.offset_for_index(vicinity.x_index)
-                        - self.horizontal_controller.offset(),
-                    self.rows.offset_for_index(vicinity.y_index)
-                        - self.vertical_controller.offset(),
-                );
+                let logical_offset = self.logical_offset(vicinity);
                 let paint_x = match self.horizontal_axis_direction {
                     AxisDirection::Right => logical_offset.x,
                     AxisDirection::Left => size.width - (logical_offset.x + child_size.width),
@@ -1704,12 +1869,13 @@ impl<T> TwoDimensionalViewport<T> {
                 };
                 let paint_offset = Offset::new(paint_x, paint_y);
                 let paint_rect = Rect::from_origin_size(paint_offset, child_size);
+                let pane = pane(vicinity);
                 let paint_extent = paint_rect
-                    .intersection(viewport_rect)
+                    .intersection(pane)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
                 // Turning off clipping lets partially visible children
                 // paint past the edge, not fully cached children paint.
-                let visible = paint_rect.intersects(viewport_rect);
+                let visible = paint_rect.intersects(pane);
                 TwoDimensionalChildLayout {
                     vicinity,
                     child,
@@ -1724,17 +1890,24 @@ impl<T> TwoDimensionalViewport<T> {
             })
             .collect::<Vec<_>>();
         // Vicinities are unique, so an unstable sort yields the same order.
-        children.compact_sort_by(|left, right| match self.main_axis {
-            Axis::Horizontal => left
-                .vicinity
-                .x_index
-                .cmp(&right.vicinity.x_index)
-                .then(left.vicinity.y_index.cmp(&right.vicinity.y_index)),
-            Axis::Vertical => left
-                .vicinity
-                .y_index
-                .cmp(&right.vicinity.y_index)
-                .then(left.vicinity.x_index.cmp(&right.vicinity.x_index)),
+        // Pinned columns paint over the cells that scroll, pinned rows over
+        // both, and the corner they share over everything.
+        let pane_order = |vicinity: ChildVicinity| {
+            u8::from(vicinity.x_index < pinned_columns)
+                + 2 * u8::from(vicinity.y_index < pinned_rows)
+        };
+        children.compact_sort_by(|left, right| {
+            let (left, right) = (left.vicinity, right.vicinity);
+            pane_order(left)
+                .cmp(&pane_order(right))
+                .then_with(|| match self.main_axis {
+                    Axis::Horizontal => {
+                        (left.x_index, left.y_index).cmp(&(right.x_index, right.y_index))
+                    }
+                    Axis::Vertical => {
+                        (left.y_index, left.x_index).cmp(&(right.y_index, right.x_index))
+                    }
+                })
         });
 
         let content_size = Size::new(self.columns.total_extent(), self.rows.total_extent());
@@ -1770,6 +1943,8 @@ impl<T> TwoDimensionalViewport<T> {
             content_size,
             row_range,
             column_range,
+            pinned_rows,
+            pinned_columns,
             cache_rect,
             children,
             has_visual_overflow,
@@ -1779,7 +1954,9 @@ impl<T> TwoDimensionalViewport<T> {
     }
 
     /// Scrolls enough to reveal a child in either or both axes. Alignment is
-    /// `0` for leading, `0.5` for center, and `1` for trailing.
+    /// `0` for leading, `0.5` for center, and `1` for trailing, within the
+    /// room that pinned rows and columns leave. An axis on which the child is
+    /// pinned does not move.
     pub fn show_in_viewport(
         &self,
         layout: &TwoDimensionalViewportLayout<T>,
@@ -1790,14 +1967,36 @@ impl<T> TwoDimensionalViewport<T> {
         let Some(child) = layout.child(vicinity) else {
             return false;
         };
-        let x = child.layout_offset.x + self.horizontal_controller.offset();
-        let y = child.layout_offset.y + self.vertical_controller.offset();
-        let target_x =
-            x - (layout.size.width - child.size.width).max(0.0) * alignment_x.clamp(0.0, 1.0);
-        let target_y =
-            y - (layout.size.height - child.size.height).max(0.0) * alignment_y.clamp(0.0, 1.0);
-        let changed_x = self.horizontal_controller.jump_to(target_x);
-        let changed_y = self.vertical_controller.jump_to(target_y);
+        let reveal = |controller: &ScrollController,
+                      (pinned, pinned_extent): (usize, f32),
+                      index: usize,
+                      offset: f32,
+                      (viewport, extent): (f32, f32),
+                      alignment: f32| {
+            if index < pinned {
+                return false;
+            }
+            let room = (viewport - pinned_extent - extent).max(0.0);
+            controller.jump_to(
+                offset + controller.offset() - pinned_extent - room * alignment.clamp(0.0, 1.0),
+            )
+        };
+        let changed_x = reveal(
+            &self.horizontal_controller,
+            Self::pinned_extent(&self.tracks[0], &self.columns),
+            vicinity.x_index,
+            child.layout_offset.x,
+            (layout.size.width, child.size.width),
+            alignment_x,
+        );
+        let changed_y = reveal(
+            &self.vertical_controller,
+            Self::pinned_extent(&self.tracks[1], &self.rows),
+            vicinity.y_index,
+            child.layout_offset.y,
+            (layout.size.height, child.size.height),
+            alignment_y,
+        );
         changed_x || changed_y
     }
 
@@ -1903,7 +2102,17 @@ impl<T> TwoDimensionalViewportConfig<T> {
 }
 
 impl<T: Clone> TwoDimensionalViewportConfig<T> {
+    /// Fresh row and column indexes with the explicit extents in place.
+    fn extent_indexes(&self) -> (MeasuredExtentIndex, MeasuredExtentIndex) {
+        let rows = MeasuredExtentIndex::new(self.delegate.row_count(), self.row_estimate);
+        let columns = MeasuredExtentIndex::new(self.delegate.column_count(), self.column_estimate);
+        self.tracks[0].apply(&Tracks::default(), &columns);
+        self.tracks[1].apply(&Tracks::default(), &rows);
+        (rows, columns)
+    }
+
     pub(crate) fn instantiate(&self) -> TwoDimensionalViewport<T> {
+        let (rows, columns) = self.extent_indexes();
         TwoDimensionalViewport {
             delegate: self.delegate.clone(),
             horizontal_controller: self.horizontal_controller.clone(),
@@ -1919,8 +2128,9 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             clip_behavior: self.clip_behavior,
             row_estimate: self.row_estimate,
             column_estimate: self.column_estimate,
-            rows: MeasuredExtentIndex::new(self.delegate.row_count(), self.row_estimate),
-            columns: MeasuredExtentIndex::new(self.delegate.column_count(), self.column_estimate),
+            tracks: self.tracks.clone(),
+            rows,
+            columns,
             cache: BTreeMap::new(),
             last_layout: None,
         }
@@ -1930,7 +2140,10 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
         let topology_changed = viewport.delegate.row_count() != self.delegate.row_count()
             || viewport.delegate.column_count() != self.delegate.column_count()
             || viewport.row_estimate != self.row_estimate
-            || viewport.column_estimate != self.column_estimate;
+            || viewport.column_estimate != self.column_estimate
+            // A track that lost its explicit extent goes back to the estimate.
+            || std::iter::zip(&viewport.tracks, &self.tracks)
+                .any(|(old, new)| new.extents().len() < old.extents().len());
         let delegate_changed = self
             .delegate
             .source_replacement_invalidates(&viewport.delegate)
@@ -1951,12 +2164,16 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
         viewport.cache_extent_style = self.cache_extent_style;
         viewport.clip_behavior = self.clip_behavior;
 
+        if !topology_changed {
+            self.tracks[0].apply(&viewport.tracks[0], &viewport.columns);
+            self.tracks[1].apply(&viewport.tracks[1], &viewport.rows);
+        }
+        viewport.tracks = self.tracks.clone();
+
         if topology_changed {
             viewport.row_estimate = self.row_estimate;
             viewport.column_estimate = self.column_estimate;
-            viewport.rows = MeasuredExtentIndex::new(self.delegate.row_count(), self.row_estimate);
-            viewport.columns =
-                MeasuredExtentIndex::new(self.delegate.column_count(), self.column_estimate);
+            (viewport.rows, viewport.columns) = self.extent_indexes();
             viewport.cache.clear();
         } else if delegate_changed {
             viewport.cache.clear();
