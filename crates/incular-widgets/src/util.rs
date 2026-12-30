@@ -2,6 +2,8 @@
 
 use std::rc::Rc;
 
+use crate::{CreationSite, Widget};
+
 /// Identity equality for optional shared callbacks. Closures have no
 /// structural equality, so two configurations match only when they share one
 /// allocation or both are absent.
@@ -20,4 +22,15 @@ pub(crate) fn truncate(text: &str, limit: usize) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
     }
+}
+
+/// Converts a child list. A child written without its own `.into()` gets the
+/// line of the call that took the list.
+#[cfg_attr(debug_assertions, track_caller)]
+pub(crate) fn widgets(children: impl IntoIterator<Item = impl Into<Widget>>) -> Vec<Widget> {
+    let site = CreationSite::here();
+    children
+        .into_iter()
+        .map(|child| child.into().created_within(site))
+        .collect()
 }

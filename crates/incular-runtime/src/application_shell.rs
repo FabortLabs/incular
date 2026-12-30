@@ -2,9 +2,8 @@
 
 use crate::{request_registry::RequestRegistry, tasks::RuntimeWake};
 use incular_platform::{
-    ApplicationShellError, ApplicationShellFeature, CapabilitySupport, NotificationActionId,
-    NotificationId, NotificationPresentation, PlatformCapabilities, TaskbarDockState, TrayItemId,
-    TrayItemPresentation,
+    ApplicationShellError, ApplicationShellFeature, CapabilitySupport, PlatformCapabilities,
+    TaskbarDockState, TrayItemId, TrayItemPresentation,
 };
 use incular_widgets::internal::PlatformMenuCommandModel;
 use incular_widgets::{
@@ -32,17 +31,6 @@ pub enum NativeApplicationShellOperation {
     RemoveTray {
         id: TrayItemId,
     },
-    ShowNotification {
-        id: NotificationId,
-        presentation: NotificationPresentation,
-    },
-    UpdateNotification {
-        id: NotificationId,
-        presentation: NotificationPresentation,
-    },
-    CloseNotification {
-        id: NotificationId,
-    },
     SetTaskbarDockState(TaskbarDockState),
 }
 
@@ -54,9 +42,6 @@ impl NativeApplicationShellOperation {
             Self::CreateTray { .. } | Self::UpdateTray { .. } | Self::RemoveTray { .. } => {
                 ApplicationShellFeature::TrayOrStatusItem
             }
-            Self::ShowNotification { .. } => ApplicationShellFeature::Notifications,
-            Self::UpdateNotification { .. } => ApplicationShellFeature::NotificationUpdate,
-            Self::CloseNotification { .. } => ApplicationShellFeature::NotificationDismiss,
             Self::SetTaskbarDockState(state) => state.required_feature(),
         }
     }
@@ -74,26 +59,6 @@ pub struct NativeApplicationShellCompletion {
     pub result: Result<(), ApplicationShellError>,
 }
 
-/// Whether a native shell request finished during the current event-loop turn
-/// or will report its result asynchronously through the shell completion sink.
-///
-/// UserNotifications on macOS is genuinely asynchronous (including permission
-/// authorization), so forcing every backend through a synchronous `Result`
-/// would either block AppKit or lie about completion. Backends which complete
-/// synchronously use `Completed`; `Deferred` means exactly one later
-/// [`NativeApplicationShellCompletion`] is required.
-#[derive(Clone, Debug)]
-pub enum NativeApplicationShellApplyResult {
-    Completed(Result<(), ApplicationShellError>),
-    Deferred,
-}
-
-impl From<Result<(), ApplicationShellError>> for NativeApplicationShellApplyResult {
-    fn from(result: Result<(), ApplicationShellError>) -> Self {
-        Self::Completed(result)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ApplicationShellRequestId(u64);
 
@@ -105,16 +70,6 @@ pub enum NativeApplicationShellEvent {
     },
     TrayActivated {
         id: TrayItemId,
-    },
-    NotificationActivated {
-        id: NotificationId,
-    },
-    NotificationAction {
-        id: NotificationId,
-        action: NotificationActionId,
-    },
-    NotificationDismissed {
-        id: NotificationId,
     },
 }
 
@@ -141,12 +96,6 @@ enum ResourcePhase {
     Live,
     Failed,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShellResource {
-    Tray(TrayItemId),
-    Notification(NotificationId),
-}
-
 struct TrayRecord {
     phase: ResourcePhase,
     presentation: TrayItemPresentation,
@@ -154,24 +103,14 @@ struct TrayRecord {
     on_activated: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
-struct NotificationRecord {
-    phase: ResourcePhase,
-    presentation: NotificationPresentation,
-    on_activated: Option<Arc<dyn Fn() + Send + Sync>>,
-    on_action: Option<Arc<dyn Fn(NotificationActionId) + Send + Sync>>,
-    on_dismissed: Option<Arc<dyn Fn() + Send + Sync>>,
-}
-
 #[derive(Default)]
 struct ShellState {
     trays: Vec<Slot<TrayRecord>>,
-    notifications: Vec<Slot<NotificationRecord>>,
     requests: VecDeque<NativeApplicationShellRequest>,
-    pending: RequestRegistry<ApplicationShellRequestId, Option<ShellResource>>,
+    pending: RequestRegistry<ApplicationShellRequestId, Option<TrayItemId>>,
     completions: VecDeque<NativeApplicationShellCompletion>,
     next_request: u64,
     stopped: bool,
-    notification_identity: Option<String>,
 }
 
 #[derive(Clone)]
@@ -252,70 +191,6 @@ impl ApplicationShellService {
         })
     }
 
-    pub fn show_notification(
-        &self,
-        presentation: NotificationPresentation,
-    ) -> Result<NotificationHandle, ApplicationShellError> {
-        let capabilities = self.capabilities();
-        self.require_support(
-            capabilities.notifications,
-            ApplicationShellFeature::Notifications,
-        )?;
-        if !presentation.actions.is_empty() {
-            self.require_support(
-                capabilities.notification_actions,
-                ApplicationShellFeature::NotificationActions,
-            )?;
-        }
-        let mut state = self.state.borrow_mut();
-        ensure_running(&state)?;
-        let id = reserve_notification(
-            &mut state.notifications,
-            NotificationRecord {
-                phase: ResourcePhase::Queued,
-                presentation: presentation.clone(),
-                on_activated: None,
-                on_action: None,
-                on_dismissed: None,
-            },
-        );
-        enqueue(
-            &mut state,
-            NativeApplicationShellOperation::ShowNotification { id, presentation },
-        );
-        self.wake();
-        Ok(NotificationHandle {
-            id,
-            service: self.clone(),
-            released: false,
-        })
-    }
-
-    /// Sets the installed desktop identity used by notification systems that
-    /// require one (for example a Windows AppUserModelID). Incular never uses a
-    /// misleading shell identity as a fallback.
-    pub fn set_notification_identity(
-        &self,
-        identity: impl Into<String>,
-    ) -> Result<(), ApplicationShellError> {
-        let identity = identity.into();
-        if identity.trim().is_empty() || identity.chars().any(char::is_control) {
-            return Err(ApplicationShellError::PlatformConfigurationRequired(
-                "notification identity must be a non-empty printable installed application identity".to_owned(),
-            ));
-        }
-        let mut state = self.state.borrow_mut();
-        ensure_running(&state)?;
-        state.notification_identity = Some(identity);
-        Ok(())
-    }
-
-    #[doc(hidden)]
-    #[must_use]
-    pub fn notification_identity(&self) -> Option<String> {
-        self.state.borrow().notification_identity.clone()
-    }
-
     pub fn set_taskbar_dock_state(
         &self,
         state_value: TaskbarDockState,
@@ -366,8 +241,8 @@ impl ApplicationShellService {
         let requests: Vec<_> = state.requests.drain(..).collect();
         for request in &requests {
             state.pending.dispatch(&request.request_id);
-            if let Some(resource) = created_resource(&request.operation) {
-                set_resource_phase(&mut state, resource, ResourcePhase::Dispatched);
+            if let Some(id) = created_tray(&request.operation) {
+                set_tray_phase(&mut state, id, ResourcePhase::Dispatched);
             }
         }
         requests
@@ -380,16 +255,16 @@ impl ApplicationShellService {
 
     pub(crate) fn complete(&self, completion: NativeApplicationShellCompletion) {
         let mut state = self.state.borrow_mut();
-        if let Ok(resource) = state.pending.complete(&completion.request_id, |_| true) {
-            if let Some(resource) = resource {
+        if let Ok(tray) = state.pending.complete(&completion.request_id, |_| true) {
+            if let Some(id) = tray {
                 let phase = if completion.result.is_ok() {
                     ResourcePhase::Live
                 } else {
                     ResourcePhase::Failed
                 };
-                set_resource_phase(&mut state, resource, phase);
+                set_tray_phase(&mut state, id, phase);
                 if phase == ResourcePhase::Failed {
-                    cancel_queued_resource(&mut state, resource);
+                    cancel_queued_tray(&mut state, id);
                 }
             }
             state.completions.push_back(completion);
@@ -430,50 +305,6 @@ impl ApplicationShellService {
                     true
                 })
             }
-            NativeApplicationShellEvent::NotificationActivated { id } => {
-                notification_callback(&self.state, id, |record| record.on_activated.clone())
-            }
-            NativeApplicationShellEvent::NotificationAction { id, action } => {
-                let callback = {
-                    let state = self.state.borrow();
-                    notification_record(&state.notifications, id).and_then(|record| {
-                        record
-                            .presentation
-                            .actions
-                            .iter()
-                            .any(|known| known.id == action)
-                            .then(|| record.on_action.clone())
-                            .flatten()
-                    })
-                };
-                callback.is_some_and(|callback| {
-                    callback(action);
-                    true
-                })
-            }
-            NativeApplicationShellEvent::NotificationDismissed { id } => {
-                let handled =
-                    notification_callback(&self.state, id, |record| record.on_dismissed.clone());
-                let dismiss_native =
-                    self.capabilities().notification_dismiss != CapabilitySupport::Unsupported;
-                let mut state = self.state.borrow_mut();
-                let phase =
-                    notification_record(&state.notifications, id).map(|record| record.phase);
-                let released = release_notification(&mut state.notifications, id);
-                if let Some(phase) = phase {
-                    retire_resource(
-                        &mut state,
-                        ShellResource::Notification(id),
-                        phase,
-                        dismiss_native,
-                    );
-                }
-                drop(state);
-                if released && dismiss_native {
-                    self.wake();
-                }
-                handled || released
-            }
         }
     }
 
@@ -497,74 +328,42 @@ impl ApplicationShellService {
         for slot in &mut state.trays {
             retire_slot(slot);
         }
-        for slot in &mut state.notifications {
-            retire_slot(slot);
-        }
     }
 }
 
-fn notification_callback<T>(
-    state: &Rc<RefCell<ShellState>>,
-    id: NotificationId,
-    select: impl FnOnce(&NotificationRecord) -> Option<Arc<T>>,
-) -> bool
-where
-    T: Fn() + Send + Sync + ?Sized,
-{
-    let callback = {
-        let state = state.borrow();
-        notification_record(&state.notifications, id).and_then(select)
-    };
-    callback.is_some_and(|callback| {
-        callback();
-        true
-    })
-}
-
-fn operation_resource(operation: &NativeApplicationShellOperation) -> Option<ShellResource> {
+/// The tray item a request creates, changes or removes.
+fn operation_tray(operation: &NativeApplicationShellOperation) -> Option<TrayItemId> {
     match operation {
         NativeApplicationShellOperation::CreateTray { id, .. }
         | NativeApplicationShellOperation::UpdateTray { id, .. }
-        | NativeApplicationShellOperation::RemoveTray { id } => Some(ShellResource::Tray(*id)),
-        NativeApplicationShellOperation::ShowNotification { id, .. }
-        | NativeApplicationShellOperation::UpdateNotification { id, .. }
-        | NativeApplicationShellOperation::CloseNotification { id } => {
-            Some(ShellResource::Notification(*id))
-        }
+        | NativeApplicationShellOperation::RemoveTray { id } => Some(*id),
         NativeApplicationShellOperation::SetTaskbarDockState(_) => None,
     }
 }
-fn created_resource(operation: &NativeApplicationShellOperation) -> Option<ShellResource> {
+
+fn created_tray(operation: &NativeApplicationShellOperation) -> Option<TrayItemId> {
     match operation {
-        NativeApplicationShellOperation::CreateTray { .. }
-        | NativeApplicationShellOperation::ShowNotification { .. } => operation_resource(operation),
+        NativeApplicationShellOperation::CreateTray { id, .. } => Some(*id),
         _ => None,
     }
 }
-fn set_resource_phase(state: &mut ShellState, resource: ShellResource, phase: ResourcePhase) {
-    match resource {
-        ShellResource::Tray(id) => {
-            if let Some(record) = tray_record_mut(&mut state.trays, id) {
-                record.phase = phase;
-            }
-        }
-        ShellResource::Notification(id) => {
-            if let Some(record) = notification_record_mut(&mut state.notifications, id) {
-                record.phase = phase;
-            }
-        }
+
+fn set_tray_phase(state: &mut ShellState, id: TrayItemId, phase: ResourcePhase) {
+    if let Some(record) = tray_record_mut(&mut state.trays, id) {
+        record.phase = phase;
     }
 }
-fn cancel_queued_resource(state: &mut ShellState, resource: ShellResource) {
+
+fn cancel_queued_tray(state: &mut ShellState, id: TrayItemId) {
     let ids: Vec<_> = state
         .requests
         .iter()
-        .filter(|request| operation_resource(&request.operation) == Some(resource))
+        .filter(|request| operation_tray(&request.operation) == Some(id))
         .map(|request| request.request_id)
         .collect();
     state
         .requests
-        .retain(|request| operation_resource(&request.operation) != Some(resource));
+        .retain(|request| operation_tray(&request.operation) != Some(id));
     for request_id in ids {
         state.pending.remove(&request_id);
         state
@@ -573,25 +372,6 @@ fn cancel_queued_resource(state: &mut ShellState, resource: ShellResource) {
                 request_id,
                 result: Err(ApplicationShellError::StaleResource),
             });
-    }
-}
-fn retire_resource(
-    state: &mut ShellState,
-    resource: ShellResource,
-    phase: ResourcePhase,
-    native_cleanup: bool,
-) {
-    cancel_queued_resource(state, resource);
-    if native_cleanup && matches!(phase, ResourcePhase::Dispatched | ResourcePhase::Live) {
-        enqueue(
-            state,
-            match resource {
-                ShellResource::Tray(id) => NativeApplicationShellOperation::RemoveTray { id },
-                ShellResource::Notification(id) => {
-                    NativeApplicationShellOperation::CloseNotification { id }
-                }
-            },
-        );
     }
 }
 
@@ -611,9 +391,7 @@ fn enqueue(state: &mut ShellState, operation: NativeApplicationShellOperation) {
         .next_request
         .checked_add(1)
         .expect("shell request identity exhausted");
-    state
-        .pending
-        .insert(request_id, created_resource(&operation));
+    state.pending.insert(request_id, created_tray(&operation));
     state.requests.push_back(NativeApplicationShellRequest {
         request_id,
         operation,
@@ -641,30 +419,6 @@ fn reserve_tray(slots: &mut Vec<Slot<TrayRecord>>, value: TrayRecord) -> TrayIte
     TrayItemId::from_parts(index, 0)
 }
 
-fn reserve_notification(
-    slots: &mut Vec<Slot<NotificationRecord>>,
-    value: NotificationRecord,
-) -> NotificationId {
-    if let Some((index, slot)) = slots
-        .iter_mut()
-        .enumerate()
-        .find(|(_, slot)| !slot.retired && slot.value.is_none())
-    {
-        slot.value = Some(value);
-        return NotificationId::from_parts(
-            u32::try_from(index).expect("notification index was validated on insertion"),
-            slot.generation,
-        );
-    }
-    let index = u32::try_from(slots.len()).expect("notification identity space exhausted");
-    slots.push(Slot {
-        generation: 0,
-        retired: false,
-        value: Some(value),
-    });
-    NotificationId::from_parts(index, 0)
-}
-
 fn tray_record(slots: &[Slot<TrayRecord>], id: TrayItemId) -> Option<&TrayRecord> {
     slots
         .get(id.index() as usize)
@@ -679,42 +433,6 @@ fn tray_record_mut(slots: &mut [Slot<TrayRecord>], id: TrayItemId) -> Option<&mu
         .filter(|slot| slot.generation == id.generation())?
         .value
         .as_mut()
-}
-
-fn notification_record(
-    slots: &[Slot<NotificationRecord>],
-    id: NotificationId,
-) -> Option<&NotificationRecord> {
-    slots
-        .get(id.index() as usize)
-        .filter(|slot| slot.generation == id.generation())?
-        .value
-        .as_ref()
-}
-
-fn notification_record_mut(
-    slots: &mut [Slot<NotificationRecord>],
-    id: NotificationId,
-) -> Option<&mut NotificationRecord> {
-    slots
-        .get_mut(id.index() as usize)
-        .filter(|slot| slot.generation == id.generation())?
-        .value
-        .as_mut()
-}
-
-fn release_notification(slots: &mut [Slot<NotificationRecord>], id: NotificationId) -> bool {
-    let Some(slot) = slots
-        .get_mut(id.index() as usize)
-        .filter(|slot| slot.generation == id.generation())
-    else {
-        return false;
-    };
-    if slot.value.is_none() {
-        return false;
-    }
-    retire_slot(slot);
-    true
 }
 
 fn retire_slot<T>(slot: &mut Slot<T>) {
@@ -817,144 +535,18 @@ impl ApplicationShellService {
         } else {
             slot.retired = true;
         }
-        retire_resource(&mut state, ShellResource::Tray(id), record.phase, true);
+        cancel_queued_tray(&mut state, id);
+        if matches!(
+            record.phase,
+            ResourcePhase::Dispatched | ResourcePhase::Live
+        ) {
+            enqueue(
+                &mut state,
+                NativeApplicationShellOperation::RemoveTray { id },
+            );
+        }
         drop(state);
         self.wake();
-        Ok(())
-    }
-}
-
-pub struct NotificationHandle {
-    id: NotificationId,
-    service: ApplicationShellService,
-    released: bool,
-}
-
-impl NotificationHandle {
-    #[must_use]
-    pub const fn id(&self) -> NotificationId {
-        self.id
-    }
-
-    pub fn on_activated(
-        &self,
-        callback: impl Fn() + Send + Sync + 'static,
-    ) -> Result<(), ApplicationShellError> {
-        self.with_record(|record| record.on_activated = Some(Arc::new(callback)))
-    }
-
-    pub fn on_action(
-        &self,
-        callback: impl Fn(NotificationActionId) + Send + Sync + 'static,
-    ) -> Result<(), ApplicationShellError> {
-        self.with_record(|record| record.on_action = Some(Arc::new(callback)))
-    }
-
-    pub fn on_dismissed(
-        &self,
-        callback: impl Fn() + Send + Sync + 'static,
-    ) -> Result<(), ApplicationShellError> {
-        self.with_record(|record| record.on_dismissed = Some(Arc::new(callback)))
-    }
-
-    pub fn update(
-        &self,
-        presentation: NotificationPresentation,
-    ) -> Result<(), ApplicationShellError> {
-        self.service.require_support(
-            self.service.capabilities().notification_update,
-            ApplicationShellFeature::NotificationUpdate,
-        )?;
-        if !presentation.actions.is_empty() {
-            self.service.require_support(
-                self.service.capabilities().notification_actions,
-                ApplicationShellFeature::NotificationActions,
-            )?;
-        }
-        let mut state = self.service.state.borrow_mut();
-        ensure_running(&state)?;
-        let record = notification_record_mut(&mut state.notifications, self.id)
-            .ok_or(ApplicationShellError::StaleResource)?;
-        if record.phase == ResourcePhase::Failed {
-            return Err(ApplicationShellError::StaleResource);
-        }
-        record.presentation = presentation.clone();
-        enqueue(
-            &mut state,
-            NativeApplicationShellOperation::UpdateNotification {
-                id: self.id,
-                presentation,
-            },
-        );
-        drop(state);
-        self.service.wake();
-        Ok(())
-    }
-
-    fn with_record(
-        &self,
-        update: impl FnOnce(&mut NotificationRecord),
-    ) -> Result<(), ApplicationShellError> {
-        let mut state = self.service.state.borrow_mut();
-        ensure_running(&state)?;
-        let record = notification_record_mut(&mut state.notifications, self.id)
-            .ok_or(ApplicationShellError::StaleResource)?;
-        update(record);
-        Ok(())
-    }
-
-    pub fn close(mut self) -> Result<(), ApplicationShellError> {
-        self.service.require_support(
-            self.service.capabilities().notification_dismiss,
-            ApplicationShellFeature::NotificationDismiss,
-        )?;
-        self.service.release_notification_handle(self.id, true)?;
-        self.released = true;
-        Ok(())
-    }
-}
-
-impl Drop for NotificationHandle {
-    fn drop(&mut self) {
-        if self.released {
-            return;
-        }
-        // Dropping a handle always releases the runtime callback/resource
-        // identity. If the backend can dismiss native notifications (or its
-        // capability is not known yet), also request native teardown. A backend
-        // such as Windows which explicitly cannot retract a toast still gets a
-        // stale stable ID, so a late native activation can never reach dropped
-        // application callbacks.
-        let dismiss_native =
-            self.service.capabilities().notification_dismiss != CapabilitySupport::Unsupported;
-        let _ = self
-            .service
-            .release_notification_handle(self.id, dismiss_native);
-    }
-}
-
-impl ApplicationShellService {
-    fn release_notification_handle(
-        &self,
-        id: NotificationId,
-        dismiss_native: bool,
-    ) -> Result<(), ApplicationShellError> {
-        let mut state = self.state.borrow_mut();
-        ensure_running(&state)?;
-        let phase = notification_record(&state.notifications, id)
-            .ok_or(ApplicationShellError::StaleResource)?
-            .phase;
-        release_notification(&mut state.notifications, id);
-        retire_resource(
-            &mut state,
-            ShellResource::Notification(id),
-            phase,
-            dismiss_native,
-        );
-        drop(state);
-        if dismiss_native {
-            self.wake();
-        }
         Ok(())
     }
 }

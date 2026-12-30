@@ -481,6 +481,7 @@ impl ModalBarrier {
 }
 
 impl From<ModalBarrier> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(barrier: ModalBarrier) -> Self {
         let widget: Widget =
             crate::Builder::new(move |context| barrier.veil(barrier.color, context)).into();
@@ -489,6 +490,7 @@ impl From<ModalBarrier> for Widget {
 }
 
 impl From<AnimatedModalBarrier> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedModalBarrier) -> Self {
         // Listen only while mounted; the static spelling never creates a ticker.
         let animation = incular_animation::DoubleAnimation::from(value.color.controller());

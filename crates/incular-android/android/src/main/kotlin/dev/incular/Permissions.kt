@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import java.io.File
 
 /**
  * Runtime permissions, by the codes of `permissions.rs`, which also says what the flags mean.
@@ -20,7 +21,7 @@ internal object Permissions {
     private const val GRANTED = 1 shl 1
     private const val APPROXIMATE = 1 shl 2
     private const val EXPLAIN = 1 shl 3
-    private const val DENIED_BEFORE = 1 shl 4
+    private const val REFUSED = 1 shl 4
     private const val SETTINGS_ONLY = 1 shl 5
 
     private const val NOTIFICATIONS = 3
@@ -37,11 +38,19 @@ internal object Permissions {
         arrayOf(Manifest.permission.RECORD_AUDIO),
         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
         arrayOf("android.permission.POST_NOTIFICATIONS"),
+        // Before Android 12 a scan for devices counted as a way to find the user.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        },
     )
 
     /** The code whose prompt is open, and the activity that opened it until Android recreates it. */
     private var open: Int? = null
     private var owner: Activity? = null
+    /** Whether Android suggested an explanation when that prompt opened. */
+    private var explained = false
 
     fun flags(context: Context, activity: Activity?, code: Int): Int {
         val names = names[code]
@@ -50,18 +59,36 @@ internal object Permissions {
             val enabled = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
             return DECLARED or SETTINGS_ONLY or (if (enabled) GRANTED else 0)
         }
-        val store = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
-        val key = names.first()
-        val deniedBefore = store.getBoolean(key, false)
         val granted = names.filter { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
         if (granted.isNotEmpty()) {
-            if (deniedBefore) store.edit().remove(key).apply()
+            refusal(context, code).delete()
             return DECLARED or (if (names.first() in granted) GRANTED else APPROXIMATE)
         }
-        // Only an activity can tell; without one, assume that asking again is possible.
-        val explain = activity?.let { names.any(it::shouldShowRequestPermissionRationale) } ?: deniedBefore
-        if (explain && !deniedBefore) store.edit().putBoolean(key, true).apply()
-        return DECLARED or (if (explain) EXPLAIN else 0) or (if (deniedBefore) DENIED_BEFORE else 0)
+        // Only an activity can tell.
+        val explain = activity != null && explains(activity, code)
+        return DECLARED or (if (explain) EXPLAIN else 0) or (if (refusal(context, code).exists()) REFUSED else 0)
+    }
+
+    private fun explains(activity: Activity, code: Int): Boolean =
+        names[code].any(activity::shouldShowRequestPermissionRationale)
+
+    /**
+     * Exists while the user's last answer was final. Backups leave it out: Android starts afresh
+     * when the app is installed again.
+     */
+    private fun refusal(context: Context, code: Int) = File(context.noBackupFilesDir, "$STORE.$code")
+
+    /**
+     * Android stops suggesting an explanation once it no longer asks. Without a suggestion before,
+     * the user only closed the first prompt, or an earlier refusal still stands.
+     */
+    private fun remember(activity: Activity, code: Int) {
+        if (explains(activity, code)) {
+            refusal(activity, code).delete()
+        } else if (explained) {
+            // Without it the app may ask once more, for nothing.
+            runCatching { refusal(activity, code).createNewFile() }
+        }
     }
 
     /** Opens the prompt; `nativePermissionResult` follows. */
@@ -69,16 +96,21 @@ internal object Permissions {
         val declared = declared(activity)
         open = code
         owner = activity
+        explained = explains(activity, code)
         activity.requestPermissions(names[code].filter { it in declared }.toTypedArray(), FIRST_REQUEST + code)
         return true
     }
 
     /** Takes the answer to [request]; false when it is not one. */
-    fun onResult(requestCode: Int): Boolean {
+    fun onResult(activity: Activity, requestCode: Int, results: IntArray): Boolean {
         val code = requestCode - FIRST_REQUEST
         if (code !in names.indices) return false
         // Otherwise a process that has ended asked, and nobody waits for the answer.
-        if (open == code) finish(code)
+        if (open == code) {
+            // Without results the user did not answer.
+            if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_DENIED }) remember(activity, code)
+            finish(code)
+        }
         return true
     }
 

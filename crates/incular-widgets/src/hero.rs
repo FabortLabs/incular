@@ -318,6 +318,7 @@ thread_local! {
 }
 
 impl From<HeroMode> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: HeroMode) -> Self {
         Builder::new(move |context| {
             // Flutter stops traversal at the first disabled HeroMode. A
@@ -463,6 +464,7 @@ thread_local! {
 }
 
 impl From<Hero> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Hero) -> Self {
         Widget::retained_builder(
             {
