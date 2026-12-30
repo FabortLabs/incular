@@ -129,6 +129,7 @@ on the browser target.
 - Word selection and word-wise caret movement use the browser's
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
+- `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
   `localStorage` (`BrowserRestorationStore`).
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
@@ -139,6 +140,9 @@ on the browser target.
 - The `media` feature plays videos and sounds in `<video>` elements. The renderer
   reads the frames; a video whose site forbids that shows as an element above the
   canvas.
+- `incular::permissions` reads the Permissions API and asks through the feature
+  itself: `getUserMedia` (whose tracks stop at once), the Geolocation API and
+  `Notification.requestPermission`.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers

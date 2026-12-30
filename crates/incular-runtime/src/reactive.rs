@@ -23,17 +23,41 @@ use std::{
 use incular_widgets::internal::ElementId;
 
 use super::{
-    BuildScope, Dependency, ReactiveNode, ReactiveNodeId, ReactiveQueue, ReactiveRootId, Signal,
-    TaskFailure, TaskHandle, TrackedDependency,
+    BuildScope, Dependency, OwnerElements, ReactiveNode, ReactiveNodeId, ReactiveQueue,
+    ReactiveRootId, Signal, TaskFailure, TaskHandle, TrackedDependency,
 };
 
 #[derive(Clone)]
 struct ReactiveBinding {
-    owner_element: Option<ElementId>,
     root: ReactiveRootId,
     queue: Weak<RefCell<ReactiveQueue>>,
     spawner: Option<super::tasks::RuntimeSpawner>,
     owner_scope: Option<super::tasks::TaskScope>,
+}
+
+/// What a runtime installs in its widget tree, so that builders below the
+/// registered ones reach its reactive graph too.
+pub(super) struct BuildHost(ReactiveBinding);
+
+impl BuildHost {
+    pub(super) fn new(
+        queue: &Rc<RefCell<ReactiveQueue>>,
+        spawner: super::tasks::RuntimeSpawner,
+        owner_scope: super::tasks::TaskScope,
+    ) -> Self {
+        Self(ReactiveBinding {
+            root: queue.borrow().root,
+            queue: Rc::downgrade(queue),
+            spawner: Some(spawner),
+            owner_scope: Some(owner_scope),
+        })
+    }
+}
+
+fn nested_binding() -> Option<ReactiveBinding> {
+    let (_, host) = incular_core::active_build()?;
+    let host = host?.downcast::<BuildHost>().ok()?;
+    Some(host.0.clone())
 }
 
 struct TrackingScope {
@@ -47,7 +71,6 @@ thread_local! {
 
 fn binding_from_build_scope(scope: &BuildScope) -> ReactiveBinding {
     ReactiveBinding {
-        owner_element: scope.element,
         root: scope.root,
         queue: scope.queue.clone(),
         spawner: Some(scope.spawner.clone()),
@@ -61,10 +84,57 @@ fn current_binding() -> Option<ReactiveBinding> {
         .or_else(|| {
             super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().map(binding_from_build_scope))
         })
+        .or_else(nested_binding)
 }
 
 fn current_element() -> Option<ElementId> {
     super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().and_then(|scope| scope.element))
+}
+
+/// The element whose builder runs, registered or nested.
+fn building_element() -> Option<ElementId> {
+    if super::BUILD_SCOPE.with(|scope| scope.borrow().is_some()) {
+        return current_element();
+    }
+    let (consumer, _) = incular_core::active_build()?;
+    incular_widgets::internal::building_element(consumer)
+}
+
+/// Whether the running builder or reactive computation observes `source`.
+/// False while the thread's storage is being destroyed.
+fn observed_by_current(source: &incular_core::reactivity::DependencySource) -> bool {
+    let node = TRACKING_STACK.try_with(|stack| {
+        let stack = stack.borrow();
+        stack
+            .last()
+            .map(|scope| (scope.binding.root, scope.node.id()))
+    });
+    match node {
+        Err(_) => return false,
+        Ok(Some(node)) => {
+            return source
+                .subscribers::<(ReactiveRootId, ReactiveNodeId)>()
+                .contains(&node);
+        }
+        Ok(None) => {}
+    }
+    let scope = super::BUILD_SCOPE.try_with(|scope| {
+        let scope = scope.borrow();
+        scope.as_ref().map(|scope| (scope.root, scope.element))
+    });
+    match scope {
+        Err(_) => false,
+        Ok(Some((root, Some(element)))) => source
+            .subscribers::<(ReactiveRootId, ElementId)>()
+            .contains(&(root, element)),
+        // The first build of a root keeps what it reads until it is mounted.
+        Ok(Some((_, None))) => false,
+        Ok(None) => incular_core::active_build().is_some_and(|(consumer, _)| {
+            source
+                .subscribers::<incular_core::ConsumerId>()
+                .contains(&consumer)
+        }),
+    }
 }
 
 fn current_node() -> Option<ReactiveNodeId> {
@@ -108,6 +178,43 @@ pub(super) fn track_dependency(dependency: Rc<dyn Dependency>) {
     });
 }
 
+/// Runs `read` outside any build, memo or effect, and returns the sources it
+/// read. A signal read in it does not subscribe the code that is running.
+pub(super) fn collect_sources<R>(
+    read: impl FnOnce() -> R,
+) -> (R, Vec<incular_core::reactivity::DependencySource>) {
+    struct Restore(Option<BuildScope>, Vec<TrackingScope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            super::BUILD_SCOPE.set(self.0.take());
+            TRACKING_STACK.set(std::mem::take(&mut self.1));
+        }
+    }
+    let _restore = Restore(super::BUILD_SCOPE.take(), TRACKING_STACK.take());
+    let sources = Rc::new(RefCell::new(Vec::new()));
+    let collected = sources.clone();
+    let _tracking = incular_core::reactivity::TrackingGuard::enter(move |source| {
+        collected.borrow_mut().push(source);
+    });
+    let result = read();
+    let sources = sources.take();
+    (result, sources)
+}
+
+/// Records a read when dropped. A memo brings itself up to date before its
+/// reader subscribes: the change it announces while doing so is the one being
+/// read, and must not invalidate that reader again. The read still counts if
+/// the computation panics, so an error widget recovers with the next change.
+struct TrackOnDrop(Option<Rc<dyn Dependency>>);
+
+impl Drop for TrackOnDrop {
+    fn drop(&mut self) {
+        if let Some(dependency) = self.0.take() {
+            track_dependency(dependency);
+        }
+    }
+}
+
 struct TrackingGuard;
 
 impl Drop for TrackingGuard {
@@ -149,6 +256,15 @@ fn clear_sources_for(
 ) {
     if let Some(entries) = sources.borrow_mut().get_mut(&root) {
         entries.clear();
+    }
+}
+
+impl TrackedDependency {
+    /// What this subscribes to, or just its source if the value is gone.
+    fn dependency(&self) -> Rc<dyn Dependency> {
+        self.dependency
+            .upgrade()
+            .unwrap_or_else(|| Rc::new(SourceDependency(self.source.clone())))
     }
 }
 
@@ -235,7 +351,7 @@ fn subscribe_node(
         }
         if let (Some(queue), Some(live)) = (queue.upgrade(), node.upgrade()) {
             live.mark_dirty();
-            queue.borrow_mut().enqueue_node(id, node.clone());
+            ReactiveQueue::enqueue_node(&queue, id, node.clone());
         }
     });
     TrackedDependency {
@@ -277,6 +393,20 @@ struct MemoInner<T> {
     sources: RefCell<HashMap<ReactiveRootId, Vec<TrackedDependency>>>,
     self_ref: RefCell<Weak<MemoInner<T>>>,
     source: incular_core::reactivity::DependencySource,
+}
+
+impl<T> Drop for MemoInner<T> {
+    /// A builder can create a memo, read it and drop it. The builder then
+    /// depends on what the memo read, as nothing else would tell it.
+    fn drop(&mut self) {
+        let sources = std::mem::take(self.sources.get_mut());
+        if sources.is_empty() || !observed_by_current(&self.source) {
+            return;
+        }
+        for tracked in sources.values().flatten() {
+            track_dependency(tracked.dependency());
+        }
+    }
 }
 
 impl<T> MemoInner<T>
@@ -363,16 +493,7 @@ where
                     .sources
                     .borrow()
                     .get(&binding.root)
-                    .map(|sources| {
-                        sources
-                            .iter()
-                            .map(|tracked| {
-                                tracked.dependency.upgrade().unwrap_or_else(|| {
-                                    Rc::new(SourceDependency(tracked.source.clone()))
-                                })
-                            })
-                            .collect()
-                    })
+                    .map(|sources| sources.iter().map(TrackedDependency::dependency).collect())
                     .unwrap_or_default();
                 for other in others {
                     let node: Rc<dyn ReactiveNode> = self.clone();
@@ -397,6 +518,15 @@ where
 
     fn notify_dependents(&self) {
         self.source.notify();
+    }
+
+    fn read<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        let value = self.value.borrow();
+        read(
+            value
+                .as_ref()
+                .expect("memo value initialized after evaluation"),
+        )
     }
 
     fn register_node(&self, queue: &Rc<RefCell<ReactiveQueue>>) {
@@ -566,8 +696,11 @@ where
     ///
     /// [`MemoCycleError`] if the memo's computation reads the memo itself.
     pub fn try_with<R>(&self, read: impl FnOnce(&T) -> R) -> Result<R, MemoCycleError> {
-        track_dependency(self.inner.clone());
-        self.try_with_untracked(read)
+        let track = TrackOnDrop(Some(self.inner.clone()));
+        let fresh = self.inner.ensure_fresh();
+        drop(track);
+        fresh?;
+        Ok(self.inner.read(read))
     }
 
     /// Reference-based untracked read.
@@ -588,18 +721,23 @@ where
     /// [`MemoCycleError`] if the memo's computation reads the memo itself.
     pub fn try_with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> Result<R, MemoCycleError> {
         self.inner.ensure_fresh()?;
-        let value = self.inner.value.borrow();
-        Ok(read(
-            value
-                .as_ref()
-                .expect("memo value initialized after evaluation"),
-        ))
+        Ok(self.inner.read(read))
     }
 
     #[must_use]
     pub fn dependent_count(&self) -> usize {
         self.inner.source.subscriber_count()
     }
+}
+
+/// Who keeps an effect mounted.
+#[derive(Default)]
+struct EffectOwners {
+    /// Mounted by code without an element of its own, such as the first build
+    /// of an application root: the effect lasts as long as the runtime.
+    runtime: bool,
+    /// Elements whose builders mounted the effect. It ends with the last one.
+    elements: OwnerElements,
 }
 
 struct EffectInner {
@@ -609,6 +747,7 @@ struct EffectInner {
     running: Cell<bool>,
     mounted: Cell<bool>,
     runtime: RefCell<Option<ReactiveBinding>>,
+    owners: RefCell<EffectOwners>,
     sources: RefCell<Vec<(ReactiveRootId, TrackedDependency)>>,
     self_ref: RefCell<Weak<EffectInner>>,
 }
@@ -622,6 +761,7 @@ impl EffectInner {
             running: Cell::new(false),
             mounted: Cell::new(false),
             runtime: RefCell::new(None),
+            owners: RefCell::default(),
             sources: RefCell::new(Vec::new()),
             self_ref: RefCell::new(Weak::new()),
         });
@@ -629,36 +769,38 @@ impl EffectInner {
         inner
     }
 
-    fn mount(&self, binding: ReactiveBinding) -> bool {
+    /// Binds the effect to `queue`'s runtime, unless it is mounted there.
+    fn mount(&self, binding: ReactiveBinding, queue: &Rc<RefCell<ReactiveQueue>>) {
         let same_root = self
             .runtime
             .borrow()
             .as_ref()
             .is_some_and(|current| current.root == binding.root);
-        if self.mounted.get() && same_root {
-            return true;
-        }
         if self.mounted.get() {
+            if same_root {
+                return;
+            }
             detach_sources(&self.sources);
         }
+        self.owners.take();
         self.mounted.set(true);
         self.dirty.set(true);
-        *self.runtime.borrow_mut() = Some(binding.clone());
-        let Some(queue) = binding.queue.upgrade() else {
-            self.mounted.set(false);
-            self.dirty.set(false);
-            *self.runtime.borrow_mut() = None;
-            return false;
+        *self.runtime.borrow_mut() = Some(binding);
+        let node: Weak<dyn ReactiveNode> = self.self_ref.borrow().clone();
+        ReactiveQueue::enqueue_node(queue, self.id, node);
+    }
+
+    fn add_owner(&self, queue: &RefCell<ReactiveQueue>, owner: Option<ElementId>) {
+        let mut owners = self.owners.borrow_mut();
+        let Some(element) = owner else {
+            owners.runtime = true;
+            return;
         };
-        let node: Rc<dyn ReactiveNode> = self
-            .self_ref
-            .borrow()
-            .upgrade()
-            .expect("mounted effect still alive");
-        queue
-            .borrow_mut()
-            .enqueue_owned_node(self.id, Rc::downgrade(&node), binding.owner_element);
-        true
+        if owners.elements.contains(&element) {
+            return;
+        }
+        owners.elements.push(element);
+        queue.borrow_mut().own_node(element, self.id);
     }
 
     fn run(&self) {
@@ -693,11 +835,25 @@ impl EffectInner {
 }
 
 impl ReactiveNode for EffectInner {
-    fn owns_element(&self, root: ReactiveRootId, element: ElementId) -> bool {
-        self.runtime
+    fn owner_elements(&self) -> Option<OwnerElements> {
+        let owners = self.owners.borrow();
+        (!owners.runtime && !owners.elements.is_empty()).then(|| owners.elements.clone())
+    }
+    fn release_owner(&self, root: ReactiveRootId, element: ElementId) -> bool {
+        let same_root = self
+            .runtime
             .borrow()
             .as_ref()
-            .is_some_and(|binding| binding.root == root && binding.owner_element == Some(element))
+            .is_some_and(|binding| binding.root == root);
+        if !same_root {
+            return false;
+        }
+        let mut owners = self.owners.borrow_mut();
+        let Some(index) = owners.elements.iter().position(|owner| *owner == element) else {
+            return false;
+        };
+        owners.elements.swap_remove(index);
+        owners.elements.is_empty() && !owners.runtime
     }
     fn id(&self) -> ReactiveNodeId {
         self.id
@@ -726,6 +882,7 @@ impl ReactiveNode for EffectInner {
             self.mounted.set(false);
             self.dirty.set(false);
             *self.runtime.borrow_mut() = None;
+            self.owners.take();
         }
     }
 }
@@ -745,14 +902,34 @@ impl Effect {
         }
     }
 
-    /// Mounts this effect into the currently executing Incular builder. It is
-    /// idempotent, so a stable handle can safely call this from a rebuilding
-    /// root without creating duplicate effects.
+    /// Mounts this effect into the currently executing Incular builder, be it
+    /// the application root or one nested below it. It is idempotent, so a
+    /// stable handle can safely call this from a builder that runs again
+    /// without creating duplicate effects.
+    ///
+    /// The effect ends when the last builder that mounted it leaves the tree.
+    /// Returns false outside a build.
     pub fn mount(&self) -> bool {
         let Some(binding) = current_binding() else {
             return false;
         };
-        self.inner.mount(binding)
+        let Some(queue) = binding.queue.upgrade() else {
+            return false;
+        };
+        self.inner.mount(binding, &queue);
+        // An effect mounted by another effect ends with that one's owners.
+        let enclosing = TRACKING_STACK.with(|stack| {
+            let stack = stack.borrow();
+            stack.last().and_then(|scope| scope.node.owner_elements())
+        });
+        if let Some(elements) = enclosing {
+            for element in elements {
+                self.inner.add_owner(&queue, Some(element));
+            }
+        } else {
+            self.inner.add_owner(&queue, building_element());
+        }
+        true
     }
 
     #[must_use]
@@ -896,7 +1073,7 @@ where
         }
     }
 
-    /// Mounts the action to the current builder's owner without requiring a
+    /// Mounts the action to the current builder's window without requiring a
     /// `BuildContext` argument. Reading [`Self::state`] also mounts it.
     pub fn mount(&self) -> bool {
         self.bind_current();

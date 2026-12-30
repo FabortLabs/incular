@@ -613,6 +613,34 @@ pub enum RawGestureLayoutError {
     NoDetector,
 }
 
+thread_local! {
+    static BUILDING_ELEMENT: Cell<Option<(ConsumerId, ElementId)>> = const { Cell::new(None) };
+}
+
+/// Names the element whose callback runs until the guard drops.
+pub(super) struct BuildingElement(Option<(ConsumerId, ElementId)>);
+
+impl BuildingElement {
+    pub(super) fn enter(context: &DependencyContext, element: ElementId) -> Self {
+        Self(BUILDING_ELEMENT.replace(Some((context.consumer_id(), element))))
+    }
+}
+
+impl Drop for BuildingElement {
+    fn drop(&mut self) {
+        BUILDING_ELEMENT.set(self.0);
+    }
+}
+
+/// The element whose builder or dependency effect runs for `consumer`. None
+/// while a render configuration is read, which can precede its element.
+#[must_use]
+pub fn building_element(consumer: ConsumerId) -> Option<ElementId> {
+    BUILDING_ELEMENT
+        .get()
+        .and_then(|(building, element)| (building == consumer).then_some(element))
+}
+
 pub(super) struct RawGestureLayoutReplacement {
     pub(super) detector: ElementId,
     pub(super) factories: Vec<incular_gestures::ErasedGestureRecognizerFactory>,

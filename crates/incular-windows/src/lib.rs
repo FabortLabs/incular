@@ -10,6 +10,8 @@ mod media;
 #[cfg(target_os = "windows")]
 mod owned_windows;
 #[cfg(target_os = "windows")]
+mod permissions;
+#[cfg(target_os = "windows")]
 mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
@@ -107,6 +109,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         media::install(dispatcher);
+    }
+
+    fn install_permissions(&self) {
+        permissions::install();
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
