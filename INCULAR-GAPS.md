@@ -11,10 +11,6 @@ the workaround DevTools uses today.
 
 ## Performance
 
-- **No subtree memoization primitive.** A root builder that rebuilds
-  rebuilds everything under it unless the caller returns the identical
-  `Widget` (only `ptr_eq` or leaf equality bails out of reconciliation).
-  Workaround: `shell::WidgetCache`, keyed by a hash of the region's inputs.
 - **Memos are not cached in nested builders.** `Memo` binds to the runtime
   through `BUILD_SCOPE` (`incular-runtime/src/reactive.rs`), which only root
   builders enter. A memo that only a nested `Builder` reads evaluates untracked
