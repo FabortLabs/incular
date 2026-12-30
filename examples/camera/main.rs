@@ -135,7 +135,10 @@ fn preview(ui: &Ui, power: &Power, shutter: &Shutter) -> Widget {
         "Preview",
         "Frames go from the camera to the screen without rebuilding a widget.",
         ui.stack([
-            ClipRRect::new(8.0, AspectRatio::new(4.0 / 3.0, ui.well(picture))).into(),
+            SizedBox::new()
+                .height(300.0)
+                .child(ClipRRect::new(8.0, picture))
+                .into(),
             controls,
         ]),
     )
