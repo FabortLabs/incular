@@ -693,6 +693,12 @@ android {{
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 {link_filters}        </activity>
+        <!-- Images and files that the app copied, for the app they are pasted into. -->
+        <provider
+            android:name="dev.incular.ClipboardProvider"
+            android:authorities="${{applicationId}}.incular.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <!-- Reports folds and hinges, on devices that have them. -->
         <uses-library
             android:name="androidx.window.extensions"

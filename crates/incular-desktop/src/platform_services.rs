@@ -81,6 +81,16 @@ pub trait DesktopPlatformServices {
     /// opens. Players report from their threads through `dispatcher`.
     fn install_media_player(&self, _dispatcher: UiDispatcher) {}
 
+    /// Installs what answers `incular_platform::clipboard`, before the first
+    /// window opens. Unless overridden, it reports no changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn install_clipboard(&self) {
+        crate::install_device_clipboard(None);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn install_clipboard(&self) {}
+
     /// Installs what answers `incular_platform::permissions`, before the first
     /// window opens. Unless overridden, no permission is required.
     fn install_permissions(&self) {

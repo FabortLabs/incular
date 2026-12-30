@@ -106,6 +106,8 @@ use crate::clipboard::DesktopClipboard;
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::clipboard::desktop_clipboard_write_report;
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::clipboard::install_device_clipboard;
 use crate::display::DesktopDisplayRegistry;
 use crate::environment::DesktopEnvironmentProvider;
 #[doc(hidden)]
@@ -421,6 +423,7 @@ pub fn run_application_with_services(
     application.install_background_work();
     platform_services.install_media_player(application.dispatcher());
     platform_services.install_permissions();
+    platform_services.install_clipboard();
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
         let _ = activation_proxy.send_event(RuntimeWakeEvent::ApplicationActivation(activation));

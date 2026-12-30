@@ -398,6 +398,7 @@ fn start_engine(mtm: MainThreadMarker) {
     install_ui_thread();
     application.install_background_work();
     incular_host::install_permissions(permissions::open_settings);
+    clipboard::install();
     let mut engine = MobileEngine::new(application, Arc::new(wake));
     engine.set_clipboard(Box::new(clipboard::IosClipboard));
     engine.set_spell_checker(Some(Rc::new(spelling::IosSpellChecker::default())));

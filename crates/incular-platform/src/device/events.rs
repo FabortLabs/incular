@@ -255,13 +255,19 @@ impl<T: Clone> DeviceEventHub<T> {
     /// Listens from now on, with a queue of `capacity` events.
     pub fn subscribe(&self, capacity: usize) -> DeviceEvents<T> {
         let (sender, events) = DeviceEvents::channel(capacity);
+        self.add(sender);
+        events
+    }
+
+    /// Sends the events from now on to `sender` too, for hosts that a request
+    /// brings one.
+    pub fn add(&self, sender: DeviceEventSender<T>) {
         let mut hub = self.lock();
         if let Some(first) = &hub.first {
             sender.send(first.clone());
         }
         hub.listeners.retain(|listener| !listener.is_abandoned());
         hub.listeners.push(Arc::new(sender));
-        events
     }
 
     /// Sends `event` to all listeners.

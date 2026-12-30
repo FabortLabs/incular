@@ -2686,6 +2686,7 @@ name = "incular-ios"
 version = "0.1.6"
 dependencies = [
  "block2 0.6.2",
+ "image",
  "incular-accessibility",
  "incular-config",
  "incular-core",
@@ -2695,6 +2696,7 @@ dependencies = [
  "incular-runtime",
  "incular-wgpu",
  "objc2 0.6.5",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-ui-kit 0.3.2",
@@ -2759,6 +2761,7 @@ dependencies = [
  "tracing",
  "winit",
  "x11-dl",
+ "x11rb",
 ]
 
 [[package]]
