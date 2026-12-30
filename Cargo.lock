@@ -2958,6 +2958,7 @@ name = "incular-platform"
 version = "0.1.6"
 dependencies = [
  "directories",
+ "futures-core",
  "incular-config",
  "incular-core",
  "serde",

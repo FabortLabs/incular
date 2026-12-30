@@ -109,6 +109,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             finish()
             return
         }
+        if (savedInstanceState == null) sendIntent(intent)
         surfaceView.viewTreeObserver.addOnPreDrawListener(firstDraw)
         sendSettings(resources.configuration)
         settings.observe()
@@ -119,6 +120,17 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             if (isShown) textServices.sendProcessTextActions()
             false
         }
+    }
+
+    /** Android repeats the intent when it restores the activity or opens it from the recent apps. */
+    private fun sendIntent(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) IncularNative.nativeIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (started) sendIntent(intent)
     }
 
     internal fun firstFrameShown() {
@@ -156,7 +168,9 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     @Deprecated("Android's own result API needs no library")
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!textServices.onActivityResult(requestCode, resultCode, data)) {
+        if (!textServices.onActivityResult(requestCode, resultCode, data) &&
+            !ActivityResults.onResult(requestCode, resultCode, data)
+        ) {
             super.onActivityResult(requestCode, resultCode, data)
         }
     }
@@ -246,6 +260,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             IncularNative.activity = null
         }
         Permissions.detach(this)
+        ActivityResults.detach(this)
         started = false
         setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null

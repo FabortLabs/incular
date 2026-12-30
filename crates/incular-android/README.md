@@ -38,6 +38,10 @@ Android platform integration for Incular.
   activity (`Permissions.kt`). Android reports a final refusal like a permission
   that was never asked for, so the shell remembers earlier refusals in its
   `dev.incular.permissions` preferences.
+- `native` is for crates that call Android: a JNI environment on any thread
+  that finds the app's classes, the current activity, `start_activity_for_result`
+  and the intents that open the app. An answer survives an activity that Android
+  recreates. An intent that Android repeats on restoring the app is left out.
 - System settings follow Flutter's Android embedder: `nativeSettings` reports
   the night-mode flag as brightness, `fontScale` as text scale, bold text from
   the font weight adjustment (API 31+), reduced motion from

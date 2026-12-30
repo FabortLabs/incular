@@ -14,6 +14,8 @@ mod back_gesture;
 mod data_root;
 #[path = "data_transfer.rs"]
 mod data_transfer;
+#[path = "device.rs"]
+mod device;
 #[path = "file_dialog.rs"]
 mod file_dialog;
 #[path = "flutter350_android_view_creation_transport.rs"]
