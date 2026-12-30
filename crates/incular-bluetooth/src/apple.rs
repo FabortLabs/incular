@@ -201,12 +201,20 @@ fn lose(peer: Peer) {
 
 fn start_scan(sink: ScanSink) {
     let id = with(|central| {
+        // The user may have turned it off just now, which nobody would tell
+        // this scan later.
+        if state(central) != Some(Ok(())) {
+            return None;
+        }
         let id = central.next_scan;
         central.next_scan += 1;
         central.scans.push((id, sink.clone()));
         scan_for_all(central);
-        id
+        Some(id)
     });
+    let Some(id) = id else {
+        return sink.fail(DeviceError::Unavailable);
+    };
     // Runs now if the app stopped meanwhile.
     sink.on_stop(move || {
         post_to_ui_thread(move || {
