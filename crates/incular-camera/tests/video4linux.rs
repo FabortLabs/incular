@@ -50,8 +50,11 @@ fn a_real_camera_films_until_it_is_dropped() {
     let photo = image::load_from_memory(photo.jpeg()).unwrap();
     assert_eq!((photo.width(), photo.height()), (640, 480));
 
-    // Again at once, while the first one is still ending.
+    // Again at once, while the first one is still ending and one of its frames
+    // is kept.
+    let kept = block_on(frames.try_next()).unwrap().expect("it films");
     drop(camera);
     let camera = block_on(camera::open_with(options)).unwrap();
     assert!(block_on(camera.frames().try_next()).unwrap().is_some());
+    assert_eq!(block_on(kept.read()).unwrap().to_luma().len(), 640 * 480);
 }

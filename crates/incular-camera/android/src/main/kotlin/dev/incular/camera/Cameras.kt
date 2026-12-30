@@ -31,19 +31,19 @@ object Cameras {
 
     /** The first picture is on its way. */
     @JvmStatic
-    internal external fun nativeOpened(camera: Long)
+    external fun nativeOpened(camera: Long)
 
     /** The camera did not open, or has stopped for good. */
     @JvmStatic
-    internal external fun nativeFailed(camera: Long, reason: Int, message: String)
+    external fun nativeFailed(camera: Long, reason: Int, message: String)
 
     /** The pictures have to be turned clockwise by this to be upright. */
     @JvmStatic
-    internal external fun nativeTurned(camera: Long, degrees: Int)
+    external fun nativeTurned(camera: Long, degrees: Int)
 
     /** A photo, or null if there is none. */
     @JvmStatic
-    internal external fun nativePhoto(photo: Long, jpeg: ByteArray?)
+    external fun nativePhoto(photo: Long, jpeg: ByteArray?)
 
     private fun manager(context: Context) = context.getSystemService(CameraManager::class.java)
 
