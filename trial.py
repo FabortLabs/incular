@@ -30,23 +30,28 @@ with web_smoke.Chrome(web_smoke.find_browser(), headed="--headed" in sys.argv, s
     ids = [r for e in c.events if e.get("method") == "ServiceWorker.workerRegistrationUpdated" for r in e["params"]["registrations"]]
     print("registrations", ids)
     ident = ids[-1]["registrationId"] if ids else "0"
-    # A page of another address of the origin drives the worker, so no page of the app is open.
+    def errors():
+        out = [e["params"] for e in c.events if e.get("method") in ("ServiceWorker.workerErrorReported",)]
+        vers = [[(v["runningStatus"], v["status"]) for v in e["params"]["versions"] if "127.0.0.1" in v["scriptURL"]] for e in c.events if e.get("method") == "ServiceWorker.workerVersionUpdated"]
+        c.events.clear(); return {"errors": out, "versions": [v for v in vers if v]}
+    def dispatch(session, kind, tag):
+        method, more = ("dispatchSyncEvent", {"lastChance": False}) if kind == "sync" else ("dispatchPeriodicSyncEvent", {})
+        return c.call("ServiceWorker." + method, {"origin": origin, "registrationId": ident, "tag": tag, **more}, session=session)
+    tags = lambda s: ev(c, s, "trialLog().then(l => l.map(e => [e.kind, e.tag, e.pages, e.value]))")
+    for kind in ("sync", "periodicsync"):
+        attempt("open page " + kind, lambda: dispatch(s, kind, "open-" + kind)); time.sleep(3)
+    attempt("log, page open", lambda: tags(s)); attempt("events", errors)
+    ev(c, s, "registration.sync.register('closing')")
     c.call("Target.closeTarget", {"targetId": t})
+    # driven from a page of the origin that is not the app's
     t2 = c.call("Target.createTarget", {"url": origin + "/snippets/"})["targetId"]
     s2 = c.call("Target.attachToTarget", {"targetId": t2, "flatten": True})["sessionId"]
-    time.sleep(1); c.call("ServiceWorker.enable", session=s2)
-    attempt("stop all workers", lambda: c.call("ServiceWorker.stopAllWorkers", session=s2))
-    attempt("dispatchSyncEvent", lambda: c.call("ServiceWorker.dispatchSyncEvent", {"origin": origin, "registrationId": ident, "tag": "closed", "lastChance": False}, session=s2))
-    attempt("dispatchPeriodicSyncEvent", lambda: c.call("ServiceWorker.dispatchPeriodicSyncEvent", {"origin": origin, "registrationId": ident, "tag": "often"}, session=s2))
-    time.sleep(5)
-    c.call("Target.closeTarget", {"targetId": t2})
-    t, s = page()
-    attempt("log after closed page", lambda: ev(c, s, "trialLog()"))
-    attempt("emulate offline (browser)", lambda: c.call("Network.enable", session=s) and None)
-    attempt("offline", lambda: c.call("Network.emulateNetworkConditions", {"offline": True, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1}, session=s))
-    attempt("onLine", lambda: ev(c, s, "navigator.onLine"))
-    attempt("sync.register offline", lambda: ev(c, s, "registration.sync.register('offline').then(() => registration.sync.getTags())"))
-    time.sleep(4)
-    attempt("log offline", lambda: ev(c, s, "trialLog().then(l => l.map(e => e.tag))"))
-    attempt("tags", lambda: ev(c, s, "registration.sync.getTags()"))
+    time.sleep(3); c.call("ServiceWorker.enable", session=s2); time.sleep(1)
+    import_log = "import('/snippets/x/background.js').then(m => m.read()).then(l => l.map(e => [e.kind, e.tag, e.pages, e.value]))"
+    attempt("log, closed", lambda: ev(c, s2, import_log)); attempt("events", errors)
+    for name, stop, wait in (("running", False, 0), ("stopped", True, 2), ("just stopped", True, 0)):
+        for kind in ("sync", "periodicsync"):
+            if stop: c.call("ServiceWorker.stopAllWorkers", session=s2); time.sleep(wait)
+            attempt(f"{name} {kind}", lambda: dispatch(s2, kind, f"{name}-{kind}")); time.sleep(4)
+        attempt("log", lambda: ev(c, s2, import_log)); attempt("events", errors)
 server.shutdown()
