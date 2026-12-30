@@ -53,6 +53,7 @@ pub mod toggle;
 pub mod toggle_group;
 pub mod toolbar;
 pub mod tooltip;
+pub mod tree_view;
 pub mod widget_previews;
 
 pub use app::ControlThemeScope;
@@ -79,8 +80,12 @@ pub use theme::{
     MenuTheme, MenubarTheme, MeterTheme, MotionTokens, NavigationMenuTheme, PaletteTokens,
     PopupTheme, ProgressTheme, RadioTheme, RadiusTokens, ScrollAreaTheme, ScrollbarTheme,
     SliderTheme, SpacingTokens, SwitchTheme, TabsTheme, ToastTheme, ToggleGroupTheme, TooltipTheme,
-    current_control_theme,
+    TreeTheme, current_control_theme,
 };
 pub use toast::Root as Toast;
+pub use tree_view::{
+    TreeController, TreeDrag, TreeDragGroup, TreeError, TreeMove, TreeNode, TreePlace, TreeRow,
+    TreeSelection, TreeView,
+};
 
 const EDITOR_SELECTION_COLOR: incular_core::Color = incular_core::Color::rgba(72, 120, 220, 150);

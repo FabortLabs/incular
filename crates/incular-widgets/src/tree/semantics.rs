@@ -3056,7 +3056,10 @@ impl WidgetTree {
                     child_identifier: properties.traversal_child.clone(),
                 }));
             }
-            if let Some(collection) = collection {
+            // A tree item declares its place among its siblings. The list that
+            // lays the open rows out only knows their place on screen.
+            let has_own_place = role == SemanticRole::TreeItem && state.item_index.is_some();
+            if let Some(collection) = collection.filter(|_| !has_own_place) {
                 if collection.item_index.is_some() {
                     state.item_index = collection.item_index;
                 }
@@ -6153,6 +6156,7 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
         numeric_max,
         numeric_step,
         heading_level,
+        level,
         toggled,
         hidden,
         live_region,

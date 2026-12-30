@@ -2423,6 +2423,7 @@ dependencies = [
  "incular-text",
  "incular-widgets",
  "smart-default",
+ "thiserror 2.0.20",
  "typed-builder",
 ]
 
@@ -3251,6 +3252,13 @@ dependencies = [
 
 [[package]]
 name = "incular-text-selection-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-tree-view-example"
 version = "0.1.6"
 dependencies = [
  "incular",

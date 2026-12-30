@@ -2,8 +2,8 @@
 
 Incular follows Flutter's behavior. This page lists places where Flutter's
 users struggle and where Incular can do better instead of only the same. Each
-entry says what Incular has today, so nothing here is already done. The order
-is a recommendation: impact first, then how well it fits what exists.
+entry says what Incular has today, so nothing here is done unless its entry says so. The
+order is a recommendation: impact first, then how well it fits what exists.
 
 ## Do first
 
@@ -36,8 +36,9 @@ is a recommendation: impact first, then how well it fits what exists.
    `TableView` is bare. Build one on the two-dimensional viewport: virtual rows
    and columns, sticky headers, resizing, sorting, range selection, keyboard
    navigation, copy as text and inline editing.
-7. **A tree view** with virtual rows, keyboard navigation and drag and drop.
-   DevTools already contains a private one to start from.
+7. **A tree view**, done: `TreeView` in `incular-controls` has virtual rows,
+   lazy branches, range selection, the usual keys and drag and drop, also
+   between trees. DevTools still uses its own private one.
 8. **Dockable panes and tabs that tear off** into windows. Satellite windows,
    parents and cross-window placement now exist; Flutter cannot do this without
    native code.
