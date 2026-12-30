@@ -22,6 +22,7 @@ pub mod foundation {
 pub use incular_gestures as gestures;
 pub use incular_image as image;
 pub use incular_layout as layout;
+pub use incular_macros::asset;
 #[cfg(feature = "material")]
 pub use incular_material as material;
 pub use incular_navigation as navigation;
@@ -207,6 +208,7 @@ pub mod prelude {
     };
     /// `#[derive(Store)]`, next to the [`Store`](struct@Store) type.
     pub use incular_macros::Store;
+    pub use incular_macros::asset;
     pub use incular_navigation::{
         BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
         DelegatedTransition, Dialog, GeneralDialog, GeneralDialogError, HeroController,

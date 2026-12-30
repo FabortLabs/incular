@@ -12,7 +12,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use incular_core::standard_message_codec::{MessageValue, StandardMessageCodec};
 use serde::Deserialize;
 
-use super::{INDEX_KEY, Index, IndexedFamily, pattern::Pattern};
+use super::{
+    INDEX_KEY, Index, IndexedFamily,
+    pattern::{Pattern, pixel_ratio},
+};
 use crate::{AssetBundle, AssetError, AssetManifestFormat, DirectoryAssetBundle};
 
 /// The app's configuration, beside its `Cargo.toml`.
@@ -382,15 +385,7 @@ fn variant(key: &str) -> Option<(String, f64)> {
     let (parent, ratio) = directory
         .rsplit_once('/')
         .map_or(("", directory), |(parent, ratio)| (parent, ratio));
-    let ratio = ratio.strip_suffix('x')?;
-    if !ratio.starts_with(|first: char| first.is_ascii_digit())
-        || !ratio
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
-    {
-        return None;
-    }
-    let ratio = ratio.parse().ok()?;
+    let ratio = pixel_ratio(ratio)?;
     let separator = if parent.is_empty() { "" } else { "/" };
     Some((format!("{parent}{separator}{name}"), ratio))
 }

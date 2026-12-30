@@ -550,8 +550,8 @@
     {
       "name": "incular-macros",
       "default_api_class": "application",
-      "owner": "Derive macros that expand to the facade's public API.",
-      "support": "Available; applications use the derives through `incular`.",
+      "owner": "Derives, and macros that check an app's files, for the facade.",
+      "support": "Available; applications use the macros through `incular`.",
       "allowed_dependencies": [],
       "path": "crates/incular-macros",
       "evidence": "crates/incular-macros/README.md"

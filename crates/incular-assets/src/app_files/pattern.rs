@@ -4,7 +4,8 @@ use std::{collections::BTreeSet, fmt, io, path::Path};
 
 /// A `/`-separated path inside the app's directory. `*` and `?` stand for
 /// characters of one name and `**` for any number of directories. A pattern
-/// that names a directory covers everything in it.
+/// that names a directory covers everything in it, and one that names a
+/// picture also covers its resolution variants, like `2.0x/logo.png`.
 #[derive(Clone, Debug)]
 pub(super) struct Pattern {
     text: String,
@@ -58,10 +59,23 @@ fn covers(segments: &[Box<str>], names: &[&str]) -> bool {
         [first, rest @ ..] if &**first == "**" => {
             covers(rest, names) || (!names.is_empty() && covers(segments, &names[1..]))
         }
+        [_] if names.len() == 2 && pixel_ratio(names[0]).is_some() => {
+            covers(segments, &names[1..]) || covers(segments, &names[..1])
+        }
         [first, rest @ ..] => names.split_first().is_some_and(|(name, names)| {
             !is_skipped(first, name) && name_matches(first, name) && covers(rest, names)
         }),
     }
+}
+
+/// The ratio a directory of resolution variants is for: 2 for `2.0x`.
+pub(super) fn pixel_ratio(directory: &str) -> Option<f64> {
+    let ratio = directory.strip_suffix('x')?;
+    let numeric = ratio.starts_with(|first: char| first.is_ascii_digit())
+        && ratio
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.');
+    ratio.parse().ok().filter(|_| numeric)
 }
 
 /// Files that no app means to ship, unless a pattern names them outright.
@@ -89,15 +103,21 @@ fn walk(
         let name = name.to_string_lossy();
         // Cargo's output is no part of the app's own files.
         let build_output = prefix.is_empty() && name == "target" && first != "target";
-        if build_output || is_skipped(first, &name) || !(any_depth || name_matches(first, &name)) {
+        if build_output || is_skipped(first, &name) {
             continue;
         }
+        let matches = any_depth || name_matches(first, &name);
+        let variants = rest.is_empty() && pixel_ratio(&name).is_some();
         let key = format!("{prefix}{name}");
         // Follows links, as reading the file later does.
-        if entry.path().is_dir() {
-            let inside = if any_depth { segments } else { rest };
+        if (matches || variants) && entry.path().is_dir() {
+            let inside = if any_depth || !matches {
+                segments
+            } else {
+                rest
+            };
             walk(&entry.path(), &format!("{key}/"), inside, found)?;
-        } else if rest.is_empty() {
+        } else if matches && rest.is_empty() {
             found.insert(key);
         }
     }
