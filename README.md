@@ -208,7 +208,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 
 | Command | Does |
 | --- | --- |
-| `cargo incular new my_app` | Creates an app with `Cargo.toml`, `Incular.toml` and a counter in `src/main.rs` |
+| `cargo incular new my_app` | Creates an app with `Cargo.toml`, `Incular.toml`, a counter in `src/main.rs` and an `AGENTS.md` for coding agents |
 | `cargo incular init` | Makes the current directory an app, keeping the files already there |
 | `cargo incular run` | Runs on this computer, like `cargo run`; arguments after `--` go to the app |
 | `cargo incular hot-run` | Runs on this computer with hot reload, served by `dx` |
@@ -229,7 +229,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 
 ### Incular.toml
 
-`Incular.toml` sits next to `Cargo.toml` and describes the app to Android and iOS. Only `id` is required:
+`Incular.toml` sits next to `Cargo.toml` and describes the app to each system. Only `id` is required:
 
 ```toml
 [app]
@@ -241,14 +241,20 @@ build = 1                      # Android versionCode and iOS CFBundleVersion
 [android]
 min-sdk = 26
 abis = ["arm64-v8a", "x86_64"]
-permissions = ["android.permission.CAMERA"]
 
 [ios]
 deployment-target = "16.0"
-info = { NSCameraUsageDescription = "Scans receipts" }
+
+[permissions]                  # with the reason shown to the user
+camera = "Scan receipts."
+notifications = {}
+
+[links]
+schemes = ["hello"]            # hello://anything opens the app
+domains = ["example.com"]      # so do its https addresses, on Android and iOS
 ```
 
-`[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
+`[permissions]` and `[links]` write the Android manifest, `Info.plist` and desktop entry for you; see [Permissions and Links](docs/content/docs/api/platform/declarations.mdx). `[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
 
 ### Android and iOS setup
 
@@ -259,7 +265,7 @@ Run `cargo incular doctor` to see what is missing. In short:
 
 ## What you can build
 
-- **Reactive interfaces:** `Signal`, `Memo`, `Effect`, and `Action` for state, derived values, side effects, and asynchronous operations.
+- **Reactive interfaces:** `Signal`, `Store`, `Memo`, `Effect`, and `Action` for local and shared state, derived values, side effects, and asynchronous operations.
 - **Rich desktop UI:** flexible layout, text and text editing, images, scrolling lists, forms, and custom canvas painting.
 - **Interactive experiences:** pointer gestures, keyboard input, focus management, transitions, and animation.
 - **Accessible applications:** platform-neutral semantics projected into native accessibility systems.

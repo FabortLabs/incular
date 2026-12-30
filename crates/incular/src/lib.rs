@@ -75,8 +75,9 @@ pub mod scroll {
 /// keeps [`reactive::Effect`] and [`reactive::Action`] distinct from Incular's rendering and
 /// widget types with the same conventional names.
 pub mod reactive {
+    pub use incular_macros::Store;
     pub use incular_runtime::{
-        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo,
+        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, Store, StoreState,
     };
 }
 
@@ -221,6 +222,8 @@ pub mod prelude {
         NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
         NetworkImageRequest, NetworkImageResponse,
     };
+    /// `#[derive(Store)]`, next to the [`Store`](struct@Store) type.
+    pub use incular_macros::Store;
     pub use incular_navigation::{
         BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
         DelegatedTransition, Dialog, GeneralDialog, GeneralDialogError, HeroController,
@@ -307,9 +310,9 @@ pub mod prelude {
         RestorationOwnershipConflict, RestorationRelocationError, RestorationStore,
         RestorationStoreError, RouteFocusOwner, RouteFocusState, RouteOutlet, RouteOutletObservers,
         RouteTaskBinding, Runtime, RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters,
-        Signal, Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher, UndoHistoryController,
-        UndoHistoryState, WindowCommandEnqueueError, WindowDiagnostics, WindowError,
-        WindowFocusSubscription, WindowHandle, WindowOpener, WindowPlacementError,
+        Signal, Store, Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher,
+        UndoHistoryController, UndoHistoryState, WindowCommandEnqueueError, WindowDiagnostics,
+        WindowError, WindowFocusSubscription, WindowHandle, WindowOpener, WindowPlacementError,
         WindowRestorationId,
     };
     #[cfg(any(
@@ -453,7 +456,7 @@ pub mod prelude {
         HeroShuttleContext, HeroTag, Icon, IconTheme, IgnoreBaseline, IgnorePointer, Image,
         ImageErrorBuilder, ImageFiltered, ImageFrameBuilder, ImageIcon, ImageLoadingBuilder,
         ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer,
-        InteractiveViewerViewport, InvalidChildVicinity, KeepAlive, KeepAliveHandle,
+        InteractiveViewerViewport, InvalidChildVicinity, Keep, KeepAlive, KeepAliveHandle,
         KeepAliveNotification, KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
         LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
         ListWheelScrollView, ListWheelViewport, Listener, ListenerCallbacks, Localizations,
