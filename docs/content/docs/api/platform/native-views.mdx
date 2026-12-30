@@ -15,7 +15,8 @@ view of the system. They name a view type, and the app says how to make one.
 | macOS | `AppKitView` | `incular::macos::native_views::register_view_factory` |
 | Browser | `HtmlElementView` | The `incular-web` factory registry |
 
-Windows and Linux show no native views yet: the place stays empty.
+Windows and Linux show no native views yet: the place stays empty, and the
+widget gets a creation error that says so.
 
 A type without a factory may be the name of a class, such as
 `"android.widget.CalendarView"`, `"UISwitch"` or `"NSDatePicker"`. That is
@@ -76,7 +77,7 @@ another, call `PlatformViewFactory.register("map", MapFactory())`.
   list scrolls the list, and a tap goes to the view.
 - Screen readers read a native view where it is in the layout, and keyboard
   focus moves between Incular's fields and native ones.
-- An unknown type is reported to the widget's controller as a creation error
-  and logged.
+- An unknown type, or any type on Windows and Linux, is reported to the
+  widget's controller as a creation error and logged.
 
 Related: [`Native Host Integration`](/docs/api/platform/native-host).
