@@ -266,12 +266,18 @@ impl DependencySource {
     /// Returns only live subscriber metadata of the requested host-owned type.
     pub fn subscribers<T: Any + Clone>(&self) -> Vec<T> {
         let mut subscribers = Vec::new();
-        self.for_each_active(u64::MAX, |observer| {
-            if let Some(metadata) = observer.metadata().downcast_ref::<T>() {
+        self.visit_subscribers(|metadata| {
+            if let Some(metadata) = metadata.downcast_ref::<T>() {
                 subscribers.push(metadata.clone());
             }
         });
         subscribers
+    }
+
+    /// Visits the metadata of every live subscriber, outside registry borrows
+    /// and without allocating in the steady state.
+    pub fn visit_subscribers(&self, mut visit: impl FnMut(&dyn Any)) {
+        self.for_each_active(u64::MAX, |observer| visit(observer.metadata()));
     }
 
     /// Records this source in the nearest active collection, if any.

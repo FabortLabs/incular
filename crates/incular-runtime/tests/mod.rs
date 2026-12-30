@@ -1753,6 +1753,8 @@ mod flutter350_service_extensions;
 mod flutter350_widget_inspector_service;
 #[path = "nested_reactivity.rs"]
 mod nested_reactivity;
+#[path = "reactive_graph.rs"]
+mod reactive_graph;
 #[path = "video_player.rs"]
 mod video_player;
 #[path = "window_id_snapshots.rs"]

@@ -1674,6 +1674,14 @@ impl BuildContext {
         !self.tracker().dirty.borrow().is_empty()
     }
 
+    /// Whether `consumer` was invalidated and waits for its next build, for
+    /// any consumer that shares this retained dependency tracker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_consumer_dirty(&self, consumer: ConsumerId) -> bool {
+        self.tracker().is_dirty(consumer)
+    }
+
     #[must_use]
     pub fn dependencies(&self) -> DependencySnapshot {
         DependencySnapshot {

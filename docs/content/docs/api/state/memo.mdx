@@ -43,15 +43,61 @@ fn main() {
 Not evaluated until first read. Panics on dependency cycles
 (`"reactive memo dependency cycle"`).
 
-A memo that only a nested builder such as `Builder` reads is not cached: that
-builder rebuilds whenever a dependency changes. Read it in the root builder to
-get the caching.
+A read is never out of date, also right after a write in a callback and for a
+memo that reads other memos: whatever changed is computed first. If a memo comes
+to an equal value, nothing that reads it runs again.
 
 Inside a build, read with `doubled.get()` as the runnable program above does.
 
 Caching works the same in the root builder and in builders nested below it. A
 memo caches for as long as you keep it: create it once outside the builder that
 reads it, since a memo created inside a builder starts over with each build.
+Windows can share one memo and its computations. Once no builder, memo or effect
+reads it any more, it stops computing until the next read.
+
+## When the computation panics
+
+The builder that reads the memo shows its error widget until a dependency
+changes and the memo computes again. The root builder has no error widget, and
+in browsers a panic always ends the application, so return an `Option` or a
+`Result` for a failure you expect. A memo is not computed for a builder that
+rebuilds anyway and may not read it, so a check of the same signal works:
+
+```rust
+use incular::prelude::*;
+use incular::reactive::Memo;
+use incular::widgets::Builder;
+
+fn main() {
+    let names = ["Tea", "Coffee"];
+    let selected = Signal::new(None::<usize>);
+    let detail = Memo::new({
+        let selected = selected.clone();
+        move || names[selected.get().expect("the builder checks this")].to_uppercase()
+    });
+    let app = Application::new(move |_cx| {
+        let (selected, detail) = (selected.clone(), detail.clone());
+        Directionality::new(
+            TextDirection::Ltr,
+            Builder::new(move |_| {
+                let chosen = selected.clone();
+                let label = match selected.get() {
+                    Some(_) => detail.get(),
+                    None => "Tap to choose".to_string(),
+                };
+                GestureDetector::new(Text::new(label))
+                    .on_tap(move || {
+                        chosen.set(if chosen.get().is_some() { None } else { Some(1) });
+                    })
+                    .into()
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
 
 Related: [`Signal`](/docs/api/state/signal),
 [`Effect`](/docs/api/state/effect).

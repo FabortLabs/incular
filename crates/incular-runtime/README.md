@@ -211,7 +211,11 @@ the application resumes, once `keep_for` has passed.
 is created like a `Signal`, without a `BuildContext`, and attaches lazily when
 its `get` method is first read by a builder. Its computation tracks signals and
 other memos dynamically; a dirty memo is evaluated once per queued runtime
-phase and only notifies consumers when its output changes. Cheap expressions
+phase, or at once when something reads it before, and only notifies consumers
+when its output changes. A memo without readers is not evaluated and releases
+its sources. A computation that panics does so again in the builder that reads
+it, so the builder shows its error widget; on `wasm32` a panic ends the
+application. Cheap expressions
 should remain ordinary Rust expressions because a memo has bookkeeping and
 comparison overhead.
 
@@ -219,8 +223,11 @@ comparison overhead.
 rebuilding builder, call `mount` from that builder, and the initial run is
 queued for the reactive phase rather than executing during build. Mounting is
 idempotent, source reads are retracked after every run, and the effect ends
-with the last builder that mounted it. Memos, effects and actions work alike in
-the root builder and in builders nested below it.
+with the last builder that mounted it. An effect that keeps changing what it
+reads is reported and stopped for the frame after 100 runs. Memos, effects and
+actions work alike in the root builder and in builders nested below it, and stay
+usable when one of several windows that share them closes. List item builders run
+during layout, where `mount` returns false: wrap the item in a `Builder`.
 
 `Action<I, O, E>` is an explicitly dispatched asynchronous operation. Reading
 its state binds it to the current owner; constructing it never starts work.

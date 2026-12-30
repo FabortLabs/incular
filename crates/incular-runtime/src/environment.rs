@@ -1,9 +1,9 @@
-use crate::reactive;
+use crate::reactive::{self, ReactiveBinding};
 use crate::scheduler_counters;
 use crate::tasks;
 use incular_config::RuntimeEnvironment;
-use incular_core::IdGenerator;
 use incular_core::fast_hash::{FastHashMap, FastHashSet, remove_rare};
+use incular_core::{ConsumerId, IdGenerator};
 use incular_widgets::internal::ElementId;
 #[cfg(feature = "devtools")]
 use incular_widgets::internal::InvalidationCause;
@@ -146,11 +146,13 @@ pub(crate) static NEXT_REACTIVE_NODE: IdGenerator = IdGenerator::new();
 pub(crate) trait ReactiveNode {
     fn id(&self) -> ReactiveNodeId;
     fn mark_dirty(&self);
-    fn run(&self, root: ReactiveRootId);
-    fn record_dependency(&self, dependency: TrackedDependency);
+    /// Brings the node up to date in the flush of `root`. `is_dirty` tells
+    /// whether a build that is already due reads everything again anyway.
+    fn run(&self, root: ReactiveRootId, is_dirty: &dyn Fn(ConsumerId) -> bool);
+    fn record_dependency(&self, root: ReactiveRootId, dependency: TrackedDependency);
     fn dispose(&self, root: ReactiveRootId);
-    /// The elements that keep this node mounted, if any do.
-    fn owner_elements(&self) -> Option<Vec<ElementId>> {
+    /// The elements in `root` that keep this node mounted, if any do.
+    fn owner_elements(&self, _root: ReactiveRootId) -> Option<Vec<ElementId>> {
         None
     }
     /// Ends the ownership of an element that left the tree. True if it was
@@ -165,6 +167,11 @@ pub(crate) trait Dependency {
         false
     }
     fn source(&self) -> &incular_core::reactivity::DependencySource;
+    /// Recomputes a derived value whose own sources changed.
+    fn refresh(&self) {}
+    /// Follows the sources of a derived value for another root too, so that
+    /// it stays current when the first one closes.
+    fn follow_in(&self, _binding: &ReactiveBinding) {}
     fn prepare_subscription(&self, _queue: &Rc<RefCell<ReactiveQueue>>) {}
     fn is_signal(&self) -> bool {
         false
@@ -237,7 +244,8 @@ impl ReactiveQueue {
     pub(crate) fn install_wake(&mut self, wake: impl Fn() + 'static) {
         self.wake = Some(Rc::new(wake));
     }
-    /// Queues a node, and wakes the host if nothing was waiting before.
+    /// Queues a node, and wakes the host if no other node waited. A queued
+    /// element says nothing about the host: it may not have been told.
     pub(crate) fn enqueue_node(
         queue: &Rc<RefCell<Self>>,
         id: ReactiveNodeId,
@@ -245,15 +253,19 @@ impl ReactiveQueue {
     ) {
         let wake = {
             let mut queue = queue.borrow_mut();
-            let idle = !queue.has_work();
+            let idle = queue.queued_nodes.is_empty();
             queue.register_node(id, node);
-            if queue.queued_nodes.insert(id) {
-                queue.node_order.push_back(id);
-            }
+            queue.queue_node(id);
             queue.wake.clone().filter(|_| idle)
         };
         if let Some(wake) = wake {
             wake();
+        }
+    }
+    /// Queues a registered node without waking the host.
+    pub(crate) fn queue_node(&mut self, id: ReactiveNodeId) {
+        if self.queued_nodes.insert(id) {
+            self.node_order.push_back(id);
         }
     }
     pub(crate) fn register_node(&mut self, id: ReactiveNodeId, node: Weak<dyn ReactiveNode>) {
