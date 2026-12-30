@@ -44,7 +44,7 @@ cp -r <checkout>/benchmarks/tokens . && node tokens/count.mjs
 | `cargo incular api` | 1,826 |
 | `llms.txt`, the list of pages | 5,854 |
 | A documentation page, median | 542 |
-| All 204 pages, as served | 117,324 |
+| All 204 pages, as served | 117,450 |
 
 `cargo incular api` answers what took `llms.txt` and three to six pages before.
 Keep it under 2,000 tokens.
