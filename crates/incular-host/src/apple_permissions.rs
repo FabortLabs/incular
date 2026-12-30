@@ -103,11 +103,16 @@ pub(crate) fn check_declared(permission: Permission) -> Result<(), DeviceError> 
         ),
         _ => return Err(DeviceError::Unsupported),
     };
+    let bundle = NSBundle::mainBundle();
+    // An executable outside a bundle can hold an Info.plist too.
+    let unbundled = permission == Permission::Notifications
+        && !bundle.bundlePath().to_string().ends_with(".app");
     let add = if !feature {
         add_feature
-    } else if NSBundle::mainBundle()
-        .objectForInfoDictionaryKey(&NSString::from_str(text))
-        .is_none()
+    } else if unbundled
+        || bundle
+            .objectForInfoDictionaryKey(&NSString::from_str(text))
+            .is_none()
     {
         add_text
     } else {
