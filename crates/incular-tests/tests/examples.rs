@@ -77,6 +77,8 @@ mod slivers;
 mod snake;
 #[path = "../../../examples/studio/tests/example_tests.rs"]
 mod studio;
+#[path = "../../../examples/svg/tests/example_tests.rs"]
+mod svg;
 #[path = "../../../examples/text/tests/example_tests.rs"]
 mod text;
 #[path = "../../../examples/text_field/tests/example_tests.rs"]

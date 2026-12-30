@@ -615,7 +615,10 @@ impl ProviderImageState {
                 return builder(context, error);
             }
             #[cfg(debug_assertions)]
-            return debug_image_failure(error, note_debug_report(&self.debug_reported, error));
+            return debug_picture_failure(
+                &error.to_string(),
+                note_debug_report(&self.debug_reported, error),
+            );
         }
         let raw = {
             let displayed = self.image.borrow();
@@ -655,7 +658,6 @@ fn note_debug_report(reported: &RefCell<Option<ImageError>>, error: &ImageError)
     }
 }
 
-#[cfg(debug_assertions)]
 fn report_debug_image_failure(message: &str) {
     use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
 
@@ -666,8 +668,9 @@ fn report_debug_image_failure(message: &str) {
     );
 }
 
-#[cfg(debug_assertions)]
-fn debug_image_failure(error: &ImageError, report: bool) -> Widget {
+/// What a debug build shows in place of a picture that failed to load, once
+/// it has reported why if `report` says so.
+pub(crate) fn debug_picture_failure(message: &str, report: bool) -> Widget {
     use incular_core::{Color, Offset};
     use incular_rendering::Shadow;
     use incular_text::{TextAlign, TextStyle};
@@ -676,9 +679,8 @@ fn debug_image_failure(error: &ImageError, report: bool) -> Widget {
         Alignment, FittedBox, Padding, Placeholder, Positioned, Stack, Text, TextDirection,
     };
 
-    let message = error.to_string();
     if report {
-        report_debug_image_failure(&message);
+        report_debug_image_failure(message);
     }
     let watermark = Text::new(message)
         .text_direction(TextDirection::Ltr)
@@ -835,7 +837,7 @@ impl PlaybackImageState {
             {
                 let report =
                     !std::mem::replace(&mut self.displayed.borrow_mut().debug_reported, true);
-                return debug_image_failure(error, report);
+                return debug_picture_failure(&error.to_string(), report);
             }
         }
         let scale = image.as_ref().map(|info| info.scale() * provider_density);

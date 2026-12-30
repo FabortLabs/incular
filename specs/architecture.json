@@ -300,6 +300,7 @@
         "incular-runtime",
         "incular-scroll",
         "incular-semantics",
+        "incular-svg",
         "incular-text",
         "incular-web",
         "incular-wgpu",
@@ -705,6 +706,18 @@
       "evidence": "crates/incular-semantics/README.md"
     },
     {
+      "name": "incular-svg",
+      "default_api_class": "application",
+      "owner": "SVG pictures: reading files and drawing them as paint commands.",
+      "support": "Available; text, embedded images, patterns, filters, markers and animation are left out and reported.",
+      "allowed_dependencies": [
+        "incular-core",
+        "incular-rendering"
+      ],
+      "path": "crates/incular-svg",
+      "evidence": "crates/incular-svg/README.md"
+    },
+    {
       "name": "incular-text",
       "default_api_class": "application",
       "owner": "Font selection, shaping, metrics, text layout and editing values.",
@@ -772,6 +785,7 @@
         "incular-rendering",
         "incular-scroll",
         "incular-semantics",
+        "incular-svg",
         "incular-text"
       ],
       "path": "crates/incular-widgets",

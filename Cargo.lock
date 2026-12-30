@@ -2274,6 +2274,7 @@ dependencies = [
  "incular-runtime",
  "incular-scroll",
  "incular-semantics",
+ "incular-svg",
  "incular-text",
  "incular-web",
  "incular-wgpu",
@@ -3132,6 +3133,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-svg"
+version = "0.1.6"
+dependencies = [
+ "incular-core",
+ "incular-rendering",
+ "kurbo",
+ "tracing",
+]
+
+[[package]]
+name = "incular-svg-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-tests"
 version = "0.1.6"
 dependencies = [
@@ -3177,6 +3195,7 @@ dependencies = [
  "incular-scroll",
  "incular-segmenter",
  "incular-semantics",
+ "incular-svg",
  "incular-text",
  "incular-web",
  "incular-wgpu",
@@ -3367,6 +3386,7 @@ dependencies = [
  "incular-rendering",
  "incular-scroll",
  "incular-semantics",
+ "incular-svg",
  "incular-text",
  "percent-encoding",
  "regex",
