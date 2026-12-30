@@ -103,6 +103,7 @@ plans and audits are input, not authority.
 - `incular-mobile`: Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.
 - `incular-navigation`: Application route stacks, routing, restoration and route composition.
 - `incular-platform`: Portable native IDs, events, capabilities, commands, metrics and errors.
+- `incular-pdf`: PDF export of widgets and scenes, with a CPU rasterizer for what a PDF cannot express.
 - `incular-printing`: Printing finished PDFs through the system's own print window, with fakes for tests.
 - `incular-rendering`: Renderer-neutral commands, paths, canvas and retained compositor layers.
 - `incular-runtime`: Application lifecycle, scheduling, reactive dispatch, tasks and frame coordination.

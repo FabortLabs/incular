@@ -63,6 +63,8 @@ mod incular_material_icons;
 mod incular_mobile;
 #[path = "../../incular-navigation/tests/mod.rs"]
 mod incular_navigation;
+#[path = "../../incular-pdf/tests/mod.rs"]
+mod incular_pdf;
 #[path = "../../incular-platform/tests/mod.rs"]
 mod incular_platform;
 #[path = "../../incular-printing/tests/mod.rs"]

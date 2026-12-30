@@ -47,6 +47,9 @@ pub use incular_platform::{clipboard, device, files, links, permissions};
 pub use incular_biometrics as biometrics;
 
 /// Prints PDFs through the system's print window.
+#[cfg(feature = "pdf")]
+#[doc(inline)]
+pub use incular_pdf as pdf;
 #[cfg(feature = "printing")]
 #[doc(inline)]
 pub use incular_printing as printing;

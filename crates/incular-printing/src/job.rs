@@ -39,6 +39,23 @@ impl PrintJob {
     }
 }
 
+/// Prints under the document's title.
+#[cfg(feature = "pdf")]
+impl From<incular_pdf::Pdf> for PrintJob {
+    fn from(pdf: incular_pdf::Pdf) -> Self {
+        Self::from(&pdf)
+    }
+}
+
+/// Prints under the document's title. Shares the file, so the app can keep
+/// it to print again or to save.
+#[cfg(feature = "pdf")]
+impl From<&incular_pdf::Pdf> for PrintJob {
+    fn from(pdf: &incular_pdf::Pdf) -> Self {
+        Self::new(pdf.title(), pdf.bytes().clone())
+    }
+}
+
 impl fmt::Debug for PrintJob {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter

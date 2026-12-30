@@ -1,0 +1,39 @@
+[package]
+name = "incular-pdf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "PDF export for Incular widgets and scenes"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-pdf"
+keywords = ["pdf", "export", "ui", "incular"]
+categories = ["gui", "encoding"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+incular-assets = { workspace = true }
+incular-config = { workspace = true }
+incular-core = { workspace = true }
+incular-image = { workspace = true }
+incular-rendering = { workspace = true }
+incular-runtime = { workspace = true }
+incular-text = { workspace = true }
+incular-widgets = { workspace = true }
+krilla = { workspace = true }
+kurbo = { workspace = true }
+skrifa = { workspace = true }
+thiserror = { workspace = true }
+tiny-skia = { workspace = true }

@@ -23,7 +23,12 @@ workspace = true
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Prints an `incular_pdf::Pdf` as it is.
+pdf = ["dep:incular-pdf"]
+
 [dependencies]
+incular-pdf = { workspace = true, optional = true }
 incular-platform = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]

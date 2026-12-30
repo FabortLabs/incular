@@ -67,6 +67,7 @@ ignored = [
     "incular-mobile",
     "incular-navigation",
     "incular-platform",
+    "incular-pdf",
     "incular-printing",
     "incular-rendering",
     "incular-runtime",
@@ -153,7 +154,7 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["runner"] }
+incular = { workspace = true, features = ["runner", "pdf", "printing"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
@@ -175,6 +176,7 @@ incular-material-icons = { workspace = true }
 incular-mobile = { workspace = true }
 incular-navigation = { workspace = true }
 incular-platform = { workspace = true }
+incular-pdf = { workspace = true }
 incular-printing = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }

@@ -296,6 +296,7 @@
         "incular-macros",
         "incular-material",
         "incular-navigation",
+        "incular-pdf",
         "incular-platform",
         "incular-printing",
         "incular-rendering",
@@ -647,6 +648,24 @@
       "evidence": "crates/incular-platform/README.md"
     },
     {
+      "name": "incular-pdf",
+      "default_api_class": "application",
+      "owner": "PDF export of widgets and scenes, with a CPU rasterizer for what a PDF cannot express.",
+      "support": "Every platform; it calls none.",
+      "allowed_dependencies": [
+        "incular-assets",
+        "incular-config",
+        "incular-core",
+        "incular-image",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-text",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-pdf",
+      "evidence": "crates/incular-pdf/README.md"
+    },
+    {
       "name": "incular-printing",
       "default_api_class": "application",
       "owner": "Printing finished PDFs through the system's own print window, with fakes for tests.",
@@ -654,6 +673,7 @@
       "allowed_dependencies": [
         "incular-android",
         "incular-ios",
+        "incular-pdf",
         "incular-platform"
       ],
       "path": "crates/incular-printing",

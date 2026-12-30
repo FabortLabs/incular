@@ -77,6 +77,7 @@ incular-mobile = { path = "crates/incular-mobile", version = "0.1.6" }
 incular-linux = { path = "crates/incular-linux", version = "0.1.6" }
 incular-macos = { path = "crates/incular-macos", version = "0.1.6" }
 incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
+incular-pdf = { path = "crates/incular-pdf", version = "0.1.6" }
 incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
 incular-printing = { path = "crates/incular-printing", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
@@ -169,6 +170,10 @@ lru = { version = "0.18", default-features = false }
 foldhash = "0.2"
 lyon_tessellation = "1.0"
 kurbo = "0.13"
+# Writes PDF files: fonts are embedded as subsets, and text keeps its characters.
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+# CPU rasterizer for what a PDF cannot express. The version krilla draws paths with.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 i_curve = "0.2.1"
 tokio = { version = "1.53", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
 serde = { version = "1.0", features = ["derive"] }
