@@ -6,7 +6,7 @@
 //! currently accepted route. The router owns its subscriptions, restoration
 //! snapshot, reporting policy, and back transaction.
 
-use super::Widget;
+use super::{Widget, link_routes::LinkedRouter};
 use crate::back_gesture::{
     BackGestureObserver, BackGestureObserverRegistration, add_shared_back_gesture_observer,
 };
@@ -1766,6 +1766,10 @@ struct RouterRuntime<T: 'static> {
     /// its window closes; foreign tags are left for their owner.
     pending_delegate: Option<(u64, RouteInformation)>,
     subscriptions: Vec<SubscriptionKeepAlive>,
+    /// Without a provider there is no parser for a link either.
+    _linked: Option<Rc<LinkedRouter>>,
+    /// A link names the first route, which then goes before the saved one.
+    opened_by_link: bool,
 }
 
 /// Restores the previously open operation when an application ends.  The
@@ -1858,6 +1862,8 @@ impl<T: 'static> RouterRuntime<T> {
                 open_operation: None,
                 pending_delegate: None,
                 subscriptions: Vec::new(),
+                _linked: None,
+                opened_by_link: false,
             })
         });
 
@@ -1865,6 +1871,8 @@ impl<T: 'static> RouterRuntime<T> {
         // Release the borrow before `subscribe`: the provider is application
         // code and may report its current route synchronously.
         let provider = runtime.borrow().provider.clone();
+        // Before it reads the first route, which a link may name.
+        let linked = provider.clone().map(LinkedRouter::register);
         let provider_subscription = provider.map(|provider| {
             let weak_runtime = weak_runtime.clone();
             provider.subscribe(Rc::new(move |information| {
@@ -1901,6 +1909,10 @@ impl<T: 'static> RouterRuntime<T> {
 
         {
             let mut state = runtime.borrow_mut();
+            if let Some((router, opened_by_link)) = linked {
+                state._linked = Some(router);
+                state.opened_by_link = opened_by_link;
+            }
             if let Some(subscription) = provider_subscription {
                 state
                     .subscriptions
@@ -2033,9 +2045,14 @@ impl<T: 'static> RouterRuntime<T> {
     }
 
     fn initialize(runtime: &Rc<RefCell<Self>>) {
-        let restoration = runtime.borrow().restoration.clone();
+        let (restoration, opened_by_link) = {
+            let mut state = runtime.borrow_mut();
+            let opened_by_link = std::mem::take(&mut state.opened_by_link);
+            (state.restoration.clone(), opened_by_link)
+        };
 
-        if let Some(restoration) = restoration
+        if !opened_by_link
+            && let Some(restoration) = restoration
             && let Some(value) = restoration.scope.get_json(&restoration.key)
         {
             match RouteInformation::from_json(&value) {

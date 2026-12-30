@@ -1674,6 +1674,8 @@ mod hot_reload;
 mod initial_focus;
 #[path = "input_trigger_allocations.rs"]
 mod input_trigger_allocations;
+#[path = "keep.rs"]
+mod keep;
 #[path = "layer_hit_pass_through.rs"]
 mod layer_hit_pass_through;
 #[path = "native_request_protocol.rs"]
@@ -1753,6 +1755,10 @@ mod window_control;
 mod flutter350_service_extensions;
 #[path = "flutter350_widget_inspector_service.rs"]
 mod flutter350_widget_inspector_service;
+#[path = "link_routes.rs"]
+mod link_routes;
+#[path = "nested_reactivity.rs"]
+mod nested_reactivity;
 #[path = "video_player.rs"]
 mod video_player;
 #[path = "window_id_snapshots.rs"]

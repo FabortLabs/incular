@@ -180,6 +180,31 @@ the readers of that field. `T` implements `StoreState` through the facade's
 `Store::of` finds the nearest one; replacing the provided store rebuilds its
 readers. The state is dropped with the last clone and provider.
 
+`Preferences<T>` is a `Store<T>` for settings. `Preferences::open` loads it
+synchronously from `preferences.json` next to the restoration snapshot, or from
+`localStorage`. A changed field is merged into the stored document after at
+most 250 ms on a short-lived thread, and by the runtime on suspend and shutdown.
+In browsers it is written in the next microtask. Fields another process or
+version saved are kept.
+
+## Server data
+
+`Query<T, E>` describes how to load a value and the JSON key it is shared under;
+`QueryCache` holds the values and is provided like a store. `Query::watch`
+subscribes the running builder and starts a load on the application's Tokio
+runtime if the data is missing, invalidated, or stale and new to that builder.
+Loads belong to the cache, not to a window or builder. A value that compares
+equal to the one before notifies nobody.
+
+A handle can also change data. An optimistic change is kept as a function until
+its save ends, and the shown value is the server's with those functions applied,
+so a refused change can be taken back without touching the others. No full load
+starts meanwhile.
+
+`Application::handle_app_lifecycle` reloads stale watched data on `Resumed`.
+There are no timers: data that nobody uses is dropped when a new key is added or
+the application resumes, once `keep_for` has passed.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It
@@ -193,8 +218,9 @@ comparison overhead.
 `Effect` is an owner-mounted side effect. Create a stable handle outside a
 rebuilding builder, call `mount` from that builder, and the initial run is
 queued for the reactive phase rather than executing during build. Mounting is
-idempotent, source reads are retracked after every run, and disposing the
-runtime detaches its source subscriptions.
+idempotent, source reads are retracked after every run, and the effect ends
+with the last builder that mounted it. Memos, effects and actions work alike in
+the root builder and in builders nested below it.
 
 `Action<I, O, E>` is an explicitly dispatched asynchronous operation. Reading
 its state binds it to the current owner; constructing it never starts work.

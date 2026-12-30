@@ -1,14 +1,15 @@
 package dev.incular
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import android.view.Surface
@@ -118,6 +119,21 @@ internal object IncularNative {
         activity?.let { Permissions.request(it, code) } ?: false
 
     @JvmStatic fun openAppSettings(): Boolean = activity?.let(Permissions::openSettings) ?: false
+
+    /** Opens [address] in another app; false when none takes it or no activity is there to ask. */
+    @JvmStatic fun openLink(address: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address))
+            // Only what apps offer to links from anywhere, as browsers do.
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        return try {
+            activity?.startActivity(intent) != null
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (error: SecurityException) {
+            Log.w("Incular", error)
+            false
+        }
+    }
 
     @JvmStatic external fun nativeSpellCheckerAvailable(available: Boolean)
 
@@ -355,21 +371,6 @@ internal object IncularNative {
         if (shouldSave) manager.commit() else manager.cancel()
     }
 
-    private fun clipboard(): ClipboardManager? = context?.getSystemService(ClipboardManager::class.java)
-
-    @JvmStatic fun clipboardText(): String? {
-        val clip = clipboard()?.primaryClip ?: return null
-        if (clip.itemCount == 0) return null
-        return clip.getItemAt(0).coerceToText(context).toString()
-    }
-
-    @JvmStatic fun setClipboardText(text: String) {
-        clipboard()?.setPrimaryClip(ClipData.newPlainText("text", text))
-    }
-
-    /** `Clipboard.hasStrings`: checks without reading, which Android 12+ would announce. */
-    @JvmStatic fun clipboardHasText(): Boolean {
-        val clipboard = clipboard() ?: return false
-        return clipboard.hasPrimaryClip() && clipboard.primaryClipDescription?.hasMimeType("text/*") == true
-    }
+    /** The clipboard has new contents; see [SystemClipboard.watch]. */
+    @JvmStatic external fun nativeClipboardChanged()
 }

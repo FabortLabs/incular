@@ -24,6 +24,38 @@ use crate::{
     executor::{AbortHandle, Completion, Executor},
 };
 
+/// `Send` where application work runs on other threads. In browsers it runs on
+/// the page's own thread, and every type has this: the futures of browser APIs
+/// such as `fetch` are not `Send`.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> MaybeSend for T {}
+/// `Send` where application work runs on other threads. In browsers it runs on
+/// the page's own thread, and every type has this: the futures of browser APIs
+/// such as `fetch` are not `Send`.
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSend for T {}
+
+/// `Sync` where application work runs on other threads, as [`MaybeSend`].
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSync: Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Sync + ?Sized> MaybeSync for T {}
+/// `Sync` where application work runs on other threads, as [`MaybeSend`].
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSync {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSync for T {}
+
+/// Application work of any type that the executor accepts.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type BoxFuture<T> = std::pin::Pin<Box<dyn Future<Output = T> + Send>>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type BoxFuture<T> = std::pin::Pin<Box<dyn Future<Output = T>>>;
+
 const DEFAULT_UI_MESSAGE_BUDGET: usize = 128;
 
 /// Native event-loop wake bridge. Implementations are thread-safe and must
@@ -371,11 +403,17 @@ impl RuntimeSpawner {
         self.window_id
     }
 
+    /// Whether the application still takes work. Spawning panics once its
+    /// scheduler is gone.
+    pub(crate) fn is_running(&self) -> bool {
+        self.scheduler.strong_count() > 0 && !self.application_scope.is_cancelled()
+    }
+
     /// Starts application-scoped application work. Its output is observed through the
     /// returned state handle; use `spawn_into` to update UI-local state.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawn_in(&self.application_scope, future)
@@ -383,7 +421,7 @@ impl RuntimeSpawner {
 
     pub fn spawn_in<F, T>(&self, scope: &TaskScope, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.scheduler
@@ -402,7 +440,7 @@ impl RuntimeSpawner {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawn_into_in(&self.application_scope, future, complete)
@@ -415,7 +453,7 @@ impl RuntimeSpawner {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.scheduler
@@ -683,7 +721,7 @@ impl TaskScheduler {
 
     fn spawn_task<F, T>(&mut self, scope: &TaskScope, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         let state = Arc::new(Mutex::new(AsyncValue::Loading));
@@ -715,7 +753,7 @@ impl TaskScheduler {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawn_impl(
@@ -781,7 +819,7 @@ impl TaskScheduler {
         discard: impl FnOnce() + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.register(

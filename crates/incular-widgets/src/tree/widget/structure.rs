@@ -2218,7 +2218,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::LayoutBuilder {
                     builder: a,
-                    rebuild_key: rebuild_a,
+                    rebuild_when: rebuild_a,
                     environment: c,
                     environment_boundary: g,
                     revision: e,
@@ -2231,7 +2231,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::LayoutBuilder {
                     builder: b,
-                    rebuild_key: rebuild_b,
+                    rebuild_when: rebuild_b,
                     environment: d,
                     environment_boundary: h,
                     revision: f,
@@ -2243,7 +2243,13 @@ impl PartialEq for WidgetKind {
                     ..
                 },
             ) => {
-                Rc::ptr_eq(a, b)
+                // Equal inputs of a `Keep` stand for an equal child, whatever
+                // allocation its builder is in.
+                let kept = matches!(
+                    rebuild_a.as_deref(),
+                    Some(crate::tree::RebuildWhen::InputsChange(_))
+                );
+                (kept || Rc::ptr_eq(a, b))
                     && rebuild_a == rebuild_b
                     && match (c, d) {
                         (Some(x), Some(y)) => Rc::ptr_eq(&x.value, &y.value),

@@ -52,7 +52,8 @@ fn main() {
 ```
 
 Bounds: input `I: 'static`, output `O: Clone + Send`, error `E: Clone + Send`,
-operation returns `Future<Output = Result<O, E>> + Send`.
+operation returns `Future<Output = Result<O, E>> + Send`. In browsers the future
+need not be `Send`, so it can await `fetch`.
 
 ## Dispatching and reading
 
@@ -76,4 +77,5 @@ Initial state is `Idle` — matched in the runnable program above.
 `ActionDispatchError::NotMounted` when dispatched before mount or after the
 scope was cancelled.
 
-Related: [`Signal`](/docs/api/state/signal), [`Tasks`](/docs/api/state/tasks).
+Related: [`Query`](/docs/api/state/query) to load and keep data,
+[`Signal`](/docs/api/state/signal), [`Tasks`](/docs/api/state/tasks).

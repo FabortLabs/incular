@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs" / "content" / "docs"
 FENCE = re.compile(r"```rust\r?\n(.*?)```", re.DOTALL)
-SIG = re.compile(r"^\s*pub (async fn|fn|struct|enum|trait|type|const)\b", re.MULTILINE)
+SIG = re.compile(r"^\s*pub ((?:async )?fn|struct|enum|trait|type|const)\b", re.MULTILINE)
 
 
 def main() -> int:
@@ -57,7 +57,8 @@ def main() -> int:
                 '[package]\nname = "incular-docs-examples"\nversion = "0.0.0"\n'
                 'edition = "2024"\npublish = false\n\n[workspace]\n\n[dependencies]\n'
                 'incular = { path = ' + json.dumps((ROOT / "crates/incular").as_posix())
-                + ', features = ["camera", "devtools"] }\n', encoding="utf-8"
+                + ', features = ["camera", "devtools"] }\n'
+                'serde = { version = "1", features = ["derive"] }\n', encoding="utf-8"
             )
             print(f"Compiling {len(examples)} runnable snippets (names map to MDX paths)", flush=True)
             result = subprocess.run([

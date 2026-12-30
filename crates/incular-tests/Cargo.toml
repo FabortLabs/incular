@@ -49,6 +49,7 @@ ignored = [
     "incular-android",
     "incular-animation",
     "incular-assets",
+    "incular-biometrics",
     "incular-camera",
     "incular-config",
     "incular-controls",
@@ -158,6 +159,7 @@ incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-biometrics = { workspace = true }
 incular-camera = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true }
