@@ -717,6 +717,9 @@ Validation the CLI performs before building:
 
 ### 12.3 Runtime API
 
+> Being replaced by context-free functions for all six systems:
+> [DEVICE_APIS.md](DEVICE_APIS.md) §5.
+
 A new `permissions` module in `incular-platform`, implemented by
 `incular-mobile` (desktop and web report `Unsupported` or `Granted` per
 capability, never fabricated success — hard rule "Unsupported platform
