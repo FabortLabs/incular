@@ -123,6 +123,8 @@ Additional visual feature demos:
 - `cargo run -p incular-multi-window-example` — one application with
   independently retained native windows sharing a Signal, Tokio runtime, and
   GPU device; the inspector shows its own logical metrics and DPI.
+- `cargo run -p incular-secrets-example` — a login token in the system's own
+  store for secrets, there again after a restart, and a check of that store.
 - `cargo run -p incular-restoration-example` — opt-in, versioned session
   restoration for a counter, editor selection, scroll position, navigator
   stack, and a stable auxiliary inspector window. It prints the development

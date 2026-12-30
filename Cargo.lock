@@ -2274,6 +2274,7 @@ dependencies = [
  "incular-rendering",
  "incular-runtime",
  "incular-scroll",
+ "incular-secrets",
  "incular-semantics",
  "incular-text",
  "incular-web",
@@ -3097,6 +3098,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-secrets"
+version = "0.1.6"
+dependencies = [
+ "core-foundation 0.10.1",
+ "futures-util",
+ "incular-android",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "ndk-context",
+ "security-framework",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "windows 0.62.2",
+ "zbus",
+]
+
+[[package]]
+name = "incular-secrets-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+]
+
+[[package]]
 name = "incular-segmenter"
 version = "0.1.6"
 dependencies = [
@@ -3204,6 +3232,7 @@ dependencies = [
  "incular-rendering",
  "incular-runtime",
  "incular-scroll",
+ "incular-secrets",
  "incular-segmenter",
  "incular-semantics",
  "incular-text",

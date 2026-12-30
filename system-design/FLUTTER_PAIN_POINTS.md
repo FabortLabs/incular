@@ -22,9 +22,10 @@ is a recommendation: impact first, then how well it fits what exists.
    holds one signal per key. A store's fields can then be part of a key.
 3. **Local storage.** `shared_preferences`, `path_provider`, secure storage and
    a database are four plugins in Flutter. **Built:** `Preferences`, a `Store`
-   that loads before the first frame and saves the fields that change. Still
-   missing: a keychain-backed `Secrets`, a database, and seeing changes from
-   another tab or process while running.
+   that loads before the first frame and saves the fields that change, and
+   `Secrets`, small values in each system's own store, which says that a browser
+   has none. Still missing: a database, and seeing changes from another tab or
+   process while running.
 4. **Pixel tests that agree everywhere.** Flutter goldens differ per system, so
    teams run them on one machine in CI. Incular can render offscreen with
    bundled fonts, and accepts a software adapter. Ship `assert_matches_image` with a

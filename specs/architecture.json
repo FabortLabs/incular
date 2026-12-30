@@ -300,6 +300,7 @@
         "incular-rendering",
         "incular-runtime",
         "incular-scroll",
+        "incular-secrets",
         "incular-semantics",
         "incular-text",
         "incular-web",
@@ -696,6 +697,18 @@
       ],
       "path": "crates/incular-scroll",
       "evidence": "crates/incular-scroll/README.md"
+    },
+    {
+      "name": "incular-secrets",
+      "default_api_class": "application",
+      "owner": "Small secrets in the store that each system has for them, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows, and Linux with a Secret Service. The web without protection by the system, over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-secrets",
+      "evidence": "crates/incular-secrets/README.md"
     },
     {
       "name": "incular-segmenter",

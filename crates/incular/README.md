@@ -77,6 +77,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Without it, Windows uses its system ICU (Windows 10 version 1903 or later), macOS and iOS use `CFStringTokenizer`, and Android uses `android.icu` (Android 7.0 or later). | No |
 | `media` | The system's player behind `VideoPlayerController` and `AudioPlayer`: Media3 on Android (0.9 MB of the APK), AVPlayer on iOS and macOS, `MediaPlayer` on Windows, GStreamer on Linux (loaded when used) and `<video>` on the web | No |
 | `biometrics` | `incular::biometrics`: checks the user by fingerprint or face, on the web through passkeys. | No |
+| `secrets` | `incular::secrets`: keeps tokens and passwords in the system's own store, on the web encrypted in IndexedDB. | No |
 | `permission-camera`, `permission-microphone`, `permission-location`, `permission-notifications` | What `incular::permissions` may ask for on iOS and macOS, where the code needs a text in `Info.plist`. Other systems need no feature. | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |

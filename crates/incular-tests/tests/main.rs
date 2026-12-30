@@ -71,6 +71,8 @@ mod incular_rendering;
 mod incular_runtime;
 #[path = "../../incular-scroll/tests/mod.rs"]
 mod incular_scroll;
+#[path = "../../incular-secrets/tests/mod.rs"]
+mod incular_secrets;
 #[path = "../../incular-segmenter/tests/mod.rs"]
 mod incular_segmenter;
 #[path = "../../incular-semantics/tests/mod.rs"]
