@@ -149,7 +149,7 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 parley = "0.12"
 # Use arboard's native X11 backend plus its Wayland data-control backend so
 # clipboard support does not silently depend on XWayland on Linux desktops.
-arboard = { version = "3.6", features = ["wayland-data-control"] }
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 # Native file-dialog backends are intentionally split by platform. Windows and
 # macOS use native-dialog for typed native errors + owner windows; Linux uses
 # the XDG FileChooser portal directly through ashpd instead of requiring

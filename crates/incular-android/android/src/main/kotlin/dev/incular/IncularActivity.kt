@@ -176,7 +176,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (!Permissions.onResult(requestCode)) {
+        if (!Permissions.onResult(this, requestCode, grantResults)) {
             super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         }
     }

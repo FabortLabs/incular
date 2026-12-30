@@ -8,7 +8,7 @@ use incular_platform::{
     device::{DeviceError, DeviceReply, spawn, spawn_blocking},
     files::{
         FileFilter, FileHandle, FilesCapabilities, FilesRequest, FolderHandle, PickReply,
-        answer_storage, install_host,
+        answer_storage, install_host, replace_file,
     },
 };
 use incular_runtime::FileDialogService;
@@ -109,14 +109,7 @@ fn save(dialogs: &FileDialogService, file: FileHandle, reply: DeviceReply<Option
             };
             spawn_blocking(move || {
                 let path = target.into_path();
-                // In place: a sandbox lets the app write this file, but
-                // perhaps nothing beside it.
-                let mut target =
-                    std::fs::File::create(&path).map_err(|error| DeviceError::Platform {
-                        code: error.raw_os_error().unwrap_or(0).into(),
-                        message: error.to_string(),
-                    })?;
-                file.copy_to(&mut target)?;
+                replace_file(&path, &file)?;
                 Ok(Some(FileHandle::from_path(path)))
             })
             .await
@@ -141,11 +134,17 @@ fn dialog_filter(
     dialogs: &FileDialogService,
     filter: &FileFilter,
 ) -> Result<Option<FileDialogFilter>, incular_platform::FileDialogValidationError> {
-    let (extensions, mime_types) = if dialogs.capabilities().mime_type_filters.is_supported() {
-        (filter.extensions().to_vec(), filter.mime_types())
-    } else {
-        (filter.as_extensions(), &[][..])
-    };
+    let (extensions, mime_types, content_types) =
+        if dialogs.capabilities().mime_type_filters.is_supported() {
+            let content_types = filter.exact_mime_types();
+            (
+                filter.extensions().to_vec(),
+                filter.mime_types(),
+                content_types,
+            )
+        } else {
+            (filter.as_extensions(), &[][..], Vec::new())
+        };
     if extensions.is_empty() && mime_types.is_empty() {
         return Ok(None);
     }
@@ -164,7 +163,8 @@ fn dialog_filter(
             .iter()
             .map(FileExtension::new)
             .collect::<Result<Vec<_>, _>>()?,
-        mime_types
+        // KDE before Frameworks 6.20 shows no files for a family of types.
+        content_types
             .iter()
             .map(FileContentType::new)
             .collect::<Result<Vec<_>, _>>()?,

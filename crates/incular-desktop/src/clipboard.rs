@@ -140,7 +140,7 @@ impl DesktopClipboard {
         let mut representations = Vec::new();
         let mut first_error = None;
         for format in supported_requested {
-            let result = match format {
+            let result = match &format {
                 TransferFormat::PlainText => clipboard
                     .get()
                     .text()
@@ -168,6 +168,10 @@ impl DesktopClipboard {
             match result {
                 Ok(representation) => representations.push(representation),
                 Err(arboard::Error::ContentNotAvailable) => {}
+                // What `arboard` answers on Windows when there is no HTML. A
+                // clipboard that another program holds has its own error.
+                Err(arboard::Error::Unknown { .. })
+                    if cfg!(windows) && format == TransferFormat::Html => {}
                 Err(error) => {
                     first_error.get_or_insert_with(|| ClipboardError::Backend(error.to_string()));
                 }
@@ -235,6 +239,18 @@ impl DesktopClipboard {
                 else {
                     unreachable!("file transfer format validates its payload")
                 };
+                // `arboard` would leave them out without a word.
+                if let Some(missing) = paths.iter().find(|path| !path.exists()) {
+                    return Err(ClipboardError::Backend(format!(
+                        "{} does not exist",
+                        missing.display()
+                    )));
+                }
+                // On Windows `arboard` adds files to what is there.
+                #[cfg(windows)]
+                clipboard
+                    .clear()
+                    .map_err(|error| ClipboardError::Backend(error.to_string()))?;
                 clipboard
                     .set()
                     .file_list(paths.as_ref())

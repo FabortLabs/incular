@@ -183,5 +183,6 @@ impl Device {
 
 mod capture;
 mod external;
+pub(crate) use external::rejected;
 
 pub(crate) mod shaders;

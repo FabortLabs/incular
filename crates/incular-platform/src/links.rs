@@ -18,6 +18,7 @@ use crate::{
 };
 use std::{
     ffi::OsString,
+    fmt::Write as _,
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
@@ -83,6 +84,38 @@ pub fn open(address: impl AsRef<str>) -> DeviceFuture<()> {
             message: format!("{address:?} is not an address like \"https://example.com\": {error}"),
         })),
     }
+}
+
+/// `url` as RFC 3986 spells it, for hosts whose system wants that. Browsers, and
+/// [`Url`] with them, leave some characters as they are, such as `[` and `|`.
+/// Apple's `NSURL` refuses those, or encodes the whole address once more.
+#[must_use]
+pub fn to_rfc3986(url: &Url) -> String {
+    // The brackets of an IPv6 address stay.
+    let (mut address, rest) = (
+        url[..url::Position::BeforePath].to_owned(),
+        &url[url::Position::BeforePath..],
+    );
+    let mut in_fragment = false;
+    for (index, character) in rest.char_indices() {
+        let is_escape = || {
+            let digits = rest.as_bytes().get(index + 1..index + 3);
+            digits.is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+        };
+        let is_allowed = match character {
+            '%' => is_escape(),
+            '#' => !std::mem::replace(&mut in_fragment, true),
+            ' ' | '"' | '<' | '>' | '[' | '\\' | ']' | '^' | '`' | '{' | '|' | '}' => false,
+            _ => true,
+        };
+        if is_allowed {
+            address.push(character);
+        } else {
+            // All of them are ASCII. Writing to a `String` can't fail.
+            let _ = write!(address, "%{:02X}", u32::from(character));
+        }
+    }
+    address
 }
 
 /// How many links wait for a slow reader; a person opens them one by one.

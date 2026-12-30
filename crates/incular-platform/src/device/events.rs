@@ -235,8 +235,9 @@ struct Hub<T> {
 #[derive(Clone, Copy)]
 enum Keeps {
     Nothing,
-    First,
-    /// At most this many.
+    /// At most this many, for everyone who listens later.
+    Last(usize),
+    /// At most this many, for the next to listen.
     Unheard(usize),
 }
 
@@ -246,11 +247,12 @@ impl<T: Clone> DeviceEventHub<T> {
         Self::with(Keeps::Nothing)
     }
 
-    /// A hub whose first event also reaches those who listen later. The intent
-    /// that starts the app comes before the app can listen.
+    /// A hub that sends the newest `capacity` events again to everyone who
+    /// listens later. The intent that starts the app comes before the app can
+    /// listen, and several plugins may wait for theirs.
     #[must_use]
-    pub const fn keeping_first() -> Self {
-        Self::with(Keeps::First)
+    pub const fn keeping_last(capacity: usize) -> Self {
+        Self::with(Keeps::Last(capacity))
     }
 
     /// A hub whose events wait while nobody listens, the newest `capacity` of
@@ -282,7 +284,7 @@ impl<T: Clone> DeviceEventHub<T> {
         let mut hub = self.lock();
         match hub.keeps {
             Keeps::Unheard(_) => hub.kept.drain(..).for_each(|event| sender.send(event)),
-            Keeps::First | Keeps::Nothing => {
+            Keeps::Last(_) | Keeps::Nothing => {
                 hub.kept.iter().for_each(|event| sender.send(event.clone()));
             }
         }
@@ -296,7 +298,7 @@ impl<T: Clone> DeviceEventHub<T> {
             let mut hub = self.lock();
             hub.listeners.retain(|listener| !listener.is_abandoned());
             let capacity = match hub.keeps {
-                Keeps::First if hub.kept.is_empty() => 1,
+                Keeps::Last(capacity) => capacity,
                 Keeps::Unheard(capacity) if hub.listeners.is_empty() => capacity,
                 _ => 0,
             };
