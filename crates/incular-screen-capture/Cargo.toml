@@ -68,6 +68,13 @@ libc = { workspace = true }
 objc2-app-kit = { workspace = true }
 objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+# Its macros need the crate itself, not only `incular_android::native::jni`.
+jni = { workspace = true }
+ndk = { workspace = true }
+tracing = { workspace = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 tracing = { workspace = true }
@@ -83,3 +90,15 @@ web-sys = { workspace = true, features = [
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
 targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]
+
+# The Kotlin half, which `cargo incular` compiles into Android apps. Android
+# captures the screen only for an app with such a service.
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]
+permissions = [
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+]
+services = [
+    { name = "dev.incular.screencapture.CaptureService", foreground-service-type = "mediaProjection" },
+]
