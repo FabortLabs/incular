@@ -19,6 +19,8 @@ Clones share identity across windows on the same UI thread.
 | `update(f)` | In-place mutation, always notifies |
 | `update_if_changed(f)` | Mutate, returns whether it changed |
 | `dependent_count()` | Current subscriber count |
+| `watch(f)` | A widget that alone rebuilds with the value |
+| `set_to(value)`, `update_with(f)`, `setter()` | Callbacks for `on_pressed`, `on_changed` and the like; see [Short forms](/docs/api/extensions/short-forms) |
 
 ## Creating
 
