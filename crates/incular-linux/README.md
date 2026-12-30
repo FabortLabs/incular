@@ -33,3 +33,8 @@ desktop implementation.
 
 The `media` feature plays videos and sounds with GStreamer. It is loaded when the
 first one opens: building needs no headers, and an application starts without it.
+
+`links::open` asks the desktop portal, and `xdg-open` where there is none.
+
+`incular::notifications` talks to `org.freedesktop.Notifications` on the session
+bus. That service keeps none for later, and reports taps only while the app runs.

@@ -5,11 +5,17 @@ mod activation;
 #[cfg(target_os = "macos")]
 mod application_shell;
 #[cfg(target_os = "macos")]
+mod clipboard;
+#[cfg(target_os = "macos")]
 mod environment;
+#[cfg(target_os = "macos")]
+mod links;
 #[cfg(target_os = "macos")]
 pub mod native_views;
 #[cfg(target_os = "macos")]
 mod owned_windows;
+#[cfg(target_os = "macos")]
+mod permissions;
 #[cfg(target_os = "macos")]
 mod platform_menus;
 #[cfg(target_os = "macos")]
@@ -99,6 +105,22 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         incular_host::install_media_player(move || dispatcher.dispatch(|_| ()));
+    }
+
+    fn install_clipboard(&self) {
+        clipboard::install();
+    }
+
+    fn install_permissions(&self) {
+        incular_host::install_permissions(permissions::open_settings);
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
+    }
+
+    fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
+        incular_host::install_notifications();
     }
 
     fn take_exit_request(&self, ask: bool) -> bool {
@@ -403,18 +425,15 @@ impl incular_desktop::DesktopApplicationShellServices for MacosDesktopPlatformSe
     fn start_application_shell_watch(
         &self,
         deliver: std::sync::Arc<dyn Fn(incular_runtime::NativeApplicationShellEvent) + Send + Sync>,
-        complete: std::sync::Arc<
-            dyn Fn(incular_runtime::NativeApplicationShellCompletion) + Send + Sync,
-        >,
     ) {
-        self.application_shell.start_watch(deliver, complete);
+        self.application_shell.start_watch(deliver);
     }
     fn apply_application_shell_request(
         &self,
         system: incular_platform::NativeWindowSystem,
         request: incular_runtime::NativeApplicationShellRequest,
         target_window: Option<&winit::window::Window>,
-    ) -> incular_runtime::NativeApplicationShellApplyResult {
+    ) -> Result<(), incular_platform::ApplicationShellError> {
         self.application_shell.apply(system, request, target_window)
     }
 }

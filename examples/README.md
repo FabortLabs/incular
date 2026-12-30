@@ -70,11 +70,16 @@ The newer visual integration galleries are:
 
 - `canvas_layers` — direct `Canvas` commands, clips, transforms, generated
   images, paths, gradients, and a retained `CustomPaint` boundary.
-- `external_texture` — a wgpu render pass on the renderer's own device, shown
-  by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
+- `external_texture` — a wgpu render pass on the renderer's own device, and YUV
+  frames from CPU memory, shown by `Texture` widgets that can be frozen. It turns on `dx12`, so that the
   Windows renderer uses wgpu.
+- `camera` — the device's camera on every system: preview, photos, zoom and the
+  light. It asks for the camera when it is turned on.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
+- `notifications` — a tea timer whose notification comes now or in ten seconds,
+  with a button, on every system. Run it with `cargo incular run`: macOS shows
+  notifications only of an app bundle.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.
@@ -111,6 +116,8 @@ Additional visual feature demos:
 - `cargo run -p incular-async-runtime-example` — Tokio timers,
   component-scoped cancellation, Tokio `spawn_blocking`, UI-thread signal
   completion, and direct Tokio-handle access without networking.
+- `cargo run -p incular-forms-example` — a sign-up form derived from a
+  struct, with a check that asks a server and focus on the first error.
 - `cargo run -p incular-reactive-example` — no-`cx` `Memo`, owner-mounted
   `Effect`, and explicitly dispatched `Action` primitives.
 - `cargo run -p incular-environment-example` — typed logical viewport/DPI,
@@ -123,6 +130,9 @@ Additional visual feature demos:
 - `cargo run -p incular-multi-window-example` — one application with
   independently retained native windows sharing a Signal, Tokio runtime, and
   GPU device; the inspector shows its own logical metrics and DPI.
+- `cargo run -p incular-routes-example` — an enum of routes with checked paths,
+  an `AppRouter` for their pages, a side bar that follows it, and a page for
+  broken links. In a browser the route is in the address.
 - `cargo run -p incular-restoration-example` — opt-in, versioned session
   restoration for a counter, editor selection, scroll position, navigator
   stack, and a stable auxiliary inspector window. It prints the development

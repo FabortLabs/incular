@@ -13,6 +13,7 @@ use crate::environment::{
 use crate::focus_keys::{FocusKeyHandlers, FocusKeySubscription};
 use crate::profiling;
 use crate::profiling::FrameTimings;
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{
@@ -784,6 +785,9 @@ impl Runtime {
         ));
         tree.install_window_scope(None);
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
+        reactive
+            .borrow_mut()
+            .install_wake(scheduler.borrow().visual_update_notifier());
         let application_locale = incular_platform::ApplicationLocale::default();
         tree.install_application_locale(application_locale.clone());
         tree.install_first_frame_deferral(incular_widgets::internal::FirstFrameDeferral::new({
@@ -802,6 +806,11 @@ impl Runtime {
             || tasks::TaskScheduler::spawner(&scheduler),
             |window| tasks::TaskScheduler::spawner_for(&scheduler, window),
         );
+        tree.install_build_host(Rc::new(crate::reactive::BuildHost::new(
+            &reactive,
+            image_spawner.clone(),
+            window_scope.clone(),
+        )));
         let image_scope = window_scope.clone();
         tree.install_image_playback_loader(incular_widgets::internal::ImagePlaybackLoader::new(
             move |bytes, resize| {
@@ -1741,7 +1750,7 @@ impl Runtime {
     /// work whose completion must be tied to a mounted declarative owner.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner().spawn_in(&self.window_scope, future)
@@ -1753,7 +1762,7 @@ impl Runtime {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner()
@@ -3236,13 +3245,36 @@ impl Runtime {
         let queue = self.reactive.clone();
         let root = queue.borrow().root;
         let queue_weak = Rc::downgrade(&queue);
-        for dependency in initial_dependencies.signals {
-            let tracked =
-                crate::reactive::subscribe_element(dependency, root, id, queue_weak.clone());
+        let signals = initial_dependencies.signals;
+        for dependency in &signals {
+            let tracked = crate::reactive::subscribe_element(
+                dependency.clone(),
+                root,
+                id,
+                queue_weak.clone(),
+            );
             queue.borrow_mut().record(id, tracked);
         }
         for scope in initial_dependencies.focus_scopes {
             install_focus_scope_watch(&queue, id, &scope);
+        }
+        // A memo only the first build held ends here. It hands what it read
+        // to the root, as it would at the end of a later build.
+        let _build_scope = BuildScopeGuard::enter(self.builder_scope(id));
+        drop(signals);
+    }
+    fn builder_scope(&self, id: ElementId) -> BuildScope {
+        BuildScope {
+            root: self.reactive.borrow().root,
+            element: Some(id),
+            queue: Rc::downgrade(&self.reactive),
+            initial_dependencies: None,
+            spawner: self.spawner(),
+            owner_scope: self
+                .owner_scopes
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| self.window_scope.clone()),
         }
     }
     /// Queues a new configuration for a mounted element of the same type.
@@ -8039,11 +8071,10 @@ impl Runtime {
         let editor_toolbar_hidden_before_layout = self.sync_editable_toolbar_viewport();
         if self.reactive.borrow().has_work() {
             build_guard.get_or_insert_with(enter_build);
+            crate::reactive::begin_flush();
             loop {
                 while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
-                    if let Some(node) = node.upgrade() {
-                        node.run(root);
-                    }
+                    node.run(root, &|consumer| self.tree.is_consumer_dirty(consumer));
                 }
                 while let Some(id) = { self.reactive.borrow_mut().take() } {
                     if self.tree.element_exists(id) && self.builders.contains_key(&id) {
@@ -8348,18 +8379,7 @@ impl Runtime {
         self.reactive.borrow_mut().refresh(id);
         let widget = {
             let _span = self.tree.debug_build_span(id);
-            let _build_scope = BuildScopeGuard::enter(BuildScope {
-                root: self.reactive.borrow().root,
-                element: Some(id),
-                queue: Rc::downgrade(&self.reactive),
-                initial_dependencies: None,
-                spawner: self.spawner(),
-                owner_scope: self
-                    .owner_scopes
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_else(|| self.window_scope.clone()),
-            });
+            let _build_scope = BuildScopeGuard::enter(self.builder_scope(id));
             self.builders.get_mut(&id).expect("registered builder")()
         };
         let mut widget = widget;
