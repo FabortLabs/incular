@@ -5,6 +5,86 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
+  equal: a parent that rebuilds for something else neither builds, lays out nor
+  paints it. Signals and inherited values read below still update it. DevTools
+  uses it for its sidebar and top bar.
+- `[permissions]` in `Incular.toml` declares what the app asks the user for,
+  once for every system: `camera = "Scan receipts."` writes the Android
+  manifest entries and the iOS and macOS usage descriptions. `[links]` does the
+  same for the URL schemes and web domains that open the app, on Android, iOS,
+  macOS and Linux. On macOS an app that declares any of these is built and run
+  as an `.app` bundle.
+- `incular::permissions` asks for the camera, the microphone, the location and
+  notifications with the same calls on Android, iOS, Windows, macOS, Linux and
+  the web: `request(Permission::Camera).await?.is_allowed()`. `status` looks
+  without asking and `open_settings` opens the system's page. What the app
+  forgot to declare is an error that names the missing line, not a crash. On
+  iOS and macOS each permission is a Cargo feature, such as
+  `permission-camera`.
+- `Memo`, `Effect` and `Action` work in builders nested below the application
+  root, such as `Builder`. Before, a memo read only there was not cached and
+  its builder rebuilt even when the result stayed the same, `Effect::mount` did
+  nothing, and an action could not be dispatched. An effect that several
+  builders mount now ends with the last of them instead of the first.
+- `incular::device` holds what the device APIs share, for those who write their
+  own too. `DeviceEvents` is a bounded stream that stops the device when it is
+  dropped and counts what a slow reader missed. `on_ui_thread`, `spawn` and
+  `spawn_blocking` work from any thread without a context. A `DeviceHost` takes
+  the calls to the system, or to a test: `permissions::fake(|request|
+  request.answer(PermissionStatus::Granted))` answers until it is dropped.
+- `incular::android::native` gives crates a JNI environment on any thread, the
+  current activity, `start_activity_for_result` and the intents that open the
+  app; `incular::ios::native::view_controller` gives the controller to present
+  from.
+- `Preferences::<Settings>::open("com.example.app")` is a `Store` that saves
+  itself: its values load before the first frame, and each change is written in
+  the background on Android, iOS, Windows, Linux, macOS and the web. New,
+  renamed and unusable fields fall back to defaults one by one.
+- On Windows, a window that changes size shows the new size and its picture
+  together. It used to show the old picture, cut off or beside an empty strip,
+  for a frame or more. A resize waits at most 100 ms for its frame. Popups draw
+  right after their size changes.
+- `incular::clipboard` reads and writes the clipboard: `read_text`,
+  `write_text`, `read`, `write`, `changes` and `capabilities` work from any
+  thread and without a context on every platform, with `fake_memory` for tests.
+  Android and iOS now carry HTML, images and files too. Android apps with their
+  own manifest need the provider `dev.incular.ClipboardProvider` to copy images
+  and files.
+- New `DataTransfer::html`, `image`, `html_value`, `image_value` and
+  `files_value`.
+- `incular::biometrics` checks the user by fingerprint or face on Android, iOS,
+  macOS, Windows, Linux and the web, with the new `biometrics` feature.
+  `verify("Open your diary").await?` goes on only for a recognized user;
+  `VerifyOptions::biometrics_only` refuses the device's PIN. In browsers it
+  uses a passkey that it makes at the first check, over HTTPS.
+  `biometrics::fake` answers in tests.
+- `incular::files` picks files, photos and folders, saves files and keeps the
+  app's own files, with the same calls on Android, iOS, Windows, macOS, Linux
+  and the web.
+- File dialogs on Linux also show files whose extension is in capitals.
+- External textures draw YUV frames without converting them first.
+  `GpuDevice::create_yuv_texture` and `GpuTexture::write_yuv` take planes from
+  CPU memory with every renderer; `open_io_surface`, `open_shared_texture`,
+  `open_dma_buf`, `open_hardware_buffer`, `import_texture`,
+  `import_d3d11_texture` and `import_yuv_planes` take them on the GPU, and
+  `copy_browser_frame` takes a browser's `VideoFrame`.
+  `GpuTexture::with_yuv_color` sets matrix and range.
+- **Breaking (`incular-wgpu`):** `DmaBuf` has a list of `planes`. Move `fd`,
+  `stride` and `offset` into one `DmaBufPlane`.
+- `incular::links` opens addresses in other apps and reports the links that
+  open yours, on Android, iOS, Windows, macOS, Linux and the web. The outermost
+  `Router` follows incoming links by itself;
+  `Application::set_link_routing(false)` or `bridge_activation_routes` turns
+  that off. On Windows the app registers the schemes under `[links]` when it
+  starts.
+- `Query` loads and caches server data on Android, iOS, Windows, Linux, macOS
+  and the web: `Query::new(("user", id), move ||
+  fetch_user(id)).watch(context).state()` is `Loading`, `Ready` or `Failed`. A
+  `QueryCache` shares results by key, refreshes stale ones, retries with
+  backoff, loads page by page, and shows changes before they are saved.
+- Futures given to `spawn`, `spawn_into` and `Action` need not be `Send` in
+  browsers, so they can await `fetch`.
 - `cargo incular new` writes an `AGENTS.md` that tells coding agents the app's
   layout, commands, core patterns and common mistakes. `init` writes it too when
   it creates an app, and keeps one that is there.
