@@ -1,0 +1,140 @@
+---
+title: Biometrics
+description: Check the user by fingerprint or face on every platform.
+icon: Fingerprint
+---
+
+`incular::biometrics` asks the system to check that the device's owner is
+there. Turn on the `biometrics` feature of `incular`.
+
+| Call | Answer |
+| --- | --- |
+| `verify(reason)` | Shows the system's prompt; `Ok` only if the system recognized the user |
+| `verify_with(options)` | The same with `VerifyOptions` |
+| `status()` | Whether this device can check the user now; never shows a prompt |
+| `capabilities()` | What the platform can do, at once |
+
+```rust
+use incular::biometrics::{self, BiometricError};
+use incular::prelude::*;
+use incular::reactive::{Action, ActionError, ActionState};
+
+fn main() {
+    let unlock = Action::new(|()| biometrics::verify("Open your diary"));
+    let app = Application::new(move |_context| {
+        let label = match unlock.state() {
+            ActionState::Idle => "Unlock",
+            // Linux has no prompt of its own.
+            ActionState::Loading => "Waiting for your finger or face",
+            ActionState::Ready(_) => "Dear diary",
+            ActionState::Error(ActionError::Operation(BiometricError::NotEnrolled)) => {
+                "Set up a fingerprint first"
+            }
+            ActionState::Error(_) => "Try again",
+        };
+        let ask = unlock.clone();
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new(label)).on_tap(move || {
+                // Fails only when the window is closing.
+                let _ = ask.dispatch(());
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Call it in the click handler, because browsers open their prompt only then. In
+async code, `verify(reason).await?` is enough: everything but a recognized
+user is an error, a closed prompt too. Dropping the future closes the prompt.
+
+This guards a screen, not a secret. Someone who controls the device can skip
+it, in a browser with its developer tools, so do not let it stand for a key or
+a login on a server.
+
+## The PIN
+
+`verify` also takes the device's PIN, pattern or password where the system
+offers it, so a wet finger locks nobody out. To accept only a finger or face:
+
+```rust
+use incular::biometrics::{self, BiometricError, VerifyOptions};
+
+/// For the "Pay" button of a page that shows the amount.
+pub async fn confirm_payment() -> Result<(), BiometricError> {
+    let options = VerifyOptions::new("Pay 20 euros").biometrics_only();
+    biometrics::verify_with(options).await?;
+    Ok(())
+}
+```
+
+## Errors
+
+| `BiometricError` | Meaning |
+| --- | --- |
+| `Cancelled` | The user or the system closed the prompt |
+| `NotRecognized` | The finger or face did not match, and the system gave up |
+| `NotEnrolled` | The user has set up nothing the call accepts |
+| `LockedOut` | Too many failed attempts; the system wants the screen lock or some time first |
+| `Device(error)` | A [`DeviceError`](/docs/api/platform/device-apis), such as `Unsupported` |
+
+## What each system does
+
+| System | Asks through | `biometrics_only` |
+| --- | --- | --- |
+| Android 8 and later | the system's prompt, before Android 11 its lock-screen page | from Android 9 on |
+| iOS, macOS | Face ID or Touch ID, then the passcode or password | yes |
+| Windows | Windows Hello, which always takes the PIN too | `Unsupported` |
+| Linux | fprintd, by fingerprint only | yes, always |
+| Web | the browser's passkey prompt: Touch ID, Face ID, Windows Hello or the phone's sensor, or the PIN | `Unsupported` |
+
+- **Linux** has no prompt, and **browsers** do not show your reason. Where
+  `capabilities().shows_reason` is not supported, show it yourself while you wait,
+  with a way to cancel.
+- **Face ID** on iPhones scans at once and shows no reason either, so a glance is
+  a yes. Show what the user agrees to, such as the amount, and call `verify` when
+  they tap the button.
+- **Browsers** ask only for a passkey, so the first check makes one for the site,
+  with a prompt that says so. Nothing leaves the page. It needs HTTPS or
+  `localhost`, and no login of the site uses this passkey, but the user can see it
+  among theirs. A password manager that holds the passkeys answers in place of the
+  device. Without HTTPS or passkeys the answer is `Unsupported`.
+- **iOS** asks once whether the app may use Face ID. After a refusal,
+  `biometrics_only` answers `PermissionDenied`, and
+  `permissions::open_settings(Permission::Biometrics)` leads to the switch.
+
+## Declaring it
+
+Without its declaration a call answers `NotDeclared`. For a phone,
+`Incular.toml` has:
+
+```toml
+[android]
+permissions = ["android.permission.USE_BIOMETRIC"]
+
+[ios]
+info = { NSFaceIDUsageDescription = "Opens your diary" }
+```
+
+Neither shows the user a question in advance.
+
+## Testing
+
+```rust
+use incular::biometrics::{self, BiometricError};
+
+pub async fn open_diary() -> Result<&'static str, BiometricError> {
+    biometrics::verify("Open your diary").await?;
+    Ok("Dear diary")
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_read_the_diary() {
+    let _stranger =
+        biometrics::fake(|request| request.answer(Err(BiometricError::NotRecognized)));
+    assert!(open_diary().await.is_err());
+}
+```

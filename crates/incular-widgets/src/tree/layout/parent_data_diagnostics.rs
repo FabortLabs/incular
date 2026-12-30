@@ -108,26 +108,7 @@ impl WidgetTree {
         let Some(expected) = ParentDataFamily::writer(kind) else {
             return Ok(());
         };
-        let mut current = node.parent;
-        let mut owner = None;
-        let mut competing = None;
-        // A stateless/stateful build edge or another parent-data writer
-        // does not own layout. Stop at the first actual render owner.
-        while let Some(parent) = current {
-            let ancestor = self.render_live(parent, "parent-data ancestor remains live");
-            let kind = ancestor.object.kind();
-            if let Some(writer) = ParentDataFamily::writer(kind) {
-                if writer == expected && competing.is_none() {
-                    competing = Some(kind);
-                }
-            } else if !matches!(kind, RenderKind::LayoutId { .. })
-                && !self.forwards_container_parent_data(parent)
-            {
-                owner = Some((parent, kind));
-                break;
-            }
-            current = ancestor.parent;
-        }
+        let (owner, competing) = self.parent_data_parents(node, expected);
 
         if let Some(other) = competing {
             let data = expected.data();
@@ -176,6 +157,70 @@ impl WidgetTree {
                 "{incompatibility}\nTypically, {writer} widgets are placed directly inside {host} widgets."
             ),
             self.parent_data_ownership_chain(id, node),
+        ))
+    }
+
+    /// The render object that lays out `node`, and another widget between
+    /// them that sets the same parent data.
+    fn parent_data_parents(
+        &self,
+        node: &RenderNode,
+        expected: ParentDataFamily,
+    ) -> (Option<(RenderObjectId, &RenderKind)>, Option<&RenderKind>) {
+        let mut current = node.parent;
+        let mut owner = None;
+        let mut competing = None;
+        // A stateless/stateful build edge or another parent-data writer
+        // does not own layout. Stop at the first actual render owner.
+        while let Some(parent) = current {
+            let ancestor = self.render_live(parent, "parent-data ancestor remains live");
+            let kind = ancestor.object.kind();
+            if let Some(writer) = ParentDataFamily::writer(kind) {
+                if writer == expected && competing.is_none() {
+                    competing = Some(kind);
+                }
+            } else if !matches!(kind, RenderKind::LayoutId { .. })
+                && !self.forwards_container_parent_data(parent)
+            {
+                owner = Some((parent, kind));
+                break;
+            }
+            current = ancestor.parent;
+        }
+        (owner, competing)
+    }
+
+    /// The same finding in one line, with what to do about it.
+    pub(in crate::tree) fn parent_data_problem(
+        &self,
+        id: RenderObjectId,
+    ) -> Option<(String, String)> {
+        let node = self.renders.get(id.0)?;
+        let expected = ParentDataFamily::writer(node.object.kind())?;
+        let name = writer_name(node.object.kind());
+        let (owner, competing) = self.parent_data_parents(node, expected);
+        if let Some(other) = competing {
+            let other = writer_name(other);
+            return Some((
+                format!("it is inside another {other}, and only one of them can apply"),
+                if name == other {
+                    format!("remove one {name}")
+                } else {
+                    format!("remove the {name} or the {other}")
+                },
+            ));
+        }
+        let hosts = match expected {
+            ParentDataFamily::Stack => "a Stack",
+            ParentDataFamily::Flex => "a Row, Column or Flex",
+        };
+        let parent = owner.map_or_else(
+            || "nothing".to_owned(),
+            |(owner, _)| self.widget_site(owner).to_string(),
+        );
+        Some((
+            format!("it only works directly inside {hosts}, but its parent is {parent}"),
+            format!("move the {name} up so {hosts} is its parent, or remove it"),
         ))
     }
 

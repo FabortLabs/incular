@@ -705,6 +705,13 @@ impl Semantics {
         self
     }
 
+    /// Says how large a table is, or where in it a cell stands.
+    #[must_use]
+    pub fn table(mut self, table: incular_semantics::SemanticTableInfo) -> Self {
+        self.state.table = Some(Box::new(table));
+        self
+    }
+
     #[must_use]
     pub fn heading_level(mut self, level: impl TryInto<u8>) -> Self {
         let level = level
@@ -1211,6 +1218,7 @@ impl fmt::Debug for Semantics {
 }
 
 impl From<Semantics> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Semantics) -> Self {
         let explicit = value.explicit();
         let on_tap = value.on_tap.clone();
@@ -1361,6 +1369,7 @@ impl MergeSemantics {
 }
 
 impl From<MergeSemantics> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: MergeSemantics) -> Self {
         let widget: Widget = value
             .child
@@ -1396,6 +1405,7 @@ impl ExcludeSemantics {
 }
 
 impl From<ExcludeSemantics> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ExcludeSemantics) -> Self {
         let widget: Widget = value
             .child
@@ -1435,6 +1445,7 @@ impl BlockSemantics {
 }
 
 impl From<BlockSemantics> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: BlockSemantics) -> Self {
         let widget = Widget::from_kind(WidgetKind::ProxyLayout {
             mode: ChildLayoutMode::SemanticBlocker,
