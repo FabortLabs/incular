@@ -11,6 +11,9 @@ pub(crate) fn color(text: &str) -> Option<Color> {
         return hex(digits);
     }
     if let Some((name, arguments)) = text.split_once('(') {
+        if name.eq_ignore_ascii_case("color") {
+            return in_space(arguments.strip_suffix(')')?);
+        }
         return function(name.trim_end(), arguments.strip_suffix(')')?);
     }
     named(text)
@@ -89,6 +92,62 @@ fn function(name: &str, arguments: &str) -> Option<Color> {
         }
         _ => None,
     }
+}
+
+/// `color(srgb 1 0 0)` and `color(display-p3 1 0 0 / 50%)`, which design
+/// tools write for screens that show more colors.
+fn in_space(arguments: &str) -> Option<Color> {
+    let (space, rest) = arguments
+        .trim_start()
+        .split_once(|character: char| character.is_ascii_whitespace())?;
+    let mut reader = SvgNumbers::new(rest);
+    let mut parts = [0., 0., 0., 1.];
+    for (at, part) in parts.iter_mut().enumerate() {
+        reader.skip_spaces();
+        if at == 3 && !reader.take(b'/') {
+            break;
+        }
+        let value = reader.number()?;
+        *part = if reader.take(b'%') {
+            value / 100.
+        } else {
+            value
+        };
+    }
+    reader.skip_spaces();
+    if !reader.rest().is_empty() {
+        return None;
+    }
+    let [red, green, blue, alpha] = parts;
+    let [red, green, blue] = match space {
+        "srgb" => [red, green, blue],
+        "display-p3" => {
+            // Both encode light the same way and differ in their primaries.
+            let [r, g, b] = [red, green, blue].map(|part| {
+                let part: f64 = part.clamp(0., 1.);
+                if part <= 0.04045 {
+                    part / 12.92
+                } else {
+                    ((part + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            [
+                1.224_940 * r - 0.224_940 * g,
+                -0.042_057 * r + 1.042_057 * g,
+                -0.019_638 * r - 0.078_636 * g + 1.098_274 * b,
+            ]
+            .map(|light: f64| {
+                if light <= 0.003_130_8 {
+                    light * 12.92
+                } else {
+                    1.055 * light.powf(1. / 2.4) - 0.055
+                }
+            })
+        }
+        _ => return None,
+    };
+    let byte = |part: f64| (part.clamp(0., 1.) * 255.).round() as u8;
+    Some(Color::rgba(byte(red), byte(green), byte(blue), byte(alpha)))
 }
 
 fn named(name: &str) -> Option<Color> {

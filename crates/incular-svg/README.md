@@ -40,12 +40,17 @@ assert!(!commands.is_empty());
 - `currentColor`, and a tint that draws the whole picture in one color.
 
 `SvgPicture::skipped()` lists what a file uses beyond that, with the line it is
-on: text, embedded images, patterns, filters, markers, animation and
-`foreignObject`. Turn text into outlines when exporting.
+on: text, embedded images, patterns, filters, markers, animation,
+`foreignObject`, values that aren't read and references to nothing. Turn text
+into outlines when exporting.
 
 ## Files from strangers
 
 Nothing outside the file is loaded, scripts are ignored and entities a file
 declares are not expanded. Files are limited to 16 MiB, 100,000 elements and
-128 levels, and drawing stops after 200,000 elements, however often `<use>`
-repeats them.
+128 levels.
+
+A small file can still ask for a lot, through `<use>`, dashes, clips, style
+sheets and gradients. So each picture has a budget of elements, outline
+segments, layers and work, whatever asks for them. A picture that uses one up
+is drawn up to there, and `skipped()` lists `SvgFeature::TooComplex`.

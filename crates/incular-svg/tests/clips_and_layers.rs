@@ -2,7 +2,7 @@
 
 use incular_core::Color;
 use incular_rendering::{BlendMode, PaintCommand};
-use incular_svg::SvgColors;
+use incular_svg::{SvgColors, SvgFeature};
 
 use super::support::{LIME, RED, colors_at, commands, picture};
 
@@ -96,6 +96,38 @@ fn a_mask_keeps_what_it_covers() {
             .count(),
         1
     );
+}
+
+#[test]
+fn a_mask_is_clipped_and_masked_itself() {
+    let mask = |more: &str| {
+        let content = format!(
+            r#"{CIRCLE}<mask id="n"><rect width="50" height="99" fill="white"/></mask>
+            <mask id="m" {more}><rect width="100" height="100" fill="white"/></mask>
+            <rect width="100" height="100" mask="url(#m)"/>"#
+        );
+        commands(&picture(&content))
+    };
+    let plain = mask("");
+    // The clip cuts the white rectangle to the circle.
+    let clipped = mask(r#"clip-path="url(#c)""#);
+    assert_ne!(plain, clipped);
+    assert_eq!(plain.len(), clipped.len());
+    assert!(mask(r#"mask="url(#n)""#).len() > plain.len());
+}
+
+#[test]
+fn references_to_nothing_are_listed() {
+    for content in [
+        r#"<rect width="9" height="9" clip-path="url(#no)"/>"#,
+        r#"<rect width="9" height="9" mask="url(#no)"/>"#,
+        r#"<rect width="9" height="9" fill="url(#no)"/>"#,
+        r##"<use href="#no"/>"##,
+    ] {
+        let picture = picture(content);
+        let skipped: Vec<_> = picture.skipped().iter().map(|part| part.feature).collect();
+        assert_eq!(skipped, [SvgFeature::MissingReference], "{content}");
+    }
 }
 
 #[test]

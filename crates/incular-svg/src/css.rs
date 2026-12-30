@@ -1,6 +1,11 @@
 //! Style sheets, and the declarations that apply to one element.
 
-use crate::xml::{ElementId, Tree};
+use crate::{
+    style::{Paint, plain},
+    values::{Viewport, origin, share, transform, url},
+    work::Work,
+    xml::{ElementId, Tree},
+};
 
 /// Declares the properties the reader knows, with their CSS names.
 macro_rules! properties {
@@ -52,8 +57,45 @@ properties! {
     StrokeOpacity = "stroke-opacity",
     StrokeWidth = "stroke-width",
     Transform = "transform",
+    TransformBox = "transform-box",
+    TransformOrigin = "transform-origin",
     VectorEffect = "vector-effect",
     Visibility = "visibility",
+    // Neither is a name in CSS; see `Property::in_css`.
+    Geometry = "",
+    Custom = "--",
+}
+
+impl Property {
+    /// The property `name` in a style, where the size and place of a shape
+    /// can stand too. Those are read from attributes only.
+    fn in_css(name: &str) -> Option<Self> {
+        match name {
+            "cx" | "cy" | "d" | "height" | "r" | "rx" | "ry" | "width" | "x" | "y" => {
+                Some(Self::Geometry)
+            }
+            _ if name.starts_with("--") => Some(Self::Custom),
+            _ => Self::named(name),
+        }
+    }
+
+    /// Whether `value` can be read. CSS drops a declaration that can't, so
+    /// that the one before it holds: files give a color that every program
+    /// reads, and then the same one in a newer notation.
+    fn accepts(self, value: &str) -> bool {
+        matches!(value, "inherit" | "unset")
+            || match self {
+                Self::Fill | Self::Stroke => Paint::read(value).is_some(),
+                Self::Color | Self::StopColor => plain(value).is_some(),
+                Self::FillOpacity | Self::Opacity | Self::StopOpacity | Self::StrokeOpacity => {
+                    share(value).is_some()
+                }
+                Self::ClipPath | Self::Mask => value == "none" || url(value).is_some(),
+                Self::Transform => transform(value).is_some(),
+                Self::TransformOrigin => origin(value, Viewport::UNIT, 0.).is_some(),
+                _ => true,
+            }
+    }
 }
 
 /// Rank of a `style` attribute among selectors.
@@ -62,16 +104,33 @@ const IMPORTANT: u32 = 1 << 31;
 /// More rules than this are ignored, since each is tried on each element.
 const MAX_RULES: usize = 4096;
 
+/// Work of reading the value of one declaration and ranking it.
+const DECLARATION_WORK: usize = 32;
+
 /// The winning declaration of each property for one element.
 pub(crate) struct Declarations<'t> {
     values: [Option<(u32, &'t str)>; Property::COUNT],
+    /// Whether the element has a value that can't be read.
+    pub(crate) has_unread: bool,
 }
 
 impl<'t> Declarations<'t> {
-    pub(crate) fn of(tree: &'t Tree<'_>, id: ElementId, sheet: &StyleSheet<'t>) -> Self {
+    /// The part that `work` is enough for.
+    pub(crate) fn of(
+        tree: &'t Tree<'_>,
+        id: ElementId,
+        sheet: &StyleSheet<'t>,
+        work: &Work,
+    ) -> Self {
         let mut result = Self {
             values: [None; Property::COUNT],
+            has_unread: false,
         };
+        // Everything about the element is read anew each time but the
+        // outline of a path.
+        if !work.take(tree.weight(id)) {
+            return result;
+        }
         let mut inline = None;
         for (name, value) in tree.attributes(id) {
             if name == "style" {
@@ -81,8 +140,14 @@ impl<'t> Declarations<'t> {
             }
         }
         for rule in &sheet.rules {
-            if rule.selector.matches(tree, id) {
+            if work.is_used_up() {
+                break;
+            }
+            if rule.selector.matches(tree, id, work) {
                 for &(property, value, rank) in &sheet.declarations[rule.declarations.clone()] {
+                    if !work.take(DECLARATION_WORK + value.len()) {
+                        break;
+                    }
                     result.set(property, value, rank | rule.selector.rank);
                 }
             }
@@ -90,13 +155,20 @@ impl<'t> Declarations<'t> {
         for (property, value, rank) in declarations(inline.unwrap_or_default()) {
             result.set(property, value, rank | INLINE);
         }
+        let geometry = result.get(Property::Geometry).is_some() && tree.element(id).name != "svg";
+        result.has_unread |= geometry || result.get(Property::Custom).is_some();
         result
     }
 
     fn set(&mut self, property: Property, value: &'t str, rank: u32) {
+        let value = value.trim();
+        if !property.accepts(value) {
+            self.has_unread = true;
+            return;
+        }
         let slot = &mut self.values[property as usize];
         if slot.is_none_or(|(before, _)| rank >= before) {
-            *slot = Some((rank, value.trim()));
+            *slot = Some((rank, value));
         }
     }
 
@@ -109,7 +181,7 @@ impl<'t> Declarations<'t> {
 fn declarations(block: &str) -> impl Iterator<Item = (Property, &str, u32)> {
     block.split(';').filter_map(|declaration| {
         let (name, value) = declaration.split_once(':')?;
-        let property = Property::named(name.trim())?;
+        let property = Property::in_css(name.trim())?;
         Some(match value.trim_end().strip_suffix("!important") {
             Some(value) => (property, value, IMPORTANT),
             None => (property, value, 0),
@@ -280,47 +352,61 @@ impl<'t> Selector<'t> {
         (!parts.is_empty()).then_some(Self { parts, rank })
     }
 
-    fn matches(&self, tree: &Tree<'_>, id: ElementId) -> bool {
+    fn matches(&self, tree: &Tree<'_>, id: ElementId, work: &Work) -> bool {
         let Some((subject, ancestors)) = self.parts.split_last() else {
             return false;
         };
-        if !subject.matches(tree, id) {
+        if !subject.matches(tree, id, work) {
             return false;
         }
+        let parent = |of: ElementId| tree.element(of).parent;
         let mut must_be_parent = subject.child;
-        let mut at = tree.element(id).parent;
-        for part in ancestors.iter().rev() {
-            loop {
-                let Some(ancestor) = at else {
+        let mut at = parent(id);
+        let mut next = ancestors.len();
+        // Where to go on when a parent doesn't match: the ancestor above the
+        // one that the last space found, which may have been the wrong one.
+        let mut retry = None;
+        while next > 0 {
+            let Some(ancestor) = at else {
+                return false;
+            };
+            let part = &ancestors[next - 1];
+            let found = part.matches(tree, ancestor, work);
+            at = parent(ancestor);
+            if found {
+                if !must_be_parent {
+                    retry = Some((next, at));
+                }
+                must_be_parent = part.child;
+                next -= 1;
+            } else if must_be_parent {
+                let Some((again, above)) = retry else {
                     return false;
                 };
-                at = tree.element(ancestor).parent;
-                if part.matches(tree, ancestor) {
-                    break;
-                }
-                if must_be_parent {
-                    return false;
-                }
+                (next, at, must_be_parent) = (again, above, false);
             }
-            must_be_parent = part.child;
         }
         true
     }
 }
 
 impl Compound<'_> {
-    fn matches(&self, tree: &Tree<'_>, id: ElementId) -> bool {
-        self.tag.is_none_or(|tag| tree.element(id).name == tag)
+    fn matches(&self, tree: &Tree<'_>, id: ElementId, work: &Work) -> bool {
+        if !work.take(1) || self.tag.is_some_and(|tag| tree.element(id).name != tag) {
+            return false;
+        }
+        if self.id.is_none() && self.classes.is_empty() {
+            return true;
+        }
+        let classes = tree.attribute(id, "class").unwrap_or_default();
+        work.take(tree.attributes(id).len() + classes.len() * self.classes.len())
             && self
                 .id
                 .is_none_or(|wanted| tree.attribute(id, "id") == Some(wanted))
-            && (self.classes.is_empty() || {
-                let classes = tree.attribute(id, "class").unwrap_or_default();
-                self.classes.iter().all(|wanted| {
-                    classes
-                        .split_ascii_whitespace()
-                        .any(|class| class == *wanted)
-                })
+            && self.classes.iter().all(|wanted| {
+                classes
+                    .split_ascii_whitespace()
+                    .any(|class| class == *wanted)
             })
     }
 }

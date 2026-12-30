@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use incular_rendering::PaintCommand;
 use incular_svg::{SvgColors, SvgError, SvgFeature, SvgPicture};
 
 use super::support::{commands, picture};
@@ -44,6 +45,148 @@ fn a_few_references_cannot_ask_for_billions_of_shapes() {
     assert!(commands(&picture).len() <= 200_000);
 }
 
+/// Reads `content` with as much stack as a browser gives the whole app.
+fn read_with_little_stack(content: String) -> SvgPicture {
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    let read = small.spawn(move || picture(&content)).unwrap();
+    read.join().expect("a picture")
+}
+
+#[test]
+fn nested_effects_do_not_use_up_the_stack() {
+    let nested = |open: &str, close: &str| {
+        read_with_little_stack(format!(
+            r#"<clipPath id="c"><circle r="4"/></clipPath>
+            <mask id="m"><circle r="4" fill="white"/></mask>
+            {}<rect width="99" height="99"/>{}"#,
+            open.repeat(120),
+            close.repeat(120)
+        ))
+    };
+    let group = nested(
+        r#"<g opacity=".5" clip-path="url(#c)" mask="url(#m)">"#,
+        "</g>",
+    );
+    assert!(!commands(&group).is_empty());
+    nested(r#"<svg opacity=".5" width="9" height="9">"#, "</svg>");
+}
+
+/// `leaf` ten to the power of `levels` times, each in another place.
+fn repeated(leaf: &str, levels: usize) -> String {
+    let mut content = format!("<defs>{leaf}");
+    for level in 1..=levels {
+        content += &format!(r#"<g id="l{level}">"#);
+        for at in 0..10 {
+            let (below, x) = (level - 1, at * level);
+            content += &format!(r##"<use href="#l{below}" x="{x}" y="{at}"/>"##);
+        }
+        content += "</g>";
+    }
+    format!(r##"{content}</defs><use href="#l{levels}"/>"##)
+}
+
+/// Reads `content`, which asks for more than a picture may have.
+fn too_much(content: &str) -> SvgPicture {
+    let started = Instant::now();
+    let picture = picture(content);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(30), "{took:?}");
+    assert!(skips(&picture, SvgFeature::TooComplex));
+    picture
+}
+
+#[test]
+fn a_row_of_references_does_not_use_up_the_stack() {
+    let row = |element: &str, link: &str| -> String {
+        (0..20_000)
+            .map(|at| {
+                let link = link.replace('?', &format!("#e{}", at + 1));
+                format!(r#"<{element} id="e{at}" {link}/>"#)
+            })
+            .collect()
+    };
+    let clips = row("clipPath", "clip-path=\"url(?)\"");
+    let clipped = r#"<rect width="9" height="9" clip-path="url(#e0)"/>"#;
+    let gradients = row("linearGradient", "href=\"?\"");
+    let filled = r##"<rect width="9" height="9" fill="url(#e0)"/>"##;
+    for content in [clips + clipped, gradients + filled] {
+        let picture = read_with_little_stack(content);
+        assert!(skips(&picture, SvgFeature::TooComplex));
+    }
+}
+
+#[test]
+fn repeated_outlines_are_limited_together() {
+    let dashes = r#"<path id="l0" d="M0 0h50000" stroke="red" stroke-dasharray="1"/>"#;
+    let long = format!(r#"<path id="l0" d="M0 0{}"/>"#, "h1v1".repeat(20_000));
+    let stretched = format!(
+        r#"<path id="l0" transform="scale(1 2)" d="M0 0{}" stroke="red"/>"#,
+        "c9 9 9-9 0 0".repeat(2_000)
+    );
+    for content in [dashes, &long, &stretched] {
+        let picture = too_much(&repeated(content, 4));
+        let segments: usize = commands(&picture)
+            .iter()
+            .map(|command| match command {
+                PaintCommand::FillPath { path, .. } | PaintCommand::StrokePath { path, .. } => {
+                    path.bez_path().elements().len()
+                }
+                _ => 0,
+            })
+            .sum();
+        assert!(segments <= 1_500_000, "{segments}");
+    }
+}
+
+#[test]
+fn long_attributes_and_style_sheets_are_limited_by_what_they_cost() {
+    let moved = format!(
+        r#"<rect id="l0" width="9" height="9" transform="{}"/>"#,
+        "translate(1)".repeat(20_000)
+    );
+    too_much(&repeated(&moved, 4));
+    let sheet = format!(
+        "<style>{} {{ {} }}</style>{}",
+        vec!["*"; 4096].join(","),
+        "fill:red;".repeat(5_000),
+        r#"<rect width="9" height="9"/>"#.repeat(1_000)
+    );
+    too_much(&sheet);
+}
+
+#[test]
+fn stops_of_a_gradient_are_limited() {
+    let stops = r#"<stop offset="1"/>"#.repeat(20_000);
+    let shapes: String = (1..2_000)
+        .map(|at| {
+            let opacity = at as f32 / 2_000.;
+            format!(r##"<rect width="9" height="9" fill="url(#g)" fill-opacity="{opacity}"/>"##)
+        })
+        .collect();
+    too_much(&format!(
+        r#"<linearGradient id="g">{stops}</linearGradient>{shapes}"#
+    ));
+}
+
+#[test]
+fn a_large_drawing_is_far_from_the_limits() {
+    // 20,000 shapes with a style sheet, as a detailed map has.
+    let mut content = String::from("<style>");
+    for class in 0..40 {
+        content += &format!(".c{class}{{fill:#f00;stroke:#00f;stroke-width:.5px}}");
+    }
+    content += "</style><g transform=\"scale(.5)\">";
+    for at in 0..20_000 {
+        let (class, x, y) = (at % 40, at % 200, at / 200);
+        content += &format!(
+            r#"<path class="c{class}" d="M{x} {y}c3 9 7 2 9 9s4 7-3 9-8 1-9-6 1-9 3-12l2 2 3-1z"/>"#
+        );
+    }
+    let picture = picture(&(content + "</g>"));
+    assert_eq!(picture.skipped(), []);
+    assert!(commands(&picture).len() >= 40_000);
+}
+
 #[test]
 fn entities_of_a_file_do_not_expand() {
     let source = r#"<!DOCTYPE svg [
@@ -78,7 +221,7 @@ fn layers_and_cutting_are_limited() {
     // Past the limit the shapes are there, only without the layer.
     let circles = commands(&picture)
         .iter()
-        .filter(|command| matches!(command, incular_rendering::PaintCommand::FillPath { .. }))
+        .filter(|command| matches!(command, PaintCommand::FillPath { .. }))
         .count();
     assert_eq!(circles, 6_000);
 }

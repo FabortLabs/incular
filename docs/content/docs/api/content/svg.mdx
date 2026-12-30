@@ -37,14 +37,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `Svg::new(picture)` | An `SvgPicture` read before |
 
 Widgets with the same text share one picture, so `Svg::text` in a build
-function reads the file once.
+function doesn't read the file again while it is on screen. It compares the
+text on each build, though: for a large drawing, call `SvgPicture::parse` once
+and give the picture to `Svg::new`.
 
 ## Size
 
 A picture takes the size its file asks for, less where there isn't room, and
 keeps its proportions. Set `width` or `height` and the other follows. Set both,
 or `size` for a square, and `fit` (`Contain` unless set) and `alignment` place
-the picture in that box.
+the picture in that box. `f32::INFINITY` fills the room there is on that side.
 
 ## Color
 
@@ -72,12 +74,14 @@ Shapes, paths, strokes with dashes, `use` and `symbol`, gradients, `clip-path`,
 `<style>` sheets.
 
 Text, embedded images, patterns, filters, markers, animation and
-`foreignObject` are left out. Debug builds log which of them a file uses and on
-which line, and `SvgPicture::skipped` lists them. Turn text into outlines when
-you export a file.
+`foreignObject` are left out. Turn text into outlines when you export a file.
+Debug builds log which of them a file uses and on which line, along with values
+that aren't read, such as a size in a `style`, and references to nothing.
+`SvgPicture::skipped` lists the same, for a test of the files you ship.
 
 Files need no trust: nothing outside the file is loaded, scripts are ignored,
-and size, nesting and repetition are limited.
+and the size of a file and the work it asks for are limited. A picture that
+asks for too much is drawn up to there.
 
 ## Drawing it yourself
 

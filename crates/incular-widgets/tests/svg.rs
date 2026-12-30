@@ -154,6 +154,41 @@ fn a_directional_picture_is_mirrored_in_right_to_left_text() {
 }
 
 #[test]
+fn a_mirrored_picture_stays_where_its_alignment_puts_it() {
+    // The picture is 40 of 120 wide; its box starts at 40.
+    let svg = |alignment| {
+        Svg::text(LEFT)
+            .width(120.)
+            .height(20.)
+            .alignment(alignment)
+            .match_text_direction(true)
+    };
+    let mut rtl = |alignment, x| {
+        assert_only_shape(
+            &mut mount_in(TextDirection::Rtl, svg(alignment)),
+            [x, 40., 20., 20.],
+        );
+    };
+    rtl(AlignmentGeometry::CENTER_START, 140.);
+    rtl(AlignmentGeometry::CENTER_END, 60.);
+    rtl(AlignmentGeometry::TOP_LEFT, 60.);
+    rtl(AlignmentGeometry::CENTER, 100.);
+}
+
+#[test]
+fn an_endless_side_fills_the_room() {
+    let svg = || Svg::text(FULL);
+    assert_shape(svg().width(f32::INFINITY), [0., 0., 200., 100.]);
+    assert_shape(svg().height(f32::INFINITY), [0., 0., 200., 100.]);
+    let banner = svg().width(f32::INFINITY).height(50.).fit(BoxFit::Fill);
+    assert_shape(banner, [0., 25., 200., 50.]);
+    let column = SizedBox::new()
+        .width(100.)
+        .child(svg().width(f32::INFINITY));
+    assert_shape(column, [50., 25., 100., 50.]);
+}
+
+#[test]
 fn current_color_is_the_icon_color_unless_the_widget_says() {
     let color = |widget: Widget| shapes(&mut mount(widget))[0].1;
     assert_eq!(color(Svg::text(FULL).into()), Color::BLACK);

@@ -1,12 +1,15 @@
 //! Paths derived from how a stroke draws another path.
 
-use kurbo::{BezPath, Cap, Join, Shape as _, StrokeOpts};
+use kurbo::{Affine, BezPath, Cap, Join, Shape as _, StrokeOpts};
 
 use crate::{FillRule, LineCap, LineJoin, Path, Stroke};
 
 /// More dashes than this in one path are drawn as an unbroken line: they
 /// come from a mistaken unit or a hostile file, not from a visible pattern.
 const MAX_DASHES: f64 = 50_000.;
+/// The size paths are brought to before they are measured. Kurbo measures to
+/// a fixed distance, which takes it very long on large ones.
+const MEASURED_SIZE: f64 = 1_000.;
 
 impl Path {
     /// The pieces of this path that a dashed line draws. `pattern` holds the
@@ -35,12 +38,18 @@ impl Path {
         if !usable || period <= 0. || !phase.is_finite() || !self.bez_path().is_finite() {
             return self.clone();
         }
-        let mut lengths: Vec<f64> = pattern.iter().copied().map(f64::from).collect();
+        let extent = self.bez_path().control_box();
+        let scale = MEASURED_SIZE / extent.width().max(extent.height()).max(MEASURED_SIZE);
+        let measured = Affine::scale(scale) * self.bez_path();
+        let mut lengths: Vec<f64> = pattern
+            .iter()
+            .map(|length| f64::from(*length) * scale)
+            .collect();
         if lengths.len() % 2 == 1 {
             lengths.extend_from_within(..);
         }
         let total: f64 = lengths.iter().sum();
-        let count = self.bez_path().perimeter(total * 0.1) / total * lengths.len() as f64;
+        let count = measured.perimeter(0.1) / total * lengths.len() as f64;
         if !count.is_finite() || count > MAX_DASHES {
             return self.clone();
         }
@@ -48,8 +57,9 @@ impl Path {
         for dash in lengths.iter_mut().step_by(2) {
             *dash = dash.max(total * 1e-4);
         }
-        let pieces = kurbo::dash(self.bez_path().iter(), f64::from(phase), &lengths);
-        Self::from_bez_path(pieces.collect::<BezPath>())
+        let pieces = kurbo::dash(measured.iter(), f64::from(phase) * scale, &lengths);
+        let pieces: BezPath = pieces.collect();
+        Self::from_bez_path(Affine::scale(1. / scale) * pieces)
     }
 
     /// The area `stroke` covers along this path, as a path to fill, clip
@@ -72,8 +82,12 @@ impl Path {
                 LineJoin::Bevel => Join::Bevel,
             })
             .with_miter_limit(f64::from(stroke.miter_limit));
-        // Relative to the width, so that the outline can be enlarged.
-        let tolerance = (width * 2e-3).max(1e-6);
+        // Relative to the width, so that the outline can be enlarged, and
+        // to the size, so that a hairline around the world stays short.
+        let extent = self.bez_path().control_box();
+        let tolerance = (width * 2e-3)
+            .max(extent.width().max(extent.height()) * 1e-6)
+            .max(1e-6);
         Self::from_bez_path(kurbo::stroke(
             self.bez_path().iter(),
             &style,

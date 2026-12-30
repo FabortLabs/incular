@@ -1,6 +1,7 @@
 //! Basic shapes, paths, strokes, groups and references.
 
 use incular_core::Color;
+use incular_svg::SvgFeature;
 
 use super::support::{BLUE, LIME, RED, color_at, colors_at, commands, picture};
 
@@ -125,6 +126,26 @@ fn transforms_apply_from_left_to_right() {
     assert_eq!(color_at(&rect("rotate(90 50 50)"), 95., 5.), black);
     assert_eq!(color_at(&rect("matrix(1 0 0 1 70 70)"), 75., 75.), black);
     assert_eq!(color_at(&rect("skewX(45)"), 15., 9.), black);
+}
+
+#[test]
+fn transforms_turn_about_their_origin() {
+    // From the upper left quarter to the upper right one.
+    let rect = |style: &str| {
+        format!(
+            r#"<rect x="10" y="10" width="20" height="20" style="transform: rotate(90deg); {style}"/>"#
+        )
+    };
+    for origin in ["50px 50px", "50% 50%", "center", "center center"] {
+        let content = rect(&format!("transform-origin: {origin}"));
+        assert_eq!(color_at(&content, 80., 20.), Some(Color::BLACK), "{origin}");
+    }
+    let corner = rect("transform-origin: top right");
+    assert_eq!(color_at(&corner, 180., 20.), None);
+    assert_eq!(color_at(&corner, 80., -80.), None);
+    // The box of the shape isn't worked out, and that is reported.
+    let own_box = picture(&rect("transform-origin: center; transform-box: fill-box"));
+    assert_eq!(own_box.skipped()[0].feature, SvgFeature::Value);
 }
 
 #[test]

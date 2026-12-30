@@ -1,6 +1,7 @@
 //! Attributes, `style`, style sheets, inheritance and colors.
 
 use incular_core::Color;
+use incular_svg::SvgFeature;
 
 use super::support::{BLUE, LIME, RED, color_at, colors_at, picture};
 
@@ -36,6 +37,62 @@ fn colors_are_read_in_every_notation() {
     // A mistake counts as if nothing were there.
     assert_eq!(fill("#12"), Some(Color::BLACK));
     assert_eq!(fill("no-such-color"), Some(Color::BLACK));
+}
+
+#[test]
+fn a_value_that_is_not_read_leaves_the_one_before() {
+    let styled = |style: &str| {
+        let content = format!(r#"<g fill="none"><rect width="50" height="50" {style}/></g>"#);
+        let is_reported = picture(&content)
+            .skipped()
+            .iter()
+            .any(|skipped| skipped.feature == SvgFeature::Value);
+        (color_at(&content, 10., 10.), is_reported)
+    };
+    for style in [
+        r#"style="fill: red; fill: oklch(63% .26 29)""#,
+        r#"fill="red" style="fill: rgb(from blue r g b)""#,
+        r#"style="fill: red; fill: var(--brand)""#,
+    ] {
+        assert_eq!(styled(style), (Some(RED), true), "{style}");
+    }
+    // Figma writes each color twice.
+    let figma = r##"fill="#FF0000"
+        style="fill:#FF0000;fill:color(display-p3 1.0000 0.0000 0.0000);fill-opacity:1;""##;
+    assert_eq!(styled(figma), (Some(RED), false));
+    assert_eq!(
+        styled(r#"style="fill: var(--brand, red)""#),
+        (Some(RED), false)
+    );
+    assert_eq!(styled(r#"fill="inherit""#), (None, false));
+    assert_eq!(
+        styled(r#"fill="red" style="width: 9px""#),
+        (Some(RED), true)
+    );
+}
+
+#[test]
+fn wide_colors_become_the_nearest_ones_shown() {
+    for (text, [red, green, blue, alpha]) in [
+        ("color(srgb 1 0.5 0)", [255, 128, 0, 255]),
+        ("color(srgb 100% 50% 0% / 50%)", [255, 128, 0, 128]),
+        ("color(display-p3 1 1 1)", [255, 255, 255, 255]),
+        ("color(display-p3 0 1 0 / 0.2)", [0, 255, 0, 51]),
+        // Inside of both, so that all parts change.
+        ("color(display-p3 0.5 0.4 0.3)", [132, 101, 73, 255]),
+    ] {
+        let color = Color::rgba(red, green, blue, alpha);
+        assert_eq!(fill(text), Some(color), "{text}");
+    }
+}
+
+#[test]
+fn ancestors_are_looked_for_past_the_first_that_fits() {
+    let content = r#"<style>.a > .b .c { fill: red } .a > .x .c { fill: blue }</style>
+        <g class="a"><g class="b"><g class="b"><g>
+            <rect class="c" width="50" height="50"/>
+        </g></g></g></g>"#;
+    assert_eq!(color_at(content, 10., 10.), Some(RED));
 }
 
 #[test]

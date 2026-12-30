@@ -164,6 +164,33 @@ pub(crate) fn transform(text: &str) -> Option<Affine> {
     }
 }
 
+/// `transform-origin` in an area of the size of `viewport`.
+pub(crate) fn origin(text: &str, viewport: Viewport, font_size: f64) -> Option<Vec2> {
+    let mut words = text.split_ascii_whitespace();
+    let (first, second) = (words.next()?, words.next());
+    // A third word moves it out of the plane.
+    if words.count() > 1 {
+        return None;
+    }
+    let read = |word, low, high, axis| {
+        Some(if word == low {
+            0.
+        } else if word == high {
+            viewport.extent(axis)
+        } else if word == "center" {
+            viewport.extent(axis) / 2.
+        } else {
+            return length(word, axis, viewport, font_size);
+        })
+    };
+    let across = |word| read(word, "left", "right", Axis::Horizontal);
+    let down = |word| read(word, "top", "bottom", Axis::Vertical);
+    let second = second.unwrap_or("center");
+    let in_order = || Some(Vec2::new(across(first)?, down(second)?));
+    // Two keywords can stand the other way round.
+    in_order().or_else(|| Some(Vec2::new(across(second)?, down(first)?)))
+}
+
 /// `viewBox`, or `None` when it is missing, wrong or has no area.
 pub(crate) fn view_box(text: &str) -> Option<Rect> {
     let mut reader = SvgNumbers::new(text);

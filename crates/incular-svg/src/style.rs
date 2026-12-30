@@ -28,7 +28,7 @@ pub(crate) enum Paint<'t> {
 }
 
 impl<'t> Paint<'t> {
-    fn read(text: &'t str) -> Option<Self> {
+    pub(crate) fn read(text: &'t str) -> Option<Self> {
         match url(text) {
             Some(Ok((id, fallback))) => {
                 Some(Self::Server(id, plain(fallback).unwrap_or(Plain::None)))
@@ -40,6 +40,11 @@ impl<'t> Paint<'t> {
 }
 
 pub(crate) fn plain(text: &str) -> Option<Plain> {
+    if let Some(fallback) = text.strip_prefix("var(") {
+        // Custom properties aren't read, and are reported where one is set.
+        let (_, fallback) = fallback.strip_suffix(')')?.split_once(',')?;
+        return plain(fallback.trim());
+    }
     if text == "none" {
         Some(Plain::None)
     } else if text.eq_ignore_ascii_case("currentcolor") {

@@ -129,17 +129,19 @@ impl Svg {
         }
     }
 
-    /// Sets the width. The height follows unless it is set too.
+    /// Sets the width, where [`f32::INFINITY`] fills the room there is. The
+    /// height follows unless it is set too.
     #[must_use]
     pub fn width(mut self, width: f32) -> Self {
-        self.width = Some(incular_core::finite_non_negative(width));
+        self.width = Some(side(width));
         self
     }
 
-    /// Sets the height. The width follows unless it is set too.
+    /// Sets the height, where [`f32::INFINITY`] fills the room there is. The
+    /// width follows unless it is set too.
     #[must_use]
     pub fn height(mut self, height: f32) -> Self {
-        self.height = Some(incular_core::finite_non_negative(height));
+        self.height = Some(side(height));
         self
     }
 
@@ -256,7 +258,8 @@ impl Svg {
     fn show(&self, picture: SvgPicture, context: &BuildContext<'_>) -> Widget {
         let natural = picture.size();
         let ratio = natural.width / natural.height;
-        let size = match (self.width, self.height) {
+        let finite = |side: Option<f32>| side.filter(|side| side.is_finite());
+        let size = match (finite(self.width), finite(self.height)) {
             (Some(width), Some(height)) => Size::new(width, height),
             (Some(width), None) => Size::new(width, width / ratio),
             (None, Some(height)) => Size::new(height * ratio, height),
@@ -293,14 +296,24 @@ impl Svg {
             },
         };
         let mut shown: Widget = CustomPaint::from_painter(size, painter).into();
+        let fills = finite(self.width) != self.width || finite(self.height) != self.height;
         let has_both_sides = self.width.is_some() && self.height.is_some();
         if !has_both_sides && size.width > 0. && size.height > 0. {
-            // As large as it asks for, and in proportion where it can't be.
-            shown = ConstrainedBox::new(
-                Constraints::loose(size),
-                AspectRatio::new(size.width / size.height, shown),
-            )
-            .into();
+            shown = AspectRatio::new(size.width / size.height, shown).into();
+            if !fills {
+                // As large as it asks for, and in proportion where it can't be.
+                shown = ConstrainedBox::new(Constraints::loose(size), shown).into();
+            }
+        }
+        if fills {
+            let mut room = SizedBox::new();
+            if let Some(width) = self.width {
+                room = room.width(width);
+            }
+            if let Some(height) = self.height {
+                room = room.height(height);
+            }
+            shown = room.child(shown).into();
         }
         if label.is_empty() {
             return shown;
@@ -439,7 +452,9 @@ impl CustomPainter for SvgPainter {
             );
         }
         let place = if self.mirrored {
-            Transform::translation(Offset::new(size.width - origin.x, origin.y))
+            // About the picture and not its box: the alignment is resolved
+            // for the direction already.
+            Transform::translation(Offset::new(origin.x + fitted.width, origin.y))
                 .then(Transform::scale_non_uniform(-x, y))
         } else {
             Transform::translation(origin).then(Transform::scale_non_uniform(x, y))
@@ -452,6 +467,15 @@ impl CustomPainter for SvgPainter {
 
     fn should_repaint(&self, old: &Self) -> bool {
         self != old
+    }
+}
+
+/// A side somebody set: 0 for what is no length.
+fn side(length: f32) -> f32 {
+    if length == f32::INFINITY {
+        length
+    } else {
+        incular_core::finite_non_negative(length)
     }
 }
 

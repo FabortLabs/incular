@@ -13,6 +13,9 @@ const MAX_BYTES: usize = 16 << 20;
 pub(crate) const MAX_DEPTH: usize = 128;
 const MAX_ELEMENTS: usize = 100_000;
 
+/// Names a file may give the SVG namespace. One is usual.
+const MAX_PREFIXES: usize = 16;
+
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
 /// Index of an [`Element`] in its [`Tree`].
@@ -27,6 +30,8 @@ pub(crate) struct Element<'a> {
     last_child: Option<ElementId>,
     next_sibling: Option<ElementId>,
     attributes: std::ops::Range<usize>,
+    /// See [`Tree::weight`].
+    weight: usize,
     /// Kept for `style` and `title` only.
     pub(crate) text: Cow<'a, str>,
 }
@@ -54,7 +59,10 @@ impl<'a> Tree<'a> {
         })
     }
 
-    pub(crate) fn attributes(&self, id: ElementId) -> impl Iterator<Item = (&'a str, &str)> {
+    pub(crate) fn attributes(
+        &self,
+        id: ElementId,
+    ) -> impl ExactSizeIterator<Item = (&'a str, &str)> {
         self.attributes[self.elements[id].attributes.clone()]
             .iter()
             .map(|(name, value)| (*name, value.as_ref()))
@@ -63,6 +71,14 @@ impl<'a> Tree<'a> {
     pub(crate) fn attribute(&self, id: ElementId, name: &str) -> Option<&str> {
         self.attributes(id)
             .find_map(|(found, value)| (found == name).then_some(value))
+    }
+
+    /// What reading the attributes of an element costs, for [`Work`]. The
+    /// data of a path isn't counted, since it is read once.
+    ///
+    /// [`Work`]: crate::work::Work
+    pub(crate) fn weight(&self, id: ElementId) -> usize {
+        self.elements[id].weight
     }
 
     /// `href`, or `xlink:href` as older files write it.
@@ -296,6 +312,7 @@ impl<'a> Parser<'a> {
             let value = unescape(self.until(quote, QUOTES)?);
             if value == SVG_NAMESPACE
                 && let Some(prefix) = name.strip_prefix("xmlns:")
+                && self.prefixes.len() < MAX_PREFIXES
                 && !self.prefixes.contains(&prefix)
             {
                 self.prefixes.push(prefix);
@@ -312,6 +329,13 @@ impl<'a> Parser<'a> {
                 root: full_name.chars().take(64).collect(),
             }));
         }
+        let weigh = |(name, value): &(&str, Cow<'_, str>)| {
+            let is_outline = *name == "d";
+            // Numbers are read more than once: to see where they end, and
+            // whether the whole value can be read.
+            4 + if is_outline { 0 } else { value.len() * 3 }
+        };
+        let weight = self.tree.attributes[first..].iter().map(weigh).sum();
         self.tree.elements.push(Element {
             name,
             line,
@@ -320,6 +344,7 @@ impl<'a> Parser<'a> {
             last_child: None,
             next_sibling: None,
             attributes: first..self.tree.attributes.len(),
+            weight,
             text: Cow::Borrowed(""),
         });
         if let Some(parent) = parent {

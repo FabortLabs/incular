@@ -123,6 +123,21 @@ fn dashes_repeat_along_the_path() {
 }
 
 #[test]
+fn large_curves_are_dashed_and_outlined_in_reasonable_time() {
+    let started = std::time::Instant::now();
+    let large = path("M0 0c1e11 1e11 1e11-1e11 0 0 1 1e9 1e9-1e9 0 1");
+    let dashed = large.dashed(&[1e9, 1e9], 0.);
+    assert!(dashed.bez_path().elements().len() > 50);
+    let hairline = path(&"M0 0c1e6 1e6 1e6-1e6 0 0".repeat(100));
+    let outline = hairline.stroked(Stroke {
+        width: 1e-3,
+        ..Stroke::default()
+    });
+    assert!(outline.bez_path().elements().len() < 20_000);
+    assert!(started.elapsed().as_secs() < 10);
+}
+
+#[test]
 fn a_pattern_that_makes_no_sense_leaves_the_line_whole() {
     let whole = line();
     for pattern in [&[][..], &[0., 0.], &[-1., 2.], &[f32::NAN], &[1e-9, 1e-9]] {

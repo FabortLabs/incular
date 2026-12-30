@@ -107,7 +107,11 @@ pub enum SvgFeature {
     StyleRule,
     /// Path data with a mistake; the path is drawn up to there.
     InvalidPath,
-    /// Elements beyond the limits on nesting and on their number.
+    /// A reference to an element that isn't in the file.
+    MissingReference,
+    /// A value that isn't read. The declaration before it holds, if any.
+    Value,
+    /// What is beyond the limits on elements, nesting and work.
     TooComplex,
 }
 
@@ -125,7 +129,9 @@ impl fmt::Display for SvgFeature {
             Self::ExternalReference => "a reference to another file",
             Self::StyleRule => "a style rule",
             Self::InvalidPath => "the rest of a path after a mistake in its data",
-            Self::TooComplex => "elements beyond the limit",
+            Self::MissingReference => "an element that is referred to and missing",
+            Self::Value => "a value that isn't supported",
+            Self::TooComplex => "parts beyond the limits",
         })
     }
 }
@@ -182,7 +188,7 @@ struct Inner {
     title: Option<Box<str>>,
     skipped: Box<[SkippedFeature]>,
     uses_current_color: bool,
-    /// The latest drawings by scale and colors, oldest first.
+    /// Drawings by scale and colors, the one used last at the end.
     drawings: Mutex<Vec<((u32, SvgColors), DisplayList)>>,
 }
 
@@ -257,7 +263,7 @@ impl SvgPicture {
     /// Reads the text of an SVG file.
     ///
     /// Files need no trust: nothing outside the file is loaded, scripts are
-    /// ignored, and size, nesting and repetition are limited.
+    /// ignored, and size, nesting and the work a file asks for are limited.
     ///
     /// # Errors
     ///
@@ -332,14 +338,23 @@ impl SvgPicture {
         if !(scale.is_finite() && scale > 0.) {
             return DisplayList::new();
         }
-        let key = (scale.to_bits(), colors);
-        let kept = |drawings: &[((u32, SvgColors), DisplayList)]| {
-            drawings
-                .iter()
-                .find_map(|(of, drawing)| (*of == key).then(|| drawing.clone()))
+        let colors = SvgColors {
+            current: if self.0.uses_current_color {
+                colors.current
+            } else {
+                SvgColors::default().current
+            },
+            ..colors
         };
-        if let Some(drawing) = kept(&lock(&self.0.drawings)) {
-            return drawing;
+        let key = (scale.to_bits(), colors);
+        {
+            let mut drawings = lock(&self.0.drawings);
+            if let Some(at) = drawings.iter().position(|(of, _)| *of == key) {
+                let kept = drawings.remove(at);
+                let drawing = kept.1.clone();
+                drawings.push(kept);
+                return drawing;
+            }
         }
         let tree = Tree::parse(&self.0.source).expect("the text was read before");
         let drawing = draw(&tree, f64::from(scale), colors).commands;
