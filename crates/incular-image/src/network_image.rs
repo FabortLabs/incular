@@ -2,7 +2,11 @@
 
 use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
-use std::{future::poll_fn, sync::Arc, task::Poll};
+use std::{
+    future::poll_fn,
+    sync::{Arc, Condvar, Mutex, PoisonError},
+    task::Poll,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use incular_animation::scheduler::{Priority, schedule_async_task};
@@ -11,12 +15,97 @@ use incular_animation::scheduler::{Priority, schedule_async_task};
 use crate::ImageStream;
 use crate::{
     ImageChunkEvent, ImageError, ImageHandle, ImageResizeOptions, ImageSource,
-    finite_positive_or_one,
+    MAX_DECODE_OUTPUT_BYTES, finite_positive_or_one,
 };
 
 /// Maximum encoded response body accumulated for an image. Decoded output
 /// also passes the image decoder's independent allocation checks.
 pub const MAX_NETWORK_IMAGE_ENCODED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// What one response may cost, before anything trusts its contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Limits {
+    pub(crate) encoded_bytes: u64,
+    pub(crate) decoded_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            encoded_bytes: MAX_NETWORK_IMAGE_ENCODED_BYTES,
+            decoded_bytes: MAX_DECODE_OUTPUT_BYTES,
+        }
+    }
+}
+
+/// Decoded bytes that downloads are being decoded into right now, in the
+/// whole process.
+#[cfg(not(target_arch = "wasm32"))]
+static DECODING: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// A share of [`MAX_DECODE_OUTPUT_BYTES`]. Several large pictures that
+/// arrive together are so decoded one after the other, instead of adding up
+/// to more memory than a phone has.
+#[cfg(not(target_arch = "wasm32"))]
+struct DecodeShare(u64);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DecodeShare {
+    fn wait_for(bytes: u64) -> Self {
+        let (used, released) = &DECODING;
+        let used = used.lock().unwrap_or_else(PoisonError::into_inner);
+        // The first one always fits, whatever its size.
+        let mut used = released
+            .wait_while(used, |used| {
+                *used > 0 && used.saturating_add(bytes) > MAX_DECODE_OUTPUT_BYTES
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        *used = used.saturating_add(bytes);
+        Self(bytes)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for DecodeShare {
+    fn drop(&mut self) {
+        let (used, released) = &DECODING;
+        let mut used = used.lock().unwrap_or_else(PoisonError::into_inner);
+        *used = used.saturating_sub(self.0);
+        drop(used);
+        released.notify_all();
+    }
+}
+
+/// Decodes a whole response body within `limits`.
+pub(crate) fn decode(
+    bytes: &[u8],
+    request: &NetworkImageRequest,
+    resize: Option<ImageResizeOptions>,
+    limits: Limits,
+) -> Result<ImageHandle, ImageError> {
+    // Only the header is read here. A body without a readable one fails in
+    // the decoder, which says why.
+    let decoded_bytes = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
+        .map_or(0, |(width, height)| {
+            (u64::from(width) * u64::from(height)).saturating_mul(4)
+        });
+    if decoded_bytes > limits.decoded_bytes {
+        return Err(ImageError::NetworkImageTooLarge {
+            uri: request.uri.clone(),
+            bytes: decoded_bytes,
+            limit: limits.decoded_bytes,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _share = DecodeShare::wait_for(decoded_bytes);
+    let mut image =
+        ImageHandle::decode_variant(bytes, ImageSource::Network(request.uri.clone()), resize)?;
+    image.set_decoded_scale(request.scale());
+    Ok(image)
+}
 
 /// Blocking HTTP work submitted to the application's background executor.
 pub type NetworkImageJob = Box<dyn FnOnce() + Send>;
@@ -66,6 +155,24 @@ impl std::fmt::Debug for NetworkImageRequest {
     }
 }
 
+impl From<&str> for NetworkImageRequest {
+    fn from(uri: &str) -> Self {
+        Self::new(uri)
+    }
+}
+
+impl From<String> for NetworkImageRequest {
+    fn from(uri: String) -> Self {
+        Self::new(uri)
+    }
+}
+
+impl From<&String> for NetworkImageRequest {
+    fn from(uri: &String) -> Self {
+        Self::new(uri)
+    }
+}
+
 impl NetworkImageRequest {
     /// Takes an absolute URI resolved by the caller or its URL library.
     #[must_use]
@@ -80,6 +187,16 @@ impl NetworkImageRequest {
     #[must_use]
     pub fn with_headers(mut self, headers: BTreeMap<String, String>) -> Self {
         self.headers = Some(headers);
+        self
+    }
+
+    /// Adds one header, such as `Authorization`. Responses to requests with
+    /// different headers are never shown for each other.
+    #[must_use]
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers
+            .get_or_insert_default()
+            .insert(name.into(), value.into());
         self
     }
 
@@ -113,7 +230,7 @@ impl NetworkImageRequest {
         client: &dyn NetworkImageHttpClient,
         mut progress: impl FnMut(ImageChunkEvent),
     ) -> Result<ImageHandle, ImageError> {
-        self.load_events(client, None, |event| {
+        self.load_events(client, None, Limits::default(), |event| {
             progress(event);
             Ok(())
         })
@@ -131,7 +248,7 @@ impl NetworkImageRequest {
         client: Arc<dyn NetworkImageHttpClient>,
         submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>,
     ) -> ImageStream {
-        let (stream, pending) = self.prepare_resolution(client, None);
+        let (stream, pending) = self.prepare_resolution(client, None, Limits::default());
         pending.submit(submit);
         stream
     }
@@ -141,6 +258,7 @@ impl NetworkImageRequest {
         &self,
         client: Arc<dyn NetworkImageHttpClient>,
         resize: Option<ImageResizeOptions>,
+        limits: Limits,
     ) -> (ImageStream, PendingNetworkImageJob) {
         let owner = std::thread::current().id();
         let (stream, completion) = ImageStream::loading();
@@ -199,7 +317,7 @@ impl NetworkImageRequest {
                 ))));
                 return;
             }
-            let result = request.load_events(client.as_ref(), resize, |event| {
+            let result = request.load_events(client.as_ref(), resize, limits, |event| {
                 worker
                     .blocking_send(Delivery::Progress(event))
                     .map_err(|_| ImageError::Io("network image progress consumer stopped".into()))
@@ -213,6 +331,7 @@ impl NetworkImageRequest {
         &self,
         client: &dyn NetworkImageHttpClient,
         resize: Option<ImageResizeOptions>,
+        limits: Limits,
         mut progress: impl FnMut(ImageChunkEvent) -> Result<(), ImageError>,
     ) -> Result<ImageHandle, ImageError> {
         let NetworkImageResponse {
@@ -230,26 +349,23 @@ impl NetworkImageRequest {
                 uri: self.uri.clone(),
             });
         }
-        if expected_bytes.is_some_and(|total| total > MAX_NETWORK_IMAGE_ENCODED_BYTES) {
-            return Err(ImageError::NetworkBodyTooLarge {
-                limit: MAX_NETWORK_IMAGE_ENCODED_BYTES,
-            });
+        let limit = limits.encoded_bytes;
+        if expected_bytes.is_some_and(|total| total > limit) {
+            return Err(ImageError::NetworkBodyTooLarge { limit });
         }
 
         let mut bytes = Vec::new();
         for chunk in body {
             let chunk = chunk?;
             let received = (bytes.len() as u64).saturating_add(chunk.len() as u64);
-            if received > MAX_NETWORK_IMAGE_ENCODED_BYTES {
-                return Err(ImageError::NetworkBodyTooLarge {
-                    limit: MAX_NETWORK_IMAGE_ENCODED_BYTES,
-                });
+            if received > limit {
+                return Err(ImageError::NetworkBodyTooLarge { limit });
             }
             if received as usize > bytes.capacity() {
                 let grown = (bytes.capacity() as u64)
                     .saturating_mul(2)
                     .max(received)
-                    .min(MAX_NETWORK_IMAGE_ENCODED_BYTES);
+                    .min(limit);
                 bytes
                     .try_reserve_exact(grown as usize - bytes.len())
                     .map_err(|_| ImageError::NetworkBodyAllocation { bytes: grown })?;
@@ -262,10 +378,7 @@ impl NetworkImageRequest {
                 uri: self.uri.clone(),
             });
         }
-        let mut image =
-            ImageHandle::decode_variant(&bytes, ImageSource::Network(self.uri.clone()), resize)?;
-        image.set_decoded_scale(self.scale());
-        Ok(image)
+        decode(&bytes, self, resize, limits).inspect_err(|_| client.evict(self))
     }
 }
 
@@ -274,6 +387,15 @@ impl NetworkImageRequest {
 /// packets and reported total must describe the same byte representation.
 pub trait NetworkImageHttpClient: Send + Sync {
     fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError>;
+
+    /// Forgets a response that this client stored for `request`. Called when
+    /// its bytes were not a usable image, and by
+    /// [`NetworkImageLoader::evict`](crate::NetworkImageLoader::evict).
+    /// Clients that store nothing need not implement it.
+    fn evict(&self, _request: &NetworkImageRequest) {}
+
+    /// Forgets every response that this client stored.
+    fn clear(&self) {}
 }
 
 /// A lazy HTTP response. Dropping the body lets the adapter cancel, close

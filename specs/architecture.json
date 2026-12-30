@@ -484,13 +484,14 @@
     {
       "name": "incular-image",
       "default_api_class": "application",
-      "owner": "Raster image identities, decoding and CPU image caches.",
+      "owner": "Raster image identities, decoding, network loading and image caches.",
       "support": "Available; CPU cache budgets, eviction, and release are implemented. Shared GPU eviction stays in W2.",
       "allowed_dependencies": [
         "incular-animation",
         "incular-assets",
         "incular-config",
-        "incular-core"
+        "incular-core",
+        "incular-platform"
       ],
       "path": "crates/incular-image",
       "evidence": "crates/incular-image/README.md"

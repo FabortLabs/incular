@@ -8,3 +8,14 @@ the workaround DevTools uses today.
 
 - **Prelude name clash.** `incular::prelude::Key` is the widget-key trait, so
   the keyboard key must be spelled `incular::core::KeyboardKey`.
+
+- **Animated pictures from the web stand still.** `Image::network` shows the
+  first frame of a GIF or WebP; only `Image::memory` plays them
+  (`ProviderImage::new_erased`). Workaround: download the bytes and use
+  `Image::memory`.
+
+## Performance
+
+- **Browsers decode images on the page's thread.** A large photo from
+  `Image::network` holds up a frame (`incular-image/src/network_fetch.rs`).
+  Workaround: ask the server for the size that is shown.
