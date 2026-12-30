@@ -77,6 +77,7 @@ web-sys = { workspace = true, features = [
     "Node",
     "NodeList",
     "Response",
+    "Url",
     "VisibilityState",
     "Window",
 ] }
@@ -95,7 +96,6 @@ media = [
     "web-sys/HtmlVideoElement",
     "web-sys/MediaError",
     "web-sys/TimeRanges",
-    "web-sys/Url",
 ]
 
 [package.metadata.docs.rs]
