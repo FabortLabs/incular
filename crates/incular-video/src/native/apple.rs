@@ -51,6 +51,17 @@ impl VideoFrame {
         );
         Self::new(Picture::Native(NativePicture(Buffer(buffer))), size)
     }
+
+    /// The buffer behind the frame, for AVFoundation, VideoToolbox or Vision:
+    /// neither cropped nor turned. `None` if the frame is in plain memory.
+    /// Others may be showing it, so only read it.
+    #[must_use]
+    pub fn pixel_buffer(&self) -> Option<CFRetained<CVPixelBuffer>> {
+        match &*self.picture {
+            Picture::Native(native) => Some(native.0.0.clone()),
+            Picture::Memory { .. } => None,
+        }
+    }
 }
 
 impl NativePicture {

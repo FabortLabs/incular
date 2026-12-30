@@ -56,7 +56,7 @@ js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlVideoElement",
-    "ImageData", "VideoFrame", "Window",
+    "ImageData", "VideoFrame", "VideoFrameInit", "Window",
 ] }
 
 [package.metadata.docs.rs]

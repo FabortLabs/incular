@@ -36,7 +36,7 @@ screen.show(VideoFrame::from_rgb(RgbLayout::Rgba, size, vec![255; 8])?);
 | Where the picture is | Constructor | Copies to show it | `read` |
 | --- | --- | --- | --- |
 | CPU memory, everywhere | `from_planes`, `from_yuv`, `from_rgb` | One, by the CPU | Yes |
-| Android: an `ImageReader`'s surface | `FrameReader::yuv`, `FrameReader::rgb` | None with Vulkan, else one | Yes |
+| Android: an `ImageReader`'s surface | `FrameReader::yuv`, `FrameReader::rgb`, `FrameQueue::yuv` | None with Vulkan, else one | Yes |
 | iOS, macOS: a `CVPixelBuffer` | `from_pixel_buffer` | None, but one in a simulator | Yes |
 | Linux: a dma-buf | `from_dma_buf` | None | No |
 | Windows: a shared Direct3D texture | `from_shared_texture` | None | No |
