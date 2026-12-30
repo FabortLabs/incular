@@ -10,6 +10,7 @@
     "packaging",
     "file-dialogs",
     "clipboard",
+    "permissions",
     "text-input",
     "shortcuts-tray",
     "capabilities",

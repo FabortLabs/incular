@@ -46,6 +46,11 @@ tracing-subscriber = { workspace = true }
 [features]
 # Plays videos and sounds with AVPlayer.
 media = ["incular-host/media"]
+# What the app may ask the user for; see `incular`'s features of these names.
+permission-camera = ["incular-host/permission-camera"]
+permission-location = ["incular-host/permission-location"]
+permission-microphone = ["incular-host/permission-microphone"]
+permission-notifications = ["incular-host/permission-notifications"]
 
 [package.metadata.docs.rs]
 all-features = true

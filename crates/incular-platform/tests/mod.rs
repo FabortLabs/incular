@@ -102,6 +102,8 @@ mod flutter350_text_input_wire_errors;
 mod flutter350_undo_channel;
 #[path = "flutter350_window_positioner.rs"]
 mod flutter350_window_positioner;
+#[path = "permissions.rs"]
+mod permissions;
 #[path = "platform.rs"]
 mod platform;
 #[path = "platform_view.rs"]

@@ -105,6 +105,18 @@ internal object IncularNative {
     /** The app opened for [token] answered; a null [text] means it changed nothing. */
     @JvmStatic external fun nativeProcessTextResult(token: Long, succeeded: Boolean, text: String?)
 
+    /** The prompt for the permission [code] closed, or never will. */
+    @JvmStatic external fun nativePermissionResult(code: Int)
+
+    /** What Android knows about a permission; see [Permissions] for these three. */
+    @JvmStatic fun permissionFlags(code: Int): Int =
+        (activity ?: context)?.let { Permissions.flags(it, activity, code) } ?: 0
+
+    @JvmStatic fun requestPermission(code: Int): Boolean =
+        activity?.let { Permissions.request(it, code) } ?: false
+
+    @JvmStatic fun openAppSettings(): Boolean = activity?.let(Permissions::openSettings) ?: false
+
     @JvmStatic external fun nativeSpellCheckerAvailable(available: Boolean)
 
     /** The misspelled words of the last checked text, as [TextServices] encodes them. */

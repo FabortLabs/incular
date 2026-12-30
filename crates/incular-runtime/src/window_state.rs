@@ -809,6 +809,13 @@ impl WindowManager {
         let id = registry.borrow_mut().reserve();
         runtime.window_id = Some(id);
         runtime.window_manager = Some(self.clone());
+        runtime
+            .tree
+            .install_build_host(Rc::new(crate::reactive::BuildHost::new(
+                &runtime.reactive,
+                runtime.spawner(),
+                runtime.window_scope.clone(),
+            )));
         runtime.rebind_semantics_dispatcher();
         runtime.refresh_default_auxiliary_view_host();
         runtime.window_scope.bind_window(id);
