@@ -107,13 +107,14 @@ plans and audits are input, not authority.
 - `incular-scroll`: Scroll controllers, physics, metrics, extent indexing and geometry.
 - `incular-segmenter`: ICU word and line segmenters with compressed dictionaries unpacked on first use.
 - `incular-semantics`: Platform-neutral semantic nodes, roles, labels, state and actions.
+- `incular-testing`: Headless application tests and picture tests that agree on every system.
 - `incular-text`: Font selection, shaping, metrics, text layout and editing values.
 - `incular-wgpu`: Owned native surfaces, GPU resources and execution of rendering commands through WGPU or native Windows D3D11.
 - `incular-web`: Browser entry and page services over the shared desktop host.
 - `incular-widgets`: Neutral widget composition and retained build/layout/paint/input/semantics.
 - `incular-windows`: Windows desktop entry and native services over the shared desktop host.
 - `incular-devtools-ui`: Standalone desktop DevTools application over the public facade and diagnostics protocol.
-- `incular-cli`: Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.
+- `incular-cli`: Developer tool that creates, builds, runs, tests and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.
 - `incular-*-example`: Example applications over the public facade, each its own `cargo incular` app.
 - `incular-parity-harness`: Frame-by-frame and pixel parity harnesses comparing Incular with Flutter.
 - `incular-phone-harness`: An app that UI tests drive on a phone, to check what the system sees of it.

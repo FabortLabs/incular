@@ -226,7 +226,7 @@ impl WidgetTree {
             resolved_focus_children: BTreeMap::new(),
             focus_change_bindings: BTreeMap::new(),
             focus_semantics_bindings: None,
-            focus_semantic_actions_enabled: !cfg!(target_os = "ios"),
+            focus_semantic_actions_enabled: target_platform != incular_config::TargetPlatform::Ios,
             mounted_autofocus: Vec::new(),
             updated_autofocus: Vec::new(),
             named_route_focus: focus::NamedRouteFocus::default(),

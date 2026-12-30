@@ -3,7 +3,6 @@
 use crate::{Button, ButtonVariant, ControlTheme};
 use incular_config::Alignment;
 use incular_core::Color;
-use incular_core::time::Instant;
 use incular_semantics::{Role as SemanticRole, SemanticActionKind, SemanticState};
 use incular_widgets::internal::{ActionSurface, ExplicitSemantics, OpacityController};
 use incular_widgets::{Stack, Widget};
@@ -119,7 +118,7 @@ impl Toggle {
                 self.selected_opacity.set_opacity(selected_target);
                 self.unselected_opacity.set_opacity(1. - selected_target);
             } else {
-                let now = Instant::now();
+                let now = incular_core::time::now();
                 self.selected_opacity
                     .animate_to(selected_target, transition, now);
                 self.unselected_opacity
@@ -196,7 +195,7 @@ impl Toggle {
                     selected_opacity.set_opacity(selected_target);
                     unselected_opacity.set_opacity(1. - selected_target);
                 } else {
-                    let now = Instant::now();
+                    let now = incular_core::time::now();
                     selected_opacity.animate_to(selected_target, transition, now);
                     unselected_opacity.animate_to(1. - selected_target, transition, now);
                 }

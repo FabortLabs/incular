@@ -100,6 +100,12 @@ pub mod devtools {
 /// injecting OS input or capturing the desktop.
 pub mod testing {
     pub use incular_runtime::{PointSpace, Screenshot, Simulation, SimulationError};
+    /// An app without a window for `#[test]` functions, and checks against
+    /// saved pictures that agree on every system.
+    #[cfg(feature = "testing")]
+    pub use incular_testing::{
+        Comparison, Picture, PictureCheck, Pictured, TestApp, Tolerance, assert_matches_image,
+    };
 
     /// Evaluates the mounted view without asking the caller to supply pixels.
     /// Text contrast uses an offscreen WGPU capture of the last painted

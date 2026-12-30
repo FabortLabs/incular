@@ -384,7 +384,15 @@ impl WgpuRenderer {
     /// Creates an offscreen-only renderer for retained layer images. It
     /// does not open a native window or configure a swapchain.
     pub async fn new_headless() -> Result<Self, RendererError> {
-        Self::new_headless_with_shared(SharedGpuContext::new_headless().await?).await
+        Self::new_headless_with_shared(SharedGpuContext::new_headless(false).await?).await
+    }
+
+    /// [`Self::new_headless`] on the renderer that draws with the CPU: WARP
+    /// on Windows and Mesa's lavapipe on Linux. Its pictures do not depend on
+    /// the machine's GPU. Where the system has none, as on macOS, this uses
+    /// the GPU.
+    pub async fn new_headless_software() -> Result<Self, RendererError> {
+        Self::new_headless_with_shared(SharedGpuContext::new_headless(true).await?).await
     }
 
     /// Creates an offscreen renderer sharing a device and its caches with

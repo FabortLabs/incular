@@ -188,7 +188,7 @@ pub use service_extensions::{
     ServiceExtensionError, ServiceExtensionParameters, ServiceExtensionReply,
     ServiceExtensionResult, ServicesServiceExtensions, WidgetsServiceExtensions,
 };
-pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
+pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError, simulated_key};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
 pub use tasks::{

@@ -1731,6 +1731,17 @@ impl Application {
         Simulation::new(self.simulation_bridge.clone(), self.primary_window)
     }
 
+    /// Runs `access` with one window's runtime, for tests and embedders that
+    /// draw frames themselves. `None` when the window is gone or already in
+    /// use further up the stack.
+    pub fn with_window_runtime<R>(
+        &mut self,
+        window_id: WindowId,
+        access: impl FnOnce(&mut Runtime) -> R,
+    ) -> Option<R> {
+        self.with_window_mut(window_id, |record| access(&mut record.runtime))
+    }
+
     pub(crate) fn with_window_mut<R>(
         &mut self,
         window_id: WindowId,
@@ -1870,7 +1881,7 @@ impl Application {
     }
 
     pub fn process_runtime_work(&mut self) {
-        self.process_runtime_work_at(Instant::now());
+        self.process_runtime_work_at(incular_core::time::now());
     }
 
     fn discard_stale_ui_work(&mut self, work: tasks::UiWork) {
@@ -2035,7 +2046,7 @@ impl Application {
                         let packet = match event {
                             PlatformEvent::Input(input) => PlatformEvent::InputAt {
                                 input,
-                                time: Instant::now(),
+                                time: incular_core::time::now(),
                                 embedder_id: 0,
                             },
                             packet => packet,

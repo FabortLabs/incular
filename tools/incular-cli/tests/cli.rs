@@ -6,6 +6,7 @@ use incular_cli::{
     config::{Abi, AppConfig, Defaults, RawConfig},
     new::{ExistingPackage, NewApp},
     project::Profile,
+    test::Pictures,
 };
 use std::path::PathBuf;
 
@@ -397,4 +398,43 @@ fn add_needs_a_component_and_update_does_not() {
     };
     assert!(update.items.is_empty());
     assert_eq!(update.registry.registry.as_deref(), Some("../registry"));
+}
+
+#[test]
+fn test_takes_a_filter_and_arguments_for_the_tests() {
+    let Command::Test(args) = parse(&["test", "card", "-u", "-p", "shop", "--", "--nocapture"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected test");
+    };
+    assert_eq!(args.filter.as_deref(), Some("card"));
+    assert!(args.update);
+    assert_eq!(args.package.as_deref(), Some("shop"));
+    assert_eq!(args.args, ["--nocapture"]);
+}
+
+#[test]
+fn test_lists_the_pictures_to_look_at() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name).display().to_string();
+    for name in ["same.png", "card.png", "new.png", "old.png"] {
+        std::fs::write(path(name), []).unwrap();
+    }
+    let log = format!(
+        "matched\t{}\t\nfailed\t{}\t{}\nmatched\t{}\t\nadded\t{}\t\n",
+        path("same.png"),
+        path("card.png"),
+        path("card.diff.png"),
+        path("card.png"),
+        path("new.png"),
+    );
+    let mut pictures = Pictures::parse(&log);
+    pictures.find_unused().unwrap();
+    assert_eq!(
+        pictures.summary(directory.path()),
+        "\nchanged  card.png\n         see card.diff.png\nadded    new.png\nunused   old.png\n\
+         1 of 3 pictures matched; 1 saved\nAccept the changes with `cargo incular test --update`\n"
+    );
+    assert_eq!(Pictures::parse("").summary(directory.path()), "");
 }

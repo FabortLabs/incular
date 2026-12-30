@@ -2274,6 +2274,7 @@ dependencies = [
  "incular-runtime",
  "incular-scroll",
  "incular-semantics",
+ "incular-testing",
  "incular-text",
  "incular-web",
  "incular-wgpu",
@@ -3129,6 +3130,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-testing"
+version = "0.1.6"
+dependencies = [
+ "incular-assets",
+ "incular-config",
+ "incular-controls",
+ "incular-core",
+ "incular-material",
+ "incular-platform",
+ "incular-rendering",
+ "incular-runtime",
+ "incular-text",
+ "incular-wgpu",
+ "incular-widgets",
+ "png",
+ "pollster",
+]
+
+[[package]]
 name = "incular-tests"
 version = "0.1.6"
 dependencies = [
@@ -3174,6 +3194,7 @@ dependencies = [
  "incular-scroll",
  "incular-segmenter",
  "incular-semantics",
+ "incular-testing",
  "incular-text",
  "incular-web",
  "incular-wgpu",
@@ -3285,6 +3306,7 @@ name = "incular-web"
 version = "0.1.6"
 dependencies = [
  "incular-accessibility",
+ "incular-assets",
  "incular-core",
  "incular-desktop",
  "incular-platform",

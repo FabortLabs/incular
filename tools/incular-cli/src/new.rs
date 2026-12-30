@@ -88,7 +88,7 @@ impl NewApp {
 
     fn cargo_toml(&self) -> Result<String> {
         let features = "default-features = false, features = [\"controls\", \"material\"]";
-        let mut dependency = format!("incular = {{ version = \"{INCULAR_VERSION}\", {features} }}");
+        let mut source = format!("version = \"{INCULAR_VERSION}\"");
         let mut patches = String::new();
         if let Some(checkout) = &self.incular_path {
             let facade = checkout.join("crates").join("incular");
@@ -97,10 +97,7 @@ impl NewApp {
             } else {
                 checkout.clone()
             };
-            dependency = format!(
-                "incular = {{ path = {}, {features} }}",
-                toml_string(&process::portable(&facade))
-            );
+            source = format!("path = {}", toml_string(&process::portable(&facade)));
             patches = checkout_patches(checkout)?;
         }
         let package = &self.package;
@@ -111,7 +108,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-{dependency}
+incular = {{ {source}, {features} }}
+
+# `TestApp` and picture tests.
+[dev-dependencies]
+incular = {{ {source}, default-features = false, features = ["testing"] }}
 
 [features]
 default = ["desktop"]

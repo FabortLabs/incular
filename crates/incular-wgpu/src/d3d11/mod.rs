@@ -51,7 +51,11 @@ struct Context {
 pub struct Device(Arc<Context>);
 pub type Queue = Device;
 
-pub(crate) fn open_device() -> Result<(Instance, Adapter, Device, Queue), RendererError> {
+/// Opens the device `WGPU_ADAPTER_NAME` or `WGPU_POWER_PREF` asks for, else
+/// WARP when the caller prefers software, else the default GPU.
+pub(crate) fn open_device(
+    prefer_software: bool,
+) -> Result<(Instance, Adapter, Device, Queue), RendererError> {
     fn create(
         adapter: Option<&IDXGIAdapter>,
         kind: D3D_DRIVER_TYPE,
@@ -152,6 +156,9 @@ pub(crate) fn open_device() -> Result<(Instance, Adapter, Device, Queue), Render
         let adapter = unsafe { factory.EnumAdapterByGpuPreference::<IDXGIAdapter>(0, preference) }
             .map_err(native_error)?;
         create(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN).map_err(native_error)?
+    } else if prefer_software && let Ok(device) = create(None, D3D_DRIVER_TYPE_WARP) {
+        software = true;
+        device
     } else {
         create(None, D3D_DRIVER_TYPE_HARDWARE)
             .or_else(|_| {

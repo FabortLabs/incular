@@ -332,7 +332,7 @@ impl WgpuRenderer {
         // table does not reach it.
         let window_slots = std::mem::replace(
             &mut self.slots,
-            SlotFrame::baking(list.slot_table(), incular_core::time::Instant::now()),
+            SlotFrame::baking(list.slot_table(), incular_core::time::now()),
         );
         let window_slot = std::mem::take(&mut self.lowering_slot);
         let batches = self.lower_commands(

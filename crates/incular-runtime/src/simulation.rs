@@ -7,7 +7,6 @@
 
 use super::{Application, WindowHandle, profiling::GpuResourceSummary};
 use incular_config::Constraints;
-use incular_core::time::Instant;
 use incular_core::{
     Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Location, Modifiers, NamedKey, Offset,
     PointerPhase, Rect,
@@ -821,6 +820,20 @@ impl SimulationKeyboard {
     }
 }
 
+/// The event a keyboard with a US layout sends for a physical key, for tests.
+#[must_use]
+pub fn simulated_key(state: KeyState, code: Code, modifiers: Modifiers) -> KeyboardEvent {
+    KeyboardEvent {
+        state,
+        key: logical_key(code),
+        code,
+        location: location_for_code(code),
+        modifiers,
+        repeat: false,
+        is_composing: false,
+    }
+}
+
 fn modifier_for_code(code: Code) -> Option<Modifiers> {
     match code {
         Code::AltLeft | Code::AltRight => Some(Modifiers::ALT),
@@ -1187,7 +1200,7 @@ impl Application {
         self.run_window_frame_at(
             window_id,
             Constraints::tight(diagnostics.logical_size),
-            Instant::now(),
+            incular_core::time::now(),
         )
         .map_err(|error| SimulationError::FrameFailed(format!("{error:?}")))?;
         // The preparation frame is not presented by this runtime-only step;
@@ -1285,6 +1298,17 @@ impl Application {
             target.bounds.center(),
             &format!("focus({label:?})"),
         )
+    }
+
+    /// Where the visible widget with this semantic label is, by the rules
+    /// a click finds one. Turns semantics on.
+    pub fn find_label(
+        &mut self,
+        window_id: WindowId,
+        label: &str,
+    ) -> Result<Rect, SimulationError> {
+        self.simulation_label_target(window_id, label)
+            .map(|target| target.bounds)
     }
 
     pub fn simulation_capture_pending(&self, window_id: WindowId) -> bool {

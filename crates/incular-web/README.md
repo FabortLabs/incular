@@ -165,8 +165,9 @@ screenshot. `--examples`, `--backends`, `--profile` and `--software`
 
 ## Updating bundled Inter
 
-Keep the original two faces and their SIL Open Font License in `fonts/`.
-After updating the faces, run `python3 crates/incular-web/fonts/pack-inter.py`
+Keep the original two faces and their SIL Open Font License in
+`crates/incular-assets/fonts/`.
+After updating the faces, run `python3 crates/incular-assets/fonts/pack-inter.py`
 from the workspace root, then repeat with `--check`. The packer shares
 identical tables without changing either face. Only the collection and
 license are included in the published crate.

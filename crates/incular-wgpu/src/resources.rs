@@ -1308,7 +1308,7 @@ impl SharedGpuContext {
     ) -> Result<Self, RendererError> {
         #[cfg(incular_d3d11)]
         {
-            let (instance, adapter, device, queue) = crate::d3d11::open_device()?;
+            let (instance, adapter, device, queue) = crate::d3d11::open_device(false)?;
             let surface = target
                 .create_surface(&instance)
                 .map_err(RendererError::Surface)?;
@@ -1487,27 +1487,36 @@ impl SharedGpuContext {
     }
 
     #[cfg(incular_d3d11)]
-    pub(crate) async fn new_headless() -> Result<Self, RendererError> {
-        let (instance, adapter, device, queue) = crate::d3d11::open_device()?;
+    pub(crate) async fn new_headless(prefer_software: bool) -> Result<Self, RendererError> {
+        let (instance, adapter, device, queue) = crate::d3d11::open_device(prefer_software)?;
         Ok(Self::from_device(instance, adapter, device, queue))
     }
 
-    /// A GPU context for offscreen recording without a native display surface.
+    /// A GPU context for offscreen recording without a native display surface,
+    /// on the system's software renderer if it is preferred and there is one.
     #[cfg(not(incular_d3d11))]
-    pub(crate) async fn new_headless() -> Result<Self, RendererError> {
+    pub(crate) async fn new_headless(prefer_software: bool) -> Result<Self, RendererError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
         crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
         let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
         let instance = wgpu::Instance::new(descriptor);
-        let power_preference = wgpu::PowerPreference::from_env().unwrap_or_default();
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference,
-                ..Default::default()
-            })
-            .await
-            .map_err(RendererError::Adapter)?;
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::from_env().unwrap_or_default(),
+            force_fallback_adapter: prefer_software,
+            ..Default::default()
+        };
+        let mut adapter = instance.request_adapter(&options).await;
+        if prefer_software && adapter.is_err() {
+            // Apple's systems have no software renderer.
+            adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    force_fallback_adapter: false,
+                    ..options
+                })
+                .await;
+        }
+        let adapter = adapter.map_err(RendererError::Adapter)?;
         let (device, queue) = Self::request_device(&adapter, indirect).await?;
         Ok(Self::from_device(instance, adapter, device, queue))
     }
