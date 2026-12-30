@@ -131,6 +131,7 @@ incular-controls = { workspace = true, optional = true }
 incular-material = { workspace = true, optional = true }
 incular-gestures = { workspace = true }
 incular-layout = { workspace = true }
+incular-macros = { workspace = true }
 incular-navigation = { workspace = true }
 incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
