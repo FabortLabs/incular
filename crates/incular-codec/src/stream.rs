@@ -36,6 +36,15 @@ macro_rules! codec_stream {
                     .await
                     .transpose()
             }
+
+            /// Takes no more input, and lets go of the stream it came from. What
+            /// went in still comes out, before the `None`.
+            ///
+            /// This is how to stop without losing the last moments. Dropping it
+            /// throws them away.
+            pub fn finish(&mut self) {
+                self.pipe.finish();
+            }
         }
 
         impl ::futures_core::Stream for $name {

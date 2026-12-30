@@ -2,6 +2,7 @@
 
 use crate::{
     AudioBuffer, AudioCodec, Codec, Packet,
+    picture::{Nv12, encoded_size, write_nv12},
     pipe::BoxedEngine,
     port::{Engine, Outlet},
     request::{CodecRequest, Kind, fake},
@@ -11,7 +12,7 @@ use incular_platform::{
     PhysicalSize,
     device::{DeviceError, DeviceReply, FakeHost},
 };
-use incular_video::{RgbLayout, VideoFrame};
+use incular_video::{FramePixels, RgbLayout, VideoFrame, YuvColor, YuvLayout};
 use std::{
     fmt,
     future::Future as _,
@@ -21,7 +22,7 @@ use std::{
 
 /// The only codecs there are until it is dropped, for tests that must run alike
 /// on every computer. They compress nothing: a frame or a sound comes back
-/// exactly as it went in, and every frame is a key frame if it was asked to be
+/// exactly as it went in unless it has to be scaled, and every frame is a key frame if it was asked to be
 /// one.
 ///
 /// ```
@@ -106,7 +107,11 @@ impl TestCodecs {
                     }
                     kind if !has => CodecRequest(kind).fail(DeviceError::Unsupported),
                     Kind::DecodeVideo(_, outlet, reply) => open(reply, outlet, decode_frame),
-                    Kind::EncodeVideo(_, outlet, reply) => open(reply, outlet, encode_frame),
+                    Kind::EncodeVideo(video, outlet, reply) => {
+                        open(reply, outlet, move |picture| {
+                            encode_frame(picture, video.size)
+                        });
+                    }
                     Kind::DecodeAudio(_, outlet, reply) => open(reply, outlet, decode_sound),
                     Kind::EncodeAudio(_, outlet, reply) => open(reply, outlet, encode_sound),
                 }
@@ -132,17 +137,20 @@ const fn is_only_decoded(codec: Codec) -> bool {
     matches!(codec, Codec::Audio(AudioCodec::Mp3 | AudioCodec::Flac))
 }
 
+type Convert<I, O> = Box<dyn Fn(&I) -> Option<O> + Send>;
+
 /// Turns each input into an output at once.
 struct Converter<I, O> {
     outlet: Outlet<O>,
-    convert: fn(&I) -> Option<O>,
+    convert: Convert<I, O>,
 }
 
 fn open<I: 'static, O: Send + 'static>(
     reply: DeviceReply<BoxedEngine<I>>,
     outlet: Outlet<O>,
-    convert: fn(&I) -> Option<O>,
+    convert: impl Fn(&I) -> Option<O> + Send + 'static,
 ) {
+    let convert = Box::new(convert);
     reply.send(Ok(Box::new(Converter { outlet, convert })));
 }
 
@@ -164,12 +172,38 @@ impl<I, O: Send> Engine<I> for Converter<I, O> {
     }
 }
 
-fn encode_frame(picture: &Picture) -> Option<Packet> {
-    let frame = &picture.frame;
+fn scaled(frame: &VideoFrame, size: PhysicalSize) -> Option<VideoFrame> {
+    let color = YuvColor::default();
+    let (stride, rows) = (size.width as usize, size.height as usize);
+    let mut samples = vec![0; stride * rows / 2 * 3];
+    let (luma, chroma) = samples.split_at_mut(stride * rows);
+    let to = Nv12 {
+        luma,
+        chroma,
+        stride,
+        size,
+        color,
+    };
+    write_nv12(frame, &read(frame)?, to);
+    let frame = VideoFrame::from_yuv(YuvLayout::Nv12, size, samples).ok()?;
+    Some(frame.with_color(color))
+}
+
+fn read(frame: &VideoFrame) -> Option<FramePixels> {
     // Every frame is there already, or it can never be read.
     let mut context = Context::from_waker(Waker::noop());
     let Poll::Ready(Ok(pixels)) = pin!(frame.read()).poll(&mut context) else {
         return None;
+    };
+    Some(pixels)
+}
+
+fn encode_frame(picture: &Picture, size: PhysicalSize) -> Option<Packet> {
+    let frame = &picture.frame;
+    let pixels = if encoded_size(frame) == Some(size) {
+        read(frame)?
+    } else {
+        read(&scaled(frame, size)?)?
     };
     let size = pixels.size();
     let data = TestPacket {

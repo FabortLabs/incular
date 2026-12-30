@@ -115,14 +115,16 @@ pub struct CodecCapabilities {
 }
 
 /// Whether the system can decode `codec`, a [`VideoCodec`] or an
-/// [`AudioCodec`].
+/// [`AudioCodec`], for a usual size and sample rate. A very large video, or an
+/// unusual profile, may still end with [`DeviceError::Unsupported`].
 pub fn can_decode(codec: impl Into<Codec>) -> DeviceFuture<bool> {
     installed();
     HOST.ask(|reply| CodecRequest(Kind::CanDecode(codec.into(), reply)))
 }
 
 /// Whether the system can encode `codec`, a [`VideoCodec`] or an
-/// [`AudioCodec`].
+/// [`AudioCodec`], for a usual size and sample rate. A very large video, or an
+/// unusual sample rate, may still end with [`DeviceError::Unsupported`].
 pub fn can_encode(codec: impl Into<Codec>) -> DeviceFuture<bool> {
     installed();
     HOST.ask(|reply| CodecRequest(Kind::CanEncode(codec.into(), reply)))

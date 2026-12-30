@@ -10,14 +10,14 @@ use super::{
 use crate::{
     Packet, VideoCodec,
     bitstream::sequence,
-    picture::{encoded_color, encoded_size, write_nv12},
+    picture::{Nv12, encoded_color, write_nv12},
     port::Outlet,
     video::{DecodedVideo, EncodedVideo, Picture},
     worker::Work,
 };
 use incular_platform::{PhysicalSize, device::DeviceError};
 use incular_video::{
-    FramePixels, FramePlanes, FrameQueue, PixelPlane, VideoFrame, YuvMatrix, YuvRange,
+    FramePixels, FramePlanes, FrameQueue, PixelPlane, VideoFrame, YuvColor, YuvMatrix, YuvRange,
 };
 use ndk::media::media_format::MediaFormat;
 use std::{
@@ -251,6 +251,8 @@ pub(super) fn encode(video: &EncodedVideo, outlet: Outlet<Packet>) -> Result<Enc
     };
     Ok(Encoder {
         runner: Runner::new(codec, packets),
+        size: video.size,
+        color,
         last: None,
         holds_back: false,
     })
@@ -258,6 +260,9 @@ pub(super) fn encode(video: &EncodedVideo, outlet: Outlet<Packet>) -> Result<Enc
 
 pub(super) struct Encoder {
     runner: Runner<Packets>,
+    size: PhysicalSize,
+    /// Of the first picture.
+    color: YuvColor,
     /// The time of the last picture, as the codec has it.
     last: Option<u64>,
     /// The encoder keeps pictures until others follow.
@@ -271,12 +276,12 @@ impl Work<Picture> for Encoder {
             self.prepare_key_frame()?;
         }
         let pixels = read(&frame)?;
-        let last = self.last;
+        let (last, size, color) = (self.last, self.size, self.color);
         let mut time = 0;
         self.runner.feed(|packets, codec, buffer| {
-            let size = draw(&frame, &pixels, codec, buffer)?;
+            let used = draw(&frame, &pixels, (size, color), codec, buffer)?;
             time = packets.travelers.add_later(frame.timestamp(), is_key, last);
-            Ok(Filled { size, time })
+            Ok(Filled { size: used, time })
         })?;
         self.last = Some(time);
         Ok(())
@@ -310,11 +315,11 @@ impl Encoder {
 fn draw(
     frame: &VideoFrame,
     pixels: &FramePixels,
+    (size, color): (PhysicalSize, YuvColor),
     codec: &MediaCodec,
     buffer: &mut [u8],
 ) -> Result<usize, DeviceError> {
     let too_small = || crate::failure("the buffer of the encoder is too small");
-    let size = encoded_size(frame).ok_or_else(too_small)?;
     let (width, height) = (size.width as usize, size.height as usize);
     let (stride, rows) = codec
         .input_format()
@@ -337,7 +342,14 @@ fn draw(
         return Err(too_small());
     }
     let (luma, chroma) = buffer.split_at_mut(stride * rows);
-    write_nv12(frame, pixels, luma, chroma, stride);
+    let to = Nv12 {
+        luma,
+        chroma,
+        stride,
+        size,
+        color,
+    };
+    write_nv12(frame, pixels, to);
     Ok(buffer.len().min(stride * rows + stride * rows / 2))
 }
 

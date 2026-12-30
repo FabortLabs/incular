@@ -1,7 +1,8 @@
 use crate::{
     AudioCodec, AudioFormat,
-    sound::{Sound, opus_head, with_adts, without_adts},
+    sound::{Sound, opus_head, with_adts},
 };
+use incular_platform::device::DeviceError;
 use proptest::prelude::*;
 
 /// How an ADTS file of `ffmpeg` starts: 44100 samples a second, two channels.
@@ -12,6 +13,11 @@ const FLAC: [u8; 42] = [
     0x05, 0x08, 0x0a, 0xc4, 0x42, 0xf0, 0x00, 0x00, 0x33, 0xae, 0x36, 0x56, 0x7c, 0x61, 0x37, 0xe8,
     0xd5, 0x78, 0xc4, 0x31, 0xed, 0x19, 0x1f, 0xd8, 0x5f, 0xf5,
 ];
+
+fn without_adts(packet: &[u8]) -> Result<Vec<&[u8]>, DeviceError> {
+    let pieces = Sound::without_adts(packet)?;
+    Ok(pieces.into_iter().map(|(_, piece)| piece).collect())
+}
 
 fn traits(format: AudioFormat, packet: &[u8]) -> Option<(u32, u16)> {
     let sound = Sound::new(&format, packet).ok()?;

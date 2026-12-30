@@ -2,7 +2,7 @@
 //! the CPU for those that the browser has itself.
 
 use super::js::{self, object};
-use crate::picture::{encoded_color, write_nv12};
+use crate::picture::{Nv12, encoded_color, encoded_size, placed, write_nv12};
 use incular_platform::{PhysicalSize, device::DeviceError};
 use incular_video::{FramePixels, Rotation, VideoFrame, YuvColor, YuvMatrix, YuvRange};
 use js_sys::{Array, Uint8Array};
@@ -29,7 +29,9 @@ impl Drop for Ready {
 pub(super) struct Input {
     /// What the encoder gets.
     size: PhysicalSize,
-    /// For frames that have to be turned.
+    /// Of the first frame in CPU memory.
+    color: Option<YuvColor>,
+    /// For frames that have to be turned or scaled.
     canvas: Option<(OffscreenCanvas, OffscreenCanvasRenderingContext2d)>,
     /// For frames in CPU memory.
     pixels: Vec<u8>,
@@ -39,6 +41,7 @@ impl Input {
     pub(super) const fn new(size: PhysicalSize) -> Self {
         Self {
             size,
+            color: None,
             canvas: None,
             pixels: Vec::new(),
         }
@@ -67,10 +70,11 @@ impl Input {
 
     fn cut(&self, frame: &VideoFrame, stored: &web_sys::VideoFrame) -> Cut {
         // New browsers have frames that carry a rotation or a flip.
-        let is_turned = frame.rotation() != Rotation::None
+        let is_changed = frame.rotation() != Rotation::None
+            || encoded_size(frame) != Some(self.size)
             || js::number(stored, "rotation") != 0.
             || js::get(stored, "flip").is_truthy();
-        let Some(visible) = stored.visible_rect().filter(|_| !is_turned) else {
+        let Some(visible) = stored.visible_rect().filter(|_| !is_changed) else {
             return Cut::Redraw;
         };
         let shown = (stored.display_width(), stored.display_height());
@@ -108,12 +112,31 @@ impl Input {
         };
         let (left, top, area) = frame.crop();
         let [width, height] = [area.width, area.height].map(f64::from);
-        match frame.rotation() {
-            Rotation::None => context.set_transform(1., 0., 0., 1., 0., 0.)?,
-            Rotation::Quarter => context.set_transform(0., 1., -1., 0., height, 0.)?,
-            Rotation::Half => context.set_transform(-1., 0., 0., -1., width, height)?,
-            Rotation::ThreeQuarters => context.set_transform(0., -1., 1., 0., 0., width)?,
+        let seen = encoded_size(frame).unwrap_or(self.size);
+        let place = placed(seen, self.size);
+        if place.size != self.size {
+            // What the frame before left there. Without alpha, clear is black.
+            let [width, height] = [self.size.width, self.size.height].map(f64::from);
+            context.set_transform(1., 0., 0., 1., 0., 0.)?;
+            context.clear_rect(0., 0., width, height);
         }
+        let across = f64::from(place.size.width) / f64::from(seen.width);
+        let down = f64::from(place.size.height) / f64::from(seen.height);
+        // The upright picture, as the columns of a matrix.
+        let [a, b, c, d, e, f] = match frame.rotation() {
+            Rotation::None => [1., 0., 0., 1., 0., 0.],
+            Rotation::Quarter => [0., 1., -1., 0., height, 0.],
+            Rotation::Half => [-1., 0., 0., -1., width, height],
+            Rotation::ThreeQuarters => [0., -1., 1., 0., 0., width],
+        };
+        context.set_transform(
+            a * across,
+            b * down,
+            c * across,
+            d * down,
+            e * across + f64::from(place.left),
+            f * down + f64::from(place.top),
+        )?;
         context.draw_image_with_video_frame_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
             stored,
             left.into(),
@@ -137,14 +160,22 @@ impl Input {
         let (stride, rows) = (width as usize, height as usize);
         self.pixels.resize(stride * rows / 2 * 3, 0);
         let (luma, chroma) = self.pixels.split_at_mut(stride * rows);
-        write_nv12(frame, &pixels, luma, chroma, stride);
+        let color = *self.color.get_or_insert_with(|| encoded_color(&pixels));
+        let to = Nv12 {
+            luma,
+            chroma,
+            stride,
+            size: self.size,
+            color,
+        };
+        write_nv12(frame, &pixels, to);
         let data = Uint8Array::from(&*self.pixels);
         let init: VideoFrameBufferInit = object([
             ("format", "NV12".into()),
             ("codedWidth", width.into()),
             ("codedHeight", height.into()),
             ("timestamp", time.into()),
-            ("colorSpace", color_space(encoded_color(&pixels))),
+            ("colorSpace", color_space(color)),
             // Spares a second copy.
             ("transfer", Array::of1(&data.buffer()).into()),
         ])

@@ -48,6 +48,27 @@ impl Drop for Probe {
 /// Each ten has an engine of its own. Numbers above 90 cannot be prepared.
 struct Tens(Arc<Bench>, Option<u32>);
 
+/// Goes on after damage, with whatever comes next.
+struct Tough(Tens);
+
+impl Plan<u32, u32> for Tough {
+    fn prepare(&mut self, input: u32, ready: &mut VecDeque<u32>) -> Result<(), DeviceError> {
+        self.0.prepare(input, ready)
+    }
+
+    fn is_other(&self, next: &u32) -> bool {
+        self.0.is_other(next)
+    }
+
+    fn open(&mut self, first: &u32, outlet: Outlet<u32>) -> DeviceFuture<BoxedEngine<u32>> {
+        self.0.open(first, outlet)
+    }
+
+    fn recover(&mut self, _ready: &mut VecDeque<u32>) -> bool {
+        true
+    }
+}
+
 impl Plan<u32, u32> for Tens {
     fn prepare(&mut self, input: u32, ready: &mut VecDeque<u32>) -> Result<(), DeviceError> {
         if input > 90 {
@@ -230,8 +251,80 @@ fn whatever_goes_wrong_comes_out_once() {
 
     // An input makes no sense.
     let mut test = Test::new([1, 99, 2]);
+    assert_eq!(test.poll(), PENDING);
+    // What came before it still comes out.
+    assert_eq!(test.got(0), [1, 0]);
+    test.outlet(0).send(1);
+    assert_eq!(test.poll(), output(100));
+    test.outlet(0).finish();
     assert_eq!(test.poll(), failed(DeviceError::Unavailable));
     assert_eq!(test.dropped(), 1);
+    assert_eq!(test.poll(), Poll::Ready(None));
+}
+
+impl Test {
+    fn tough(inputs: impl IntoIterator<Item = u32>) -> Self {
+        let mut test = Self::new([]);
+        let inputs: Vec<u32> = inputs.into_iter().collect();
+        let plan = Tough(Tens(test.bench.clone(), None));
+        test.pipe = Pipe::new(input(from_iter(inputs)), plan);
+        test
+    }
+}
+
+#[test]
+fn damage_ends_nothing() {
+    let mut test = Test::tough([1, 99, 2, 3, 4, 5]);
+    assert_eq!(test.poll(), PENDING);
+    assert_eq!(test.got(0), [1, 2, 3]);
+    assert_eq!(test.pipe.lost(), 1);
+    test.outlet(0).send(1);
+    test.outlet(0).fail(DeviceError::Busy);
+    assert_eq!(test.poll(), output(1));
+    // Another engine goes on, and may break down too.
+    assert_eq!(test.poll(), PENDING);
+    assert_eq!((test.pipe.lost(), test.dropped()), (2, 1));
+    assert_eq!(test.got(1), [4, 5, 0]);
+    test.outlet(1).fail(DeviceError::Busy);
+    assert_eq!(test.poll(), Poll::Ready(None));
+    assert_eq!(test.pipe.lost(), 3);
+}
+
+#[test]
+fn a_codec_that_never_works_is_an_error() {
+    // Not one output: it is the format, and no damage.
+    let mut test = Test::tough(1..90);
+    assert_eq!(test.poll(), PENDING);
+    test.outlet(0).fail(DeviceError::Busy);
+    assert_eq!(test.poll(), failed(DeviceError::Busy));
+    assert_eq!(test.pipe.lost(), 0);
+    let mut test = Test::tough([99, 1]);
+    assert_eq!(test.poll(), failed(DeviceError::Unavailable));
+
+    // It worked once.
+    let mut test = Test::tough(1..90);
+    assert_eq!(test.poll(), PENDING);
+    test.outlet(0).send(1);
+    assert_eq!(test.poll(), output(1));
+    for engine in 0..3 {
+        test.outlet(engine).fail(DeviceError::Busy);
+        assert_eq!(test.poll(), PENDING);
+    }
+    test.outlet(3).fail(DeviceError::Busy);
+    assert_eq!(test.poll(), failed(DeviceError::Busy));
+}
+
+#[test]
+fn what_went_in_comes_out_after_a_stop() {
+    let mut test = Test::new(1..10);
+    assert_eq!(test.poll(), PENDING);
+    test.pipe.finish();
+    test.outlet(0).taken();
+    assert_eq!(test.poll(), PENDING);
+    assert_eq!(test.got(0), [1, 2, 3, 0]);
+    test.outlet(0).send(3);
+    test.outlet(0).finish();
+    assert_eq!(test.poll(), output(300));
     assert_eq!(test.poll(), Poll::Ready(None));
 }
 

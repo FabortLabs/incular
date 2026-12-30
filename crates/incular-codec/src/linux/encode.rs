@@ -11,7 +11,7 @@ use crate::{
     audio::EncodedAudio,
     bitstream::sequence,
     failure,
-    picture::{encoded_color, write_nv12},
+    picture::{Nv12, encoded_color, write_nv12},
     port::Outlet,
     video::{EncodedVideo, Picture},
     worker::Work,
@@ -256,6 +256,8 @@ impl Drop for Pooled {
 pub(super) struct VideoEncoding {
     codec: Codec<Packet>,
     size: PhysicalSize,
+    /// Of the first frame.
+    color: YuvColor,
     duration: u64,
     pool: Pool,
 }
@@ -277,14 +279,15 @@ impl VideoEncoding {
             .map(|encoder| encoder.recipe(("videoconvert", &after), video.bitrate));
         let codec = video.codec;
         let PhysicalSize { width, height } = video.size;
-        let color = colorimetry(encoded_color(&pixels(&video.first)?));
+        let color = encoded_color(&pixels(&video.first)?);
         let rate = video.frame_rate;
         let job = Job {
             gst,
             outlet,
             input_caps: format!(
                 "video/x-raw,format=NV12,width={width},height={height},framerate={rate}/1,\
-                 pixel-aspect-ratio=1/1,interlace-mode=progressive,colorimetry={color}"
+                 pixel-aspect-ratio=1/1,interlace-mode=progressive,colorimetry={}",
+                colorimetry(color)
             ),
             output_caps,
             convert: Arc::new(move |sample, _| video_packet(codec, sample).map(Some)),
@@ -292,6 +295,7 @@ impl VideoEncoding {
         Ok(Self {
             codec: Codec::open(job, recipes.collect())?,
             size: video.size,
+            color,
             duration: 1_000_000_000 / u64::from(rate),
             pool: Pool::default(),
         })
@@ -327,7 +331,14 @@ impl Work<Picture> for VideoEncoding {
         let stride = width.next_multiple_of(4);
         let mut memory = self.pool.take(stride * height * 3 / 2);
         let (luma, chroma) = memory.memory.split_at_mut(stride * height);
-        write_nv12(&frame, &pixels(&frame)?, luma, chroma, stride);
+        let to = Nv12 {
+            luma,
+            chroma,
+            stride,
+            size: self.size,
+            color: self.color,
+        };
+        write_nv12(&frame, &pixels(&frame)?, to);
         let time = nanoseconds(frame.timestamp());
         // Its producer may need the frame back.
         drop(frame);

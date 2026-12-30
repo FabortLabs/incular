@@ -257,16 +257,20 @@ impl Decoder {
         Ok(())
     }
 
+    /// The type of the first unit with a picture. `None` if this is not H.265.
+    fn picture_kind(&self, packet: &Packet) -> Option<u8> {
+        if self.codec != VideoCodec::H265 {
+            return None;
+        }
+        units(packet.data())
+            .map(|unit| unit[0] >> 1 & 0x3f)
+            .find(|kind| *kind < 32)
+    }
+
     /// H.265 may have pictures after a key frame that are shown before it and
     /// refer to what was before it. Nobody can decode them at the start.
     fn is_undecodable(&mut self, packet: &Packet) -> bool {
-        if self.codec != VideoCodec::H265 {
-            return false;
-        }
-        let kind = units(packet.data())
-            .map(|unit| unit[0] >> 1 & 0x3f)
-            .find(|kind| *kind < 32);
-        match kind {
+        match self.picture_kind(packet) {
             // Where two videos were joined.
             Some(16..=18) => self.skips_leading = true,
             Some(19..=21) => self.skips_leading &= self.is_fresh,
@@ -279,8 +283,19 @@ impl Decoder {
     fn decode(&mut self, packet: &Packet) -> Result<(), DeviceError> {
         if packet.is_key() {
             self.renew_format(packet.data())?;
-            if self.codec != VideoCodec::H265 {
-                // Nothing comes before it any more.
+            // Of H.265, only IDR pictures end what was before them. If another
+            // is earlier than that, the video starts again.
+            let is_end = match self.picture_kind(packet) {
+                Some(kind) => {
+                    matches!(kind, 19 | 20)
+                        || self
+                            .held
+                            .last()
+                            .is_some_and(|held| packet.timestamp() < held.timestamp())
+                }
+                None => true,
+            };
+            if is_end {
                 self.show_held(0);
             }
         } else if self.is_fresh {
@@ -296,11 +311,15 @@ impl Decoder {
         // iOS takes the decoder away while the app is in the background. A new
         // one needs a key frame.
         if status == kVTInvalidSessionErr {
-            self.open_session()?;
-            if !packet.is_key() {
+            // That may fail until the app is back in front.
+            if self.open_session().is_err() || !packet.is_key() {
+                self.is_fresh = true;
                 return Ok(());
             }
             status = self.try_decode(&sample);
+            if status == kVTInvalidSessionErr {
+                return Ok(());
+            }
         }
         check(status, "the video cannot be decoded")?;
         self.is_fresh = false;

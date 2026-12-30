@@ -201,13 +201,121 @@ fn the_size_may_change() {
     let _codecs = TestCodecs::new();
     let small = [gray(1, (4, 2), 0), gray(2, (4, 2), 10)];
     let large = [gray(3, (6, 4), 20), gray(4, (6, 4), 30)];
-    let packets = encode(VideoCodec::Vp8, [small, large].concat());
+    let packets = [
+        encode(VideoCodec::Vp8, small.to_vec()),
+        encode(VideoCodec::Vp8, large.to_vec()),
+    ]
+    .concat();
     assert_eq!(keys(&packets), [true, false, true, false]);
     let mut frames = codec::decode_video(VideoCodec::Vp8, codec::from_iter(packets));
     for (width, height) in [(4, 2), (4, 2), (6, 4), (6, 4)] {
         let frame = block_on(frames.try_next()).unwrap().unwrap();
         assert_eq!(frame.size(), PhysicalSize::new(width, height));
     }
+}
+
+#[test]
+fn a_video_keeps_its_size() {
+    let _codecs = TestCodecs::new();
+    let sizes = |options, frames: Vec<VideoFrame>| {
+        let packets = encode(options, frames);
+        let is_key = keys(&packets);
+        let mut frames = codec::decode_video(VideoCodec::H264, codec::from_iter(packets));
+        let sizes: Vec<(u32, u32)> = std::iter::from_fn(|| block_on(frames.try_next()).unwrap())
+            .map(|frame| (frame.size().width, frame.size().height))
+            .collect();
+        (sizes, is_key)
+    };
+    // A camera that zooms.
+    let options = VideoOptions::new(VideoCodec::H264);
+    let zoomed = [(64, 32), (60, 30), (33, 17)].map(|size| gray(200, size, 0));
+    let (all, is_key) = sizes(options.clone(), zoomed.to_vec());
+    assert_eq!(all, [(64, 32); 3]);
+    assert_eq!(is_key, [true, false, false]);
+    let (all, _) = sizes(options.clone().size(21, 11), zoomed.to_vec());
+    assert_eq!(all, [(20, 10); 3]);
+    let mut nothing = codec::encode_video(options.size(1, 9), codec::from_iter(zoomed));
+    assert!(block_on(nothing.try_next()).is_err());
+
+    // It fits in the middle.
+    let frames = vec![gray(0, (16, 8), 0), gray(255, (8, 8), 1)];
+    let packets = codec::encode_video(VideoCodec::H264, codec::from_iter(frames));
+    let mut frames = codec::decode_video(VideoCodec::H264, packets);
+    next_gray(&mut frames);
+    let frame = block_on(frames.try_next()).unwrap().unwrap();
+    let rgba = block_on(frame.read()).unwrap().to_rgba();
+    assert_eq!((rgba[0], rgba[8 * 4], rgba[15 * 4]), (0, 255, 0));
+}
+
+#[test]
+fn a_damaged_packet_costs_some_frames() {
+    let _codecs = TestCodecs::new();
+    let mut packets = encode(VideoCodec::H264, film(9));
+    let noise = |time| Packet::new([1, 2, 3], Duration::from_millis(time));
+    packets[2] = noise(1_000);
+    let mut frames = codec::decode_video(VideoCodec::H264, codec::from_iter(packets));
+    let grays = std::iter::from_fn(|| next_gray(&mut frames));
+    // The next key frame is the fifth. Those in the codec with it may go too.
+    let grays: Vec<u8> = grays.collect();
+    assert!(grays.starts_with(&[0, 1]) && grays.ends_with(&[8]), "{grays:?}");
+    assert!(!grays.contains(&2) && !grays.contains(&3), "{grays:?}");
+    assert_eq!(frames.lost(), 1);
+
+    let sound = AudioBuffer::new([0.5; 960], 48_000, 1).unwrap();
+    let mut packets = codec::encode_audio(AudioCodec::Aac, codec::from_iter([sound]));
+    let good = block_on(packets.try_next()).unwrap().unwrap();
+    let packets = [good.clone(), noise(20), good.clone(), good];
+    let mut sounds = codec::decode_audio(AudioCodec::Aac, codec::from_iter(packets));
+    let count = std::iter::from_fn(|| block_on(sounds.try_next()).unwrap()).count();
+    assert_eq!((count, sounds.lost()), (3, 1));
+}
+
+#[test]
+fn a_recording_ends_with_its_last_frame() {
+    let _codecs = TestCodecs::new();
+    let (frames, taken) = Counted::new(film(100));
+    let mut packets = codec::encode_video(VideoCodec::H264, frames);
+    assert!(block_on(packets.try_next()).unwrap().is_some());
+    packets.finish();
+    assert_eq!(Arc::strong_count(&taken), 1);
+    let rest = std::iter::from_fn(|| block_on(packets.try_next()).unwrap()).count();
+    assert_eq!(rest + 1, taken.load(Ordering::Relaxed));
+}
+
+#[test]
+fn a_muted_microphone_leaves_a_gap() {
+    let _codecs = TestCodecs::new();
+    let sound = |time| {
+        let buffer = AudioBuffer::new([0.5; 480], 48_000, 1).unwrap();
+        buffer.with_timestamp(Duration::from_millis(time))
+    };
+    let heard = |times: &[u64]| {
+        let sounds: Vec<AudioBuffer> = times.iter().map(|time| sound(*time)).collect();
+        let packets = codec::encode_audio(AudioCodec::Opus, codec::from_iter(sounds));
+        let mut sounds = codec::decode_audio(AudioCodec::Opus, packets);
+        std::iter::from_fn(|| block_on(sounds.try_next()).unwrap())
+            .map(|sound| {
+                let is_loud = sound.samples()[0] > 0.;
+                let [time, length] = [sound.timestamp(), sound.duration()];
+                (time.as_millis(), length.as_millis(), is_loud)
+            })
+            .collect::<Vec<_>>()
+    };
+    let loud = |time| (time, 10, true);
+    // Small ones are only the clock, and so are times that stand still.
+    assert_eq!(heard(&[0, 40, 0]), [loud(0), loud(40), loud(0)]);
+    assert_eq!(
+        heard(&[0, 10, 520, 530]),
+        [
+            loud(0),
+            loud(10),
+            (20, 500, false),
+            loud(520),
+            loud(530)
+        ]
+    );
+    // Nobody wants an hour of silence.
+    assert_eq!(heard(&[0, 3_600_000]), [loud(0), loud(3_600_000)]);
 }
 
 #[test]

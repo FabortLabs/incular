@@ -35,10 +35,11 @@ impl Sound {
         let description = format.description.as_deref();
         let read = match (codec, description) {
             (AudioCodec::Aac, Some(config)) => aac(config).map(|traits| (traits, config.to_vec())),
-            (AudioCodec::Aac, None) => Adts::read(packet).map(|header| {
-                let config = aac_config(header.kind, header.rate, header.channels);
-                (header.traits(), config.to_vec())
-            }),
+            (AudioCodec::Aac, None) => {
+                return Adts::read(packet)
+                    .map(|header| header.sound())
+                    .ok_or_else(no_adts);
+            }
             (AudioCodec::Opus, Some(head)) => (head.starts_with(b"OpusHead") && head.len() >= 19)
                 .then(|| ((48_000, head[9].into()), head.to_vec())),
             (AudioCodec::Opus, None) => packet.first().map(|first| {
@@ -61,6 +62,23 @@ impl Sound {
             description: (!description.is_empty()).then_some(description),
         })
     }
+
+    /// The pieces of AAC in a packet without their ADTS headers, and what these
+    /// say.
+    pub(crate) fn without_adts(packet: &[u8]) -> Result<Vec<(Self, &[u8])>, DeviceError> {
+        let mut rest = packet;
+        let mut pieces = Vec::with_capacity(1);
+        while !rest.is_empty() {
+            let header = Adts::read(rest).ok_or_else(no_adts)?;
+            pieces.push((header.sound(), &rest[header.header..header.length]));
+            rest = &rest[header.length..];
+        }
+        Ok(pieces)
+    }
+}
+
+fn no_adts() -> DeviceError {
+    crate::failure("the AAC has neither a description nor ADTS headers")
 }
 
 /// The start of an `AudioSpecificConfig`.
@@ -129,25 +147,14 @@ impl Adts {
         is_valid.then_some(read)
     }
 
-    fn traits(&self) -> (u32, u16) {
-        (
-            AAC_RATES[usize::from(self.rate)],
-            aac_channels(self.channels),
-        )
+    fn sound(&self) -> Sound {
+        Sound {
+            codec: AudioCodec::Aac,
+            sample_rate: AAC_RATES[usize::from(self.rate)],
+            channels: aac_channels(self.channels),
+            description: Some(aac_config(self.kind, self.rate, self.channels).to_vec()),
+        }
     }
-}
-
-/// The pieces of AAC in a packet, without their ADTS headers.
-pub(crate) fn without_adts(packet: &[u8]) -> Result<Vec<&[u8]>, DeviceError> {
-    let mut rest = packet;
-    let mut pieces = Vec::with_capacity(1);
-    while !rest.is_empty() {
-        let header = Adts::read(rest)
-            .ok_or_else(|| crate::failure("the AAC has neither a description nor ADTS headers"))?;
-        pieces.push(&rest[header.header..header.length]);
-        rest = &rest[header.length..];
-    }
-    Ok(pieces)
 }
 
 /// AAC-LC with an ADTS header in front. `None` if the header has no place for

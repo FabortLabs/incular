@@ -1,5 +1,6 @@
 //! What a stream is compressed with, and how an encoder should do it.
 
+use incular_platform::PhysicalSize;
 use std::time::Duration;
 
 /// How video is compressed.
@@ -125,6 +126,7 @@ impl From<AudioCodec> for AudioFormat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoOptions {
     pub(crate) codec: VideoCodec,
+    pub(crate) size: Option<PhysicalSize>,
     pub(crate) bitrate: Option<u32>,
     pub(crate) frame_rate: u32,
     pub(crate) key_frame_interval: Duration,
@@ -135,13 +137,23 @@ impl VideoOptions {
     pub const fn new(codec: VideoCodec) -> Self {
         Self {
             codec,
+            size: None,
             bitrate: None,
             frame_rate: 30,
             key_frame_interval: Duration::from_secs(2),
         }
     }
 
-    /// The bits a second to aim for. The default suits the size of the frames.
+    /// The width and height of the video in pixels: those of the first frame by
+    /// default. Frames of another size are scaled to fit. An odd last row or
+    /// column is cut off.
+    #[must_use]
+    pub const fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = Some(PhysicalSize::new(width, height));
+        self
+    }
+
+    /// The bits a second to aim for. The default suits the size of the video.
     #[must_use]
     pub const fn bitrate(mut self, bits: u32) -> Self {
         self.bitrate = Some(bits);

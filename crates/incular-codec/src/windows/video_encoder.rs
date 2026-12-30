@@ -8,7 +8,7 @@ use super::{
 use crate::{
     Packet, VideoCodec,
     bitstream::{is_parameter_set, units},
-    picture::{encoded_color, write_nv12},
+    picture::{Nv12, encoded_color, write_nv12},
     port::Outlet,
     video::{EncodedVideo, Picture},
 };
@@ -223,7 +223,8 @@ impl Client for Encoder {
         /// Enough for every GPU.
         const ALIGNMENT: u32 = 64;
         let pixels = pixels(&picture.frame)?;
-        let PhysicalSize { width, height } = self.target.size;
+        let Target { size, color, .. } = self.target;
+        let PhysicalSize { width, height } = size;
         let (stride, luma) = (width as usize, width as usize * height as usize);
         let duration = Duration::from_secs(1) / self.target.frame_rate;
         if picture.is_key
@@ -233,7 +234,14 @@ impl Client for Encoder {
         }
         sample::filled(luma / 2 * 3, ALIGNMENT, |bytes| {
             let (luma, chroma) = bytes.split_at_mut(luma);
-            write_nv12(&picture.frame, &pixels, luma, chroma, stride);
+            let to = Nv12 {
+                luma,
+                chroma,
+                stride,
+                size,
+                color,
+            };
+            write_nv12(&picture.frame, &pixels, to);
         })
         .and_then(|sample| {
             self.times

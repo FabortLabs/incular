@@ -1,4 +1,4 @@
-use crate::picture::{encoded_color, encoded_size, write_nv12};
+use crate::picture::{Area, Nv12, encoded_color, encoded_size, placed, write_nv12};
 use incular_platform::PhysicalSize;
 use incular_video::{
     FramePlanes, PixelLayout, PixelPlane, RgbLayout, Rotation, VideoFrame, YuvColor, YuvLayout,
@@ -109,19 +109,35 @@ fn picture(layout: PixelLayout, size: PhysicalSize, padding: usize) -> VideoFram
 /// What an encoder would get, as a frame, from memory with `padding` after each
 /// row that must stay as it is.
 fn encoded(frame: &VideoFrame, padding: usize) -> VideoFrame {
-    let size = encoded_size(frame).unwrap();
+    let color = encoded_color(&block_on(frame.read()).unwrap());
+    encoded_as(frame, padding, encoded_size(frame).unwrap(), color)
+}
+
+fn encoded_as(
+    frame: &VideoFrame,
+    padding: usize,
+    size: PhysicalSize,
+    color: YuvColor,
+) -> VideoFrame {
     let (width, height) = (size.width as usize, size.height as usize);
     let stride = width + padding;
     let (mut luma, mut chroma) = (vec![1; stride * height], vec![1; stride * height / 2]);
     let pixels = block_on(frame.read()).unwrap();
-    write_nv12(frame, &pixels, &mut luma, &mut chroma, stride);
+    let to = Nv12 {
+        luma: &mut luma,
+        chroma: &mut chroma,
+        stride,
+        size,
+        color,
+    };
+    write_nv12(frame, &pixels, to);
     let mut samples = Vec::new();
     for row in luma.chunks(stride).chain(chroma.chunks(stride)) {
         samples.extend_from_slice(&row[..width]);
         assert!(row[width..].iter().all(|byte| *byte == 1));
     }
     let encoded = VideoFrame::from_yuv(YuvLayout::Nv12, size, samples).unwrap();
-    encoded.with_color(encoded_color(&pixels))
+    encoded.with_color(color)
 }
 
 /// The largest difference of a channel between two pictures, of which the
@@ -189,7 +205,99 @@ fn the_last_odd_row_and_column_go() {
     }
     // Nothing to write is no reason to panic.
     let line = picture(LAYOUTS[2], PhysicalSize::new(1, 5), 0);
-    write_nv12(&line, &block_on(line.read()).unwrap(), &mut [], &mut [], 0);
+    let to = Nv12 {
+        luma: &mut [],
+        chroma: &mut [],
+        stride: 0,
+        size: PhysicalSize::new(0, 0),
+        color: YuvColor::default(),
+    };
+    write_nv12(&line, &block_on(line.read()).unwrap(), to);
+}
+
+#[test]
+fn a_frame_fits_into_any_video() {
+    let place = |seen: (u32, u32), size: (u32, u32)| {
+        let [seen, size] = [seen, size].map(|(width, height)| PhysicalSize::new(width, height));
+        let Area { left, top, size } = placed(seen, size);
+        (left, top, size.width, size.height)
+    };
+    assert_eq!(place((640, 480), (640, 480)), (0, 0, 640, 480));
+    // A zoomed camera, whose crop is not quite as wide as it should be.
+    assert_eq!(place((853, 480), (1280, 720)), (0, 0, 1280, 720));
+    assert_eq!(place((1080, 1920), (1920, 1080)), (656, 0, 608, 1080));
+    assert_eq!(place((1920, 1080), (1080, 1920)), (0, 656, 1080, 608));
+    assert_eq!(place((4000, 2), (64, 64)), (0, 30, 64, 2));
+}
+
+#[test]
+fn what_is_beside_a_frame_is_black() {
+    let white = |width, height| {
+        let size = PhysicalSize::new(width, height);
+        let pixels = vec![255; (width * height * 4) as usize];
+        VideoFrame::from_rgb(RgbLayout::Rgba, size, pixels).unwrap()
+    };
+    let full = YuvColor {
+        matrix: YuvMatrix::Bt601,
+        range: YuvRange::Full,
+    };
+    for color in [YuvColor::default(), full] {
+        let video = encoded_as(&white(8, 16), 3, PhysicalSize::new(32, 16), color);
+        let rgba = block_on(video.read()).unwrap().to_rgba();
+        for (index, pixel) in rgba.chunks(4).enumerate() {
+            let expected = if (12..20).contains(&(index % 32)) {
+                255
+            } else {
+                0
+            };
+            assert_eq!(pixel, [expected, expected, expected, 255], "{index}");
+        }
+    }
+}
+
+#[test]
+fn a_size_can_shrink_and_grow() {
+    // Halves of two colors, and lines that a shrunken picture has to mix.
+    let color = |x: usize, y: usize| match (x < 32, y % 2) {
+        (true, _) => [200, 40, 40, 255],
+        (false, 0) => [0, 0, 0, 255],
+        (false, _) => [254, 254, 254, 255],
+    };
+    let pixels: Vec<u8> = (0..64 * 64)
+        .flat_map(|index| color(index % 64, index / 64))
+        .collect();
+    let size = PhysicalSize::new(64, 64);
+    let frame = VideoFrame::from_rgb(RgbLayout::Rgba, size, pixels).unwrap();
+    for side in [16, 22, 32, 128, 150] {
+        let video = encoded_as(
+            &frame,
+            1,
+            PhysicalSize::new(side, side),
+            YuvColor::default(),
+        );
+        let rgba = block_on(video.read()).unwrap().to_rgba();
+        let near = |x: u32, y: u32, expected: [u8; 3]| {
+            let pixel = &rgba[((y * side + x) * 4) as usize..][..3];
+            let far = pixel
+                .iter()
+                .zip(expected)
+                .map(|(one, two)| one.abs_diff(two));
+            let far = far.max().unwrap();
+            assert!(far <= 4, "{side}: {pixel:?} is not {expected:?}");
+        };
+        near(side / 4, side / 2, [200, 40, 40]);
+        near(1, 1, [200, 40, 40]);
+        if side == 16 || side == 32 {
+            near(side - 2, side / 2, [127; 3]);
+        }
+    }
+}
+
+fn colors() -> impl Strategy<Value = YuvColor> {
+    let matrices = vec![YuvMatrix::Bt601, YuvMatrix::Bt709, YuvMatrix::Bt2020];
+    let ranges = vec![YuvRange::Limited, YuvRange::Full];
+    let parts = (prop::sample::select(matrices), prop::sample::select(ranges));
+    parts.prop_map(|(matrix, range)| YuvColor { matrix, range })
 }
 
 proptest! {
@@ -208,5 +316,18 @@ proptest! {
         // A color may come from the pixels next to it, up to two away.
         let difference = difference(&frame, &encoded(&frame, encoded_padding));
         prop_assert!(difference <= 16, "{difference}");
+    }
+
+    #[test]
+    fn a_picture_looks_the_same_in_other_colors(
+        layout in prop::sample::select(LAYOUTS.to_vec()),
+        degrees in prop::sample::select(vec![0, 90, 180, 270]),
+        (from, to) in (colors(), colors()),
+    ) {
+        let frame = picture(layout, PhysicalSize::new(12, 8), 1).with_color(from);
+        let frame = frame.with_rotation(Rotation::from_degrees(degrees));
+        let size = encoded_size(&frame).unwrap();
+        let difference = difference(&frame, &encoded_as(&frame, 0, size, to));
+        prop_assert!(difference <= 18, "{difference}");
     }
 }

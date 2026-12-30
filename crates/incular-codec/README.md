@@ -44,8 +44,8 @@ Which codecs there are is up to the system, the device and what the user
 installed. `can_decode` and `can_encode` ask. H.264 and AAC are nearly
 everywhere; no system is asked to encode MP3 or FLAC.
 
-- Nothing runs ahead of the reader but a few inputs, and dropping a stream stops
-  its codec.
+- Nothing runs ahead of the reader but a few inputs. Dropping a stream stops its
+  codec, and `finish` lets the rest come out first.
 - H.264 and H.265 go into the decoder as files have them (`VideoFormat::description`
   with the `avcC` or `hvcC` box) or in Annex B, and come out of the encoder in
   Annex B with their headers in front of every key frame.
@@ -54,7 +54,8 @@ everywhere; no system is asked to encode MP3 or FLAC.
 - The shared code reads the headers of all five video codecs, so that every
   system starts at a key frame and follows a change of the size.
 - A frame may lie in any layout, sideways or cropped. The encoder gets it
-  upright, less an odd last row or column.
+  upright, in the size of the video and in the colors of the first frame.
+- A damaged packet costs the frames up to the next key frame, not the stream.
 - There is no reader or writer for MP4, WebM or other files in it.
 
 `TestCodecs` stands in for the system in tests, and `fake` for one that fails.

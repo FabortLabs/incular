@@ -6,7 +6,7 @@ use super::turner::Turner;
 use super::{NO_TIME, Status, check, created, from_time, to_time};
 use crate::{
     Packet, VideoCodec,
-    picture::{encoded_color, write_nv12},
+    picture::{Nv12, encoded_color, write_nv12},
     port::Outlet,
     video::{EncodedVideo, Picture},
     worker::Work,
@@ -410,16 +410,16 @@ impl Encoder {
         frame: &VideoFrame,
     ) -> Result<Option<CFRetained<CVPixelBuffer>>, DeviceError> {
         let pixels = read(frame)?;
-        if encoded_color(&pixels) != self.colors.samples {
-            self.finish_frames();
-            self.colors = Colors::new(frame);
-            // The first frame of an encoder is always a key frame.
-            self.session = start(&self.settings, &self.colors)?;
-        }
         let Some(target) = self.session.buffer()? else {
             return Ok(None);
         };
-        write(frame, &pixels, &target, self.settings.size)?;
+        write(
+            frame,
+            &pixels,
+            &target,
+            self.settings.size,
+            self.colors.samples,
+        )?;
         self.colors.attach(&target);
         Ok(Some(target))
     }
@@ -429,8 +429,16 @@ impl Encoder {
         // iOS takes the encoder away while the app is in the background.
         if status == kVTInvalidSessionErr {
             self.busy.clear();
-            self.session = start(&self.settings, &self.colors)?;
+            // Until it is back in front there may be no other, so this frame
+            // goes. The first that a new one takes becomes a key frame.
+            let Ok(session) = start(&self.settings, &self.colors) else {
+                return Ok(());
+            };
+            self.session = session;
             status = self.encode(&picture.frame, true)?;
+            if status == kVTInvalidSessionErr {
+                return Ok(());
+            }
         }
         check(status, "the video cannot be encoded")?;
         self.busy.push_back(to_time(picture.frame.timestamp()));
@@ -639,18 +647,29 @@ fn write(
     pixels: &FramePixels,
     target: &CVPixelBuffer,
     size: PhysicalSize,
+    color: YuvColor,
 ) -> Result<(), DeviceError> {
     let mut target = Writable::new(target)?;
     let [(luma, stride), (chroma, chroma_stride)] = target
         .planes(size)
         .ok_or_else(|| crate::failure("the video encoder's frames are too small"))?;
+    let mut draw = |chroma: &mut [u8]| {
+        let to = Nv12 {
+            luma,
+            chroma,
+            stride,
+            size,
+            color,
+        };
+        write_nv12(frame, pixels, to);
+    };
     if stride == chroma_stride {
-        write_nv12(frame, pixels, luma, chroma, stride);
+        draw(chroma);
         return Ok(());
     }
     let width = size.width as usize;
     let mut colors = vec![0; stride * (size.height as usize / 2)];
-    write_nv12(frame, pixels, luma, &mut colors, stride);
+    draw(&mut colors);
     let rows = chroma.chunks_mut(chroma_stride).zip(colors.chunks(stride));
     for (to, from) in rows {
         to[..width].copy_from_slice(&from[..width]);

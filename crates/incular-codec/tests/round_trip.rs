@@ -281,17 +281,58 @@ fn the_size_may_change() {
     for codec in VIDEO.into_iter().filter(|codec| has(*codec)) {
         println!("{codec:?}");
         let sizes = [(320, 240), (320, 240), (320, 240), (192, 256), (192, 256)];
-        let film = sizes.iter().enumerate();
-        let film = film.map(|(index, size)| frame(index, *size)).collect();
-        let packets = encode(options(codec), film);
-        let keys: Vec<_> = packets.iter().map(Packet::is_key).collect();
-        assert!(keys[0] && keys[3], "{keys:?}");
+        let film: Vec<_> = sizes.iter().enumerate().collect();
+        let encode_part = |part: &[(usize, &(u32, u32))]| {
+            let film = part.iter().map(|(index, size)| frame(*index, **size));
+            encode(options(codec), film.collect())
+        };
+        let packets = [encode_part(&film[..3]), encode_part(&film[3..])].concat();
         let frames = decode(codec, packets);
         assert_eq!(frames.len(), sizes.len());
         for (index, (frame, size)) in frames.iter().zip(sizes).enumerate() {
             assert_eq!(frame.size(), PhysicalSize::new(size.0, size.1));
             assert_eq!(frame.timestamp(), time(index));
             assert_shows(frame, index);
+        }
+    }
+}
+
+#[test]
+fn a_video_keeps_its_size() {
+    for codec in VIDEO.into_iter().filter(|codec| has(*codec)) {
+        println!("{codec:?}");
+        let sizes = [(320, 240), (160, 120), (639, 481)];
+        let film = sizes.iter().enumerate();
+        let film = film.map(|(index, size)| frame(index, *size)).collect();
+        let packets = encode(options(codec), film);
+        assert!(!packets[1].is_key() && !packets[2].is_key());
+        let frames = decode(codec, packets);
+        assert_eq!(frames.len(), sizes.len());
+        for (index, frame) in frames.iter().enumerate() {
+            assert_eq!(frame.size(), PhysicalSize::new(320, 240));
+            assert_shows(frame, index);
+        }
+    }
+}
+
+#[test]
+fn a_video_goes_on_after_a_damaged_packet() {
+    for codec in VIDEO.into_iter().filter(|codec| has(*codec)) {
+        println!("{codec:?}");
+        let every = options(codec).key_frame_interval(Duration::from_millis(STEP * 6));
+        let mut packets = encode(every, film(18));
+        let damaged = &packets[3];
+        let mut data = damaged.data().to_vec();
+        // The headers stay, or it would be another kind of packet.
+        for byte in data.iter_mut().skip(12) {
+            *byte = !*byte;
+        }
+        packets[3] = Packet::new(data, damaged.timestamp());
+        let frames = decode(codec, packets);
+        // What the damaged one looks like is up to the decoder.
+        for index in [0, 1, 17] {
+            let frame = frames.iter().find(|frame| frame.timestamp() == time(index));
+            assert_shows(frame.expect("the frame"), index);
         }
     }
 }
@@ -412,6 +453,37 @@ fn a_sound_comes_back() {
             assert!((0.4..0.6).contains(&wanted), "{pitch} Hz: {wanted}");
             assert!(loudness(samples, RATE, other) < 0.05);
         }
+    }
+}
+
+#[test]
+fn a_sound_may_change() {
+    if !has(AudioCodec::Aac) {
+        return;
+    }
+    let sound = |rate: u32, channels: u16, second: u64| {
+        let samples = (0..rate).flat_map(|index| {
+            let sample = 0.5 * (index as f32 / rate as f32 * 440. * TAU).sin();
+            std::iter::repeat_n(sample, channels.into())
+        });
+        let buffer = AudioBuffer::new(samples.collect::<Vec<_>>(), rate, channels).unwrap();
+        buffer.with_timestamp(Duration::from_secs(second))
+    };
+    let sounds = [sound(48_000, 2, 0), sound(24_000, 2, 1), sound(24_000, 1, 2)];
+    let mut encoder = codec::encode_audio(AudioCodec::Aac, codec::from_iter(sounds));
+    let mut packets = Vec::new();
+    while let Some(packet) = soon(encoder.try_next()) {
+        packets.push(packet);
+    }
+    let heard = listen(AudioCodec::Aac, packets);
+    for kind in [(48_000, 2), (24_000, 2), (24_000, 1)] {
+        let is_it = |sound: &&AudioBuffer| (sound.sample_rate(), sound.channels()) == kind;
+        let part: Vec<_> = heard.iter().filter(is_it).cloned().collect();
+        let samples = channel(&part, 0);
+        let rate = kind.0 as usize;
+        assert!(samples.len() > rate * 9 / 10, "{kind:?}: {}", samples.len());
+        let loudness = loudness(&samples[rate / 4..rate * 3 / 4], kind.0, 440.);
+        assert!((0.4..0.6).contains(&loudness), "{kind:?}: {loudness}");
     }
 }
 

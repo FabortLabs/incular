@@ -3,7 +3,7 @@
 use crate::{
     CodecRequest, Feed, HOST, Packet, VideoCodec, VideoFormat, VideoOptions,
     bitstream::{Headers, Sequence, Unpacker, headers, sequence},
-    picture::encoded_size,
+    picture::{encoded_size, even},
     pipe::{BoxedEngine, Pipe, Plan},
     port::Outlet,
     request::{Kind, installed},
@@ -42,7 +42,7 @@ codec_stream! {
 }
 
 /// Decodes a video with the decoder of the system, on the GPU's own unit where
-/// there is one.
+/// there is one. On Windows the CPU does it.
 ///
 /// `packets` is any [`Stream`]: a channel from the network, a
 /// [`VideoEncoder`], or [`from_iter`](crate::from_iter) of a list. They come in
@@ -64,7 +64,9 @@ codec_stream! {
 /// ```
 ///
 /// What comes before the first key frame is skipped, as when joining a live
-/// stream. The size may change at a later key frame. A codec that the system
+/// stream. The size may change at a later key frame. A damaged packet ends
+/// nothing: the video goes on at the next key frame, and
+/// [`VideoDecoder::lost`] grows. A codec that the system
 /// lacks ends the stream with [`DeviceError::Unsupported`]; ask
 /// [`can_decode`](crate::can_decode) first.
 ///
@@ -83,9 +85,20 @@ where
                 unpacker: Unpacker::new(&format),
                 headers: Vec::new(),
                 has_used_headers: false,
+                needs_key: true,
                 sequence: None,
             },
         ),
+    }
+}
+
+impl VideoDecoder {
+    /// How often a damaged packet made the video skip to the next key frame. In
+    /// a call, ask the sender for one when this grows, with
+    /// [`VideoEncoder::request_key_frame`] on their side.
+    #[must_use]
+    pub const fn lost(&self) -> u64 {
+        self.pipe.lost()
     }
 }
 
@@ -111,9 +124,14 @@ where
 /// }
 /// ```
 ///
-/// The video is as large as the frames and upright. An odd last row or column is
-/// cut off. When the size changes, a key frame of the new size follows.
-/// Timestamps must grow from frame to frame.
+/// The video is upright and as large as the first frame, less an odd last row or
+/// column, or as [`VideoOptions::size`] says. It keeps that size and the colors
+/// of the first frame, as files need it: a later frame of another size, from a
+/// camera that zooms or a window that grows, is scaled to fit, with black beside
+/// it if its shape is another. Timestamps must grow from frame to frame.
+///
+/// To end a recording, call [`finish`](VideoEncoder::finish) and read on until
+/// `None`.
 ///
 /// H.264 and H.265 packets are in Annex B form with their headers in front of
 /// each key frame: written one after the other, they are a file that players
@@ -128,7 +146,6 @@ where
             Box::pin(Pictures(input(frames))),
             Encoding {
                 options: options.into(),
-                size: None,
                 wants_key: wants_key.clone(),
                 last_key: None,
             },
@@ -191,8 +208,8 @@ pub(crate) struct DecodedVideo {
 #[allow(dead_code, reason = "each system wants some of them")]
 pub(crate) struct EncodedVideo {
     pub(crate) codec: VideoCodec,
-    /// Even on both sides. Every frame has this
-    /// [`encoded_size`](crate::picture::encoded_size).
+    /// Even on both sides. Frames of another
+    /// [`encoded_size`](crate::picture::encoded_size) are scaled.
     pub(crate) size: PhysicalSize,
     pub(crate) bitrate: u32,
     pub(crate) frame_rate: u32,
@@ -202,6 +219,9 @@ pub(crate) struct EncodedVideo {
     pub(crate) first: VideoFrame,
 }
 
+/// More than any decoder takes.
+const LARGEST_SIDE: u32 = 16_384;
+
 struct Decoding {
     codec: VideoCodec,
     unpacker: Result<Unpacker, DeviceError>,
@@ -209,7 +229,9 @@ struct Decoding {
     headers: Vec<u8>,
     /// A picture followed `headers`, so the next ones replace them.
     has_used_headers: bool,
-    /// Of the engine that runs, or the next one.
+    /// The next packet for the engine has to be a key frame.
+    needs_key: bool,
+    /// Of the engine that runs.
     sequence: Option<Sequence>,
 }
 
@@ -237,7 +259,8 @@ impl Plan<Packet, VideoFrame> for Decoding {
             Headers::Missing | Headers::Fine => packet,
         };
         let is_key = sequence(self.codec, packet.data()).is_some();
-        if is_key || self.sequence.is_some() || !ready.is_empty() {
+        self.needs_key &= !is_key;
+        if !self.needs_key {
             ready.push_back(packet.with_key(is_key));
         }
         Ok(())
@@ -245,6 +268,14 @@ impl Plan<Packet, VideoFrame> for Decoding {
 
     fn is_other(&self, next: &Packet) -> bool {
         next.is_key() && sequence(self.codec, next.data()) != self.sequence
+    }
+
+    fn recover(&mut self, ready: &mut VecDeque<Packet>) -> bool {
+        while ready.front().is_some_and(|packet| !packet.is_key()) {
+            ready.pop_front();
+        }
+        self.needs_key = ready.is_empty();
+        true
     }
 
     fn open(
@@ -255,6 +286,10 @@ impl Plan<Packet, VideoFrame> for Decoding {
         let Some(sequence) = sequence(self.codec, first.data()) else {
             return DeviceFuture::ready(Err(DeviceError::Stopped));
         };
+        // A few bytes can claim any size, and decoders make room for it.
+        if sequence.size.width.max(sequence.size.height) > LARGEST_SIDE {
+            return DeviceFuture::ready(Err(crate::failure("the video is too large")));
+        }
         self.sequence = Some(sequence.clone());
         let video = DecodedVideo {
             codec: self.codec,
@@ -268,7 +303,6 @@ impl Plan<Packet, VideoFrame> for Decoding {
 
 struct Encoding {
     options: VideoOptions,
-    size: Option<PhysicalSize>,
     wants_key: Arc<AtomicBool>,
     last_key: Option<Duration>,
 }
@@ -298,7 +332,7 @@ impl Plan<Picture, Packet> for Encoding {
         mut picture: Picture,
         ready: &mut VecDeque<Picture>,
     ) -> Result<(), DeviceError> {
-        let size = encoded_size(&picture.frame)
+        encoded_size(&picture.frame)
             .ok_or_else(|| crate::failure("a frame of one row or column cannot be encoded"))?;
         let time = picture.frame.timestamp();
         let is_late = self.last_key.is_none_or(|last| {
@@ -306,9 +340,7 @@ impl Plan<Picture, Packet> for Encoding {
                 .is_none_or(|since| since >= self.options.key_frame_interval)
         });
         // Both have to be looked at.
-        picture.is_key = self.wants_key.swap(false, Ordering::Relaxed)
-            || is_late
-            || self.size.is_some_and(|known| known != size);
+        picture.is_key = self.wants_key.swap(false, Ordering::Relaxed) || is_late;
         if picture.is_key {
             self.last_key = Some(time);
         }
@@ -316,8 +348,8 @@ impl Plan<Picture, Packet> for Encoding {
         Ok(())
     }
 
-    fn is_other(&self, next: &Picture) -> bool {
-        encoded_size(&next.frame) != self.size
+    fn is_other(&self, _next: &Picture) -> bool {
+        false
     }
 
     fn open(
@@ -325,16 +357,17 @@ impl Plan<Picture, Packet> for Encoding {
         first: &Picture,
         outlet: Outlet<Packet>,
     ) -> DeviceFuture<BoxedEngine<Picture>> {
-        let Some(size) = encoded_size(&first.frame) else {
-            return DeviceFuture::ready(Err(DeviceError::Stopped));
-        };
-        self.size = Some(size);
         let VideoOptions {
             codec,
+            size,
             bitrate,
             frame_rate,
             key_frame_interval,
         } = self.options;
+        let size = size.unwrap_or_else(|| first.frame.size());
+        let Some(size) = even(size) else {
+            return DeviceFuture::ready(Err(crate::failure("a video needs two rows and columns")));
+        };
         let video = EncodedVideo {
             codec,
             size,

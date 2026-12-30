@@ -5,13 +5,13 @@ use crate::{
     pipe::{BoxedEngine, Pipe, Plan},
     port::Outlet,
     request::{Kind, installed},
-    sound::{Sound, with_adts, without_adts},
+    sound::{Sound, with_adts},
     stream::{codec_stream, input},
     test_codecs::TestPacket,
 };
 use futures_core::Stream;
 use incular_platform::device::{DeviceError, DeviceFuture};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 codec_stream! {
     /// The sound of a compressed track, from [`decode_audio`].
@@ -33,7 +33,9 @@ codec_stream! {
 ///
 /// `packets` is any [`Stream`], as in [`decode_video`](crate::decode_video).
 /// Each holds one frame of the codec. The sample rate and the channels are those
-/// of the stream, and Opus is always decoded at 48000 samples a second.
+/// of the stream and may change on the way, and Opus is always decoded at 48000
+/// samples a second. A damaged packet is left out, and [`AudioDecoder::lost`]
+/// grows.
 ///
 /// ```
 /// use incular_codec::{self as codec, AudioCodec, Packet};
@@ -60,17 +62,28 @@ where
             input(packets),
             Decoding {
                 format: format.into(),
-                next: None,
-                is_open: false,
+                kinds: VecDeque::new(),
+                last: None,
+                open: None,
             },
         ),
     }
 }
 
+impl AudioDecoder {
+    /// How many damaged packets were left out.
+    #[must_use]
+    pub const fn lost(&self) -> u64 {
+        self.pipe.lost()
+    }
+}
+
 /// Compresses sound with the encoder of the system.
 ///
-/// `sound` is any [`Stream`] of buffers of any length, one after the other
-/// without gaps. AAC takes the usual sample rates and Opus 48000, 24000, 16000,
+/// `sound` is any [`Stream`] of buffers of any length, one after the other. Where
+/// their timestamps leave a gap, as when a microphone was muted, the packets
+/// have silence or leave one too, so the sound stays in step with a video.
+/// Timestamps that do not grow count for nothing. AAC takes the usual sample rates and Opus 48000, 24000, 16000,
 /// 12000 and 8000, both with one or two channels; anything else is
 /// [`DeviceError::Unsupported`].
 ///
@@ -87,6 +100,8 @@ where
             Encoding {
                 options: options.into(),
                 kind: (0, 0),
+                next: None,
+                is_far: false,
             },
         ),
     }
@@ -104,32 +119,61 @@ pub(crate) struct EncodedAudio {
 
 struct Decoding {
     format: AudioFormat,
-    /// Of the first packet, whose header is gone when the engine opens.
-    next: Option<Sound>,
-    is_open: bool,
+    /// Of each packet that is ready, whose own header is gone.
+    kinds: VecDeque<Arc<Sound>>,
+    /// Of the last packet. Most are alike.
+    last: Option<Arc<Sound>>,
+    /// Of the engine that runs.
+    open: Option<Arc<Sound>>,
+}
+
+impl Decoding {
+    fn kind(&mut self, sound: Sound) -> Arc<Sound> {
+        match &self.last {
+            Some(last) if **last == sound => last.clone(),
+            _ => self.last.insert(Arc::new(sound)).clone(),
+        }
+    }
 }
 
 impl Plan<Packet, AudioBuffer> for Decoding {
     fn prepare(&mut self, packet: Packet, ready: &mut VecDeque<Packet>) -> Result<(), DeviceError> {
-        if self.next.is_none() {
-            self.next = Some(Sound::new(&self.format, packet.data())?);
-        }
-        if self.format.codec == AudioCodec::Aac
-            && self.format.description.is_none()
-            && TestPacket::read(packet.data()).is_none()
-        {
+        let is_test = TestPacket::read(packet.data()).is_some();
+        if self.format.codec == AudioCodec::Aac && self.format.description.is_none() && !is_test {
             // Decoders count on from the first timestamp.
-            for piece in without_adts(packet.data())? {
+            for (sound, piece) in Sound::without_adts(packet.data())? {
+                let kind = self.kind(sound);
+                self.kinds.push_back(kind);
                 ready.push_back(Packet::new(piece, packet.timestamp()));
             }
-        } else {
-            ready.push_back(packet);
+            return Ok(());
         }
+        let known = self
+            .last
+            .clone()
+            .filter(|_| self.format.description.is_some() && !is_test);
+        let kind = if let Some(kind) = known {
+            kind
+        } else {
+            let mut sound = Sound::new(&self.format, packet.data())?;
+            // An encoder changes between one and two channels as it likes. Two
+            // hold both.
+            if self.format.codec == AudioCodec::Opus
+                && !is_test
+                && let Some(last) = &self.last
+                && last.channels > sound.channels
+            {
+                sound = (**last).clone();
+            }
+            self.kind(sound)
+        };
+        self.kinds.push_back(kind);
+        ready.push_back(packet);
         Ok(())
     }
 
     fn is_other(&self, _next: &Packet) -> bool {
-        !self.is_open
+        self.kinds.front() != self.open.as_ref()
     }
 
     fn open(
@@ -137,12 +181,21 @@ impl Plan<Packet, AudioBuffer> for Decoding {
         _first: &Packet,
         outlet: Outlet<AudioBuffer>,
     ) -> DeviceFuture<BoxedEngine<Packet>> {
-        let Some(sound) = self.next.clone() else {
+        self.open = self.kinds.front().cloned();
+        let Some(sound) = self.open.as_deref().cloned() else {
             return DeviceFuture::ready(Err(DeviceError::Stopped));
         };
-        self.is_open = true;
         installed();
         HOST.ask(|reply| CodecRequest(Kind::DecodeAudio(sound, outlet, reply)))
+    }
+
+    /// Any packet will do to go on.
+    fn recover(&mut self, _ready: &mut VecDeque<Packet>) -> bool {
+        true
+    }
+
+    fn pushed(&mut self) {
+        self.kinds.pop_front();
     }
 }
 
@@ -150,6 +203,22 @@ struct Encoding {
     options: AudioOptions,
     /// The sample rate and channels of the engine that runs.
     kind: (u32, u16),
+    /// When the sound so far ends.
+    next: Option<Duration>,
+    /// What is ready comes so much later that an engine of its own takes it.
+    is_far: bool,
+}
+
+/// Timestamps of microphones are not exact, and clocks differ a little.
+const SMALL_GAP: Duration = Duration::from_millis(50);
+/// The longest gap that is filled. Encoders lose a few milliseconds when they
+/// start again.
+const LARGE_GAP: Duration = Duration::from_secs(1);
+
+fn silence((sample_rate, channels): (u32, u16), length: Duration) -> Option<AudioBuffer> {
+    let count = length.as_nanos() * u128::from(sample_rate) / 1_000_000_000;
+    let samples = usize::try_from(count).ok()? * usize::from(channels);
+    AudioBuffer::new(vec![0.; samples], sample_rate, channels)
 }
 
 fn kind(buffer: &AudioBuffer) -> (u32, u16) {
@@ -162,14 +231,29 @@ impl Plan<AudioBuffer, Packet> for Encoding {
         buffer: AudioBuffer,
         ready: &mut VecDeque<AudioBuffer>,
     ) -> Result<(), DeviceError> {
-        if !buffer.samples().is_empty() {
-            ready.push_back(buffer);
+        if buffer.samples().is_empty() {
+            return Ok(());
         }
+        let mut next = self.next.unwrap_or(buffer.timestamp());
+        let gap = buffer.timestamp().saturating_sub(next);
+        if gap > SMALL_GAP {
+            if gap <= LARGE_GAP
+                && kind(&buffer) == self.kind
+                && let Some(silence) = silence(self.kind, gap)
+            {
+                ready.push_back(silence.with_timestamp(next));
+            } else {
+                self.is_far = true;
+            }
+            next = buffer.timestamp();
+        }
+        self.next = Some(next + buffer.duration());
+        ready.push_back(buffer);
         Ok(())
     }
 
     fn is_other(&self, next: &AudioBuffer) -> bool {
-        kind(next) != self.kind
+        self.is_far || kind(next) != self.kind
     }
 
     fn open(
@@ -178,6 +262,7 @@ impl Plan<AudioBuffer, Packet> for Encoding {
         outlet: Outlet<Packet>,
     ) -> DeviceFuture<BoxedEngine<AudioBuffer>> {
         self.kind = kind(first);
+        self.is_far = false;
         let (sample_rate, channels) = self.kind;
         let codec = self.options.codec;
         let is_rate = match codec {
