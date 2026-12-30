@@ -73,10 +73,16 @@ another, call `PlatformViewFactory.register("map", MapFactory())`.
 - They are clipped to what is visible of them, for example in a list. Rotation,
   opacity, rounded corners and filters do not apply.
 - A scrolled view can trail the content around it by a frame.
-- Touches take part in Incular's gestures: a drag that starts on a view in a
-  list scrolls the list, and a tap goes to the view.
-- Screen readers read a native view where it is in the layout, and keyboard
-  focus moves between Incular's fields and native ones.
+- On Android and iOS, touches take part in Incular's gestures: a drag that
+  starts on a view in a list scrolls the list, and a tap goes to the view. On
+  macOS and in a browser, the system gives a view the input over it directly
+  and Incular's gestures have no say in it, so there such a drag does not scroll
+  the list.
+- Screen readers read a native view where it is in the layout.
+- On Android and iOS, keyboard focus moves between Incular's fields and native
+  ones. On macOS and in a browser, a click gives a view the keyboard, but
+  Incular is not told that the view has it: the view's focus node does not
+  become focused.
 - An unknown type, or any type on Windows and Linux, is reported to the
   widget's controller as a creation error and logged.
 
