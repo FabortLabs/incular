@@ -1,0 +1,56 @@
+name: Apple check trial
+on:
+  push:
+    branches: [claude/apple-check-trial]
+permissions:
+  contents: read
+concurrency:
+  group: apple-check-trial
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-ios, aarch64-apple-darwin]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stand-ins for Apple's tools (type checking links nothing)
+        run: |
+          mkdir -p "$RUNNER_TEMP/apple/sdk"
+          cat > "$RUNNER_TEMP/apple/cc" <<'S'
+          #!/bin/bash
+          # Answers questions with the real compiler, makes empty objects.
+          for a in "$@"; do [ "$a" = -E ] && exec clang -E -x c /dev/null; done
+          while [ $# -gt 0 ]; do [ "$1" = -o ] && { mkdir -p "$(dirname "$2")"; : > "$2"; }; shift; done
+          S
+          cat > "$RUNNER_TEMP/apple/ar" <<'S'
+          #!/bin/bash
+          for a in "$@"; do case "$a" in *.a) : > "$a";; esac; done
+          S
+          cat > "$RUNNER_TEMP/apple/xcrun" <<'S'
+          #!/bin/bash
+          case "$*" in *show-sdk-path*) echo "$SDKROOT";; *show-sdk-version*) echo 26.0;; *) exit 1;; esac
+          S
+          chmod +x "$RUNNER_TEMP"/apple/{cc,ar,xcrun}
+          t=$(echo '${{ matrix.target }}' | tr - _)
+          { echo "SDKROOT=$RUNNER_TEMP/apple/sdk"; echo "CC_$t=$RUNNER_TEMP/apple/cc"; echo "CXX_$t=$RUNNER_TEMP/apple/cc"; echo "AR_$t=$RUNNER_TEMP/apple/ar"; } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/apple" >> "$GITHUB_PATH"
+          # The host keeps its own compiler.
+          mv "$RUNNER_TEMP/apple/cc" "$RUNNER_TEMP/apple/apple-cc"; mv "$RUNNER_TEMP/apple/ar" "$RUNNER_TEMP/apple/apple-ar"
+          sed -i "s#apple/cc#apple/apple-cc#; s#apple/ar#apple/apple-ar#" "$GITHUB_ENV"
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libdbus-1-dev
+      - run: rustup toolchain install stable --profile minimal --component clippy --target ${{ matrix.target }}
+      - name: iOS
+        if: matrix.target == 'aarch64-apple-ios'
+        run: |
+          cargo +stable clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
+          cargo +stable clippy -p incular-ios -p incular-host --lib --locked --target aarch64-apple-ios --all-features -- -D warnings
+      - name: macOS
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: cargo +stable clippy -p incular -p incular-macos -p incular-host -p incular-wgpu --lib --locked --target aarch64-apple-darwin --all-features -- -D warnings
