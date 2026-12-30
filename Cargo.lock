@@ -3077,10 +3077,13 @@ name = "incular-screen-capture"
 version = "0.1.6"
 dependencies = [
  "image",
+ "incular-android",
  "incular-image",
  "incular-platform",
  "incular-video",
+ "jni",
  "js-sys",
+ "ndk",
  "tokio",
  "tracing",
  "wasm-bindgen",
