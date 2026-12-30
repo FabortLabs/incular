@@ -267,7 +267,8 @@ impl Project {
         let explicit = raw.is_some();
         let config_file = explicit.then(|| dir.join(FILE_NAME));
         let config = AppConfig::resolve(
-            raw.unwrap_or_default(),
+            raw.unwrap_or_default()
+                .with_build_variables(|name| std::env::var(name).ok())?,
             Defaults {
                 target: target.name(),
                 version: &package.version,
@@ -406,6 +407,7 @@ impl Project {
             .arg(subcommand)
             .arg("--manifest-path")
             .arg(&self.manifest)
+            .envs(self.config.build_variables())
             .args(self.target.cargo_args())
             .args(&self.cargo_flags)
             .current_dir(&self.dir);

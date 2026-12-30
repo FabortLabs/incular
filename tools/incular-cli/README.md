@@ -120,6 +120,12 @@ Unknown keys and invalid values are errors. Without an `Incular.toml` the app
 gets the id `dev.incular.apps.<binary>`, which is fine for trying things out
 but not for shipping.
 
+`incular::app_build_version!()` in the app's code returns the same `version` and
+`build` that the packages get, on desktop too. To set them from CI, set
+`INCULAR_BUILD_NAME=1.2.0` and `INCULAR_BUILD_NUMBER=42` for `cargo incular`;
+they replace both keys everywhere. A plain `cargo build` doesn't read
+`Incular.toml`, so there the macro sees only these variables.
+
 The generated projects live under `target/incular/<binary>/{android,ios}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
