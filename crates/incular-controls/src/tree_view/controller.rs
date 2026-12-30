@@ -243,18 +243,24 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
     }
 
     pub(super) fn set_expanded(&self, id: u32, expanded: bool) -> bool {
-        let load = {
+        let (load, moved) = {
             let mut model = self.0.model.borrow_mut();
+            let active = model.active;
             if !model.set_expanded(id, expanded) {
                 return false;
             }
+            let moved = model.active != active;
             let slot = model.slot_mut(id);
-            (expanded && slot.load == Load::Unloaded).then(|| {
+            let load = (expanded && slot.load == Load::Unloaded).then(|| {
                 slot.load = Load::Loading;
                 slot.key.clone()
-            })
+            });
+            (load, moved)
         };
         self.0.structure.notify();
+        if moved {
+            self.0.selection.notify();
+        }
         if let Some(key) = load {
             let callback = self.0.on_load.borrow().clone();
             if let Some(callback) = callback {
@@ -266,14 +272,25 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
 
     /// Opens every branch whose children are loaded.
     pub fn expand_all(&self) {
-        self.0.model.borrow_mut().set_all_expanded(true);
-        self.0.structure.notify();
+        self.set_all_expanded(true);
     }
 
     /// Closes every branch.
     pub fn collapse_all(&self) {
-        self.0.model.borrow_mut().set_all_expanded(false);
+        self.set_all_expanded(false);
+    }
+
+    fn set_all_expanded(&self, expanded: bool) {
+        let moved = {
+            let mut model = self.0.model.borrow_mut();
+            let active = model.active;
+            model.set_all_expanded(expanded);
+            model.active != active
+        };
         self.0.structure.notify();
+        if moved {
+            self.0.selection.notify();
+        }
     }
 
     /// Gives a node these children in place of the ones it has. This is also
@@ -346,9 +363,14 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
     ) -> Result<R, TreeError> {
         let (result, selection_changed) = {
             let mut model = self.0.model.borrow_mut();
-            let selected = model.selected.len();
+            let (selected, active) = (model.selected.len(), model.active);
+            let showed = active.is_some_and(|id| model.row(id).is_some());
             let result = change(&mut model)?;
-            (result, model.selected.len() != selected)
+            if showed {
+                model.show_active();
+            }
+            let same = model.selected.len() == selected && model.active == active;
+            (result, !same)
         };
         self.0.structure.notify();
         if selection_changed {

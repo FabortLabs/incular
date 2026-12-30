@@ -269,6 +269,14 @@ impl<K: Clone + Eq + Hash, T> Model<K, T> {
         true
     }
 
+    /// Keeps the keyboard on something that shows after the active node went
+    /// into a closed branch.
+    pub fn show_active(&mut self) {
+        while let Some(id) = self.active.filter(|&id| self.row(id).is_none()) {
+            self.active = self.parent(id);
+        }
+    }
+
     /// Opens or closes every loaded branch at once.
     pub fn set_all_expanded(&mut self, expanded: bool) {
         for slot in self.slots.iter_mut().flatten() {

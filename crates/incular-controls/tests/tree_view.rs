@@ -722,3 +722,36 @@ fn removing_the_active_row_passes_the_keyboard_on() {
     tree.collapse(&"src");
     assert_eq!(tree.active(), Some("src"));
 }
+
+#[test]
+fn whoever_reads_the_active_row_hears_when_the_tree_moves_it() {
+    let tree = files();
+    let seen = Rc::new(RefCell::new(None));
+    let (shown, log) = (tree.clone(), seen.clone());
+    let mut ui = Harness::new(move || {
+        let (tree, log) = (shown.clone(), log.clone());
+        incular_widgets::Builder::new(move |_| {
+            log.replace(tree.active());
+            incular_widgets::SizedBox::shrink().into()
+        })
+        .into()
+    });
+    let now_active = |ui: &mut Harness| {
+        ui.frame();
+        *seen.borrow()
+    };
+    tree.focus(&"main");
+    assert_eq!(now_active(&mut ui), Some("main"));
+    tree.collapse(&"src");
+    assert_eq!(now_active(&mut ui), Some("src"));
+    tree.expand(&"src");
+    tree.focus(&"main");
+    tree.collapse_all();
+    assert_eq!(now_active(&mut ui), Some("src"));
+    tree.focus(&"readme");
+    tree.remove(&"readme").unwrap();
+    assert_eq!(now_active(&mut ui), Some("docs"));
+    // Into a closed branch, where the keyboard can't follow.
+    tree.move_to(&["docs"], &TreePlace::Inside("src")).unwrap();
+    assert_eq!(now_active(&mut ui), Some("src"));
+}

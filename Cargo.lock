@@ -2266,6 +2266,7 @@ dependencies = [
  "incular-layout",
  "incular-linux",
  "incular-macos",
+ "incular-macros",
  "incular-material",
  "incular-navigation",
  "incular-platform",
@@ -2787,6 +2788,15 @@ dependencies = [
  "sys-locale",
  "url",
  "winit",
+]
+
+[[package]]
+name = "incular-macros"
+version = "0.1.6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
