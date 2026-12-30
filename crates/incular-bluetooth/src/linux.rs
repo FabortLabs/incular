@@ -2,11 +2,12 @@
 //!
 //! Every scan and every connection has a bus connection of its own. BlueZ
 //! counts scans and subscriptions by it, so they neither mix with each other
-//! nor outlive this process, however it ends.
+//! nor outlive this process, however it ends. Connections to devices do: they
+//! end with the application's runtime, but not after a crash.
 
 use crate::{
     Advertisement, BluetoothCapabilities, BluetoothRequest, Characteristic, ConnectReply,
-    ConnectionLink, ConnectionRequest, DeviceId, OperationReply, Properties, ScanFilter, ScanSink,
+    ConnectionLink, ConnectionRequest, DeviceId, Disconnecting, Properties, ScanFilter, ScanSink,
     Uuid, within_time,
 };
 use futures_util::{StreamExt as _, stream::SelectAll};
@@ -15,11 +16,17 @@ use std::{
     collections::{BTreeMap, HashMap},
     os::fd::OwnedFd,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
-use tokio::{io::Interest, net::UnixDatagram, sync::oneshot};
+use tokio::{
+    io::Interest,
+    net::UnixDatagram,
+    sync::{oneshot, watch},
+    time::timeout,
+};
 use zbus::{
     Connection as Bus, MatchRule, Message, MessageStream,
-    message::Type,
+    message::{Flags, Type},
     zvariant::{self, OwnedObjectPath, OwnedValue, Value},
 };
 
@@ -120,10 +127,10 @@ impl Discovery {
                 }
             }
         }
-        let services: Vec<String> = filter.services.iter().map(Uuid::to_string).collect();
+        // Without the services: BlueZ would leave out devices that name one
+        // only in its data.
         let options = HashMap::from([
             ("Transport", Value::from("le")),
-            ("UUIDs", Value::from(services)),
             ("DuplicateData", Value::from(filter.every_advertisement)),
         ]);
         call(&bus, &adapter, ADAPTER, "SetDiscoveryFilter", &(options,)).await?;
@@ -177,6 +184,8 @@ impl Discovery {
     }
 
     async fn stop(self) {
+        // First, since a full queue would hold back the answer.
+        drop(self.signals);
         // The end of the bus connection would do it too, but not at once.
         let _ = call(&self.bus, &self.adapter, ADAPTER, "StopDiscovery", &()).await;
     }
@@ -234,7 +243,9 @@ async fn connect(device: DeviceId, reply: ConnectReply) {
         Ok(peer) => peer,
         Err(error) => return reply.fail(error),
     };
-    let (disconnect, mut asked_to_disconnect) = oneshot::channel::<()>();
+    let (disconnect, mut asked_to_disconnect) = oneshot::channel::<Disconnecting>();
+    // Dropped with the connection. BlueZ may never answer what runs then.
+    let (alive, ended) = watch::channel(());
     let disconnect = Mutex::new(Some(disconnect));
     let paths: Arc<[OwnedObjectPath]> = peer.paths.into();
     let bus = peer.bus.clone();
@@ -243,23 +254,35 @@ async fn connect(device: DeviceId, reply: ConnectReply) {
         kept_link = Some(link.clone());
         let subscriptions = Arc::new(Mutex::new(BTreeMap::new()));
         move |request| match request {
-            ConnectionRequest::Disconnect => {
+            ConnectionRequest::Disconnect(until_done) => {
                 let mut disconnect = disconnect.lock().unwrap_or_else(PoisonError::into_inner);
-                drop(disconnect.take());
+                if let Some(disconnect) = disconnect.take() {
+                    let _ = disconnect.send(until_done);
+                }
             }
-            request => run(operate(
-                bus.clone(),
-                paths.clone(),
-                subscriptions.clone(),
-                link.clone(),
-                request,
-            )),
+            request => {
+                let mut over = ended.clone();
+                let operation = operate(
+                    bus.clone(),
+                    paths.clone(),
+                    subscriptions.clone(),
+                    ended.clone(),
+                    link.clone(),
+                    request,
+                );
+                run(async move {
+                    tokio::select! {
+                        () = operation => {}
+                        _ = over.changed() => {}
+                    }
+                });
+            }
         }
     });
     let mut signals = peer.signals;
-    loop {
+    let until_done = loop {
         let signal = tokio::select! {
-            _ = &mut asked_to_disconnect => break,
+            until_done = &mut asked_to_disconnect => break until_done,
             signal = next_signal(&mut signals) => signal,
         };
         let is_lost = match signal {
@@ -276,18 +299,28 @@ async fn connect(device: DeviceId, reply: ConnectReply) {
             peer.attempt.forget();
             return;
         }
-    }
+    };
+    drop(alive);
+    // BlueZ takes two seconds. A new connection meanwhile would end with this.
     peer.attempt.end().await;
+    drop(until_done);
 }
 
-/// Subscriptions by the index of their characteristic. Dropping the sender
-/// ends one.
-type Subscriptions = Arc<Mutex<BTreeMap<usize, oneshot::Sender<()>>>>;
+/// By the index of the characteristic.
+type Subscriptions = Arc<Mutex<BTreeMap<usize, Subscription>>>;
+
+struct Subscription {
+    /// Dropping it ends the subscription.
+    stop: oneshot::Sender<()>,
+    /// Answers when BlueZ can start another.
+    stopped: oneshot::Receiver<()>,
+}
 
 async fn operate(
     bus: Bus,
     paths: Arc<[OwnedObjectPath]>,
     subscriptions: Subscriptions,
+    over: watch::Receiver<()>,
     link: ConnectionLink,
     request: ConnectionRequest,
 ) {
@@ -319,7 +352,15 @@ async fn operate(
             reply,
         } => {
             let path = &paths[characteristic.index()];
-            subscribe(&bus, path, &subscriptions, &link, characteristic, reply).await;
+            let started = subscribe(
+                bus,
+                path.clone(),
+                &subscriptions,
+                over,
+                link,
+                characteristic,
+            );
+            reply.send(started.await);
         }
         ConnectionRequest::Notify {
             characteristic,
@@ -330,60 +371,119 @@ async fn operate(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&characteristic.index());
-            drop(ended);
+            if let Some(Subscription { stop, stopped }) = ended {
+                drop(stop);
+                let _ = stopped.await;
+            }
             reply.send(Ok(()));
         }
-        ConnectionRequest::Disconnect => {}
+        ConnectionRequest::Disconnect(_) => {}
     }
 }
 
-/// BlueZ writes each value to a socket of its own. Its other way, a changed
-/// property, also happens when any program reads the value.
 async fn subscribe(
-    bus: &Bus,
-    path: &OwnedObjectPath,
+    bus: Bus,
+    path: OwnedObjectPath,
     subscriptions: &Subscriptions,
-    link: &ConnectionLink,
+    mut over: watch::Receiver<()>,
+    link: ConnectionLink,
     characteristic: Characteristic,
-    reply: OperationReply<()>,
-) {
-    let options = HashMap::<&str, Value<'_>>::new();
-    let socket = call(bus, path, CHARACTERISTIC, "AcquireNotify", &(options,))
-        .await
-        .and_then(|message| {
-            let (socket, _mtu): (zvariant::OwnedFd, u16) = body(&message)?;
-            values_socket(socket.into())
-        });
-    let socket = match socket {
-        Ok(socket) => socket,
-        Err(error) => return reply.send(Err(error)),
-    };
-    let (stop, mut stopped) = oneshot::channel::<()>();
+) -> Result<(), DeviceError> {
+    let mut values = Values::start(&bus, &path, characteristic).await?;
+    let (stop, mut asked_to_stop) = oneshot::channel::<()>();
+    let (has_stopped, stopped) = oneshot::channel::<()>();
     subscriptions
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(characteristic.index(), stop);
-    let link = link.clone();
+        .insert(characteristic.index(), Subscription { stop, stopped });
     run(async move {
-        let mut buffer = [0; 517];
         loop {
-            let ready = tokio::select! {
-                _ = &mut stopped => return,
-                ready = socket.ready(Interest::READABLE) => ready,
+            let value = tokio::select! {
+                _ = &mut asked_to_stop => break,
+                _ = over.changed() => return,
+                value = values.next() => value,
             };
-            let Ok(ready) = ready else {
-                return;
-            };
-            match socket.try_recv(&mut buffer) {
-                // BlueZ closed it, or the device sent an empty value.
-                Ok(0) if ready.is_read_closed() => return,
-                Ok(length) => link.changed(characteristic, buffer[..length].to_vec()),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(_) => return,
+            match value {
+                Some(value) => link.changed(characteristic, value),
+                // The device took the characteristic away, for example.
+                None => return link.subscription_ended(characteristic),
             }
         }
+        if matches!(values, Values::Signals(_)) {
+            let _ = call(&bus, &path, CHARACTERISTIC, "StopNotify", &()).await;
+        }
+        drop(values);
+        drop(has_stopped);
     });
-    reply.send(Ok(()));
+    Ok(())
+}
+
+/// The ways of BlueZ to pass on changed values.
+enum Values {
+    /// Each value is a packet.
+    Socket(UnixDatagram),
+    /// The signals of the characteristic. They also come when any program
+    /// reads the value, so only where BlueZ has no socket: before version 5.80
+    /// for values that the device only indicates.
+    Signals(SelectAll<MessageStream>),
+}
+
+impl Values {
+    async fn start(
+        bus: &Bus,
+        path: &OwnedObjectPath,
+        characteristic: Characteristic,
+    ) -> Result<Self, DeviceError> {
+        if characteristic.properties().contains(Properties::NOTIFY) {
+            let options = HashMap::<&str, Value<'_>>::new();
+            let options = (options,);
+            let asked = send(bus, path, CHARACTERISTIC, "AcquireNotify", &options);
+            // Before version 5.84 BlueZ says nothing when the device refuses.
+            // A device has 30 seconds for each answer.
+            let Ok(answer) = timeout(Duration::from_secs(30), asked).await else {
+                return Err(DeviceError::Platform {
+                    code: 0,
+                    message: "the device did not accept the subscription".into(),
+                });
+            };
+            let message = answer.map_err(system_error)?;
+            let (socket, _mtu): (zvariant::OwnedFd, u16) = body(&message)?;
+            return values_socket(socket.into()).map(Self::Socket);
+        }
+        let changes = signal(PROPERTIES, "PropertiesChanged")?
+            .path(path.clone())
+            .map_err(system_error)?
+            .build();
+        let signals = listen(bus, [changes]).await?;
+        call(bus, path, CHARACTERISTIC, "StartNotify", &()).await?;
+        Ok(Self::Signals(signals))
+    }
+
+    /// `None` at the end.
+    async fn next(&mut self) -> Option<Vec<u8>> {
+        match self {
+            Self::Socket(socket) => loop {
+                let mut buffer = [0; 517];
+                let ready = socket.ready(Interest::READABLE).await.ok()?;
+                match socket.try_recv(&mut buffer) {
+                    // BlueZ closed it, or the device sent an empty value.
+                    Ok(0) if ready.is_read_closed() => return None,
+                    Ok(length) => return Some(buffer[..length].to_vec()),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(_) => return None,
+                }
+            },
+            Self::Signals(signals) => loop {
+                if let Signal::Changed(_, interface, mut fields) =
+                    next_signal(signals).await.ok()?
+                    && interface == CHARACTERISTIC
+                    && let Some(value) = fields.remove("Value")
+                {
+                    return bytes(value);
+                }
+            },
+        }
+    }
 }
 
 /// A `SOCK_SEQPACKET` socket, which keeps values apart like a datagram one.
@@ -535,11 +635,46 @@ impl Attempt {
 impl Drop for Attempt {
     fn drop(&mut self) {
         if std::mem::take(&mut self.disconnects) {
-            let (bus, path) = (self.bus.clone(), self.path.clone());
+            let bus = self.bus.clone();
+            let mut last_chance = LastChance(Some(self.path.clone()));
             run(async move {
-                let _ = call(&bus, &path, DEVICE, "Disconnect", &()).await;
+                if let Some(path) = last_chance.0.take() {
+                    let _ = call(&bus, &path, DEVICE, "Disconnect", &()).await;
+                }
             });
         }
+    }
+}
+
+/// Disconnects the device if the application's runtime ends before it gets to
+/// it. Unlike scans, BlueZ keeps connections when a program ends.
+struct LastChance(Option<OwnedObjectPath>);
+
+impl Drop for LastChance {
+    fn drop(&mut self) {
+        let Some(path) = self.0.take() else {
+            return;
+        };
+        let send = async {
+            let bus = Bus::system().await?;
+            let disconnect = Message::method_call(path, "Disconnect")?
+                .destination(BLUEZ)?
+                .interface(DEVICE)?
+                // The answer would take two seconds.
+                .with_flags(Flags::NoReplyExpected)?
+                .build(&())?;
+            bus.send(&disconnect).await
+        };
+        // The runtime that ends can do nothing more.
+        let sender = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            if let Ok(runtime) = runtime {
+                let _ = runtime.block_on(async { timeout(Duration::from_secs(1), send).await });
+            }
+        });
+        let _ = sender.join();
     }
 }
 
@@ -694,27 +829,44 @@ fn bluez_error(error: &zbus::Error) -> Option<(&str, &str)> {
     Some((name, message.as_deref().unwrap_or(name)))
 }
 
+/// The number in the Bluetooth standard. BlueZ says some of them in words.
+fn code(name: &str, message: &str) -> i64 {
+    match (name, message) {
+        (_, "Read not permitted") => 0x02,
+        (_, "Write not permitted") => 0x03,
+        (_, "Not paired") => 0x05,
+        (_, "Invalid offset") => 0x07,
+        ("NotAuthorized", _) => 0x08,
+        (_, "Invalid Length") => 0x0D,
+        // "Operation failed with ATT error: 0x0e"
+        _ => message
+            .rsplit_once("0x")
+            .and_then(|(_, code)| i64::from_str_radix(code.trim(), 16).ok())
+            .unwrap_or(0),
+    }
+}
+
 fn system_error(error: zbus::Error) -> DeviceError {
     match bluez_error(&error) {
-        Some(("InProgress", _)) => DeviceError::Busy,
-        Some(("NotReady" | "NotConnected", _)) => DeviceError::Unavailable,
+        // Another program is subscribed.
+        Some(("InProgress", _) | ("NotPermitted", "Notify acquired")) => DeviceError::Busy,
+        Some(("NotReady" | "NotConnected", _) | (_, "Not connected")) => DeviceError::Unavailable,
         Some((name, message)) => DeviceError::Platform {
-            // "Operation failed with ATT error: 0x0e"
-            code: message
-                .rsplit_once("0x")
-                .and_then(|(_, code)| i64::from_str_radix(code.trim(), 16).ok())
-                .unwrap_or(0),
+            code: code(name, message),
             message: format!("{name}: {message}"),
         },
         None => match &error {
-            // BlueZ is not installed or does not run.
+            // BlueZ is not installed, does not run, or the computer has no
+            // Bluetooth, for which the bus cannot start it.
             zbus::Error::MethodError(name, ..)
                 if matches!(
                     name.as_str(),
                     "org.freedesktop.DBus.Error.ServiceUnknown"
                         | "org.freedesktop.DBus.Error.NameHasNoOwner"
                         | "org.freedesktop.DBus.Error.NoReply"
-                ) =>
+                        | "org.freedesktop.DBus.Error.TimedOut"
+                ) || name.starts_with("org.freedesktop.DBus.Error.Spawn.")
+                    || name.starts_with("org.freedesktop.systemd1.") =>
             {
                 DeviceError::Unavailable
             }

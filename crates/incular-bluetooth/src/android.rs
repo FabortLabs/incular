@@ -6,11 +6,15 @@ use crate::{
     ConnectionRequest, DeviceId, OperationReply, Properties, ScanSink, permit, record, within_time,
 };
 use incular_android::native::with_env;
-use incular_platform::device::{DeviceError, on_ui_thread, spawn};
+use incular_platform::{
+    device::{DeviceError, on_ui_thread, post_to_ui_thread, spawn},
+    permissions::{Permission, PermissionStatus, request},
+};
 use jni::{
     Env, NativeMethod, jni_sig, jni_str, native_method,
     objects::{JByteArray, JClass, JObject, JString, JValue},
     refs::Global,
+    strings::JNIString,
     sys::{jint, jlong},
 };
 use std::{
@@ -80,8 +84,47 @@ pub(crate) fn answer(request: BluetoothRequest) {
     }
 }
 
+/// Android gives an app no results, and no error, without the location where a
+/// scan could tell it.
+async fn permit_location() -> Result<(), DeviceError> {
+    if !ask("scansTellLocation")? {
+        return Ok(());
+    }
+    let status = request(Permission::Location).await?;
+    status.require(Permission::Location)?;
+    // The approximate location is not enough.
+    if status == PermissionStatus::Limited {
+        return Err(DeviceError::PermissionDenied {
+            permission: Permission::Location,
+            can_ask_again: true,
+        });
+    }
+    if ask("isLocationOn")? {
+        return Ok(());
+    }
+    Err(DeviceError::Platform {
+        code: 0,
+        message: "Android finds devices only while the location is turned on".into(),
+    })
+}
+
+/// Calls a method of the Kotlin class that takes the context and answers yes or
+/// no.
+fn ask(method: &str) -> Result<bool, DeviceError> {
+    call(|env, class, context| {
+        env.call_static_method(
+            class,
+            JNIString::new(method),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(context)],
+        )?
+        .z()
+    })
+}
+
 async fn scan(sink: &ScanSink) -> Result<(), DeviceError> {
     permit().await?;
+    permit_location().await?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let services: Vec<_> = sink
         .filter()
@@ -143,8 +186,16 @@ fn stop_scan(id: jlong) {
 
 async fn connect(device: DeviceId, reply: ConnectReply) {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    if let Err(error) = permit().await {
+    let permitted = match ask("connectionsNeedPermission") {
+        Ok(true) => permit().await,
+        Ok(false) => Ok(()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = permitted {
         return reply.fail(error);
+    }
+    if reply.is_abandoned() {
+        return reply.fail(DeviceError::Stopped);
     }
     let attempt = async {
         let (connecting, found) = oneshot::channel();
@@ -155,7 +206,7 @@ async fn connect(device: DeviceId, reply: ConnectReply) {
         lock(&PEERS).insert(id, peer);
         let is_started = on_ui_thread(move || {
             call(|env, class, context| {
-                let address = env.new_string(device.as_str())?;
+                let address = env.new_string(device.as_str().to_uppercase())?;
                 env.call_static_method(
                     class,
                     jni_str!("connect"),
@@ -179,8 +230,13 @@ async fn connect(device: DeviceId, reply: ConnectReply) {
     let found = match within_time(&reply, attempt).await {
         Ok(found) => found,
         Err(error) => {
-            disconnect(id);
-            return reply.fail(error);
+            // In this order, so that it comes after the start of the attempt
+            // and before a new one.
+            post_to_ui_thread(move || {
+                disconnect(id);
+                reply.fail(error);
+            });
+            return;
         }
     };
     let max_write = usize::try_from(found.mtu).unwrap_or(0).saturating_sub(3);
@@ -268,7 +324,10 @@ fn operate(id: jlong, request: ConnectionRequest) {
                 .z()
             })
         }
-        ConnectionRequest::Disconnect => return disconnect(id),
+        ConnectionRequest::Disconnect(until_done) => {
+            disconnect(id);
+            return drop(until_done);
+        }
     };
     let error = match started {
         Ok(true) => return,

@@ -53,14 +53,22 @@ the device to stop, and dropping a `Connection` disconnects.
 
 - The app is always the side that connects. It cannot advertise itself.
 - Descriptors, bonding and Bluetooth Classic are not covered. The systems pair
-  by themselves when a device asks for it.
+  by themselves when a device asks for it, except Windows, where the user pairs
+  it in the settings first.
 - An app has one connection to a device. A second one answers `Busy`.
 - A `DeviceId` can be saved, but it means something to one system only: on iOS
   and macOS to one app, in a browser until the page closes. Android may have to
   hear a device once in a scan before it connects to a saved id.
+- Android hears only advertisements of the old kind, not the extended ones of
+  Bluetooth 5.
+- In the background iOS reports each device once in a scan.
+- When a device swaps its services, iOS and macOS end the connection, and the
+  app connects again. The other systems do not tell.
 - A browser takes 20 bytes at a time in `write_without_response`, since it does
   not tell how many fit.
 - Linux answers `Busy` to `subscribe` while another program is subscribed.
+- After a crash of the app Linux keeps the device connected. The next run takes
+  that for the connection of another program, and leaves it on.
 
 ## Inside
 

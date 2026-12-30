@@ -1,5 +1,6 @@
 package dev.incular.bluetooth
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -17,8 +18,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import android.os.ParcelUuid
+import android.provider.Settings
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -64,6 +69,34 @@ object Bluetooth {
     /** Null when the device has no Bluetooth, or it is off. */
     private fun adapter(context: Context): BluetoothAdapter? =
         context.getSystemService(BluetoothManager::class.java)?.adapter?.takeIf { it.isEnabled }
+
+    /** Before Android 12 every scan counts as a way to find the user, and later unless the manifest denies it. */
+    @JvmStatic
+    @Suppress("DEPRECATION")
+    fun scansTellLocation(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val app = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        val index = app.requestedPermissions?.indexOf(Manifest.permission.BLUETOOTH_SCAN) ?: -1
+        val flags = app.requestedPermissionsFlags?.getOrNull(index) ?: 0
+        return flags and PackageInfo.REQUESTED_PERMISSION_NEVER_FOR_LOCATION == 0
+    }
+
+    @JvmStatic
+    @Suppress("DEPRECATION")
+    fun isLocationOn(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            context.getSystemService(LocationManager::class.java)?.isLocationEnabled ?: false
+        } else {
+            val mode = Settings.Secure.getInt(
+                context.contentResolver, Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_OFF,
+            )
+            mode != Settings.Secure.LOCATION_MODE_OFF
+        }
+
+    /** Before Android 12 only scans do. */
+    @JvmStatic
+    @Suppress("UNUSED_PARAMETER")
+    fun connectionsNeedPermission(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     /** Looks for devices with one of [services], separated by commas, or for all. */
     @JvmStatic
@@ -115,12 +148,13 @@ object Bluetooth {
     fun connect(context: Context, id: Long, address: String): Boolean {
         if (!BluetoothAdapter.checkBluetoothAddress(address)) return false
         val device = adapter(context)?.getRemoteDevice(address) ?: return false
-        val connection = Connection(id)
+        val connection = Connection(id, context)
+        context.registerReceiver(connection.switch, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
         connections[id] = connection
         val gatt = device.connectGatt(context, false, connection, BluetoothDevice.TRANSPORT_LE)
         connection.gatt = gatt
         if (gatt == null) {
-            connections.remove(id)
+            connection.release()
             return false
         }
         // It failed, or the app gave up, before `gatt` was there to close.
@@ -131,7 +165,9 @@ object Bluetooth {
     /** Nothing follows. */
     @JvmStatic
     fun disconnect(id: Long) {
-        connections.remove(id)?.gatt?.run {
+        val connection = connections[id] ?: return
+        if (!connection.release()) return
+        connection.gatt?.run {
             disconnect()
             close()
         }
@@ -187,7 +223,15 @@ object Bluetooth {
         return gatt.writeDescriptor(configuration)
     }
 
-    private class Connection(private val id: Long) : BluetoothGattCallback() {
+    private class Connection(private val id: Long, private val context: Context) : BluetoothGattCallback() {
+        /** Not every device reports the end of a connection when the user turns Bluetooth off. */
+        val switch = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.STATE_ON)
+                if (state != BluetoothAdapter.STATE_ON) gatt?.let { fail(it) }
+            }
+        }
+
         @Volatile
         var gatt: BluetoothGatt? = null
 
@@ -227,7 +271,14 @@ object Bluetooth {
         private fun fail(gatt: BluetoothGatt) {
             // Android allows few open ones, whether connected or not.
             gatt.close()
-            if (connections.remove(id) != null) nativeDisconnected(id)
+            if (release()) nativeDisconnected(id)
+        }
+
+        /** False when that had happened before. */
+        fun release(): Boolean {
+            if (connections.remove(id) == null) return false
+            context.unregisterReceiver(switch)
+            return true
         }
 
         override fun onCharacteristicRead(

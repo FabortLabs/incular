@@ -2,7 +2,8 @@
 
 use crate::{
     Advertisement, BluetoothCapabilities, BluetoothRequest, Characteristic, ConnectReply,
-    ConnectionLink, ConnectionRequest, DeviceId, Properties, ScanSink, Uuid, record, within_time,
+    ConnectionLink, ConnectionRequest, DeviceId, Disconnecting, Properties, ScanSink, Uuid, record,
+    within_time,
 };
 use incular_platform::device::{DeviceError, spawn};
 use std::{
@@ -112,7 +113,11 @@ impl Drop for Watcher {
 /// `None` for a device that hides its address, which nothing could connect to.
 fn read_packet(packet: &BluetoothLEAdvertisementReceivedEventArgs) -> Option<Advertisement> {
     let read = || {
-        let id = device_id(packet.BluetoothAddress()?, packet.BluetoothAddressType()?);
+        // Windows 10 tells the type since version 2004.
+        let kind = packet
+            .BluetoothAddressType()
+            .unwrap_or(BluetoothAddressType::Unspecified);
+        let id = device_id(packet.BluetoothAddress()?, kind);
         let mut fields = Vec::with_capacity(64);
         for section in packet.Advertisement()?.DataSections()? {
             let data = bytes(&section.Data()?)?;
@@ -133,12 +138,15 @@ fn read_packet(packet: &BluetoothLEAdvertisementReceivedEventArgs) -> Option<Adv
 /// be the real address of another, and Windows wants to know.
 const RANDOM: &str = "-random";
 
+/// Ends an address of which Windows did not say that.
+const UNSPECIFIED: &str = "-unspecified";
+
 fn device_id(address: u64, kind: BluetoothAddressType) -> DeviceId {
     let [_, _, a, b, c, d, e, f] = address.to_be_bytes();
-    let end = if kind == BluetoothAddressType::Random {
-        RANDOM
-    } else {
-        ""
+    let end = match kind {
+        BluetoothAddressType::Random => RANDOM,
+        BluetoothAddressType::Unspecified => UNSPECIFIED,
+        _ => "",
     };
     DeviceId::new(format!(
         "{a:02X}:{b:02X}:{c:02X}:{d:02X}:{e:02X}:{f:02X}{end}"
@@ -146,9 +154,13 @@ fn device_id(address: u64, kind: BluetoothAddressType) -> DeviceId {
 }
 
 fn address(id: &DeviceId) -> Option<(u64, BluetoothAddressType)> {
-    let (address, kind) = match id.as_str().strip_suffix(RANDOM) {
-        Some(address) => (address, BluetoothAddressType::Random),
-        None => (id.as_str(), BluetoothAddressType::Public),
+    let id = id.as_str();
+    let (address, kind) = if let Some(address) = id.strip_suffix(RANDOM) {
+        (address, BluetoothAddressType::Random)
+    } else if let Some(address) = id.strip_suffix(UNSPECIFIED) {
+        (address, BluetoothAddressType::Unspecified)
+    } else {
+        (id, BluetoothAddressType::Public)
     };
     let address = u64::from_str_radix(&address.replace(':', ""), 16).ok()?;
     Some((address, kind))
@@ -167,14 +179,14 @@ async fn connect(id: DeviceId, reply: ConnectReply) {
         max_write,
     } = peer;
     let natives: Arc<[GattCharacteristic]> = natives.into();
-    let (disconnect, mut asked_to_disconnect) = mpsc::unbounded_channel::<()>();
+    let (disconnect, mut asked_to_disconnect) = mpsc::unbounded_channel::<Disconnecting>();
     let mut kept_link = None;
     reply.connected(characteristics, max_write, |link| {
         kept_link = Some(link.clone());
         let subscriptions = Subscriptions::default();
         move |request| match request {
-            ConnectionRequest::Disconnect => {
-                let _ = disconnect.send(());
+            ConnectionRequest::Disconnect(until_done) => {
+                let _ = disconnect.send(until_done);
             }
             request => run(operate(
                 natives.clone(),
@@ -184,8 +196,9 @@ async fn connect(id: DeviceId, reply: ConnectReply) {
             )),
         }
     });
+    let mut until_done = None;
     tokio::select! {
-        _ = asked_to_disconnect.recv() => {}
+        asked = asked_to_disconnect.recv() => until_done = asked,
         // An error would mean that Windows dropped the handler.
         _ = state.wait_for(|is_lost| *is_lost) => {
             if let Some(link) = kept_link {
@@ -194,6 +207,7 @@ async fn connect(id: DeviceId, reply: ConnectReply) {
         }
     }
     drop(open);
+    drop(until_done);
 }
 
 /// The handlers of changed values, by the index of their characteristic.
@@ -265,7 +279,7 @@ async fn operate(
             let off = GattClientCharacteristicConfigurationDescriptorValue::None;
             reply.send(configure(native, off).await);
         }
-        ConnectionRequest::Disconnect => {}
+        ConnectionRequest::Disconnect(_) => {}
     }
 }
 
@@ -429,8 +443,12 @@ fn watch_state(device: &BluetoothLEDevice) -> windows::core::Result<watch::Recei
 
 async fn find(id: &DeviceId) -> Result<BluetoothLEDevice, DeviceError> {
     let (address, kind) = address(id).ok_or(DeviceError::Unavailable)?;
-    let open =
-        || BluetoothLEDevice::FromBluetoothAddressWithBluetoothAddressTypeAsync(address, kind);
+    let open = || {
+        if kind == BluetoothAddressType::Unspecified {
+            return BluetoothLEDevice::FromBluetoothAddressAsync(address);
+        }
+        BluetoothLEDevice::FromBluetoothAddressWithBluetoothAddressTypeAsync(address, kind)
+    };
     // Windows knows the devices that are paired or were heard lately, and has
     // no object for others.
     if let Ok(device) = wait(open()).await {
@@ -474,16 +492,25 @@ fn check(
     status: windows::core::Result<GattCommunicationStatus>,
     protocol_error: impl FnOnce() -> windows::core::Result<IReference<u8>>,
 ) -> Result<(), DeviceError> {
-    let message = match status.map_err(system_error)? {
-        GattCommunicationStatus::Success => return Ok(()),
+    let status = status.map_err(system_error)?;
+    if status == GattCommunicationStatus::Success {
+        return Ok(());
+    }
+    let code = protocol_error()
+        .and_then(|code| code.Value())
+        .map_or(0, i64::from);
+    let message = match status {
         GattCommunicationStatus::Unreachable => return Err(DeviceError::Unavailable),
         GattCommunicationStatus::AccessDenied => "Windows denies access to the characteristic",
+        // Windows does not pair by itself, unlike other systems.
+        _ if matches!(code, 0x05 | 0x08 | 0x0C | 0x0F) => {
+            "the Bluetooth device refused; it may first have to be paired in the settings of \
+             Windows"
+        }
         _ => "the Bluetooth device refused",
     };
     Err(DeviceError::Platform {
-        code: protocol_error()
-            .and_then(|code| code.Value())
-            .map_or(0, i64::from),
+        code,
         message: message.into(),
     })
 }

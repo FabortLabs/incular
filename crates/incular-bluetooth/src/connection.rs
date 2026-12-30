@@ -5,10 +5,10 @@
 //! to a characteristic and the end of the last, because a device knows no more
 //! than on and off.
 
-use crate::{DeviceId, Uuid, events::EventSink};
+use crate::{BluetoothRequest, DeviceId, Uuid, events::EventSink, host};
 use incular_platform::device::{DeviceError, DeviceEvents, DeviceFuture, DeviceReply};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque, btree_map::Entry},
     fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
@@ -77,7 +77,9 @@ impl Characteristic {
     }
 }
 
-/// A connected device. Dropping it disconnects.
+/// A connected device. Dropping it disconnects, without waiting for operations
+/// whose answers have not come. End with a [`write`](Self::write) that you
+/// await when its value must arrive.
 ///
 /// The operations start with the call and run one after another in that order,
 /// so a subscription is on before a later write reaches the device.
@@ -146,7 +148,8 @@ impl Connection {
     /// Writes without asking the device whether the value arrived, which is
     /// several times faster. Takes up to
     /// [`max_write_without_response`](Self::max_write_without_response) bytes.
-    /// The answer comes when the system can take more.
+    /// The answer comes when the system can take more, which is before the
+    /// device has the value.
     pub fn write_without_response(
         &self,
         characteristic: Characteristic,
@@ -259,8 +262,8 @@ fn refused(message: String) -> DeviceError {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        if self.0.close(None) {
-            (self.0.host)(ConnectionRequest::Disconnect);
+        if let Some(claim) = self.0.close(None) {
+            (self.0.host)(ConnectionRequest::Disconnect(Disconnecting(claim)));
         }
     }
 }
@@ -464,13 +467,14 @@ impl Link {
         }
     }
 
-    /// Ends everything, with `error` for the subscriptions. Returns false when
-    /// that had happened before.
-    fn close(&self, error: Option<&DeviceError>) -> bool {
+    /// Ends everything, once. With an `error`, which the subscriptions get, the
+    /// device is gone. Without one the host must still disconnect it, and gets
+    /// the claim to hold until then.
+    fn close(&self, error: Option<&DeviceError>) -> Option<Claim> {
         let (waiting, subscriptions, watchers, claim) = {
             let mut state = self.lock();
             if std::mem::replace(&mut state.closed, true) {
-                return false;
+                return None;
             }
             (
                 std::mem::take(&mut state.waiting),
@@ -480,7 +484,10 @@ impl Link {
             )
         };
         // First, so that whoever wakes below can connect again.
-        drop(claim);
+        let claim = claim.filter(|claim| {
+            claim.end();
+            error.is_none()
+        });
         waiting.into_iter().for_each(Queued::refuse);
         for subscriber in subscriptions.into_values().flatten() {
             if let Some(error) = error {
@@ -490,7 +497,7 @@ impl Link {
         for watcher in watchers {
             watcher.send(Ok(()));
         }
-        true
+        claim
     }
 }
 
@@ -516,9 +523,16 @@ pub enum ConnectionRequest {
         reply: OperationReply<()>,
     },
     /// The app dropped the [`Connection`]. Does not wait for the operation
-    /// before it, and is the last request.
-    Disconnect,
+    /// before it, and is the last request. Drop what comes with it once the
+    /// device is disconnected.
+    Disconnect(Disconnecting),
 }
+
+/// Holds back the app's next connection to a device until the last one has
+/// ended, which could otherwise end the new one. It begins when the host drops
+/// this.
+#[derive(Debug)]
+pub struct Disconnecting(#[allow(dead_code, reason = "its drop matters")] Claim);
 
 type Done<T> = Box<dyn FnOnce(&Link, Result<T, DeviceError>) + Send>;
 
@@ -594,11 +608,19 @@ impl ConnectionLink {
         }
     }
 
+    /// The device sends no more changes of `characteristic`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn subscription_ended(&self, characteristic: Characteristic) {
+        if let Some(link) = self.0.upgrade() {
+            link.end_subscriptions(characteristic, &DeviceError::Unavailable);
+        }
+    }
+
     /// The device disconnected. Call it before dropping the reply of an
     /// operation that this interrupts.
     pub fn disconnected(&self) {
         if let Some(link) = self.0.upgrade() {
-            link.close(Some(&DeviceError::Unavailable));
+            drop(link.close(Some(&DeviceError::Unavailable)));
         }
     }
 }
@@ -616,25 +638,54 @@ pub struct ConnectReply {
     /// Dropped before `reply`, so that the app can try again at once.
     claim: Claim,
     device: DeviceId,
-    reply: DeviceReply<Connection>,
+    reply: SharedReply,
+}
+
+/// Starts to connect, or waits for the end of a connection or an attempt that
+/// the app gave up.
+pub(crate) fn connect(device: DeviceId, reply: DeviceReply<Connection>) {
+    let reply = {
+        let mut claimed = claimed();
+        match claimed.entry(device.clone()) {
+            Entry::Vacant(entry) => {
+                let reply = Arc::new(Mutex::new(Some(reply)));
+                entry.insert(Held {
+                    ending: false,
+                    reply: reply.clone(),
+                    next: None,
+                });
+                reply
+            }
+            Entry::Occupied(mut entry) => {
+                let held = entry.get_mut();
+                let is_free = held.next.as_ref().is_none_or(DeviceReply::is_abandoned);
+                let refused = if held.is_given_up() && is_free {
+                    held.next.replace(reply)
+                } else {
+                    Some(reply)
+                };
+                // Not under the lock: it wakes the app. One that nobody waits
+                // for does not mind the answer.
+                drop(claimed);
+                if let Some(refused) = refused {
+                    refused.send(Err(DeviceError::Busy));
+                }
+                return;
+            }
+        }
+    };
+    let claim = Claim(device.clone());
+    host().send(BluetoothRequest::Connect {
+        device: device.clone(),
+        reply: ConnectReply {
+            claim,
+            device,
+            reply,
+        },
+    });
 }
 
 impl ConnectReply {
-    pub(crate) fn channel(
-        device: DeviceId,
-    ) -> Result<(Self, DeviceFuture<Connection>), DeviceError> {
-        let claim = Claim::new(&device)?;
-        let (reply, answer) = DeviceFuture::channel();
-        Ok((
-            Self {
-                claim,
-                device,
-                reply,
-            },
-            answer,
-        ))
-    }
-
     /// The device is connected and has these characteristics. `host` makes the
     /// function that handles the app's requests, on the thread of each caller.
     /// `max_write_without_response` is at least 20.
@@ -672,23 +723,59 @@ impl ConnectReply {
                 claim: Some(self.claim),
             }),
         });
-        self.reply.send(Ok(Connection(link)));
+        answer(&self.reply, Ok(Connection(link)));
     }
 
     pub fn fail(self, error: DeviceError) {
         // First, so that the app can try again.
         drop(self.claim);
-        self.reply.send(Err(error));
+        answer(&self.reply, Err(error));
     }
 
     /// Whether the app no longer waits, so that the host may give up.
     #[must_use]
     pub fn is_abandoned(&self) -> bool {
-        self.reply.is_abandoned()
+        is_abandoned(&self.reply)
     }
 }
 
-static CLAIMED: Mutex<BTreeSet<DeviceId>> = Mutex::new(BTreeSet::new());
+/// `None` once answered. [`CLAIMED`] has it too, to see whether the app still
+/// waits.
+type SharedReply = Arc<Mutex<Option<DeviceReply<Connection>>>>;
+
+fn answer(reply: &SharedReply, result: Result<Connection, DeviceError>) {
+    let reply = reply.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(reply) = reply {
+        reply.send(result);
+    }
+}
+
+fn is_abandoned(reply: &SharedReply) -> bool {
+    let reply = reply.lock().unwrap_or_else(PoisonError::into_inner);
+    reply.as_ref().is_some_and(DeviceReply::is_abandoned)
+}
+
+/// The devices the app is connected to, or connects to or disconnects from.
+static CLAIMED: Mutex<BTreeMap<DeviceId, Held>> = Mutex::new(BTreeMap::new());
+
+fn claimed() -> MutexGuard<'static, BTreeMap<DeviceId, Held>> {
+    CLAIMED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+struct Held {
+    /// The app dropped the connection, and the host still works on it.
+    ending: bool,
+    reply: SharedReply,
+    /// Connects when this ends.
+    next: Option<DeviceReply<Connection>>,
+}
+
+impl Held {
+    /// Whether this ends without the app doing anything more.
+    fn is_given_up(&self) -> bool {
+        self.ending || is_abandoned(&self.reply)
+    }
+}
 
 /// The right to connect to a device. Two connections of one app would share
 /// the system's one and end each other.
@@ -696,21 +783,19 @@ static CLAIMED: Mutex<BTreeSet<DeviceId>> = Mutex::new(BTreeSet::new());
 struct Claim(DeviceId);
 
 impl Claim {
-    fn new(device: &DeviceId) -> Result<Self, DeviceError> {
-        let mut claimed = CLAIMED.lock().unwrap_or_else(PoisonError::into_inner);
-        if claimed.insert(device.clone()) {
-            Ok(Self(device.clone()))
-        } else {
-            Err(DeviceError::Busy)
+    fn end(&self) {
+        if let Some(held) = claimed().get_mut(&self.0) {
+            held.ending = true;
         }
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        CLAIMED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
+        let held = claimed().remove(&self.0);
+        let next = held.and_then(|held| held.next);
+        if let Some(next) = next.filter(|next| !next.is_abandoned()) {
+            connect(self.0.clone(), next);
+        }
     }
 }

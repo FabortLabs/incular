@@ -16,10 +16,11 @@ use objc2::{
 };
 use objc2_core_bluetooth::{
     CBAdvertisementDataLocalNameKey, CBAdvertisementDataManufacturerDataKey,
-    CBAdvertisementDataServiceDataKey, CBAdvertisementDataServiceUUIDsKey,
-    CBAdvertisementDataTxPowerLevelKey, CBCentralManager, CBCentralManagerDelegate,
-    CBCentralManagerScanOptionAllowDuplicatesKey, CBCharacteristic, CBCharacteristicWriteType,
-    CBManagerState, CBPeripheral, CBPeripheralDelegate, CBPeripheralState, CBService, CBUUID,
+    CBAdvertisementDataOverflowServiceUUIDsKey, CBAdvertisementDataServiceDataKey,
+    CBAdvertisementDataServiceUUIDsKey, CBAdvertisementDataTxPowerLevelKey, CBCentralManager,
+    CBCentralManagerDelegate, CBCentralManagerScanOptionAllowDuplicatesKey, CBCharacteristic,
+    CBCharacteristicWriteType, CBManagerState, CBPeripheral, CBPeripheralDelegate,
+    CBPeripheralState, CBService, CBUUID,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString, NSUUID};
 use std::{cell::RefCell, collections::HashMap};
@@ -44,7 +45,7 @@ thread_local! {
 /// A device that connects or is connected.
 struct Peer {
     peripheral: Retained<CBPeripheral>,
-    connecting: Option<oneshot::Sender<Found>>,
+    connecting: Option<oneshot::Sender<Result<Found, DeviceError>>>,
     /// Services whose characteristics are not known yet.
     undiscovered: usize,
     /// By the numbers the app knows them by.
@@ -248,7 +249,9 @@ fn scan_for_all(central: &Central) {
                 .collect();
             NSArray::from_retained_slice(&services)
         });
-    let repeats = NSNumber::new_bool(filters().any(|filter| filter.every_advertisement));
+    // Otherwise the system reports each device once, whatever it says later. The
+    // sinks leave out what is not news.
+    let repeats = NSNumber::new_bool(true);
     // SAFETY: a constant string of Core Bluetooth.
     let key = unsafe { CBCentralManagerScanOptionAllowDuplicatesKey };
     let options = NSDictionary::<NSString, AnyObject>::from_slices(&[key], &[&**repeats]);
@@ -269,11 +272,15 @@ fn read_advertisement(
     // 127 stands for unknown.
     advertisement.rssi = Some(rssi.as_i16()).filter(|rssi| *rssi != 127);
     // SAFETY: constant strings of Core Bluetooth, and a plain getter.
-    let (name_key, power_key, services_key, service_data_key, manufacturer_key, known_name) = unsafe {
+    let (name_key, power_key, service_keys, service_data_key, manufacturer_key, known_name) = unsafe {
         (
             CBAdvertisementDataLocalNameKey,
             CBAdvertisementDataTxPowerLevelKey,
-            CBAdvertisementDataServiceUUIDsKey,
+            // The second has those of iPhone apps in the background.
+            [
+                CBAdvertisementDataServiceUUIDsKey,
+                CBAdvertisementDataOverflowServiceUUIDsKey,
+            ],
             CBAdvertisementDataServiceDataKey,
             CBAdvertisementDataManufacturerDataKey,
             peripheral.name(),
@@ -288,15 +295,12 @@ fn read_advertisement(
         .objectForKey(power_key)
         .and_then(|power| power.downcast::<NSNumber>().ok())
         .map(|power| power.as_i16());
-    if let Some(services) = data
-        .objectForKey(services_key)
-        .and_then(|services| services.downcast::<NSArray>().ok())
-    {
-        advertisement.services = services
-            .iter()
-            .filter_map(|service| read_uuid(&*service.downcast::<CBUUID>().ok()?))
-            .collect();
-    }
+    advertisement.services = service_keys
+        .into_iter()
+        .filter_map(|key| data.objectForKey(key)?.downcast::<NSArray>().ok())
+        .flat_map(|services| services.to_vec())
+        .filter_map(|service| read_uuid(&*service.downcast::<CBUUID>().ok()?))
+        .collect();
     if let Some(services) = data
         .objectForKey(service_data_key)
         .and_then(|services| services.downcast::<NSDictionary>().ok())
@@ -344,22 +348,31 @@ fn read_uuid(uuid: &CBUUID) -> Option<Uuid> {
 }
 
 async fn connect(id: DeviceId, reply: ConnectReply) {
+    // Written as `id_of` does, by which the system's news find the device.
+    let Ok(uuid) = id.as_str().parse::<Uuid>() else {
+        return reply.fail(DeviceError::Unavailable);
+    };
+    let id = DeviceId::new(uuid.to_string());
     if let Err(error) = powered().await {
         return reply.fail(error);
+    }
+    if reply.is_abandoned() {
+        return reply.fail(DeviceError::Stopped);
     }
     let attempt = async {
         let (connecting, found) = oneshot::channel();
         let id = id.clone();
-        on_ui_thread(move || with(|central| start_connecting(central, id, connecting))).await?;
+        on_ui_thread(move || with(|central| start_connecting(central, id, uuid, connecting)))
+            .await?;
         // Dropped unsent when the device disconnects.
-        found.await.map_err(|_| DeviceError::Unavailable)
+        found.await.unwrap_or(Err(DeviceError::Unavailable))
     };
     let found = match within_time(&reply, attempt).await {
         Ok(found) => found,
         Err(error) => {
             // In this order, so that a new attempt comes after.
             post_to_ui_thread(move || {
-                disconnect(&id);
+                drop(disconnect(&id));
                 reply.fail(error);
             });
             return;
@@ -392,9 +405,9 @@ async fn connect(id: DeviceId, reply: ConnectReply) {
 fn start_connecting(
     central: &mut Central,
     id: DeviceId,
-    connecting: oneshot::Sender<Found>,
+    uuid: Uuid,
+    connecting: oneshot::Sender<Result<Found, DeviceError>>,
 ) -> Result<(), DeviceError> {
-    let uuid: Uuid = id.as_str().parse().map_err(|_| DeviceError::Unavailable)?;
     let uuid = NSUUID::from_bytes(uuid.as_u128().to_be_bytes());
     // SAFETY: plain calls on the main thread; `Central` keeps the delegate,
     // which outlives every peripheral here.
@@ -421,14 +434,13 @@ fn start_connecting(
     Ok(())
 }
 
-fn disconnect(id: &DeviceId) {
-    let peer = with(|central| {
+fn disconnect(id: &DeviceId) -> Option<Peer> {
+    with(|central| {
         let peer = central.peers.remove(id)?;
         // SAFETY: plain calls on the main thread. This also ends an attempt.
         unsafe { central.manager.cancelPeripheralConnection(&peer.peripheral) };
         Some(peer)
-    });
-    drop(peer);
+    })
 }
 
 /// Takes what the system says about `peripheral` to its peer, if the app still
@@ -446,6 +458,25 @@ fn disconnected(peripheral: &CBPeripheral) {
     }
     let id = id_of(peripheral);
     if let Some(peer) = with(|central| central.peers.remove(&id)) {
+        lose(peer);
+    }
+}
+
+/// `connect` disconnects then.
+fn discovery_failed(peripheral: &CBPeripheral, error: &NSError) {
+    if let Some(connecting) = with_peer(peripheral, |peer| peer.connecting.take()) {
+        let _ = connecting.send(Err(system_error(error)));
+    }
+}
+
+/// The app would otherwise wait for characteristics that are gone.
+fn services_changed(peripheral: &CBPeripheral, gone: &NSArray<CBService>) {
+    let id = id_of(peripheral);
+    let is_used = with(|central| {
+        let peer = central.peers.get(&id);
+        !gone.is_empty() && peer.is_some_and(|peer| !peer.characteristics.is_empty())
+    });
+    if is_used && let Some(peer) = disconnect(&id) {
         lose(peer);
     }
 }
@@ -513,13 +544,14 @@ fn all_discovered(peripheral: &CBPeripheral) {
     });
     if let Some((connecting, found)) = connected {
         // Should nobody wait, `connect` has disconnected.
-        let _ = connecting.send(found);
+        let _ = connecting.send(Ok(found));
     }
 }
 
 fn operate(id: &DeviceId, request: ConnectionRequest) {
-    if matches!(request, ConnectionRequest::Disconnect) {
-        return disconnect(id);
+    if let ConnectionRequest::Disconnect(until_done) = request {
+        drop(disconnect(id));
+        return drop(until_done);
     }
     // Without a peer the request is dropped, which says that the device is
     // gone. Not under the borrow: the app may hear of it at once.
@@ -575,7 +607,7 @@ fn start_operation(peer: &mut Peer, request: ConnectionRequest) -> Option<Connec
             unsafe { peripheral.setNotifyValue_forCharacteristic(enabled, characteristic) };
             Operation::Notify(reply)
         }
-        ConnectionRequest::Disconnect => return Some(request),
+        ConnectionRequest::Disconnect(_) => return Some(request),
     };
     peer.operation = Some(operation);
     None
@@ -731,8 +763,16 @@ define_class!(
 
     unsafe impl CBPeripheralDelegate for Delegate {
         #[unsafe(method(peripheral:didDiscoverServices:))]
-        fn services(&self, peripheral: &CBPeripheral, _error: Option<&NSError>) {
-            services_discovered(peripheral);
+        fn services(&self, peripheral: &CBPeripheral, error: Option<&NSError>) {
+            match error {
+                Some(error) => discovery_failed(peripheral, error),
+                None => services_discovered(peripheral),
+            }
+        }
+
+        #[unsafe(method(peripheral:didModifyServices:))]
+        fn services_changed(&self, peripheral: &CBPeripheral, gone: &NSArray<CBService>) {
+            services_changed(peripheral, gone);
         }
 
         #[unsafe(method(peripheral:didDiscoverCharacteristicsForService:error:))]
@@ -740,9 +780,12 @@ define_class!(
             &self,
             peripheral: &CBPeripheral,
             _service: &CBService,
-            _error: Option<&NSError>,
+            error: Option<&NSError>,
         ) {
-            characteristics_discovered(peripheral);
+            match error {
+                Some(error) => discovery_failed(peripheral, error),
+                None => characteristics_discovered(peripheral),
+            }
         }
 
         #[unsafe(method(peripheral:didUpdateValueForCharacteristic:error:))]

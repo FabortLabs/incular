@@ -9,7 +9,10 @@ use std::{
     io::{BufRead as _, BufReader, Write as _},
     os::fd::{FromRawFd as _, OwnedFd},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use zbus::{
@@ -20,6 +23,10 @@ use zbus::{
 const HEART_RATE: Uuid = Uuid::short(0x180D);
 const MEASUREMENT: Uuid = Uuid::short(0x2A37);
 const CONTROL: Uuid = Uuid::short(0x2A39);
+/// The device only indicates it.
+const PRESSURE: Uuid = Uuid::short(0x2A35);
+/// The device refuses a subscription to it.
+const SECRET: Uuid = Uuid::short(0x2A38);
 
 const ADDRESS: &str = "C0:FF:EE:00:00:01";
 const ADAPTER: &str = "/org/bluez/hci1";
@@ -52,8 +59,8 @@ impl Adapter {
 
     fn set_discovery_filter(&self, filter: HashMap<String, OwnedValue>) {
         let transport: String = filter["Transport"].try_clone().unwrap().try_into().unwrap();
-        let services: Vec<String> = filter["UUIDs"].try_clone().unwrap().try_into().unwrap();
-        note(&self.log, format!("filter {transport} {}", services.len()));
+        assert!(!filter.contains_key("UUIDs"), "it misses devices");
+        note(&self.log, format!("filter {transport}"));
     }
 
     async fn start_discovery(
@@ -62,7 +69,7 @@ impl Adapter {
     ) -> fdo::Result<()> {
         note(&self.log, "start discovery");
         let device = Device {
-            connected: false,
+            connected: AtomicBool::new(false),
             rssi: -70,
             log: self.log.clone(),
         };
@@ -76,7 +83,7 @@ impl Adapter {
 }
 
 struct Device {
-    connected: bool,
+    connected: AtomicBool,
     rssi: i16,
     log: Log,
 }
@@ -110,29 +117,31 @@ impl Device {
 
     #[zbus(property)]
     fn connected(&self) -> bool {
-        self.connected
+        self.connected.load(Ordering::Relaxed)
     }
 
     /// Later than `connected`, as with a real device.
     #[zbus(property)]
     fn services_resolved(&self) -> bool {
-        self.connected
+        self.connected()
     }
 
     async fn connect(
-        &mut self,
+        &self,
         #[zbus(object_server)] server: &ObjectServer,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         note(&self.log, "connect");
-        self.connected = true;
+        if self.connected.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
         self.connected_changed(&emitter).await?;
         server.at(SERVICE, Service).await?;
         let value = |uuid, flags| Value1 {
             uuid,
             flags,
             log: self.log.clone(),
-            socket: None,
+            socket: Mutex::default(),
         };
         // In the other order than their paths.
         server
@@ -147,17 +156,29 @@ impl Device {
                 value(MEASUREMENT, vec!["notify"]),
             )
             .await?;
+        server
+            .at(
+                format!("{SERVICE}/char0010"),
+                value(PRESSURE, vec!["indicate"]),
+            )
+            .await?;
+        server
+            .at(format!("{SERVICE}/char0013"), value(SECRET, vec!["notify"]))
+            .await?;
         self.services_resolved_changed(&emitter).await?;
         Ok(())
     }
 
+    /// BlueZ takes two seconds, and answers then.
     async fn disconnect(
-        &mut self,
+        &self,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         note(&self.log, "disconnect");
-        self.connected = false;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.connected.store(false, Ordering::Relaxed);
         self.connected_changed(&emitter).await?;
+        note(&self.log, "disconnected");
         Ok(())
     }
 }
@@ -176,7 +197,7 @@ struct Value1 {
     uuid: Uuid,
     flags: Vec<&'static str>,
     log: Log,
-    socket: Option<File>,
+    socket: Mutex<Option<File>>,
 }
 
 #[interface(name = "org.bluez.GattCharacteristic1")]
@@ -221,11 +242,38 @@ impl Value1 {
         Ok(())
     }
 
-    fn acquire_notify(
-        &mut self,
+    #[zbus(property)]
+    fn value(&self) -> Vec<u8> {
+        vec![0, 120, 80]
+    }
+
+    async fn start_notify(
+        &self,
+        #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        note(&self.log, "start notify");
+        self.value_changed(&emitter).await?;
+        // The same value again counts too.
+        self.value_changed(&emitter).await?;
+        Ok(())
+    }
+
+    fn stop_notify(&self) {
+        note(&self.log, "stop notify");
+    }
+
+    async fn acquire_notify(
+        &self,
         _options: HashMap<String, OwnedValue>,
-    ) -> fdo::Result<(zvariant::OwnedFd, u16)> {
+    ) -> Result<(zvariant::OwnedFd, u16), Refusal> {
+        if !self.flags.contains(&"notify") {
+            return Err(Refusal::NotSupported("Operation is not supported".into()));
+        }
         note(&self.log, "notify");
+        if self.uuid == SECRET {
+            // Before version 5.84 BlueZ forgets to answer.
+            std::future::pending::<()>().await;
+        }
         let mut sockets = [0; 2];
         // SAFETY: the array has room for the two sockets.
         let made = unsafe {
@@ -238,7 +286,7 @@ impl Value1 {
         // Two values at once must not run into one.
         ours.write_all(&[0, 72]).unwrap();
         ours.write_all(&[0, 73, 9]).unwrap();
-        self.socket = Some(ours);
+        *self.socket.lock().unwrap() = Some(ours);
         Ok((theirs.into(), 247))
     }
 }
@@ -249,6 +297,7 @@ enum Refusal {
     #[zbus(error)]
     ZBus(zbus::Error),
     Failed(String),
+    NotSupported(String),
 }
 
 /// Ends with the test.
@@ -312,8 +361,19 @@ async fn in_time<T>(work: impl Future<Output = T>) -> T {
 
 /// Waits for what happens after a handle was dropped.
 async fn logged(log: &Log, entry: &str) {
+    logged_times(log, entry, 1).await;
+}
+
+async fn logged_times(log: &Log, entry: &str, times: usize) {
+    let count = || {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|known| *known == entry)
+            .count()
+    };
     in_time(async {
-        while !log.lock().unwrap().iter().any(|known| known == entry) {
+        while count() < times {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -343,29 +403,49 @@ fn talks_to_bluez() {
         BackgroundWork::Future(work) => drop(handle.spawn(work)),
         BackgroundWork::Blocking(work) => drop(handle.spawn_blocking(work)),
     });
-    runtime.block_on(scenario(&address));
+    // BlueZ outlives the app.
+    let system = tokio::runtime::Runtime::new().unwrap();
+    let log = Log::default();
+    let connection = runtime.block_on(scenario(system.handle(), &address, &log));
+    assert!(connection.is_connected());
+    take(&log);
+    drop(runtime);
+    system.block_on(logged(&log, "disconnect"));
 }
 
-async fn scenario(address: &str) {
+async fn scenario(
+    system: &tokio::runtime::Handle,
+    address: &str,
+    log: &Log,
+) -> bluetooth::Connection {
     let mut events = bluetooth::scan(ScanFilter::new());
     let without_bluez = in_time(events.try_next()).await;
     assert_eq!(without_bluez, Err(DeviceError::Unavailable));
 
-    let log = Log::default();
-    let bluez = start_bluez(address, &log).await.unwrap();
+    let bluez = {
+        let (address, log) = (address.to_owned(), log.clone());
+        system.spawn(async move { start_bluez(&address, &log).await })
+    };
+    let bluez = bluez.await.unwrap().unwrap();
     let id = DeviceId::new(ADDRESS);
 
     // BlueZ does not know the device yet, so this looks for it first.
     drop(in_time(bluetooth::connect(&id)).await.unwrap());
-    logged(&log, "disconnect").await;
+    // The new connection must not meet the end of the last.
+    drop(in_time(bluetooth::connect(&id)).await.unwrap());
+    logged_times(log, "disconnected", 2).await;
     assert_eq!(
-        take(&log),
+        take(log),
         [
-            "filter le 0",
+            "filter le",
             "start discovery",
             "stop discovery",
             "connect",
-            "disconnect"
+            "disconnect",
+            "disconnected",
+            "connect",
+            "disconnect",
+            "disconnected"
         ]
     );
 
@@ -376,10 +456,10 @@ async fn scenario(address: &str) {
     assert_eq!(found.rssi, Some(-70));
     assert_eq!(found.services, [HEART_RATE]);
     assert_eq!(found.manufacturer_data, [(0x004C, vec![1, 2])]);
-    logged(&log, "start discovery").await;
+    logged(log, "start discovery").await;
     drop(events);
-    logged(&log, "stop discovery").await;
-    assert_eq!(take(&log)[0], "filter le 1");
+    logged(log, "stop discovery").await;
+    take(log);
 
     let connection = in_time(bluetooth::connect(&id)).await.unwrap();
     let uuids: Vec<_> = connection
@@ -387,14 +467,18 @@ async fn scenario(address: &str) {
         .iter()
         .map(|characteristic| characteristic.uuid())
         .collect();
-    assert_eq!(uuids, [MEASUREMENT, CONTROL], "in the device's order");
+    assert_eq!(
+        uuids,
+        [MEASUREMENT, CONTROL, PRESSURE, SECRET],
+        "in the device's order"
+    );
     assert_eq!(connection.max_write_without_response(), 244);
     let control = connection.characteristic(HEART_RATE, CONTROL).unwrap();
     assert_eq!(
         control.properties(),
         Properties::READ | Properties::WRITE | Properties::WRITE_WITHOUT_RESPONSE
     );
-    take(&log);
+    take(log);
     let measurement = connection.characteristic(HEART_RATE, MEASUREMENT).unwrap();
     let mut rates = connection.subscribe(measurement);
     assert_eq!(in_time(connection.read(control)).await, Ok(vec![7]));
@@ -408,7 +492,7 @@ async fn scenario(address: &str) {
     assert_eq!(in_time(rates.try_next()).await, Ok(Some(vec![0, 72])));
     assert_eq!(in_time(rates.try_next()).await, Ok(Some(vec![0, 73, 9])));
     assert_eq!(
-        take(&log),
+        take(log),
         [
             "notify",
             "read",
@@ -418,12 +502,29 @@ async fn scenario(address: &str) {
         ]
     );
 
+    let pressure = connection.characteristic(HEART_RATE, PRESSURE).unwrap();
+    let mut pressures = connection.subscribe(pressure);
+    for _ in 0..2 {
+        assert_eq!(
+            in_time(pressures.try_next()).await,
+            Ok(Some(vec![0, 120, 80]))
+        );
+    }
+    drop(pressures);
+    logged(log, "stop notify").await;
+    assert_eq!(take(log), ["start notify", "stop notify"]);
+
+    let secret = connection.characteristic(HEART_RATE, SECRET).unwrap();
+    let mut secrets = connection.subscribe(secret);
+    let behind = connection.read(control);
+    logged(log, "notify").await;
+
     let device = bluez
         .object_server()
         .interface::<_, Device>(DEVICE)
         .await
         .unwrap();
-    device.get_mut().await.connected = false;
+    device.get().await.connected.store(false, Ordering::Relaxed);
     let emitter = device.signal_emitter();
     device.get().await.connected_changed(emitter).await.unwrap();
     assert_eq!(
@@ -431,10 +532,13 @@ async fn scenario(address: &str) {
         Err(DeviceError::Unavailable)
     );
     assert_eq!(in_time(connection.disconnected()).await, Ok(()));
+    let refused = in_time(secrets.try_next()).await;
+    assert_eq!(refused, Err(DeviceError::Unavailable));
+    assert_eq!(in_time(behind).await, Err(DeviceError::Unavailable));
 
     let mut events = bluetooth::scan(ScanFilter::new());
     in_time(events.try_next()).await.unwrap();
-    logged(&log, "start discovery").await;
+    logged(log, "start discovery").await;
     let adapter = bluez
         .object_server()
         .interface::<_, Adapter>(ADAPTER)
@@ -447,4 +551,7 @@ async fn scenario(address: &str) {
         in_time(events.try_next()).await,
         Err(DeviceError::Unavailable)
     );
+
+    adapter.get_mut().await.powered = true;
+    in_time(bluetooth::connect(&id)).await.unwrap()
 }

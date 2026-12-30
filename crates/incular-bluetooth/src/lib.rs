@@ -34,8 +34,8 @@ mod native;
 
 pub use advertisement::{Advertisement, ChosenDevice, DeviceId, ScanFilter};
 pub use connection::{
-    Characteristic, ConnectReply, Connection, ConnectionLink, ConnectionRequest, OperationReply,
-    Properties,
+    Characteristic, ConnectReply, Connection, ConnectionLink, ConnectionRequest, Disconnecting,
+    OperationReply, Properties,
 };
 pub use scan::ScanSink;
 pub use uuid::{ParseUuidError, Uuid};
@@ -45,6 +45,7 @@ use incular_platform::{
     device::{DeviceError, DeviceEvents, DeviceFuture, DeviceHost, DeviceReply, FakeHost},
 };
 use std::{
+    future::poll_fn,
     pin::pin,
     sync::Once,
     task::{Context, Poll, Waker},
@@ -102,6 +103,10 @@ pub fn scan(filter: ScanFilter) -> DeviceEvents<Advertisement> {
 /// Lets the user pick a device in the browser's own dialog. `None` when they
 /// closed it. Call it in the click handler. Other systems answer
 /// [`DeviceError::Unsupported`]; use [`scan`] there.
+///
+/// Name every service the app uses, with [`ScanFilter::service`] or
+/// [`ScanFilter::also_uses`]. The browser refuses to [`connect`] to a device
+/// when there is none.
 pub fn choose(filter: ScanFilter) -> DeviceFuture<Option<ChosenDevice>> {
     host().ask(|reply| BluetoothRequest::Choose { filter, reply })
 }
@@ -110,15 +115,12 @@ pub fn choose(filter: ScanFilter) -> DeviceFuture<Option<ChosenDevice>> {
 ///
 /// Answers [`DeviceError::Unavailable`] when the device does not answer within
 /// 30 seconds, and [`DeviceError::Busy`] while the app has a connection to it.
+/// After dropping one, or an attempt, the new one begins when the last has
+/// ended.
 pub fn connect(device: &DeviceId) -> DeviceFuture<Connection> {
-    match ConnectReply::channel(device.clone()) {
-        Ok((reply, answer)) => {
-            let device = device.clone();
-            host().send(BluetoothRequest::Connect { device, reply });
-            answer
-        }
-        Err(error) => DeviceFuture::ready(Err(error)),
-    }
+    let (reply, answer) = DeviceFuture::channel();
+    connection::connect(device.clone(), reply);
+    answer
 }
 
 /// What an application asks of its host.
@@ -231,21 +233,31 @@ async fn permit() -> Result<(), DeviceError> {
 
 /// Limits an attempt to connect: some systems never give up. It also ends soon
 /// after the app does, by dropping `attempt`.
-#[cfg(not(target_arch = "wasm32"))]
 async fn within_time<T>(
     reply: &ConnectReply,
     attempt: impl Future<Output = Result<T, DeviceError>>,
 ) -> Result<T, DeviceError> {
-    use std::time::Duration;
-    use tokio::time::sleep;
-    let abandoned = async {
-        while !reply.is_abandoned() {
-            sleep(Duration::from_millis(500)).await;
+    let mut attempt = pin!(attempt);
+    let mut limit = pin!(async {
+        for _ in 0..60 {
+            half_a_second().await;
+            if reply.is_abandoned() {
+                return DeviceError::Stopped;
+            }
         }
-    };
-    tokio::select! {
-        result = attempt => result,
-        () = sleep(Duration::from_secs(30)) => Err(DeviceError::Unavailable),
-        () = abandoned => Err(DeviceError::Stopped),
-    }
+        DeviceError::Unavailable
+    });
+    poll_fn(|context| match attempt.as_mut().poll(context) {
+        Poll::Ready(result) => Poll::Ready(result),
+        Poll::Pending => limit.as_mut().poll(context).map(Err),
+    })
+    .await
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn half_a_second() {
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+use native::half_a_second;

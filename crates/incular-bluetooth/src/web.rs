@@ -3,7 +3,7 @@
 
 use crate::{
     BluetoothCapabilities, BluetoothRequest, Characteristic, ChosenDevice, ConnectReply,
-    ConnectionLink, ConnectionRequest, DeviceId, Properties, ScanFilter, Uuid,
+    ConnectionLink, ConnectionRequest, DeviceId, Properties, ScanFilter, Uuid, within_time,
 };
 use incular_platform::{
     device::{DeviceError, DeviceReply},
@@ -158,12 +158,17 @@ fn choose(filter: &ScanFilter, reply: DeviceReply<Option<ChosenDevice>>) {
 }
 
 fn options(filter: &ScanFilter) -> Object {
+    // Browsers refuse an empty one, which matches every name.
+    let name_prefix = filter
+        .name_prefix
+        .as_ref()
+        .filter(|prefix| !prefix.is_empty());
     let describe = |service: Option<&Uuid>| {
         let wanted = Object::new();
         if let Some(service) = service {
             set(&wanted, "services", &uuids([service]));
         }
-        if let Some(prefix) = &filter.name_prefix {
+        if let Some(prefix) = name_prefix {
             set(&wanted, "namePrefix", &prefix.into());
         }
         if let Some(company) = filter.manufacturer {
@@ -185,7 +190,7 @@ fn options(filter: &ScanFilter) -> Object {
             .map(|service| describe(Some(service)))
             .collect();
         set(&options, "filters", &wanted);
-    } else if filter.name_prefix.is_some() || filter.manufacturer.is_some() {
+    } else if name_prefix.is_some() || filter.manufacturer.is_some() {
         set(&options, "filters", &Array::of1(&describe(None)));
     } else {
         set(&options, "acceptAllDevices", &JsValue::TRUE);
@@ -209,22 +214,28 @@ struct Peer {
     characteristics: Vec<RemoteCharacteristic>,
     /// By the index of the characteristic.
     subscriptions: RefCell<HashMap<usize, Listener>>,
-    /// A read also reports its value as a change. The events meanwhile wait
-    /// here until it is known which one that was.
-    during_read: RefCell<Option<Vec<DataView>>>,
+    /// A read also reports its value as a change. The events of the same
+    /// characteristic meanwhile wait here, behind its index, until it is known
+    /// which one that was.
+    during_read: RefCell<Option<(usize, Vec<DataView>)>>,
     on_disconnect: RefCell<Option<Listener>>,
 }
 
-impl Drop for Peer {
-    fn drop(&mut self) {
+impl Peer {
+    /// Not left to the drop: an operation that runs keeps this, and would end
+    /// the app's next connection to the device.
+    fn end(&self) {
+        self.stop_listening();
+        self.device.gatt().disconnect();
+    }
+
+    fn stop_listening(&self) {
         if let Some(listener) = self.on_disconnect.take() {
             unlisten(&self.device, DISCONNECTED, &listener);
         }
         for (index, listener) in self.subscriptions.take() {
             unlisten(&self.characteristics[index], VALUE_CHANGED, &listener);
         }
-        // Does nothing when the device is gone.
-        self.device.gatt().disconnect();
     }
 }
 
@@ -239,15 +250,22 @@ async fn connect(id: DeviceId, reply: ConnectReply) {
         during_read: RefCell::default(),
         on_disconnect: RefCell::default(),
     };
-    // Should this fail, dropping `peer` disconnects.
-    let found = match find_characteristics(&device, &mut peer.characteristics).await {
-        Ok(found) if device.gatt().connected() => found,
-        Ok(_) => return reply.fail(DeviceError::Unavailable),
-        Err(error) => {
-            return reply.fail(match name(&error).as_deref() {
+    let attempt = async {
+        match find_characteristics(&device, &mut peer.characteristics).await {
+            Ok(found) if device.gatt().connected() => Ok(found),
+            Ok(_) => Err(DeviceError::Unavailable),
+            Err(error) => Err(match name(&error).as_deref() {
                 Some("NetworkError") => DeviceError::Unavailable,
                 _ => js_error(&error),
-            });
+            }),
+        }
+    };
+    // Browsers wait for a device without end.
+    let found = match within_time(&reply, attempt).await {
+        Ok(found) => found,
+        Err(error) => {
+            peer.end();
+            return reply.fail(error);
         }
     };
     let key = NEXT.replace(NEXT.get() + 1);
@@ -258,7 +276,11 @@ async fn connect(id: DeviceId, reply: ConnectReply) {
         let listener = Closure::new(move || {
             lost.disconnected();
             // Not here: it would drop this closure while it runs.
-            spawn_local(async move { forget(key) });
+            spawn_local(async move {
+                if let Some(peer) = forget(key) {
+                    peer.stop_listening();
+                }
+            });
         });
         listen(&device, DISCONNECTED, &listener);
         *peer.on_disconnect.borrow_mut() = Some(listener);
@@ -266,9 +288,18 @@ async fn connect(id: DeviceId, reply: ConnectReply) {
     });
 }
 
-fn forget(key: u64) {
-    let peer = CONNECTIONS.with_borrow_mut(|connections| connections.remove(&key));
-    drop(peer);
+fn forget(key: u64) -> Option<Rc<Peer>> {
+    CONNECTIONS.with_borrow_mut(|connections| connections.remove(&key))
+}
+
+pub(crate) async fn half_a_second() {
+    let timer = Promise::new(&mut |done, _| {
+        if let Some(window) = web_sys::window() {
+            // Fails only for a function that is none.
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&done, 500);
+        }
+    });
+    let _ = JsFuture::from(timer).await;
 }
 
 async fn find_characteristics(
@@ -320,8 +351,11 @@ fn read_properties(properties: &JsValue) -> Properties {
 }
 
 fn operate(key: u64, link: &ConnectionLink, request: ConnectionRequest) {
-    if matches!(request, ConnectionRequest::Disconnect) {
-        return forget(key);
+    if let ConnectionRequest::Disconnect(until_done) = request {
+        if let Some(peer) = forget(key) {
+            peer.end();
+        }
+        return drop(until_done);
     }
     // Gone means disconnected, and the dropped request says so.
     let Some(peer) = CONNECTIONS.with_borrow(|connections| connections.get(&key).cloned()) else {
@@ -354,7 +388,7 @@ fn operate(key: u64, link: &ConnectionLink, request: ConnectionRequest) {
                 enabled,
                 reply,
             } => reply.send(notify(&peer, &link, characteristic, enabled).await),
-            ConnectionRequest::Disconnect => {}
+            ConnectionRequest::Disconnect(_) => {}
         }
     });
 }
@@ -369,12 +403,12 @@ async fn read(
         .borrow()
         .contains_key(&characteristic.index());
     if is_subscribed {
-        *peer.during_read.borrow_mut() = Some(Vec::new());
+        *peer.during_read.borrow_mut() = Some((characteristic.index(), Vec::new()));
     }
     let remote = &peer.characteristics[characteristic.index()];
     let value = settle(remote.read_value()).await;
-    let events = peer.during_read.take().unwrap_or_default();
-    for event in events {
+    let events = peer.during_read.take();
+    for event in events.into_iter().flat_map(|(_, events)| events) {
         let is_answer = value
             .as_ref()
             .is_ok_and(|value| Object::is(value, event.as_ref()));
@@ -404,8 +438,8 @@ async fn notify(
                 return;
             };
             match &mut *peer.during_read.borrow_mut() {
-                Some(events) => events.push(value),
-                None => link.changed(characteristic, bytes(&value)),
+                Some((read, events)) if *read == index => events.push(value),
+                _ => link.changed(characteristic, bytes(&value)),
             }
         });
         // First, because values may come before the answer.

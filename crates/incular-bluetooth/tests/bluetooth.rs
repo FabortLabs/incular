@@ -3,8 +3,8 @@
 use futures_util::FutureExt as _;
 use incular_bluetooth::{
     self as bluetooth, Advertisement, BluetoothCapabilities, BluetoothRequest, Characteristic,
-    ChosenDevice, Connection, ConnectionLink, ConnectionRequest, DeviceId, OperationReply,
-    Properties, ScanFilter, ScanSink, Uuid,
+    ChosenDevice, Connection, ConnectionLink, ConnectionRequest, DeviceId, Disconnecting,
+    OperationReply, Properties, ScanFilter, ScanSink, Uuid,
 };
 use incular_platform::device::{DeviceError, DeviceEvents, FakeHost};
 use std::{
@@ -189,6 +189,8 @@ struct Monitor {
     /// What the device was asked, in words.
     log: Mutex<Vec<String>>,
     reads: Mutex<Vec<OperationReply<Vec<u8>>>>,
+    /// The device is not disconnected while this is there.
+    ending: Mutex<Option<Disconnecting>>,
 }
 
 impl Monitor {
@@ -231,7 +233,10 @@ impl Monitor {
                 reply.send(Ok(()));
                 format!("notify {enabled}")
             }
-            ConnectionRequest::Disconnect => "disconnect".into(),
+            ConnectionRequest::Disconnect(until_done) => {
+                *self.ending.lock().unwrap() = Some(until_done);
+                "disconnect".into()
+            }
         };
         self.log.lock().unwrap().push(entry);
     }
@@ -372,9 +377,47 @@ fn a_connection_nobody_waits_for_is_closed() {
     reply.connected([], 0, |_| {
         let closed = closed.clone();
         move |request| {
-            let is_end = matches!(request, ConnectionRequest::Disconnect);
+            let is_end = matches!(request, ConnectionRequest::Disconnect(_));
             closed.store(is_end, Ordering::Relaxed);
         }
     });
     assert!(closed.load(Ordering::Relaxed));
+}
+
+#[test]
+fn a_new_connection_waits_for_the_end_of_the_last() {
+    let monitor = Arc::new(Monitor::default());
+    let _radio = monitor.install();
+    drop(connect("ending").unwrap());
+    let mut next = bluetooth::connect(&DeviceId::new("ending"));
+    assert!((&mut next).now_or_never().is_none());
+    assert_eq!(connect("ending").unwrap_err(), DeviceError::Busy);
+    // The device is disconnected now.
+    monitor.ending.lock().unwrap().take();
+    let next = now(next).unwrap();
+    assert!(next.is_connected());
+}
+
+#[test]
+fn an_attempt_that_the_app_gave_up_does_not_block_the_next() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let _radio = {
+        let requests = requests.clone();
+        bluetooth::fake(move |request| {
+            if let BluetoothRequest::Connect { reply, .. } = request {
+                requests.lock().unwrap().push(reply);
+            }
+        })
+    };
+    let device = DeviceId::new("again");
+    drop(bluetooth::connect(&device));
+    // Nor does one that waited.
+    drop(bluetooth::connect(&device));
+    let next = bluetooth::connect(&device);
+    let given_up = requests.lock().unwrap().pop().unwrap();
+    assert!(requests.lock().unwrap().is_empty());
+    given_up.fail(DeviceError::Stopped);
+    let reply = requests.lock().unwrap().pop().unwrap();
+    reply.connected([], 0, |_| |_| {});
+    assert!(now(next).is_ok());
 }
