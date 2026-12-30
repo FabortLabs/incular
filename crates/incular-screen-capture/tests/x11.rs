@@ -158,7 +158,9 @@ fn an_x_server_is_captured() {
 fn frames_follow_the_screen(shown: &Square) {
     shown.paint(0xff_8000);
     let display = main_display();
-    let options = CaptureOptions::new().display(display.id()).without_pointer();
+    let options = CaptureOptions::new()
+        .display(display.id())
+        .without_pointer();
     let capture = block_on(screen_capture::start_with(options)).unwrap();
     let capture = capture.expect("there is no dialog");
     let frames = Frames::of(&capture);
@@ -210,7 +212,9 @@ fn the_pointer_is_drawn_unless_it_is_left_out(shown: &Square) {
 fn a_screenshot_of_a_display_needs_no_dialog(shown: &Square) {
     shown.paint(0x12_3456);
     let display = main_display();
-    let options = CaptureOptions::new().display(display.id()).without_pointer();
+    let options = CaptureOptions::new()
+        .display(display.id())
+        .without_pointer();
     let screenshot = block_on(screen_capture::screenshot_with(options));
     let screenshot = screenshot.unwrap().unwrap();
     assert_eq!(screenshot.size(), display.size());
