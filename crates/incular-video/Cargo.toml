@@ -59,9 +59,18 @@ windows = { workspace = true, features = [
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
-    "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlVideoElement",
-    "ImageData", "VideoFrame", "Window",
+    "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlMediaElement",
+    "HtmlVideoElement", "ImageData", "VideoFrame", "Window",
 ] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+incular-wgpu = { workspace = true, features = ["webgl"] }
+wasm-bindgen-futures = { workspace = true }
+
+# Needs a browser: `scripts/web-video-frames.py` runs it.
+[[test]]
+name = "web"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true

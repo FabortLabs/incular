@@ -175,8 +175,10 @@ pub async fn quick_shot() -> Result<Option<Screenshot>, DeviceError> {
   reduced to 8 bits a color.
 - **Browsers** on phones mostly cannot capture. The others want HTTPS or
   `localhost`. A frame there is what is captured when it is drawn or read, so
-  read it at once to compare it with a later one. While the user looks at
-  another tab, about one frame a second arrives.
+  read it at once to compare it with a later one. Once the app lets go of the
+  capture, reading answers `Unavailable`. While the user looks at another tab,
+  at most about one frame a second arrives, and fewer if the browser slows the
+  page down further.
 - **Linux** tells only in the call whether the desktop has a dialog, so
   `capabilities()` may say `Unknown`.
 - Sound is not captured.

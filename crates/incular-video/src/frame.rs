@@ -240,7 +240,9 @@ impl VideoFrame {
     ///
     /// Frames in a buffer that the CPU reaches are not copied. Browsers have to
     /// copy and convert them. A frame that only the GPU can read answers
-    /// [`Unsupported`](incular_platform::device::DeviceError::Unsupported).
+    /// [`Unsupported`](incular_platform::device::DeviceError::Unsupported), and
+    /// a browser's frame whose camera or capture was closed answers
+    /// [`Unavailable`](incular_platform::device::DeviceError::Unavailable).
     pub fn read(&self) -> DeviceFuture<FramePixels> {
         DeviceFuture::ready(match &*self.picture {
             Picture::Memory { layout, .. } => {
