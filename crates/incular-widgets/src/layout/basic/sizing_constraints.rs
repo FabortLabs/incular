@@ -41,6 +41,7 @@ impl SizedBox {
 
     /// Creates a SizedBox with explicit dimensions and optional child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_dimensions(
         width: Option<f32>,
         height: Option<f32>,
@@ -55,6 +56,7 @@ impl SizedBox {
 
     /// Sets the child widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -135,6 +137,7 @@ impl SizedBox {
 }
 
 impl From<SizedBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SizedBox) -> Self {
         let finite_dimension = |dimension: Option<f32>| {
             dimension
@@ -178,6 +181,7 @@ pub struct ConstrainedBox {
 impl ConstrainedBox {
     /// Creates a ConstrainedBox.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(constraints: Constraints, child: impl Into<Widget>) -> Self {
         Self {
             constraints,
@@ -190,6 +194,7 @@ impl ConstrainedBox {
     /// transform, this can resize the child and relayout dependent ancestors.
     /// Returns the composed widget, ready for a key or semantics.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn bound(
         constraints: impl Into<crate::Property<Constraints>>,
         child: impl Into<Widget>,
@@ -263,6 +268,7 @@ impl ConstrainedBox {
 }
 
 impl From<ConstrainedBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ConstrainedBox) -> Self {
         Widget::from_kind(WidgetKind::Constrained {
             constraints: value.constraints.into(),
@@ -303,6 +309,7 @@ impl Default for LimitedBox {
 impl LimitedBox {
     /// Creates a LimitedBox with a child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self::default().child(child)
     }
@@ -315,6 +322,7 @@ impl LimitedBox {
 
     /// Sets the child to constrain.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -382,6 +390,7 @@ pub struct OverflowBox {
 impl OverflowBox {
     /// Creates an OverflowBox.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self::empty().child(child)
     }
@@ -402,6 +411,7 @@ impl OverflowBox {
 
     /// Sets or replaces the child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -473,6 +483,7 @@ impl Default for UnconstrainedBox {
 impl UnconstrainedBox {
     /// Creates an UnconstrainedBox.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self::empty().child(child)
     }
@@ -489,6 +500,7 @@ impl UnconstrainedBox {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -545,6 +557,7 @@ impl fmt::Display for UnconstrainedBox {
 }
 
 impl From<UnconstrainedBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: UnconstrainedBox) -> Self {
         Widget::from_kind(WidgetKind::Unconstrained {
             constrained_axis: value.constrained_axis,
@@ -593,10 +606,13 @@ impl LayoutBuilder {
 }
 
 impl From<LayoutBuilder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: LayoutBuilder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
-            rebuild_key: value.rebuild_key.map(Box::new),
+            rebuild_when: value
+                .rebuild_key
+                .map(|key| Box::new(crate::tree::RebuildWhen::KeyChanges(key))),
             builder: value.builder,
             environment: None,
             environment_boundary: false,
@@ -650,10 +666,11 @@ impl Builder {
 }
 
 impl From<Builder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Builder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
-            rebuild_key: None,
+            rebuild_when: None,
             builder: value.builder,
             environment: None,
             environment_boundary: false,
@@ -702,6 +719,7 @@ impl IntrinsicWidth {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             step_width: None,
@@ -736,6 +754,7 @@ impl IntrinsicWidth {
 }
 
 impl From<IntrinsicWidth> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: IntrinsicWidth) -> Self {
         let positive_step = |step: Option<f32>| step.filter(|s| *s > 0. && s.is_finite());
         Widget::from_kind(WidgetKind::ProxyLayout {
@@ -769,6 +788,7 @@ impl IntrinsicHeight {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: Some(child.into()),
@@ -777,6 +797,7 @@ impl IntrinsicHeight {
 }
 
 impl From<IntrinsicHeight> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: IntrinsicHeight) -> Self {
         Widget::from_kind(WidgetKind::ProxyLayout {
             mode: ChildLayoutMode::IntrinsicHeight,
@@ -806,6 +827,7 @@ impl MaxIntrinsicSize {
     ///
     /// Panics if either extent is negative or not finite.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(maximum: Size, child: impl Into<Widget>) -> Self {
         assert!(
             maximum.width.is_finite()
@@ -842,6 +864,7 @@ impl MaxIntrinsicSize {
 }
 
 impl From<MaxIntrinsicSize> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: MaxIntrinsicSize) -> Self {
         Widget::from_kind(WidgetKind::ProxyLayout {
             mode: ChildLayoutMode::MaxIntrinsicSize {
@@ -865,6 +888,7 @@ pub struct SizedOverflowBox {
 
 impl SizedOverflowBox {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(size: Size, child: impl Into<Widget>) -> Self {
         Self::empty(size).child(child)
     }
@@ -879,6 +903,7 @@ impl SizedOverflowBox {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -986,6 +1011,7 @@ impl ConstraintsTransformBox {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -1120,6 +1146,7 @@ impl fmt::Display for ConstraintsTransformBox {
 }
 
 impl From<ConstraintsTransformBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ConstraintsTransformBox) -> Self {
         Widget::from_kind(WidgetKind::Unconstrained {
             constrained_axis: None,
@@ -1142,6 +1169,7 @@ pub struct PreferredSize {
 
 impl PreferredSize {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(preferred_size: Size, child: impl Into<Widget>) -> Self {
         Self {
             preferred_size,
@@ -1156,6 +1184,7 @@ impl PreferredSize {
 }
 
 impl From<PreferredSize> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PreferredSize) -> Self {
         ConstrainedBox::new(
             Constraints::new(

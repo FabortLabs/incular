@@ -672,6 +672,12 @@ impl WidgetTree {
         false
     }
 
+    fn first_focusable_inside(&self, group: ElementId) -> Option<ElementId> {
+        self.focusable_elements()
+            .into_iter()
+            .find(|&id| id != group && self.is_focus_descendant_or_self(id, group))
+    }
+
     fn is_focus_descendant_or_self(&self, candidate: ElementId, ancestor: ElementId) -> bool {
         let mut current = Some(candidate);
         while let Some(id) = current {
@@ -2786,7 +2792,10 @@ impl WidgetTree {
                 if let Some(order) = binding.node().focus_request_order() {
                     if epoch.wrapping_sub(order) >= host_age {
                         binding.node().clear_pending_focus_request();
-                    } else if self.can_request_focus(id) {
+                    } else if binding.node().requests_focus_inside()
+                        && self.first_focusable_inside(id).is_some()
+                        || self.can_request_focus(id)
+                    {
                         newer = true;
                     }
                 }
@@ -2977,6 +2986,11 @@ impl WidgetTree {
                 .iter()
                 .filter_map(|(&id, binding)| {
                     let (order, from_editor) = binding.node().pending_focus_request()?;
+                    let id = if binding.node().requests_focus_inside() {
+                        self.first_focusable_inside(id)?
+                    } else {
+                        id
+                    };
                     self.can_request_focus(id).then_some((
                         epoch.wrapping_sub(order),
                         id,
@@ -3002,7 +3016,9 @@ impl WidgetTree {
                 if Some(requested) != current || report_repeated_request {
                     return Some((Some(requested), from_editor));
                 }
-                hosted[&requested].node().apply_host_focus(true);
+                if let Some(binding) = hosted.get(&requested) {
+                    binding.node().apply_host_focus(true);
+                }
                 return None;
             }
             return current

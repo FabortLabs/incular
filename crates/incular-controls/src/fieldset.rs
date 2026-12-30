@@ -38,6 +38,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let mut child = value
             .child
@@ -73,6 +74,7 @@ impl Legend {
     }
 }
 impl From<Legend> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Legend) -> Self {
         value.child
     }

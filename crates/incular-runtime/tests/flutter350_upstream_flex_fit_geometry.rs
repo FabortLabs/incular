@@ -149,7 +149,7 @@ fn invalid_unbounded_flex_reports_a_typed_error_and_recovers_under_finite_constr
         let flex = runtime.tree().element_with_key(&Key::Value(20)).unwrap();
         for _ in 0..2 {
             let err = match runtime.run_frame(limits) {
-                Err(err) => err,
+                Err(err) => err.into_cause(),
                 Ok(_) => panic!("an invalid flex should never paint an intrinsic substitute"),
             };
             assert!(matches!(

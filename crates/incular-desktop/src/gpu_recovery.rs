@@ -239,7 +239,7 @@ impl DesktopHost {
         self.shared_gpu = Some(shared);
     }
 
-    fn is_gpu_lost(&self) -> bool {
+    pub(crate) fn is_gpu_lost(&self) -> bool {
         self.shared_gpu
             .as_ref()
             .is_some_and(|shared| shared.gpu().is_lost())

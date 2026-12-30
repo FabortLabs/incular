@@ -114,10 +114,7 @@ impl Comparisons {
         }
         // The inspector shows where each widget was built.
         #[cfg(feature = "devtools")]
-        if depth > 0
-            && (old.inspector_source() != new.inspector_source()
-                || old.inspector_source_is_framework() != new.inspector_source_is_framework())
-        {
+        if depth > 0 && !old.same_inspector_source(new) {
             return false;
         }
         let start = self.verdicts.borrow().len();

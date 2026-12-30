@@ -24,6 +24,7 @@ workspace = true
 bitflags = { workspace = true }
 typed-builder = { workspace = true }
 smart-default = { workspace = true }
+thiserror = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-rendering = { workspace = true }
@@ -31,6 +32,13 @@ incular-text = { workspace = true }
 incular-semantics = { workspace = true }
 incular-scroll = { workspace = true }
 incular-widgets = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "data_grid"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true

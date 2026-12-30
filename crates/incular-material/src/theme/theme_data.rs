@@ -302,18 +302,18 @@ impl ThemeData {
     #[must_use]
     pub fn light_shared() -> Rc<Self> {
         thread_local! {
-            static LIGHT: Rc<ThemeData> = ThemeData::from_color_scheme_shared(ColorScheme::light());
+            static LIGHT: RefCell<Option<Rc<ThemeData>>> = const { RefCell::new(None) };
         }
-        LIGHT.with(Rc::clone)
+        LIGHT.with_borrow_mut(|theme| shared_default(theme, ColorScheme::light))
     }
 
     /// The default dark theme, built once per thread.
     #[must_use]
     pub fn dark_shared() -> Rc<Self> {
         thread_local! {
-            static DARK: Rc<ThemeData> = ThemeData::from_color_scheme_shared(ColorScheme::dark());
+            static DARK: RefCell<Option<Rc<ThemeData>>> = const { RefCell::new(None) };
         }
-        DARK.with(Rc::clone)
+        DARK.with_borrow_mut(|theme| shared_default(theme, ColorScheme::dark))
     }
 
     #[must_use]
@@ -857,6 +857,14 @@ impl SharedDefaults {
 
 thread_local! {
     static SHARED_DEFAULTS: SharedDefaults = SharedDefaults::new();
+}
+
+/// The theme in `slot`, built again when a test or DevTools has switched the
+/// platform since.
+fn shared_default(slot: &mut Option<Rc<ThemeData>>, scheme: fn() -> ColorScheme) -> Rc<ThemeData> {
+    slot.take_if(|theme| theme.core().platform != TargetPlatform::current());
+    slot.get_or_insert_with(|| ThemeData::from_color_scheme_shared(scheme()))
+        .clone()
 }
 
 fn defaults_from_color_scheme(color_scheme: ColorScheme) -> ThemeDataInner {

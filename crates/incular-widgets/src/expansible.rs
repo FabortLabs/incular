@@ -414,6 +414,7 @@ impl ExpansionState {
 }
 
 impl From<Expansible> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Expansible) -> Self {
         let config = Rc::new(value);
         Widget::mount_scoped_builder(

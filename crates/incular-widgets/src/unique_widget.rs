@@ -79,6 +79,7 @@ impl<T: 'static> UniqueWidget<T> {
 }
 
 impl<T> From<UniqueWidget<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: UniqueWidget<T>) -> Self {
         value.widget
     }
