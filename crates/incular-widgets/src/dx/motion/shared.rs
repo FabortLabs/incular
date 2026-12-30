@@ -201,7 +201,7 @@ impl SharedChannel {
         };
         self.joined.set(true);
         let mode = self.mode.get();
-        let now = Instant::now();
+        let now = incular_core::time::now();
         let (previous, from) = REGISTRY.with(|registry| {
             let mut registry = registry.borrow_mut();
             let entry = registry.entry(key).or_default();
@@ -265,7 +265,7 @@ impl SharedChannel {
                 Some(next) => entry.holder = Some(Rc::downgrade(next)),
                 None => {
                     entry.holder = None;
-                    entry.left_at = Some(Instant::now());
+                    entry.left_at = Some(incular_core::time::now());
                 }
             }
             if entry.members.is_empty() && entry.left_at.is_none() {

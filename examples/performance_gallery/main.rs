@@ -230,7 +230,7 @@ fn schedule_autopilot_tick(runtime: &mut Runtime, scenario: Signal<usize>) {
     );
 }
 
-fn page(ui: &Ui, scenario: &Signal<usize>, workloads: &Workloads, cx: &BuildContext) -> Widget {
+fn page(ui: &Ui, scenario: &Signal<usize>, workloads: &Workloads, cx: &AppContext) -> Widget {
     let selected = scenario.get();
     let active = &SCENARIOS[selected];
     let margin = if ui.compact { 16. } else { 24. };
@@ -276,7 +276,7 @@ pub(crate) fn scenario_view(
     ui: &Ui,
     selected: usize,
     workloads: &Workloads,
-    cx: &BuildContext,
+    cx: &AppContext,
 ) -> Widget {
     match selected {
         0 => hundred_thousand_widgets(ui),

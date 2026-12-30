@@ -154,7 +154,7 @@ fn a_genuinely_unbounded_row_still_rejects_expanded() {
         .layout(Constraints::at_most(f32::INFINITY, 20.))
         .unwrap_err();
     assert!(matches!(
-        failure,
+        failure.cause(),
         TreeError::UnboundedFlex {
             dimension: "width",
             child_index: 1,

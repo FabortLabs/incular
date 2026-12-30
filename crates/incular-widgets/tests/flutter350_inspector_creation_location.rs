@@ -67,7 +67,7 @@ fn selected_text_reports_exact_line_and_column_from_its_application_call_site() 
 }
 
 #[test]
-fn an_equivalent_widget_can_refresh_or_clear_its_source_without_relayout() {
+fn an_equivalent_widget_can_refresh_its_source_without_relayout() {
     let (a, source_a) = at_application_call_site(text("same"));
     let (b, source_b) = at_application_call_site(text("same"));
     assert_ne!(source_a, source_b);
@@ -89,7 +89,8 @@ fn an_equivalent_widget_can_refresh_or_clear_its_source_without_relayout() {
     tree.update(root, text("same")).unwrap();
     tree.layout(bounds()).unwrap();
     let untracked = inspect(&tree, root);
-    assert_eq!(untracked.source, None);
+    // Debug builds record a line without being asked: here `text`'s own.
+    assert_eq!(untracked.source.is_some(), cfg!(debug_assertions));
     assert_eq!(untracked.render, initial.render);
     assert_eq!(untracked.state.layouts, initial.state.layouts);
 }
@@ -156,17 +157,23 @@ fn the_application_text_is_local_but_container_generated_padding_is_not() {
 }
 
 #[test]
-fn an_untracked_application_widget_is_not_local_even_with_its_project_root() {
+fn a_debug_build_tracks_application_widgets_by_itself() {
     let plain = text("target");
     let tracked = plain.clone().track_inspector_source();
     let mut roots = FlutterInspectorProjectRoots::default();
     roots.add([file!().rsplit_once(['/', '\\']).unwrap().0]);
     assert!(roots.is_widget_local(&tracked));
-    assert!(!roots.is_widget_local(&plain));
+    assert_eq!(roots.is_widget_local(&plain), cfg!(debug_assertions));
 
     let mut tree = WidgetTree::new();
     let target = tree.mount(plain).unwrap();
     tree.layout(bounds()).unwrap();
-    assert!(!tree.is_element_local_creation(target, &roots));
-    assert!(inspect(&tree, target).source.is_none());
+    assert_eq!(
+        tree.is_element_local_creation(target, &roots),
+        cfg!(debug_assertions)
+    );
+    assert_eq!(
+        inspect(&tree, target).source.is_some(),
+        cfg!(debug_assertions)
+    );
 }

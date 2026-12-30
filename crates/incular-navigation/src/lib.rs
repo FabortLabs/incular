@@ -22,6 +22,7 @@ mod route_restoration_id;
 mod route_result;
 mod route_secondary;
 mod transition_delegate;
+mod typed_routes;
 
 pub use general_dialog::{
     GeneralDialog, GeneralDialogError, RawDialogRoute, RouteBarrierBuilder, RouteBarrierDetails,
@@ -72,3 +73,6 @@ pub use transition_delegate::{
 pub use route_lifecycle::{RouteLifecycle, RoutePresentationCompletion};
 pub use route_restoration_id::RouteRestorationId;
 pub use route_result::RouteResult;
+pub use typed_routes::{AppRouter, RouteError, RouteParam, Routes};
+#[doc(hidden)]
+pub use typed_routes::{RouteReader, RouteWriter};

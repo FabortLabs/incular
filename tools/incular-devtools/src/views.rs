@@ -105,8 +105,6 @@ pub(crate) fn create_application(
     let sidebar_scroll = ScrollController::new();
     let shortcuts_open = Signal::new(false);
     let clipboard = clipboard::Clipboard::new(Arc::clone(&shared), tick.clone());
-    let sidebar_cache = shell::WidgetCache::default();
-    let top_bar_cache = shell::WidgetCache::default();
     let header_tick = Signal::new(0_u64);
     let telemetry_tick = Signal::new(0_u64);
     let pump = pump::UpdatePump::new(
@@ -794,17 +792,12 @@ pub(crate) fn create_application(
                 command_action,
                 help_action,
                 modal,
-                chrome_key: {
-                    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-                    BuildHasherDefault::<DefaultHasher>::default().hash_one((
-                        active_theme as u8,
-                        shortcuts_open.get(),
-                        overlays_open.get(),
-                        snapshot.overlay_count,
-                    ))
+                chrome: shell::ChromeState {
+                    theme: active_theme,
+                    shortcuts_open: shortcuts_open.get(),
+                    overlays_open: overlays_open.get(),
+                    overlay_count: snapshot.overlay_count,
                 },
-                sidebar_cache: sidebar_cache.clone(),
-                top_bar_cache: top_bar_cache.clone(),
             });
             let keyboard_shared = app_shared.clone();
             let keyboard_bridge = app_bridge.clone();

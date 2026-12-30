@@ -18,7 +18,7 @@ use std::{
 };
 
 fn platform(context: &BuildContext<'_>) -> TargetPlatform {
-    Theme::of(context).map_or_else(TargetPlatform::host, |theme| theme.core().platform)
+    Theme::of(context).map_or_else(TargetPlatform::current, |theme| theme.core().platform)
 }
 
 /// `_usesSymbolicModifiers`.

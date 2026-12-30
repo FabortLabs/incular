@@ -764,10 +764,12 @@ fn absorb(parent: &mut SemanticBuild, part: SemanticBuild) {
     to.numeric_max = to.numeric_max.or(from.numeric_max);
     to.selection = to.selection.or(from.selection);
     to.heading_level = to.heading_level.or(from.heading_level);
+    to.level = to.level.or(from.level);
     to.max_value_length = to.max_value_length.or(from.max_value_length);
     to.current_value_length = to.current_value_length.or(from.current_value_length);
     to.item_index = to.item_index.or(from.item_index);
     to.set_size = to.set_size.or(from.set_size);
+    to.table = to.table.take().or(from.table);
     to.value_bounds_text = to.value_bounds_text.take().or(from.value_bounds_text);
     to.traversal_links = to.traversal_links.take().or(from.traversal_links);
     if to.sort_key.is_none() && to.custom_sort_key.is_none() {
