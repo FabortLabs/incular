@@ -25,10 +25,20 @@ can keep using `PredictiveBackEvent::from_android` for DPI conversion.
 
 ## Permissions and device requests
 
-`permissions` holds the calls an app makes and the `PermissionRequest`s that a
-host answers after `permissions::install_host`. Requests from before that wait.
-`device` has what every device API shares: `DeviceError`, and `DeviceFuture` with
-the `DeviceReply` through which a host answers from any thread.
+`device` holds what the device APIs share. Each API keeps a `DeviceHost` in a
+`static`: it takes the app's requests to the handler that the shell installed,
+holds those from before that, and lets a test answer instead (`fake`). One
+answer is a `DeviceFuture`, sent through a `DeviceReply`. Many are
+`DeviceEvents`, a bounded stream that drops the oldest event when the app falls
+behind and runs the host's `on_stop` when the app drops it. `DeviceEventHub`
+sends the same events to several listeners.
+
+Shells install where work runs: `install_ui_thread` for `on_ui_thread`, and
+`Application::install_background_work` for `spawn` and `spawn_blocking`. This
+crate has no executor of its own.
+
+`permissions` is the first such API: `permissions::install_host` is for shells
+and `permissions::fake` for tests.
 
 ## Window contract
 

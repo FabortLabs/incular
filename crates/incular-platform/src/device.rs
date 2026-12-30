@@ -1,5 +1,25 @@
-//! What the device APIs share: their error, and how an answer travels from a
-//! host to the caller.
+//! What the device APIs share.
+//!
+//! An app meets [`DeviceError`], [`DeviceFuture`] and [`DeviceEvents`]. The
+//! rest is for those who write such an API:
+//!
+//! - [`DeviceHost`] takes the calls of an app to the code that answers them,
+//!   and lets a test answer instead.
+//! - [`on_ui_thread`], [`spawn`] and [`spawn_blocking`] run that code where it
+//!   has to run, from any thread and without a context.
+//! - [`DeviceReply`], [`DeviceEventSender`] and [`DeviceEventHub`] bring its
+//!   answers back.
+
+mod events;
+mod host;
+mod work;
+
+pub use events::{DeviceEventHub, DeviceEventSender, DeviceEvents};
+pub use host::{DeviceHost, FakeHost};
+pub use work::{
+    BackgroundWork, UiWork, install_background, install_ui_thread, on_ui_thread, post_to_ui_thread,
+    spawn, spawn_blocking,
+};
 
 use crate::permissions::Permission;
 use std::{
@@ -23,12 +43,24 @@ pub enum DeviceError {
         /// What to add, and where.
         add: &'static str,
     },
+    /// The user or an administrator refused the permission.
+    /// [`open_settings`](crate::permissions::open_settings) is the way out
+    /// when the prompt cannot open again.
+    #[error("the {permission} permission was refused")]
+    PermissionDenied {
+        permission: Permission,
+        /// Whether another call may show the prompt again.
+        can_ask_again: bool,
+    },
     /// Browsers allow this only while they handle a click or a key press.
     #[error("the browser allows this only in response to the user")]
     NeedsUserGesture,
     /// The device has no such hardware, or the system does not answer now.
     #[error("the device or its system is not available now")]
     Unavailable,
+    /// Another app uses it, or an earlier call has not finished.
+    #[error("the device is in use")]
+    Busy,
     #[error("the application stopped before the system answered")]
     Stopped,
     #[error("the system reported an error: {message} ({code})")]
@@ -58,6 +90,11 @@ impl<T> DeviceFuture<T> {
     pub fn channel() -> (DeviceReply<T>, Self) {
         let shared = Arc::new(Mutex::new(State::Waiting(None)));
         (DeviceReply(shared.clone()), Self(shared))
+    }
+
+    /// An answer that is known already.
+    pub fn ready(result: Result<T, DeviceError>) -> Self {
+        Self(Arc::new(Mutex::new(State::Answered(result))))
     }
 }
 

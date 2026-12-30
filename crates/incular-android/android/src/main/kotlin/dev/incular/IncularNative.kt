@@ -1,8 +1,10 @@
 package dev.incular
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -185,6 +187,18 @@ internal object IncularNative {
 
     /** A native view, or something in it, took the input focus. */
     @JvmStatic external fun nativePlatformViewFocused(id: Long)
+
+    /** The activity Rust gives to Android's API. */
+    @JvmStatic fun currentActivity(): Activity? = activity
+
+    /** An activity that [ActivityResults] opened has closed. */
+    @JvmStatic external fun nativeActivityResult(request: Int, result: Int, data: Intent?)
+
+    /** No result will come for [request]. */
+    @JvmStatic external fun nativeActivityAbandoned(request: Int)
+
+    /** [intent] opened the app or reached it. */
+    @JvmStatic external fun nativeIntent(intent: Intent)
 
     @JvmStatic external fun nativeMemoryWarning()
 

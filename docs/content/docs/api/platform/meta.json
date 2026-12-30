@@ -10,6 +10,7 @@
     "packaging",
     "file-dialogs",
     "clipboard",
+    "device-apis",
     "permissions",
     "text-input",
     "shortcuts-tray",
