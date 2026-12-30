@@ -118,6 +118,12 @@ impl Device {
     ) {
         upload(&self.0.immediate, dst, data, layout, size);
     }
+    /// Starts the GPU on submitted work, which Direct3D 11 otherwise puts off
+    /// until the present.
+    pub fn start(&self) {
+        // SAFETY: flushes the immediate context of the live device.
+        unsafe { self.0.immediate.Flush() };
+    }
     pub fn submit(&self, commands: impl IntoIterator<Item = CommandBuffer>) {
         for command in commands {
             // SAFETY: command lists originate from this device and own their resource references.

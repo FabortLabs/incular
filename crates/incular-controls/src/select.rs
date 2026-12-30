@@ -84,6 +84,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let selected = Rc::new(RefCell::new(value.value));
         let revision = Rc::new(Cell::new(0_u64));
@@ -123,6 +124,7 @@ impl List {
     }
 }
 impl From<List> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: List) -> Self {
         value.child
     }
@@ -160,6 +162,7 @@ impl Item {
     }
 }
 impl From<Item> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Item) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             item_with_context(context, &value)

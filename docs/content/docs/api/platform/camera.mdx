@@ -126,6 +126,13 @@ Android's manifest and Apple's `Info.plist`. Without it a call answers
 | Linux | Video4Linux | the size of the preview | digital | no |
 | Web | `getUserMedia` | the size of the preview | digital | in browsers that offer it |
 
+- **iPads** may take the camera while the user sees another app beside yours: the
+  preview stands still until yours has the screen, and `open()` answers
+  `DeviceError::Busy` there.
+- **iPhones** film at most as fast as they usually do at a size, which is 30
+  frames a second for most.
+- **Windows N** needs its Media Feature Pack. Your app runs without it, and
+  `open()` answers `DeviceError::Unsupported`.
 - **Linux** cameras that need libcamera, as in some newer laptops, are not found
   yet.
 - Webcams mostly send MJPEG on **Linux**, which the app decodes: about 1 ms a

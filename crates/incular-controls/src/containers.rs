@@ -73,6 +73,7 @@ impl Card {
 }
 
 impl From<Card> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Card) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -122,6 +123,7 @@ impl Default for Divider {
 }
 
 impl From<Divider> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Divider) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);

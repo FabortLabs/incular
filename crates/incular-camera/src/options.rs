@@ -113,7 +113,8 @@ impl CameraOptions {
     }
 
     /// How many frames a second the camera should take: 30 by default. In the
-    /// dark it may take fewer, to see more.
+    /// dark it may take fewer, to see more. iPhones take at most what they
+    /// usually do at that size, which is 30 for most.
     #[must_use]
     pub const fn frame_rate(mut self, frames: u32) -> Self {
         self.frame_rate = if frames == 0 { 1 } else { frames };

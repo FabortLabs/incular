@@ -814,6 +814,7 @@ impl GestureRecognizer for PlatformArenaRecognizer {
 }
 
 impl From<PlatformViewSurface> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(surface: PlatformViewSurface) -> Self {
         let controller = surface.controller;
         let focus_node = surface.focus_node;
@@ -1080,6 +1081,7 @@ macro_rules! owned_platform_widget {
         }
 
         impl From<$name> for Widget {
+            #[cfg_attr(debug_assertions, track_caller)]
             fn from(value: $name) -> Self {
                 value.0.into_widget::<$kind>()
             }
@@ -1303,6 +1305,7 @@ impl crate::tree::RetainedState for PlatformViewLinkMount {
 }
 
 impl From<PlatformViewLink> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(link: PlatformViewLink) -> Self {
         Widget::mount_scoped_builder(
             |_| PlatformViewLinkMount {

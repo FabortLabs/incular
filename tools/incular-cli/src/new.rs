@@ -15,6 +15,9 @@ use std::{
 /// The Incular release this tool belongs to, which new apps depend on.
 const INCULAR_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The last published version whose facade has no `testing` feature.
+const WITHOUT_TESTING: &str = "0.1.6";
+
 /// What to create.
 #[derive(Clone, Debug)]
 pub struct NewApp {
@@ -63,7 +66,11 @@ impl NewApp {
             .incular_path
             .as_deref()
             .map(|path| {
-                std::fs::canonicalize(path)
+                // Not `canonicalize`: Cargo takes none of the `\\?\` paths that
+                // it makes on Windows.
+                std::path::absolute(path)
+                    .ok()
+                    .filter(|path| path.is_dir())
                     .with_context(|| format!("cannot find Incular checkout {}", path.display()))
             })
             .transpose()?;
@@ -88,7 +95,7 @@ impl NewApp {
 
     fn cargo_toml(&self) -> Result<String> {
         let features = "default-features = false, features = [\"controls\", \"material\"]";
-        let mut dependency = format!("incular = {{ version = \"{INCULAR_VERSION}\", {features} }}");
+        let mut source = format!("version = \"{INCULAR_VERSION}\"");
         let mut patches = String::new();
         if let Some(checkout) = &self.incular_path {
             let facade = checkout.join("crates").join("incular");
@@ -97,12 +104,20 @@ impl NewApp {
             } else {
                 checkout.clone()
             };
-            dependency = format!(
-                "incular = {{ path = {}, {features} }}",
-                toml_string(&process::portable(&facade))
-            );
+            source = format!("path = {}", toml_string(&process::portable(&facade)));
             patches = checkout_patches(checkout)?;
         }
+        let tests = format!(
+            "[dev-dependencies]\nincular = {{ {source}, default-features = false, features = \
+             [\"testing\"] }}"
+        );
+        let tests = if self.incular_path.is_none() && INCULAR_VERSION == WITHOUT_TESTING {
+            // Cargo refuses a feature that the published crate does not have.
+            let tests = tests.replace('\n', "\n# ");
+            format!(" They need a release after {WITHOUT_TESTING}.\n# {tests}")
+        } else {
+            format!("\n{tests}")
+        };
         let package = &self.package;
         Ok(format!(
             r#"[package]
@@ -111,7 +126,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-{dependency}
+incular = {{ {source}, {features} }}
+
+# `TestApp` and picture tests.{tests}
 
 [features]
 default = ["desktop"]
@@ -120,6 +137,9 @@ desktop = ["incular/desktop"]
 # The Android and iOS embedders: `cargo incular` builds mobile targets with
 # default features off and these on (build.mobile-features in Incular.toml).
 mobile = ["incular/mobile"]
+# The browser: `cargo incular` builds the web with default features off and
+# this on (build.web-features in Incular.toml).
+web = ["incular/web"]
 # Live code patching while `cargo incular run` serves a debug desktop build.
 hot-reload = ["incular/hot-reload"]
 
@@ -163,6 +183,12 @@ permissions = []
 deployment-target = "16.0"
 # Info.plist entries, like NSCameraUsageDescription = "Scans receipts".
 info = {{}}
+
+# `cargo incular package`: installers for Windows, macOS and Linux.
+[package]
+# A square PNG of 512 pixels or more.
+# icon = "icon.png"
+category = "Utility"
 "#
         )
     }
@@ -363,6 +389,7 @@ fn place(path: &Path, dir: &Path) -> String {
 const NEXT_STEPS: &str = "    cargo incular run          # on this computer, like cargo run
     cargo incular hot-run      # the same, patching code edits into the running app
     cargo incular run android  # on a phone or emulator
+    cargo incular run web      # in the browser
     cargo incular doctor       # what each platform still needs";
 
 /// Says how to add the app to the workspace around it, which Cargo
@@ -457,6 +484,7 @@ impl ExistingPackage {
             ("default", "default = [\"desktop\"]"),
             ("desktop", "desktop = [\"incular/desktop\"]"),
             ("mobile", "mobile = [\"incular/mobile\"]"),
+            ("web", "web = [\"incular/web\"]"),
             ("hot-reload", "hot-reload = [\"incular/hot-reload\"]"),
         ];
         let absent: Vec<&str> = wanted

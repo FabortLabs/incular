@@ -7,7 +7,10 @@ use crate::{
     pixels::{FramePlanes, PixelLayout, PixelPlane, ReadPlanes},
 };
 use incular_platform::{PhysicalSize, device::DeviceError};
-use incular_wgpu::{GpuDevice, GpuTexture, GpuTextureError, RgbLayout, TextureAlpha, YuvLayout};
+use incular_wgpu::{
+    GpuDevice, GpuTexture, GpuTextureError, RgbLayout, TextureAlpha, YuvColor, YuvLayout,
+    YuvMatrix, YuvRange,
+};
 use ndk::{
     hardware_buffer::HardwareBufferUsage,
     media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader},
@@ -37,6 +40,8 @@ pub struct FrameReader(Arc<Reader>);
 
 struct Reader {
     images: ImageReader,
+    /// What the pictures' samples stand for; Android hides what it knows.
+    color: Option<YuvColor>,
     places: Arc<Places>,
 }
 
@@ -98,7 +103,24 @@ impl FrameReader {
         size: PhysicalSize,
         show: impl FnMut(VideoFrame) + Send + 'static,
     ) -> Result<Self, DeviceError> {
-        Self::new(size, ImageFormat::YUV_420_888, show)
+        Self::new(size, ImageFormat::YUV_420_888, None, show)
+    }
+
+    /// A surface for the pictures of a camera. Android has them in the colors
+    /// of a JPEG, which are not those of a video.
+    ///
+    /// # Errors
+    ///
+    /// Android cannot make a surface of this size.
+    pub fn camera(
+        size: PhysicalSize,
+        show: impl FnMut(VideoFrame) + Send + 'static,
+    ) -> Result<Self, DeviceError> {
+        let color = YuvColor {
+            matrix: YuvMatrix::Bt601,
+            range: YuvRange::Full,
+        };
+        Self::new(size, ImageFormat::YUV_420_888, Some(color), show)
     }
 
     /// The same for RGB pictures, which virtual displays draw.
@@ -110,12 +132,13 @@ impl FrameReader {
         size: PhysicalSize,
         show: impl FnMut(VideoFrame) + Send + 'static,
     ) -> Result<Self, DeviceError> {
-        Self::new(size, ImageFormat::RGBA_8888, show)
+        Self::new(size, ImageFormat::RGBA_8888, None, show)
     }
 
     fn new(
         size: PhysicalSize,
         format: ImageFormat,
+        color: Option<YuvColor>,
         mut show: impl FnMut(VideoFrame) + Send + 'static,
     ) -> Result<Self, DeviceError> {
         let mut images = open(size, format, IMAGES)?;
@@ -139,6 +162,7 @@ impl FrameReader {
             .map_err(media_error)?;
         let reader = Arc::new(Reader {
             images,
+            color,
             places: Arc::default(),
         });
         let _ = this.set(Arc::downgrade(&reader));
@@ -183,7 +207,11 @@ impl FrameQueue {
                 arrived.changed.notify_all();
             }))
             .map_err(media_error)?;
-        Ok(Self(Arc::new(Reader { images, places })))
+        Ok(Self(Arc::new(Reader {
+            images,
+            color: None,
+            places,
+        })))
     }
 
     /// The surface to draw to.
@@ -268,8 +296,9 @@ fn frame(reader: &Arc<Reader>, image: Image) -> Option<VideoFrame> {
     let time = u64::try_from(image.timestamp().unwrap_or(0)).unwrap_or(0);
     let crop = image.crop_rect().ok();
     let picture = NativePicture(Arc::new(Held {
+        spans: OnceLock::new(),
         image,
-        _place: Place::take(reader),
+        place: Place::take(reader),
     }));
     let frame =
         VideoFrame::new(Picture::Native(picture), size).with_timestamp(Duration::from_nanos(time));
@@ -286,8 +315,11 @@ fn frame(reader: &Arc<Reader>, image: Image) -> Option<VideoFrame> {
 
 /// An image and the reader that it must not outlive; fields drop in order.
 struct Held {
+    /// Where its pixels lie. The first to ask locks the image for the CPU,
+    /// which Android leaves to one thread.
+    spans: OnceLock<Result<(PixelLayout, [Span; 3]), DeviceError>>,
     image: Image,
-    _place: Place,
+    place: Place,
 }
 
 /// One of the images of a reader.
@@ -307,8 +339,9 @@ impl Drop for Place {
     }
 }
 
-// SAFETY: an image has no thread of its own, reading one changes nothing, and
-// giving it back takes its reader's lock.
+// SAFETY: an image has no thread of its own, `spans` lets one thread read it
+// first, after which nothing changes, and giving it back takes its reader's
+// lock.
 unsafe impl Send for Held {}
 // SAFETY: as above.
 unsafe impl Sync for Held {}
@@ -328,17 +361,22 @@ impl NativePicture {
         _imports: &mut Imports,
     ) -> Result<Opened, GpuTextureError> {
         if gpu.supports_hardware_buffers() {
-            let buffer = self
-                .0
-                .image
-                .hardware_buffer()
-                .map_err(|error| GpuTextureError::Rejected(error.to_string()))?;
-            let texture = gpu.open_hardware_buffer(&buffer.acquire())?;
-            return Ok(Opened {
-                texture: texture.with_alpha(TextureAlpha::Opaque),
-                kept: None,
-                reads_frame: true,
-            });
+            let buffer = self.0.image.hardware_buffer();
+            let texture = buffer
+                .map_err(|error| GpuTextureError::Rejected(error.to_string()))
+                .and_then(|buffer| gpu.open_hardware_buffer(&buffer.acquire()));
+            match texture {
+                Ok(texture) => {
+                    return Ok(Opened {
+                        texture: texture.with_alpha(TextureAlpha::Opaque),
+                        kept: None,
+                        reads_frame: true,
+                    });
+                }
+                Err(GpuTextureError::DeviceLost) => return Err(GpuTextureError::DeviceLost),
+                // Some drivers do not know every buffer. The CPU can read it.
+                Err(error) => tracing::debug!("copies a frame: {error}"),
+            }
         }
         let refused = |error: DeviceError| GpuTextureError::Rejected(error.to_string());
         let read = self.read().map_err(refused)?;
@@ -354,26 +392,31 @@ impl NativePicture {
         let texture = upload(gpu, kept, read.layout, size, &*read.planes)?;
         Ok(Opened {
             kept: Some(texture.clone()),
-            texture,
+            texture: match read.color {
+                Some(color) => texture.with_yuv_color(color),
+                None => texture,
+            },
             reads_frame: false,
         })
     }
 
     pub(crate) fn read(&self) -> Result<ReadPlanes, DeviceError> {
-        let (layout, planes) = planes(&self.0.image)?;
+        let spans = self.0.spans.get_or_init(|| planes(&self.0.image));
+        let (layout, planes) = spans.clone()?;
         Ok(ReadPlanes {
             layout,
             planes: Box::new(Pixels {
                 planes,
                 _held: self.0.clone(),
             }),
-            color: None,
+            color: self.0.place.0.color,
+            size: None,
         })
     }
 }
 
 /// Where a plane lies in an image, in place of a slice that borrows it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Span {
     start: *const u8,
     length: usize,

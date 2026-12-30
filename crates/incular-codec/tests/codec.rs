@@ -266,7 +266,10 @@ fn a_damaged_packet_costs_some_frames() {
     assert!(matches!(end, Some(DeviceError::Platform { .. })), "{end:?}");
     assert!(block_on(frames.try_next()).unwrap().is_none());
     // The next key frame is the fifth. Those in the codec with it may go too.
-    assert!(grays.starts_with(&[0, 1]) && grays.ends_with(&[8]), "{grays:?}");
+    assert!(
+        grays.starts_with(&[0, 1]) && grays.ends_with(&[8]),
+        "{grays:?}"
+    );
     assert!(!grays.contains(&2) && !grays.contains(&3), "{grays:?}");
     assert_eq!(frames.lost(), 1);
 
@@ -315,13 +318,7 @@ fn a_muted_microphone_leaves_a_gap() {
     assert_eq!(heard(&[0, 40, 0]), [loud(0), loud(40), loud(0)]);
     assert_eq!(
         heard(&[0, 10, 520, 530]),
-        [
-            loud(0),
-            loud(10),
-            (20, 500, false),
-            loud(520),
-            loud(530)
-        ]
+        [loud(0), loud(10), (20, 500, false), loud(520), loud(530)]
     );
     // Nobody wants an hour of silence.
     assert_eq!(heard(&[0, 3_600_000]), [loud(0), loud(3_600_000)]);

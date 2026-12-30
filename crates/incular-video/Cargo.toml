@@ -47,17 +47,31 @@ objc2-core-video = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 incular-wgpu = { workspace = true, features = ["vulkan"] }
+libc = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 incular-wgpu = { workspace = true, features = ["d3d11"] }
+windows = { workspace = true, features = [
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
+] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
-    "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlVideoElement",
-    "ImageData", "VideoFrame", "VideoFrameInit", "Window",
+    "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlMediaElement",
+    "HtmlVideoElement", "ImageData", "VideoFrame", "VideoFrameInit", "Window",
 ] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+incular-wgpu = { workspace = true, features = ["webgl"] }
+wasm-bindgen-futures = { workspace = true }
+
+# Needs a browser: `scripts/web-video-frames.py` runs it.
+[[test]]
+name = "web"
+path = "tests/web.rs"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true

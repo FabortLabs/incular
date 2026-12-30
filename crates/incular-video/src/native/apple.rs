@@ -115,6 +115,7 @@ impl NativePicture {
             layout,
             planes: Box::new(Mapped::new(self.0.clone())?),
             color: self.color(),
+            size: None,
         })
     }
 
@@ -138,13 +139,15 @@ impl NativePicture {
         let (PixelLayout::Yuv(_), range) = self.format()? else {
             return None;
         };
+        // Its successor needs macOS 12.
+        #[allow(deprecated)]
         // SAFETY: the key is one of Core Video's, the mode is not asked for,
         // and the strings to compare with are constants.
         let matrix = unsafe {
             let matrix = self
                 .0
                 .0
-                .attachment(kCVImageBufferYCbCrMatrixKey, null_mut());
+                .get_attachment(kCVImageBufferYCbCrMatrixKey, null_mut());
             let is = |name: &CFString| {
                 let name: &CFType = name.as_ref();
                 matrix.as_deref() == Some(name)

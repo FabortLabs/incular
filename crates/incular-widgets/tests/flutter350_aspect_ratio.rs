@@ -156,7 +156,7 @@ fn both_unbounded_axes_report_an_error_instead_of_laying_out_at_zero() {
     for height in [90., 100.] {
         let error = tree.layout(host).unwrap_err();
         assert!(matches!(
-            &error,
+            error.cause(),
             TreeError::InvalidWidgetConfiguration {
                 widget: "AspectRatio",
                 ..

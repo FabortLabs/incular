@@ -8,10 +8,12 @@ use super::*;
 
 mod comparison;
 mod constructors;
+mod creation_site;
 mod geometry;
 mod structure;
 
 pub(in crate::tree) use comparison::ChangedWidget;
+pub use creation_site::CreationSite;
 pub(in crate::tree) use geometry::{
     aligned_child_offset, enforced_constraints, fractional_constraints, physical_scroll_offset,
     scroll_constraints, scroll_delta_for_axis, scroll_size, scroll_translation,
@@ -55,10 +57,16 @@ struct WidgetAllocation {
     /// here, not in the semantic properties: a row that sets none of those
     /// would need a whole record for this one flag.
     implicit_keep_alive_scope: bool,
-    #[cfg(feature = "devtools")]
+    /// The line that made this widget. Debug builds record it for every
+    /// widget; builds with DevTools keep the ones tracked by hand.
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     inspector_source: Option<&'static std::panic::Location<'static>>,
-    #[cfg(feature = "devtools")]
+    #[cfg(any(debug_assertions, feature = "devtools"))]
     inspector_source_is_framework: bool,
+    /// The widget the application wrote, for one that lowers to a shared
+    /// kind: `ListView` and `GridView` are both sliver viewports.
+    #[cfg(debug_assertions)]
+    written_as: Option<&'static str>,
 }
 
 /// A cheap immutable declarative widget handle.

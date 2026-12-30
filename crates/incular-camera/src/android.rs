@@ -3,7 +3,7 @@
 
 use crate::{
     Camera, CameraCapabilities, CameraInfo, CameraOptions, CameraRequest, Facing, Photo,
-    handle::{Command, Opened},
+    handle::{Command, Control, Opened},
     output::Output,
 };
 use incular_android::native::{activity, with_env};
@@ -54,7 +54,8 @@ struct Entry {
 thread_local! {
     static CLASS: RefCell<Option<Global<JClass<'static>>>> = const { RefCell::new(None) };
     static CAMERAS: RefCell<HashMap<jlong, Entry>> = RefCell::default();
-    static PHOTOS: RefCell<HashMap<jlong, DeviceReply<Photo>>> = RefCell::default();
+    /// The photos that were asked for, each with its camera.
+    static PHOTOS: RefCell<HashMap<jlong, (jlong, DeviceReply<Photo>)>> = RefCell::default();
     static NEXT: Cell<jlong> = const { Cell::new(0) };
 }
 
@@ -223,7 +224,7 @@ fn open(options: &CameraOptions, reply: DeviceReply<Camera>) {
         let traits = describe(info.id(), options.size)?;
         let output = Output::new();
         let rotation = Arc::new(AtomicI32::new(0));
-        let reader = FrameReader::yuv(traits.size, {
+        let reader = FrameReader::camera(traits.size, {
             let (output, rotation) = (output.clone(), rotation.clone());
             move |frame| {
                 let turn = Rotation::from_degrees(rotation.load(Ordering::Relaxed));
@@ -290,12 +291,24 @@ impl Drop for Close {
     }
 }
 
+impl Control for Close {
+    fn run(&self, command: Command) {
+        run(self.0, command);
+    }
+}
+
 fn close(id: jlong) {
     let known = CAMERAS.with_borrow_mut(|cameras| cameras.remove(&id));
     if known.is_none() {
         // It has stopped by itself.
         return;
     }
+    // The dropped replies answer that the camera has stopped.
+    let photos = PHOTOS.with_borrow_mut(|photos| {
+        let of_this = photos.extract_if(|_, (camera, _)| *camera == id);
+        of_this.collect::<Vec<_>>()
+    });
+    drop(photos);
     let closed = with_env(|env| {
         let class = CLASS.with_borrow(|class| {
             class
@@ -358,7 +371,7 @@ fn run(id: jlong, command: Command) {
 fn take_photo(id: jlong, reply: DeviceReply<Photo>) {
     let photo = NEXT.replace(NEXT.get() + 1);
     // First, because Kotlin may answer at once.
-    PHOTOS.with_borrow_mut(|photos| photos.insert(photo, reply));
+    PHOTOS.with_borrow_mut(|photos| photos.insert(photo, (id, reply)));
     let asked = with_class(|env, class, _activity| {
         env.call_static_method(
             class,
@@ -375,7 +388,7 @@ fn take_photo(id: jlong, reply: DeviceReply<Photo>) {
 
 fn finish_photo(photo: jlong, result: Result<Photo, DeviceError>) {
     let reply = PHOTOS.with_borrow_mut(|photos| photos.remove(&photo));
-    if let Some(reply) = reply {
+    if let Some((_, reply)) = reply {
         reply.send(result);
     }
 }
@@ -403,13 +416,12 @@ fn native_opened<'local>(
     let Some(((reply, info, traits), output)) = opened else {
         return Ok(());
     };
-    let close = Close(camera);
     let opened = Opened {
         info,
         has_torch: traits.has_torch,
         takes_photos: true,
         zoom: Some(traits.zoom),
-        control: Box::new(move |command| run(close.0, command)),
+        control: Box::new(Close(camera)),
     };
     reply.send(Ok(Camera::new(opened, output)));
     Ok(())

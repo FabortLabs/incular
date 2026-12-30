@@ -5,7 +5,7 @@
 //!
 //! - [`DeviceHost`] takes the calls of an app to the code that answers them,
 //!   and lets a test answer instead.
-//! - [`on_ui_thread`], [`spawn`] and [`spawn_blocking`] run that code where it
+//! - [`on_ui_thread`], [`spawn`], [`spawn_blocking`] and [`sleep`] run that code where it
 //!   has to run, from any thread and without a context.
 //! - [`DeviceReply`], [`DeviceEventSender`] and [`DeviceEventHub`] bring its
 //!   answers back.
@@ -17,9 +17,10 @@ mod work;
 pub use events::{DeviceEventHub, DeviceEventSender, DeviceEvents};
 pub use host::{DeviceHost, FakeHost};
 pub use work::{
-    BackgroundWork, UiWork, install_background, install_ui_thread, on_ui_thread, post_to_ui_thread,
-    spawn, spawn_blocking,
+    BackgroundWork, MaybeSend, UiWork, install_background, install_ui_thread, on_ui_thread,
+    post_to_ui_thread, sleep, spawn, spawn_blocking,
 };
+pub(crate) use work::{SpawnedFuture, boxed};
 
 use crate::permissions::Permission;
 use std::{

@@ -1,8 +1,8 @@
 //! Runs an API's native code on the UI thread or in the background, from any
 //! thread and without a context.
 
-use super::{DeviceError, DeviceFuture, DeviceHost};
-use std::{fmt, future::Future, pin::Pin};
+use super::{DeviceError, DeviceFuture, DeviceHost, DeviceReply};
+use std::{fmt, future::Future, pin::Pin, time::Duration};
 
 /// What a shell runs on its UI thread.
 pub type UiWork = Box<dyn FnOnce() + Send>;
@@ -43,6 +43,8 @@ pub enum BackgroundWork {
     Future(Pin<Box<dyn Future<Output = ()> + Send>>),
     /// To run on a thread that may wait.
     Blocking(Box<dyn FnOnce() + Send>),
+    /// To answer once the time has passed.
+    Sleep(Duration, DeviceReply<()>),
 }
 
 impl fmt::Debug for BackgroundWork {
@@ -50,6 +52,7 @@ impl fmt::Debug for BackgroundWork {
         formatter.write_str(match self {
             Self::Future(_) => "BackgroundWork::Future",
             Self::Blocking(_) => "BackgroundWork::Blocking",
+            Self::Sleep(..) => "BackgroundWork::Sleep",
         })
     }
 }
@@ -86,4 +89,57 @@ pub fn spawn_blocking<T: Send + 'static>(
         reply.send(work());
     })));
     answer
+}
+
+/// Answers when `duration` has passed, on every system. Like [`spawn`], it
+/// answers [`DeviceError::Stopped`] when the application ends first.
+pub fn sleep(duration: Duration) -> DeviceFuture<()> {
+    BACKGROUND.ask(|reply| BackgroundWork::Sleep(duration, reply))
+}
+
+/// [`Send`], except in a browser. A page has one thread, and what JavaScript
+/// answers cannot leave it.
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send> MaybeSend for T {}
+
+/// [`Send`], except in a browser. A page has one thread, and what JavaScript
+/// answers cannot leave it.
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T> MaybeSend for T {}
+
+/// A future of the app that [`spawn`] takes.
+pub(crate) type SpawnedFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// Boxes a future that need not be [`Send`] in a browser.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn boxed<T>(future: impl Future<Output = T> + MaybeSend + 'static) -> SpawnedFuture<T> {
+    Box::pin(future)
+}
+
+/// Boxes a future that need not be [`Send`] in a browser.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn boxed<T: 'static>(
+    future: impl Future<Output = T> + MaybeSend + 'static,
+) -> SpawnedFuture<T> {
+    #[cfg(target_feature = "atomics")]
+    compile_error!("futures that are not `Send` would need to stay on their thread");
+
+    struct OnPage<T>(Pin<Box<dyn Future<Output = T>>>);
+    // SAFETY: without atomics, WebAssembly has no second thread to send to.
+    unsafe impl<T> Send for OnPage<T> {}
+    impl<T> Future for OnPage<T> {
+        type Output = T;
+
+        fn poll(
+            mut self: Pin<&mut Self>,
+            context: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<T> {
+            self.0.as_mut().poll(context)
+        }
+    }
+    Box::pin(OnPage(Box::pin(future)))
 }

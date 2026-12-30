@@ -220,6 +220,7 @@ pub(crate) fn write_message(node: &SemanticNode, platform: TargetPlatform, out: 
 }
 
 impl From<SemanticsDebugger> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SemanticsDebugger) -> Self {
         Widget::with_mounted_value(
             || Rc::new(SemanticsDebuggerInput::default()),

@@ -479,7 +479,11 @@ fn a_sound_may_change() {
         let buffer = AudioBuffer::new(samples.collect::<Vec<_>>(), rate, channels).unwrap();
         buffer.with_timestamp(Duration::from_secs(second))
     };
-    let sounds = [sound(48_000, 2, 0), sound(24_000, 2, 1), sound(24_000, 1, 2)];
+    let sounds = [
+        sound(48_000, 2, 0),
+        sound(24_000, 2, 1),
+        sound(24_000, 1, 2),
+    ];
     let mut encoder = codec::encode_audio(AudioCodec::Aac, codec::from_iter(sounds));
     let mut packets = Vec::new();
     while let Some(packet) = soon(encoder.try_next()) {

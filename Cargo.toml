@@ -54,8 +54,10 @@ broken_intra_doc_links = "deny"
 incular = { path = "crates/incular", version = "0.1.6", default-features = false }
 incular-android = { path = "crates/incular-android", version = "0.1.6" }
 incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.6" }
+incular-bluetooth = { path = "crates/incular-bluetooth", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
+incular-biometrics = { path = "crates/incular-biometrics", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
 incular-image = { path = "crates/incular-image", version = "0.1.6", default-features = false }
 incular-segmenter = { path = "crates/incular-segmenter", version = "0.1.6", default-features = false }
@@ -78,9 +80,11 @@ incular-macos = { path = "crates/incular-macos", version = "0.1.6" }
 incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
 incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
+incular-testing = { path = "crates/incular-testing", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
 incular-camera = { path = "crates/incular-camera", version = "0.1.6" }
 incular-codec = { path = "crates/incular-codec", version = "0.1.6" }
+incular-screen-capture = { path = "crates/incular-screen-capture", version = "0.1.6" }
 incular-video = { path = "crates/incular-video", version = "0.1.6" }
 incular-wgpu = { path = "crates/incular-wgpu", version = "0.1.6", default-features = false }
 incular-widgets = { path = "crates/incular-widgets", version = "0.1.6" }
@@ -97,6 +101,8 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11
 raw-window-handle = "0.6"
 libloading = "0.8"
 x11-dl = "2.21"
+# What `arboard` and Winit use; hears of clipboard changes.
+x11rb = { version = "0.13", features = ["xfixes"] }
 regex = "1"
 bytemuck = { version = "1.23", features = ["derive"] }
 pollster = "0.4"
@@ -133,8 +139,6 @@ web-sys = "0.3"
 console_error_panic_hook = "0.1.7"
 global-hotkey = "0.8.0"
 tray-icon = { version = "0.24.2", default-features = false }
-tauri-winrt-notification = "0.8.1"
-notify-rust = { version = "4.18.0", default-features = false, features = ["images_no_default_features", "z-with-tokio"] }
 ksni = { version = "0.3.6", features = ["blocking"] }
 objc2-user-notifications = { version = "0.3.2", features = ["UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
 interprocess = "2.4.3"
@@ -149,13 +153,13 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 parley = "0.12"
 # Use arboard's native X11 backend plus its Wayland data-control backend so
 # clipboard support does not silently depend on XWayland on Linux desktops.
-arboard = { version = "3.6", features = ["wayland-data-control"] }
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 # Native file-dialog backends are intentionally split by platform. Windows and
 # macOS use native-dialog for typed native errors + owner windows; Linux uses
 # the XDG FileChooser portal directly through ashpd instead of requiring
 # external zenity/kdialog executables.
 native-dialog = { version = "0.9.7", features = ["async"] }
-ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "file_chooser", "raw_handle", "wayland", "settings"] }
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "file_chooser", "raw_handle", "wayland", "settings", "open_uri"] }
 url = "2.5"
 percent-encoding = "2.3"
 fontdue = "0.9"
@@ -214,26 +218,37 @@ minidump-writer = "0.13.0"
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Accessibility", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
 # WinRT's typed projection is used only for UISettings accessibility values
 # whose evented object model is not exposed by windows-sys.
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+windows-future = "0.3"
 windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# `windows::core::implement` names it.
+windows-core = "0.62"
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFLocale", "CFString", "CFStringTokenizer"] }
 block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSNotification", "NSOperation", "NSString", "block2"] }
-objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPasteboard", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
 dispatch2 = "0.3"
 objc2-quartz-core = "0.3.2"
+objc2-replay-kit = { version = "0.3.2", default-features = false, features = ["std", "RPBroadcastExtension", "RPError", "RPScreenRecorder", "block2", "objc2-core-media"] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
 objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AudioConverter", "AudioFormat", "objc2-core-audio-types"] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes", "objc2"] }
+objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = ["std", "CBAdvertisementData", "CBAttribute", "CBCentralManager", "CBCentralManagerConstants", "CBCharacteristic", "CBManager", "CBPeer", "CBPeripheral", "CBService", "CBUUID", "bitflags", "dispatch2"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGWindow"] }
+objc2-background-tasks = { version = "0.3.2", default-features = false, features = ["std", "BGTask", "BGTaskRequest", "BGTaskScheduler", "bitflags", "block2", "dispatch2"] }
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocationManager", "CLLocationManagerDelegate"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2", "objc2-io-surface"] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef", "libc", "objc2"] }
 objc2-video-toolbox = { version = "0.3.2", default-features = false, features = ["std", "VTCompressionProperties", "VTCompressionSession", "VTDecompressionSession", "VTErrors", "VTSession", "block2", "objc2", "objc2-core-media", "objc2-core-video"] }
+objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LABiometryType", "LAContext", "LAError", "block2"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
 # The version wgpu-hal uses, whose Vulkan objects are its types.
 ash = { version = "0.38", default-features = false }
 objc2-ui-kit = "0.3.2"
+objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
+objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 
 # Optimized build with symbols for external profilers (`perf`,samply).
 [profile.profiling]

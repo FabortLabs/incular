@@ -226,7 +226,7 @@ impl WidgetTree {
             resolved_focus_children: BTreeMap::new(),
             focus_change_bindings: BTreeMap::new(),
             focus_semantics_bindings: None,
-            focus_semantic_actions_enabled: !cfg!(target_os = "ios"),
+            focus_semantic_actions_enabled: target_platform != incular_config::TargetPlatform::Ios,
             mounted_autofocus: Vec::new(),
             updated_autofocus: Vec::new(),
             named_route_focus: focus::NamedRouteFocus::default(),
@@ -333,6 +333,21 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn install_visual_update_notifier(&self, notify: impl Fn() + 'static) {
         self.dependency_root.install_dirty_notifier(notify);
+    }
+
+    /// Installs what `incular_core::active_build` reports for the
+    /// builds of this retained root.
+    #[doc(hidden)]
+    pub fn install_build_host(&self, host: Rc<dyn std::any::Any>) {
+        self.dependency_root.install_host(host);
+    }
+
+    /// Whether the build of `consumer` is already due, so that it reads
+    /// everything it depends on again.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_consumer_dirty(&self, consumer: incular_core::ConsumerId) -> bool {
+        self.dependency_root.is_consumer_dirty(consumer)
     }
 
     /// Whether a value a build read (an inherited value or another tracked
