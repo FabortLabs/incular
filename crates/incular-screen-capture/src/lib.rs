@@ -25,7 +25,7 @@
 mod handle;
 mod options;
 mod output;
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios", target_os = "linux"))]
 mod pacer;
 mod screenshot;
 #[cfg_attr(target_os = "android", path = "android.rs")]

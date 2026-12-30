@@ -47,35 +47,37 @@ impl Pacer {
 
     pub(crate) fn show(&self, frame: VideoFrame) {
         let now = Instant::now();
+        // A system that keeps to the rate by itself is never quite on time.
+        let slack = self.0.interval / 4;
         let mut state = self.lock();
-        let Some(next) = state.next.filter(|next| *next > now) else {
-            if state.is_armed {
-                // The task is late, and sends this in place of the older one.
-                let overtaken = state.waiting.replace(frame);
-                drop(state);
-                drop(overtaken);
-                return;
-            }
-            state.next = Some(now + self.0.interval);
+        let early = state.next.filter(|next| *next > now + slack);
+        // A task that is late sends this in place of the older one.
+        if early.is_none() && !state.is_armed {
+            let due = state.next.unwrap_or(now).max(now);
+            state.next = Some(due + self.0.interval);
             drop(state);
             self.0.output.show(frame);
             return;
-        };
-        let overtaken = state.waiting.replace(frame);
-        let was_armed = std::mem::replace(&mut state.is_armed, true);
-        drop(state);
-        drop(overtaken);
-        if was_armed {
-            return;
         }
+        let overtaken = state.waiting.replace(frame);
+        let task = early.filter(|_| !std::mem::replace(&mut state.is_armed, true));
+        drop(state);
+        // Not under the lock: it may call into its producer.
+        drop(overtaken);
+        if let Some(due) = task {
+            self.send_at(due);
+        }
+    }
+
+    fn send_at(&self, due: Instant) {
         let this = self.clone();
         // The future only says when the work ended.
         drop(spawn(async move {
-            tokio::time::sleep_until(next.into()).await;
+            tokio::time::sleep_until(due.into()).await;
             let waiting = {
                 let mut state = this.lock();
                 state.is_armed = false;
-                state.next = Some(Instant::now() + this.0.interval);
+                state.next = Some(due.max(Instant::now()) + this.0.interval);
                 state.waiting.take()
             };
             if let Some(frame) = waiting {

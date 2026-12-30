@@ -243,6 +243,7 @@ objc2-io-surface = { workspace = true, features = ["IOSurfaceTypes", "bitflags",
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = { workspace = true }
+x11rb = { version = "0.13", default-features = false, features = ["shape"] }
 
 # `incular-desktop`'s clipboard test mounts its adapter source.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

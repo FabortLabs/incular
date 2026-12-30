@@ -47,6 +47,7 @@ objc2-core-video = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 incular-wgpu = { workspace = true, features = ["vulkan"] }
+libc = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 incular-wgpu = { workspace = true, features = ["d3d11"] }

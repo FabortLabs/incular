@@ -5,3 +5,5 @@
 
 #[path = "screen_capture.rs"]
 mod screen_capture;
+#[path = "x11.rs"]
+mod x11;
