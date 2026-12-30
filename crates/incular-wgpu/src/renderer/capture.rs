@@ -136,6 +136,18 @@ impl WgpuRenderer {
         self.capture_requested = true;
     }
 
+    /// Holds finished frames back while `gate` is armed. Give a gate only to
+    /// a renderer that presents on another thread than the one opening it.
+    pub fn set_present_gate(&mut self, gate: Arc<crate::PresentGate>) {
+        self.present_gate = Some(gate);
+    }
+
+    /// The gate given to [`Self::set_present_gate`].
+    #[must_use]
+    pub const fn present_gate(&self) -> Option<&Arc<crate::PresentGate>> {
+        self.present_gate.as_ref()
+    }
+
     /// Forgets which scene the surface shows, so the next [`Self::render`]
     /// draws and presents even an unchanged scene. Hosts call this when the
     /// platform may have discarded the window's pixels (an expose on an
@@ -332,7 +344,7 @@ impl WgpuRenderer {
         // table does not reach it.
         let window_slots = std::mem::replace(
             &mut self.slots,
-            SlotFrame::baking(list.slot_table(), incular_core::time::Instant::now()),
+            SlotFrame::baking(list.slot_table(), incular_core::time::now()),
         );
         let window_slot = std::mem::take(&mut self.lowering_slot);
         let batches = self.lower_commands(

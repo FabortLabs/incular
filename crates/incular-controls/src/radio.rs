@@ -44,6 +44,7 @@ impl<T: Clone + PartialEq + 'static> Default for Group<T> {
     }
 }
 impl<T: Clone + PartialEq + 'static> From<Group<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Group<T>) -> Self {
         value
             .child
@@ -199,6 +200,7 @@ impl<T: Clone + PartialEq + 'static> Root<T> {
     }
 }
 impl<T: Clone + PartialEq + 'static> From<Root<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root<T>) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -229,6 +231,7 @@ impl Default for Indicator {
     }
 }
 impl From<Indicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Indicator) -> Self {
         value
             .child

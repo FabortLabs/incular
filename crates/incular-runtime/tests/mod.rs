@@ -1755,8 +1755,12 @@ mod window_control;
 mod flutter350_service_extensions;
 #[path = "flutter350_widget_inspector_service.rs"]
 mod flutter350_widget_inspector_service;
+#[path = "link_routes.rs"]
+mod link_routes;
 #[path = "nested_reactivity.rs"]
 mod nested_reactivity;
+#[path = "reactive_graph.rs"]
+mod reactive_graph;
 #[path = "video_player.rs"]
 mod video_player;
 #[path = "window_id_snapshots.rs"]

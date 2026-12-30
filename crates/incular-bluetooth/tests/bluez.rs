@@ -405,6 +405,10 @@ fn talks_to_bluez() {
     install_background(move |work| match work {
         BackgroundWork::Future(work) => drop(handle.spawn(work)),
         BackgroundWork::Blocking(work) => drop(handle.spawn_blocking(work)),
+        BackgroundWork::Sleep(duration, reply) => drop(handle.spawn(async move {
+            tokio::time::sleep(duration).await;
+            reply.send(Ok(()));
+        })),
     });
     // BlueZ outlives the app.
     let system = tokio::runtime::Runtime::new().unwrap();

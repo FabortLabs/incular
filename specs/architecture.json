@@ -6,6 +6,10 @@
       "api_class": "backend"
     },
     {
+      "path": "incular_runtime::Application::with_window_runtime",
+      "api_class": "backend"
+    },
+    {
       "path": "incular_core::BuildContext",
       "api_class": "bridge"
     },
@@ -283,7 +287,9 @@
         "incular-android",
         "incular-animation",
         "incular-assets",
+        "incular-biometrics",
         "incular-bluetooth",
+        "incular-camera",
         "incular-config",
         "incular-controls",
         "incular-core",
@@ -299,9 +305,12 @@
         "incular-platform",
         "incular-rendering",
         "incular-runtime",
+        "incular-screen-capture",
         "incular-scroll",
         "incular-semantics",
+        "incular-testing",
         "incular-text",
+        "incular-video",
         "incular-web",
         "incular-wgpu",
         "incular-widgets",
@@ -363,6 +372,18 @@
       "evidence": "crates/incular-assets/README.md"
     },
     {
+      "name": "incular-biometrics",
+      "default_api_class": "application",
+      "owner": "Fingerprint and face checks by the system, with fakes for tests.",
+      "support": "Android 8.0+ (biometrics alone from 9), iOS, macOS, Windows Hello and Linux with fprintd. The web through passkeys, over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-biometrics",
+      "evidence": "crates/incular-biometrics/README.md"
+    },
+    {
       "name": "incular-bluetooth",
       "default_api_class": "application",
       "owner": "Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.",
@@ -373,6 +394,20 @@
       ],
       "path": "crates/incular-bluetooth",
       "evidence": "crates/incular-bluetooth/README.md"
+    },
+    {
+      "name": "incular-camera",
+      "default_api_class": "application",
+      "owner": "The device's cameras: preview, photos and frames.",
+      "support": "Android 8+, iOS 16+, macOS, Windows, Linux (V4L2) and browsers (`getUserMedia`). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-ios",
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-camera",
+      "evidence": "crates/incular-camera/README.md"
     },
     {
       "name": "incular-config",
@@ -685,6 +720,21 @@
       "evidence": "crates/incular-runtime/README.md"
     },
     {
+      "name": "incular-screen-capture",
+      "default_api_class": "application",
+      "owner": "Captures the screen, as frames or a screenshot.",
+      "support": "Android 8+, iOS 16+ (the app itself), macOS 12.3+, Windows 10 1903+, Linux (the ScreenCast portal with PipeWire, or X11) and browsers with `getDisplayMedia`. Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-image",
+        "incular-ios",
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-screen-capture",
+      "evidence": "crates/incular-screen-capture/README.md"
+    },
+    {
       "name": "incular-scroll",
       "default_api_class": "application",
       "owner": "Scroll controllers, physics, metrics, extent indexing and geometry.",
@@ -718,6 +768,25 @@
       "evidence": "crates/incular-semantics/README.md"
     },
     {
+      "name": "incular-testing",
+      "default_api_class": "application",
+      "owner": "Headless application tests and picture tests that agree on every system.",
+      "support": "Tests run on Windows, macOS and Linux and can show the app as any platform does; elsewhere pictures compare in memory, and browsers cannot read frames back.",
+      "allowed_dependencies": [
+        "incular-assets",
+        "incular-config",
+        "incular-core",
+        "incular-platform",
+        "incular-runtime",
+        "incular-semantics",
+        "incular-text",
+        "incular-wgpu",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-testing",
+      "evidence": "crates/incular-testing/README.md"
+    },
+    {
       "name": "incular-text",
       "default_api_class": "application",
       "owner": "Font selection, shaping, metrics, text layout and editing values.",
@@ -740,6 +809,7 @@
       "support": "Experimental wasm32 canvas host; WebGPU validated in Chromium, WebGL2 is the fallback backend.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-core",
         "incular-desktop",
         "incular-platform",
@@ -750,6 +820,23 @@
       ],
       "path": "crates/incular-web",
       "evidence": "crates/incular-web/README.md"
+    },
+    {
+      "name": "incular-video",
+      "default_api_class": "application",
+      "owner": "Video frames of cameras, screens and decoders, and the widget that shows them.",
+      "support": "Every system. The frames a system hands over on the GPU open without a copy where the renderer can; others are copied once.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-image",
+        "incular-platform",
+        "incular-rendering",
+        "incular-wgpu",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-video",
+      "evidence": "crates/incular-video/README.md"
     },
     {
       "name": "incular-wgpu",
@@ -881,8 +968,8 @@
       "path": "tools/incular-cli",
       "evidence": "tools/incular-cli/README.md",
       "default_api_class": "application",
-      "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
-      "support": "Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
+      "owner": "Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
+      "support": "Desktop runs and installers, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
       "allowed_dependencies": []
     },
     {

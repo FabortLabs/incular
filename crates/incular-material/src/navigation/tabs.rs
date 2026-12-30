@@ -2,7 +2,6 @@ use crate::material_theme::{StateProperty, ThemeData};
 use crate::{K_TAB_SCROLL_DURATION, TabAlignment, TabBarIndicatorSize};
 use incular_config::{CrossAxisAlignment, MainAxisAlignment};
 use incular_core::Color;
-use incular_core::time::Instant;
 use incular_text::TextStyle;
 use incular_widgets::{
     AnimationController, Column, Container, ExcludeSemantics, IgnorePointer, PageView, Positioned,
@@ -240,7 +239,7 @@ impl TabController {
         self.page_animation_from.set(current);
         self.page_animation_to.set(target);
         self.page_animation.set_value(0.0);
-        self.page_animation.forward(Instant::now());
+        self.page_animation.forward(incular_core::time::now());
     }
 
     /// Returns the retained page position shared by `TabBarView`.

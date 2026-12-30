@@ -272,6 +272,7 @@ pub struct ClipRect {
 impl ClipRect {
     /// Creates a ClipRect widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             clip_behavior: Clip::HardEdge,
@@ -319,6 +320,7 @@ pub struct ClipRRect {
 impl ClipRRect {
     /// Creates a ClipRRect with circular or independent two-axis corner radii.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(radius: impl Into<BorderRadius>, child: impl Into<Widget>) -> Self {
         Self {
             radius: radius.into(),
@@ -366,6 +368,7 @@ impl ClipRRect {
 }
 
 impl From<ClipRRect> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ClipRRect) -> Self {
         Self::from_kind(WidgetKind::ClipRRect {
             radius: value.radius,
@@ -395,6 +398,7 @@ pub struct ClipOval {
 impl ClipOval {
     /// Creates a ClipOval widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             clip_behavior: Clip::AntiAlias,
@@ -440,6 +444,7 @@ pub struct ClipPath {
 impl ClipPath {
     /// Creates a ClipPath widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(path: impl Into<Arc<Path>>, child: impl Into<Widget>) -> Self {
         Self {
             path: Some(path.into()),

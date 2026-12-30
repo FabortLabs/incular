@@ -83,7 +83,9 @@ plans and audits are input, not authority.
 - `incular-android`: Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
+- `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
 - `incular-bluetooth`: Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.
+- `incular-camera`: The device's cameras: preview, photos and frames.
 - `incular-config`: Shared constraints, alignment, insets, localization and application policies.
 - `incular-controls`: Themed Incular controls and visual slots over neutral widgets.
 - `incular-core`: Geometry, identity, input, interpolation and lower-level context values.
@@ -105,16 +107,19 @@ plans and audits are input, not authority.
 - `incular-platform`: Portable native IDs, events, capabilities, commands, metrics and errors.
 - `incular-rendering`: Renderer-neutral commands, paths, canvas and retained compositor layers.
 - `incular-runtime`: Application lifecycle, scheduling, reactive dispatch, tasks and frame coordination.
+- `incular-screen-capture`: Captures the screen, as frames or a screenshot.
 - `incular-scroll`: Scroll controllers, physics, metrics, extent indexing and geometry.
 - `incular-segmenter`: ICU word and line segmenters with compressed dictionaries unpacked on first use.
 - `incular-semantics`: Platform-neutral semantic nodes, roles, labels, state and actions.
+- `incular-testing`: Headless application tests and picture tests that agree on every system.
 - `incular-text`: Font selection, shaping, metrics, text layout and editing values.
+- `incular-video`: Video frames of cameras, screens and decoders, and the widget that shows them.
 - `incular-wgpu`: Owned native surfaces, GPU resources and execution of rendering commands through WGPU or native Windows D3D11.
 - `incular-web`: Browser entry and page services over the shared desktop host.
 - `incular-widgets`: Neutral widget composition and retained build/layout/paint/input/semantics.
 - `incular-windows`: Windows desktop entry and native services over the shared desktop host.
 - `incular-devtools-ui`: Standalone desktop DevTools application over the public facade and diagnostics protocol.
-- `incular-cli`: Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.
+- `incular-cli`: Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.
 - `incular-*-example`: Example applications over the public facade, each its own `cargo incular` app.
 - `incular-parity-harness`: Frame-by-frame and pixel parity harnesses comparing Incular with Flutter.
 - `incular-phone-harness`: An app that UI tests drive on a phone, to check what the system sees of it.

@@ -18,9 +18,9 @@ thread_local! {
     static REQUESTS: RefCell<ActivityRequests<ActivityResult>> = RefCell::default();
 }
 
-static INTENTS: DeviceEventHub<Intent> = DeviceEventHub::keeping_first();
+static INTENTS: DeviceEventHub<Intent> = DeviceEventHub::keeping_last(INTENT_QUEUE);
 
-/// Intents wait for a slow reader; a person opens them one by one.
+/// Intents wait for a slow or late reader; a person opens them one by one.
 const INTENT_QUEUE: usize = 16;
 
 pub(crate) fn open(
@@ -111,5 +111,7 @@ pub(super) extern "system" fn native_intent(env: *mut JNIEnv, _class: jclass, in
     // SAFETY: JNI passes this thread's environment and a live reference.
     if let Some(intent) = unsafe { keep(env, intent) } {
         INTENTS.send(&intent);
+        super::links::follow(&intent);
+        super::notifications::follow(&intent);
     }
 }

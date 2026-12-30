@@ -804,6 +804,7 @@ impl Listener {
 }
 
 impl From<Listener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Listener) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::Listener {
@@ -886,6 +887,7 @@ impl MetaData {
 }
 
 impl From<MetaData> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: MetaData) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::MetaData {
@@ -1062,6 +1064,7 @@ impl RawGestureDetector {
 }
 
 impl From<RawGestureDetector> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawGestureDetector) -> Self {
         let behavior = value.behavior.unwrap_or(if value.child.is_some() {
             HitTestBehavior::DeferToChild
@@ -1290,6 +1293,7 @@ impl MouseRegion {
 }
 
 impl From<MouseRegion> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: MouseRegion) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::MouseRegion {
@@ -1387,6 +1391,7 @@ impl TapRegion {
 }
 
 impl From<TapRegion> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TapRegion) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::TapRegion {
@@ -1421,6 +1426,7 @@ impl TapRegionSurface {
 }
 
 impl From<TapRegionSurface> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TapRegionSurface) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::TapRegionSurface),
@@ -1508,6 +1514,7 @@ impl TextFieldTapRegion {
 }
 
 impl From<TextFieldTapRegion> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TextFieldTapRegion) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::TextFieldTapRegion {

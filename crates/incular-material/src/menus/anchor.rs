@@ -1,4 +1,3 @@
-use incular_core::time::Instant;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use super::{
@@ -233,7 +232,7 @@ impl MenuAnchor {
             if self.transition_open.get() != open {
                 self.transition_open.set(open);
                 self.transition
-                    .animate_to(Instant::now(), if open { 1.0 } else { 0.0 });
+                    .animate_to(incular_core::time::now(), if open { 1.0 } else { 0.0 });
             }
             self.transition.value()
         } else if open {

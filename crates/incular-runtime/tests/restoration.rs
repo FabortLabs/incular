@@ -845,7 +845,18 @@ fn oversize_snapshots_fall_back_on_load_without_destroying_data() {
 
 #[test]
 fn file_backed_application_ids_reject_filesystem_unsafe_values() {
-    for unsafe_id in ["", "   ", ".", "..", "a/b", "a\\b", "../evil", "evil\u{0}"] {
+    for unsafe_id in [
+        "",
+        "   ",
+        ".",
+        "..",
+        "a/b",
+        "a\\b",
+        "../evil",
+        "evil\u{0}",
+        "a:b",
+        "a*",
+    ] {
         assert!(
             FileRestorationStore::for_application(unsafe_id).is_err(),
             "{unsafe_id:?} must be rejected"

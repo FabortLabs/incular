@@ -913,6 +913,7 @@ fn update_value(
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
@@ -935,6 +936,7 @@ impl Control {
     }
 }
 impl From<Control> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Control) -> Self {
         value.child
     }
@@ -953,6 +955,7 @@ impl Track {
     }
 }
 impl From<Track> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Track) -> Self {
         value.child
     }
@@ -971,6 +974,7 @@ impl Indicator {
     }
 }
 impl From<Indicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Indicator) -> Self {
         value.child
     }
@@ -989,6 +993,7 @@ impl Thumb {
     }
 }
 impl From<Thumb> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Thumb) -> Self {
         value.child
     }

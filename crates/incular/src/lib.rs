@@ -43,7 +43,29 @@ pub use incular_widgets::widget_previews;
     feature = "mobile-host"
 ))]
 #[doc(inline)]
-pub use incular_platform::{device, permissions};
+pub use incular_platform::{
+    background, clipboard, device, files, links, notifications, permissions,
+};
+
+/// Checks the user by fingerprint or face.
+#[cfg(feature = "biometrics")]
+#[doc(inline)]
+pub use incular_biometrics as biometrics;
+
+/// The device's cameras: a preview, photos, and frames to look at.
+#[cfg(feature = "camera")]
+#[doc(inline)]
+pub use incular_camera as camera;
+
+/// Captures the screen: a stream of frames, or one screenshot.
+#[cfg(feature = "screen-capture")]
+#[doc(inline)]
+pub use incular_screen_capture as screen_capture;
+
+/// Video frames, on the GPU or in memory, and the widget that shows them.
+#[cfg(feature = "video")]
+#[doc(inline)]
+pub use incular_video as video;
 
 /// Public scrolling policies and notifications.
 ///
@@ -70,9 +92,11 @@ pub mod scroll {
 /// keeps [`reactive::Effect`] and [`reactive::Action`] distinct from Incular's rendering and
 /// widget types with the same conventional names.
 pub mod reactive {
-    pub use incular_macros::Store;
+    pub use incular_macros::{Store, TypedForm};
     pub use incular_runtime::{
-        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, Store, StoreState,
+        Action, ActionDispatchError, ActionError, ActionState, Effect, Field, Memo, Preferences,
+        PreferencesError, Query, QueryCache, QueryError, QueryHandle, QueryPages, QueryState,
+        ShowErrors, Store, StoreState, TextValue, TypedForm, TypedFormState,
     };
 }
 
@@ -112,6 +136,12 @@ pub mod devtools {
 /// injecting OS input or capturing the desktop.
 pub mod testing {
     pub use incular_runtime::{PointSpace, Screenshot, Simulation, SimulationError};
+    /// An app without a window for `#[test]` functions, and checks against
+    /// saved pictures that agree on every system.
+    #[cfg(feature = "testing")]
+    pub use incular_testing::{
+        Comparison, Picture, PictureCheck, Pictured, TestApp, Tolerance, assert_matches_image,
+    };
 
     /// Evaluates the mounted view without asking the caller to supply pixels.
     /// Text contrast uses an offscreen WGPU capture of the last painted
@@ -217,10 +247,13 @@ pub mod prelude {
         NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
         NetworkImageRequest, NetworkImageResponse,
     };
-    /// `#[derive(Store)]`, next to the [`Store`](struct@Store) type.
-    pub use incular_macros::Store;
+    /// `#[derive(Routes)]` and `#[derive(RouteParam)]`, next to the traits.
+    pub use incular_macros::{RouteParam, Routes};
+    /// `#[derive(Store)]` and `#[derive(TypedForm)]`, next to the
+    /// [`Store`](struct@Store) and [`TypedForm`](struct@TypedForm) types.
+    pub use incular_macros::{Store, TypedForm};
     pub use incular_navigation::{
-        BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
+        AppRouter, BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
         DelegatedTransition, Dialog, GeneralDialog, GeneralDialogError, HeroController,
         HeroControllerScope, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
         InitialRouteWarning, LocalHistoryEntry, ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION,
@@ -231,9 +264,9 @@ pub mod prelude {
         RawDialogRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
         RestorableRouteFuture, RestorableRouteFutureError, RestorableRouteId,
         RestorableRouteIdError, RestorableRouteRegistrationError, Route, RouteBarrierBuilder,
-        RouteBarrierDetails, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
-        RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult, RouteScopeKey,
-        RouteScopeKeyError, RouteSettings, RouteTransition,
+        RouteBarrierDetails, RouteError, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
+        RouteParam, RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult,
+        RouteScopeKey, RouteScopeKeyError, RouteSettings, RouteTransition, Routes,
     };
     pub use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
     #[cfg(any(
@@ -258,7 +291,6 @@ pub mod prelude {
         LogicalSizeLimitsError, LogicalWindowPosition, LogicalWindowPositionError, MediaType,
         MemoryContentSensitivityBackend, MemoryTextInputAdapter, NativeMenuCapabilities,
         NativeOperationCompletion, NativeRequestId, NoopContentSensitivityBackend,
-        NotificationAction, NotificationActionId, NotificationId, NotificationPresentation,
         PhysicalDisplayPosition, PhysicalScreenPosition, PhysicalScreenRect, PlatformCapabilities,
         PlatformOperationError, PlatformOperationErrorKind, PlatformOperationResult,
         PointerMetadata, SingleInstancePolicy, SingleInstancePolicyError, SystemUiMode,
@@ -299,16 +331,17 @@ pub mod prelude {
         FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
         KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
         NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
-        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot,
-        ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
+        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot, Preferences,
+        PreferencesError, ProfilerMode, Query, QueryCache, QueryError, QueryHandle, QueryPages,
+        QueryState, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
         RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
         RestorationOwnershipConflict, RestorationRelocationError, RestorationStore,
         RestorationStoreError, RouteFocusOwner, RouteFocusState, RouteOutlet, RouteOutletObservers,
         RouteTaskBinding, Runtime, RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters,
-        Signal, Store, Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher,
-        UndoHistoryController, UndoHistoryState, WindowCommandEnqueueError, WindowDiagnostics,
-        WindowError, WindowFocusSubscription, WindowHandle, WindowOpener, WindowPlacementError,
-        WindowRestorationId,
+        ShowErrors, Signal, Store, Task, TaskFailure, TaskHandle, TaskScope, TextValue, TypedForm,
+        UiDispatcher, UndoHistoryController, UndoHistoryState, WindowCommandEnqueueError,
+        WindowDiagnostics, WindowError, WindowFocusSubscription, WindowHandle, WindowOpener,
+        WindowPlacementError, WindowRestorationId,
     };
     #[cfg(any(
         feature = "desktop-host",
@@ -319,7 +352,7 @@ pub mod prelude {
         ActivationRouteBridge, ApplicationActivationService, ApplicationActivationSubscription,
         ApplicationShellService, FileDialogRequest, FileDialogService, GlobalShortcutRegistration,
         GlobalShortcutRegistrationRequest, GlobalShortcutService,
-        GlobalShortcutUnregistrationRequest, NotificationHandle, TrayItemHandle,
+        GlobalShortcutUnregistrationRequest, TrayItemHandle,
     };
     pub use incular_runtime::{FirstFrameController, FocusKeySubscription};
     pub use incular_runtime::{
@@ -618,21 +651,51 @@ pub use incular_macos as macos;
 #[cfg(all(feature = "desktop-host", target_os = "windows"))]
 pub use incular_windows as windows;
 
+/// `[links]` of the app's `Incular.toml`, which `cargo incular` sets for the
+/// build. Other systems read it from the app's manifest.
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "linux", target_os = "windows")
+))]
+const DECLARED_LINKS: Option<&str> = option_env!("INCULAR_LINKS");
+
+/// The app's id and name, for its notifications; set like [`DECLARED_LINKS`].
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "linux", target_os = "windows")
+))]
+const DECLARED_APP: Option<&str> = option_env!("INCULAR_APP");
+
+/// The app's id, under which its background tasks are kept; set like the
+/// others.
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+const DECLARED_ID: Option<&str> = option_env!("INCULAR_APP_ID");
+
 /// Runs an application on the native backend selected by the compilation target.
 #[cfg(all(feature = "desktop-host", target_os = "linux"))]
-pub fn run(application: incular_runtime::Application) -> Result<(), incular_linux::RunError> {
+pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_linux::RunError> {
+    application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_id(DECLARED_ID);
+    application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_linux::run_application(application)
 }
 /// Runs the native Windows event loop on the calling main thread.
 /// Returns typed backend errors.
 #[cfg(all(feature = "desktop-host", target_os = "windows"))]
-pub fn run(application: incular_runtime::Application) -> Result<(), incular_windows::RunError> {
+pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_windows::RunError> {
+    application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_id(DECLARED_ID);
+    application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_windows::run_application(application)
 }
 /// Runs the native macOS event loop on the calling main thread.
 /// Returns typed backend errors.
 #[cfg(all(feature = "desktop-host", target_os = "macos"))]
-pub fn run(application: incular_runtime::Application) -> Result<(), incular_macos::RunError> {
+pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_macos::RunError> {
+    application.declare_id(DECLARED_ID);
     incular_macos::run_application(application)
 }
 

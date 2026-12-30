@@ -29,7 +29,7 @@ fn reversed_width_is_rejected_before_a_layout_callback_reaches_the_child() {
     let ancestor_bounds = Constraints::at_most(240., 120.);
     let error = tree.layout(ancestor_bounds).unwrap_err();
     assert!(matches!(
-        error,
+        error.cause(),
         TreeError::InvalidWidgetConfiguration {
             widget: "ConstraintsTransformBox",
             ..
