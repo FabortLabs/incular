@@ -360,20 +360,21 @@ needs neither.
   the `.wasm` module. Copy it to any static web server. The names of the
   script, the module and the directory with the app's files change with every
   version, so browsers can keep them for good and need to ask only for
-  `index.html` again.
-- Ship `--dist`, the smallest build. `--release` and `--dist` also run
-  [Binaryen](https://github.com/WebAssembly/binaryen)'s `wasm-opt` when it is on
-  `PATH`. Let the server compress the files. Debug builds are large and slow.
+  `index.html` again. `run` and `hot-run` write to directories of their own, so
+  this one holds only what `build web` made last.
+- Ship `--dist`, the smallest build, and let the server compress the files.
+  Debug builds are large and slow.
 - `run web` serves the site at `http://localhost:8080`, to this computer only,
   and shows the page's console and errors in the terminal.
-- `hot-run web` builds again and reloads the page when a source, a local crate,
-  `Incular.toml`, a file that ships with the app or one in `platform/web`
-  changes. The app starts over, with
-  what it restores from the browser's storage. When a build fails, the page
-  stays as it is.
+- `hot-run web` builds again and reloads the page when a source changes or is
+  added, in the app or a local crate, and when a `Cargo.toml`, `Incular.toml`, a
+  file that ships with the app or one in `platform/web` does. The app starts
+  over, with what it restores from the browser's storage. When a build fails,
+  the page stays as it is.
 - `run web --screenshot shot.png` uses a headless Chrome, Chromium or Edge, from
   `PATH`, the usual places or `CHROME_EXECUTABLE`. It fails when the app drew
-  nothing in `--wait` seconds, or left an error unhandled.
+  nothing in `--wait` seconds, or left an error unhandled. As root, or with `CI`
+  set, Chrome runs without its sandbox, which works in neither.
 - Files in `platform/web`, next to `Incular.toml`, are copied into the site: a
   `favicon.svg`, `.png` or `.ico`, which the page then links to, or a
   `robots.txt`. An `index.html` there replaces the page. It needs `{{app}}` at

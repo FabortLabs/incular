@@ -1,10 +1,10 @@
 //! Web builds: the page, the local server and the watched files.
 
 use incular_cli::web::{
-    bindgen, log_line,
+    self, Purpose, bindgen, browser, log_line,
     page::{self, Page, SiteFiles},
     server::{Options, Report, Server, Site, site_file},
-    watch::{self, Watch},
+    watch::{self, Inputs, Watch},
     write_files,
 };
 use std::{
@@ -296,16 +296,97 @@ fn the_page_reports_its_console_and_errors() {
 }
 
 #[test]
-fn a_new_build_has_a_new_number_and_new_files() {
+fn a_new_build_has_a_new_name_and_new_files() {
     let served = serve(None);
+    let build = |served: &Served| {
+        let response = served.get("/.incular/build");
+        response.rsplit("\r\n").next().unwrap().to_owned()
+    };
+    let first = build(&served);
     let script = served.get("/.incular/client.js");
-    assert!(script.contains("{ build: \"1\", reload: true, hold: false }"));
-    assert!(served.get("/.incular/build").ends_with("\r\n\r\n1"));
+    assert!(script.contains(&format!("build: \"{first}\", reload: true, hold: false")));
     let next = tempfile::tempdir().unwrap();
     fs::write(next.path().join("app.wasm"), "newer").unwrap();
     served.server.publish(site(next.path(), None));
-    assert!(served.get("/.incular/build").ends_with("\r\n\r\n2"));
+    assert_ne!(build(&served), first);
     assert!(served.get("/app.wasm").ends_with("newer"));
+
+    // A page that stayed open from this server reloads for the next one.
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert_ne!(build(&serve(None)), first);
+}
+
+#[test]
+fn a_port_that_either_address_uses_is_taken() {
+    let Ok(other) = std::net::TcpListener::bind("[::1]:0") else {
+        // This computer has no IPv6.
+        return;
+    };
+    let port = other.local_addr().unwrap().port();
+    let options = Options {
+        reload: false,
+        hold: None,
+        report: Box::new(|_| {}),
+    };
+    assert!(Server::start(site(Path::new("."), None), Some(port), options).is_err());
+
+    let served = serve(None);
+    let port: u16 = served.host().rsplit(':').next().unwrap().parse().unwrap();
+    assert!(TcpStream::connect(("::1", port)).is_ok());
+}
+
+#[test]
+fn players_get_the_part_of_a_file_they_ask_for() {
+    let served = serve(None);
+    // `app.wasm` holds "wasm".
+    for (range, status, content, body) in [
+        ("bytes=0-1", "206", "bytes 0-1/4", "wa"),
+        ("bytes=2-", "206", "bytes 2-3/4", "sm"),
+        ("bytes=-1", "206", "bytes 3-3/4", "m"),
+        ("bytes=1-99", "206", "bytes 1-3/4", "asm"),
+        ("bytes=4-", "416", "bytes */4", ""),
+    ] {
+        let header = format!("Range: {range}\r\n");
+        let response = served.send("GET /app.wasm", &header, "");
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{response}"
+        );
+        assert!(response.contains(&format!("Content-Range: {content}\r\n")));
+        assert!(response.ends_with(&format!("\r\n\r\n{body}")), "{range}");
+    }
+    for ignored in ["bytes=0-1,3-3", "lines=1-2", "bytes=3-1"] {
+        let response = served.send("GET /app.wasm", &format!("Range: {ignored}\r\n"), "");
+        assert!(response.starts_with("HTTP/1.1 200 "), "{ignored}");
+        assert!(response.contains("Accept-Ranges: bytes\r\n"));
+    }
+}
+
+#[test]
+fn a_site_is_replaced_whole_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let (site, new) = (dir.path().join("web"), dir.path().join("web.7"));
+    for text in ["one", "two"] {
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("index.html"), text).unwrap();
+        web::replace(&site, &new).unwrap();
+        assert_eq!(fs::read_to_string(site.join("index.html")).unwrap(), text);
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(web::replace(&site, &new).is_err());
+    assert_eq!(fs::read_to_string(site.join("index.html")).unwrap(), "two");
+}
+
+#[test]
+fn the_site_to_publish_is_only_what_build_wrote() {
+    let directories = [Purpose::Publish, Purpose::Serve, Purpose::Picture].map(Purpose::directory);
+    assert_eq!(directories, ["web", "web-run", "web-screenshot"]);
+}
+
+#[test]
+fn a_browser_that_fails_is_quoted() {
+    assert_eq!(browser::last_lines("a\n\nb\nc\n", 2), "\nb\nc");
+    assert_eq!(browser::last_lines("", 2), "");
 }
 
 #[test]
@@ -317,27 +398,89 @@ fn cargo_lists_the_sources_of_a_build() {
     assert!(watch::sources("").is_empty());
 }
 
+/// An app with a source, a picture and a page of its own.
+fn app() -> (tempfile::TempDir, Inputs) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        ("src/main.rs", "one"),
+        ("src/logo.png", "one"),
+        ("target/debug/made.rs", "one"),
+        ("platform/web/robots.txt", "one"),
+    ] {
+        let file = dir.path().join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    let inputs = Inputs {
+        files: [dir.path().join("src/main.rs")].into(),
+        // Some apps have their `main.rs` beside `Cargo.toml` and `target`.
+        sources: [dir.path().to_path_buf(), dir.path().join("src")].into(),
+        whole: [dir.path().join("platform/web"), dir.path().join("assets")].into(),
+        ignored: dir.path().join("target"),
+    };
+    (dir, inputs)
+}
+
 #[test]
 fn edits_count_once_even_while_a_build_runs() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("main.rs");
-    let added = dir.path().join("added.rs");
-    fs::write(&file, "one").unwrap();
-    let mut watch = Watch::default();
-    watch.set_files([file.clone(), added.clone()]);
+    let (dir, inputs) = app();
+    let mut watch = Watch::new(inputs.clone());
     assert!(!watch.changed());
-    // The build has started; its list of files comes after the edit, and may
-    // name a file twice.
-    fs::write(&file, "two!").unwrap();
-    watch.set_files([file.clone(), added.clone(), file.clone()]);
+    // The build has started; its list of files comes after the edits.
+    fs::write(dir.path().join("src/main.rs"), "two!").unwrap();
+    watch.set(inputs.clone(), false);
     assert!(watch.changed());
     assert!(!watch.changed());
-    fs::write(&added, "").unwrap();
+    fs::write(dir.path().join("src/added.rs"), "").unwrap();
+    watch.set(inputs, false);
     assert!(watch.changed());
-    fs::remove_file(&file).unwrap();
+    fs::remove_file(dir.path().join("src/added.rs")).unwrap();
+    assert!(watch.changed());
+    fs::create_dir(dir.path().join("platform/web/.well-known")).unwrap();
+    fs::write(
+        dir.path().join("platform/web/.well-known/security.txt"),
+        "x",
+    )
+    .unwrap();
     assert!(watch.changed());
     assert!(!watch.changed());
+}
 
-    let tree = watch::tree(dir.path());
-    assert_eq!(tree, [dir.path().to_path_buf(), added]);
+#[test]
+fn a_module_that_was_missing_builds_once_it_is_there() {
+    let (dir, inputs) = app();
+    let mut watch = Watch::new(inputs.clone());
+    // `mod settings;` in main.rs fails: Cargo's list stays the old one.
+    fs::write(dir.path().join("src/main.rs"), "mod settings;").unwrap();
+    assert!(watch.changed());
+    watch.set(inputs, true);
+    let module = dir.path().join("src/settings/mod.rs");
+    fs::create_dir(module.parent().unwrap()).unwrap();
+    assert!(!watch.changed());
+    for text in ["typo", "fixed!"] {
+        fs::write(&module, text).unwrap();
+        assert!(watch.changed(), "{text}");
+        assert!(!watch.changed());
+    }
+}
+
+#[test]
+fn other_files_count_only_when_a_build_may_have_lacked_them() {
+    let (dir, inputs) = app();
+    let mut watch = Watch::new(inputs.clone());
+    for unrelated in ["shot.png", "target/debug/made.rs", "src/logo.png"] {
+        fs::write(dir.path().join(unrelated), "changed").unwrap();
+        assert!(!watch.changed(), "{unrelated}");
+    }
+    // One that ships with the app, in a directory that was not there.
+    fs::create_dir_all(dir.path().join("assets/icons")).unwrap();
+    assert!(!watch.changed());
+    fs::write(dir.path().join("assets/icons/a.png"), "new").unwrap();
+    assert!(watch.changed());
+    // `include_bytes!` of a picture that comes while the build fails.
+    fs::write(dir.path().join("src/icon.png"), "new").unwrap();
+    watch.set(inputs, true);
+    assert!(watch.changed());
+    fs::write(dir.path().join("target/debug/made.rs"), "again!").unwrap();
+    assert!(!watch.changed());
 }
