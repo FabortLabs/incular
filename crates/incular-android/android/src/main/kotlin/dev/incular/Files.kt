@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.ext.SdkExtensions
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -12,6 +13,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pickers and documents for `shell/files.rs`. The intents are made on the main thread; the rest
@@ -23,13 +26,25 @@ internal object Files {
     private const val SEPARATOR = "\u0000"
     /** Providers keep a name as it is with this type. */
     private const val UNKNOWN_TYPE = "application/octet-stream"
+    /** How often and after how many milliseconds to ask again for a folder that is loading. */
+    private const val LOADING_TRIES = 40
+    private const val LOADING_PAUSE = 500L
+
+    /** What apps call files whose type Android has under one name only. */
+    private val otherTypes = mapOf(
+        "csv" to listOf("text/csv", "application/csv"),
+        "rtf" to listOf("application/rtf"),
+        "xml" to listOf("application/xml"),
+    )
 
     private fun split(list: String) = list.split(SEPARATOR).filter { it.isNotEmpty() }
 
     /** Offers the files of [extensions] and [mimeTypes], or all if Android does not know one. */
     @JvmStatic fun openIntent(extensions: String, mimeTypes: String, many: Boolean): Intent {
-        val known = split(extensions).map { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
-        val types = if (null in known) emptyList() else (known.filterNotNull() + split(mimeTypes)).distinct()
+        val asked = split(extensions)
+        val known = asked.map { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        val others = asked.flatMap { otherTypes[it].orEmpty() }
+        val types = if (null in known) emptyList() else (known.filterNotNull() + others + split(mimeTypes)).distinct()
         return Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(types.singleOrNull() ?: "*/*")
@@ -72,10 +87,20 @@ internal object Files {
         return listOf(row?.first ?: uri.lastPathSegment.orEmpty(), row?.second ?: "").joinToString(SEPARATOR)
     }
 
-    /** A descriptor that Rust closes. */
-    @JvmStatic fun openDescriptor(context: Context, address: String, mode: String): Int =
-        (context.contentResolver.openFileDescriptor(Uri.parse(address), mode) ?: throw FileNotFoundException(address))
-            .detachFd()
+    /**
+     * Rust uses a duplicate of the descriptor and calls [finish] or [fail] in the end. The app that
+     * the file belongs to waits for that before it uploads what was written, and says there what
+     * went wrong with a download. Detaching the descriptor would tell it at once that all is done.
+     */
+    @JvmStatic fun open(context: Context, address: String, mode: String): ParcelFileDescriptor =
+        context.contentResolver.openFileDescriptor(Uri.parse(address), mode) ?: throw FileNotFoundException(address)
+
+    /** Throws what the other app has against the file. */
+    @JvmStatic fun check(file: ParcelFileDescriptor) = file.checkError()
+
+    @JvmStatic fun finish(file: ParcelFileDescriptor) = file.use { it.checkError() }
+
+    @JvmStatic fun fail(file: ParcelFileDescriptor) = file.closeWithError("the app could not write the file")
 
     @JvmStatic fun treeName(context: Context, tree: String): String {
         val uri = Uri.parse(tree)
@@ -89,7 +114,12 @@ internal object Files {
 
     /** Like [findInTree], but makes the file and the folders it is in. */
     @JvmStatic fun createInTree(context: Context, tree: String, path: String): String =
-        Tree(context, tree).run { address(create(path)).toString() }
+        // Two calls could each make the same folder, which Android would name differently.
+        synchronized(creating.getOrPut(tree) { Any() }) {
+            Tree(context, tree).run { address(create(path)).toString() }
+        }
+
+    private val creating = ConcurrentHashMap<String, Any>()
 
     /** Of each document the name, `d` for a folder, and the size or nothing. */
     @JvmStatic fun listTree(context: Context, tree: String, path: String): String = Tree(context, tree).run {
@@ -125,7 +155,16 @@ internal object Files {
             val columns =
                 arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
             val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder)
-            val rows = resolver.query(uri, columns, null, null, null) ?: throw FileNotFoundException(folder)
+            var rows = resolver.query(uri, columns, null, null, null) ?: throw FileNotFoundException(folder)
+            // An app that still loads the folder gives what it has. Taking that for all of it would
+            // make copies of files that are there.
+            var tries = 0
+            while (rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) {
+                rows.close()
+                if (++tries > LOADING_TRIES) throw IOException("the folder is still loading")
+                Thread.sleep(LOADING_PAUSE)
+                rows = resolver.query(uri, columns, null, null, null) ?: throw FileNotFoundException(folder)
+            }
             return rows.use {
                 generateSequence { if (it.moveToNext()) it else null }.map { row ->
                     val isFolder = row.getString(2) == Document.MIME_TYPE_DIR
@@ -159,7 +198,16 @@ internal object Files {
 
         private fun make(folder: Entry, type: String, name: String): String {
             val made = DocumentsContract.createDocument(resolver, address(folder.id), type, name)
-            return DocumentsContract.getDocumentId(made ?: throw FileNotFoundException(name))
+                ?: throw FileNotFoundException(name)
+            val kept = resolver.query(made, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+            // The app could not find it again, and each write would make one more.
+            if (kept != null && kept != name) {
+                DocumentsContract.deleteDocument(resolver, made)
+                throw IOException("the folder cannot have a file named `$name`, only `$kept`")
+            }
+            return DocumentsContract.getDocumentId(made)
         }
     }
 }

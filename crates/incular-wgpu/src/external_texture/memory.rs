@@ -44,9 +44,9 @@ impl GpuDevice {
             return Err(GpuTextureError::UnsupportedShape);
         }
         self.checked(|| {
-            let plane = self.memory_plane("incular RGB frame", layout.format(), size);
+            let plane = self.memory_plane("incular RGB frame", layout.format(), size)?;
             Ok(self
-                .wrap(vec![plane], None, size)
+                .wrap(vec![plane], None, size)?
                 .with_alpha(TextureAlpha::Opaque))
         })
     }
@@ -56,8 +56,8 @@ impl GpuDevice {
         label: &str,
         format: wgpu::TextureFormat,
         size: PhysicalSize,
-    ) -> super::Plane {
-        let texture = self.0.device.create_texture(&wgpu::TextureDescriptor {
+    ) -> Result<super::Plane, GpuTextureError> {
+        self.create_plane(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
                 width: size.width,
@@ -72,9 +72,7 @@ impl GpuDevice {
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        super::Plane { texture, view }
+        })
     }
 
     /// Calls `done` from any thread once the GPU has finished what was

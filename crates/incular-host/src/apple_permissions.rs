@@ -74,7 +74,7 @@ fn answer(permission: Permission, reply: Reply, ask: bool) {
 
 /// What the app must have for the system to answer: the Cargo feature and,
 /// for all but notifications, the text of the prompt.
-fn check_declared(permission: Permission) -> Result<(), DeviceError> {
+pub(crate) fn check_declared(permission: Permission) -> Result<(), DeviceError> {
     let (feature, add_feature, text, add_text) = match permission {
         Permission::Camera => (
             cfg!(feature = "permission-camera"),
@@ -90,12 +90,19 @@ fn check_declared(permission: Permission) -> Result<(), DeviceError> {
             "NSMicrophoneUsageDescription, the reason to show the user, to the app's Info.plist \
              (for iOS, `info` under [ios] in Incular.toml)",
         ),
+        // macOS has a key of its own.
+        Permission::Location if cfg!(target_os = "macos") => (
+            cfg!(feature = "permission-location"),
+            "the `permission-location` feature of `incular` in Cargo.toml",
+            "NSLocationUsageDescription",
+            "NSLocationUsageDescription, the reason to show the user, to the app's Info.plist",
+        ),
         Permission::Location => (
             cfg!(feature = "permission-location"),
             "the `permission-location` feature of `incular` in Cargo.toml",
             "NSLocationWhenInUseUsageDescription",
             "NSLocationWhenInUseUsageDescription, the reason to show the user, to the app's \
-             Info.plist (for iOS, `info` under [ios] in Incular.toml)",
+             Info.plist (`info` under [ios] in Incular.toml)",
         ),
         // The notification center ends a process outside an app bundle.
         Permission::Notifications => (
@@ -106,11 +113,16 @@ fn check_declared(permission: Permission) -> Result<(), DeviceError> {
         ),
         _ => return Err(DeviceError::Unsupported),
     };
+    let bundle = NSBundle::mainBundle();
+    // An executable outside a bundle can hold an Info.plist too.
+    let unbundled = permission == Permission::Notifications
+        && !bundle.bundlePath().to_string().ends_with(".app");
     let add = if !feature {
         add_feature
-    } else if NSBundle::mainBundle()
-        .objectForInfoDictionaryKey(&NSString::from_str(text))
-        .is_none()
+    } else if unbundled
+        || bundle
+            .objectForInfoDictionaryKey(&NSString::from_str(text))
+            .is_none()
     {
         add_text
     } else {
@@ -279,7 +291,7 @@ mod location {
     /// The manager must live as long as its prompt, and holds its delegate
     /// weakly.
     struct Prompt {
-        _manager: Retained<CLLocationManager>,
+        manager: Retained<CLLocationManager>,
         _delegate: Retained<Delegate>,
         replies: Vec<Reply>,
     }
@@ -352,22 +364,27 @@ mod location {
         if status != PermissionStatus::NotDetermined {
             return reply.send(Ok(status));
         }
-        let joined = PROMPT.with_borrow_mut(|prompt| match prompt {
-            Some(prompt) => {
-                prompt.replies.push(reply);
-                None
-            }
-            None => Some(reply),
+        let mut reply = Some(reply);
+        let open = PROMPT.with_borrow_mut(|prompt| {
+            let prompt = prompt.as_mut()?;
+            prompt.replies.retain(|reply| !reply.is_abandoned());
+            prompt.replies.extend(reply.take());
+            Some(prompt.manager.clone())
         });
-        let Some(reply) = joined else {
+        if let Some(manager) = open {
+            // The system drops a request that it cannot show, such as one from
+            // the background, without a word. It ignores this one while the
+            // prompt is up.
+            // SAFETY: a plain call on the main thread.
+            unsafe { manager.requestWhenInUseAuthorization() };
             return;
-        };
+        }
         // SAFETY: a plain `NSObject` subclass without ivars.
         let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
         PROMPT.set(Some(Prompt {
-            _manager: manager.clone(),
+            manager: manager.clone(),
             _delegate: delegate.clone(),
-            replies: vec![reply],
+            replies: reply.into_iter().collect(),
         }));
         // SAFETY: `PROMPT` keeps the delegate for as long as the manager.
         unsafe {

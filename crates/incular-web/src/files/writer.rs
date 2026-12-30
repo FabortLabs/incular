@@ -5,7 +5,10 @@ use super::{new_blob, wait_for};
 use crate::permissions::{get, js_error};
 use incular_platform::{device::DeviceError, files::FileHandle};
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{FileSystemFileHandle, FileSystemWritableFileStream, Url, Worker};
@@ -49,6 +52,11 @@ async fn copy(stream: &FileSystemWritableFileStream, file: &FileHandle) -> Resul
     Ok(())
 }
 
+thread_local! {
+    /// The folders that the page has written to.
+    static SEEN: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+}
+
 /// Like [`write`], in the site's private folder.
 pub(super) async fn write_in_worker<'a>(
     root: impl Iterator<Item = &'a str>,
@@ -58,14 +66,17 @@ pub(super) async fn write_in_worker<'a>(
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     let folders = root
         .chain(folders.split('/').filter(|name| !name.is_empty()))
-        .map(JsValue::from)
-        .collect::<Array>();
+        .collect::<Vec<_>>();
+    // Once is enough to remove what an earlier page left behind.
+    let is_first = SEEN.with_borrow_mut(|seen| seen.insert(folders.join("/")));
+    let folders = folders.into_iter().map(JsValue::from).collect::<Array>();
     let unfinished = format!(".incular-{:x}", (js_sys::Math::random() * 1e15) as u64);
     let writer = WriterThread::start()?;
     writer
         .ask(&[
             ("folders", folders.into()),
             ("unfinished", unfinished.into()),
+            ("sweep", is_first.into()),
         ])
         .await?;
     let copied = async {
@@ -87,18 +98,26 @@ pub(super) async fn write_in_worker<'a>(
     }
 }
 
-struct WriterThread(Worker);
+struct WriterThread {
+    worker: Worker,
+    /// Of the script. Safari may read it after the worker is made.
+    address: String,
+}
 
 impl WriterThread {
     fn start() -> Result<Self, DeviceError> {
         let start = || {
             let script = new_blob(include_bytes!("writer.js"))?;
             let address = Url::create_object_url_with_blob(&script)?;
-            let worker = Worker::new(&address);
-            let _ = Url::revoke_object_url(&address);
-            worker
+            match Worker::new(&address) {
+                Ok(worker) => Ok(Self { worker, address }),
+                Err(error) => {
+                    let _ = Url::revoke_object_url(&address);
+                    Err(error)
+                }
+            }
         };
-        start().map(Self).map_err(|error| js_error(&error))
+        start().map_err(|error: JsValue| js_error(&error))
     }
 
     /// Sends one message and waits for its answer.
@@ -109,10 +128,10 @@ impl WriterThread {
         }
         let sent = Cell::new(Ok(()));
         let answer = Promise::new(&mut |answered, failed| {
-            self.0.set_onmessage(Some(&answered));
+            self.worker.set_onmessage(Some(&answered));
             // Such as when the page's policy forbids the script.
-            self.0.set_onerror(Some(&failed));
-            sent.set(self.0.post_message(&message));
+            self.worker.set_onerror(Some(&failed));
+            sent.set(self.worker.post_message(&message));
         });
         sent.into_inner().map_err(|error| js_error(&error))?;
         let answer = JsFuture::from(answer)
@@ -127,6 +146,7 @@ impl WriterThread {
 
 impl Drop for WriterThread {
     fn drop(&mut self) {
-        self.0.terminate();
+        self.worker.terminate();
+        let _ = Url::revoke_object_url(&self.address);
     }
 }

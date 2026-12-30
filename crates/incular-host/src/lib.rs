@@ -12,10 +12,12 @@
 //! they finish.
 //!
 //! Nothing here touches Winit, raw window handles or OS APIs, except for the
-//! `media` feature's player and the permission prompts that iOS and macOS
-//! share. Shells hand in an
+//! `media` feature's player, the permission prompts and the notifications that
+//! iOS and macOS share. Shells hand in an
 //! [`incular_wgpu::WindowSurfaceTarget`] and portable runtime events.
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_notifications;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_permissions;
 #[cfg(not(target_arch = "wasm32"))]
@@ -26,6 +28,8 @@ mod platform_views;
 mod retry;
 mod surface;
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple_notifications::install_notifications;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple_permissions::install_permissions;
 #[cfg(not(target_arch = "wasm32"))]

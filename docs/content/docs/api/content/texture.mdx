@@ -166,7 +166,8 @@ texture.write_yuv(&[
   `import_d3d11_texture` takes the `NV12` and `P010` textures of Windows
   decoders, except layers of a texture array.
 - **In browsers,** `GpuDevice::copy_browser_frame` takes a video element, a
-  WebCodecs `VideoFrame`, a canvas or an image, and the browser converts it.
+  WebCodecs `VideoFrame`, a canvas or an image, and the browser converts it. It
+  gives an error while a video or an image has no picture yet.
 
 ### Textures from outside `wgpu`
 
@@ -184,8 +185,10 @@ The other systems have a call each:
 | Linux | `open_dma_buf` | a dma-buf with its planes, as GBM, PipeWire, V4L2 and VA-API export, in 8-bit RGB or YUV |
 
 Android and Linux need the Vulkan renderer and a driver with the extensions;
-`supports_hardware_buffers` and `supports_dma_bufs` tell. Write the planes with
-`write_yuv` where they do not work. An Android YUV buffer has a layout that
+`supports_hardware_buffers` and `supports_dma_bufs` tell. A dma-buf also needs a
+memory layout (its modifier) that the driver can read, which one from another
+vendor's GPU often has not; `open_dma_buf` gives an error then. Write the planes
+with `write_yuv` where they do not work. An Android YUV buffer has a layout that
 only the driver knows, so a small pass on the GPU copies its samples into
 planes when it is opened. For anything else, wrap the texture with `wgpu::Device::create_texture_from_hal` and pass it to
 `GpuDevice::import_texture`.

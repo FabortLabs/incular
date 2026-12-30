@@ -118,6 +118,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         // Asking the package manager takes a while; nothing needs it before the first frame.
         Looper.myQueue().addIdleHandler {
             if (isShown) textServices.sendProcessTextActions()
+            Notifications.restore(applicationContext)
             false
         }
     }
@@ -176,7 +177,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (!Permissions.onResult(requestCode)) {
+        if (!Permissions.onResult(this, requestCode, grantResults)) {
             super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         }
     }
