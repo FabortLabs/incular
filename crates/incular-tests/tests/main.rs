@@ -27,6 +27,10 @@ mod incular_android;
 mod incular_animation;
 #[path = "../../incular-assets/tests/mod.rs"]
 mod incular_assets;
+#[path = "../../incular-biometrics/tests/mod.rs"]
+mod incular_biometrics;
+#[path = "../../incular-camera/tests/mod.rs"]
+mod incular_camera;
 #[path = "../../incular-config/tests/mod.rs"]
 mod incular_config;
 #[path = "../../incular-controls/tests/mod.rs"]
@@ -73,8 +77,12 @@ mod incular_scroll;
 mod incular_segmenter;
 #[path = "../../incular-semantics/tests/mod.rs"]
 mod incular_semantics;
+#[path = "../../incular-testing/tests/mod.rs"]
+mod incular_testing;
 #[path = "../../incular-text/tests/mod.rs"]
 mod incular_text;
+#[path = "../../incular-video/tests/mod.rs"]
+mod incular_video;
 #[path = "../../incular-web/tests/mod.rs"]
 mod incular_web;
 #[path = "../../incular-wgpu/tests/mod.rs"]

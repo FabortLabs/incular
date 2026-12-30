@@ -2,6 +2,8 @@
 #[cfg(target_os = "windows")]
 mod application_shell;
 #[cfg(target_os = "windows")]
+mod clipboard;
+#[cfg(target_os = "windows")]
 mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
@@ -23,6 +25,8 @@ mod platform_menus;
 mod pointer;
 #[cfg(target_os = "windows")]
 mod power;
+#[cfg(target_os = "windows")]
+mod resize;
 #[cfg(target_os = "windows")]
 mod system_listener;
 #[doc(hidden)]
@@ -64,6 +68,7 @@ pub fn advanced_input_capabilities(
 #[cfg(target_os = "windows")]
 #[derive(Clone, Default)]
 struct WindowsDesktopPlatformServices {
+    resize: std::rc::Rc<resize::ResizeFlush>,
     application_shell: application_shell::WindowsApplicationShell,
     menus: std::rc::Rc<platform_menus::WindowsPlatformMenuDelegate>,
     environment: environment::WindowsEnvironmentState,
@@ -72,6 +77,18 @@ struct WindowsDesktopPlatformServices {
 
 #[cfg(target_os = "windows")]
 impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices {
+    fn flush_resize(&self, deadline: incular_core::time::Instant) {
+        self.resize.wait_until(deadline);
+    }
+
+    fn align_resizes(
+        &self,
+        window: &winit::window::Window,
+        gate: Option<&std::sync::Arc<incular_desktop::PresentGate>>,
+    ) {
+        resize::align(&self.resize, window, gate);
+    }
+
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }
@@ -104,6 +121,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         media::install(dispatcher);
+    }
+
+    fn install_clipboard(&self) {
+        clipboard::install();
     }
 
     fn install_permissions(&self) {

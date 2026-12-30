@@ -207,6 +207,9 @@ jobs:
           name: web-screenshots
           path: target/incular/screenshots/web/**/*.png
           if-no-files-found: warn
+      - name: Check routes and the address bar
+        if: ${{ !cancelled() && (env.EXAMPLES == '' || contains(env.EXAMPLES, 'routes')) }}
+        run: python3 scripts/web-routes.py target/incular/screenshots/web/routes
 
   android:
     name: Android emulator

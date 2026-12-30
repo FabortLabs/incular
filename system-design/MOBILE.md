@@ -729,7 +729,8 @@ Validation the CLI performs before building:
 
 Implemented for camera, microphone, location in use and notifications as
 `incular::permissions`, on desktop and the web too; see the
-[docs page](../docs/content/docs/api/platform/permissions.mdx). Still open:
+[docs page](../docs/content/docs/api/platform/permissions.mdx).
+[DEVICE_APIS.md](DEVICE_APIS.md) §5 has the design. Still open:
 
 - The other permissions of the table below, each added to `Permission` with its
   first use.
@@ -1086,12 +1087,12 @@ memory.
   device while it draws. The `Texture` widget paints it, and
   `TextureRegistration::mark_frame_available` repaints that picture only.
   The same code runs on Android and iOS; neither was tried on a device.
-- **Handles without a copy (done, except YUV).**
-  `GpuDevice::open_hardware_buffer` takes an `AHardwareBuffer` with the Vulkan
-  renderer, `open_io_surface` the `IOSurface` of a `CVPixelBuffer`. Only 8-bit
-  RGBA and BGRA can be drawn. The YUV formats that cameras and decoders prefer
-  need a conversion in the image shaders and, on Android, a Vulkan sampler
-  that knows the vendor's format.
+- **Handles without a copy (done).** `GpuDevice::open_hardware_buffer` takes
+  an `AHardwareBuffer` with the Vulkan renderer, `open_io_surface` the
+  `IOSurface` of a `CVPixelBuffer`, in RGB or YUV. The image shader converts
+  YUV while it draws. Android's formats known only to the driver first go
+  through a Vulkan pass that copies their samples into planes. Neither was
+  tried on a device.
 
 ### 16.3 Devtools and hot reload
 

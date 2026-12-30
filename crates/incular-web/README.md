@@ -30,11 +30,12 @@ wasm-bindgen --target web --out-dir dist \
 ```
 
 Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not
-`release`: the `counter` module is 6.0 MB (2.3 MB gzip) instead of 10.7 MB
-(3.2 MB gzip). Running `wasm-opt -Oz` over the generated module and serving
-it compressed shrink the download further. The default Inter Regular and Bold
-fonts share identical tables in one 776,900-byte TrueType collection
-(see `default-font` below).
+`release`, and serve the module compressed: the `counter` module is 11.1 MB,
+4.36 MB with gzip and 3.19 MB with Brotli. Compare compressed sizes before
+adding a `wasm-opt` step. With Binaryen 108 its `-Oz`, `-Os` and `-O3` made
+this module 6 to 7% smaller but its download 1 to 1.7% larger. The default
+Inter Regular and Bold fonts share identical tables in one 776,900-byte
+TrueType collection (see `default-font` below).
 
 Load the generated module from a page (`import init from "./counter.js";
 await init();`) served over HTTP. `incular::run` returns as soon as the host is
@@ -121,6 +122,8 @@ on the browser target.
   page). Off the browser the provider is an in-memory one starting at `/`.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
+  `incular::clipboard` reads and writes the browser's directly, and reports
+  changes in Chromium.
 - Browsers expose no system fonts. The on-by-default `default-font` feature
   embeds Inter Regular and Bold (SIL OFL 1.1, about 777 KB) and registers them
   at launch; Inter covers Latin, Greek and Cyrillic. When text needs a
@@ -137,6 +140,7 @@ on the browser target.
 - Word selection and word-wise caret movement use the browser's
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
+- `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
   `localStorage` (`BrowserRestorationStore`).
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
@@ -150,6 +154,12 @@ on the browser target.
 - `incular::permissions` reads the Permissions API and asks through the feature
   itself: `getUserMedia` (whose tracks stop at once), the Geolocation API and
   `Notification.requestPermission`.
+- `incular::files` picks files with an `<input type=file>`, saves with the save
+  picker of Chromium browsers or as a download, and picks folders where the
+  browser has a picker for them. App storage is the origin private file system.
+  Safari before version 26 writes there only from a worker, which the crate then
+  starts from a `blob:` address; a page with a content security policy has to
+  allow it (`worker-src blob:`).
 - `incular::links` opens web addresses in a new tab without access to the page, and
   reports the address the page was opened with.
 - `incular::notifications` shows them through a service worker, `notifications.js`,
@@ -162,7 +172,7 @@ on the browser target.
 ## Unsupported in browsers
 
 These capabilities are reported `Unsupported` rather than emulated:
-URI-list, file and custom clipboard formats, external drag and drop, native file dialogs, global shortcuts, trays,
+URI-list, file and custom clipboard formats, external drag and drop, `FileDialogService` (use `incular::files`), global shortcuts, trays,
 scheduled notifications, taskbar state, single-instance ownership (launch fails with
 a typed error when a policy is set), native transient popups (they stay in the
 in-window overlay), window position, level, icon, decorations and display
@@ -185,8 +195,9 @@ and `scripts/web-background.py` the `background` example's. Firefox and Safari a
 
 ## Updating bundled Inter
 
-Keep the original two faces and their SIL Open Font License in `fonts/`.
-After updating the faces, run `python3 crates/incular-web/fonts/pack-inter.py`
+Keep the original two faces and their SIL Open Font License in
+`crates/incular-assets/fonts/`.
+After updating the faces, run `python3 crates/incular-assets/fonts/pack-inter.py`
 from the workspace root, then repeat with `--check`. The packer shares
 identical tables without changing either face. Only the collection and
 license are included in the published crate.

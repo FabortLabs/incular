@@ -1,0 +1,78 @@
+name: Web bundle size
+
+# Builds the Issue Tracker for the browser with the `dist` profile and compares
+# its raw, gzip and Brotli sizes, its sections and each crate's code with the
+# reviewed baseline in benchmarks/web. See scripts/wasm_size.py.
+#
+# Fat LTO takes a runner many minutes, so ordinary pull requests don't wait
+# for it: it runs once a week and by hand (choose the branch to measure), and
+# on pull requests that change the baseline or the measurement itself.
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'benchmarks/web/**'
+      - 'scripts/wasm_size.py'
+      - '.github/workflows/web-size.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-size-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  BASELINE: benchmarks/web/issue_tracker.json
+
+jobs:
+  size:
+    name: Issue Tracker (wasm32)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the baseline's Rust toolchain
+        # Another compiler changes every size, so measure with the baseline's
+        # until a pull request updates both.
+        run: |
+          version=$(jq -r '.settings.rustc | split(" ")[1]' "$BASELINE")
+          rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
+          key: web-size
+          cache-bin: false
+      - name: Install wasm-bindgen
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          # A lockfile update can land before the new release checksum does.
+          if [ "$version" != 0.2.126 ]; then
+            cargo install wasm-bindgen-cli --version "=$version" --locked
+            exit 0
+          fi
+          release="wasm-bindgen-$version-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$release.tar.gz"
+          echo "064948d58e2d6c0a745216477a639ba696216d6309aaa902939d1b865b1d869d  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" --strip-components=1 "$release/wasm-bindgen"
+      - name: Measure
+        run: python3 scripts/wasm_size.py report --out target/web-size/report.json
+      - name: Compare with the baseline
+        run: python3 scripts/wasm_size.py compare "$BASELINE" target/web-size/report.json --summary "$GITHUB_STEP_SUMMARY"
+      # Download it and run `wasm_size.py update` to accept its sizes.
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-size
+          path: target/web-size/report.json
+          if-no-files-found: warn

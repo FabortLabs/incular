@@ -39,7 +39,24 @@ pub use incular_widgets::widget_previews;
     feature = "mobile-host"
 ))]
 #[doc(inline)]
-pub use incular_platform::{background, device, links, notifications, permissions};
+pub use incular_platform::{
+    background, clipboard, device, files, links, notifications, permissions,
+};
+
+/// Checks the user by fingerprint or face.
+#[cfg(feature = "biometrics")]
+#[doc(inline)]
+pub use incular_biometrics as biometrics;
+
+/// The device's cameras: a preview, photos, and frames to look at.
+#[cfg(feature = "camera")]
+#[doc(inline)]
+pub use incular_camera as camera;
+
+/// Video frames, on the GPU or in memory, and the widget that shows them.
+#[cfg(feature = "video")]
+#[doc(inline)]
+pub use incular_video as video;
 
 /// Public scrolling policies and notifications.
 ///
@@ -66,8 +83,11 @@ pub mod scroll {
 /// keeps [`reactive::Effect`] and [`reactive::Action`] distinct from Incular's rendering and
 /// widget types with the same conventional names.
 pub mod reactive {
+    pub use incular_macros::{Store, TypedForm};
     pub use incular_runtime::{
-        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo,
+        Action, ActionDispatchError, ActionError, ActionState, Effect, Field, Memo, Preferences,
+        PreferencesError, Query, QueryCache, QueryError, QueryHandle, QueryPages, QueryState,
+        ShowErrors, Store, StoreState, TextValue, TypedForm, TypedFormState,
     };
 }
 
@@ -107,6 +127,12 @@ pub mod devtools {
 /// injecting OS input or capturing the desktop.
 pub mod testing {
     pub use incular_runtime::{PointSpace, Screenshot, Simulation, SimulationError};
+    /// An app without a window for `#[test]` functions, and checks against
+    /// saved pictures that agree on every system.
+    #[cfg(feature = "testing")]
+    pub use incular_testing::{
+        Comparison, Picture, PictureCheck, Pictured, TestApp, Tolerance, assert_matches_image,
+    };
 
     /// Evaluates the mounted view without asking the caller to supply pixels.
     /// Text contrast uses an offscreen WGPU capture of the last painted
@@ -212,8 +238,13 @@ pub mod prelude {
         NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
         NetworkImageRequest, NetworkImageResponse,
     };
+    /// `#[derive(Routes)]` and `#[derive(RouteParam)]`, next to the traits.
+    pub use incular_macros::{RouteParam, Routes};
+    /// `#[derive(Store)]` and `#[derive(TypedForm)]`, next to the
+    /// [`Store`](struct@Store) and [`TypedForm`](struct@TypedForm) types.
+    pub use incular_macros::{Store, TypedForm};
     pub use incular_navigation::{
-        BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
+        AppRouter, BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
         DelegatedTransition, Dialog, GeneralDialog, GeneralDialogError, HeroController,
         HeroControllerScope, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
         InitialRouteWarning, LocalHistoryEntry, ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION,
@@ -224,9 +255,9 @@ pub mod prelude {
         RawDialogRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
         RestorableRouteFuture, RestorableRouteFutureError, RestorableRouteId,
         RestorableRouteIdError, RestorableRouteRegistrationError, Route, RouteBarrierBuilder,
-        RouteBarrierDetails, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
-        RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult, RouteScopeKey,
-        RouteScopeKeyError, RouteSettings, RouteTransition,
+        RouteBarrierDetails, RouteError, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
+        RouteParam, RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult,
+        RouteScopeKey, RouteScopeKeyError, RouteSettings, RouteTransition, Routes,
     };
     pub use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
     #[cfg(any(
@@ -291,16 +322,17 @@ pub mod prelude {
         FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
         KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
         NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
-        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot,
-        ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
+        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot, Preferences,
+        PreferencesError, ProfilerMode, Query, QueryCache, QueryError, QueryHandle, QueryPages,
+        QueryState, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
         RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
         RestorationOwnershipConflict, RestorationRelocationError, RestorationStore,
         RestorationStoreError, RouteFocusOwner, RouteFocusState, RouteOutlet, RouteOutletObservers,
         RouteTaskBinding, Runtime, RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters,
-        Signal, Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher, UndoHistoryController,
-        UndoHistoryState, WindowCommandEnqueueError, WindowDiagnostics, WindowError,
-        WindowFocusSubscription, WindowHandle, WindowOpener, WindowPlacementError,
-        WindowRestorationId,
+        ShowErrors, Signal, Store, Task, TaskFailure, TaskHandle, TaskScope, TextValue, TypedForm,
+        UiDispatcher, UndoHistoryController, UndoHistoryState, WindowCommandEnqueueError,
+        WindowDiagnostics, WindowError, WindowFocusSubscription, WindowHandle, WindowOpener,
+        WindowPlacementError, WindowRestorationId,
     };
     #[cfg(any(
         feature = "desktop-host",
@@ -443,7 +475,7 @@ pub mod prelude {
         HeroShuttleContext, HeroTag, Icon, IconTheme, IgnoreBaseline, IgnorePointer, Image,
         ImageErrorBuilder, ImageFiltered, ImageFrameBuilder, ImageIcon, ImageLoadingBuilder,
         ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer,
-        InteractiveViewerViewport, InvalidChildVicinity, KeepAlive, KeepAliveHandle,
+        InteractiveViewerViewport, InvalidChildVicinity, Keep, KeepAlive, KeepAliveHandle,
         KeepAliveNotification, KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
         LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
         ListWheelScrollView, ListWheelViewport, Listener, ListenerCallbacks, Localizations,

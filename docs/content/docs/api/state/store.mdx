@@ -1,0 +1,89 @@
+---
+title: Store
+description: Shared application state with one signal per field.
+icon: Database
+---
+
+`#[derive(Store)]` lets a struct be shared state. `Store<Cart>` keeps every
+field in a [`Signal`](/docs/api/state/signal) of its own, so changing one field
+rebuilds only the builders that read that field.
+
+```rust
+use incular::prelude::*;
+use incular::widgets::Builder;
+
+#[derive(Store, Default)]
+struct Cart {
+    items: Vec<String>,
+    coupon: Option<String>,
+}
+
+fn main() {
+    let cart = Store::<Cart>::default();
+    let app = Application::new(move |_cx| {
+        cart.provide(Directionality::new(
+            TextDirection::Ltr,
+            Column::new([count(), add_button()]),
+        ))
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+
+// Rebuilds when `items` changes, and not when `coupon` does.
+fn count() -> Widget {
+    Builder::new(|context| {
+        let cart = Store::<Cart>::of(context);
+        Text::new(format!("{} items", cart.items.with(Vec::len))).into()
+    })
+    .into()
+}
+
+fn add_button() -> Widget {
+    Builder::new(|context| {
+        let cart = Store::<Cart>::of(context);
+        GestureDetector::new(Text::new("Add tea"))
+            .on_tap(move || cart.items.update(|items| items.push("Tea".into())))
+            .into()
+    })
+    .into()
+}
+```
+
+| Method | Effect |
+| --- | --- |
+| `Store::new(state)`, `Store::default()` | Create the state, once and outside builds |
+| `store.provide(child)` | Make it available below, returns a `Widget` |
+| `Store::<T>::of(context)` | The nearest store of `T`; panics without one |
+| `Store::<T>::maybe_of(context)` | The same as an `Option` |
+| `store.field` | The field's `Signal`: `get`, `with`, `set`, `update` |
+| `store.get()` | Copy the whole state; subscribes to every field |
+| `store.set(state)` | Replace the state, such as to reset it; notifies only fields that differ |
+
+## Rules
+
+- The struct needs named fields and no generics. Every field needs `Clone`,
+  `PartialEq` and no borrowed data.
+- A field can be a store, such as `rows: Vec<Store<Row>>`, so that a change in
+  one row rebuilds only the readers of that row. Two stores are equal if they
+  share the state. A field cannot be a `Signal`, as each field already is one.
+- `of` takes the context of a widget builder such as `Builder`, not the `cx` of
+  `Application::new`. There, use the store itself.
+- Clones share the state. Move one into a callback, an
+  [`Effect`](/docs/api/state/effect) or another window, where `provide` it again.
+- Provide a store outside the navigator when several routes use it. A route
+  does not see stores that another route provides.
+- Several writes before a frame rebuild a reader once.
+- Inside `store.field.update(..)`, use the value the closure gets. Reading the
+  field or `store.get()` there panics.
+
+## Derived values and tests
+
+Compute cheap values where you read them, and expensive ones in a
+[`Memo`](/docs/api/state/memo) over a clone of the store. A store needs no
+widgets, so test the logic around it as plain Rust:
+`cart.items.set(vec![]); assert_eq!(cart.get().items.len(), 0);`
+
+Related: [`Signal`](/docs/api/state/signal), [`Memo`](/docs/api/state/memo),
+[`Preferences`](/docs/api/state/preferences) for a store that is saved,
+[`Restoration`](/docs/api/application/restoration).

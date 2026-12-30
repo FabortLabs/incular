@@ -27,15 +27,31 @@ async function respond(data, action) {
   const box = await caches.open(data.box);
   // Any address of its own will do.
   await box.put(`${data.box}/${crypto.randomUUID()}`, new Response(response));
-  const pages = await clients.matchAll({ type: "window", includeUncontrolled: true });
-  const page = pages.find((page) => page.url.startsWith(data.home));
+  const page = await openPage(data.box);
   if (page) {
-    page.postMessage(data.box);
+    page.postMessage({ incularCollect: data.box });
     // Fails if the user took too long. The page has the response anyway.
     await page.focus().catch(() => {});
   } else {
     await clients.openWindow(data.open);
   }
+}
+
+// Finds an open page of the app. Its address does not tell: other pages of the
+// site may have a similar one, and the app's changes with its routes. So the
+// worker asks them all. A page that sleeps does not answer in time, and the
+// browser lets a click open another one only for about two seconds.
+async function openPage(box) {
+  const pages = await clients.matchAll({ type: "window", includeUncontrolled: true });
+  return new Promise((resolve) => {
+    setTimeout(resolve, 1200);
+    for (const page of pages) {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => resolve(page);
+      page.postMessage({ incularAsk: box }, [port2]);
+    }
+    if (pages.length === 0) resolve();
+  });
 }
 
 // The directory of the app's scripts.
@@ -63,7 +79,14 @@ export const can_launch = () => !!workers();
 export function listen(callback) {
   deliver = callback;
   workers()?.addEventListener("message", (event) => {
-    if (event.data === box) collect();
+    if (event.data?.incularAsk === box) event.ports[0].postMessage(true);
+    if (event.data?.incularCollect === box) collect();
+  });
+  // Without this, messages to a page that still loads wait.
+  workers()?.startMessages();
+  // It was too busy or asleep to answer the worker in time.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) collect();
   });
   collect();
 }
@@ -120,49 +143,59 @@ async function start() {
   return registration;
 }
 
-// Where the app is, to find its page again and to open it.
-function addresses() {
+// A worker that can show, or undefined. The one that started may be gone: a page
+// with a newer version of the app removes it.
+async function active() {
+  if (inWorker) return self.registration;
+  if (!workers()) return undefined;
+  const known = await worker?.catch(() => undefined);
+  if (known?.active) return known;
+  worker = start();
+  try {
+    return await worker;
+  } catch (error) {
+    worker = undefined;
+    // Any version's worker reads the data of any other. The server may no longer
+    // have this one's file.
+    const other = (await registrations()).find((registration) => registration.active);
+    // Such as a browser that does not know modules in workers, or a server that
+    // does not have the file.
+    if (!other) console.warn("Incular's notification worker did not start:", error);
+    return other;
+  }
+}
+
+// The address that opens the app again.
+function address() {
   // The worker's file is in the directory of the page.
-  if (inWorker) return { home: registration.scope, open: registration.scope };
-  const { href } = location;
+  if (inWorker) return registration.scope;
   const base = document.querySelector("base[href]") && document.baseURI;
-  const open = base || href.split("#")[0];
-  const home = base || (href.startsWith(root) ? root : new URL("./", open).href);
-  return { home, open };
+  return base || location.href.split("#")[0];
 }
 
 // Shows a notification. `tap` is the response to a click, and `actions` has the
 // id, label and response of each button, one after the other.
 export async function show(id, title, body, silent, tap, actions) {
   const options = { body, tag: id, ...(silent ? { silent } : { renotify: true }) };
-  if (inWorker || workers()) {
-    worker ??= inWorker ? Promise.resolve(self.registration) : start();
-    const registration = await worker.catch((error) => {
-      worker = undefined;
-      // Such as a browser that does not know modules in workers, or a server
-      // that does not have the file.
-      console.warn("Incular's notification worker did not start:", error);
-      return undefined;
-    });
-    if (registration) {
-      const others = inWorker ? [] : [...(await registrations()), ...(await tasks())];
-      for (const other of others) {
-        if (other.scope !== registration.scope) await close(other, id);
-      }
-      const buttons = [];
-      const responses = [];
-      for (let index = 0; index < actions.length; index += 3) {
-        const [action, title, response] = actions.slice(index, index + 3);
-        buttons.push({ action, title });
-        responses.push([action, response]);
-      }
-      await registration.showNotification(title, {
-        ...options,
-        actions: buttons,
-        data: { tap, actions: responses, box, ...addresses() },
-      });
-      return;
+  const registration = await active();
+  if (registration) {
+    const others = inWorker ? [] : [...(await registrations()), ...(await tasks())];
+    for (const other of others) {
+      if (other.scope !== registration.scope) await close(other, id);
     }
+    const buttons = [];
+    const responses = [];
+    for (let index = 0; index < actions.length; index += 3) {
+      const [action, title, response] = actions.slice(index, index + 3);
+      buttons.push({ action, title });
+      responses.push([action, response]);
+    }
+    await registration.showNotification(title, {
+      ...options,
+      actions: buttons,
+      data: { tap, actions: responses, box, open: address() },
+    });
+    return;
   }
   if (actions.length > 0) throw new Error("buttons need Incular's notification worker");
   const notification = new Notification(title, options);

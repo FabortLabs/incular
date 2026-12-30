@@ -341,16 +341,7 @@ impl WidgetTree {
                         constraints,
                         config.shrink_wrap,
                     )
-                    .map_err(|error| {
-                        TreeError::InvalidWidgetConfiguration {
-                            widget: if config.shrink_wrap {
-                                "RenderShrinkWrappingViewport"
-                            } else {
-                                "RenderViewport"
-                            },
-                            reason: error.to_string(),
-                        }
-                    })?;
+                    .map_err(TreeError::UnboundedViewport)?;
                 }
                 // Axis context publishes with the geometry below — never
                 // ahead of the claim — so a rejected viewport leaves both

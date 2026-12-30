@@ -156,19 +156,22 @@ fn a_hub_reaches_every_listener() {
 }
 
 #[test]
-fn a_hub_can_keep_the_first_event_for_later_listeners() {
-    let hub = DeviceEventHub::keeping_first();
+fn a_hub_can_repeat_its_last_events_for_later_listeners() {
+    let hub = DeviceEventHub::keeping_last(2);
     let mut early = hub.subscribe(4);
     hub.send(&"launch");
     hub.send(&"second");
     let mut late = hub.subscribe(4);
     hub.send(&"third");
+    let mut later = hub.subscribe(4);
     for expected in ["launch", "second", "third"] {
         assert_eq!(next(&mut early), Poll::Ready(Some(Ok(expected))));
-    }
-    for expected in ["launch", "third"] {
         assert_eq!(next(&mut late), Poll::Ready(Some(Ok(expected))));
     }
+    for expected in ["second", "third"] {
+        assert_eq!(next(&mut later), Poll::Ready(Some(Ok(expected))));
+    }
+    assert_eq!(next(&mut later), Poll::Pending);
 }
 
 #[test]

@@ -2,7 +2,10 @@
 //! `org.freedesktop.Notifications`. It keeps none for later and reports taps
 //! only while the app runs.
 
-use futures_util::StreamExt as _;
+use futures_util::{
+    StreamExt as _,
+    future::{Either, select},
+};
 use incular_platform::{
     CapabilitySupport,
     device::{DeviceError, DeviceReply, spawn},
@@ -14,8 +17,9 @@ use std::{
     collections::HashMap,
     future::Future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
-use zbus::{Connection, MatchRule, Message, MessageStream, message, zvariant::Value};
+use zbus::{MatchRule, Message, MessageStream, connection, message, zvariant::Value};
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 
@@ -202,7 +206,13 @@ impl Shared {
         if let Some(service) = &*lock(&self.service) {
             return Ok(service.clone());
         }
-        let connection = Connection::session().await.map_err(service_error)?;
+        // One call waits for the other, so a service that hangs must not take all.
+        let connection = connection::Builder::session()
+            .map_err(service_error)?
+            .method_timeout(Duration::from_secs(25))
+            .build()
+            .await
+            .map_err(service_error)?;
         let proxy = NotificationsProxy::new(&connection)
             .await
             .map_err(service_error)?;
@@ -223,9 +233,21 @@ impl Shared {
         let mut signals = MessageStream::for_match_rule(signals, &connection, None)
             .await
             .map_err(service_error)?;
+        let mut owners = service
+            .proxy
+            .inner()
+            .receive_owner_changed()
+            .await
+            .map_err(service_error)?;
         let shared = Arc::downgrade(self);
         drop(spawn(async move {
-            while let Some(signal) = signals.next().await {
+            loop {
+                let signal = match select(signals.next(), owners.next()).await {
+                    Either::Left((Some(signal), _)) => signal,
+                    // Another service, or a new run of it, starts its numbers
+                    // again: those of before may be another app's now.
+                    Either::Left((None, _)) | Either::Right(_) => break,
+                };
                 let Some(shared) = shared.upgrade() else {
                     return Ok(());
                 };
@@ -233,8 +255,8 @@ impl Shared {
                     shared.handle(&signal);
                 }
             }
-            // The desktop closed the connection. The next notification opens
-            // another.
+            // Also when the desktop closed the connection. The next notification
+            // opens another.
             if let Some(shared) = shared.upgrade() {
                 *lock(&shared.service) = None;
                 shared.shown().clear();

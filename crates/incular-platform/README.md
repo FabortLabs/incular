@@ -40,6 +40,12 @@ crate has no executor of its own.
 `permissions` is the first such API: `permissions::install_host` is for shells
 and `permissions::fake` for tests.
 
+`clipboard` is the clipboard for app code. Native shells give
+`install_blocking_host` a `Clipboard` that a background thread opens for the
+requests that wait, in their order, and a function that starts to report
+changes. `fake_memory` is a clipboard for tests. Text fields use the window's
+synchronous `Clipboard` instead.
+
 `links` opens addresses and reports the ones that open the app. Shells install
 what opens them (`links::install_host`). Incoming ones arrive through
 `Application::handle_application_activation`, which passes them to
@@ -58,6 +64,19 @@ whether there is a network and a charger, and has the system start the app when
 a task is due. With `Clock::App` the scheduler starts tasks itself while the app
 runs; with `Clock::System` the host calls `run_task` or `run_due`. `finish`
 gives the host a `Work` to keep the app going for and to show.
+
+## Files
+
+`files` has the pickers and the app's own folders. A `FileHandle` is a path, an
+opener for a `std::fs::File`, a reader of slices (browsers) or bytes in memory;
+a `FolderHandle` is a handler of `FolderRequest`s, so each shell brings only
+what differs. `files::answer_storage` and `FolderHandle::from_path` serve
+folders on the disk: a write goes to a file named `.incular-*` beside the target
+and then takes its place. A `Turn` keeps the calls for one file in order.
+`FolderHandle::in_memory` answers at once, for tests.
+
+`FileDialogService` in the runtime stays for desktop apps that need a title, a
+first folder or a certain window; the desktop shell opens its dialogs through it.
 
 ## Window contract
 

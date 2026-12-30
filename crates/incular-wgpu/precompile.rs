@@ -40,6 +40,7 @@ const SHADERS: &[(&str, ResourceSet, &[&str])] = {
         ("straight_alpha_present_shader", Composite, MAIN),
         ("text_shader", GlyphAtlas, CLIPPED),
         ("vertex_mesh_shader", Gradients, CLIPPED),
+        ("yuv_image_shader", YuvImages, CLIPPED),
     ]
 };
 

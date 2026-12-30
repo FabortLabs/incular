@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -19,6 +20,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import java.io.File
 import java.util.UUID
 import org.json.JSONObject
 
@@ -51,7 +53,7 @@ internal object Notifications {
             return true
         }
         // Finds what is wrong with it while someone can hear of it.
-        build(context, content)
+        build(context, content, preview = true)
         schedule(context, id, content.getLong("at"))
         store(context).edit().putString(LATER + id, json).commit()
         return true
@@ -111,7 +113,13 @@ internal object Notifications {
         }
     }
 
-    private fun store(context: Context) = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    private fun store(context: Context): SharedPreferences {
+        val store = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+        // Android restores preferences to a new device, where the notifications that this one
+        // already showed would all go off again. It leaves this file out.
+        if (File(context.noBackupFilesDir, STORE).createNewFile()) store.edit().clear().commit()
+        return store
+    }
 
     private fun later(context: Context): List<String> =
         store(context).all.keys.filter { it.startsWith(LATER) }.map { it.removePrefix(LATER) }
@@ -155,13 +163,16 @@ internal object Notifications {
             .notify(content.getString("id"), 0, notification)
     }
 
-    private fun build(context: Context, content: JSONObject): Notification {
+    /**
+     * A [preview] only finds mistakes. It leaves out the taps: Android would change those of the
+     * notification with this id that is on screen too.
+     */
+    private fun build(context: Context, content: JSONObject, preview: Boolean = false): Notification {
         val android = content.getJSONObject("android")
         val body = content.getString("body")
         val builder = Notification.Builder(context, channel(context, android.optJSONObject("channel")))
             .setSmallIcon(smallIcon(context, android.text("icon")))
             .setContentTitle(content.getString("title"))
-            .setContentIntent(tap(context, content, null))
             .setAutoCancel(true)
             .setShowWhen(true)
         if (body.isNotEmpty()) {
@@ -172,6 +183,11 @@ internal object Notifications {
             // and there is none.
             builder.setGroup(SILENT_GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         }
+        if (preview) {
+            launcher(context)
+            return builder.build()
+        }
+        builder.setContentIntent(tap(context, content, null))
         val actions = content.getJSONArray("actions")
         for (index in 0 until actions.length()) {
             val action = actions.getJSONObject(index)
@@ -264,7 +280,8 @@ internal class NotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.data?.let(Notifications::idOf)
         when {
-            intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED ->
+            intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+                intent.action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
                 Notifications.restore(context)
             id != null -> Notifications.due(context, id)
         }

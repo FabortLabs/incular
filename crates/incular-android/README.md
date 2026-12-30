@@ -38,6 +38,12 @@ Android platform integration for Incular.
   activity (`Permissions.kt`). Android reports a final refusal like a permission
   that was never asked for, so the shell remembers earlier refusals in its
   `dev.incular.permissions` preferences.
+- `incular::files` uses the Storage Access Framework and, from Android 13 or with
+  its update for Android 11 and 12, the photo picker (`Files.kt`). Picked files
+  open as file descriptors, so Rust reads them without a copy through Java. In a
+  picked folder Android finds documents by its own IDs, so a path takes one query
+  for each name, and a write is not atomic. Access ends with the process or the
+  next restart of the device.
 - A link arrives as the `VIEW` intent of the activity and goes to the router and
   `incular::links`. `links::open` starts only activities that accept links from a
   browser (`BROWSABLE`).
@@ -65,6 +71,10 @@ Android platform integration for Incular.
   mirror, and the runtime rejects late edits or actions from its old client.
   Hardware keys go to key handlers and fields; copy and paste use the
   system clipboard.
+- `incular::clipboard` carries text, HTML, images and files
+  (`SystemClipboard`, on a background thread). Images and files cross between
+  apps as `content:` addresses: `ClipboardProvider` serves what the app copied,
+  and what it pastes is copied into its cache directory.
 - Password managers see each field of the focused `AutofillGroup` as a virtual
   view (`AutofillFields`), fill them together and offer to save them.
 - The status and navigation bar icons and colours follow `SystemUiOverlayStyle`:

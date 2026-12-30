@@ -178,8 +178,9 @@ impl Notification {
         self
     }
 
-    /// Anything the app wants to know again when the user responds. Systems
-    /// have room for about 2,000 characters.
+    /// What the app wants to know again when the user responds, such as an id.
+    /// Systems have little room: on Windows, 5 KB for the notification with one
+    /// copy of this, and one more for each button.
     pub fn data(mut self, data: impl Into<String>) -> Self {
         self.data = Some(data.into());
         self
@@ -189,7 +190,8 @@ impl Notification {
     /// the app need not run. See [`Capabilities::schedule`].
     ///
     /// Android may take some minutes longer to save power, unless the app
-    /// declares one of its permissions for exact alarms.
+    /// declares one of its permissions for exact alarms. iOS keeps only the 64
+    /// that come soonest.
     pub fn at(mut self, time: SystemTime) -> Self {
         self.at = Some(time);
         self

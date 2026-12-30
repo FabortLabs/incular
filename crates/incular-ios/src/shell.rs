@@ -16,6 +16,7 @@ mod clipboard;
 mod controller;
 mod environment;
 mod feedback;
+mod files;
 mod keyboard;
 mod launch;
 mod links;
@@ -400,6 +401,8 @@ fn start_engine(mtm: MainThreadMarker) {
     install_ui_thread();
     application.install_background_work();
     incular_host::install_permissions(permissions::open_settings);
+    clipboard::install();
+    files::install();
     links::install();
     incular_host::install_notifications();
     background::install();

@@ -7,6 +7,8 @@ mod application_shell;
 #[cfg(target_os = "macos")]
 mod background;
 #[cfg(target_os = "macos")]
+mod clipboard;
+#[cfg(target_os = "macos")]
 mod environment;
 #[cfg(target_os = "macos")]
 mod links;
@@ -105,6 +107,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         incular_host::install_media_player(move || dispatcher.dispatch(|_| ()));
+    }
+
+    fn install_clipboard(&self) {
+        clipboard::install();
     }
 
     fn install_permissions(&self) {

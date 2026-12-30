@@ -29,6 +29,7 @@ use crate::restoration::{self, RestorationConfig, RestorationDiagnostics};
 use crate::scheduler_counters;
 use crate::simulation::{self, Simulation};
 use crate::system_assets::SystemEventObservers;
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle, UiDispatcher};
@@ -1803,6 +1804,17 @@ impl Application {
         Simulation::new(self.simulation_bridge.clone(), self.primary_window)
     }
 
+    /// Runs `access` with one window's runtime, for tests and embedders that
+    /// draw frames themselves. `None` when the window is gone or already in
+    /// use further up the stack.
+    pub fn with_window_runtime<R>(
+        &mut self,
+        window_id: WindowId,
+        access: impl FnOnce(&mut Runtime) -> R,
+    ) -> Option<R> {
+        self.with_window_mut(window_id, |record| access(&mut record.runtime))
+    }
+
     pub(crate) fn with_window_mut<R>(
         &mut self,
         window_id: WindowId,
@@ -1820,7 +1832,7 @@ impl Application {
     /// individual window closes.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         tasks::TaskScheduler::spawner(&self.scheduler).spawn(future)
@@ -1852,7 +1864,7 @@ impl Application {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         tasks::TaskScheduler::spawner(&self.scheduler).spawn_into(future, complete)
@@ -1942,7 +1954,7 @@ impl Application {
     }
 
     pub fn process_runtime_work(&mut self) {
-        self.process_runtime_work_at(Instant::now());
+        self.process_runtime_work_at(incular_core::time::now());
     }
 
     fn discard_stale_ui_work(&mut self, work: tasks::UiWork) {
@@ -2107,7 +2119,7 @@ impl Application {
                         let packet = match event {
                             PlatformEvent::Input(input) => PlatformEvent::InputAt {
                                 input,
-                                time: Instant::now(),
+                                time: incular_core::time::now(),
                                 embedder_id: 0,
                             },
                             packet => packet,
@@ -2261,7 +2273,9 @@ impl Application {
     pub fn handle_app_lifecycle(&mut self, state: AppLifecycleState) {
         // Someone using the application proves that the computer is awake.
         self.asleep &= state != AppLifecycleState::Resumed;
+        let mut resumed = false;
         for step in state.path_from(self.app_lifecycle.state()) {
+            resumed |= step == AppLifecycleState::Resumed;
             if !self.asleep
                 && let Some(lifecycle) = platform_lifecycle(step)
             {
@@ -2274,6 +2288,18 @@ impl Application {
             }
             self.app_lifecycle.transition_to(step);
             incular_widgets::internal::media_players_follow_app_lifecycle(step);
+        }
+        // Hosts can report a state again that has not changed.
+        if resumed {
+            crate::query::resume_all();
+        }
+        // The listeners may have changed settings, and the system can stop a
+        // paused application before the background save.
+        if matches!(
+            state,
+            AppLifecycleState::Paused | AppLifecycleState::Detached
+        ) {
+            crate::preferences::flush_all();
         }
     }
 
@@ -2304,6 +2330,7 @@ impl Application {
             });
         }
         if matches!(lifecycle, PlatformLifecycle::Suspended) {
+            crate::preferences::flush_all();
             self.flush_restoration_and_wait();
         }
     }
@@ -4632,6 +4659,7 @@ impl Application {
     }
 
     pub fn shutdown(&mut self) {
+        crate::preferences::flush_all();
         self.flush_restoration_before_shutdown();
         self.application_shell.stop();
         self.manager.bridge.stop();

@@ -153,7 +153,8 @@ pub fn start_activity_for_result(
 }
 
 /// The intents that open the app: first the one that started it, then those
-/// that reach it while it runs. Everyone who calls this gets all of them.
+/// that reach it while it runs. Everyone who calls this gets the last 16 so far
+/// and all that follow, so a page that is opened again sees the old ones again.
 ///
 /// An intent that Android repeats, because it restores the app or the user
 /// comes back to it from the list of recent apps, is left out.

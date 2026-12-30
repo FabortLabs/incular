@@ -1,6 +1,6 @@
-use incular_core::BuildContext;
 use incular_core::memory::heap_stats;
 use incular_core::reactivity::DependencySource;
+use incular_core::{BuildContext, active_build_reads};
 
 #[test]
 fn one_source_fits_inline_and_larger_sets_deduplicate_and_unsubscribe() {
@@ -24,6 +24,29 @@ fn one_source_fits_inline_and_larger_sets_deduplicate_and_unsubscribe() {
     assert!(context.take_dirty());
     context.clear_dependencies();
     assert!(sources.iter().all(|source| source.subscriber_count() == 0));
+}
+
+/// Beyond 32 sources a consumer keeps a table instead of a list.
+#[test]
+fn a_build_knows_what_it_has_read_apart_from_the_build_before() {
+    for extra in [0, 40] {
+        let context = BuildContext::new();
+        let sources = std::array::from_fn::<_, 2, _>(|_| DependencySource::default());
+        let more = Vec::from_iter((0..extra).map(|_| DependencySource::default()));
+        for _ in 0..3 {
+            context.build(|_| {
+                assert!(!active_build_reads(&sources[0]));
+                sources[0].track();
+                more.iter().for_each(|source| {
+                    source.track();
+                });
+                assert!(active_build_reads(&sources[0]));
+                assert!(!active_build_reads(&sources[1]));
+                sources[1].track();
+            });
+        }
+        assert!(!active_build_reads(&sources[0]), "no build runs");
+    }
 }
 
 /// A build may start another for its own consumer, which begins afresh. Both

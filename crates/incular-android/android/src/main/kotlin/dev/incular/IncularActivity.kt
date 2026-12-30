@@ -176,7 +176,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (!Permissions.onResult(requestCode)) {
+        if (!Permissions.onResult(this, requestCode, grantResults)) {
             super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         }
     }
@@ -471,6 +471,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (isShown) IncularNative.nativeWindowFocus(hasFocus)
+        if (hasFocus) SystemClipboard.check(applicationContext)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
