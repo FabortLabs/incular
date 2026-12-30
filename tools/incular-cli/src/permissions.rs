@@ -1,6 +1,7 @@
 //! `[permissions]` in `Incular.toml`: what the app asks the user for, declared
 //! once by capability, and what that means in an Android manifest and an
-//! Apple `Info.plist`. Windows, Linux and browsers have nothing to declare.
+//! Apple `Info.plist`. Windows, Linux and browsers have nothing to declare,
+//! apart from the sandbox of a Flatpak (see `package::linux`).
 //!
 //! The names are those of `incular::permissions::Permission`.
 

@@ -123,17 +123,17 @@ pub fn ndk_dir(sdk: &Path) -> Option<PathBuf> {
     {
         return Some(PathBuf::from(ndk));
     }
-    newest_version_dir(&sdk.join("ndk"))
+    newest_version_dir(&sdk.join("ndk"), |_| true)
 }
 
 /// The subdirectory with the highest dotted version number. Version
 /// directories sort numerically only segment by segment.
-pub(crate) fn newest_version_dir(parent: &Path) -> Option<PathBuf> {
+pub(crate) fn newest_version_dir(parent: &Path, usable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     std::fs::read_dir(parent)
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.is_dir() && usable(path))
         .max_by_key(|path| {
             path.file_name().and_then(|name| name.to_str()).map(|name| {
                 name.split('.')
@@ -427,7 +427,7 @@ fn cmake_env(command: &mut Command, sdk: &Path, min_sdk: u32) {
         return;
     }
     let exe = std::env::consts::EXE_SUFFIX;
-    let Some(bin) = newest_version_dir(&sdk.join("cmake"))
+    let Some(bin) = newest_version_dir(&sdk.join("cmake"), |_| true)
         .map(|version| version.join("bin"))
         .filter(|bin| bin.join(format!("ninja{exe}")).is_file())
     else {

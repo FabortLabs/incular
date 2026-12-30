@@ -81,7 +81,8 @@ pub enum Command {
     /// List the Android devices and emulators, and the iOS simulators, an
     /// app can run on.
     Devices,
-    /// Delete the Android and iOS projects generated for the app.
+    /// Delete what this tool made for the app in target/incular: the Android
+    /// and iOS projects, and finished installers.
     Clean(CleanArgs),
     /// Check that the tools each platform's builds need are installed.
     Doctor,
@@ -402,7 +403,7 @@ pub struct InfoArgs {
 pub struct CleanArgs {
     #[command(flatten)]
     pub which: AppSelection,
-    /// Delete every app's generated projects (all of target/incular).
+    /// Delete every app's projects and installers (all of target/incular).
     #[arg(long, conflicts_with_all = ["app", "package", "bin", "example"])]
     pub all: bool,
 }

@@ -9,6 +9,7 @@ pub mod config;
 pub mod icons;
 pub mod linux;
 pub mod macos;
+pub mod program;
 pub mod windows;
 
 use crate::{
@@ -139,6 +140,8 @@ struct Packager<'a> {
     /// The Cargo target's name, which the executable keeps.
     name: &'a str,
     executable: PathBuf,
+    /// The processor it is for, as Rust names it.
+    arch: &'static str,
     icon: Icon,
     /// Where the packages go. Each format works in a directory below it.
     dir: PathBuf,
@@ -157,10 +160,58 @@ impl Packager<'_> {
         Ok(dir)
     }
 
-    fn output(&self, extension: &str) -> PathBuf {
-        let name = output_name(self.config, std::env::consts::ARCH);
-        self.dir.join(format!("{name}.{extension}"))
+    /// The finished package's path, with an older one there gone. Work on a
+    /// file of the same name in a staging directory and [`publish`] it last:
+    /// what is here is complete and signed, or missing.
+    fn output(&self, extension: &str) -> Result<PathBuf> {
+        let name = output_name(self.config, self.arch);
+        let path = self.dir.join(format!("{name}.{extension}"));
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).with_context(|| format!("cannot replace {}", path.display()))
+            }
+            _ => Ok(path),
+        }
     }
+}
+
+/// `output`'s name in the staging directory `dir`.
+fn staged(output: &Path, dir: &Path) -> PathBuf {
+    dir.join(output.file_name().unwrap_or_default())
+}
+
+/// Moves the finished `file` to where the user finds it.
+fn publish(file: &Path, output: &Path) -> Result<()> {
+    std::fs::rename(file, output).with_context(|| format!("cannot write {}", output.display()))
+}
+
+/// The shared libraries in the executable's directory that Cargo didn't put
+/// there: a dependency's build script did, so the app may load them.
+#[must_use]
+pub fn libraries_beside(built: &desktop::Compiled) -> Vec<String> {
+    let Some(entries) = built
+        .executable
+        .parent()
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+    else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && !built.files.contains(path))
+        .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+        .filter(|name| {
+            let lower = name.to_ascii_lowercase();
+            // `libfoo.so.1` too.
+            [".dll", ".dylib", ".so"]
+                .iter()
+                .any(|end| lower.ends_with(end))
+                || lower.contains(".so.")
+        })
+        .collect();
+    names.sort();
+    names
 }
 
 /// `My-App-1.2.0-x86_64`: a package's file name before its extension. It reads
@@ -214,8 +265,18 @@ pub fn run(args: &PackageArgs) -> Result<()> {
     } else {
         Profile::Release
     };
+    let built = desktop::compile_for_package(&project, profile, args.features.as_deref())?;
+    let libraries = libraries_beside(&built);
+    if !libraries.is_empty() {
+        eprintln!(
+            "note: only the executable is packaged, not what is beside it: {}. If the app loads \
+             any of these it won't start elsewhere",
+            libraries.join(", ")
+        );
+    }
     let packager = Packager {
-        executable: desktop::compile_for_package(&project, profile, args.features.as_deref())?,
+        arch: program::arch_for(&built.executable, std::env::consts::OS)?,
+        executable: built.executable,
         name: project.target.name(),
         dir: project.generated_dir("package"),
         project: &project,

@@ -1,7 +1,7 @@
 //! AppImage: one file that runs on most distributions. Flatpak: a bundle that
 //! installs with its sandbox.
 
-use super::{Format, Packager, install_executable};
+use super::{Format, Packager, install_executable, publish, staged};
 use crate::{config::AppConfig, desktop, process};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest as _, Sha256};
@@ -23,6 +23,7 @@ const FLATHUB: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
 
 /// Makes the AppImage.
 pub(super) fn appimage(packager: &Packager<'_>) -> Result<PathBuf> {
+    let output = packager.output(Format::AppImage.extension())?;
     let app_dir = packager.staging("AppDir")?;
     let (id, name) = (&packager.config.id, packager.name);
     let executable = app_dir.join("usr/bin").join(name);
@@ -42,26 +43,25 @@ pub(super) fn appimage(packager: &Packager<'_>) -> Result<PathBuf> {
     make_executable(&app_run)?;
 
     let files = app_dir.with_extension("squashfs");
-    process::run(
-        Command::new("mksquashfs")
-            .args([&app_dir, &files])
-            .args(["-noappend", "-root-owned", "-no-xattrs", "-comp", "zstd"])
-            .args(["-quiet", "-no-progress"]),
-    )
-    .context("AppImages need mksquashfs: install the squashfs-tools package")?;
+    process::or_missing(
+        process::run_aside(
+            Command::new("mksquashfs")
+                .args([&app_dir, &files])
+                .args(["-noappend", "-root-owned", "-no-xattrs", "-comp", "zstd"])
+                .args(["-quiet", "-no-progress"]),
+        ),
+        "AppImages need mksquashfs: install the squashfs-tools package",
+    )?;
     // An AppImage is the runtime with a file system behind it.
     let read = |path: &Path| {
         std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))
     };
     let mut image = read(&runtime(packager)?)?;
     image.append(&mut read(&files)?);
-    let output = packager.output(Format::AppImage.extension());
-    // One that runs cannot be written to, but can be replaced.
-    let partial = output.with_extension("partial");
-    process::write_if_changed(&partial, image)?;
-    make_executable(&partial)?;
-    std::fs::rename(&partial, &output)
-        .with_context(|| format!("cannot write {}", output.display()))?;
+    let staged = staged(&output, packager.dir.join(".work").as_path());
+    process::write_if_changed(&staged, image)?;
+    make_executable(&staged)?;
+    publish(&staged, &output)?;
     if let Some((major, minor)) = newest_glibc(&read(&executable)?) {
         eprintln!(
             "note: the app runs on distributions with glibc {major}.{minor} or newer; build it on \
@@ -98,7 +98,7 @@ pub fn newest_glibc(program: &[u8]) -> Option<(u32, u32)> {
 
 /// The AppImage runtime for this computer, downloaded once.
 fn runtime(packager: &Packager<'_>) -> Result<PathBuf> {
-    let (arch, digest) = match std::env::consts::ARCH {
+    let (arch, digest) = match packager.arch {
         "x86_64" => ("x86_64", RUNTIME_X86_64),
         "aarch64" => ("aarch64", RUNTIME_AARCH64),
         other => bail!("AppImages for {other} are not supported yet"),
@@ -147,6 +147,8 @@ pub(super) fn flatpak(packager: &Packager<'_>) -> Result<PathBuf> {
     if id.split('.').count() < 3 {
         bail!("Flatpak wants an app.id of three parts or more, like \"com.example.{id}\"");
     }
+    let arch = flatpak_arch(packager.arch);
+    let output = packager.output(Format::Flatpak.extension())?;
     let work = packager.staging("flatpak")?;
     let build = work.join("build");
     let files = build.join("files");
@@ -157,31 +159,54 @@ pub(super) fn flatpak(packager: &Packager<'_>) -> Result<PathBuf> {
     // installed although nothing is compiled.
     process::write_if_changed(
         &build.join("metadata"),
-        flatpak_metadata(config, packager.name, std::env::consts::ARCH),
+        flatpak_metadata(config, packager.name, arch),
     )?;
     std::fs::create_dir_all(build.join("var/tmp"))?;
     let flatpak = |arguments: &[&str]| {
         let mut command = Command::new("flatpak");
         command.args(arguments).current_dir(&work);
-        process::output(&mut command).context("Flatpaks need the flatpak package")
+        process::or_missing(
+            process::output(&mut command),
+            "Flatpaks need the flatpak package",
+        )
     };
     let mut finish = vec!["build-finish".to_owned(), "build".to_owned()];
     finish.extend(flatpak_permissions(config));
     flatpak(&finish.iter().map(String::as_str).collect::<Vec<_>>())?;
-    flatpak(&["build-export", "repo", "build"])?;
-    let output = packager.output(Format::Flatpak.extension());
-    let path = std::path::absolute(&output)?;
-    let path = path.to_str().context("the target directory is not UTF-8")?;
+    let arch = format!("--arch={arch}");
+    flatpak(&["build-export", &arch, "repo", "build"])?;
+    let staged = staged(&output, &work);
+    let file = staged.file_name().and_then(|name| name.to_str());
+    let file = file.context("the app's name is not UTF-8")?;
     let runtime_repo = format!("--runtime-repo={FLATHUB}");
-    flatpak(&["build-bundle", "repo", path, id, &runtime_repo])?;
+    flatpak(&["build-bundle", &arch, "repo", file, id, &runtime_repo])?;
+    publish(&staged, &output)?;
+    let program = std::fs::read(&packager.executable)
+        .with_context(|| format!("cannot read {}", packager.executable.display()))?;
+    if let Some((major, minor)) = newest_glibc(&program) {
+        eprintln!(
+            "note: this computer's compiler and libraries built the app, so it needs a \
+             org.freedesktop.Platform with glibc {major}.{minor} or newer; it asks for version {}",
+            flatpak_runtime(config)
+        );
+    }
     Ok(output)
+}
+
+/// A processor as Flatpak names it.
+fn flatpak_arch(arch: &str) -> &str {
+    if arch == "x86" { "i386" } else { arch }
+}
+
+fn flatpak_runtime(config: &AppConfig) -> &str {
+    let runtime = config.package.linux.flatpak_runtime.as_deref();
+    runtime.unwrap_or(FLATPAK_RUNTIME)
 }
 
 /// A Flatpak's `metadata` before `build-finish` adds the permissions.
 #[must_use]
 pub fn flatpak_metadata(config: &AppConfig, command: &str, arch: &str) -> String {
-    let runtime = config.package.linux.flatpak_runtime.as_deref();
-    let version = runtime.unwrap_or(FLATPAK_RUNTIME);
+    let version = flatpak_runtime(config);
     format!(
         "[Application]\nname={}\nruntime=org.freedesktop.Platform/{arch}/{version}\n\
          sdk=org.freedesktop.Sdk/{arch}/{version}\ncommand={command}\n",
@@ -189,8 +214,8 @@ pub fn flatpak_metadata(config: &AppConfig, command: &str, arch: &str) -> String
     )
 }
 
-/// What the sandbox lets the app do: draw, play sound, use the network, and
-/// what `[permissions]` declares. Files the user picks need nothing.
+/// What the sandbox lets the app do: draw, play sound, use the network, show
+/// notifications and a tray icon, and what `[permissions]` declares. Files the user picks need nothing.
 #[must_use]
 pub fn flatpak_permissions(config: &AppConfig) -> Vec<String> {
     let declared = &config.permissions;
@@ -206,10 +231,11 @@ pub fn flatpak_permissions(config: &AppConfig) -> Vec<String> {
         } else {
             "--device=dri"
         },
+        // Elsewhere on a desktop these need no declaration either, and the
+        // app is told that they work.
+        "--talk-name=org.freedesktop.Notifications",
+        "--talk-name=org.kde.StatusNotifierWatcher",
     ];
-    if declared.notifications.is_some() {
-        options.push("--talk-name=org.freedesktop.Notifications");
-    }
     if declared.bluetooth.is_some() {
         options.extend(["--allow=bluetooth", "--system-talk-name=org.bluez"]);
     }
@@ -231,7 +257,9 @@ fn share(packager: &Packager<'_>, prefix: &Path, command: &Path) -> Result<()> {
     let share = prefix.join("share");
     process::write_if_changed(
         &share.join("applications").join(format!("{id}.desktop")),
-        desktop::desktop_entry(config, command),
+        // A packaged app's windows have its id; see `application_id` in
+        // `incular-desktop`.
+        desktop::desktop_entry(config, command, id),
     )?;
     process::write_if_changed(
         &share.join("metainfo").join(format!("{id}.metainfo.xml")),

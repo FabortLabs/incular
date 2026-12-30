@@ -4,11 +4,12 @@ use super::{
     Format, Packager,
     config::{WindowsSigning, is_windows_identity},
     icons::Icon,
-    install_executable,
+    install_executable, program, publish, staged,
 };
 use crate::{android::newest_version_dir, config::AppConfig, process};
 use anyhow::{Context, Result, bail};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -26,12 +27,13 @@ const UNSIGNED: &str = "OID.2.25.311729368913984317654407730594956997722=1";
 pub(super) fn msix(packager: &Packager<'_>) -> Result<PathBuf> {
     let config = packager.config;
     let makeappx = sdk_tool("makeappx.exe")?;
+    let output = packager.output(Format::Msix.extension())?;
     let work = packager.staging("msix")?;
     let root = work.join("root");
     let file = format!("{}.exe", packager.name);
     process::write_if_changed(
         &root.join("AppxManifest.xml"),
-        manifest(config, &file, std::env::consts::ARCH)?,
+        manifest(config, &file, packager.arch)?,
     )?;
     for (name, png) in logos(&packager.icon)? {
         process::write_if_changed(&root.join("Assets").join(name), png)?;
@@ -56,32 +58,42 @@ pub(super) fn msix(packager: &Packager<'_>) -> Result<PathBuf> {
     install_executable(packager, Format::Msix, &executable)?;
     let mut program = std::fs::read(&executable)
         .with_context(|| format!("cannot read {}", executable.display()))?;
-    copy_c_runtime(&program, &root)?;
+    copy_c_runtime(&program, packager.arch, &root)?;
     if hide_console(&mut program) {
         std::fs::write(&executable, program)
             .with_context(|| format!("cannot write {}", executable.display()))?;
     }
 
-    let output = packager.output(Format::Msix.extension());
+    let staged = staged(&output, &work);
     process::output(
         Command::new(makeappx)
             .args(["pack", "/o", "/d"])
             .arg(&root)
             .arg("/p")
-            .arg(&output),
+            .arg(&staged),
     )?;
     match &config.package.windows.signing {
-        Some(signing) => sign(signing, &packager.project.dir, &output)?,
-        None if config.package.windows.publisher.is_some() => eprintln!(
-            "note: not signed, which only the Microsoft Store takes; for other ways to hand it \
-             out set package.windows.signing"
-        ),
+        Some(signing) => sign(signing, &packager.project.dir, &staged)?,
+        None if config.package.windows.publisher.is_some() => {
+            eprintln!(
+                "note: not signed, which only the Microsoft Store takes; for other ways to hand it \
+                 out set package.windows.signing"
+            );
+            if config.version.split('.').next() == Some("0") {
+                eprintln!(
+                    "note: the Microsoft Store refuses version {}: the first number must not be 0. \
+                     Raise app.version",
+                    config.version
+                );
+            }
+        }
         None => eprintln!(
             "note: not signed, so only an administrator can install it: Add-AppxPackage \
              -AllowUnsigned {}. Set package.windows.publisher and signing",
             output.display()
         ),
     }
+    publish(&staged, &output)?;
     Ok(output)
 }
 
@@ -118,6 +130,14 @@ pub fn manifest(config: &AppConfig, executable: &str, arch: &str) -> Result<Stri
     let name = escape(&config.name);
     let description = config.package.description.as_deref();
     let description = escape(description.unwrap_or(&config.name));
+    if let Some(scheme) = config
+        .links
+        .schemes
+        .iter()
+        .find(|scheme| !(2..=39).contains(&scheme.len()))
+    {
+        bail!("links.schemes: Windows takes 2 to 39 characters, not {scheme:?}");
+    }
     let extensions = protocols(&config.links.schemes);
     Ok(format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -255,18 +275,52 @@ pub fn hide_console(program: &mut [u8]) -> bool {
     true
 }
 
-/// Puts the Visual C++ libraries that `program` loads beside it: a new Windows
-/// has none.
-fn copy_c_runtime(program: &[u8], root: &Path) -> Result<()> {
+/// The Visual C++ libraries that `program` names: a new Windows has none.
+#[must_use]
+pub fn c_runtime_libraries(program: &[u8]) -> BTreeSet<String> {
+    const END: &[u8] = b".dll";
+    let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    program
+        .windows(END.len())
+        .enumerate()
+        .filter(|(_, window)| window.eq_ignore_ascii_case(END))
+        .filter_map(|(end, _)| {
+            let before = &program[..end];
+            let start = before.iter().rposition(|byte| !is_name(byte));
+            let name = before.get(start.map_or(0, |start| start + 1)..)?;
+            let name = std::str::from_utf8(name).ok()?.to_ascii_lowercase();
+            let known = ["vcruntime140", "msvcp140", "concrt140"]
+                .iter()
+                .any(|family| name.starts_with(family));
+            known.then(|| name + ".dll")
+        })
+        .collect()
+}
+
+/// Puts the Visual C++ libraries that `program` loads beside it, and those
+/// that they load.
+fn copy_c_runtime(program: &[u8], arch: &str, root: &Path) -> Result<()> {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into()));
-    for name in ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"] {
-        let library = system.join("System32").join(name);
-        let used = program
-            .windows(name.len())
-            .any(|window| window.eq_ignore_ascii_case(name.as_bytes()));
-        if used && library.is_file() {
-            process::copy_if_changed(&library, &root.join(name))?;
+    let mut wanted = c_runtime_libraries(program);
+    let mut done = BTreeSet::new();
+    while let Some(name) = wanted.pop_first() {
+        if !done.insert(name.clone()) {
+            continue;
         }
+        let library = system.join("System32").join(&name);
+        let bytes = std::fs::read(&library).ok().filter(|bytes| {
+            // A build for another processor can't use this computer's.
+            program::platform(bytes).is_some_and(|platform| platform.arch == arch)
+        });
+        let Some(bytes) = bytes else {
+            eprintln!(
+                "warning: the app names {name}, which this computer doesn't have for {arch}. \
+                 Without the Visual C++ Redistributable the app may not start"
+            );
+            continue;
+        };
+        wanted.extend(c_runtime_libraries(&bytes));
+        process::write_if_changed(&root.join(&name), bytes)?;
     }
     Ok(())
 }
@@ -341,9 +395,9 @@ pub(crate) fn sdk_tool(name: &str) -> Result<PathBuf> {
     };
     std::env::var_os("ProgramFiles(x86)")
         .map(|programs| Path::new(&programs).join("Windows Kits/10/bin"))
-        .and_then(|bin| newest_version_dir(&bin))
+        // A partial installation may lack the tool in its newest version.
+        .and_then(|bin| newest_version_dir(&bin, |dir| dir.join(arch).join(name).is_file()))
         .map(|bin| bin.join(arch).join(name))
-        .filter(|tool| tool.is_file())
         .with_context(|| {
             format!(
                 "cannot find {name}: install the Windows SDK, with Visual Studio's installer or \

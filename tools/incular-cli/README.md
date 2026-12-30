@@ -33,7 +33,7 @@ cargo incular add button dialog     # copy components into src/ui
 cargo incular diff                  # how your components differ from the registry's
 cargo incular update                # update the components you haven't changed
 cargo incular package               # an installer: MSIX, DMG, AppImage or Flatpak
-cargo incular clean                 # remove the app's generated projects; --all for every app's
+cargo incular clean                 # remove the app's generated projects and installers; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
 
@@ -165,7 +165,9 @@ notifications = {}
   `incular/permission-<name>` that hold Apple's code for them, when the app's
   version of `incular` has them. Speech recognition from the microphone needs
   `microphone` too.
-- **Windows, Linux and browsers** have nothing to declare.
+- **Windows, Linux and browsers** have nothing to declare, except that a
+  Flatpak's sandbox opens the camera, Bluetooth and the fingerprint reader only
+  for apps that declare them.
 
 `[android] permissions` and `[ios] info` are for what has no name here; an
 entry in `[ios] info` replaces the generated one.
@@ -327,6 +329,10 @@ prints the path of what it made in `target/incular/<binary>/package`. It takes
   The start of an AppImage is a pinned release of
   [type2-runtime](https://github.com/AppImage/type2-runtime), downloaded once
   and checked against its digest.
+
+Only the executable goes in: embed the files that the app reads with
+`include_bytes!`. A failed signature or notarization leaves no installer
+behind.
 
 ```toml
 [package.windows]
