@@ -2271,6 +2271,7 @@ dependencies = [
  "incular-material",
  "incular-navigation",
  "incular-platform",
+ "incular-printing",
  "incular-rendering",
  "incular-runtime",
  "incular-scroll",
@@ -2999,6 +3000,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-printing"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "futures-util",
+ "incular-android",
+ "incular-ios",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-pdf-kit",
+ "objc2-ui-kit 0.3.2",
+ "tempfile",
+ "tokio",
+ "wasm-bindgen",
+ "web-sys",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-numerics 0.3.1",
+ "zbus",
+]
+
+[[package]]
 name = "incular-reactive-example"
 version = "0.1.6"
 dependencies = [
@@ -3203,6 +3231,7 @@ dependencies = [
  "incular-mobile",
  "incular-navigation",
  "incular-platform",
+ "incular-printing",
  "incular-rendering",
  "incular-runtime",
  "incular-scroll",
@@ -4577,6 +4606,17 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-io-surface",
+]
+
+[[package]]
+name = "objc2-pdf-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c14ed801ae810c6ba487cedd7616bb48f9a8e37940042f57e862538e2c7db117"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

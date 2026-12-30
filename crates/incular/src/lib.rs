@@ -46,6 +46,11 @@ pub use incular_platform::{clipboard, device, files, links, permissions};
 #[doc(inline)]
 pub use incular_biometrics as biometrics;
 
+/// Prints PDFs through the system's print window.
+#[cfg(feature = "printing")]
+#[doc(inline)]
+pub use incular_printing as printing;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration

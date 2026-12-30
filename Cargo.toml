@@ -78,6 +78,7 @@ incular-linux = { path = "crates/incular-linux", version = "0.1.6" }
 incular-macos = { path = "crates/incular-macos", version = "0.1.6" }
 incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
 incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
+incular-printing = { path = "crates/incular-printing", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
 incular-wgpu = { path = "crates/incular-wgpu", version = "0.1.6", default-features = false }
@@ -216,6 +217,9 @@ windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphic
 # whose evented object model is not exposed by windows-sys.
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 windows-future = "0.3"
+# The versions that `windows` uses, whose types are its own.
+windows-core = "0.62"
+windows-numerics = "0.3"
 windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFLocale", "CFString", "CFStringTokenizer"] }
@@ -233,6 +237,8 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 # The version wgpu-hal uses, whose Vulkan objects are its types.
 ash = { version = "0.38", default-features = false }
 objc2-ui-kit = "0.3.2"
+# PDFKit, which prints on macOS.
+objc2-pdf-kit = { version = "0.3.2", default-features = false, features = ["std", "PDFDocument", "objc2-app-kit"] }
 objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 

@@ -1,0 +1,87 @@
+[package]
+name = "incular-printing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Printing PDFs through the system's print window for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-printing"
+keywords = ["printing", "pdf", "ui", "incular"]
+categories = ["gui", "hardware-support"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "android/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+incular-platform = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+# Its macros need the crate itself, not only `incular_android::native::jni`.
+jni = { workspace = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSError", "NSOperation", "NSString"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+incular-ios = { workspace = true }
+objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
+objc2-ui-kit = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { workspace = true, features = ["NSPrintInfo", "NSPrintOperation", "NSResponder"] }
+objc2-pdf-kit = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
+zbus = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Data_Pdf", "Foundation", "Storage_Streams", "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging", "Win32_Graphics_Printing", "Win32_Graphics_Printing_PrintTicket",
+    "Win32_Storage_Xps_Printing", "Win32_System_Com_StructuredStorage", "Win32_System_Memory",
+    "Win32_System_Ole", "Win32_System_Threading", "Win32_System_Variant", "Win32_System_WinRT_Pdf",
+    "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse",
+] }
+# What `windows::core::implement` expands to names the crate itself.
+windows-core = { workspace = true }
+windows-numerics = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Blob", "BlobPropertyBag", "CssStyleDeclaration", "Document", "Element", "Event",
+    "EventTarget", "HtmlElement", "HtmlIFrameElement", "Navigator", "Node", "Url", "Window",
+] }
+
+# Used only by the code that `windows::core::implement` writes.
+[package.metadata.cargo-machete]
+ignored = ["windows-core"]
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]
+
+# The Kotlin half, which `cargo incular` compiles into Android apps.
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]

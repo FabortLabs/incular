@@ -67,6 +67,7 @@ ignored = [
     "incular-mobile",
     "incular-navigation",
     "incular-platform",
+    "incular-printing",
     "incular-rendering",
     "incular-runtime",
     "incular-scroll",
@@ -174,6 +175,7 @@ incular-material-icons = { workspace = true }
 incular-mobile = { workspace = true }
 incular-navigation = { workspace = true }
 incular-platform = { workspace = true }
+incular-printing = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-scroll = { workspace = true }

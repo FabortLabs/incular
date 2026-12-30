@@ -297,6 +297,7 @@
         "incular-material",
         "incular-navigation",
         "incular-platform",
+        "incular-printing",
         "incular-rendering",
         "incular-runtime",
         "incular-scroll",
@@ -644,6 +645,19 @@
       ],
       "path": "crates/incular-platform",
       "evidence": "crates/incular-platform/README.md"
+    },
+    {
+      "name": "incular-printing",
+      "default_api_class": "application",
+      "owner": "Printing finished PDFs through the system's own print window, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows and Linux with a desktop portal. The web without an outcome.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-ios",
+        "incular-platform"
+      ],
+      "path": "crates/incular-printing",
+      "evidence": "crates/incular-printing/README.md"
     },
     {
       "name": "incular-rendering",
