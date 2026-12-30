@@ -193,8 +193,9 @@ comparison overhead.
 `Effect` is an owner-mounted side effect. Create a stable handle outside a
 rebuilding builder, call `mount` from that builder, and the initial run is
 queued for the reactive phase rather than executing during build. Mounting is
-idempotent, source reads are retracked after every run, and disposing the
-runtime detaches its source subscriptions.
+idempotent, source reads are retracked after every run, and the effect ends
+with the last builder that mounted it. Memos, effects and actions work alike in
+the root builder and in builders nested below it.
 
 `Action<I, O, E>` is an explicitly dispatched asynchronous operation. Reading
 its state binds it to the current owner; constructing it never starts work.

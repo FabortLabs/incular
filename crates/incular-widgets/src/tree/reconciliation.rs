@@ -4325,6 +4325,7 @@ impl WidgetTree {
             }
             #[cfg(debug_assertions)]
             let _active_target = self.build_invalidation.enter(element_id);
+            let _building = super::context::BuildingElement::enter(context, element_id);
             let context = BuildContext::for_layout_builder(context, self, element_id);
             let context = if layout_gesture_replacement_allowed {
                 context.with_raw_gesture_replacement(&pending_gesture_replacement)
@@ -4472,6 +4473,7 @@ impl WidgetTree {
         }
         let context = state.context.clone();
         context.build(|inner| {
+            let _building = super::context::BuildingElement::enter(inner, id);
             let context = BuildContext::for_dependency_effect(inner, self, id);
             effect(&context);
         });

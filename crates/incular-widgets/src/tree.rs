@@ -196,6 +196,7 @@ mod widget;
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
+pub use context::building_element;
 pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
     RawGestureLayoutError, debug_check_has_media_query, debug_check_has_table,
