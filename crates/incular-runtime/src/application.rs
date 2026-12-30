@@ -2210,6 +2210,14 @@ impl Application {
         if resumed {
             crate::query::resume_all();
         }
+        // The listeners may have changed settings, and the system can stop a
+        // paused application before the background save.
+        if matches!(
+            state,
+            AppLifecycleState::Paused | AppLifecycleState::Detached
+        ) {
+            crate::preferences::flush_all();
+        }
     }
 
     /// Applies a transition Flutter has no state for, such as the computer

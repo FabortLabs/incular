@@ -4,21 +4,24 @@
 use std::{
     any::type_name,
     cell::RefCell,
+    collections::BTreeMap,
     fmt,
     ops::Deref,
     rc::Rc,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
-use incular_core::reactivity::Subscription;
 use incular_widgets::{BuildContext, Widget};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::{
     RestorationStore, RestorationStoreError, Store, StoreState,
     restoration::{preferences_store, validate_application_id},
 };
+
+mod json;
+use json::{Fields, Serialized};
 
 /// How long changes wait for more before they are written, so that dragging a
 /// slider does not write a file for every step.
@@ -34,7 +37,9 @@ pub enum PreferencesError {
     /// used. Their defaults apply.
     #[error("saved settings could not be loaded: {0}")]
     Load(String),
-    /// Changes are not saved yet. The next change or flush tries again.
+    /// Changes are not saved yet. The next change or flush tries again. The
+    /// message names a field whose value cannot be written as JSON; the
+    /// others are saved.
     #[error("settings could not be saved: {0}")]
     Save(String),
 }
@@ -47,19 +52,21 @@ pub enum PreferencesError {
 ///
 /// [`Preferences::open`] reads the saved values before it returns, so the
 /// first frame already shows them. It never fails: whatever cannot be loaded
-/// has its value from `T::default()`, and [`Preferences::error`] says why.
+/// has its value from `T::default()`, and [`Preferences::last_error`] says why.
 ///
 /// Storage is a JSON file in the app's data directory on Android, iOS,
 /// Windows, Linux and macOS, and `localStorage` in browsers. It is not
 /// encrypted, so keep passwords and tokens out of it.
 ///
-/// Clones are cheap and share the settings.
+/// Clones are cheap and share the settings. Changes made through a clone of a
+/// single field's [`Signal`](crate::Signal) or of the store are saved too,
+/// also after the last `Preferences` is gone: opened settings stay in memory
+/// until the app ends.
 pub struct Preferences<T: StoreState>(Rc<Inner<T>>);
 
 struct Inner<T: StoreState> {
     store: Store<T>,
     writer: Arc<Writer>,
-    _changes: Vec<Subscription>,
 }
 
 impl<T: StoreState> Drop for Inner<T> {
@@ -99,7 +106,7 @@ impl<T: StoreState + Default + Serialize + DeserializeOwned> Preferences<T> {
 
     fn load(storage: Result<Arc<dyn RestorationStore>, RestorationStoreError>) -> Self {
         let (state, problem) = match storage.as_ref().map_err(Clone::clone).and_then(read_fields) {
-            Ok(saved) => restore(saved),
+            Ok(saved) => json::restore(&saved),
             Err(error) => (T::default(), Some(error.to_string())),
         };
         let writer = Arc::new(Writer {
@@ -112,41 +119,46 @@ impl<T: StoreState + Default + Serialize + DeserializeOwned> Preferences<T> {
         }
         locked(&WRITERS).push(Arc::downgrade(&writer));
 
+        // `restore` has reported a type that is no struct with named fields.
+        let defaults = Rc::new(Serialized::of(&T::default()).unwrap_or_default().values);
         let store = Store::new(state);
-        let (saved, sources) = crate::reactive::collect_sources(|| fields_of(&store.get()));
-        // A type that is no map of fields is reported with its first change.
-        let saved = Rc::new(RefCell::new(saved.unwrap_or_default()));
+        let (saved, sources) = crate::reactive::collect_sources(|| Serialized::of(&store.get()));
+        let saved = Rc::new(RefCell::new(saved.unwrap_or_default().values));
         let changes = sources
             .into_iter()
             .map(|source| {
-                let (store, saved, writer) = (store.clone(), saved.clone(), writer.clone());
+                let (store, writer) = (store.clone(), writer.clone());
+                let (saved, defaults) = (saved.clone(), defaults.clone());
                 source.subscribe((), move || {
                     // Reads for saving are not reads of the effect that writes.
                     let (current, _) = crate::reactive::collect_sources(|| store.get());
-                    match fields_of(&current) {
+                    match Serialized::of(&current) {
                         Ok(current) => {
-                            let previous = saved.replace(current.clone());
-                            writer.queue(changed_fields(previous, current));
+                            let unsaved = current.problem();
+                            let changes =
+                                json::take_changes(&mut saved.borrow_mut(), current, &defaults);
+                            writer.queue(changes, unsaved);
                         }
-                        Err(error) => writer.report(PreferencesError::Save(error)),
+                        Err(error) => writer.queue(BTreeMap::new(), Some(error)),
                     }
                 })
             })
-            .collect();
-        Self(Rc::new(Inner {
-            store,
-            writer,
-            _changes: changes,
-        }))
+            .collect::<Vec<_>>();
+        // A signal can outlive every `Preferences`, and in browsers and on
+        // Android `main` returns while the app runs. Saving must not end then.
+        std::mem::forget(changes);
+        Self(Rc::new(Inner { store, writer }))
     }
 }
 
 impl<T: StoreState> Preferences<T> {
     /// Makes the settings available to every builder in `child`, through
-    /// [`Preferences::of`].
+    /// [`Preferences::of`], and through [`Store::of`] for widgets that work
+    /// with any store of `T`.
     #[must_use]
     pub fn provide(&self, child: impl Into<Widget>) -> Widget {
-        incular_widgets::internal::shared_environment_scope(self.0.clone(), child.into())
+        let child = self.0.store.provide(child);
+        incular_widgets::internal::shared_environment_scope(self.0.clone(), child)
     }
 
     /// The nearest settings of type `T` above this builder. Only the fields
@@ -181,15 +193,16 @@ impl<T: StoreState> Preferences<T> {
     ///
     /// # Errors
     ///
-    /// [`PreferencesError::Save`] if they could not be written.
+    /// [`PreferencesError::Save`] if any could not be written. The others are.
     pub fn flush(&self) -> Result<(), PreferencesError> {
         self.0.writer.flush()
     }
 
-    /// The latest problem with loading or saving, until a save succeeds. It
-    /// is also logged. Reading it does not subscribe the running build.
+    /// The latest problem with loading or saving, until every change is saved.
+    /// It is also logged. This is for callbacks: a builder that reads it is
+    /// not rebuilt when it changes.
     #[must_use]
-    pub fn error(&self) -> Option<PreferencesError> {
+    pub fn last_error(&self) -> Option<PreferencesError> {
         locked(&self.0.writer.error).clone()
     }
 }
@@ -214,91 +227,11 @@ impl<T: StoreState> fmt::Debug for Preferences<T> {
     }
 }
 
-type Fields = Map<String, Value>;
-
-fn fields_of(state: &impl Serialize) -> Result<Fields, String> {
-    match serde_json::to_value(state) {
-        Ok(Value::Object(fields)) => Ok(fields),
-        Ok(_) => Err("the settings type must serialize as a struct with named fields".into()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// The fields to write, `None` for those that are no longer serialized.
-fn changed_fields(previous: Fields, current: Fields) -> Vec<(String, Option<Value>)> {
-    let removed = previous
-        .keys()
-        .filter(|name| !current.contains_key(*name))
-        .map(|name| (name.clone(), None))
-        .collect::<Vec<_>>();
-    current
-        .into_iter()
-        .filter(|(name, value)| previous.get(name) != Some(value))
-        .map(|(name, value)| (name, Some(value)))
-        .chain(removed)
-        .collect()
-}
-
 fn read_fields(storage: &Arc<dyn RestorationStore>) -> Result<Fields, RestorationStoreError> {
     let Some(bytes) = storage.load()? else {
         return Ok(Fields::new());
     };
     serde_json::from_slice(&bytes).map_err(|error| RestorationStoreError::new(error.to_string()))
-}
-
-/// The saved fields over the defaults, so a field added in this version has
-/// its default. A field whose saved value no longer fits keeps its default
-/// too, and the message names it.
-fn restore<T: Default + Serialize + DeserializeOwned>(saved: Fields) -> (T, Option<String>) {
-    fn parse<T: DeserializeOwned>(fields: &Fields) -> Option<T> {
-        serde_json::from_value(Value::Object(fields.clone())).ok()
-    }
-
-    if saved.is_empty() {
-        return (T::default(), None);
-    }
-    let defaults = match fields_of(&T::default()) {
-        Ok(defaults) => defaults,
-        Err(error) => return (T::default(), Some(error)),
-    };
-    let mut fields = defaults.clone();
-    fields.extend(saved.clone());
-    if let Some(state) = parse(&fields) {
-        return (state, None);
-    }
-
-    let mut fields = defaults.clone();
-    let mut rejected = Vec::new();
-    for (name, value) in &saved {
-        let previous = fields.insert(name.clone(), value.clone());
-        if parse::<T>(&fields).is_some() {
-            continue;
-        }
-        fields.remove(name);
-        if let Some(previous) = previous {
-            fields.insert(name.clone(), previous);
-            rejected.push(format!("`{name}`"));
-            continue;
-        }
-        // The old name of a renamed field (`#[serde(alias)]`) clashes with
-        // the default under the new one. Anything else is a field that
-        // another version of the app saved.
-        let renamed = defaults
-            .keys()
-            .filter(|new| !saved.contains_key(*new) && fields.contains_key(*new))
-            .find_map(|new| {
-                let mut fields = fields.clone();
-                fields.remove(new);
-                fields.insert(name.clone(), value.clone());
-                parse::<T>(&fields).map(|_| fields)
-            });
-        if let Some(renamed) = renamed {
-            fields = renamed;
-        }
-    }
-    let problem =
-        (!rejected.is_empty()).then(|| format!("no valid value for {}", rejected.join(", ")));
-    (parse(&fields).unwrap_or_default(), problem)
 }
 
 /// Every open set of settings, for [`flush_all`].
@@ -333,42 +266,32 @@ struct Writer {
 
 #[derive(Default)]
 struct Pending {
-    fields: Map<String, Value>,
-    removed: Vec<String>,
+    /// `None` removes a field.
+    changes: BTreeMap<String, Option<Value>>,
+    /// The changed fields that cannot be written, and why.
+    unsaved: Option<String>,
     /// Whether a save is on its way.
     scheduled: bool,
 }
 
-impl Pending {
-    fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.removed.is_empty()
-    }
-
-    fn set(&mut self, name: String, value: Option<Value>) {
-        self.removed.retain(|removed| *removed != name);
-        if let Some(value) = value {
-            self.fields.insert(name, value);
-        } else {
-            self.fields.remove(&name);
-            self.removed.push(name);
-        }
-    }
-}
-
 impl Writer {
-    fn queue(self: &Arc<Self>, changes: Vec<(String, Option<Value>)>) {
-        if changes.is_empty() {
-            return;
-        }
+    /// Saves `changes` soon. `unsaved` says which fields have a value that
+    /// cannot be written now, and replaces what was said before.
+    fn queue(self: &Arc<Self>, changes: BTreeMap<String, Option<Value>>, unsaved: Option<String>) {
         let mut pending = locked(&self.pending);
-        for (name, value) in changes {
-            pending.set(name, value);
-        }
-        if std::mem::replace(&mut pending.scheduled, true) {
+        if changes.is_empty() && pending.unsaved == unsaved {
             return;
         }
+        pending.changes.extend(changes);
+        pending.unsaved.clone_from(&unsaved);
+        let scheduled = std::mem::replace(&mut pending.scheduled, true);
         drop(pending);
-        self.schedule();
+        if let Some(problem) = unsaved {
+            self.report(PreferencesError::Save(problem));
+        }
+        if !scheduled {
+            self.schedule();
+        }
     }
 
     /// A thread for each burst of changes: an idle app keeps none, and this
@@ -401,55 +324,74 @@ impl Writer {
     fn flush(&self) -> Result<(), PreferencesError> {
         // Also waits for a save that another thread has started.
         let _storage = locked(&STORAGE);
-        let mut changes = std::mem::take(&mut *locked(&self.pending));
-        if changes.is_empty() {
-            return Ok(());
+        let (mut changes, unsaved) = {
+            let mut pending = locked(&self.pending);
+            pending.scheduled = false;
+            (
+                std::mem::take(&mut pending.changes),
+                pending.unsaved.clone(),
+            )
+        };
+        let written = !changes.is_empty();
+        if written && let Err(error) = self.write(&changes) {
+            let mut pending = locked(&self.pending);
+            // Changes made in the meantime are newer.
+            changes.append(&mut pending.changes);
+            pending.changes = changes;
+            drop(pending);
+            return Err(self.fail(error.to_string()));
         }
-        match self.write(&changes) {
-            Ok(()) => {
-                *locked(&self.error) = None;
-                Ok(())
-            }
-            Err(error) => {
-                // Changes made in the meantime are newer.
-                let mut pending = locked(&self.pending);
-                let newer = std::mem::take(&mut *pending);
-                changes.scheduled = newer.scheduled;
-                for name in newer.removed {
-                    changes.set(name, None);
-                }
-                for (name, value) in newer.fields {
-                    changes.set(name, Some(value));
-                }
-                *pending = changes;
-                drop(pending);
-                let error = PreferencesError::Save(error.to_string());
-                self.report(error.clone());
-                Err(error)
-            }
+        if let Some(problem) = unsaved {
+            return Err(self.fail(problem));
         }
+        let mut latest = locked(&self.error);
+        if written || matches!(*latest, Some(PreferencesError::Save(_))) {
+            *latest = None;
+        }
+        Ok(())
     }
 
     /// Changes only the given fields of what is stored now. That keeps what
     /// another process, browser tab or version of the app saved.
-    fn write(&self, changes: &Pending) -> Result<(), RestorationStoreError> {
+    fn write(
+        &self,
+        changes: &BTreeMap<String, Option<Value>>,
+    ) -> Result<(), RestorationStoreError> {
         let storage = self.storage.as_ref().map_err(Clone::clone)?;
-        let stored = storage.load()?;
-        // What is not JSON was reported when loading, and is replaced.
-        let mut fields: Fields = stored
-            .as_deref()
-            .and_then(|bytes| serde_json::from_slice(bytes).ok())
-            .unwrap_or_default();
-        for name in &changes.removed {
-            fields.remove(name);
-        }
-        fields.extend(changes.fields.clone());
-        let bytes = serde_json::to_vec_pretty(&fields)
-            .map_err(|error| RestorationStoreError::new(error.to_string()))?;
-        if stored.as_ref() == Some(&bytes) {
-            return Ok(());
-        }
-        storage.save(&bytes)
+        storage.exclusively(&mut || {
+            let stored = storage.load()?;
+            let mut fields = match stored.as_deref() {
+                None => Fields::new(),
+                Some(bytes) => match serde_json::from_slice(bytes) {
+                    Ok(fields) => fields,
+                    // Reported when loading. The values may still be of use
+                    // to someone who opens the file.
+                    Err(_) => {
+                        storage.keep_damaged(bytes)?;
+                        Fields::new()
+                    }
+                },
+            };
+            for (name, value) in changes {
+                if let Some(value) = value {
+                    fields.insert(name.clone(), value.clone());
+                } else {
+                    fields.remove(name);
+                }
+            }
+            let bytes = serde_json::to_vec_pretty(&fields)
+                .map_err(|error| RestorationStoreError::new(error.to_string()))?;
+            if stored.as_ref() == Some(&bytes) {
+                return Ok(());
+            }
+            storage.save(&bytes)
+        })
+    }
+
+    fn fail(&self, problem: String) -> PreferencesError {
+        let error = PreferencesError::Save(problem);
+        self.report(error.clone());
+        error
     }
 
     fn report(&self, error: PreferencesError) {
