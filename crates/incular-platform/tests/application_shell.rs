@@ -1,5 +1,5 @@
 use incular_platform::{
-    ApplicationBadge, ApplicationShellFeature, NotificationAction, NotificationPresentation,
+    ApplicationBadge, ApplicationShellFeature,
     PlatformCapabilities, TaskbarDockState, TaskbarProgress, TrayItemId, TrayItemPresentation,
     WindowIcon, WindowId,
 };
@@ -14,20 +14,15 @@ fn shell_resource_ids_are_generational() {
 }
 
 #[test]
-fn shell_presentations_keep_owned_icon_pixels_and_actions() {
+fn shell_presentations_keep_owned_icon_pixels() {
     let icon = WindowIcon::from_rgba(vec![255, 0, 0, 255], 1, 1).unwrap();
     let tray = TrayItemPresentation::new()
         .title("Incular")
         .tooltip("Running")
         .visible(false)
-        .icon(icon.clone());
+        .icon(icon);
     assert_eq!(tray.icon.as_ref().unwrap().rgba(), &[255, 0, 0, 255]);
     assert!(!tray.visible);
-
-    let notification = NotificationPresentation::new("Build", "Complete")
-        .icon(icon)
-        .action(NotificationAction::new("open", "Open"));
-    assert_eq!(notification.actions[0].id.as_str(), "open");
 }
 
 #[test]
@@ -47,10 +42,6 @@ fn taskbar_progress_rejects_invalid_fractions_and_preserves_state() {
 fn unsupported_host_reports_every_shell_facility_as_unsupported() {
     let capabilities = PlatformCapabilities::unsupported().application_services;
     assert!(!capabilities.tray_or_status_item.is_supported());
-    assert!(!capabilities.notifications.is_supported());
-    assert!(!capabilities.notification_actions.is_supported());
-    assert!(!capabilities.notification_update.is_supported());
-    assert!(!capabilities.notification_dismiss.is_supported());
     assert!(!capabilities.taskbar_progress.is_supported());
     assert!(!capabilities.application_badge.is_supported());
     assert!(!capabilities.taskbar_overlay_icon.is_supported());

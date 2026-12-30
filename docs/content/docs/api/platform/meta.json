@@ -12,6 +12,7 @@
     "device-apis",
     "permissions",
     "links",
+    "notifications",
     "text-input",
     "shortcuts-tray",
     "capabilities",

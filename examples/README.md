@@ -75,6 +75,9 @@ The newer visual integration galleries are:
   Windows renderer uses wgpu.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
+- `notifications` — a tea timer whose notification comes now or in ten seconds,
+  with a button, on every system. Run it with `cargo incular run`: macOS shows
+  notifications only of an app bundle.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.

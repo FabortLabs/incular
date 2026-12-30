@@ -46,6 +46,12 @@ what opens them (`links::install_host`). Incoming ones arrive through
 `links::deliver` and to the outermost mounted router; a host never does so
 itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
 
+`notifications` shows notifications through a `NotificationHost`. It checks what
+the app passes, asks for the permission and makes one call after the other, so a
+host only shows and cancels. A host keeps `Notification::response` with each
+notification and hands it to `notifications::deliver` for a tap; the shell's
+`install_opener` then brings the app to the front and follows the link.
+
 ## Window contract
 
 `WindowId` is an Incular-owned `(slot, generation)` identity, never a Winit

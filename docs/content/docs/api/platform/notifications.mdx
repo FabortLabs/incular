@@ -1,0 +1,152 @@
+---
+title: Notifications
+description: Show notifications now or later, with buttons, and hear of taps, on every platform.
+icon: Bell
+---
+
+`incular::notifications` shows notifications and tells what the user did with
+them, with the same calls on Android, iOS, Windows, macOS, Linux and the web.
+
+| Call | Answer |
+| --- | --- |
+| `Notification::new(title).show()` | Shows it, or has the system show it later |
+| `responses()` | The taps and pressed buttons, from the one that started the app on |
+| `cancel(id)`, `cancel_all()` | Takes them away, also those that wait |
+| `capabilities()` | What this system can do |
+
+Declare them in `Incular.toml`:
+
+```toml
+[permissions]
+notifications = {}
+```
+
+For iOS and macOS, also turn on the `permission-notifications` feature of
+`incular`.
+
+## Showing one
+
+```rust
+use incular::notifications::Notification;
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new("Brew")).on_tap(|| {
+                drop(
+                    Notification::new("Tea is ready")
+                        .body("It has steeped for 4 minutes.")
+                        .show(),
+                );
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+The first `show` asks the user. In a browser that works only in a click handler.
+To explain first what the app will send, call
+[`permissions::request`](/docs/api/platform/permissions) yourself. A refusal
+answers `PermissionDenied`.
+
+| Option | Effect |
+| --- | --- |
+| `id(id)` | Names it. A new one with the same name replaces it, and `cancel` finds it |
+| `body(text)` | The text under the title |
+| `action(id, label)` | A button; systems show two or three at most |
+| `link(address)` | Where a tap leads. The app's [router](/docs/api/platform/links) follows it |
+| `data(text)` | Comes back with the response |
+| `at(time)`, `after(delay)` | Shows it later, also when the app has ended by then |
+| `silent()` | No sound |
+| `android(..)` | A channel, and the small icon |
+
+## Hearing of taps
+
+A tap or a button brings the app to the front, or starts it. A `link` needs no
+code. For anything else, read the responses:
+
+```rust
+use incular::prelude::*;
+use incular::{device, notifications};
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(TextDirection::Ltr, Text::new("Waiting for tea")).into()
+    })
+    .expect("valid application");
+    // Goes on for as long as the app runs.
+    drop(device::spawn(async {
+        let mut responses = notifications::responses();
+        while let Some(response) = responses.try_next().await? {
+            match response.action.as_deref() {
+                Some("longer") => println!("steep {} longer", response.id),
+                _ => println!("opened {}", response.id),
+            }
+        }
+        Ok(())
+    }));
+    incular::run(app).expect("run application");
+}
+```
+
+Responses that come while nobody listens wait, up to 16, for the first call of
+`responses`. Swiping a notification away is not reported.
+
+## What each system does
+
+| | Android | iOS, macOS | Windows | Linux | Web |
+| --- | --- | --- | --- | --- | --- |
+| Show and cancel | Yes | Yes | Yes | Yes | Yes |
+| Buttons | Yes | Yes | Yes | Most desktops | Chromium |
+| Later | Yes | Yes | Yes | No | No |
+| A tap starts the app | Yes | Yes | Yes | No | Yes |
+
+What a system can't do answers `Unsupported`, so ask `capabilities()` before you
+offer it. A desktop on Linux without buttons only says so when one is shown.
+
+- **Android** may show a later one some minutes late to save power, unless the
+  app has one of the permissions for exact alarms. The small icon is the
+  drawable `ic_notification` in `platform/android/res`, or else the outline of
+  the app's icon. Android draws only its shape.
+- **iOS and macOS** need an app bundle, which `cargo incular run` makes.
+- **Windows and Linux** show the name of the app, which `cargo incular` tells
+  the app while it builds it. With plain `cargo`, set
+  `INCULAR_APP="<app id> <name>"` for the build. Windows registers the app for
+  the user when it starts.
+- **Browsers** need HTTPS, except on localhost. On iPhones, only pages that the
+  user added to the home screen have notifications. A service worker shows them:
+  it is a file in the `snippets` directory that `wasm-bindgen` writes, so publish
+  that directory with the rest. `wasm-bindgen` needs `--target web` or
+  `bundler`. If the worker can't start, notifications have no buttons and only
+  an open page hears of taps.
+
+Messages from a server while the app is closed (push) are not part of this.
+
+## Testing
+
+```rust
+use incular::notifications::{self, Notification, NotificationRequest};
+use std::sync::mpsc;
+
+pub fn brew() {
+    drop(Notification::new("Tea is ready").show());
+}
+
+#[test]
+fn brewing_tells_when_the_tea_is_ready() {
+    let (sender, shown) = mpsc::channel();
+    let _notifications = notifications::fake(move |request| {
+        if let NotificationRequest::Show { notification, reply } = request {
+            sender.send(notification.title).unwrap();
+            reply.send(Ok(()));
+        }
+    });
+    brew();
+    assert_eq!(shown.recv().unwrap(), "Tea is ready");
+}
+```

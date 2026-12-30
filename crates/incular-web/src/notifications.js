@@ -1,0 +1,182 @@
+// Shows notifications for `notifications.rs`. The page imports this file and
+// also starts it as a service worker: only a worker can show notifications in
+// Chrome for Android, give them buttons, and open a page that was closed.
+//
+// `wasm-bindgen` writes it to `snippets/incular-web-<hash>/src/`, and the hash
+// changes with the version. So the page finds the workers of earlier versions
+// by the directory above.
+
+const inWorker =
+  typeof ServiceWorkerGlobalScope !== "undefined" &&
+  self instanceof ServiceWorkerGlobalScope;
+
+if (inWorker) {
+  // The first worker of the page may show at once.
+  addEventListener("install", () => skipWaiting());
+  addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    event.waitUntil(respond(event.notification.data, event.action));
+  });
+}
+
+// Keeps the response for a page that is still loading, or not yet open, and
+// brings that page to the front.
+async function respond(data, action) {
+  const response = action ? data.actions.find(([id]) => id === action)?.[1] : data.tap;
+  if (!response) return;
+  const box = await caches.open(data.box);
+  // Any address of its own will do.
+  await box.put(`${data.box}/${crypto.randomUUID()}`, new Response(response));
+  const pages = await clients.matchAll({ type: "window", includeUncontrolled: true });
+  const page = pages.find((page) => page.url.startsWith(data.home));
+  if (page) {
+    page.postMessage(data.box);
+    // Fails if the user took too long. The page has the response anyway.
+    await page.focus().catch(() => {});
+  } else {
+    await clients.openWindow(data.open);
+  }
+}
+
+// The directory of the app's scripts.
+const root = inWorker ? "" : new URL("../../../", import.meta.url).href;
+const box = `${root}incular-notifications`;
+// What shows without a worker, by its id.
+const shown = new Map();
+let deliver;
+let worker;
+
+const workers = () => {
+  try {
+    return navigator.serviceWorker;
+  } catch {
+    // The page is in a sandboxed frame.
+    return undefined;
+  }
+};
+
+// Whether notifications can have buttons, and open the page again.
+export const has_actions = () => !!workers() && (globalThis.Notification?.maxActions ?? 0) > 0;
+export const can_launch = () => !!workers();
+
+// Hands every response to `callback`, also those from before.
+export function listen(callback) {
+  deliver = callback;
+  workers()?.addEventListener("message", (event) => {
+    if (event.data === box) collect();
+  });
+  collect();
+}
+
+async function collect() {
+  // There is no cache on pages that are not served securely.
+  if (!globalThis.caches || !(await caches.has(box).catch(() => false))) return;
+  const responses = await caches.open(box);
+  for (const request of await responses.keys()) {
+    const response = await responses.match(request);
+    // Another tab of the app may be as fast.
+    if (response && (await responses.delete(request))) deliver(await response.text());
+  }
+}
+
+// The app's workers: this one and those of its earlier versions.
+async function registrations() {
+  const all = (await workers()?.getRegistrations().catch(() => [])) ?? [];
+  const here = new URL("./", import.meta.url).href;
+  return all.filter(
+    ({ scope }) => scope === here || scope.startsWith(`${root}snippets/incular-web-`),
+  );
+}
+
+async function start() {
+  const file = new URL("notifications.js", import.meta.url);
+  const registration = await workers().register(file, { type: "module" });
+  if (!registration.active) {
+    const starting = registration.installing ?? registration.waiting;
+    await new Promise((resolve, reject) => {
+      const check = () => {
+        if (starting.state === "activated") resolve();
+        if (starting.state === "redundant") reject(new Error("the service worker did not start"));
+      };
+      starting.addEventListener("statechange", check);
+      check();
+    });
+  }
+  for (const old of await registrations()) {
+    if (old.scope !== registration.scope && (await old.getNotifications()).length === 0) {
+      old.unregister();
+    }
+  }
+  return registration;
+}
+
+// Where the app is, to find its page again and to open it.
+function addresses() {
+  const { href } = location;
+  const base = document.querySelector("base[href]") && document.baseURI;
+  const open = base || href.split("#")[0];
+  const home = base || (href.startsWith(root) ? root : new URL("./", open).href);
+  return { home, open };
+}
+
+// Shows a notification. `tap` is the response to a click, and `actions` has the
+// id, label and response of each button, one after the other.
+export async function show(id, title, body, silent, tap, actions) {
+  const options = { body, tag: id, ...(silent ? { silent } : { renotify: true }) };
+  if (workers()) {
+    worker ??= start();
+    const registration = await worker.catch((error) => {
+      worker = undefined;
+      // Such as a browser that does not know modules in workers, or a server
+      // that does not have the file.
+      console.warn("Incular's notification worker did not start:", error);
+      return undefined;
+    });
+    if (registration) {
+      for (const other of await registrations()) {
+        if (other.scope !== registration.scope) await close(other, id);
+      }
+      const buttons = [];
+      const responses = [];
+      for (let index = 0; index < actions.length; index += 3) {
+        const [action, title, response] = actions.slice(index, index + 3);
+        buttons.push({ action, title });
+        responses.push([action, response]);
+      }
+      await registration.showNotification(title, {
+        ...options,
+        actions: buttons,
+        data: { tap, actions: responses, box, ...addresses() },
+      });
+      return;
+    }
+  }
+  if (actions.length > 0) throw new Error("buttons need Incular's notification worker");
+  const notification = new Notification(title, options);
+  await new Promise((resolve, reject) => {
+    notification.onshow = resolve;
+    notification.onerror = () => reject(new Error("the browser did not show the notification"));
+  });
+  shown.set(id, notification);
+  notification.onclose = () => {
+    if (shown.get(id) === notification) shown.delete(id);
+  };
+  notification.onclick = () => {
+    notification.close();
+    window.focus();
+    deliver(tap);
+  };
+}
+
+async function close(registration, id) {
+  const options = id === undefined ? {} : { tag: id };
+  for (const notification of await registration.getNotifications(options)) notification.close();
+}
+
+// Takes the notification `id` away, or all.
+export async function cancel(id) {
+  for (const [name, notification] of shown) {
+    if (id === undefined || name === id) notification.close();
+  }
+  for (const registration of await registrations()) await close(registration, id);
+}

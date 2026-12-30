@@ -203,7 +203,7 @@ fn text(object: &JsValue, key: &str) -> Option<String> {
     get(object, key)?.as_string()
 }
 
-fn js_error(error: &JsValue) -> DeviceError {
+pub(crate) fn js_error(error: &JsValue) -> DeviceError {
     DeviceError::Platform {
         code: 0,
         message: text(error, "message").unwrap_or_else(|| format!("{error:?}")),

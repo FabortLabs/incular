@@ -31,6 +31,8 @@ mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
+mod notifications;
+#[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
 mod permissions;
@@ -423,6 +425,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
+        notifications::install();
     }
 
     fn apply_text_input_command(

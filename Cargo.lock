@@ -2881,6 +2881,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-notifications-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-opacity-example"
 version = "0.1.6"
 dependencies = [

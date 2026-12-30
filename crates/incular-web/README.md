@@ -144,13 +144,18 @@ on the browser target.
   `Notification.requestPermission`.
 - `incular::links` opens web addresses in a new tab without access to the page, and
   reports the address the page was opened with.
+- `incular::notifications` shows them through a service worker, `notifications.js`,
+  which `wasm-bindgen` writes to `snippets/`. Only a worker can do so in Chrome for
+  Android, add buttons, and open a page that was closed. It keeps a response in the
+  page's cache storage, where a page that starts later finds it. Without the
+  worker the page shows them itself, without buttons.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers
 
 These capabilities are reported `Unsupported` rather than emulated:
 URI-list, file and custom clipboard formats, external drag and drop, native file dialogs, global shortcuts, trays,
-notifications and taskbar state, single-instance ownership (launch fails with
+scheduled notifications, taskbar state, single-instance ownership (launch fails with
 a typed error when a policy is set), native transient popups (they stay in the
 in-window overlay), window position, level, icon, decorations and display
 geometry. Recursion crash logs have no filesystem to persist to, frame
@@ -166,7 +171,8 @@ each one in headless Chrome or Edge, with WebGPU and again with WebGL2,
 failing on console errors, a missing context, no presented frame or a blank
 screenshot. `--examples`, `--backends`, `--profile` and `--software`
 (SwiftShader, for machines without a GPU) narrow or adapt the run. The
-`Screenshots` workflow runs the WebGL2 pass on every push. Firefox and Safari are not covered by it.
+`Screenshots` workflow runs the WebGL2 pass on every push.
+`scripts/web-notifications.py` then tries the `notifications` example's service worker. Firefox and Safari are not covered by it.
 
 ## Updating bundled Inter
 

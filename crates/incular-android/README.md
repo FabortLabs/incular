@@ -41,6 +41,10 @@ Android platform integration for Incular.
 - A link arrives as the `VIEW` intent of the activity and goes to the router and
   `incular::links`. `links::open` starts only activities that accept links from a
   browser (`BROWSABLE`).
+- `Notifications.kt` shows notifications. Alarms wake its receiver for later
+  ones, in a process that need not have the native library, and it sets them
+  again after a restart. A tap starts the activity with a token that only the
+  app knows, so that other apps can't fake a response.
 - `native` is for crates that call Android: a JNI environment on any thread
   that finds the app's classes, the current activity, `start_activity_for_result`
   and the intents that open the app. An answer survives an activity that Android
