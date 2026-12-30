@@ -168,6 +168,8 @@ enum RuntimeWakeEvent {
     UiWork(incular_platform::device::UiWork),
     #[cfg(not(target_arch = "wasm32"))]
     Files(incular_platform::files::FilesRequest),
+    #[cfg(not(target_arch = "wasm32"))]
+    Quit,
     #[cfg(feature = "hot-reload")]
     HotPatch(incular_runtime::HotPatch),
     Accessibility(AccessKitEvent),
@@ -429,6 +431,10 @@ pub fn run_application_with_services(
             let _ = work_proxy.send_event(RuntimeWakeEvent::UiWork(work));
         });
         crate::device_files::install(proxy.clone());
+        let quit_proxy = proxy.clone();
+        incular_platform::device::install_quit(move || {
+            let _ = quit_proxy.send_event(RuntimeWakeEvent::Quit);
+        });
     }
     #[cfg(target_arch = "wasm32")]
     incular_platform::device::install_ui_thread(|work| work());
@@ -516,6 +522,8 @@ pub fn run_application_with_services(
     let mut app = DesktopHost {
         first_windows: None,
         suspended: false,
+        opened_window: false,
+        failed_window: false,
         application,
         windows: HashMap::new(),
         native_ids: HashMap::new(),
@@ -566,6 +574,10 @@ pub fn run_application_with_services(
 /// IDs stay in these two maps and are never exposed through Incular APIs.
 struct DesktopHost {
     suspended: bool,
+    /// Whether any window could be shown, and whether one could not. An
+    /// application that only failed has not run as it should.
+    opened_window: bool,
+    failed_window: bool,
     /// Whether windows were visible and focused when first looked at.
     first_windows: Option<(bool, bool)>,
     application: Application,
@@ -985,6 +997,12 @@ impl DesktopHost {
         }
     }
 
+    /// Gives up a window that the system or the graphics driver refused.
+    fn fail_window(&mut self, id: IncularWindowId) {
+        self.failed_window = true;
+        let _ = self.application.close_window(id);
+    }
+
     fn create_window(
         &mut self,
         target: &ActiveEventLoop,
@@ -1005,7 +1023,7 @@ impl DesktopHost {
             let _ = self
                 .application
                 .record_platform_operation_error(id, PlatformOperationError::unsupported());
-            let _ = self.application.close_window(id);
+            self.fail_window(id);
             return;
         }
         let attributes = match window_attributes(&options, &self.displays) {
@@ -1029,7 +1047,7 @@ impl DesktopHost {
             }
             Err(error) => {
                 let _ = self.application.record_platform_operation_error(id, error);
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -1039,7 +1057,7 @@ impl DesktopHost {
                 incular_core::console_error!("Incular window error: {error}");
                 #[cfg(target_arch = "wasm32")]
                 self.platform_services.window_failed();
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -1125,7 +1143,7 @@ impl DesktopHost {
                 #[cfg(target_arch = "wasm32")]
                 self.platform_services.window_failed();
                 self.track_native_window_drop(window.id());
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -1267,6 +1285,7 @@ impl DesktopHost {
         );
         self.platform_services
             .align_resizes(&window, surface.present_gate());
+        self.opened_window = true;
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
@@ -2816,6 +2835,12 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             self.application
                 .handle_application_lifecycle(PlatformLifecycle::Stopping);
         }
+        // Not after `run_app`, which macOS never returns from when the user
+        // quits from the menu or the Dock.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.opened_window || !self.failed_window {
+            incular_platform::device::run_at_quit();
+        }
     }
 
     fn window_event(
@@ -3180,6 +3205,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::Files(request) => {
                 crate::device_files::start(request, self.front_file_dialogs());
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::Quit => self.application.request_exit(),
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]

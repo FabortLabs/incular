@@ -82,6 +82,8 @@ The newer visual integration galleries are:
   with what came of it. It needs no permission.
 - `screen_capture` — a live view of what the user chooses to capture, screenshots,
   and a button for each display where the app may name one.
+- `updater` — looks for a new version, shows the download, restarts into it
+  and can go back. Only an installed package has something to update.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
 - `background` — a task that runs every 15 minutes, on phones also after the app

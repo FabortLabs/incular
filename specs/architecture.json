@@ -303,7 +303,9 @@
         "incular-macros",
         "incular-material",
         "incular-navigation",
+        "incular-pdf",
         "incular-platform",
+        "incular-printing",
         "incular-rendering",
         "incular-runtime",
         "incular-screen-capture",
@@ -311,6 +313,7 @@
         "incular-semantics",
         "incular-testing",
         "incular-text",
+        "incular-updater",
         "incular-video",
         "incular-web",
         "incular-wgpu",
@@ -532,13 +535,14 @@
     {
       "name": "incular-image",
       "default_api_class": "application",
-      "owner": "Raster image identities, decoding and CPU image caches.",
+      "owner": "Raster image identities, decoding, network loading and image caches.",
       "support": "Available; CPU cache budgets, eviction, and release are implemented. Shared GPU eviction stays in W2.",
       "allowed_dependencies": [
         "incular-animation",
         "incular-assets",
         "incular-config",
-        "incular-core"
+        "incular-core",
+        "incular-platform"
       ],
       "path": "crates/incular-image",
       "evidence": "crates/incular-image/README.md"
@@ -682,6 +686,15 @@
       "evidence": "crates/incular-navigation/README.md"
     },
     {
+      "name": "incular-package",
+      "default_api_class": "backend",
+      "owner": "What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.",
+      "support": "Windows, macOS and Linux.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-package",
+      "evidence": "crates/incular-package/README.md"
+    },
+    {
       "name": "incular-platform",
       "default_api_class": "backend",
       "owner": "Portable native IDs, events, capabilities, commands, metrics and errors.",
@@ -692,6 +705,39 @@
       ],
       "path": "crates/incular-platform",
       "evidence": "crates/incular-platform/README.md"
+    },
+    {
+      "name": "incular-pdf",
+      "default_api_class": "application",
+      "owner": "PDF export of widgets and scenes, with a CPU rasterizer for what a PDF cannot express.",
+      "support": "Every platform; it calls none.",
+      "allowed_dependencies": [
+        "incular-animation",
+        "incular-assets",
+        "incular-config",
+        "incular-core",
+        "incular-image",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-text",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-pdf",
+      "evidence": "crates/incular-pdf/README.md"
+    },
+    {
+      "name": "incular-printing",
+      "default_api_class": "application",
+      "owner": "Printing finished PDFs through the system's own print window, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows and Linux with a desktop portal. The web without an outcome.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-ios",
+        "incular-pdf",
+        "incular-platform"
+      ],
+      "path": "crates/incular-printing",
+      "evidence": "crates/incular-printing/README.md"
     },
     {
       "name": "incular-rendering",
@@ -814,6 +860,18 @@
       ],
       "path": "crates/incular-text",
       "evidence": "crates/incular-text/README.md"
+    },
+    {
+      "name": "incular-updater",
+      "default_api_class": "application",
+      "owner": "Self-update of installed desktop apps, with a way back when a version fails.",
+      "support": "AppImages on Linux, app bundles on macOS and MSIX packages on Windows 10 1809+. Flatpak, stores and browsers update their apps themselves.",
+      "allowed_dependencies": [
+        "incular-package",
+        "incular-platform"
+      ],
+      "path": "crates/incular-updater",
+      "evidence": "crates/incular-updater/README.md"
     },
     {
       "name": "incular-web",
@@ -983,7 +1041,9 @@
       "default_api_class": "application",
       "owner": "Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them.",
       "support": "Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported.",
-      "allowed_dependencies": []
+      "allowed_dependencies": [
+        "incular-package"
+      ]
     },
     {
       "name": "incular-tests",

@@ -2,7 +2,13 @@
 //! thread and without a context.
 
 use super::{DeviceError, DeviceFuture, DeviceHost, DeviceReply};
-use std::{fmt, future::Future, pin::Pin, time::Duration};
+use std::{
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 /// What a shell runs on its UI thread.
 pub type UiWork = Box<dyn FnOnce() + Send>;
@@ -34,6 +40,44 @@ pub fn on_ui_thread<T: Send + 'static>(
     let (reply, answer) = DeviceFuture::channel();
     post_to_ui_thread(move || reply.send(work()));
     answer
+}
+
+static QUIT: DeviceHost<()> = DeviceHost::new();
+
+/// Installs what [`request_quit`] does, for shells whose apps can quit.
+pub fn install_quit(quit: impl Fn() + Send + Sync + 'static) {
+    QUIT.install(move |()| quit());
+}
+
+/// Quits the application as the user would: what guards unsaved work is asked
+/// first. Phones and browsers end apps themselves, so nothing happens there.
+pub fn request_quit() {
+    QUIT.send(());
+}
+
+type AtQuit = Vec<Box<dyn FnOnce() + Send>>;
+
+static AT_QUIT: Mutex<AtQuit> = Mutex::new(Vec::new());
+
+/// Runs `work` when the application ends as it should: the user quits it, or
+/// closes its last window. A crash, a system that ends the process, and an
+/// application that ends because it could not open a window skip it.
+/// Phones and browsers never run it.
+pub fn at_quit(work: impl FnOnce() + Send + 'static) {
+    lock(&AT_QUIT).push(Box::new(work));
+}
+
+/// Runs what [`at_quit`] got, for shells, on their way out.
+pub fn run_at_quit() {
+    // The work may add more, which has no turn any more.
+    for work in std::mem::take(&mut *lock(&AT_QUIT)) {
+        work();
+    }
+}
+
+/// Nothing panics under the lock.
+fn lock(work: &Mutex<AtQuit>) -> MutexGuard<'_, AtQuit> {
+    work.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What a shell runs beside the UI thread.

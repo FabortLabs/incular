@@ -46,9 +46,14 @@ is a recommendation: impact first, then how well it fits what exists.
    parents and cross-window placement now exist; Flutter cannot do this without
    native code.
 9. **Installers and updates.** Flutter stops at a folder of files on desktop.
-   `cargo incular package` makes signed MSIX, DMG, AppImage and Flatpak files;
-   next is an updater with rollback.
-10. **Printing and PDF.** Replay the same paint commands into a PDF.
+   `cargo incular package` makes signed MSIX, DMG, AppImage and Flatpak files,
+   and `incular::updates` lets the app update itself from a signed feed and go
+   back when a version fails.
+10. **Printing and PDF.** Flutter needs packages with a widget set of their
+    own. **Built:** `incular::pdf` writes ordinary widgets to a file through
+    the same paint commands, and `incular::printing` opens each system's print
+    window. Still missing: clickable links, a structure for screen readers, and
+    a layout that follows the paper chosen in the print window.
 
 ## Everyday friction
 

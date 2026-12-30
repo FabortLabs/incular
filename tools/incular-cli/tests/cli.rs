@@ -354,7 +354,7 @@ fn init_creates_an_app_around_the_files_there() {
     );
     assert_eq!(
         std::fs::read_to_string(app.join(".gitignore")).unwrap(),
-        "*.log\n/target\n"
+        "*.log\n/target\n*.key\n"
     );
     assert_eq!(
         std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),

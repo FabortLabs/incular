@@ -1,6 +1,6 @@
 //! The app bundle, signed for people outside the App Store, in a disk image.
 
-use super::{Format, INFO_FILE, Packager, file_name, info_json, publish, staged};
+use super::{Format, Packager, file_name, info_json, publish, staged};
 use crate::{
     config::AppConfig,
     desktop,
@@ -8,6 +8,7 @@ use crate::{
     plist, process,
 };
 use anyhow::{Context, Result, bail};
+use incular_package::PackageInfo;
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
@@ -133,7 +134,10 @@ fn write_bundle(packager: &Packager<'_>, app: &Path) -> Result<()> {
         &resources.join(ICON).with_extension("icns"),
         packager.icon.icns()?,
     )?;
-    process::write_if_changed(&resources.join(INFO_FILE), info_json(config, Format::Dmg))
+    process::write_if_changed(
+        &resources.join(PackageInfo::FILE_NAME),
+        info_json(config, Format::Dmg),
+    )
 }
 
 /// The packaged app's `Info.plist`.

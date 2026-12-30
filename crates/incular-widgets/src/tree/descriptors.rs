@@ -319,15 +319,29 @@ impl Image {
         Self::provider(crate::FileImage::new(path))
     }
 
-    /// Loads a URL using the native application's shared HTTP transport and cache.
-    /// The request can specify extra headers or an intrinsic image scale.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Downloads the picture at a web address, on every platform, and keeps
+    /// it in memory and on disk for the next time:
+    ///
+    /// ```no_run
+    /// # use incular_widgets::{Image, ProviderImage, SizedBox};
+    /// # fn avatar(url: &str) -> ProviderImage {
+    /// Image::network(url)
+    ///     .width(48.0)
+    ///     .height(48.0)
+    ///     .placeholder(SizedBox::new())
+    ///     .error_builder(|_, _| SizedBox::new())
+    /// # }
+    /// ```
+    ///
+    /// Pass a [`NetworkImageRequest`](crate::NetworkImageRequest) for extra
+    /// headers or another pixel scale. The limits on size, memory and disk
+    /// are in [`NetworkImageOptions`](crate::NetworkImageOptions). For an
+    /// HTTP client of your own, show
+    /// `Image::provider(loader.image(request))` or make its loader
+    /// [shared](crate::NetworkImageLoader::make_shared).
     #[must_use]
-    pub fn network(
-        loader: &crate::NetworkImageLoader,
-        request: crate::NetworkImageRequest,
-    ) -> crate::ProviderImage {
-        Self::provider(loader.image(request))
+    pub fn network(request: impl Into<crate::NetworkImageRequest>) -> crate::ProviderImage {
+        Self::provider(crate::NetworkImage::new(request))
     }
 
     /// Decodes encoded image bytes through a memory image provider.
