@@ -4227,12 +4227,12 @@ impl Runtime {
     pub(super) fn pump_editable_scroll_fling(
         &mut self,
         now: Instant,
-        reduced_motion: bool,
+        animations_disabled: bool,
     ) -> bool {
         let Some(mut fling) = self.editable_scroll_fling.take() else {
             return false;
         };
-        if reduced_motion || self.text_shortcut_platform != TextShortcutPlatform::Ios {
+        if animations_disabled || self.text_shortcut_platform != TextShortcutPlatform::Ios {
             fling.finish();
             return false;
         }

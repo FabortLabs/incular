@@ -8021,9 +8021,9 @@ impl Runtime {
         // press deadline. Admit it before stepping scroll drivers so this
         // frame, not the next refresh, supplies its first timestamp.
         let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
-        let reduced_motion = self.environment.borrow().reduced_motion;
-        let fling_live = self.tree.pump_scroll_flings(now, reduced_motion)
-            | self.pump_editable_scroll_fling(now, reduced_motion);
+        let animations_disabled = self.environment.borrow().animations_disabled();
+        let fling_live = self.tree.pump_scroll_flings(now, animations_disabled)
+            | self.pump_editable_scroll_fling(now, animations_disabled);
         let selection_scroll_move = if warm_up {
             None
         } else {
