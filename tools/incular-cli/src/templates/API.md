@@ -6,7 +6,9 @@ The signatures most screens need. All of it is in
 - `W`: `impl Into<Widget>`, any widget or a string.
 - `Ws`: children of one type, or `widgets![a, "b", ..iter, ..option]` for several.
 - `S`: `impl Into<String>`. `F(..)`: `impl Fn(..) + 'static`.
-- Sizes are `f32`: write `8.0`, not `8`.
+- Sizes are `f32`: write `8.0`, not `8`. Durations: `ms(300)`.
+- Leave out `.into()` where `W` or `Ws` is expected; for branches of different types write `Widget::from(..)`.
+- `cx` in a function of your own is `&incular::widgets::BuildContext`.
 
 ## App
 
@@ -24,7 +26,7 @@ AppBar::new(title W) .leading(W) .action(W) .actions(Ws) .bottom(W)
 
 ## State
 
-local(|| Signal::new(0), |state, cx| W) -> Widget: state that lives with the widget; use a tuple or struct for more
+local(|| Signal::new(0), |state, cx| W) -> Widget: state that lives with the widget; use a tuple or struct for more. Made in a loop, it needs `.with_key(id)`
 Signal<T>, all by reference:
 - in a build: .get() -> T, .with(|&T| ..); both subscribe the closest builder
 - .watch(|&T| W) -> Widget: rebuilds only that part
@@ -32,7 +34,7 @@ Signal<T>, all by reference:
 - in a callback: .set(T) -> bool, .update(|&mut T| ..); end the closure with `;`
 - Signal<bool>: .dialog(page W, || AlertDialog) -> Widget: a modal dialog while true
 Builder::new(|cx| -> Widget): rebuilds when a signal it read changes; its closure needs `.into()`
-Async: `use incular::reactive::{Action, ActionState};` Action::<In, Out, Err>::new(|input| async move { Ok(out) }) .dispatch(In) -> Result .state() -> ActionState::{Idle, Loading, Ready(Out), Error(_)}. Read `.state()` in a build before `dispatch`; the future is `Send`, so it holds no signals.
+Async: `use incular::reactive::{Action, ActionError, ActionState};` Action::<In, Out, Err>::new(|input| async move { Ok(out) }) .dispatch(In) -> Result .state() -> ActionState::{Idle, Loading, Ready(Out), Error(ActionError::Operation(Err) or another)}. Read `.state()` in a build before `dispatch`; the future is `Send`, so it holds no signals.
 
 ## Layout
 
@@ -46,7 +48,7 @@ SingleChildScrollView::new(W) .padding(EdgeInsets)
 ListView::builder(usize, |i| W), ListView::new(Ws), ListView::separated(usize, |i| W, |i| W) .controller(ScrollController) .padding(EdgeInsets) .reverse(bool)
 GridView::count(columns, Ws), GridView::extent(max_width, Ws) .spacing(f32) .child_aspect_ratio(f32)
 A list in a Column needs `.expanded()`.
-ScrollController::new() .jump_to(f32) .animate_to(f32, Duration, Curves::EASE_OUT) .max_offset(); a chat uses .reverse(true), newest first
+ScrollController::new() .jump_to(f32) .animate_to(f32, ms(200), Curves::EASE_OUT) .max_offset(); a chat uses .reverse(true), newest first
 
 ## Content
 
@@ -61,7 +63,7 @@ let theme = ThemeData::of(cx), inside `local` or `Builder`; theme.color_scheme()
 ## Input
 
 FilledButton, OutlinedButton, TextButton::new(S) .on_pressed(F()) .enabled(bool); FilledButton::icon(W, S)
-IconButton::new(W), FloatingActionButton::new(W) .on_pressed(F()) .tooltip(S)
+IconButton::new(W), FloatingActionButton::new(W) .on_pressed(F()) .tooltip(S), which screen readers say
 TextEditingController::new(), with_text(S) .text() -> String (subscribes) .set_text(S) .clear(); keep it in the state
 TextField::new(controller) .input_decoration(InputDecoration::new().label(S).hint(S).maybe_error(Option<S>).prefix_icon(W)) .on_changed(F(&str)) .on_submit(F(String)) .obscure_text(bool) .max_lines(4) .keyboard_type(TextInputType::EmailAddress) .enabled(bool)
 Switch::new(bool) .on_changed(F(bool)); SwitchListTile::new(bool, title W), CheckboxListTile::new(bool, title W) .subtitle(W) .on_changed(F(bool))
@@ -75,4 +77,4 @@ A control shows the value it is given: pass `signal.get()` and `signal.setter()`
 NavigationBar::new([NavigationDestination::new(icon W, S)]) .selected_index(usize) .on_destination_selected(F(usize))
 TabController::new(len); TabBar::new([Tab::text(S)]).controller(c.clone()); TabBarView::new(Ws).controller(c).expanded()
 Pages: `let nav = WidgetsAppController::new(); nav.set_home(|| Widget); nav.register_route("/item", || Widget);`, root `MaterialApp::new(nav.clone().into_widget())`, then `let _ = nav.push_route("/item");` and `let _ = nav.dispatch_back();`. A page is built once, so it reads signals in `local`, `watch` or a `Builder`.
-AlertDialog::new() .title(W) .content(W) .action(W), shown with `open.dialog(page, move || ..)`; a button in it closes it with `.on_pressed(open.set_to(false))`
+AlertDialog::new() .title(W) .content(W) .action(W), shown with `open.dialog(page, move || ..)`, which runs on every rebuild, so keep a controller in a `local` inside; a button in it closes it with `.on_pressed(open.set_to(false))`

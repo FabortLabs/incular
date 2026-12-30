@@ -254,3 +254,39 @@ fn local_state_stays_when_another_builder_comes_before_it() {
         assert_eq!(made.get(), (banners, 1));
     }
 }
+
+#[test]
+fn two_locals_that_take_turns_in_one_place_keep_nothing_of_each_other() {
+    let second = Signal::new(false);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new({
+        let (second, seen) = (second.clone(), seen.clone());
+        move |_cx| {
+            let seen = seen.clone();
+            if second.get() {
+                local(
+                    || "second",
+                    move |name, _cx| {
+                        seen.borrow_mut().push(*name);
+                        SizedBox::shrink()
+                    },
+                )
+            } else {
+                local(
+                    || "first",
+                    move |name, _cx| {
+                        seen.borrow_mut().push(*name);
+                        SizedBox::shrink()
+                    },
+                )
+            }
+        }
+    })
+    .unwrap();
+    for value in [false, true, false] {
+        second.set(value);
+        frame(&mut app);
+    }
+    seen.borrow_mut().dedup();
+    assert_eq!(*seen.borrow(), ["first", "second", "first"]);
+}

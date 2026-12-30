@@ -3,7 +3,8 @@
 Coding agents write most application code, and pay for each token of it. This
 benchmark holds ten common screens, each written twice with the same content,
 behavior and state: idiomatic Flutter in `flutter/`, idiomatic Incular in
-`incular/`. `crates/incular/tests/token_screens.rs` compiles and lays out every
+`incular/`. One difference is left: Incular has nothing yet that gives the local
+time as text, so its chat takes `now` from the caller. `crates/incular/tests/token_screens.rs` compiles and lays out every
 Incular screen, so the counted code works.
 
 | Screen | Flutter | Incular before | Incular |
@@ -20,7 +21,8 @@ Incular screen, so the counted code works.
 | tabs | 801 | 834 | 615 |
 | Total | 7430 | 8509 | 6735 |
 
-"Incular before" is the same screens as the documentation taught them until
+"Incular before", in `incular-before/`, is the same screens as the
+documentation taught them, written from it and never compiled, until
 `widgets!`, `local`, the callbacks of `Signal` and the other
 [short forms](../../docs/content/docs/api/extensions/short-forms.mdx) existed.
 
@@ -30,7 +32,7 @@ split text differently, so compare the columns rather than trust one number.
 Count again with:
 
 ```text
-cd /tmp && npm install js-tiktoken
+cd /tmp && npm install js-tiktoken@1.0.21
 cp -r <checkout>/benchmarks/tokens . && node tokens/count.mjs
 ```
 
@@ -38,8 +40,8 @@ cp -r <checkout>/benchmarks/tokens . && node tokens/count.mjs
 
 | Text | Tokens |
 | --- | ---: |
-| `AGENTS.md` of a new app | 835 |
-| `cargo incular api` | 1,719 |
+| `AGENTS.md` of a new app | 887 |
+| `cargo incular api` | 1,826 |
 | `llms.txt`, the list of pages | 5,854 |
 | A documentation page, median | 542 |
 | All 204 pages, as served | 117,324 |

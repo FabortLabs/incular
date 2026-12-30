@@ -37,6 +37,11 @@ pub(crate) trait RetainedState: Any {
     /// descendant invalidations after reconciliation, before layout uses caches.
     const FLUSH_DEPENDENCIES_AFTER_BUILD: bool = false;
 
+    /// The builder is a widget type of its own, told apart from every other
+    /// builder in its place by this state type. Framework widgets that switch
+    /// their inner builder with their settings must leave it off.
+    const OWN_WIDGET_TYPE: bool = false;
+
     fn dispose(&self) {}
 
     fn attachment_changed(&self, _attached: bool) {}
@@ -58,6 +63,7 @@ struct SlotBehavior {
     rebuild_before_layout: bool,
     rebuild_on_reactivation: bool,
     flush_dependencies_after_build: bool,
+    own_widget_type: bool,
 }
 
 impl SlotBehavior {
@@ -91,6 +97,7 @@ impl SlotBehavior {
                 rebuild_before_layout: S::REBUILD_BEFORE_LAYOUT,
                 rebuild_on_reactivation: S::REBUILD_ON_REACTIVATION,
                 flush_dependencies_after_build: S::FLUSH_DEPENDENCIES_AFTER_BUILD,
+                own_widget_type: S::OWN_WIDGET_TYPE,
             }
         }
     }
@@ -192,9 +199,11 @@ impl RetainedSlot {
         self.behavior.type_id == TypeId::of::<S>()
     }
 
-    /// The type of the state this slot mounts.
-    pub(crate) fn state_type(&self) -> TypeId {
-        self.behavior.type_id
+    /// The state type of a builder that is a widget type of its own.
+    pub(crate) fn own_widget_type(&self) -> Option<TypeId> {
+        self.behavior
+            .own_widget_type
+            .then_some(self.behavior.type_id)
     }
 
     pub(crate) fn revision(&self) -> Rc<Cell<u64>> {

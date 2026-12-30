@@ -1,10 +1,12 @@
 //! Short ways to put widgets together: the [`widgets!`](crate::widgets) list,
 //! state that lives with a mounted widget and plain strings as text.
 
+use std::cell::Cell;
 use std::marker::PhantomData;
 use std::ops::RangeTo;
+use std::rc::Rc;
 
-use crate::{BuildContext, Text, Widget};
+use crate::{BuildContext, Text, Widget, tree::RetainedState};
 
 /// What one item of [`widgets!`](crate::widgets) adds to the list.
 ///
@@ -111,11 +113,18 @@ where
     mount_local(init, build)
 }
 
-/// The mounted value names `I`, the type of one `init` in the source, so two
-/// `local`s with the same type of state don't take over each other's.
+/// Names `I`, the type of one `init` in the source, so two `local`s with the
+/// same type of state don't take over each other's.
 struct Local<T, I> {
     state: T,
     site: PhantomData<fn() -> I>,
+}
+
+impl<T: 'static, I: 'static> RetainedState for Local<T, I> {
+    const OWN_WIDGET_TYPE: bool = true;
+    const REBUILD_ON_REACTIVATION: bool = true;
+
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
 }
 
 fn mount_local<T, W, I>(
@@ -127,12 +136,12 @@ where
     W: Into<Widget>,
     I: Fn() -> T + 'static,
 {
-    Widget::with_mounted_value(
-        move || Local {
+    Widget::mount_scoped_builder(
+        move |_| Local {
             state: init(),
             site: PhantomData::<fn() -> I>,
         },
-        move |local, context| build(&local.state, context).into(),
+        move |local: &Rc<Local<T, I>>, context| build(&local.state, context).into(),
     )
 }
 

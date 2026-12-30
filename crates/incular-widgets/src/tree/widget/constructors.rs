@@ -2706,20 +2706,21 @@ impl Widget {
     pub(crate) fn can_update(&self, other: &Self) -> bool {
         self.has_same_type(other) && self.key() == other.key()
     }
-    /// Whether both are the same kind of widget. Every builder is one type
-    /// here, so those that mount a value also compare what they mount: like
-    /// two Dart widget classes, they never share an element.
+    /// Whether both are the same kind of widget. Builders share one kind, so
+    /// those that are a widget type of their own also compare that: like two
+    /// Dart widget classes, they never share an element.
     pub(in crate::tree) fn has_same_type(&self, other: &Self) -> bool {
         let kind = self.type_();
         kind == other.type_()
             && (kind != WidgetType::LayoutBuilder
-                || self.mounted_state_type() == other.mounted_state_type())
+                || self.own_widget_type() == other.own_widget_type())
     }
-    fn mounted_state_type(&self) -> Option<std::any::TypeId> {
+    fn own_widget_type(&self) -> Option<std::any::TypeId> {
         match self.kind() {
-            WidgetKind::LayoutBuilder { retained, .. } => {
-                retained.as_ref().map(|slot| slot.state_type())
-            }
+            WidgetKind::LayoutBuilder {
+                retained: Some(slot),
+                ..
+            } => slot.own_widget_type(),
             _ => None,
         }
     }
