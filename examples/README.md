@@ -70,6 +70,8 @@ The newer visual integration galleries are:
 
 - `canvas_layers` — direct `Canvas` commands, clips, transforms, generated
   images, paths, gradients, and a retained `CustomPaint` boundary.
+- `svg` — SVG files at several sizes, in the colors of the app, and with
+  gradients, a clip and a mask.
 - `external_texture` — a wgpu render pass on the renderer's own device, shown
   by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
   Windows renderer uses wgpu.

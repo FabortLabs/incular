@@ -1326,6 +1326,8 @@ mod stretch_overscroll;
 mod subtree_skipping;
 #[path = "subtree_validation_cache.rs"]
 mod subtree_validation_cache;
+#[path = "svg.rs"]
+mod svg;
 #[path = "tap_cancel_arena.rs"]
 mod tap_cancel_arena;
 #[path = "text_color.rs"]

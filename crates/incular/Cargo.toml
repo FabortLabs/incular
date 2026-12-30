@@ -121,6 +121,7 @@ incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
 incular-platform = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
+incular-svg = { workspace = true }
 incular-text = { workspace = true }
 incular-wgpu = { workspace = true, optional = true }
 incular-widgets = { workspace = true }
