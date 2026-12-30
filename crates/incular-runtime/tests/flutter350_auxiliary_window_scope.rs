@@ -349,7 +349,7 @@ fn required_window_scope_on_an_unhosted_root_reports_a_contained_build_failure()
         panic!("expected one contained scope failure, got {errors:?}");
     };
     assert!(
-        overflow.starts_with("A RenderFlex overflowed"),
+        overflow.starts_with("Column at ") && overflow.contains(" overflowed by "),
         "{overflow}"
     );
     assert_eq!(message, "WindowScope has no containing native window");

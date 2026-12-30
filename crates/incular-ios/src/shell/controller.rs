@@ -16,8 +16,8 @@ use objc2::{
 };
 use objc2_foundation::{MainThreadMarker, NSError, NSNumber, NSSet, NSSize, NSString};
 use objc2_ui_kit::{
-    UIDevice, UIInterfaceOrientation, UIInterfaceOrientationMask, UIPress, UIPressesEvent,
-    UIResponder, UIStatusBarStyle, UITraitCollection, UIViewController,
+    UIApplication, UIDevice, UIInterfaceOrientation, UIInterfaceOrientationMask, UIPress,
+    UIPressesEvent, UIResponder, UIStatusBarStyle, UITraitCollection, UIViewController,
     UIViewControllerTransitionCoordinator, UIViewControllerTransitionCoordinatorContext,
     UIWindowSceneGeometryPreferencesIOS,
 };
@@ -192,13 +192,21 @@ impl IncularViewController {
     }
 
     fn set_orientations(&self, orientations: UIInterfaceOrientationMask) {
+        let window = self.viewIfLoaded().and_then(|view| view.window());
+        // UIKit ends an app whose controller supports none of the app's own
+        // orientations. An iPhone app has no upside down unless it asks.
+        let declared = UIApplication::sharedApplication(self.mtm())
+            .supportedInterfaceOrientationsForWindow(window.as_deref());
+        if !orientations.intersects(declared) {
+            tracing::error!(
+                "none of the preferred orientations is in UISupportedInterfaceOrientations"
+            );
+            return;
+        }
         if self.ivars().orientations.replace(orientations) == orientations {
             return;
         }
-        let scene = self
-            .viewIfLoaded()
-            .and_then(|view| view.window())
-            .and_then(|window| window.windowScene());
+        let scene = window.and_then(|window| window.windowScene());
         let Some(scene) = scene else { return };
         if available!(ios = 16.0) {
             let mtm = self.mtm();

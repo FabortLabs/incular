@@ -54,6 +54,7 @@ impl RetainedState for LastSize {
 }
 
 impl From<SizeChangedLayoutNotifier> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SizeChangedLayoutNotifier) -> Self {
         Widget::retained_builder(
             |_| LastSize(Rc::new(Cell::new(None))),

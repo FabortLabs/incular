@@ -10,6 +10,12 @@ mod checkbox_contract;
 mod context_menu_pointer;
 #[path = "controls_test.rs"]
 mod controls_test;
+#[path = "data_grid.rs"]
+mod data_grid;
+#[path = "dock_area.rs"]
+mod dock_area;
+#[path = "dock_layout.rs"]
+mod dock_layout;
 #[path = "document_editor.rs"]
 mod document_editor;
 #[path = "migrated_tests.rs"]
@@ -20,6 +26,8 @@ mod resize_rebuilds;
 mod slider_thumb;
 #[path = "theme_defaults.rs"]
 mod theme_defaults;
+#[path = "tree_view.rs"]
+mod tree_view;
 #[path = "w7_compound_controls.rs"]
 mod w7_compound_controls;
 #[path = "w7_form_text.rs"]

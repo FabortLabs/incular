@@ -178,14 +178,19 @@ application default but resolve through the owning `BuildContext`.
 the readers of that field. `T` implements `StoreState` through the facade's
 `#[derive(Store)]`. `Store::provide` publishes the store to a subtree and
 `Store::of` finds the nearest one; replacing the provided store rebuilds its
-readers. The state is dropped with the last clone and provider.
+readers. The state is dropped with the last clone and provider. Stores compare by
+identity, so a store can be a field of another.
 
 `Preferences<T>` is a `Store<T>` for settings. `Preferences::open` loads it
 synchronously from `preferences.json` next to the restoration snapshot, or from
 `localStorage`. A changed field is merged into the stored document after at
 most 250 ms on a short-lived thread, and by the runtime on suspend and shutdown.
 In browsers it is written in the next microtask. Fields another process or
-version saved are kept.
+version saved are kept: `RestorationStore::exclusively` lets processes take turns,
+and `RestorationStore::keep_damaged` copies content that is not JSON before it is
+replaced. A value that does not serialize costs only its own field. Changes are
+saved for as long as a signal of the settings lives, also after the last
+`Preferences` is dropped.
 
 ## Server data
 
@@ -196,14 +201,36 @@ runtime if the data is missing, invalidated, or stale and new to that builder.
 Loads belong to the cache, not to a window or builder. A value that compares
 equal to the one before notifies nobody.
 
-A handle can also change data. An optimistic change is kept as a function until
-its save ends, and the shown value is the server's with those functions applied,
-so a refused change can be taken back without touching the others. No full load
-starts meanwhile.
+Only a load that succeeds, or `set`, makes data fresh. A failure is tried again
+by the next builder that starts to watch, by `load` and on `Resumed`, but not by
+a rebuild, nor within `retry_delay` of the failure, so that a view of the error
+cannot cause endless loads. `QueryCache::clear` loads nothing itself: it
+invalidates the watching builders, which load with the loaders of their next
+build. The data `keep_previous` shows belongs to the handle, never to the shared
+value.
 
-`Application::handle_app_lifecycle` reloads stale watched data on `Resumed`.
-There are no timers: data that nobody uses is dropped when a new key is added or
-the application resumes, once `keep_for` has passed.
+A handle can also change data. An optimistic change is kept as a function until
+it and all older changes are saved, and the shown value is the server's with
+those functions applied in order, so a refused change can be taken back without
+touching the others. Loaded data is not loaded again meanwhile.
+
+A paged query loads either the whole list or one more page. A page that was
+asked for during a load of the list, or cancelled by one, follows it. A page
+that failed waits for `retry` or a load of the list.
+
+`Application::handle_app_lifecycle` reloads stale or failed watched data on
+`Resumed`. There are no timers: data that nobody uses is dropped when a new key
+is added or the application resumes, once `keep_for` has passed.
+
+## Typed forms
+
+`TypedForm<T>` edits a struct that implements `TypedFormState` through the
+facade's `#[derive(TypedForm)]`. Each field is a `Field<Value, Error>`, which
+runs its checks after every edit and holds the error, the text controller and
+the focus node; the latter two exist once a control asks for them. Asynchronous
+checks run in a scope that ends with the form. The first builder that reads the
+form gives it the application to run them in, and work from before then waits.
+Changes to a form never subscribe the effect that makes them.
 
 ## Translated texts
 
@@ -219,7 +246,11 @@ after ten seconds, or with `Translations::load`.
 is created like a `Signal`, without a `BuildContext`, and attaches lazily when
 its `get` method is first read by a builder. Its computation tracks signals and
 other memos dynamically; a dirty memo is evaluated once per queued runtime
-phase and only notifies consumers when its output changes. Cheap expressions
+phase, or at once when something reads it before, and only notifies consumers
+when its output changes. A memo without readers is not evaluated and releases
+its sources. A computation that panics does so again in the builder that reads
+it, so the builder shows its error widget; on `wasm32` a panic ends the
+application. Cheap expressions
 should remain ordinary Rust expressions because a memo has bookkeeping and
 comparison overhead.
 
@@ -227,8 +258,11 @@ comparison overhead.
 rebuilding builder, call `mount` from that builder, and the initial run is
 queued for the reactive phase rather than executing during build. Mounting is
 idempotent, source reads are retracked after every run, and the effect ends
-with the last builder that mounted it. Memos, effects and actions work alike in
-the root builder and in builders nested below it.
+with the last builder that mounted it. An effect that keeps changing what it
+reads is reported and stopped for the frame after 100 runs. Memos, effects and
+actions work alike in the root builder and in builders nested below it, and stay
+usable when one of several windows that share them closes. List item builders run
+during layout, where `mount` returns false: wrap the item in a `Builder`.
 
 `Action<I, O, E>` is an explicitly dispatched asynchronous operation. Reading
 its state binds it to the current owner; constructing it never starts work.

@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod app_files;
 mod bundle;
 mod consolidate_response;
 mod manifest;
@@ -17,6 +18,14 @@ pub mod notices;
 mod pending_asset_parse;
 mod root_bundle;
 mod typed;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub use app_files::open_packaged;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+pub use app_files::{AppFiles, AppFilesError, AssetsConfig, FontFiles, FontsConfig};
+pub use app_files::{
+    AppFont, INDEX_KEY, PACKAGE_DIRECTORY, StartupFamily, StartupFiles, app_asset_bundle,
+    app_fonts, font_problem, set_app_asset_bundle, startup_keys,
+};
 pub use bundle::{
     AssetBundle, AssetError, CachingAssetBundle, DirectoryAssetBundle, MemoryAssetBundle,
     PathOverrideBundle,
@@ -37,6 +46,11 @@ pub use notices::{
 
 pub use root_bundle::{configured_root_asset_bundle, replace_root_asset_bundle, root_asset_bundle};
 pub use typed::TypedAsset;
+
+/// Inter Regular and Bold, under the SIL Open Font License 1.1. It covers
+/// Latin, Greek and Cyrillic.
+#[cfg(feature = "inter")]
+pub static INTER: &[u8] = include_bytes!("../fonts/Inter.ttc");
 
 /// Stable renderer-independent identity for a loaded font asset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

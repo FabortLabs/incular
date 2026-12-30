@@ -72,6 +72,8 @@ register layout fails the test instead of binding wrong resources.
 Metal builds do the same with Metal libraries (`metallib.rs`): the build
 writes the MSL wgpu would generate for each pipeline's slots and, on a
 macOS build host with Xcode, compiles it for MSL 2.3 with `xcrun metal`.
+Xcode 26 downloads that compiler separately:
+`xcodebuild -downloadComponent MetalToolchain`.
 Vertex stages read their attributes as stage inputs, so the libraries do
 not depend on vertex buffer layouts. macOS 11 and iOS 14 or newer load
 them; older systems, and builds made without Xcode, compile at runtime.

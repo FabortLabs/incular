@@ -170,6 +170,7 @@ fn frame_widget(frame: &PreviewDiagnosticFrame, editor: Option<&EditorNavigation
 }
 
 impl From<PreviewDiagnostic> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(diagnostic: PreviewDiagnostic) -> Self {
         let frames = diagnostic.frames;
         let editor = diagnostic.editor;

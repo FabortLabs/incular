@@ -317,6 +317,7 @@ impl SwitcherState {
 }
 
 impl From<AnimatedSwitcher> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedSwitcher) -> Self {
         let config = Rc::new(value);
         Widget::retained_builder(
