@@ -221,9 +221,9 @@ def first_problem(log: Path) -> str | None:
     for line in lines:
         lowered = line.lower()
         if any(word in lowered for word in PROBLEM_WORDS):
-            return line.strip()[:240]
+            return line.strip()[:4000]
     notes = [line for line in lines if line.startswith(RUNNER_NOTE)]
-    return notes[-1][:240] if notes else None
+    return notes[-1][:4000] if notes else None
 
 
 def framework_report(log: Path) -> str | None:
@@ -237,7 +237,7 @@ def framework_report(log: Path) -> str | None:
     ]
     for index, line in enumerate(lines):
         if any(report.lower() in line.lower() for report in REPORTS):
-            return " ".join(lines[index : index + 3])[:240]
+            return " ".join(lines[index : index + 3])[:4000]
     return None
 
 
@@ -454,7 +454,7 @@ def main() -> int:
                 line for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
                 if line.startswith(WINDOW_NOTE)
             ]
-            problem = problem or (notes[-1][:240] if notes else "")
+            problem = problem or (notes[-1][:4000] if notes else "")
         # A panic off the main thread can leave the process, and its last
         # frame, alive.
         if outcome == "ok" and "panicked" in problem:

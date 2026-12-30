@@ -38,4 +38,5 @@ material = ["controls", "incular/material"]
 
 [dependencies]
 incular = { workspace = true, features = ["codec"] }
+incular-core = { workspace = true }
 

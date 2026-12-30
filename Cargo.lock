@@ -2464,6 +2464,7 @@ name = "incular-codec-example"
 version = "0.1.6"
 dependencies = [
  "incular",
+ "incular-core",
 ]
 
 [[package]]

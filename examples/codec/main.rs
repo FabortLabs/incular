@@ -102,12 +102,20 @@ fn row(ui: &Ui, line: &Line) -> Widget {
 
 fn start(cx: &BuildContext, line: &Line) {
     let verdict = line.verdict.clone();
+    let name = line.name;
     cx.spawn_into(judge(line.codec, line.screen.clone()), move |result, _| {
-        verdict.set(match result {
+        let result = match result {
             Ok(Ok(verdict)) => verdict,
             Ok(Err(error)) => ("Fails", ui::ROSE, error.to_string()),
             Err(error) => ("Fails", ui::ROSE, format!("{error:?}")),
-        });
+        };
+        static ALL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut all = ALL.lock().unwrap();
+        all.push(format!("{name}: {} ({})", result.0, result.2));
+        if all.len() == CODECS.len() {
+            incular_core::console_error!("error free verdicts: {}", all.join(" | "));
+        }
+        verdict.set(result);
     });
 }
 

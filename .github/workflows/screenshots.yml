@@ -121,7 +121,7 @@ jobs:
           key: windows-screenshots
       - name: Run examples and take screenshots
         shell: bash
-        run: python scripts/screenshots.py windows --release --jobs 4 ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python scripts/screenshots.py windows --release --wait 40 --jobs 4 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -147,7 +147,7 @@ jobs:
           key: macos-screenshots
       - name: Run examples and take screenshots
         # A fully covered AppKit window can stop drawing its contents.
-        run: python3 scripts/screenshots.py macos --release ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/screenshots.py macos --release --wait 40 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -193,7 +193,7 @@ jobs:
         # SwiftShader's WebGPU on the runner fails even small mapped buffer
         # allocations, so CI covers the WebGL2 path; run the WebGPU pass
         # locally on a real GPU before a release.
-        run: python3 scripts/web-smoke.py --software --backends webgl --jobs 3 --out target/incular/screenshots/web ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/web-smoke.py --settle 25 --software --backends webgl --jobs 3 --out target/incular/screenshots/web ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -255,7 +255,7 @@ jobs:
           arch: x86_64
           emulator-options: -no-snapshot -no-window -gpu guest -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: python3 scripts/screenshots.py android --release --abi x86_64 ${EXAMPLES:+--examples "$EXAMPLES"}
+          script: python3 scripts/screenshots.py android --release --wait 60 --abi x86_64 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Report results
         # The emulator action swallows workflow commands; replay them here.
         if: always()
@@ -303,7 +303,7 @@ jobs:
       - name: Wait for the simulator
         run: xcrun simctl bootstatus "$SIMULATOR" -b
       - name: Run examples and take screenshots
-        run: python3 scripts/screenshots.py ios --release ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/screenshots.py ios --release --wait 40 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

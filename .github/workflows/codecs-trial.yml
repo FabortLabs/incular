@@ -25,6 +25,9 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test -p incular-codec --test flac_probe -- --nocapture
+        if: runner.os == 'Windows'
+        continue-on-error: true
       - run: cargo test -p incular-codec --test round_trip --no-fail-fast -- --nocapture --test-threads=1
         env:
           RUST_BACKTRACE: 1
