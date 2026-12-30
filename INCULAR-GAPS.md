@@ -14,6 +14,10 @@ the workaround DevTools uses today.
   (`ProviderImage::new_erased`). Workaround: download the bytes and use
   `Image::memory`.
 
+- **No disk cache for web pictures on Android.** Nothing tells
+  `incular_platform::set_application_cache_root` the app's cache directory
+  there. Workaround: set `NetworkImageOptions::disk_directory`.
+
 ## Performance
 
 - **Browsers decode images on the page's thread.** A large photo from

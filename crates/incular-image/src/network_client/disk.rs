@@ -9,7 +9,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -50,6 +50,11 @@ impl Key {
         let digest = digest.finalize();
         Self(digest.iter().map(|byte| format!("{byte:02x}")).collect())
     }
+
+    /// The name of an address alone.
+    pub fn of_address(uri: &str) -> String {
+        Self::new(uri, []).0
+    }
 }
 
 /// What the cache knows about a stored response.
@@ -57,8 +62,14 @@ impl Key {
 pub struct Notes {
     /// Seconds since 1970 until which it is shown without asking.
     pub fresh_until: u64,
+    /// For how many seconds it was fresh, which a server that confirms it
+    /// need not repeat.
+    pub lifetime: u64,
     /// Never show it stale, not even offline.
     pub must_revalidate: bool,
+    /// The [`Key::of_address`] that the redirects ended at. The validators
+    /// mean something only there.
+    pub source: String,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
 }
@@ -71,10 +82,15 @@ impl Notes {
     fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend(self.fresh_until.to_le_bytes());
+        out.extend(self.lifetime.to_le_bytes());
         out.push(u8::from(self.must_revalidate));
-        for text in [&self.etag, &self.last_modified] {
+        for text in [
+            Some(&self.source),
+            self.etag.as_ref(),
+            self.last_modified.as_ref(),
+        ] {
             // An absent validator and an empty one both mean none.
-            let text = text.as_deref().unwrap_or_default();
+            let text = text.map(String::as_str).unwrap_or_default();
             out.extend((text.len() as u32).to_le_bytes());
             out.extend(text.as_bytes());
         }
@@ -88,6 +104,7 @@ impl Notes {
             Some(head)
         };
         let fresh_until = u64::from_le_bytes(take(8)?.try_into().ok()?);
+        let lifetime = u64::from_le_bytes(take(8)?.try_into().ok()?);
         let must_revalidate = take(1)? != [0];
         let mut text = || {
             let len = u32::from_le_bytes(take(4)?.try_into().ok()?);
@@ -96,7 +113,9 @@ impl Notes {
         };
         Some(Self {
             fresh_until,
+            lifetime,
             must_revalidate,
+            source: text()?.unwrap_or_default(),
             etag: text()?,
             last_modified: text()?,
         })
@@ -121,8 +140,16 @@ pub struct Stored {
 pub struct DiskCache {
     directory: PathBuf,
     max_bytes: u64,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
     /// The size of the directory, once it has been measured.
-    used: Mutex<Option<u64>>,
+    used: Option<u64>,
+    /// Counts what was deleted on request. A download that began before is
+    /// not stored any more: it may be what the application wanted gone.
+    generation: u64,
 }
 
 impl DiskCache {
@@ -130,8 +157,17 @@ impl DiskCache {
         Self {
             directory,
             max_bytes,
-            used: Mutex::new(None),
+            state: Mutex::default(),
         }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take this before a request, for [`Self::write`].
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
     }
 
     fn path(&self, key: &Key) -> PathBuf {
@@ -161,8 +197,9 @@ impl DiskCache {
         stored
     }
 
-    /// Starts to store a response. `None` when the disk refuses.
-    pub fn write(self: &Arc<Self>, key: &Key) -> Option<Writing> {
+    /// Starts to store the response to a request that began at `generation`.
+    /// `None` when the disk refuses.
+    pub fn write(self: &Arc<Self>, key: &Key, generation: u64) -> Option<Writing> {
         create_private_directory(&self.directory).ok()?;
         let number = NEXT_PART.fetch_add(1, Ordering::Relaxed);
         let part = self
@@ -176,6 +213,7 @@ impl DiskCache {
             .ok()?;
         Some(Writing {
             cache: self.clone(),
+            generation,
             target: self.path(key),
             part: Part(part),
             file,
@@ -201,28 +239,36 @@ impl DiskCache {
         }
     }
 
+    /// Deletes one response.
     pub fn remove(&self, key: &Key) {
         let _ = fs::remove_file(self.path(key));
     }
 
-    /// Deletes every stored response.
+    /// Deletes one response, and lets no download under way store it again.
+    pub fn evict(&self, key: &Key) {
+        let mut state = self.lock();
+        state.generation += 1;
+        self.remove(key);
+    }
+
+    /// Deletes every response, and lets no download under way store one.
     pub fn clear(&self) {
-        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.lock();
+        state.generation += 1;
         for entry in self.entries() {
             let _ = fs::remove_file(entry.path);
         }
-        *used = None;
+        state.used = None;
     }
 
     /// Counts a new file, and deletes the oldest once there are too many.
-    fn grown(&self, bytes: u64) {
-        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+    fn grown(&self, state: &mut State, bytes: u64) {
         // The first measure already sees the new file.
-        let total = match *used {
+        let total = match state.used {
             Some(used) => used.saturating_add(bytes),
             None => self.entries().iter().map(|entry| entry.bytes).sum(),
         };
-        *used = Some(if total > self.max_bytes {
+        state.used = Some(if total > self.max_bytes {
             self.trim()
         } else {
             total
@@ -334,6 +380,7 @@ impl Drop for Part {
 /// A response on its way to the disk. Dropping it stores nothing.
 pub struct Writing {
     cache: Arc<DiskCache>,
+    generation: u64,
     target: PathBuf,
     // Declared before `part`: Windows deletes only closed files.
     file: File,
@@ -351,10 +398,12 @@ impl Writing {
         self.written <= self.cache.max_bytes && self.file.write_all(bytes).is_ok()
     }
 
-    /// Puts the whole response in place.
+    /// Puts the whole response in place, unless something was deleted since
+    /// its request began.
     pub fn finish(self, notes: &Notes) {
         let Self {
             cache,
+            generation,
             target,
             mut file,
             part,
@@ -364,8 +413,9 @@ impl Writing {
         let tail = tail(notes, digest);
         let complete = file.write_all(&tail).is_ok();
         drop(file);
-        if complete && fs::rename(&part.0, target).is_ok() {
-            cache.grown(written + tail.len() as u64);
+        let mut state = cache.lock();
+        if complete && state.generation == generation && fs::rename(&part.0, target).is_ok() {
+            cache.grown(&mut state, written + tail.len() as u64);
         }
     }
 }

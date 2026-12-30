@@ -88,19 +88,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `memory` | 1000 pictures, 100 MiB | Decoded pictures that nothing shows |
 | `disk_bytes` | 128 MiB | Files kept between launches; `0` keeps none |
 | `disk_directory` | The app's cache directory | Where they are |
-| `max_downloads` | 6 | Downloads at the same time |
+| `max_downloads` | 6 | Downloads at the same time, at most half of them from one server |
 | `max_redirects` | 5 | Redirects for one picture |
-| `timeout` | 30 seconds | Each wait for the server; a whole download may take ten times as long |
+| `timeout` | 15 seconds | Each wait for the server; a whole download may take ten times as long, unless it is very slow |
 
-The disk cache follows `Cache-Control`, `Expires` and `ETag`. An expired
-picture is confirmed with the server, and shown when the device is offline,
-unless the server sent `no-cache` or `must-revalidate`. Requests with different
-headers never share a picture, and a redirect to another origin does not get
-the request's headers. In a browser, its own HTTP cache does this work, and only
-the first three options apply.
+The disk cache follows `Cache-Control`, `Expires` and `ETag`, also of the
+redirects on the way. An expired picture on disk is confirmed with the server.
+When that fails, the old one is shown, unless the server sent `no-cache` or
+`must-revalidate`. A picture in memory is shown again without asking:
+`loader.evict(&request)` forgets it in both places. On Android, pictures are
+stored on disk only if you set `disk_directory`.
 
-`loader.evict(&request)` forgets one picture, and `loader.clear_stored()` all of
-them, for example when a user signs out.
+Requests with different headers never share a picture. On native platforms a
+redirect to another origin does not get the request's headers; a browser holds
+back only `Authorization`. In a browser, its own HTTP cache stores the pictures,
+and only the first three options apply.
+
+Call `loader.clear_stored()` when a user signs out. It deletes every picture and
+cancels the downloads that send headers.
 
 For an HTTP client of your own, implement `NetworkImageHttpClient` and give it
 to `NetworkImageLoader::new` with a function that runs jobs in the background.

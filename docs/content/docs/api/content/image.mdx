@@ -100,8 +100,9 @@ fn avatar(url: &str) -> Widget {
         .width(48.0)
         .height(48.0)
         .fit(BoxFit::Cover)
-        // Decodes a large photo at the size it is shown, which saves memory.
-        .cache_width(48)
+        // Saves memory: decodes a large photo at twice this width, enough to
+        // cover the box with pictures up to twice as wide as they are high.
+        .cache_width(96)
         .use_logical_cache_size(true)
         .placeholder(Container::new().color(grey))
         .error_builder(|_, _| Text::new("?"))
@@ -126,8 +127,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   `loading_builder` gets the bytes received so far, and
   [`FadeInImage`](/docs/api/content/image) fades from one image to the other.
 - **When it fails:** `error_builder` gets the
-  [`ImageError`](/docs/api/content/image-providers). A failure is not
+  [`ImageError`](/docs/api/content/image-providers), and `semantic_label`
+  still describes the picture. A failure is not
   remembered: a widget with another key (`Widget::with_key`) tries again.
+- **When it is not needed:** a download ends once no widget waits for it, for
+  example because its list scrolled on.
 - **Headers:** pass `NetworkImageRequest::new(url).header("Authorization", token)`
   instead of the address.
 - **In a browser:** a server on another origin has to allow the page with an

@@ -5,7 +5,13 @@ mod disk;
 mod freshness;
 mod pool;
 
-use std::{io::Read, path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    io::Read,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant, SystemTime},
+};
 
 use ureq::{
     Agent, Body,
@@ -15,14 +21,20 @@ use url::Url;
 
 use self::{
     disk::{DiskCache, Key, Notes, Stored, Writing},
-    freshness::Policy,
+    freshness::{Policy, states_lifetime},
+    pool::{Pool, Share},
 };
 use crate::{
     ImageError, NetworkImageHttpClient, NetworkImageOptions, NetworkImageRequest,
-    NetworkImageResponse,
+    NetworkImageResponse, network_image::Worker,
 };
 
-pub(crate) use pool::Pool;
+/// Threads that only read stored pictures, so that no server can hold them.
+const DISK_THREADS: usize = 3;
+
+/// A body that arrives more slowly than this, once the timeout has passed,
+/// is given up: it would hold a thread that other pictures wait for.
+const SLOWEST_BYTES_PER_SECOND: u64 = 1024;
 
 const CHUNK_BYTES: usize = 32 * 1024;
 
@@ -30,10 +42,73 @@ const CHUNK_BYTES: usize = 32 * 1024;
 /// header then do not send AVIF or JPEG XL.
 const ACCEPT: &str = "image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.5";
 
+/// The built-in transport: a client and its threads.
+pub(crate) struct BuiltIn {
+    client: HttpClient,
+    disk: Pool,
+    network: Pool,
+}
+
+impl BuiltIn {
+    pub(crate) fn new(options: &NetworkImageOptions) -> Self {
+        Self {
+            client: HttpClient::new(options),
+            disk: Pool::new(DISK_THREADS, usize::MAX),
+            // One slow server leaves half of the downloads to the others.
+            network: Pool::new(options.max_downloads, options.max_downloads.div_ceil(2)),
+        }
+    }
+
+    pub(crate) fn client(&self) -> &HttpClient {
+        &self.client
+    }
+
+    /// Loads a picture from disk, or else from its server.
+    pub(crate) fn start(self: &Arc<Self>, worker: Worker) {
+        let this = self.clone();
+        let look = move || {
+            let worker = match this.client.fresh(worker.request()) {
+                Some(stored) => worker.finish_with(stored, &this.client),
+                None => Some(worker),
+            };
+            if let Some(worker) = worker {
+                let share = share(worker.request());
+                let client = this.clone();
+                // A refused job tells its picture so when it is dropped.
+                let _ = this
+                    .network
+                    .submit(Some(share), Box::new(move || worker.run(&client.client)));
+            }
+        };
+        let _ = self.disk.submit(None, Box::new(look));
+    }
+}
+
+fn share(request: &NetworkImageRequest) -> Share {
+    let headers = request.headers();
+    Share {
+        host: Url::parse(request.uri())
+            .ok()
+            .and_then(|url| Some(format!("{}:{:?}", url.host_str()?, url.port())))
+            .unwrap_or_default(),
+        picture: BuildHasherDefault::<DefaultHasher>::default().hash_one((request.uri(), headers)),
+    }
+}
+
+/// An answer after its redirects.
+struct Reply {
+    response: Response<Body>,
+    /// What the redirects allow a cache.
+    redirects: Policy,
+    /// Where it came from, as [`Notes::source`].
+    source: String,
+}
+
 pub(crate) struct HttpClient {
     agent: Agent,
     disk: Option<Arc<DiskCache>>,
     max_redirects: u32,
+    timeout: Duration,
 }
 
 impl HttpClient {
@@ -69,7 +144,17 @@ impl HttpClient {
             disk: directory
                 .map(|directory| Arc::new(DiskCache::new(directory, options.disk_bytes))),
             max_redirects: options.max_redirects,
+            timeout: options.timeout,
         }
+    }
+
+    /// The stored response, if it needs no confirmation.
+    fn fresh(&self, request: &NetworkImageRequest) -> Option<NetworkImageResponse> {
+        let stored = self.disk.as_ref()?.read(&key(request))?;
+        stored
+            .notes
+            .is_fresh(SystemTime::now())
+            .then(|| from_disk(stored))
     }
 
     /// Sends the request and follows redirects.
@@ -80,7 +165,9 @@ impl HttpClient {
         &self,
         request: &NetworkImageRequest,
         known: Option<&Notes>,
-    ) -> Result<Response<Body>, ImageError> {
+    ) -> Result<Reply, ImageError> {
+        let started = Instant::now();
+        let mut redirects = Policy::FREE;
         let mut url = Url::parse(request.uri())
             .ok()
             .filter(is_web)
@@ -91,7 +178,8 @@ impl HttpClient {
             for (name, value) in own_headers.into_iter().flatten() {
                 call = call.header(name.as_str(), value.as_str());
             }
-            if let Some(notes) = known {
+            let source = Key::of_address(url.as_str());
+            if let Some(notes) = known.filter(|notes| notes.source == source) {
                 if let Some(etag) = &notes.etag {
                     call = call.header("if-none-match", etag.as_str());
                 }
@@ -100,12 +188,26 @@ impl HttpClient {
                 }
             }
             let response = call.call().map_err(|error| failed(request, &error))?;
-            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-                return Ok(response);
-            }
-            let Some(location) = text(response.headers(), header::LOCATION.as_str()) else {
-                return Ok(response);
+            let status = response.status().as_u16();
+            let location = matches!(status, 301 | 302 | 303 | 307 | 308)
+                .then(|| text(response.headers(), header::LOCATION.as_str()))
+                .flatten();
+            let Some(location) = location else {
+                return Ok(Reply {
+                    response,
+                    redirects,
+                    source,
+                });
             };
+            let header = |name: &str| text(response.headers(), name);
+            redirects = redirects.within(if matches!(status, 301 | 308) {
+                Policy::of(header, SystemTime::now())
+            } else {
+                Policy::of_temporary(header, SystemTime::now())
+            });
+            if started.elapsed() > self.timeout.saturating_mul(2) {
+                return Err(failed(request, &"the server redirects too slowly"));
+            }
             let next = url
                 .join(&location)
                 .ok()
@@ -121,13 +223,15 @@ impl HttpClient {
     }
 
     /// Streams a complete response, and stores it on the way if it may be.
+    /// It takes the place of `stale` once it was decoded.
     fn receive(
         &self,
         request: &NetworkImageRequest,
-        key: Option<&Key>,
-        response: Response<Body>,
+        writing: impl FnOnce() -> Option<Writing>,
+        reply: Reply,
+        stale: Option<Stored>,
     ) -> NetworkImageResponse {
-        let (parts, body) = response.into_parts();
+        let (parts, body) = reply.response.into_parts();
         // The length counts the bytes on the wire, not the ones read here.
         let expected = parts
             .headers
@@ -135,55 +239,74 @@ impl HttpClient {
             .is_none()
             .then(|| body.content_length())
             .flatten();
-        let notes = notes(&parts.headers);
-        let stored = self
-            .disk
-            .as_ref()
-            .zip(key)
-            .zip(notes)
-            .and_then(|((disk, key), notes)| Some((disk.write(key)?, notes)));
-        NetworkImageResponse::new(
-            200,
+        let policy = policy(&parts.headers).within(reply.redirects);
+        let notes = notes(&parts.headers, policy, reply.source);
+        let writing = policy.store.then(writing).flatten();
+        let writing = Arc::new(Mutex::new(writing));
+        let download = Download {
+            uri: request.uri().to_owned(),
+            reader: Some(Box::new(body.into_reader())),
+            started: Instant::now(),
+            patience: self.timeout,
             expected,
-            Download {
-                uri: request.uri().to_owned(),
-                reader: Some(Box::new(body.into_reader())),
-                expected,
-                received: 0,
-                stored,
+            received: 0,
+            writing: writing.clone(),
+        };
+        NetworkImageResponse::new(200, expected, download).settled_by(
+            move || {
+                if let Some(writing) = take(&writing) {
+                    writing.finish(&notes);
+                }
             },
+            stale.map(|stale| move || from_disk(stale)),
         )
     }
 }
 
+fn take(writing: &Mutex<Option<Writing>>) -> Option<Writing> {
+    let mut writing = writing.lock().unwrap_or_else(PoisonError::into_inner);
+    writing.take()
+}
+
 impl NetworkImageHttpClient for HttpClient {
     fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
-        let key = self.disk.as_ref().map(|_| key(request));
-        let entry = self.disk.as_deref().zip(key.as_ref());
-        let mut stored = entry.and_then(|(disk, key)| disk.read(key));
+        let key = key(request);
+        let disk = self.disk.as_ref().map(|disk| (disk, disk.generation()));
+        let mut stored = disk.and_then(|(disk, _)| disk.read(&key));
         if let Some(fresh) = stored.take_if(|stored| stored.notes.is_fresh(SystemTime::now())) {
             return Ok(from_disk(fresh));
         }
-        let response = self.send(request, stored.as_ref().map(|stored| &stored.notes));
+        let reply = self.send(request, stored.as_ref().map(|stored| &stored.notes));
         // Better an old picture than none.
         let usable_stale = |stored: &mut Stored| !stored.notes.must_revalidate;
-        let response = match response {
-            Ok(response) => response,
+        let reply = match reply {
+            Ok(reply) => reply,
             Err(error) => return stored.take_if(usable_stale).map(from_disk).ok_or(error),
         };
-        match response.status().as_u16() {
-            200 => return Ok(self.receive(request, key.as_ref(), response)),
+        let status = reply.response.status().as_u16();
+        match status {
+            200 => {
+                let writing = || {
+                    let (disk, generation) = disk?;
+                    disk.write(&key, generation)
+                };
+                let stale = stored.take_if(usable_stale);
+                return Ok(self.receive(request, writing, reply, stale));
+            }
             304 => {
                 if let Some(stored) = stored {
-                    if let Some((disk, key)) = entry {
-                        disk.refresh(key, &stored, &confirmed(&stored.notes, response.headers()));
+                    if let Some((disk, _)) = disk {
+                        match confirmed(&stored.notes, &reply) {
+                            Some(notes) => disk.refresh(&key, &stored, &notes),
+                            None => disk.remove(&key),
+                        }
                     }
                     return Ok(from_disk(stored));
                 }
             }
             404 | 410 => {
-                if let Some((disk, key)) = entry {
-                    disk.remove(key);
+                if let Some((disk, _)) = disk {
+                    disk.remove(&key);
                 }
             }
             500.. => {
@@ -194,16 +317,12 @@ impl NetworkImageHttpClient for HttpClient {
             _ => {}
         }
         // The body of an error is of no use, however long it is.
-        Ok(NetworkImageResponse::new(
-            response.status().as_u16(),
-            None,
-            std::iter::empty(),
-        ))
+        Ok(NetworkImageResponse::new(status, None, std::iter::empty()))
     }
 
     fn evict(&self, request: &NetworkImageRequest) {
         if let Some(disk) = &self.disk {
-            disk.remove(&key(request));
+            disk.evict(&key(request));
         }
     }
 
@@ -219,9 +338,13 @@ struct Download {
     uri: String,
     /// `None` once the body has ended or failed.
     reader: Option<Box<dyn Read + Send>>,
+    started: Instant,
+    /// How long it may be slow.
+    patience: Duration,
     expected: Option<u64>,
     received: u64,
-    stored: Option<(Writing, Notes)>,
+    /// Emptied when the response cannot be stored.
+    writing: Arc<Mutex<Option<Writing>>>,
 }
 
 impl Iterator for Download {
@@ -237,26 +360,26 @@ impl Iterator for Download {
                     .is_none_or(|expected| expected == self.received) =>
             {
                 self.reader = None;
-                if let Some((writing, notes)) = self.stored.take() {
-                    writing.finish(&notes);
-                }
                 return None;
             }
             Ok(0) => "the connection closed too early".to_owned(),
             Ok(read) => {
                 chunk.truncate(read);
                 self.received += read as u64;
-                if let Some((writing, _)) = &mut self.stored
-                    && !writing.write(&chunk)
+                let time = self.started.elapsed();
+                if time <= self.patience
+                    || self.received >= time.as_secs().saturating_mul(SLOWEST_BYTES_PER_SECOND)
                 {
-                    self.stored = None;
+                    let mut writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+                    writing.take_if(|writing| !writing.write(&chunk));
+                    return Some(Ok(chunk));
                 }
-                return Some(Ok(chunk));
+                "the server sends it too slowly".to_owned()
             }
             Err(error) => error.to_string(),
         };
         self.reader = None;
-        self.stored = None;
+        drop(take(&self.writing));
         Some(Err(could_not_load(&self.uri, &problem)))
     }
 }
@@ -283,27 +406,37 @@ fn text(headers: &HeaderMap, name: &str) -> Option<String> {
         .reduce(|all, value| all + "," + &value)
 }
 
-/// What to store with a new response, or `None` when it must not be stored.
-fn notes(headers: &HeaderMap) -> Option<Notes> {
-    let now = SystemTime::now();
-    let policy = Policy::of(|name| text(headers, name), now);
-    policy.store.then(|| Notes {
-        fresh_until: disk::seconds(now).saturating_add(policy.fresh_for.as_secs()),
-        must_revalidate: policy.must_revalidate,
-        etag: text(headers, header::ETAG.as_str()),
-        last_modified: text(headers, header::LAST_MODIFIED.as_str()),
-    })
+fn policy(headers: &HeaderMap) -> Policy {
+    Policy::of(|name| text(headers, name), SystemTime::now())
 }
 
-/// The notes after "304 Not Modified". Its headers replace the stored ones,
-/// but it need not repeat the validators.
-fn confirmed(known: &Notes, headers: &HeaderMap) -> Notes {
-    let mut confirmed = notes(headers).unwrap_or_default();
-    confirmed.etag = confirmed.etag.or_else(|| known.etag.clone());
-    confirmed.last_modified = confirmed
-        .last_modified
-        .or_else(|| known.last_modified.clone());
-    confirmed
+/// What to store with a response.
+fn notes(headers: &HeaderMap, policy: Policy, source: String) -> Notes {
+    let lifetime = policy.fresh_for.as_secs();
+    Notes {
+        fresh_until: disk::seconds(SystemTime::now()).saturating_add(lifetime),
+        lifetime,
+        must_revalidate: policy.must_revalidate,
+        source,
+        etag: text(headers, header::ETAG.as_str()),
+        last_modified: text(headers, header::LAST_MODIFIED.as_str()),
+    }
+}
+
+/// The notes after "304 Not Modified", whose headers replace only what they
+/// name. `None` when the picture must not stay stored.
+fn confirmed(known: &Notes, reply: &Reply) -> Option<Notes> {
+    let headers = reply.response.headers();
+    let mut policy = policy(headers);
+    if !states_lifetime(|name| text(headers, name)) {
+        policy.fresh_for = Duration::from_secs(known.lifetime);
+        policy.must_revalidate |= known.must_revalidate;
+    }
+    let policy = policy.within(reply.redirects);
+    let mut notes = notes(headers, policy, reply.source.clone());
+    notes.etag = notes.etag.or_else(|| known.etag.clone());
+    notes.last_modified = notes.last_modified.or_else(|| known.last_modified.clone());
+    policy.store.then_some(notes)
 }
 
 fn is_web(url: &Url) -> bool {

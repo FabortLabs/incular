@@ -4,8 +4,12 @@ use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     future::poll_fn,
-    sync::{Arc, Condvar, Mutex, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     task::Poll,
+    thread::ThreadId,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -119,18 +123,106 @@ enum Delivery {
     Finished(Result<ImageHandle, ImageError>),
 }
 
+/// Tells a request under way that nobody waits for it any more.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct PendingNetworkImageJob {
-    job: NetworkImageJob,
-    errors: tokio::sync::mpsc::Sender<Delivery>,
+#[derive(Clone, Default)]
+pub(crate) struct Cancel(Arc<AtomicBool>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Cancel {
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn check(&self) -> Result<(), ImageError> {
+        if self.0.load(Ordering::Acquire) {
+            return Err(ImageError::Io("the download was cancelled".into()));
+        }
+        Ok(())
+    }
+}
+
+/// One request on its way through background threads. Dropping it fails the
+/// image.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Worker {
+    request: NetworkImageRequest,
+    resize: Option<ImageResizeOptions>,
+    limits: Limits,
+    /// The UI thread.
+    owner: ThreadId,
+    cancel: Cancel,
+    send: tokio::sync::mpsc::Sender<Delivery>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl PendingNetworkImageJob {
-    pub(crate) fn submit(self, submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>) {
-        if let Err(error) = submit(self.job) {
-            let _ = self.errors.try_send(Delivery::Finished(Err(error)));
+impl Worker {
+    /// Hands the whole request to an application's executor.
+    pub(crate) fn submit(
+        self,
+        client: Arc<dyn NetworkImageHttpClient>,
+        submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>,
+    ) {
+        let errors = self.send.clone();
+        if let Err(error) = submit(Box::new(move || self.run(client.as_ref()))) {
+            let _ = errors.try_send(Delivery::Finished(Err(error)));
         }
+    }
+
+    /// Loads the image and delivers it.
+    pub(crate) fn run(self, client: &dyn NetworkImageHttpClient) {
+        if std::thread::current().id() == self.owner {
+            // An inline executor cannot await consumer capacity while
+            // on the very thread that owns the consumer.
+            let _ = self.send.try_send(Delivery::Finished(Err(ImageError::Io(
+                "network image executor must run on a background thread".into(),
+            ))));
+            return;
+        }
+        let result = self.cancel.check().and_then(|()| {
+            self.request
+                .load_events(client, self.resize, self.limits, |event| self.report(event))
+        });
+        let _ = self.send.blocking_send(Delivery::Finished(result));
+    }
+
+    /// Delivers the image from a response that `client` had stored. Returns
+    /// the worker when it was no usable image after all.
+    #[cfg(feature = "network")]
+    pub(crate) fn finish_with(
+        self,
+        response: NetworkImageResponse,
+        client: &dyn NetworkImageHttpClient,
+    ) -> Option<Self> {
+        let image = self
+            .request
+            .receive(response, self.resize, self.limits, &mut |event| {
+                self.report(event)
+            });
+        match image {
+            Ok(image) => {
+                let _ = self.send.blocking_send(Delivery::Finished(Ok(image)));
+                None
+            }
+            Err(error) => {
+                if is_no_picture(&error) {
+                    client.evict(&self.request);
+                }
+                Some(self)
+            }
+        }
+    }
+
+    #[cfg(feature = "network")]
+    pub(crate) fn request(&self) -> &NetworkImageRequest {
+        &self.request
+    }
+
+    fn report(&self, event: ImageChunkEvent) -> Result<(), ImageError> {
+        self.cancel.check()?;
+        self.send
+            .blocking_send(Delivery::Progress(event))
+            .map_err(|_| ImageError::Io("network image progress consumer stopped".into()))
     }
 }
 
@@ -192,6 +284,10 @@ impl NetworkImageRequest {
 
     /// Adds one header, such as `Authorization`. Responses to requests with
     /// different headers are never shown for each other.
+    ///
+    /// When the server redirects to another origin, native platforms send it
+    /// none of these headers. A browser holds back only `Authorization`, and
+    /// sends the others if that origin allows them.
     #[must_use]
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers
@@ -248,18 +344,18 @@ impl NetworkImageRequest {
         client: Arc<dyn NetworkImageHttpClient>,
         submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>,
     ) -> ImageStream {
-        let (stream, pending) = self.prepare_resolution(client, None, Limits::default());
-        pending.submit(submit);
+        let (stream, worker, _) = self.prepare_resolution(None, Limits::default());
+        worker.submit(client, submit);
         stream
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn prepare_resolution(
         &self,
-        client: Arc<dyn NetworkImageHttpClient>,
         resize: Option<ImageResizeOptions>,
         limits: Limits,
-    ) -> (ImageStream, PendingNetworkImageJob) {
+    ) -> (ImageStream, Worker, Cancel) {
+        let cancel = Cancel::default();
         let owner = std::thread::current().id();
         let (stream, completion) = ImageStream::loading();
         let stream = stream.with_debug_label(self.uri.as_str());
@@ -306,25 +402,15 @@ impl NetworkImageRequest {
             },
             Priority::ANIMATION,
         ));
-        let request = self.clone();
-        let worker = send.clone();
-        let job = Box::new(move || {
-            if std::thread::current().id() == owner {
-                // An inline executor cannot await consumer capacity while
-                // on the very thread that owns the consumer.
-                let _ = worker.try_send(Delivery::Finished(Err(ImageError::Io(
-                    "network image executor must run on a background thread".into(),
-                ))));
-                return;
-            }
-            let result = request.load_events(client.as_ref(), resize, limits, |event| {
-                worker
-                    .blocking_send(Delivery::Progress(event))
-                    .map_err(|_| ImageError::Io("network image progress consumer stopped".into()))
-            });
-            let _ = worker.blocking_send(Delivery::Finished(result));
-        });
-        (stream, PendingNetworkImageJob { job, errors: send })
+        let worker = Worker {
+            request: self.clone(),
+            resize,
+            limits,
+            owner,
+            cancel: cancel.clone(),
+            send,
+        };
+        (stream, worker, cancel)
     }
 
     pub(crate) fn load_events(
@@ -334,11 +420,47 @@ impl NetworkImageRequest {
         limits: Limits,
         mut progress: impl FnMut(ImageChunkEvent) -> Result<(), ImageError>,
     ) -> Result<ImageHandle, ImageError> {
+        let mut response = client.get(self)?;
+        loop {
+            let settle = response.settle.take();
+            let error = match self.receive(response, resize, limits, &mut progress) {
+                Ok(image) => {
+                    if let Some(settle) = settle {
+                        (settle.accept)();
+                    }
+                    return Ok(image);
+                }
+                Err(error) => error,
+            };
+            let Some(settle) = settle else {
+                if is_no_picture(&error) {
+                    client.evict(self);
+                }
+                return Err(error);
+            };
+            // Nothing of the failed response was stored. Better an old
+            // picture than none.
+            let Some(instead) = settle.instead else {
+                return Err(error);
+            };
+            response = instead();
+        }
+    }
+
+    /// Reads one response to its end and decodes it.
+    fn receive(
+        &self,
+        response: NetworkImageResponse,
+        resize: Option<ImageResizeOptions>,
+        limits: Limits,
+        progress: &mut impl FnMut(ImageChunkEvent) -> Result<(), ImageError>,
+    ) -> Result<ImageHandle, ImageError> {
         let NetworkImageResponse {
             status,
             expected_bytes,
             body,
-        } = client.get(self)?;
+            ..
+        } = response;
         if status != 200 {
             for chunk in body {
                 // Consume each fragment without retaining the error body.
@@ -378,8 +500,18 @@ impl NetworkImageRequest {
                 uri: self.uri.clone(),
             });
         }
-        decode(&bytes, self, resize, limits).inspect_err(|_| client.evict(self))
+        decode(&bytes, self, resize, limits)
     }
+}
+
+/// Whether a whole body arrived that will never be a picture.
+fn is_no_picture(error: &ImageError) -> bool {
+    matches!(
+        error,
+        ImageError::Decode(_)
+            | ImageError::InvalidDimensions
+            | ImageError::EmptyNetworkImage { .. }
+    )
 }
 
 /// Application HTTP adapter. It owns URI validation, redirects,
@@ -394,7 +526,9 @@ pub trait NetworkImageHttpClient: Send + Sync {
     /// Clients that store nothing need not implement it.
     fn evict(&self, _request: &NetworkImageRequest) {}
 
-    /// Forgets every response that this client stored.
+    /// Forgets every response that this client stored. Called on the UI
+    /// thread by
+    /// [`NetworkImageLoader::clear_stored`](crate::NetworkImageLoader::clear_stored).
     fn clear(&self) {}
 }
 
@@ -404,9 +538,32 @@ pub struct NetworkImageResponse {
     status: u16,
     expected_bytes: Option<u64>,
     body: Box<dyn Iterator<Item = Result<Vec<u8>, ImageError>> + Send>,
+    settle: Option<Settle>,
+}
+
+/// What follows once a response turned out to be a picture or not.
+struct Settle {
+    accept: Box<dyn FnOnce() + Send>,
+    /// An older response to show when this one fails.
+    instead: Option<Box<dyn FnOnce() -> NetworkImageResponse + Send>>,
 }
 
 impl NetworkImageResponse {
+    /// Calls `accept` once the body was decoded as a picture. Otherwise the
+    /// response `instead` makes takes its place.
+    #[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+    pub(crate) fn settled_by(
+        mut self,
+        accept: impl FnOnce() + Send + 'static,
+        instead: Option<impl FnOnce() -> Self + Send + 'static>,
+    ) -> Self {
+        self.settle = Some(Settle {
+            accept: Box::new(accept),
+            instead: instead.map(|instead| Box::new(instead) as _),
+        });
+        self
+    }
+
     #[must_use]
     pub fn new(
         status: u16,
@@ -417,6 +574,7 @@ impl NetworkImageResponse {
             status,
             expected_bytes,
             body: Box::new(body),
+            settle: None,
         }
     }
 }
