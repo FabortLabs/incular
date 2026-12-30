@@ -20,8 +20,10 @@ const FORMAT_EMULATED: u32 = 0x2;
 const BUFFER_ERROR: u32 = 0x40;
 const DISCRETE: u32 = 1;
 
+pub(crate) const QUANTIZATION_DEFAULT: u32 = 0;
 pub(crate) const QUANTIZATION_FULL: u32 = 1;
 pub(crate) const COLORSPACE_REC709: u32 = 3;
+pub(crate) const COLORSPACE_JPEG: u32 = 7;
 pub(crate) const COLORSPACE_BT2020: u32 = 10;
 pub(crate) const YCBCR_601: u32 = 1;
 pub(crate) const YCBCR_709: u32 = 2;
@@ -358,8 +360,9 @@ impl Device {
         }
     }
 
-    /// Makes about `count` buffers and maps them.
-    pub(crate) fn map_buffers(&self, count: u32) -> io::Result<Vec<Mapping>> {
+    /// Makes about `count` buffers in place of any earlier ones, and returns how
+    /// many there are.
+    fn request_buffers(&self, count: u32) -> io::Result<u32> {
         let mut request = RequestBuffers {
             count,
             kind: CAPTURE,
@@ -369,7 +372,12 @@ impl Device {
         };
         // SAFETY: the request takes this struct.
         unsafe { self.call(REQUEST_BUFFERS, &mut request)? };
-        (0..request.count)
+        Ok(request.count)
+    }
+
+    /// Makes about `count` buffers and maps them.
+    pub(crate) fn map_buffers(&self, count: u32) -> io::Result<Vec<Mapping>> {
+        (0..self.request_buffers(count)?)
             .map(|index| {
                 let mut buffer = buffer(index);
                 // SAFETY: the request takes this struct, and the driver fills
@@ -413,10 +421,14 @@ impl Device {
         unsafe { self.call(STREAM_ON, &mut CAPTURE.cast_signed()) }
     }
 
-    /// Fails only if the device is gone.
+    /// Ends the stream and lets others have the camera, even while a frame in
+    /// one of its buffers is still held: mapped memory outlives the buffer.
     pub(crate) fn stop(&self) {
+        // Both fail if the device is gone. Before Linux 4.20 the second fails
+        // while a buffer is mapped, and the camera is free once all are gone.
         // SAFETY: the request takes the kind of stream.
         let _ = unsafe { self.call(STREAM_OFF, &mut CAPTURE.cast_signed()) };
+        let _ = self.request_buffers(0);
     }
 
     /// Waits until a buffer is filled or the device is gone, at most this long.

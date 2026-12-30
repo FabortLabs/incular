@@ -1,9 +1,11 @@
 //! Media Foundation. A thread for each open camera reads its frames into
 //! memory of ours, since the driver has too few buffers to lend any.
 
+pub(crate) mod media_foundation;
+
 use crate::{
     Camera, CameraCapabilities, CameraInfo, CameraOptions, CameraRequest, Facing,
-    handle::Opened,
+    handle::{Command, Control, Opened},
     mode::{Mode, closest},
     output::Output,
     pool::{Pool, Pooled},
@@ -15,10 +17,12 @@ use incular_platform::{
     permissions::{self, Permission},
 };
 use incular_video::{Rotation, VideoFrame, YuvColor, YuvLayout, YuvMatrix, YuvRange};
+use media_foundation::{MediaFoundation, media_foundation};
 use std::{
     sync::{
         Arc, Once,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     thread,
     time::Duration,
@@ -26,27 +30,28 @@ use std::{
 use windows::{
     Devices::Enumeration::{DeviceClass, DeviceInformation, Panel},
     Win32::{
-        Foundation::{E_ACCESSDENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND},
+        Foundation::{
+            E_ACCESSDENIED, ERROR_FILE_NOT_FOUND, ERROR_MOD_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+        },
         Media::MediaFoundation::{
             IMF2DBuffer, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample, IMFSourceReader,
             IMFSourceReaderEx, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
             MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
             MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-            MF_E_HW_MFT_FAILED_START_STREAMING, MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED,
-            MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
-            MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE,
-            MF_MT_VIDEO_ROTATION, MF_MT_YUV_MATRIX,
-            MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
-            MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFCreateAttributes,
-            MFCreateDeviceSource, MFCreateMediaType, MFCreateSourceReaderFromMediaSource,
-            MFMediaType_Video, MFNominalRange_0_255, MFSTARTUP_LITE, MFStartup, MFVideoFormat_I420,
+            MF_E_HW_MFT_FAILED_START_STREAMING, MF_E_SHUTDOWN,
+            MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED, MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED,
+            MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+            MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_ROTATION, MF_MT_YUV_MATRIX,
+            MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING,
+            MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_ENDOFSTREAM,
+            MF_SOURCE_READERF_ERROR, MFMediaType_Video, MFNominalRange_0_255, MFVideoFormat_I420,
             MFVideoFormat_MJPG, MFVideoFormat_NV12, MFVideoFormat_UYVY, MFVideoFormat_YUY2,
             MFVideoInterlace_Progressive, MFVideoTransferMatrix_BT709,
             MFVideoTransferMatrix_BT2020_10, MFVideoTransferMatrix_BT2020_12,
         },
-        System::Com::CoIncrementMTAUsage,
+        System::Com::{CoIncrementMTAUsage, CoTaskMemFree},
     },
-    core::{Error, GUID, HSTRING, Interface as _},
+    core::{Error, GUID, HSTRING, Interface as _, PWSTR},
 };
 
 pub(crate) const CAPABILITIES: CameraCapabilities = CameraCapabilities {
@@ -55,7 +60,9 @@ pub(crate) const CAPABILITIES: CameraCapabilities = CameraCapabilities {
     full_size_photos: Unsupported,
 };
 
-/// The reader wants the number of a stream, or this.
+/// The reader wants the number of a stream, or one of these.
+#[expect(clippy::cast_sign_loss, reason = "the header declares it as signed")]
+const ALL: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
 #[expect(clippy::cast_sign_loss, reason = "the header declares it as signed")]
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 
@@ -94,7 +101,13 @@ fn error(error: &Error) -> DeviceError {
     if code == MF_E_HW_MFT_FAILED_START_STREAMING || code == MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED {
         return DeviceError::Busy;
     }
+    if code == ERROR_MOD_NOT_FOUND.to_hresult() {
+        // Windows N without its Media Feature Pack.
+        return DeviceError::Unsupported;
+    }
     if code == MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED
+        // It never started.
+        || code == MF_E_SHUTDOWN
         || code == ERROR_FILE_NOT_FOUND.to_hresult()
         || code == ERROR_PATH_NOT_FOUND.to_hresult()
     {
@@ -106,17 +119,13 @@ fn error(error: &Error) -> DeviceError {
     }
 }
 
-/// Lets every thread call COM, for as long as the app runs, and starts Media
-/// Foundation.
+/// Lets every thread call COM, for as long as the app runs.
 fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        // SAFETY: neither has requirements. What fails here fails again in
-        // the calls that need it, with an error of their own.
-        unsafe {
-            let _ = CoIncrementMTAUsage();
-            let _ = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-        }
+        // SAFETY: it has no requirements. Should it fail, the calls that need
+        // it fail too, with an error of their own.
+        let _ = unsafe { CoIncrementMTAUsage() };
     });
 }
 
@@ -148,10 +157,10 @@ fn run(options: &CameraOptions, reply: DeviceReply<Camera>) {
         .map_err(|cause| error(&cause))
         .and_then(|cameras| {
             let info = options.choose(cameras).ok_or(DeviceError::Unavailable)?;
-            let reader = Reader::open(info.id(), options).map_err(|cause| error(&cause))?;
-            Ok((info, reader))
+            let (reader, first) = start_filming(info.id(), options, &reply)?;
+            Ok((info, reader, first))
         });
-    let (info, reader) = match opened {
+    let (info, reader, first) = match opened {
         Ok(opened) => opened,
         Err(error) => return reply.send(Err(error)),
     };
@@ -167,22 +176,40 @@ fn run(options: &CameraOptions, reply: DeviceReply<Camera>) {
             has_torch: false,
             takes_photos: false,
             zoom: None,
-            control: Box::new(move |command| {
-                // Only owns it: nothing was offered.
-                let _ = &stop;
-                drop(command);
-            }),
+            control: Box::new(stop),
         },
         output.clone(),
     )));
-    let filmed = reader.film(&output, &is_stopped);
+    let filmed = reader.film(first, &output, &is_stopped);
     if !is_stopped.load(Ordering::Relaxed)
         && let Err(cause) = filmed
     {
         output.fail(error(&cause));
     }
-    // SAFETY: may be called more than once.
-    let _ = unsafe { reader.source.Shutdown() };
+}
+
+/// Opens the camera until its first answer: many drivers say only then that
+/// another app has it. That may be this app itself, whose earlier camera takes
+/// a moment to end, so this tries for a second.
+fn start_filming(
+    id: &str,
+    options: &CameraOptions,
+    reply: &DeviceReply<Camera>,
+) -> Result<(Reader, Read), DeviceError> {
+    let mut tries = 0;
+    loop {
+        let started = Reader::open(id, options).and_then(|reader| {
+            let first = reader.first()?;
+            Ok((reader, first))
+        });
+        match started.map_err(|cause| error(&cause)) {
+            Err(DeviceError::Busy) if tries < 20 && !reply.is_abandoned() => {
+                tries += 1;
+                thread::sleep(Duration::from_millis(50));
+            }
+            started => return started,
+        }
+    }
 }
 
 struct Source(IMFMediaSource);
@@ -213,6 +240,14 @@ impl Drop for Stop {
         drop(thread::Builder::new().spawn(move || source.shut_down()));
     }
 }
+
+impl Control for Stop {
+    /// Nothing was offered.
+    fn run(&self, _command: Command) {}
+}
+
+/// What a camera answers: a sample and its time, or that there is a gap.
+type Read = Option<(IMFSample, i64)>;
 
 struct Reader {
     source: IMFMediaSource,
@@ -261,25 +296,26 @@ fn mode(kind: &IMFMediaType) -> Option<Mode<Option<YuvLayout>>> {
     }
 }
 
+impl Drop for Reader {
+    fn drop(&mut self) {
+        // SAFETY: may be called at any time, and more than once.
+        let _ = unsafe { self.source.Shutdown() };
+    }
+}
+
 impl Reader {
     fn open(id: &str, options: &CameraOptions) -> windows::core::Result<Self> {
+        let media = media_foundation()?;
         // SAFETY: calls with live objects and constants of Media Foundation.
         unsafe {
-            let source = attributes(|attributes| {
-                attributes.SetGUID(
-                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
-                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
-                )?;
-                attributes.SetString(
-                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-                    &HSTRING::from(id),
-                )
-            })?;
-            let source = MFCreateDeviceSource(&source)?;
-            let settings = attributes(|attributes| {
+            let source = source(media, id)?;
+            let settings = media.attributes(|attributes| {
                 attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)
             })?;
-            let reader = MFCreateSourceReaderFromMediaSource(&source, &settings)?;
+            let reader = media.source_reader(&source, &settings)?;
+            // Pictures of a stream that nobody reads would pile up.
+            reader.SetStreamSelection(ALL, false)?;
+            reader.SetStreamSelection(VIDEO, true)?;
             let kinds = (0..).map_while(|index| reader.GetNativeMediaType(VIDEO, index).ok());
             let modes = kinds.filter_map(|kind| {
                 let mode = mode(&kind)?;
@@ -302,7 +338,7 @@ impl Reader {
                 .SetNativeMediaType(VIDEO, &native)?;
             let wanted = match layout {
                 Some(_) => native,
-                None => decoded(&native)?,
+                None => decoded(media, &native)?,
             };
             reader.SetCurrentMediaType(VIDEO, None, &wanted)?;
             let current = reader.GetCurrentMediaType(VIDEO)?;
@@ -324,70 +360,141 @@ impl Reader {
         }
     }
 
-    /// Shows frames until the camera is closed.
-    fn film(&self, output: &Output, is_stopped: &AtomicBool) -> windows::core::Result<()> {
+    /// Waits for the camera to start, but not for ever.
+    fn first(&self) -> windows::core::Result<Read> {
+        const PATIENCE: Duration = Duration::from_secs(10);
+        let (started, wait) = mpsc::channel::<()>();
+        let source = Source(self.source.clone());
+        let watch = thread::Builder::new().spawn(move || {
+            if wait.recv_timeout(PATIENCE) == Err(RecvTimeoutError::Timeout) {
+                // Ends the wait below.
+                source.shut_down();
+            }
+        });
+        drop(watch);
+        let first = self.read();
+        drop(started);
+        first
+    }
+
+    fn read(&self) -> windows::core::Result<Read> {
         const ENDED: i32 = MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0;
+        let (mut flags, mut time, mut sample) = (0, 0, None);
+        // SAFETY: the pointers lead to values that outlive the call.
+        unsafe {
+            self.reader.ReadSample(
+                VIDEO,
+                0,
+                None,
+                Some(&raw mut flags),
+                Some(&raw mut time),
+                Some(&raw mut sample),
+            )?;
+        }
+        if flags.cast_signed() & ENDED != 0 {
+            return Err(MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED.into());
+        }
+        Ok(sample.map(|sample| (sample, time)))
+    }
+
+    /// Shows frames until the camera is closed.
+    fn film(
+        &self,
+        first: Read,
+        output: &Output,
+        is_stopped: &AtomicBool,
+    ) -> windows::core::Result<()> {
         let pool = Pool::default();
+        let mut read = first;
         while !is_stopped.load(Ordering::Relaxed) {
-            let (mut flags, mut time, mut sample) = (0, 0, None);
-            // SAFETY: the pointers lead to values that outlive the call.
-            unsafe {
-                self.reader.ReadSample(
-                    VIDEO,
-                    0,
-                    None,
-                    Some(&raw mut flags),
-                    Some(&raw mut time),
-                    Some(&raw mut sample),
-                )?;
+            if let Some((sample, time)) = read {
+                self.show(&sample, time, &pool, output)?;
             }
-            if flags.cast_signed() & ENDED != 0 {
-                return Err(MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED.into());
-            }
-            // The stream may only say that it has a gap.
-            let Some(sample) = sample else {
-                continue;
-            };
-            let Format {
-                layout,
-                size,
-                color,
-                rotation,
-            } = self.format;
-            let picture = copy(&sample, layout, size, &pool)?;
-            match VideoFrame::from_planes(layout, size, picture) {
-                Ok(frame) => output.show(
-                    frame
-                        .with_color(color)
-                        .with_rotation(rotation)
-                        // In units of 100 nanoseconds.
-                        .with_timestamp(Duration::from_nanos(
-                            u64::try_from(time).unwrap_or(0).saturating_mul(100),
-                        )),
-                ),
-                Err(error) => tracing::warn!("the camera sent a short frame: {error}"),
-            }
+            read = self.read()?;
+        }
+        Ok(())
+    }
+
+    fn show(
+        &self,
+        sample: &IMFSample,
+        time: i64,
+        pool: &Pool,
+        output: &Output,
+    ) -> windows::core::Result<()> {
+        let Format {
+            layout,
+            size,
+            color,
+            rotation,
+        } = self.format;
+        let picture = copy(sample, layout, size, pool)?;
+        match VideoFrame::from_planes(layout, size, picture) {
+            Ok(frame) => output.show(
+                frame
+                    .with_color(color)
+                    .with_rotation(rotation)
+                    // In units of 100 nanoseconds.
+                    .with_timestamp(Duration::from_nanos(
+                        u64::try_from(time).unwrap_or(0).saturating_mul(100),
+                    )),
+            ),
+            Err(error) => tracing::warn!("the camera sent a short frame: {error}"),
         }
         Ok(())
     }
 }
 
-fn attributes(
-    set: impl FnOnce(&IMFAttributes) -> windows::core::Result<()>,
-) -> windows::core::Result<IMFAttributes> {
-    let mut attributes = None;
-    // SAFETY: the pointer leads to a value that outlives the call.
-    unsafe { MFCreateAttributes(&raw mut attributes, 2)? };
-    let attributes = attributes.expect("a success returns them");
-    set(&attributes)?;
-    Ok(attributes)
+/// The camera with this id. Windows and Media Foundation name the same device by
+/// two of its interfaces: the ids only differ after `#{`.
+fn source(media: &MediaFoundation, id: &str) -> windows::core::Result<IMFMediaSource> {
+    let device = |id: &str| id.split("#{").next().map(str::to_ascii_lowercase);
+    let cameras = |attributes: &IMFAttributes| {
+        // SAFETY: constants of Media Foundation.
+        unsafe {
+            attributes.SetGUID(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+            )
+        }
+    };
+    for camera in media.device_sources(&media.attributes(cameras)?)? {
+        let (mut link, mut length) = (PWSTR::null(), 0);
+        // SAFETY: a success returns a string in COM's memory, which is copied
+        // before it is freed.
+        let name = unsafe {
+            camera.GetAllocatedString(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                &raw mut link,
+                &raw mut length,
+            )?;
+            let name = link.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(link.as_ptr().cast_const().cast()));
+            name
+        };
+        if device(&name) == device(id) {
+            // SAFETY: a live object.
+            return unsafe { camera.ActivateObject() };
+        }
+    }
+    // One that is not listed, such as a camera of the network.
+    media.device_source(&media.attributes(|attributes| {
+        cameras(attributes)?;
+        // SAFETY: a constant of Media Foundation and a live string.
+        unsafe {
+            attributes.SetString(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                &HSTRING::from(id),
+            )
+        }
+    })?)
 }
 
 /// What the frames of a compressed format become.
-fn decoded(native: &IMFMediaType) -> windows::core::Result<IMFMediaType> {
+fn decoded(media: &MediaFoundation, native: &IMFMediaType) -> windows::core::Result<IMFMediaType> {
     // SAFETY: calls with live objects and constants of Media Foundation.
     unsafe {
-        let wanted = MFCreateMediaType()?;
+        let wanted = media.media_type()?;
         wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
         wanted.SetUINT32(

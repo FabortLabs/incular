@@ -55,8 +55,8 @@ incular-wgpu = { workspace = true, features = ["d3d11"] }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
-    "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlVideoElement",
-    "ImageData", "VideoFrame", "Window",
+    "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlMediaElement",
+    "HtmlVideoElement", "ImageData", "VideoFrame", "Window",
 ] }
 
 [package.metadata.docs.rs]

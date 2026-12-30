@@ -7,7 +7,7 @@ mod ios;
 
 use crate::{
     Camera, CameraCapabilities, CameraInfo, CameraOptions, CameraRequest, Facing,
-    handle::{Command, Opened},
+    handle::{Command, Control, Opened},
     output::Output,
 };
 use block2::RcBlock;
@@ -140,10 +140,13 @@ fn info(device: &AVCaptureDevice) -> CameraInfo {
 /// The objects of one open camera. Only its queue touches them.
 struct Session {
     session: Retained<AVCaptureSession>,
+    #[cfg(target_os = "ios")]
     device: Retained<AVCaptureDevice>,
     /// The output holds it weakly.
     _delegate: Retained<Delegate>,
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    #[cfg(target_os = "ios")]
+    output: Output,
     #[cfg(target_os = "ios")]
     phone: ios::Phone,
 }
@@ -231,22 +234,42 @@ fn open(
     let phone = ios::Phone::new(&session, &device, &frames, info.facing());
     #[cfg(target_os = "macos")]
     drop(frames);
-    // SAFETY: ends what was begun above, and starts what is now complete.
+    // SAFETY: ends what was begun above. The device is used only here.
+    #[cfg(target_os = "ios")]
     unsafe {
         session.commitConfiguration();
         set_frame_rate(&device, options.frame_rate);
+        // Otherwise iPads take the camera away while the user sees another
+        // app beside this one. Not all of them allow it.
+        if session.isMultitaskingCameraAccessSupported() {
+            session.setMultitaskingCameraAccessEnabled(true);
+        }
     }
     #[cfg(target_os = "ios")]
     phone.prepare(&device);
+    // SAFETY: as above.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        session.commitConfiguration();
+    }
 
     let observers = observe(&session, &device, &output);
     // SAFETY: nothing is being configured any more.
     unsafe { session.startRunning() };
+    // A Mac chooses a rate of its own as it starts.
+    #[cfg(target_os = "macos")]
+    // SAFETY: the device is used only here.
+    unsafe {
+        set_frame_rate(&device, options.frame_rate);
+    }
     let session = Arc::new(Session {
         session,
+        #[cfg(target_os = "ios")]
         device,
         _delegate: delegate,
         observers,
+        #[cfg(target_os = "ios")]
+        output: output.clone(),
         #[cfg(target_os = "ios")]
         phone,
     });
@@ -266,7 +289,7 @@ fn open(
         zoom: Some(session.phone.zoom.clone()),
         #[cfg(target_os = "macos")]
         zoom: None,
-        control: control(Open {
+        control: Box::new(Open {
             session: Some(session),
             queue,
         }),
@@ -274,32 +297,33 @@ fn open(
     Ok(Camera::new(opened, output))
 }
 
-fn control(open: Open) -> Box<dyn Fn(Command) + Send + Sync> {
-    Box::new(move |command| {
-        let Some(session) = open.session.clone() else {
+#[cfg(target_os = "ios")]
+impl Control for Open {
+    fn run(&self, command: Command) {
+        let Some(session) = self.session.clone() else {
             return;
         };
-        open.queue
-            .exec_async(move || autoreleasepool(|_| session.run(command)));
-    })
-}
-
-impl Session {
-    #[cfg(target_os = "ios")]
-    fn run(&self, command: Command) {
+        let device = |change: Box<dyn FnOnce(&Session) + Send>| {
+            let session = session.clone();
+            self.queue
+                .exec_async(move || autoreleasepool(|_| change(&session)));
+        };
         match command {
-            Command::Photo(reply) => self.phone.take_photo(reply),
-            Command::Torch(on, reply) => reply.send(ios::set_torch(&self.device, on)),
-            Command::Zoom(factor, reply) => reply.send(self.phone.set_zoom(&self.device, factor)),
+            Command::Photo(reply) => ios::take_photo(session, self.queue.clone(), reply),
+            Command::Torch(on, reply) => device(Box::new(move |session| {
+                reply.send(ios::set_torch(&session.device, on));
+            })),
+            Command::Zoom(factor, reply) => device(Box::new(move |session| {
+                reply.send(session.phone.set_zoom(&session.device, factor));
+            })),
         }
     }
+}
 
+#[cfg(target_os = "macos")]
+impl Control for Open {
     /// Nothing was offered.
-    #[cfg(target_os = "macos")]
-    fn run(&self, command: Command) {
-        let _ = &self.device;
-        drop(command);
-    }
+    fn run(&self, _command: Command) {}
 }
 
 /// The preset whose size is closest to what the app wants. `None` leaves the
@@ -348,7 +372,8 @@ fn pixel_format() -> Retained<NSDictionary<NSString, AnyObject>> {
     NSDictionary::from_retained_objects(&keys[..count], &[format, surface][..count])
 }
 
-/// Only an upper limit: in the dark the camera may take its time.
+/// Only an upper limit: in the dark the camera may take its time. One that is
+/// slower than `frames` goes as fast as it can.
 ///
 /// # Safety
 ///
@@ -362,9 +387,19 @@ unsafe fn set_frame_rate(device: &AVCaptureDevice, frames: u32) {
         let fits = ranges
             .iter()
             .any(|range| range.minFrameRate() <= wanted && wanted <= range.maxFrameRate());
-        if fits && device.lockForConfiguration().is_ok() {
-            device
-                .setActiveVideoMinFrameDuration(CMTime::new(1, i32::try_from(frames).unwrap_or(1)));
+        let duration = if fits {
+            CMTime::new(1, i32::try_from(frames).unwrap_or(1))
+        } else {
+            let fastest = ranges
+                .iter()
+                .max_by(|one, other| one.maxFrameRate().total_cmp(&other.maxFrameRate()));
+            match fastest {
+                Some(range) if range.maxFrameRate() < wanted => range.minFrameDuration(),
+                _ => return,
+            }
+        };
+        if device.lockForConfiguration().is_ok() {
+            device.setActiveVideoMinFrameDuration(duration);
             device.unlockForConfiguration();
         }
     }

@@ -1,12 +1,15 @@
 //! What only the cameras of phones have: several lenses, a light, photos of
 //! the whole sensor, and a user who turns the device.
 
+use super::Session;
 use crate::{Facing, Photo};
+use dispatch2::{DispatchQueue, DispatchRetained};
 use incular_platform::device::{DeviceError, DeviceReply, post_to_ui_thread};
 use incular_video::Rotation;
 use objc2::{
-    AnyThread, DefinedClass as _, MainThreadMarker, Message as _, define_class, msg_send,
-    rc::Retained,
+    AnyThread, DefinedClass as _, MainThreadMarker, Message as _, define_class, exception,
+    msg_send,
+    rc::{Retained, autoreleasepool},
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_av_foundation::{
@@ -21,6 +24,7 @@ use objc2_ui_kit::UIInterfaceOrientation;
 use std::{
     cell::Cell,
     ops::RangeInclusive,
+    panic::AssertUnwindSafe,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU8, Ordering},
@@ -161,63 +165,66 @@ impl Phone {
             }
         })
     }
-
-    pub(super) fn take_photo(&self, reply: DeviceReply<Photo>) {
-        let photos = PhotoOutput(self.photos.clone());
-        let is_built_in = self.facing.is_some();
-        // Only the main thread knows how the user holds the phone.
-        post_to_ui_thread(move || {
-            let photos = photos.into_inner();
-            // SAFETY: a session's output with a connection, and settings that
-            // it allows and that are used once.
-            unsafe {
-                let Some(connection) =
-                    AVMediaTypeVideo.and_then(|video| photos.connectionWithMediaType(video))
-                else {
-                    return reply.send(Err(DeviceError::Unavailable));
-                };
-                if !connection.isActive() {
-                    // The app is in the background.
-                    return reply.send(Err(DeviceError::Unavailable));
-                }
-                // A camera on a cable does not turn with the phone.
-                set_orientation(
-                    &connection,
-                    if is_built_in {
-                        interface_orientation()
-                    } else {
-                        UIInterfaceOrientation::LandscapeRight
-                    },
-                );
-                let settings = match (AVVideoCodecKey, AVVideoCodecTypeJPEG) {
-                    (Some(key), Some(jpeg)) => {
-                        let jpeg: Retained<AnyObject> = jpeg.retain().into_super().into_super();
-                        AVCapturePhotoSettings::photoSettingsWithFormat(Some(
-                            &NSDictionary::from_retained_objects(&[key], &[jpeg]),
-                        ))
-                    }
-                    _ => AVCapturePhotoSettings::photoSettings(),
-                };
-                settings.setMaxPhotoDimensions(photos.maxPhotoDimensions());
-                let taker = PhotoTaker::new(reply);
-                photos.capturePhotoWithSettings_delegate(
-                    &settings,
-                    ProtocolObject::from_ref(&*taker),
-                );
-            }
-        });
-    }
 }
 
-/// Crosses to the main thread, where only it is used then.
-struct PhotoOutput(Retained<AVCapturePhotoOutput>);
+/// Takes a photo on the session's queue, which `session` outlives until the
+/// photo is there.
+pub(super) fn take_photo(
+    session: Arc<Session>,
+    queue: DispatchRetained<DispatchQueue>,
+    reply: DeviceReply<Photo>,
+) {
+    // Only the main thread knows how the user holds the phone.
+    post_to_ui_thread(move || {
+        let orientation = match session.phone.facing {
+            Some(_) => interface_orientation(),
+            // A camera on a cable does not turn with the phone.
+            None => UIInterfaceOrientation::LandscapeRight,
+        };
+        let work = queue.clone();
+        work.exec_async(move || autoreleasepool(|_| capture(session, queue, orientation, reply)));
+    });
+}
 
-// SAFETY: AVFoundation takes photos from any thread.
-unsafe impl Send for PhotoOutput {}
-
-impl PhotoOutput {
-    fn into_inner(self) -> Retained<AVCapturePhotoOutput> {
-        self.0
+fn capture(
+    session: Arc<Session>,
+    queue: DispatchRetained<DispatchQueue>,
+    orientation: UIInterfaceOrientation,
+    reply: DeviceReply<Photo>,
+) {
+    if session.output.is_closed() {
+        // The dropped reply answers that the camera has stopped.
+        return;
+    }
+    let photos = session.phone.photos.clone();
+    // SAFETY: a session's output with a connection, and settings that it
+    // allows and that are used once.
+    unsafe {
+        let connection = AVMediaTypeVideo.and_then(|video| photos.connectionWithMediaType(video));
+        let Some(connection) = connection.filter(|connection| connection.isActive()) else {
+            // The app is in the background.
+            return reply.send(Err(DeviceError::Unavailable));
+        };
+        set_orientation(&connection, orientation);
+        let settings = match (AVVideoCodecKey, AVVideoCodecTypeJPEG) {
+            (Some(key), Some(jpeg)) => {
+                let jpeg: Retained<AnyObject> = jpeg.retain().into_super().into_super();
+                AVCapturePhotoSettings::photoSettingsWithFormat(Some(
+                    &NSDictionary::from_retained_objects(&[key], &[jpeg]),
+                ))
+            }
+            _ => AVCapturePhotoSettings::photoSettings(),
+        };
+        settings.setMaxPhotoDimensions(photos.maxPhotoDimensions());
+        let taker = PhotoTaker::new(reply, session, queue);
+        // The system may have paused the camera since the question above, and
+        // AVFoundation answers that with an exception.
+        let asked = exception::catch(AssertUnwindSafe(|| {
+            photos.capturePhotoWithSettings_delegate(&settings, ProtocolObject::from_ref(&*taker));
+        }));
+        if asked.is_err() {
+            taker.end(Err(DeviceError::Unavailable));
+        }
     }
 }
 
@@ -328,6 +335,8 @@ struct PhotoIvars {
     reply: Cell<Option<DeviceReply<Photo>>>,
     /// The output holds it weakly, so it holds itself until the last call.
     this: Cell<Option<Retained<PhotoTaker>>>,
+    /// Without its session there would be no photo.
+    session: Cell<Option<(Arc<Session>, DispatchRetained<DispatchQueue>)>>,
 }
 
 define_class!(
@@ -365,24 +374,38 @@ define_class!(
             _settings: &AVCaptureResolvedPhotoSettings,
             error: Option<&NSError>,
         ) {
-            self.finish(Err(
+            self.end(Err(
                 error.map_or(DeviceError::Unavailable, super::platform_error)
             ));
-            drop(self.ivars().this.take());
         }
     }
 );
 
 impl PhotoTaker {
-    fn new(reply: DeviceReply<Photo>) -> Retained<Self> {
+    fn new(
+        reply: DeviceReply<Photo>,
+        session: Arc<Session>,
+        queue: DispatchRetained<DispatchQueue>,
+    ) -> Retained<Self> {
         let this = Self::alloc().set_ivars(PhotoIvars {
             reply: Cell::new(Some(reply)),
             this: Cell::new(None),
+            session: Cell::new(Some((session, queue))),
         });
         // SAFETY: `NSObject`'s initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.ivars().this.set(Some(this.clone()));
         this
+    }
+
+    /// No more calls come.
+    fn end(&self, result: Result<Photo, DeviceError>) {
+        self.finish(result);
+        if let Some((session, queue)) = self.ivars().session.take() {
+            // The last to have it turns the camera off, on its queue.
+            queue.exec_async(move || autoreleasepool(|_| drop(session)));
+        }
+        drop(self.ivars().this.take());
     }
 
     /// Only the first answer counts.
