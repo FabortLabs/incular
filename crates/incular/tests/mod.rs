@@ -2,6 +2,8 @@
 //! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
 //! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
 
+#[path = "agents_guide.rs"]
+mod agents_guide;
 #[path = "api_contracts.rs"]
 mod api_contracts;
 #[path = "architecture_contract.rs"]
