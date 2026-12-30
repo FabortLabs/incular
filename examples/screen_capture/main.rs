@@ -69,16 +69,18 @@ fn main() {
 }
 
 fn live(ui: &Ui, capture: &Capture, watch: &Watch, displays: &Displays) -> Widget {
-    let has_ended = watch.state().is_ready() || watch.state().is_error();
+    let end = watch.state();
+    let has_ended = end.is_ready() || end.is_error();
     let (picture, controls): (Widget, Vec<Widget>) = match capture.state() {
         ActionState::Ready(Some(running)) if !has_ended => {
             (running.view().into(), vec![button("Stop", capture, None)])
         }
         state => {
-            let note = match &state {
-                ActionState::Loading => "Choose what to capture".into(),
-                ActionState::Error(error) => explain(error),
-                ActionState::Idle | ActionState::Ready(_) => "Nothing is captured".into(),
+            let note = match (&state, &end) {
+                (ActionState::Loading, _) => "Choose what to capture".into(),
+                (ActionState::Error(error), _)
+                | (ActionState::Ready(Some(_)), ActionState::Error(error)) => explain(error),
+                (ActionState::Idle | ActionState::Ready(_), _) => "Nothing is captured".into(),
             };
             let start = button("Capture", capture, Some(CaptureOptions::new()));
             let mut controls = vec![start];

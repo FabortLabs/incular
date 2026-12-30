@@ -6,7 +6,7 @@ use crate::{
 };
 use incular_platform::{CapabilitySupport, device::DeviceError, permissions::Permission};
 use incular_video::VideoFrame;
-use js_sys::{Function, Object, Promise, Reflect};
+use js_sys::{Array, Function, Object, Promise, Reflect};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -14,7 +14,9 @@ use std::{
 };
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{DomException, HtmlVideoElement, MediaDevices, MediaStream, MediaStreamTrack};
+use web_sys::{
+    Document, DomException, HtmlVideoElement, MediaDevices, MediaStream, MediaStreamTrack,
+};
 
 /// What the page finds in its browser. Browsers on phones have no
 /// `getDisplayMedia`, mostly, and hide it from pages that are not served
@@ -33,6 +35,10 @@ pub(crate) fn capabilities() -> ScreenCaptureCapabilities {
     }
 }
 
+/// `web-sys` has no name for this yet.
+const FRAME_CALLBACK: &str = "requestVideoFrameCallback";
+const VISIBILITY: &str = "visibilitychange";
+
 thread_local! {
     /// The running captures. The app's handles, which may be on any thread as
     /// far as Rust knows, only have their numbers.
@@ -47,7 +53,9 @@ pub(crate) fn answer(request: ScreenCaptureRequest) {
             // Before anything waits: the dialog opens only while the page
             // handles a click.
             match ask(&options) {
-                Ok(chosen) => spawn_local(async move { reply.send(start(chosen).await) }),
+                Ok(chosen) => {
+                    spawn_local(async move { reply.send(start(chosen, &options).await) });
+                }
                 Err(error) => reply.send(Err(error)),
             }
         }
@@ -186,17 +194,34 @@ struct Playing {
     /// Called for each frame.
     on_frame: RefCell<Option<Closure<dyn FnMut()>>>,
     on_end: RefCell<Option<Closure<dyn FnMut()>>>,
+    on_visibility: RefCell<Option<Closure<dyn FnMut()>>>,
+    /// Shows frames while the browser does not tell of them.
+    on_timer: RefCell<Option<Closure<dyn FnMut()>>>,
+    timer: Cell<Option<i32>>,
+    /// Milliseconds between two frames.
+    interval: i32,
+    page: Document,
     _stream: Stream,
 }
 
 impl Drop for Playing {
     fn drop(&mut self) {
+        self.stop_timer();
+        if let Some(listener) = &*self.on_visibility.borrow() {
+            // Fails only for names that no event can have.
+            let _ = self
+                .page
+                .remove_event_listener_with_callback(VISIBILITY, listener.as_ref().unchecked_ref());
+        }
         self.track.set_onended(None);
         self.element.set_src_object(None);
     }
 }
 
-async fn start(chosen: Promise<MediaStream>) -> Result<Option<ScreenCapture>, DeviceError> {
+async fn start(
+    chosen: Promise<MediaStream>,
+    options: &CaptureOptions,
+) -> Result<Option<ScreenCapture>, DeviceError> {
     let stream = match JsFuture::from(chosen).await {
         Ok(stream) => Stream(stream),
         Err(error) => return refusal(&error),
@@ -207,9 +232,14 @@ async fn start(chosen: Promise<MediaStream>) -> Result<Option<ScreenCapture>, De
         .get(0)
         .dyn_into()
         .map_err(|_| DeviceError::Unavailable)?;
-    let element: HtmlVideoElement = web_sys::window()
+    if track.ready_state() == web_sys::MediaStreamTrackState::Ended {
+        // The user stopped it already.
+        return Ok(None);
+    }
+    let page = web_sys::window()
         .and_then(|window| window.document())
-        .ok_or(DeviceError::Unavailable)?
+        .ok_or(DeviceError::Unavailable)?;
+    let element: HtmlVideoElement = page
         .create_element("video")
         .map_err(|error| device_error(&error))?
         .unchecked_into();
@@ -217,15 +247,6 @@ async fn start(chosen: Promise<MediaStream>) -> Result<Option<ScreenCapture>, De
     // Phones would play it in full screen otherwise.
     let _ = element.set_attribute("playsinline", "");
     element.set_src_object(Some(&stream.0));
-    // Plays once there is a first frame, and then the size is known.
-    let plays = element.play().map_err(|error| device_error(&error))?;
-    let played = JsFuture::from(plays).await;
-    if track.ready_state() == web_sys::MediaStreamTrackState::Ended {
-        // The user stopped it already.
-        return Ok(None);
-    }
-    played.map_err(|error| device_error(&error))?;
-
     let output = Output::new();
     let playing = Rc::new(Playing {
         element,
@@ -233,9 +254,15 @@ async fn start(chosen: Promise<MediaStream>) -> Result<Option<ScreenCapture>, De
         output: output.clone(),
         on_frame: RefCell::default(),
         on_end: RefCell::default(),
+        on_visibility: RefCell::default(),
+        on_timer: RefCell::default(),
+        timer: Cell::new(None),
+        interval: i32::try_from(1000 / options.frame_rate).unwrap_or(1).max(1),
+        page,
         _stream: stream,
     });
     playing.listen();
+    playing.play()?;
     let id = NEXT.replace(NEXT.get() + 1);
     RUNNING.with_borrow_mut(|running| running.insert(id, playing));
     Ok(Some(ScreenCapture::new(output, Close(id))))
@@ -263,7 +290,10 @@ impl Playing {
             })
         };
         // The user pressed the browser's button, or closed the window.
-        let on_end: Closure<dyn FnMut()> = on(|playing| playing.output.close());
+        let on_end: Closure<dyn FnMut()> = on(|playing| {
+            playing.stop_timer();
+            playing.output.close();
+        });
         self.track
             .set_onended(Some(on_end.as_ref().unchecked_ref()));
         *self.on_end.borrow_mut() = Some(on_end);
@@ -271,19 +301,65 @@ impl Playing {
             playing.show();
             playing.await_frame();
         }));
-        // On a screen where nothing moves there may be no other.
-        self.show();
+        *self.on_timer.borrow_mut() = Some(on(Self::show));
+        *self.on_visibility.borrow_mut() = Some(on(Self::choose_source));
+        if let Some(listener) = &*self.on_visibility.borrow() {
+            // Fails only for names that no event can have.
+            let _ = self
+                .page
+                .add_event_listener_with_callback(VISIBILITY, listener.as_ref().unchecked_ref());
+        }
+        self.choose_source();
         self.await_frame();
     }
 
-    /// `web-sys` has no name for this yet.
-    fn await_frame(&self) {
-        let request = function(&self.element, "requestVideoFrameCallback");
-        match (request, &*self.on_frame.borrow()) {
-            (Some(request), Some(on_frame)) => {
-                let _ = request.call1(&self.element, on_frame.as_ref());
+    /// Lets the element play. That is done once there is a first picture, which
+    /// a window that is minimized may never have.
+    fn play(self: &Rc<Self>) -> Result<(), DeviceError> {
+        let plays = self.element.play().map_err(|error| device_error(&error))?;
+        let playing = Rc::downgrade(self);
+        spawn_local(async move {
+            let played = JsFuture::from(plays).await;
+            // It also fails when the capture ends first, which changes nothing.
+            if let (Err(error), Some(playing)) = (played, playing.upgrade()) {
+                playing.stop_timer();
+                playing.output.fail(device_error(&error));
             }
-            _ => tracing::warn!("this browser does not tell of a capture's frames"),
+        });
+        Ok(())
+    }
+
+    /// Browsers tell of frames only while they draw the page, and some never
+    /// do. Then a timer looks at the element, which plays on. In a hidden page
+    /// it runs about once a second.
+    fn choose_source(&self) {
+        let tells = function(&self.element, FRAME_CALLBACK).is_some() && !self.page.hidden();
+        if tells || self.output.has_ended() {
+            self.stop_timer();
+        } else if self.timer.get().is_none()
+            && let Some(window) = web_sys::window()
+            && let Some(on_timer) = &*self.on_timer.borrow()
+        {
+            let timer = window.set_interval_with_callback_and_timeout_and_arguments(
+                on_timer.as_ref().unchecked_ref(),
+                self.interval,
+                &Array::new(),
+            );
+            self.timer.set(timer.ok());
+        }
+    }
+
+    fn stop_timer(&self) {
+        if let (Some(timer), Some(window)) = (self.timer.take(), web_sys::window()) {
+            window.clear_interval_with_handle(timer);
+        }
+    }
+
+    fn await_frame(&self) {
+        let request = function(&self.element, FRAME_CALLBACK);
+        if let (Some(request), Some(on_frame)) = (request, &*self.on_frame.borrow()) {
+            // Fails only for something that is no function.
+            let _ = request.call1(&self.element, on_frame.as_ref());
         }
     }
 

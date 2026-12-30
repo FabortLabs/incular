@@ -1,9 +1,13 @@
 //! A screen without a device.
 
 use crate::{
-    CaptureOptions, DisplayInfo, ScreenCapture, ScreenCaptureRequest, fake, output::Output,
+    CaptureOptions, DisplayInfo, ScreenCapture, ScreenCaptureCapabilities, ScreenCaptureRequest,
+    fake, output::Output,
 };
-use incular_platform::device::{DeviceError, FakeHost};
+use incular_platform::{
+    CapabilitySupport::{self, Supported},
+    device::{DeviceError, FakeHost},
+};
 use incular_video::VideoFrame;
 use std::{
     fmt,
@@ -31,10 +35,35 @@ use std::{
 /// ```
 ///
 /// A frame that is shown before the app starts is its first one, which is what
-/// a screenshot takes. Use [`fake`] for a user who closes the dialog.
+/// a screenshot takes. [`capabilities`](crate::capabilities) says that all of
+/// it works, and naming a display if the screen has some. Use [`fake`] for a user who closes the dialog.
 pub struct TestScreen {
     state: Arc<Mutex<State>>,
+    /// What [`capabilities`] said before.
+    outer: Option<ScreenCaptureCapabilities>,
     _host: FakeHost,
+}
+
+/// What the newest test screen can do. The fake host lets one thread at a time
+/// have any.
+static CAPABILITIES: Mutex<Option<ScreenCaptureCapabilities>> = Mutex::new(None);
+
+pub(crate) fn capabilities() -> Option<ScreenCaptureCapabilities> {
+    *CAPABILITIES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn set_capabilities(
+    capabilities: Option<ScreenCaptureCapabilities>,
+) -> Option<ScreenCaptureCapabilities> {
+    let mut known = CAPABILITIES.lock().unwrap_or_else(PoisonError::into_inner);
+    std::mem::replace(&mut *known, capabilities)
+}
+
+impl Drop for TestScreen {
+    fn drop(&mut self) {
+        // Before the host lets another test go on.
+        set_capabilities(self.outer);
+    }
 }
 
 #[derive(Default)]
@@ -76,6 +105,7 @@ impl TestScreen {
     #[must_use]
     pub fn with_displays(displays: impl IntoIterator<Item = DisplayInfo>) -> Self {
         let displays: Vec<_> = displays.into_iter().collect();
+        let has_displays = !displays.is_empty();
         let state = Shared::default();
         let shared = state.clone();
         let host = fake(move |request| match request {
@@ -89,7 +119,19 @@ impl TestScreen {
                 });
             }
         });
-        Self { state, _host: host }
+        // Now it is this test's turn.
+        let outer = set_capabilities(Some(ScreenCaptureCapabilities {
+            start: Supported,
+            other_apps: Supported,
+            system_dialog: Supported,
+            choose_display: CapabilitySupport::from_supported(has_displays),
+            hide_pointer: Supported,
+        }));
+        Self {
+            state,
+            outer,
+            _host: host,
+        }
     }
 
     /// Whether the app captures it.

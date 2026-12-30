@@ -12,8 +12,9 @@ use wasm_bindgen::{JsCast as _, JsValue};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlVideoElement};
 
 pub(crate) enum NativePicture {
-    /// Whatever the element shows when it is drawn or read.
-    Element(HtmlVideoElement),
+    /// Whatever the element shows when it is drawn or read, and the size it had
+    /// when the frame was made.
+    Element(HtmlVideoElement, PhysicalSize),
     Frame(OwnedFrame),
 }
 
@@ -49,7 +50,8 @@ impl VideoFrame {
         let size = PhysicalSize::new(element.video_width(), element.video_height());
         let time = Duration::try_from_secs_f64(element.current_time()).unwrap_or_default();
         (!size.is_zero()).then(|| {
-            Self::new(Picture::Native(NativePicture::Element(element)), size).with_timestamp(time)
+            Self::new(Picture::Native(NativePicture::Element(element, size)), size)
+                .with_timestamp(time)
         })
     }
 
@@ -76,7 +78,7 @@ impl NativePicture {
         _imports: &mut Imports,
     ) -> Result<Opened, GpuTextureError> {
         let source = match self {
-            Self::Element(element) => ExternalImageSource::HTMLVideoElement(element.clone()),
+            Self::Element(element, _) => ExternalImageSource::HTMLVideoElement(element.clone()),
             Self::Frame(frame) => ExternalImageSource::VideoFrame(Clone::clone(&frame.0)),
         };
         let texture = gpu.copy_browser_frame(source, kept)?;
@@ -87,16 +89,23 @@ impl NativePicture {
         })
     }
 
-    /// Browsers show pixels only through a canvas, in RGBA.
+    /// Browsers show pixels only through a canvas, in RGBA. An element may
+    /// have another size by now, and is scaled to that of the frame.
     pub(crate) fn read(&self) -> Result<ReadPlanes, DeviceError> {
         let (width, height) = match self {
-            Self::Element(element) => (element.video_width(), element.video_height()),
+            Self::Element(_, size) => (size.width, size.height),
             Self::Frame(frame) => (frame.0.display_width(), frame.0.display_height()),
         };
         let pixels = with_canvas(width, height, |context| {
             match self {
-                Self::Element(element) => {
-                    context.draw_image_with_html_video_element(element, 0., 0.)?;
+                Self::Element(element, _) => {
+                    context.draw_image_with_html_video_element_and_dw_and_dh(
+                        element,
+                        0.,
+                        0.,
+                        width.into(),
+                        height.into(),
+                    )?;
                 }
                 Self::Frame(frame) => {
                     context.draw_image_with_video_frame(&frame.0, 0., 0.)?;

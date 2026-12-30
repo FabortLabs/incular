@@ -17,17 +17,30 @@ icon: ScreenShare
 
 ```rust
 use incular::prelude::*;
-use incular::reactive::{Action, ActionState};
-use incular::screen_capture;
+use incular::reactive::{Action, ActionState, Effect};
+use incular::screen_capture::{self, ScreenCapture};
 
 fn main() {
     let capture = Action::new(|()| screen_capture::start());
+    // Loads until the capture ends, which the user can do outside of the app.
+    let end = Action::new(|capture: ScreenCapture| capture.stopped());
+    let watcher = Effect::new({
+        let (capture, end) = (capture.clone(), end.clone());
+        move || {
+            if let ActionState::Ready(Some(running)) = capture.state() {
+                _ = end.dispatch(running);
+            }
+        }
+    });
     let app = Application::new(move |_context| {
+        end.mount();
+        watcher.mount();
+        let has_ended = end.state().is_ready() || end.state().is_error();
         let page: Widget = match capture.state() {
-            ActionState::Ready(Some(capture)) => capture.view().into(),
+            ActionState::Ready(Some(capture)) if !has_ended => capture.view().into(),
             ActionState::Loading => Text::new("Choose what to share").into(),
-            // Nothing yet, or the user closed the dialog.
-            ActionState::Idle | ActionState::Ready(None) | ActionState::Error(_) => {
+            // Nothing yet, the user closed the dialog, or the capture has ended.
+            _ => {
                 let start = capture.clone();
                 // Fails only when the window is closing.
                 GestureDetector::new(Text::new("Share the screen"))
@@ -59,7 +72,7 @@ fn main() {
 | `view()` | A widget with the picture and its aspect ratio |
 | `texture()` | The same picture for a `VideoView` of your own |
 | `frames()` | The frames, from the one on screen now, always the newest |
-| `stopped()` | Answers when the capture ends: `Ok` if the user or the app stopped it |
+| `stopped()` | Answers when the capture ends: `Ok` if the user or the app stopped it, `Unavailable` if the display that the app named was unplugged |
 
 Nothing moves on most screens for most of the time, and then there are no new
 frames. A slow reader misses frames instead of piling them up. Let go of each
@@ -149,23 +162,30 @@ pub async fn quick_shot() -> Result<Option<Screenshot>, DeviceError> {
 - **Android** shows a notification for as long as an app captures the screen.
   The service and the permissions for it are in your app's manifest as soon as
   the feature is on, and Google Play asks about them in its console. A string
-  resource named `incular_screen_capture` replaces the notification's text. One
-  capture runs at a time.
+  resource named `incular_screen_capture` replaces the notification's text. From
+  Android 13 on it appears only if the app may show
+  [notifications](/docs/api/platform/permissions); the system's own controls
+  always end a capture. One capture runs at a time.
 - **iPhones** let an app capture only itself, and stop when it leaves the
-  screen. `capabilities().other_apps` says so. A new capture right after the
-  last one ended may answer `Busy` for a moment.
+  screen. `capabilities().other_apps` says so. When the user comes back and the
+  system has ended the capture meanwhile, `stopped()` answers.
 - **macOS** before 12.3 answers `Unsupported`. Before macOS 14 every capture
   needs the permission.
 - **Windows** may draw a yellow border around what is captured. HDR content is
   reduced to 8 bits a color.
 - **Browsers** on phones mostly cannot capture. The others want HTTPS or
-  `localhost`.
+  `localhost`. A frame there is what is captured when it is drawn or read, so
+  read it at once to compare it with a later one. While the user looks at
+  another tab, about one frame a second arrives.
+- **Linux** tells only in the call whether the desktop has a dialog, so
+  `capabilities()` may say `Unknown`.
 - Sound is not captured.
 
 ## Testing
 
 A `TestScreen` is the only screen there is until it is dropped. The test
-decides what is on it.
+decides what is on it, and `capabilities()` says that all of it works. With
+`TestScreen::with_displays` the app may name one of them.
 
 ```rust
 use incular::device::DeviceError;

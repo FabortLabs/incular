@@ -36,7 +36,7 @@ internal class RunningCapture(private val service: CaptureService, val capture: 
             "there is no surface of $width by $height"
         }
         this.surface = surface
-        display = projection.createVirtualDisplay(
+        display = checkNotNull(projection.createVirtualDisplay(
             "incular-screen-capture",
             width,
             height,
@@ -45,7 +45,7 @@ internal class RunningCapture(private val service: CaptureService, val capture: 
             surface,
             null,
             main,
-        )
+        )) { "Android made no virtual display" }
         // Later versions tell the size of what they capture, which may be one app.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             displays.registerDisplayListener(this, main)

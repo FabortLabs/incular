@@ -51,6 +51,11 @@ impl ScreenCapture {
     /// phone. See [`VideoFrame::read`] for their pixels, and let go of each
     /// soon, because the system has only a few buffers.
     ///
+    /// In a browser a frame is not a picture of its own, but what is captured
+    /// when it is drawn or read. Read it at once to compare it with a later one.
+    /// While the user looks at another tab, a browser may send one frame a
+    /// second.
+    ///
     /// Ends with the capture, with an error if it failed. It does not keep the
     /// capture running.
     pub fn frames(&self) -> DeviceEvents<VideoFrame> {
@@ -58,8 +63,12 @@ impl ScreenCapture {
     }
 
     /// Answers when the capture has ended. `Ok` means that the user stopped it
-    /// in the system's own controls, that the captured window was closed, or
-    /// that the app let go of it, which this does not prevent.
+    /// in the system's own controls, that what the user chose is gone, such as a
+    /// window that was closed, or that the app let go of it, which this does
+    /// not prevent. A display that the app named, or that was captured without
+    /// asking, answers
+    /// [`Unavailable`](incular_platform::device::DeviceError::Unavailable) when
+    /// it is unplugged.
     pub fn stopped(&self) -> DeviceFuture<()> {
         self.0.output.stopped()
     }

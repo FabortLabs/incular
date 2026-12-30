@@ -14,11 +14,16 @@ use incular_platform::{
 use incular_video::{Rotation, VideoFrame};
 use objc2_core_foundation::CFString;
 use objc2_core_media::{CMGetAttachment, CMSampleBuffer};
-use objc2_foundation::{NSError, NSNumber};
+use objc2_foundation::{NSError, NSNotification, NSNotificationCenter, NSNumber};
 use objc2_replay_kit::{
     RPRecordingErrorCode, RPSampleBufferType, RPScreenRecorder, RPVideoSampleOrientationKey,
 };
-use std::{cell::Cell, ptr::NonNull, time::Duration};
+use objc2_ui_kit::UIApplicationDidBecomeActiveNotification;
+use std::{
+    cell::{Cell, RefCell},
+    ptr::NonNull,
+    time::Duration,
+};
 
 pub(crate) const fn capabilities() -> ScreenCaptureCapabilities {
     ScreenCaptureCapabilities {
@@ -34,15 +39,37 @@ pub(crate) fn answer(request: ScreenCaptureRequest) {
     match request {
         ScreenCaptureRequest::Start { options, reply } if options.display.is_none() => {
             // The recorder belongs to the main thread.
-            post_to_ui_thread(move || start(&options, reply));
+            post_to_ui_thread(move || start(options, reply));
         }
         request => request.fail(DeviceError::Unsupported),
     }
 }
 
+type Reply = DeviceReply<Option<ScreenCapture>>;
+
+/// The capture between the app and ReplayKit, which has one at a time.
+struct Current {
+    id: u64,
+    output: Output,
+    /// It runs, and `isRecording` says so. Otherwise that tells nothing.
+    is_seen: bool,
+}
+
+/// Of the main thread.
+#[derive(Default)]
+struct State {
+    last_id: u64,
+    /// From the prompt on.
+    current: Option<Current>,
+    /// ReplayKit has yet to finish the last one.
+    is_stopping: bool,
+    /// Starts after that.
+    waiting: Option<(CaptureOptions, Reply)>,
+    is_watched: bool,
+}
+
 thread_local! {
-    /// The app captures, or the user is being asked. Of the main thread.
-    static IS_RUNNING: Cell<bool> = const { Cell::new(false) };
+    static STATE: RefCell<State> = RefCell::default();
 }
 
 /// `None` when the user is the reason.
@@ -68,38 +95,111 @@ fn device_error(error: &NSError) -> Option<DeviceError> {
 }
 
 /// Ends the capture when it is dropped.
-struct Running;
+struct Running(u64);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        post_to_ui_thread(|| {
-            let stopped = RcBlock::new(|_: *mut NSError| {
-                // Only now may the next one start.
-                post_to_ui_thread(|| IS_RUNNING.set(false));
-            });
-            // SAFETY: called on the main thread. An error says that it had
-            // ended, and the block may run on any thread.
-            unsafe { RPScreenRecorder::sharedRecorder().stopCaptureWithHandler(Some(&stopped)) };
-        });
+        let id = self.0;
+        post_to_ui_thread(move || stop(id));
     }
 }
 
-fn start(options: &CaptureOptions, reply: DeviceReply<Option<ScreenCapture>>) {
+/// Stops the capture, unless it is over or another one runs. Main thread.
+fn stop(id: u64) {
+    let is_current = STATE.with_borrow_mut(|state| {
+        let ended = state.current.take_if(|current| current.id == id);
+        state.is_stopping |= ended.is_some();
+        ended.is_some()
+    });
+    if !is_current {
+        return;
+    }
+    let stopped = RcBlock::new(|_: *mut NSError| {
+        post_to_ui_thread(|| {
+            let waiting = STATE.with_borrow_mut(|state| {
+                state.is_stopping = false;
+                state.waiting.take()
+            });
+            if let Some((options, reply)) = waiting {
+                start(options, reply);
+            }
+        });
+    });
+    // SAFETY: called on the main thread. An error says that it had ended, and
+    // the block may run on any thread.
+    unsafe { RPScreenRecorder::sharedRecorder().stopCaptureWithHandler(Some(&stopped)) };
+}
+
+/// Looks after a capture that ReplayKit has ended without a word, when the user
+/// comes back to the app. Main thread.
+fn watch() {
+    if STATE.with_borrow_mut(|state| std::mem::replace(&mut state.is_watched, true)) {
+        return;
+    }
+    let returned = RcBlock::new(|_: NonNull<NSNotification>| {
+        // SAFETY: a plain getter, on the main thread, where the application
+        // posts this.
+        if unsafe { RPScreenRecorder::sharedRecorder().isRecording() } {
+            return;
+        }
+        let ended = STATE.with_borrow(|state| {
+            let current = state.current.as_ref().filter(|current| current.is_seen)?;
+            Some((current.id, current.output.clone()))
+        });
+        if let Some((id, output)) = ended {
+            output.close();
+            stop(id);
+        }
+    });
+    // SAFETY: a constant of UIKit, and a block that takes what the center hands
+    // it. The app listens for as long as it runs.
+    unsafe {
+        let _ = NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(UIApplicationDidBecomeActiveNotification),
+            None,
+            None,
+            &returned,
+        );
+    }
+}
+
+fn start(options: CaptureOptions, reply: Reply) {
+    let reply = STATE.with_borrow_mut(|state| {
+        if !state.is_stopping {
+            return Some((options, reply));
+        }
+        match &state.waiting {
+            Some((_, earlier)) if !earlier.is_abandoned() => reply.send(Err(DeviceError::Busy)),
+            _ => state.waiting = Some((options, reply)),
+        }
+        None
+    });
+    let Some((options, reply)) = reply else {
+        return;
+    };
     // SAFETY: plain getters, on the main thread.
     let (recorder, is_available, is_recording) = unsafe {
         let recorder = RPScreenRecorder::sharedRecorder();
         let (is_available, is_recording) = (recorder.isAvailable(), recorder.isRecording());
         (recorder, is_available, is_recording)
     };
-    if IS_RUNNING.get() || is_recording {
+    if is_recording || STATE.with_borrow(|state| state.current.is_some()) {
         return reply.send(Err(DeviceError::Busy));
     }
     if !is_available {
         return reply.send(Err(DeviceError::Unavailable));
     }
-    IS_RUNNING.set(true);
-
+    watch();
     let output = Output::new();
+    let id = STATE.with_borrow_mut(|state| {
+        state.last_id += 1;
+        state.current = Some(Current {
+            id: state.last_id,
+            output: output.clone(),
+            is_seen: false,
+        });
+        state.last_id
+    });
     let pacer = Pacer::new(output.clone(), options.interval());
     let ends = output.clone();
     let captured = RcBlock::new(
@@ -110,6 +210,7 @@ fn start(options: &CaptureOptions, reply: DeviceReply<Option<ScreenCapture>>) {
                     Some(error) => ends.fail(error),
                     None => ends.close(),
                 }
+                post_to_ui_thread(move || stop(id));
             } else if kind == RPSampleBufferType::Video
                 // SAFETY: without an error the buffer is live through this call.
                 && let Some(frame) = frame(unsafe { sample.as_ref() })
@@ -126,10 +227,15 @@ fn start(options: &CaptureOptions, reply: DeviceReply<Option<ScreenCapture>>) {
         // SAFETY: as above.
         reply.send(match unsafe { error.as_ref() } {
             Some(error) => {
-                post_to_ui_thread(|| IS_RUNNING.set(false));
+                post_to_ui_thread(move || {
+                    STATE.with_borrow_mut(|state| state.current.take_if(|known| known.id == id));
+                });
                 device_error(error).map_or(Ok(None), Err)
             }
-            None => Ok(Some(ScreenCapture::new(output, Running))),
+            None => {
+                post_to_ui_thread(move || see(id));
+                Ok(Some(ScreenCapture::new(output, Running(id))))
+            }
         });
     });
     // SAFETY: called on the main thread. The blocks take what the method says,
@@ -139,6 +245,17 @@ fn start(options: &CaptureOptions, reply: DeviceReply<Option<ScreenCapture>>) {
         recorder.setCameraEnabled(false);
         recorder.startCaptureWithHandler_completionHandler(Some(&captured), Some(&started));
     }
+}
+
+/// Notes whether ReplayKit tells of the capture that has just started.
+fn see(id: u64) {
+    // SAFETY: a plain getter, on the main thread.
+    let is_seen = unsafe { RPScreenRecorder::sharedRecorder().isRecording() };
+    STATE.with_borrow_mut(|state| {
+        if let Some(current) = state.current.as_mut().filter(|current| current.id == id) {
+            current.is_seen = is_seen;
+        }
+    });
 }
 
 fn frame(sample: &CMSampleBuffer) -> Option<VideoFrame> {

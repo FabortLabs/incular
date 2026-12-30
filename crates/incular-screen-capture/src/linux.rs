@@ -16,7 +16,7 @@ mod x11;
 
 use crate::{CaptureOptions, ScreenCapture, ScreenCaptureCapabilities, ScreenCaptureRequest};
 use incular_platform::{
-    CapabilitySupport::{self, Supported, Unknown, Unsupported},
+    CapabilitySupport::{Supported, Unknown, Unsupported},
     device::{DeviceError, DeviceReply, spawn, spawn_blocking},
 };
 use portal::Asked;
@@ -42,12 +42,15 @@ fn session() -> Session {
 }
 
 pub(crate) fn capabilities() -> ScreenCaptureCapabilities {
-    let has_pipewire = CapabilitySupport::from_supported(pipewire::is_installed());
+    // Only a call to the portal tells whether the desktop has one.
+    let portal = if pipewire::is_installed() {
+        Unknown
+    } else {
+        Unsupported
+    };
     let (start, system_dialog, choose_display) = match session() {
-        Session::Wayland => (has_pipewire, has_pipewire, Unsupported),
-        // Only a call to the portal tells whether the desktop has one.
-        Session::X11 if has_pipewire.is_supported() => (Supported, Unknown, Supported),
-        Session::X11 => (Supported, Unsupported, Supported),
+        Session::Wayland => (portal, portal, Unsupported),
+        Session::X11 => (Supported, portal, Supported),
         Session::None => (Unsupported, Unsupported, Unsupported),
     };
     ScreenCaptureCapabilities {

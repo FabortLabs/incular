@@ -118,6 +118,13 @@ fn options_name_a_display() {
     assert_eq!(test.options(), Some(options));
     drop(capture);
     assert_eq!(test.options(), None);
+    let can = || screen_capture::capabilities().choose_display.is_supported();
+    assert!(can());
+    {
+        let _without = TestScreen::new();
+        assert!(!can());
+    }
+    assert!(can());
     let unplugged = screen_capture::start_with(CaptureOptions::new().display("3"));
     assert_eq!(block_on(unplugged), Err(DeviceError::Unavailable));
 }

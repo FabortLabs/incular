@@ -101,6 +101,12 @@ impl Gpu {
         })
     }
 
+    /// Fails when the GPU was reset or taken out.
+    pub(super) fn check(&self) -> Result<()> {
+        // SAFETY: a plain query.
+        unsafe { self.device.GetDeviceRemovedReason() }
+    }
+
     /// The device for Windows.Graphics.Capture.
     pub(super) fn winrt(&self) -> Result<IDirect3DDevice> {
         // SAFETY: a live device.

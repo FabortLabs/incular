@@ -2,7 +2,7 @@
 
 use super::gpu::Gpu;
 use crate::{CaptureOptions, output::Output};
-use incular_platform::PhysicalSize;
+use incular_platform::{PhysicalSize, device::DeviceError};
 use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -29,6 +29,9 @@ use windows::{
 
 /// One that waits for its turn, one that Windows draws, and one to spare.
 const BUFFERS: i32 = 3;
+
+/// How often to ask whether the GPU was reset while nothing moves.
+const LOOK_AFTER: Duration = Duration::from_secs(1);
 
 /// Wakes the thread of a capture.
 #[derive(Default)]
@@ -69,8 +72,8 @@ impl Signal {
         self.lock().is_stopped
     }
 
-    /// Waits for a frame, the end, or a time if there is one.
-    fn wait(&self, until: Option<Instant>) -> Woken {
+    /// Waits for a frame, the end, or a time.
+    fn wait(&self, until: Instant) -> Woken {
         let mut state = self.lock();
         loop {
             if state.is_stopped {
@@ -79,20 +82,12 @@ impl Signal {
             if std::mem::take(&mut state.has_frame) {
                 return Woken::ByFrame;
             }
-            state = match until {
-                Some(until) => {
-                    let left = until.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return Woken::ByTime;
-                    }
-                    let waited = self.changed.wait_timeout(state, left);
-                    waited.unwrap_or_else(PoisonError::into_inner).0
-                }
-                None => {
-                    let waited = self.changed.wait(state);
-                    waited.unwrap_or_else(PoisonError::into_inner)
-                }
-            };
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Woken::ByTime;
+            }
+            let waited = self.changed.wait_timeout(state, left);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
     }
 }
@@ -241,8 +236,13 @@ impl Recorder {
     ) -> Result<Self> {
         // The window was closed, or the display unplugged.
         let (closed, ended) = (output.clone(), signal.clone());
+        let is_named = options.display.is_some();
         item.Closed(&TypedEventHandler::new(move |_, _| {
-            closed.close();
+            if is_named {
+                closed.fail(DeviceError::Unavailable);
+            } else {
+                closed.close();
+            }
             ended.stop();
             Ok(())
         }))?;
@@ -280,14 +280,20 @@ impl Recorder {
         // last of a movement.
         let mut waiting: Option<Direct3D11CaptureFrame> = None;
         loop {
-            match self.signal.wait(waiting.is_some().then_some(next)) {
+            // With nothing to show, it only looks after the GPU: a lost one may
+            // send no more frames.
+            let until = match waiting {
+                Some(_) => next,
+                None => Instant::now() + LOOK_AFTER,
+            };
+            match self.signal.wait(until) {
                 Woken::ToStop => return Ok(()),
                 Woken::ByFrame => {
                     if let Some(newest) = self.session.take()? {
                         release(waiting.replace(newest));
                     }
                 }
-                Woken::ByTime => {}
+                Woken::ByTime => self.session.gpu.check()?,
             }
             let now = Instant::now();
             if now < next {

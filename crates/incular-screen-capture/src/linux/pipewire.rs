@@ -843,9 +843,7 @@ fn frame(
             extra::<u32>(buffer, meta::TRANSFORM),
         )
     };
-    // An empty one says that only the pointer moved.
-    if chunk.size == 0
-        || chunk.flags & CORRUPTED != 0
+    if chunk.flags & CORRUPTED != 0
         || header.is_some_and(|header| header.flags & HEADER_CORRUPTED != 0)
     {
         return None;
@@ -860,6 +858,9 @@ fn frame(
     let mut state = shared.state.borrow_mut();
     let known = state.buffers.iter_mut().find(|known| known.id == loan.id)?;
     let frame = match &mut known.memory {
+        // It says that only the pointer moved. For memory of the GPU the size
+        // means nothing, and may always be 0.
+        Memory::Shared(_) if chunk.size == 0 => return None,
         Memory::Shared(memory) => {
             let pixels = Pixels {
                 memory: memory.clone(),

@@ -23,6 +23,7 @@ use objc2::{
     runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_app_kit::NSScreen;
+use objc2_core_graphics::kCGColorSpaceSRGB;
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString};
 use sck::{
@@ -378,6 +379,9 @@ impl Settings {
             configuration.setWidth(size.width as usize);
             configuration.setHeight(size.height as usize);
             configuration.setPixelFormat(sck::BGRA);
+            // Otherwise the colors are those of the display, and look dull
+            // wherever a picture without a profile is shown.
+            configuration.setColorSpaceName(kCGColorSpaceSRGB);
             configuration.setShowsCursor(self.has_pointer);
             configuration.setQueueDepth(BUFFERS);
             let rate = i32::try_from(self.frame_rate).unwrap_or(i32::MAX);

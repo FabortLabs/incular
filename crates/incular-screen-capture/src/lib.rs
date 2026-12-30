@@ -77,10 +77,12 @@ pub struct ScreenCaptureCapabilities {
     pub hide_pointer: CapabilitySupport,
 }
 
-/// What this platform can do. Asks neither the device nor the user.
+/// What this platform can do. Asks neither the device nor the user, so
+/// [`Unknown`](CapabilitySupport::Unknown) means that only a try tells: a Linux
+/// desktop may lack the dialog. A [`TestScreen`] answers for itself.
 #[must_use]
 pub fn capabilities() -> ScreenCaptureCapabilities {
-    system::capabilities()
+    test_screen::capabilities().unwrap_or_else(system::capabilities)
 }
 
 /// The displays that [`CaptureOptions::display`] takes, the main one first.
@@ -120,6 +122,9 @@ pub fn screenshot_with(options: CaptureOptions) -> DeviceFuture<Option<Screensho
         let Some(capture) = start.await? else {
             return Ok(None);
         };
+        // The dialog that has just closed may still fade out.
+        #[cfg(target_os = "android")]
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         // The user may stop it before the first frame.
         let Some(frame) = capture.frames().try_next().await? else {
             return Ok(None);

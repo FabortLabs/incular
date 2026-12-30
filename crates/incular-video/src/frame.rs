@@ -4,7 +4,10 @@ use crate::{
     native::{Imports, NativePicture},
     pixels::{FramePixels, FramePlanes, InvalidFrame, PixelLayout, Tight},
 };
-use incular_platform::{PhysicalSize, device::DeviceFuture};
+use incular_platform::{
+    PhysicalSize,
+    device::{DeviceError, DeviceFuture},
+};
 use incular_wgpu::{GpuDevice, GpuTexture, GpuTextureError, RgbLayout, YuvColor, YuvPlane};
 use std::{fmt, sync::Arc, time::Duration};
 
@@ -239,12 +242,20 @@ impl VideoFrame {
     /// copy and convert them. A frame that only the GPU can read answers
     /// [`Unsupported`](incular_platform::device::DeviceError::Unsupported).
     pub fn read(&self) -> DeviceFuture<FramePixels> {
-        let seen = |planes| FramePixels::new(planes, self);
         DeviceFuture::ready(match &*self.picture {
             Picture::Memory { layout, .. } => {
                 Ok(FramePixels::shared(*layout, self.picture.clone(), self))
             }
-            Picture::Native(native) => native.read().map(seen),
+            Picture::Native(native) => native.read().and_then(|read| {
+                // Whoever reads the pixels relies on it.
+                match read.layout.check(self.stored, &*read.planes) {
+                    Ok(()) => Ok(FramePixels::new(read, self)),
+                    Err(error) => Err(DeviceError::Platform {
+                        code: 0,
+                        message: error.to_string(),
+                    }),
+                }
+            }),
         })
     }
 

@@ -50,6 +50,9 @@ class Page:
         self.chrome = chrome
         target = chrome.call("Target.createTarget", {"url": url})["targetId"]
         self.session = chrome.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        # All of the example is in view, so that a click finds each button.
+        chrome.call("Emulation.setDeviceMetricsOverride",
+                    {"width": 1024, "height": 1400, "deviceScaleFactor": 1, "mobile": False}, session=self.session)
 
     def evaluate(self, expression):
         answer = self.chrome.call("Runtime.evaluate", {"expression": expression, "returnByValue": True},

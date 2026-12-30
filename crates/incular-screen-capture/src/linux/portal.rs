@@ -47,13 +47,18 @@ pub(super) async fn start(options: &CaptureOptions) -> Asked {
     };
     let answer = capture(&portal, sources, options).await;
     let answer = match answer {
-        Ok(Ok((output, stream))) => Ok(Some(watch(portal, output, stream))),
+        Ok(Ok((output, stream))) => {
+            return Asked::Answered(Ok(Some(watch(portal, output, stream))));
+        }
         Ok(Err(error)) => Err(error),
         Err(
             Error::Response(ResponseError::Cancelled) | Error::Portal(PortalError::Cancelled(_)),
         ) => Ok(None),
         Err(error) => Err(platform_error(&error)),
     };
+    // Or the desktop would say that the screen is shared. An error says that it
+    // has ended already.
+    let _ = portal.1.close().await;
     Asked::Answered(answer)
 }
 

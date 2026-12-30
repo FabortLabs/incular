@@ -17,7 +17,7 @@ use objc2::{
     rc::{Allocated, Retained},
     runtime::{AnyClass, NSObject, NSObjectProtocol, ProtocolObject},
 };
-use objc2_core_foundation::CGRect;
+use objc2_core_foundation::{CFString, CGRect};
 use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_foundation::{NSArray, NSError, NSInteger, NSString, NSUInteger};
 use std::{ffi::CStr, sync::OnceLock};
@@ -197,6 +197,10 @@ impl SCStreamConfiguration {
         #[unsafe(method(setPixelFormat:))]
         #[unsafe(method_family = none)]
         pub(super) unsafe fn setPixelFormat(&self, pixel_format: u32);
+
+        #[unsafe(method(setColorSpaceName:))]
+        #[unsafe(method_family = none)]
+        pub(super) unsafe fn setColorSpaceName(&self, color_space_name: &CFString);
 
         #[unsafe(method(setShowsCursor:))]
         #[unsafe(method_family = none)]
