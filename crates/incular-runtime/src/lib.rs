@@ -55,6 +55,8 @@ mod simulation;
 mod store;
 mod system_assets;
 mod ui_cache;
+#[doc(hidden)]
+pub use incular_animation::frame_request_count;
 pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
 pub use ui_cache::UiCacheUsage;

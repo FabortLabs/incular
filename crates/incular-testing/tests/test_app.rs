@@ -9,7 +9,9 @@ use incular_runtime::{BuildContext, Signal};
 use incular_testing::{PictureCheck, TestApp};
 use incular_text::TextEditingController;
 use incular_widgets::{
-    AnimatedOpacity, ColoredBox, Column, EditableText, Image, Listener, SizedBox, Text, Widget,
+    AnimatedBuilder, AnimatedOpacity, AnimationController, Builder, ColoredBox, Column,
+    EditableText, Image, Listener, MediaQuery, OverlayPortal, OverlayPortalController, SizedBox,
+    Text, Widget,
 };
 use std::{
     cell::Cell,
@@ -200,6 +202,66 @@ fn an_app_without_a_size_grows_with_its_content() {
 }
 
 #[test]
+fn an_app_that_follows_the_window_does_not_shrink_with_it() {
+    let height = Signal::new(20.);
+    let state = height.clone();
+    let mut app = TestApp::new(move |_| {
+        let height = state.get();
+        Builder::new(move |cx| {
+            let width = MediaQuery::size_of(cx).width * 0.5;
+            SizedBox::new().width(width).height(height).into()
+        })
+        .into()
+    });
+    assert_eq!(picture_size(&mut app), (400, 20));
+    app.settle();
+    assert!(!app.shows("Anything"));
+    assert_eq!(picture_size(&mut app), (400, 20));
+    height.set(30.);
+    assert_eq!(picture_size(&mut app), (400, 30));
+}
+
+#[test]
+fn an_overlay_that_the_test_opens_shows() {
+    let menu = OverlayPortalController::new();
+    let controller = menu.clone();
+    let mut app = TestApp::new(move |_| {
+        OverlayPortal::new(Text::new("Menu"))
+            .controller(controller.clone())
+            .overlay_child(Text::new("Copy"))
+            .into()
+    })
+    .size(300., 200.);
+    let closed = app.picture();
+    menu.show();
+    assert_ne!(app.picture().pixels(), closed.pixels());
+    assert!(app.shows("Copy"));
+}
+
+#[test]
+fn a_repeating_controller_stays_where_it_is() {
+    let controller = AnimationController::new(Duration::from_millis(700));
+    let state = controller.clone();
+    let mut app = TestApp::new(move |_| {
+        let value = state.clone();
+        AnimatedBuilder::new(state.clone(), move |_, _| {
+            let bar = ColoredBox::new(Color::rgba(200, 30, 30, 255), SizedBox::shrink());
+            SizedBox::from_size(incular_core::Size::new(100. * value.value(), 20.))
+                .child(bar)
+                .into()
+        })
+        .into()
+    })
+    .size(100., 20.);
+    app.with_application(|_| controller.repeat_forever(time::now(), false));
+    let started = Instant::now();
+    let first = app.picture();
+    assert!(!app.shows("Anything"));
+    assert_eq!(app.picture().pixels(), first.pixels());
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
 fn an_image_file_loads_before_the_app_is_measured() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("image.png");
@@ -287,6 +349,11 @@ fn a_character_that_left_the_screen_is_forgiven() {
     app.settle();
     text.set("Han");
     app.picture();
+    // Found while the test looks for it, not when it draws.
+    app.advance(Duration::from_millis(20));
+    text.set("字");
+    assert!(app.shows("字"));
+    assert!(message(|| drop(app.picture())).contains('字'));
 }
 
 #[test]

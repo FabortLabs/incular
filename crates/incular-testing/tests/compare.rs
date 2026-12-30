@@ -92,6 +92,12 @@ fn a_thin_line_of_another_color_does_not_match() {
     for (before, after) in [
         ([24, 26, 31], [90, 90, 90]),
         ([43, 98, 227], [110, 60, 200]),
+        // Neighbors: gray and lighter gray, gray and a pale blue, blue and
+        // indigo, green and teal.
+        ([212, 212, 212], [229, 229, 229]),
+        ([209, 213, 219], [191, 219, 254]),
+        ([37, 99, 235], [79, 70, 229]),
+        ([22, 163, 74], [13, 148, 136]),
     ] {
         assert!(!tolerance.compare(&border(before), &border(after)).matches);
     }

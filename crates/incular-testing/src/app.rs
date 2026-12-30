@@ -17,7 +17,7 @@ use incular_runtime::{
 use incular_wgpu::{GlyphHinting, WgpuRenderer};
 use incular_widgets::{Directionality, Widget};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{Arc, Condvar, Mutex, PoisonError},
@@ -40,6 +40,8 @@ const LONGEST_ANIMATION: Duration = Duration::from_secs(5);
 /// never end.
 const LONGEST_JOB: Duration = Duration::from_secs(30);
 const LONGEST_TASK: Duration = Duration::from_secs(1);
+/// How many frames in a row may each bring a change without any time passing.
+const LONGEST_CHAIN: u32 = 20;
 
 /// An application that runs inside a test: no window, no event loop, and
 /// time that passes only when the test says so.
@@ -61,8 +63,8 @@ const LONGEST_TASK: Duration = Duration::from_secs(1);
 /// to their end and images load. After [`advance`](Self::advance) it stays at
 /// that moment until the next action.
 ///
-/// Each app has its own clock, fonts and platform, so a test may use several
-/// in turn.
+/// Each app has its own clock and platform, so a test may use several in turn.
+/// A [`font`](Self::font) is there for all of them.
 pub struct TestApp {
     build: Option<Build>,
     app: Option<Application>,
@@ -85,6 +87,11 @@ pub struct TestApp {
     held: bool,
     /// The work that was left when the app settled. `None` after a change.
     settled: Option<(usize, usize)>,
+    /// Frames that the test's own calls had asked for when it last used an app,
+    /// such as opening an overlay. They change no signal.
+    asked: u64,
+    /// The size of the content when the window was last fitted to it.
+    natural: Option<Size>,
     wake: Arc<Wake>,
     now: Instant,
     /// While the app runs.
@@ -118,20 +125,34 @@ impl TestApp {
             missing_glyphs: BTreeMap::new(),
             held: false,
             settled: None,
+            asked: 0,
+            natural: None,
             wake: Arc::default(),
             now: time::now(),
             inside: None,
         }
     }
 
-    /// Runs `act` with this app's clock, fonts and platform on the thread, and
+    /// Runs `act` with this app's clock and platform on the thread, and
     /// puts back what was there.
     fn inside<R>(&mut self, act: impl FnOnce(&mut Self) -> R) -> R {
         if self.inside.is_some() {
             return act(self);
         }
+        let asked = Inside::asked_outside();
+        if asked != self.asked {
+            self.asked = asked;
+            self.settled = None;
+        }
         self.inside = Some(Inside::enter(self.platform, self.now));
-        let result = catch_unwind(AssertUnwindSafe(|| act(self)));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let result = act(self);
+            if self.app.is_some() {
+                // The next app on this thread forgets them.
+                self.collect_missing_glyphs();
+            }
+            result
+        }));
         self.now = time::now();
         self.inside = None;
         result.unwrap_or_else(|panic| resume_unwind(panic))
@@ -231,7 +252,8 @@ impl TestApp {
     }
 
     /// Adds a TrueType or OpenType font, for [`include_bytes!`] data. It
-    /// draws the text that names its family, and every character Inter lacks.
+    /// draws the text that names its family, and every character Inter lacks,
+    /// in every app of this test from now on.
     #[must_use]
     pub fn font(self, bytes: &'static [u8]) -> Self {
         register_font(bytes);
@@ -409,11 +431,16 @@ impl TestApp {
         let started = Instant::now();
         let (tasks_until, jobs_until) = (started + LONGEST_TASK, started + LONGEST_JOB);
         let mut end = time::now() + LONGEST_ANIMATION;
+        let mut idle_turns = 0;
         loop {
             self.frame();
             // First, so that a spinner does not turn for as long as the work
             // that it stands for takes.
-            if self.wait_for_work(tasks_until, jobs_until) {
+            let is_idle = self.pending_work() == (0, 0);
+            idle_turns = if is_idle { idle_turns + 1 } else { 0 };
+            // A ticker that tells its listeners in every frame would go on for
+            // ever while no time passes.
+            if idle_turns <= LONGEST_CHAIN && self.wait_for_work(tasks_until, jobs_until) {
                 end = time::now() + LONGEST_ANIMATION;
                 continue;
             }
@@ -427,6 +454,9 @@ impl TestApp {
                 break;
             }
         }
+        // An endless animation told its listeners in the last frame too. That
+        // is no change.
+        self.wake.wait(Duration::ZERO);
         self.held = false;
         self.settled = Some(self.pending_work());
     }
@@ -553,14 +583,29 @@ impl TestApp {
             .runtime(|runtime| runtime.tree().root_layout_size())
             .unwrap_or_default();
         let natural = Size::new(natural.width.ceil(), natural.height.ceil());
-        if natural == self.window_size {
+        let before = self.natural.replace(natural);
+        // Content that follows the window would shrink with it for ever. So only
+        // a side that changed by itself changes the window.
+        let mut size = self.window_size;
+        if before.is_none_or(|before| before.width != natural.width) {
+            size.width = natural.width;
+        }
+        if before.is_none_or(|before| before.height != natural.height) {
+            size.height = natural.height;
+        }
+        if size == self.window_size {
             return false;
         }
-        self.window_size = natural;
+        self.window_size = size;
         let held = self.held;
         self.environment_changed();
         self.held = held;
         self.frame();
+        // How the content took that.
+        let natural = self
+            .runtime(|runtime| runtime.tree().root_layout_size())
+            .unwrap_or_default();
+        self.natural = Some(Size::new(natural.width.ceil(), natural.height.ceil()));
         true
     }
 
@@ -613,6 +658,10 @@ impl TestApp {
         app.note_presented(window, drawn.is_some());
         // No desktop is there to carry these out.
         drop(app.take_native_window_commands());
+        self.collect_missing_glyphs();
+    }
+
+    fn collect_missing_glyphs(&mut self) {
         let missing = incular_text::take_missing_characters();
         if !missing.is_empty() {
             let labels = self.labels();
@@ -833,14 +882,26 @@ struct Inside {
     clock: ManualClock,
     system_fonts: bool,
     platform: Option<TargetPlatform>,
+    asked: u64,
+}
+
+thread_local! {
+    /// Frames that were asked for while an app ran, which are its own affair.
+    static ASKED_INSIDE: Cell<u64> = const { Cell::new(0) };
 }
 
 impl Inside {
+    /// How many frames the tests of this thread asked for from outside.
+    fn asked_outside() -> u64 {
+        incular_runtime::frame_request_count() - ASKED_INSIDE.get()
+    }
+
     fn enter(platform: TargetPlatform, now: Instant) -> Self {
         let inside = Self {
             clock: ManualClock::at(now),
             system_fonts: incular_text::set_system_fonts_enabled(false),
             platform: TargetPlatform::debug_default_override(),
+            asked: Self::asked_outside(),
         };
         TargetPlatform::set_debug_default_override(Some(platform));
         register_font(incular_assets::INTER);
@@ -854,6 +915,7 @@ impl Drop for Inside {
     fn drop(&mut self) {
         incular_text::set_system_fonts_enabled(self.system_fonts);
         TargetPlatform::set_debug_default_override(self.platform);
+        ASKED_INSIDE.set(incular_runtime::frame_request_count() - self.asked);
     }
 }
 

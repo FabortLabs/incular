@@ -14,8 +14,9 @@ pub struct Tolerance {
     /// against white. Differences count as much as people see them.
     pub color: f32,
     /// How far a pixel on an edge may be off besides, as a share of the
-    /// contrast around it. Only the first 0.3 of the contrast count, because
-    /// small text is all edge, and must not take another color unnoticed.
+    /// contrast around it. Small text is all edge, so this is also how far it
+    /// may change its color unnoticed. A few pixels where a faint shadow or
+    /// blur turns a corner may be off by more.
     pub edge: f32,
     /// How many pixels may be off by more than that, as a share of the
     /// picture.
@@ -37,7 +38,7 @@ impl Default for Tolerance {
     fn default() -> Self {
         Self {
             color: 0.02,
-            edge: 0.35,
+            edge: 0.1,
             pixels: 0.,
         }
     }
@@ -77,18 +78,38 @@ impl Tolerance {
         if expected.pixels() == actual.pixels() {
             return found;
         }
+        let columns = width.div_ceil(CELL);
+        // Pixels in each cell that match only as part of a soft corner.
+        let mut soft: Vec<Vec<usize>> = vec![Vec::new(); columns * height.div_ceil(CELL)];
         for y in 0..height {
             for x in 0..width {
                 let off = difference(color(expected, x, y), color(actual, x, y));
                 found.largest_difference = found.largest_difference.max(off);
-                let contrast = || contrast(expected, x, y).max(contrast(actual, x, y));
-                if off > self.color && off > self.color + self.edge * contrast().min(MOST_CONTRAST)
-                {
-                    found.changed[y * width + x] = true;
-                    found.changed_pixels += 1;
+                if off <= self.color {
+                    continue;
+                }
+                let contrast = contrast(expected, x, y).max(contrast(actual, x, y));
+                let edge = self.edge * contrast;
+                if off <= self.color + edge {
+                    continue;
+                }
+                let index = y * width + x;
+                if contrast <= SOFT_CONTRAST && off <= self.color + edge * SOFT_CORNER {
+                    soft[y / CELL * columns + x / CELL].push(index);
+                } else {
+                    found.changed[index] = true;
                 }
             }
         }
+        // More than a corner has is a line or text of another color.
+        for index in soft
+            .into_iter()
+            .filter(|pixels| pixels.len() > SOFT_PIXELS)
+            .flatten()
+        {
+            found.changed[index] = true;
+        }
+        found.changed_pixels = found.changed.iter().filter(|changed| **changed).count();
         found.matches =
             found.changed_pixels as f64 <= f64::from(self.pixels) * (width * height) as f64;
         if !found.matches {
@@ -98,8 +119,13 @@ impl Tolerance {
     }
 }
 
-/// See [`Tolerance::edge`].
-const MOST_CONTRAST: f32 = 0.3;
+/// Changes are looked at in squares of this many pixels.
+const CELL: usize = 8;
+/// Where a blurred corner turns, Windows' renderer differs from Mesa's by up to
+/// 30% of the contrast, in six pixels of a cell. The contrast there is 0.17.
+const SOFT_CORNER: f32 = 3.5;
+const SOFT_CONTRAST: f32 = 0.2;
+const SOFT_PIXELS: usize = 6;
 
 /// Red, green and blue times alpha, then alpha, from 0 to 1.
 type Pixel = [f32; 4];
@@ -138,7 +164,6 @@ fn contrast(picture: &Screenshot, x: usize, y: usize) -> f32 {
 /// Boxes around the changed pixels. Changes less than a few pixels apart,
 /// such as the letters of a word, share one.
 fn areas(changed: &[bool], width: usize, height: usize) -> Vec<Rect> {
-    const CELL: usize = 8;
     let (columns, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
     // Left, top, right and bottom of the changed pixels in each cell.
     let mut cells: Vec<Option<[usize; 4]>> = vec![None; columns * rows];

@@ -72,7 +72,8 @@ animation that never ends, such as a spinner, runs for five seconds of the
 app's time after the last change and is always at the same point. Work on other
 threads has 30 seconds of real time to end, and async tasks one second.
 
-A test may use several apps: each has its own clock, fonts and platform. On
+A test may use several apps: each has its own clock and platform, and all of
+them have the fonts that one added. On
 Android and iOS a tap is a finger's, so nothing is hovered.
 
 ## Picture tests
