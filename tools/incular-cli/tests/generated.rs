@@ -106,6 +106,7 @@ fn gradle_project_uses_the_config() {
 fn gradle_project_without_the_verifier_has_no_extra_repository() {
     let files = gradle(&config(APP), &BTreeSet::new()).files();
     let app = file(&files, "app/build.gradle.kts");
+    assert!(app.contains("assets.srcDirs(\"assets\")"), "{app}");
     assert!(!app.contains("dependencies"), "{app}");
     assert!(!file(&files, "settings.gradle.kts").contains("maven {"));
 }

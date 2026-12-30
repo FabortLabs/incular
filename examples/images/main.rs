@@ -79,10 +79,17 @@ fn main() {
 fn balloon(ui: &Ui) -> Widget {
     let picture = ProviderImage::new(AssetImage::new(asset!("assets/balloon.png")))
         .semantic_label("A hot-air balloon");
-    let title = TextStyle::new().font_family("Poster").font_size(28.0);
+    let title = TextStyle::new()
+        .font_family("Poster")
+        .font_size(24.0)
+        .color(ui.colors.on_surface);
     Row::new([
-        SizedBox::new(96.0, 96.0).child(picture).into(),
-        Widget::from(Text::new("Up, up and away").style(title.color(ui.colors.on_surface))),
+        SizedBox::new()
+            .width(96.0)
+            .height(96.0)
+            .child(picture)
+            .into(),
+        Widget::from(Expanded::new(Text::new("Up, up and away").style(title))),
     ])
     .spacing(16.0)
     .into()

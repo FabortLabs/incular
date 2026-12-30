@@ -12,7 +12,10 @@ fn a_file_is_found_by_its_exact_name() {
     assert_eq!(problem("src/lib.rs"), None);
     assert_eq!(problem("README.md"), None);
     let wrong_case = problem("src/Lib.rs").expect("names are case-sensitive");
-    assert!(wrong_case.contains("did you mean \"src/lib.rs\"?"), "{wrong_case}");
+    assert!(
+        wrong_case.contains("did you mean \"src/lib.rs\"?"),
+        "{wrong_case}"
+    );
 }
 
 #[test]
@@ -21,15 +24,28 @@ fn a_wrong_name_says_what_is_there() {
     assert!(typo.contains("no \"asett.rs\" in src"), "{typo}");
     assert!(typo.contains("did you mean \"src/asset.rs\"?"), "{typo}");
     let directory = problem("srcs/lib.rs").expect("no such directory");
-    assert!(directory.contains("did you mean \"src/lib.rs\"?"), "{directory}");
+    assert!(
+        directory.contains("did you mean \"src/lib.rs\"?"),
+        "{directory}"
+    );
     let unlike = problem("src/photograph.webp").expect("no such file");
     assert!(!unlike.contains("did you mean"), "{unlike}");
-    assert!(problem("src").expect("not a file").contains("is a directory"));
+    assert!(
+        problem("src")
+            .expect("not a file")
+            .contains("is a directory")
+    );
 }
 
 #[test]
 fn a_path_stays_inside_the_app() {
-    for key in ["../Cargo.toml", "/etc/hosts", "src//lib.rs", "src\\lib.rs", ""] {
+    for key in [
+        "../Cargo.toml",
+        "/etc/hosts",
+        "src//lib.rs",
+        "src\\lib.rs",
+        "",
+    ] {
         let problem = problem(key).unwrap_or_else(|| panic!("{key:?} was accepted"));
         assert!(problem.contains("relative to Cargo.toml"), "{problem}");
     }

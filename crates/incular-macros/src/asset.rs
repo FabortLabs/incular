@@ -69,7 +69,11 @@ fn has_variant(directory: &Path, names: &[String], name: &str) -> bool {
                 .strip_suffix('x')
                 .is_some_and(|ratio| ratio.parse::<f64>().is_ok())
         })
-        .any(|ratio| names_in(&directory.join(ratio)).iter().any(|other| other == name))
+        .any(|ratio| {
+            names_in(&directory.join(ratio))
+                .iter()
+                .any(|other| other == name)
+        })
 }
 
 /// The name `wanted` was most likely meant to be.

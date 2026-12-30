@@ -2,12 +2,16 @@
 
 An app built with [Incular](https://github.com/FabortLabs/incular), a retained
 Rust UI framework. Widgets and layout follow Flutter's names and rules; the
-code is plain Rust, with no macros and no `StatefulWidget`.
+code is plain Rust, with hardly a macro and no `StatefulWidget`.
 
 ## Layout
 
 - `src/main.rs`: creates the state, builds the `Application`, calls `incular::run`.
 - `Incular.toml`: app name, id, version, Android and iOS settings.
+- `assets/`: pictures, fonts and data; all of it ships with the app. Show one with
+  `ProviderImage::new(AssetImage::new(asset!("assets/logo.png")))`, `2.0x/logo.png`
+  beside it for dense screens. A font also needs a line under `[fonts]` in
+  `Incular.toml`: `Inter = "assets/fonts/Inter.ttf"`.
 - `src/ui/`: components copied in by `cargo incular add`; edit them freely.
 - `target/incular/`: generated native projects. Never edit; change `Incular.toml`.
 
