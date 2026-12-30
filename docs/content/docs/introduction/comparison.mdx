@@ -18,7 +18,7 @@ will feel familiar), but Incular is **not a binding and shares no code**:
 | Android and iOS | Supported | Experimental, through [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli) |
 | Installers | A folder of files | Signed MSIX, DMG, AppImage and Flatpak from [`cargo incular package`](/docs/api/platform/packaging) |
 | Updates | A package per system, or your own | [`incular::updates`](/docs/api/platform/updates): signed, on Windows, macOS and Linux, and back to the old version when a new one fails |
-| State | `StatefulWidget`/Riverpod/Bloc | Reactive [`Signal`](/docs/api/state/signal), [`Memo`](/docs/api/state/memo), and [`Effect`](/docs/api/state/effect) |
+| State | `StatefulWidget`/Riverpod/Bloc | Reactive [`Signal`](/docs/api/state/signal), [`Store`](/docs/api/state/store), [`Memo`](/docs/api/state/memo), and [`Effect`](/docs/api/state/effect) |
 | Interop | Platform channels | Direct Rust crates, Tokio tasks |
 
 If you know Flutter layout (constraints down, sizes up), that knowledge

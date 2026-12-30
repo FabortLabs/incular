@@ -292,6 +292,7 @@
         "incular-layout",
         "incular-linux",
         "incular-macos",
+        "incular-macros",
         "incular-material",
         "incular-navigation",
         "incular-platform",
@@ -545,6 +546,15 @@
       ],
       "path": "crates/incular-macos",
       "evidence": "crates/incular-macos/README.md"
+    },
+    {
+      "name": "incular-macros",
+      "default_api_class": "application",
+      "owner": "Derive macros that expand to the facade's public API.",
+      "support": "Available; applications use the derives through `incular`.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-macros",
+      "evidence": "crates/incular-macros/README.md"
     },
     {
       "name": "incular-material",
