@@ -79,6 +79,8 @@ pub mod reactive {
     };
 }
 
+pub use incular_macros::translations;
+
 /// Opts a public, zero-argument widget factory into native preview discovery.
 ///
 /// Place this at module scope in a Cargo library's public module tree.

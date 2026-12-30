@@ -65,6 +65,7 @@ incular-config = { path = "crates/incular-config", version = "0.1.6" }
 incular-controls = { path = "crates/incular-controls", version = "0.1.6" }
 incular-gestures = { path = "crates/incular-gestures", version = "0.1.6" }
 incular-layout = { path = "crates/incular-layout", version = "0.1.6" }
+incular-messages = { path = "crates/incular-messages", version = "0.1.6" }
 incular-macros = { path = "crates/incular-macros", version = "0.1.6" }
 incular-navigation = { path = "crates/incular-navigation", version = "0.1.6" }
 incular-scroll = { path = "crates/incular-scroll", version = "0.1.6" }

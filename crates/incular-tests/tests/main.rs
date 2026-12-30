@@ -59,6 +59,8 @@ mod incular_macos;
 mod incular_material;
 #[path = "../../incular-material-icons/tests/mod.rs"]
 mod incular_material_icons;
+#[path = "../../incular-messages/tests/mod.rs"]
+mod incular_messages;
 #[path = "../../incular-mobile/tests/mod.rs"]
 mod incular_mobile;
 #[path = "../../incular-navigation/tests/mod.rs"]

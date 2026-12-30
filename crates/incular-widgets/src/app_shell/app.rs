@@ -1724,6 +1724,9 @@ impl WidgetsApp {
         {
             self.report_unsupported_locale(locale);
         }
+        // The default list says nothing about the languages of the texts.
+        let is_configured =
+            chosen.is_some() || self.supported_locales != default_supported_locales();
         let locale = chosen.or_else(|| resolve_app_locale(&environment, &self.supported_locales));
         // An omitted title belongs to the browser host. A caller's explicit
         // title (including an empty string) or generated title still mounts.
@@ -1780,6 +1783,8 @@ impl WidgetsApp {
             child = Localizations::with_shared_catalog(locale, catalog.clone(), child)
                 .application_level(true)
                 .into();
+        } else if is_configured && let Some(locale) = locale.clone() {
+            child = Widget::compared_environment_scope(Rc::new(locale), child);
         }
         let direction = locale
             .as_ref()
@@ -2094,5 +2099,5 @@ fn resolve_app_locale(environment: &RuntimeEnvironment, supported: &[Locale]) ->
     if supported.is_empty() {
         return environment.primary_locale().cloned();
     }
-    LocaleResolver::resolve_basic(&environment.locales, supported)
+    LocaleResolver::resolve_application(&environment.locales, supported)
 }

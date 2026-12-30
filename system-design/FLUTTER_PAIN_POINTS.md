@@ -59,7 +59,9 @@ is a recommendation: impact first, then how well it fits what exists.
     "unbounded height" are the classic Flutter questions. Name the widget and
     its source line, show the constraints it received and suggest the fix.
 14. **Translations checked at compile time.** Missing keys and wrong arguments
-    should not compile, and one language should load at a time.
+    should not compile, and one language should load at a time. `translations!`
+    does both, and checks plural cases, for the texts of an application. The
+    texts that Material widgets bring along are still English.
 15. **Embedded native views.** Web views and maps are Flutter's slowest and most
     fragile area. Android, iOS, macOS and browsers place them above everything
     else today; [MOBILE.md](MOBILE.md) section 16.1 describes how to draw over

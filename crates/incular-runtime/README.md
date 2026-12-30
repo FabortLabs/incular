@@ -205,6 +205,14 @@ starts meanwhile.
 There are no timers: data that nobody uses is dropped when a new key is added or
 the application resumes, once `keep_for` has passed.
 
+## Translated texts
+
+`Translations` keeps the languages of one `translations!` on the UI thread.
+`Translations::of` resolves the locale around a builder and subscribes it to
+that. A language that is not in the program loads from the asset bundle when it
+is first wanted, and the previous one shows until then. A failure is tried again
+after ten seconds, or with `Translations::load`.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It

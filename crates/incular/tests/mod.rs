@@ -216,6 +216,8 @@ mod text_field_allocations;
 mod text_overflow_surface;
 #[path = "theme_invalidation.rs"]
 mod theme_invalidation;
+#[path = "translations.rs"]
+mod translations;
 #[path = "widgets_api.rs"]
 mod widgets_api;
 #[path = "workspace_layout.rs"]
