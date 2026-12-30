@@ -532,6 +532,13 @@ impl UiDispatcher {
             callback: Box::new(callback),
         });
     }
+
+    /// Starts Tokio on the UI thread, if it does not run yet, and passes it on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_tokio(&self, callback: impl FnOnce(TokioHandle) + Send + 'static) {
+        self.bridge
+            .enqueue(RuntimeMessage::StartTokio(Box::new(callback)));
+    }
 }
 
 pub(crate) type UiCallback = Box<dyn FnOnce(&mut Runtime) + Send>;
@@ -544,6 +551,9 @@ enum RuntimeMessage {
         window_id: Option<WindowId>,
         callback: UiCallback,
     },
+    /// For the runtime itself, so it does not need an open window.
+    #[cfg(not(target_arch = "wasm32"))]
+    StartTokio(Box<dyn FnOnce(TokioHandle) + Send>),
 }
 
 struct RuntimeBridge {
@@ -916,6 +926,8 @@ impl TaskScheduler {
                         work.push(UiWork::Task(pending));
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                RuntimeMessage::StartTokio(callback) => callback(self.tokio_handle()),
             }
         }
         if processed == DEFAULT_UI_MESSAGE_BUDGET && self.bridge.queued.load(Ordering::Acquire) > 0
