@@ -13,6 +13,7 @@ use crate::environment::{
 use crate::focus_keys::{FocusKeyHandlers, FocusKeySubscription};
 use crate::profiling;
 use crate::profiling::FrameTimings;
+use crate::reactive::ReactiveBinding;
 use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
@@ -585,6 +586,9 @@ pub struct Runtime {
     pub(crate) owner_scopes: FastHashMap<ElementId, TaskScope>,
     pub(crate) window_id: Option<WindowId>,
     pub(crate) window_scope: TaskScope,
+    /// What every builder but the application root's gives the memos and
+    /// effects it uses.
+    pub(crate) binding: Rc<ReactiveBinding>,
     pub(crate) window_manager: Option<WindowManager>,
     default_auxiliary_host: Option<Rc<crate::auxiliary_view_host::ApplicationAuxiliaryViewHost>>,
     /// Stable driver identity shared with outlet ownership claims: the id
@@ -806,11 +810,8 @@ impl Runtime {
             || tasks::TaskScheduler::spawner(&scheduler),
             |window| tasks::TaskScheduler::spawner_for(&scheduler, window),
         );
-        tree.install_build_host(Rc::new(crate::reactive::BuildHost::new(
-            &reactive,
-            image_spawner.clone(),
-            window_scope.clone(),
-        )));
+        let binding = ReactiveBinding::new(&reactive, image_spawner.clone(), window_scope.clone());
+        tree.install_build_host(binding.clone());
         let image_scope = window_scope.clone();
         tree.install_image_playback_loader(incular_widgets::internal::ImagePlaybackLoader::new(
             move |bytes, resize| {
@@ -1006,6 +1007,7 @@ impl Runtime {
             owner_scopes: FastHashMap::default(),
             window_id,
             window_scope,
+            binding,
             window_manager,
             default_auxiliary_host,
             driver_domain: Rc::new(RUNTIME_SEQUENCE.next()),
@@ -3263,18 +3265,21 @@ impl Runtime {
         let _build_scope = BuildScopeGuard::enter(self.builder_scope(id));
         drop(signals);
     }
+    /// Gives later builds the runtime's current window.
+    pub(crate) fn rebind_builders(&mut self) {
+        self.binding =
+            ReactiveBinding::new(&self.reactive, self.spawner(), self.window_scope.clone());
+        self.tree.install_build_host(self.binding.clone());
+    }
     fn builder_scope(&self, id: ElementId) -> BuildScope {
+        let binding = match self.owner_scopes.get(&id) {
+            Some(scope) => ReactiveBinding::new(&self.reactive, self.spawner(), scope.clone()),
+            None => self.binding.clone(),
+        };
         BuildScope {
-            root: self.reactive.borrow().root,
             element: Some(id),
-            queue: Rc::downgrade(&self.reactive),
+            binding,
             initial_dependencies: None,
-            spawner: self.spawner(),
-            owner_scope: self
-                .owner_scopes
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| self.window_scope.clone()),
         }
     }
     /// Queues a new configuration for a mounted element of the same type.
