@@ -20,6 +20,8 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 - Automate API compatibility comparisons once a published baseline exists.
 - Complete Android/iOS host lifecycle, input and rendering integration
   ([mobile spec](system-design/MOBILE.md), phases 0–4).
+- Device APIs for all six systems, such as camera, Bluetooth, notifications and
+  links ([design and order](system-design/DEVICE_APIS.md)).
 - Play video through YUV textures, which external textures now draw: Android's
   player still converts with a GL pass per frame, and GStreamer on Linux on the
   CPU. Map HDR video to the brightness of the screen.
@@ -31,5 +33,5 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
   (`incular_host::Compositor`), and verify threaded presentation on macOS
   (Metal) and Linux; only Windows was measured.
 
-No web backend or 1.0 API stability date is promised. Defects in documented
+The web backend is experimental, and no 1.0 API stability date is promised. Defects in documented
 behavior and security fixes take priority over additional widget vocabulary.

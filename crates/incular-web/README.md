@@ -113,6 +113,8 @@ on the browser target.
   page). Off the browser the provider is an in-memory one starting at `/`.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
+  `incular::clipboard` reads and writes the browser's directly, and reports
+  changes in Chromium.
 - Browsers expose no system fonts. The on-by-default `default-font` feature
   embeds Inter Regular and Bold (SIL OFL 1.1, about 777 KB) and registers them
   at launch; Inter covers Latin, Greek and Cyrillic. When text needs a
@@ -129,6 +131,7 @@ on the browser target.
 - Word selection and word-wise caret movement use the browser's
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
+- `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
   `localStorage` (`BrowserRestorationStore`).
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
@@ -139,12 +142,21 @@ on the browser target.
 - The `media` feature plays videos and sounds in `<video>` elements. The renderer
   reads the frames; a video whose site forbids that shows as an element above the
   canvas.
+- `incular::permissions` reads the Permissions API and asks through the feature
+  itself: `getUserMedia` (whose tracks stop at once), the Geolocation API and
+  `Notification.requestPermission`.
+- `incular::files` picks files with an `<input type=file>`, saves with the save
+  picker of Chromium browsers or as a download, and picks folders where the
+  browser has a picker for them. App storage is the origin private file system.
+  Safari before version 26 writes there only from a worker, which the crate then
+  starts from a `blob:` address; a page with a content security policy has to
+  allow it (`worker-src blob:`).
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers
 
 These capabilities are reported `Unsupported` rather than emulated:
-URI-list, file and custom clipboard formats, external drag and drop, native file dialogs, global shortcuts, trays,
+URI-list, file and custom clipboard formats, external drag and drop, `FileDialogService` (use `incular::files`), global shortcuts, trays,
 notifications and taskbar state, single-instance ownership (launch fails with
 a typed error when a policy is set), native transient popups (they stay in the
 in-window overlay), window position, level, icon, decorations and display

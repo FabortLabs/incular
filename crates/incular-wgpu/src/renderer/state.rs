@@ -30,6 +30,7 @@ pub struct WgpuRenderer {
     pub(super) profiler_frames: VecDeque<u64>,
     pub(super) latest_gpu_timing: Option<GpuFrameTimings>,
     pub(super) capture_requested: bool,
+    pub(super) present_gate: Option<Arc<crate::PresentGate>>,
     /// The scene (and scale) the surface currently shows, while its
     /// contents are known to be intact. A frame asking for the same scene
     /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
@@ -497,6 +498,7 @@ impl WgpuRenderer {
             tiles: super::tile_raster::TileRaster::new(&device, &shared.inner.adapter),
             view_charge: shared.register_view(),
             renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
+            present_gate: None,
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
             shared,
             window_gpu: WindowGpuState {

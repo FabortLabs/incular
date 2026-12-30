@@ -100,6 +100,16 @@ platform-verifier = ["incular-android?/platform-verifier"]
 # ExoPlayer on Android, which adds to the APK, AVPlayer on iOS and macOS,
 # MediaPlayer on Windows, GStreamer on Linux and `<video>` on the web.
 media = ["incular-android?/media", "incular-ios?/media", "incular-linux?/media", "incular-macos?/media", "incular-web?/media", "incular-windows?/media"]
+# Checks the user by fingerprint or face (`incular::biometrics`). Android wants
+# `USE_BIOMETRIC` in the manifest for it, and iOS a reason in `Info.plist`.
+biometrics = ["dep:incular-platform", "dep:incular-biometrics"]
+# What an app on iOS and macOS may ask the user for (`incular::permissions`).
+# Apple refuses apps that contain the code for one of these without its text in
+# `Info.plist`, so each is opt-in. Other platforms need no feature.
+permission-camera = ["incular-ios?/permission-camera", "incular-macos?/permission-camera"]
+permission-location = ["incular-ios?/permission-location", "incular-macos?/permission-location"]
+permission-microphone = ["incular-ios?/permission-microphone", "incular-macos?/permission-microphone"]
+permission-notifications = ["incular-ios?/permission-notifications", "incular-macos?/permission-notifications"]
 controls = ["dep:incular-controls"]
 material = ["controls", "dep:incular-material"]
 
@@ -108,6 +118,7 @@ incular-accessibility = { workspace = true }
 incular-semantics = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-biometrics = { workspace = true, optional = true }
 incular-image = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
@@ -115,6 +126,7 @@ incular-controls = { workspace = true, optional = true }
 incular-material = { workspace = true, optional = true }
 incular-gestures = { workspace = true }
 incular-layout = { workspace = true }
+incular-macros = { workspace = true }
 incular-navigation = { workspace = true }
 incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }

@@ -8,6 +8,7 @@ mod application_types;
 mod auxiliary_view_host;
 mod context;
 mod debug_view_paint;
+mod device_work;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;
 mod environment;
@@ -33,6 +34,7 @@ mod focus_keys;
 mod frame;
 mod global_shortcuts;
 mod image_playback;
+mod preferences;
 mod profile_overlay;
 mod profiling;
 mod raw_keyboard;
@@ -52,8 +54,10 @@ mod semantics_inspection;
 mod semantics_publication;
 mod service_extensions;
 mod simulation;
+mod store;
 mod system_assets;
 mod ui_cache;
+pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
 pub use ui_cache::UiCacheUsage;
 mod tasks;
@@ -149,6 +153,7 @@ pub use incular_widgets::MouseCursor;
 pub use incular_widgets::RawKeyboardListenerError;
 pub use incular_widgets::internal::PointerHitTest;
 pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
+pub use preferences::{Preferences, PreferencesError};
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,
     FrameTimings, FrameWork, GpuResourceSummary, GpuSample, PerformanceHub, PerformanceProfiler,
@@ -216,8 +221,8 @@ pub use window_state::{ApplicationDiagnostics, WindowDiagnostics};
 // Compatibility imports for the existing implementation submodules. These
 // remain private to the facade while preserving their original super:: paths.
 pub(crate) use environment::{
-    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, ReactiveNode, ReactiveNodeId,
-    ReactiveQueue, ReactiveRootId, TrackedDependency,
+    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, OwnerElements, ReactiveNode,
+    ReactiveNodeId, ReactiveQueue, ReactiveRootId, TrackedDependency,
 };
 
 /// Process-wide scheduler/reactivity counters. Relaxed atomics on the UI

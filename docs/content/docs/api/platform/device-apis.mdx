@@ -1,0 +1,121 @@
+---
+title: Device APIs
+description: What every device API has in common, how to test it, and how to write one.
+icon: Cpu
+---
+
+The APIs that ask something of the device, such as
+[permissions](/docs/api/platform/permissions) and the
+[clipboard](/docs/api/platform/clipboard), work alike on Android, iOS,
+Windows, macOS, Linux and the web:
+
+- They are plain functions that need no context and work on any thread.
+- The call starts the work. Make it in the click handler, because browsers open
+  prompts only then.
+- One answer is a `DeviceFuture`. Something that goes on is a stream of
+  `DeviceEvents`.
+- What a system cannot do answers `DeviceError::Unsupported`. App code needs no
+  `cfg`.
+
+`incular::device` has the types they share.
+
+## Events
+
+`try_next` waits for the next event. Dropping the stream stops the device.
+
+```rust
+use incular::device::{self, DeviceEvents, DeviceFuture};
+
+pub fn count(mut events: DeviceEvents<String>) -> DeviceFuture<usize> {
+    device::spawn(async move {
+        let mut count = 0;
+        while let Some(event) = events.try_next().await? {
+            println!("{event}");
+            count += 1;
+        }
+        Ok(count)
+    })
+}
+```
+
+The stream holds a fixed number of events. When the app reads too slowly, the
+oldest are dropped and `lost()` counts them. An error is always the last item.
+`DeviceEvents` is also a `futures` `Stream`.
+
+## Errors
+
+| `DeviceError` | Meaning |
+| --- | --- |
+| `Unsupported` | This system cannot do it |
+| `NotDeclared` | The app's configuration lacks something; the message names the line |
+| `PermissionDenied` | The user or an administrator refused |
+| `NeedsUserGesture` | A browser wants the call in a click handler |
+| `Unavailable` | No such hardware, or the system does not answer now |
+| `Busy` | Another app or an earlier call uses it |
+| `Stopped` | The application ended first |
+| `Platform` | Any other error of the system, with its code and message |
+
+## Testing
+
+Each API has a `fake` function that answers in place of the system until its
+result is dropped. No device and no prompt is involved.
+
+```rust
+use incular::permissions::{self, Permission, PermissionStatus};
+
+pub const SCANNER: Permission = Permission::Camera;
+
+pub async fn can_scan() -> bool {
+    permissions::request(SCANNER)
+        .await
+        .is_ok_and(PermissionStatus::is_allowed)
+}
+
+#[tokio::test]
+async fn scanning_needs_the_camera() {
+    let _refused = permissions::fake(|request| {
+        request.answer(PermissionStatus::Denied { can_ask_again: false });
+    });
+    assert!(!can_scan().await);
+}
+```
+
+A fake belongs to the whole process. Tests that fake the same API at the same
+time wait for each other, so plain `cargo test` works too.
+
+## Writing your own
+
+The parts are public. `DeviceFuture::channel()` and `DeviceEvents::channel(n)`
+make an answer and the way to send it. Three functions run your code in the
+right place, from any thread:
+
+| Function | Runs the work |
+| --- | --- |
+| `on_ui_thread` | On the UI thread; in a browser at once, so that a click still counts |
+| `spawn` | In the application's Tokio runtime, or as a task of the page |
+| `spawn_blocking` | On a thread that may wait, such as for a file |
+
+```rust
+use incular::device::{self, DeviceError, DeviceFuture};
+use std::path::PathBuf;
+
+pub fn file_size(path: PathBuf) -> DeviceFuture<u64> {
+    device::spawn_blocking(move || {
+        std::fs::metadata(path)
+            .map(|file| file.len())
+            .map_err(|error| DeviceError::Platform {
+                code: error.raw_os_error().unwrap_or(0).into(),
+                message: error.to_string(),
+            })
+    })
+}
+```
+
+A `DeviceHost` in a `static` between your functions and the system's code gives
+your API a `fake` of its own.
+
+On a phone, `incular::android::native` has a JNI environment for any thread
+(`with_env`), the current activity (`on_activity`), the results of other
+activities (`start_activity_for_result`) and the intents that open the app
+(`intents`). `incular::ios::native::view_controller` is the controller to present
+another from. These two modules exist only on their system.

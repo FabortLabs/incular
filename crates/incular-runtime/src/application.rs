@@ -2232,6 +2232,7 @@ impl Application {
             });
         }
         if matches!(lifecycle, PlatformLifecycle::Suspended) {
+            crate::preferences::flush_all();
             self.flush_restoration_and_wait();
         }
     }
@@ -4560,6 +4561,7 @@ impl Application {
     }
 
     pub fn shutdown(&mut self) {
+        crate::preferences::flush_all();
         self.flush_restoration_before_shutdown();
         self.application_shell.stop();
         self.manager.bridge.stop();

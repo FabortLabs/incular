@@ -154,6 +154,8 @@ pub(crate) struct TrackerInner {
     pinned_sources: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
     inherited_projections: RefCell<FastHashMap<ConsumerId, Projections>>,
     dirty: RefCell<FastHashSet<ConsumerId>>,
+    /// What the host installed for the builds of its consumers.
+    host: RefCell<Option<Rc<dyn Any>>>,
     on_first_dirty: OnceCell<Box<dyn Fn()>>,
 }
 impl TrackerInner {
@@ -1628,6 +1630,14 @@ impl BuildContext {
         );
     }
 
+    /// Installs what [`active_build`] hands to code running in a build of this
+    /// retained root, replacing an earlier host. The root keeps it alive.
+    #[doc(hidden)]
+    pub fn install_host(&self, host: Rc<dyn Any>) {
+        let previous = self.tracker().host.replace(Some(host));
+        drop(previous);
+    }
+
     /// Drains all dirty consumers that share this retained dependency tracker.
     /// Schedulers use this to translate precise inherited-value invalidations
     /// into their own element work queues.
@@ -1684,6 +1694,22 @@ impl Drop for ContextGuard {
             let _ = scopes.borrow_mut().pop();
         });
     }
+}
+
+/// The build running on this thread: the consumer that collects its reads and
+/// the host of its retained root, if one was installed.
+#[doc(hidden)]
+#[must_use]
+pub fn active_build() -> Option<(ConsumerId, Option<Rc<dyn Any>>)> {
+    // Reactive values can be dropped while the thread's storage is.
+    ACTIVE_SCOPES
+        .try_with(|scopes| {
+            let scopes = scopes.borrow();
+            let scope = scopes.last()?;
+            Some((scope.consumer.id, scope.tracker.host.borrow().clone()))
+        })
+        .ok()
+        .flatten()
 }
 
 fn with_active_scope<R>(callback: impl FnOnce(&ActiveScope) -> R) -> Option<R> {
