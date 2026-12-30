@@ -110,7 +110,9 @@ def evaluate(chrome, session, expression):
 def worker(chrome):
     def find():
         targets = chrome.call("Target.getTargets")["targetInfos"]
-        return next((target["targetId"] for target in targets if target["type"] == "service_worker"), None)
+        # Chrome's own extensions have workers too.
+        return next((target["targetId"] for target in targets
+                     if target["type"] == "service_worker" and target["url"].endswith("/notifications.js")), None)
 
     return attach(chrome, wait("no service worker runs", find))
 
