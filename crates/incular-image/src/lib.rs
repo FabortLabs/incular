@@ -1028,7 +1028,7 @@ impl ImageHandle {
         let rgba_len = (native.len() / N)
             .checked_mul(4)
             .ok_or(ImageError::DecodeTooLarge { width, height })?;
-        let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, rgba_len).collect();
+        let mut pixels = Arc::<[u8]>::new_uninit_slice(rgba_len);
         for (out, &pixel) in Arc::get_mut(&mut pixels)
             .expect("new pixel buffer is unique")
             .as_chunks_mut::<4>()
@@ -1036,8 +1036,10 @@ impl ImageHandle {
             .iter_mut()
             .zip(native.as_chunks::<N>().0)
         {
-            *out = widen(pixel);
+            *out = widen(pixel).map(std::mem::MaybeUninit::new);
         }
+        // SAFETY: rgba_len / 4 == native.len() / N, so the zip wrote every byte.
+        let pixels = unsafe { pixels.assume_init() };
         drop(native);
         Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?)
     }
@@ -1117,7 +1119,8 @@ impl ImageHandle {
             // format. For RGBA8 that is already the published pixel layout.
             let len = usize::try_from(native_bytes)
                 .map_err(|_| ImageError::DecodeTooLarge { width, height })?;
-            let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, len).collect();
+            // SAFETY: zero is a valid u8.
+            let mut pixels = unsafe { Arc::<[u8]>::new_zeroed_slice(len).assume_init() };
             decoder
                 .read_image(Arc::get_mut(&mut pixels).expect("new pixel buffer is unique"))
                 .map_err(|error| Self::map_decode_error(error, width, height))?;
