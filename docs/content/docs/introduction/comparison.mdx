@@ -12,14 +12,16 @@ will feel familiar), but Incular is **not a binding and shares no code**:
 | | Flutter | Incular |
 | --- | --- | --- |
 | Language | Dart | Rust |
-| Rendering | Impeller/Skia | WGPU (native GPU) |
-| Web | Supported | Explicitly not targeted |
-| State | `StatefulWidget`/Riverpod/Bloc | Reactive [`Signal`](/docs/api/state/signal), [`Memo`](/docs/api/state/memo), and [`Effect`](/docs/api/state/effect) |
+| Rendering | Impeller/Skia | WGPU, or Direct3D 11 on Windows |
+| Desktop | Supported | Main target: Windows, macOS and Linux |
+| Web | Supported | Experimental: WebGPU, with WebGL2 as fallback ([Web](/docs/api/platform/web)) |
+| Android and iOS | Supported | Experimental, through [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli) |
+| State | `StatefulWidget`/Riverpod/Bloc | Reactive [`Signal`](/docs/api/state/signal), [`Store`](/docs/api/state/store), [`Memo`](/docs/api/state/memo), and [`Effect`](/docs/api/state/effect) |
 | Skip unchanged UI | `const` widgets | [`Keep`](/docs/api/state/keep), for values known only at run time too |
 | Interop | Platform channels | Direct Rust crates, Tokio tasks |
 
 If you know Flutter layout (constraints down, sizes up), that knowledge
-transfers. If you expect Dart packages or web builds, reset those expectations.
+transfers. Dart packages do not: use Rust crates instead.
 
 ## Incular vs immediate-mode Rust UI
 
@@ -32,14 +34,14 @@ across frames. You pay for what changes, not for what exists.
 ## Incular vs webview wrappers
 
 Webview-based frameworks render HTML/CSS in an embedded browser. Incular
-renders with the GPU through WGPU from retained scene data — no browser, no
-DOM, no JavaScript bridge. The cost is a smaller widget catalog today; the
+draws with the GPU from retained scene data — on desktop and mobile there is no
+browser, no DOM and no JavaScript bridge. The cost is a smaller widget catalog today; the
 benefit is native execution and Rust-level control over scheduling, tasks, and
 restoration.
 
 ## Incular vs OS-native bindings
 
 Direct WinUI/AppKit/GTK bindings expose each platform's objects. Incular
-exposes one declarative API and one desktop host, with platform differences
+exposes one declarative API on every platform, with platform differences
 surfaced as data ([`PlatformCapabilities`](/docs/api/platform/desktop),
 window options, input capabilities) rather than separate widget sets.
