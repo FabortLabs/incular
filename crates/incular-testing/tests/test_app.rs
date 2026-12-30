@@ -221,7 +221,7 @@ fn a_task_that_never_ends_does_not_hold_the_test() {
             loop {
                 incular_runtime::sleep(Duration::from_millis(100)).await;
                 let ticks = ticks.clone();
-                _ = ui.dispatch(move |_| _ = ticks.fetch_add(1, Ordering::Relaxed));
+                ui.dispatch(move |_| _ = ticks.fetch_add(1, Ordering::Relaxed));
             }
         });
         Text::new("Clock").into()
