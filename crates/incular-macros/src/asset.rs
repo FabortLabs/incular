@@ -8,6 +8,11 @@ use syn::{Error, LitStr};
 
 /// Expands to `key` when `root`, the package's directory, has that file.
 pub fn expand(key: &LitStr, root: &Path) -> Result<TokenStream, Error> {
+    if !root.join("Incular.toml").is_file() {
+        let problem = "only an app has files that ship with it, and there is no Incular.toml \
+                       beside this Cargo.toml";
+        return Err(Error::new(key.span(), problem));
+    }
     let text = key.value();
     match missing(&text, root) {
         None => Ok(quote!(#key)),

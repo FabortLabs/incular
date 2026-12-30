@@ -648,8 +648,9 @@ android {{
     androidResources {{
         // The app maps its fonts from the package.
         noCompress += listOf("ttf", "otf", "ttc", "otc")
-        // The default without the rule that drops directories named `_*`.
-        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+        // The default without the rules that drop files other platforms ship:
+        // `_*`, `*.scc`, `CVS` and `*~`.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:.*:!thumbs.db:!picasa.ini"
     }}
     compileOptions {{
         sourceCompatibility = JavaVersion.VERSION_17

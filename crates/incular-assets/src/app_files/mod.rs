@@ -54,6 +54,31 @@ pub fn startup_keys(bytes: &[u8]) -> Result<Vec<String>, String> {
     Ok(keys)
 }
 
+/// The font families in a package's index in the order of `Incular.toml`, each
+/// with the keys of its files.
+///
+/// # Errors
+/// The parser's message when `bytes` is not an index.
+pub fn font_families(bytes: &[u8]) -> Result<Vec<(String, Vec<String>)>, String> {
+    let index: Index = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    let families = index.fonts.into_iter();
+    Ok(families
+        .map(|IndexedFamily { family, files }| (family, files))
+        .collect())
+}
+
+/// Why `bytes`, a font file or the start of one, is not a font that text can
+/// use; `None` when it seems to be.
+#[must_use]
+pub fn font_problem(bytes: &[u8]) -> Option<&'static str> {
+    match bytes.get(..4) {
+        Some([0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf") => None,
+        Some(b"wOFF" | b"wOF2") => Some("is a WOFF file; use the .ttf or .otf it was made from"),
+        Some(b"vers") => Some("is a Git LFS pointer; get the font with `git lfs pull`"),
+        _ => Some("is not a TrueType or OpenType font"),
+    }
+}
+
 static APP_BUNDLE: OnceLock<Option<Arc<dyn AssetBundle>>> = OnceLock::new();
 
 /// The app's packaged files; `None` when it ships none. An asset widget
@@ -98,18 +123,19 @@ pub fn app_fonts() -> &'static [AppFont] {
         let index = bundle
             .load(INDEX_KEY)
             .map_err(|error| error.to_string())
-            .and_then(|bytes| {
-                serde_json::from_slice::<Index>(&bytes).map_err(|error| error.to_string())
-            });
-        let index = index.unwrap_or_else(|error| {
+            .and_then(|bytes| font_families(&bytes));
+        let families = index.unwrap_or_else(|error| {
             eprintln!("Incular: cannot read the list of the app's fonts: {error}");
-            Index::default()
+            Vec::new()
         });
         let mut fonts = Vec::new();
-        for IndexedFamily { family, files } in index.fonts {
+        for (family, files) in families {
             let family = Arc::<str>::from(family);
             for file in files {
                 match bundle.load_font(&file) {
+                    Ok(bytes) if let Some(problem) = font_problem(&bytes) => {
+                        eprintln!("Incular: the font {family:?} is missing: {file:?} {problem}");
+                    }
                     Ok(bytes) => fonts.push(AppFont {
                         family: family.clone(),
                         bytes,

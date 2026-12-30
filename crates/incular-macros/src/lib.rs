@@ -18,7 +18,9 @@ use syn::{DeriveInput, LitStr, parse_macro_input};
 /// ```
 ///
 /// The path is relative to the `Incular.toml` of the app the source file
-/// belongs to, or to `Cargo.toml` without one.
+/// belongs to. The macro doesn't read it: a file outside `assets/` also has to
+/// be under `[assets] include`, which the app says when it runs, and so it does
+/// when a file goes after its source was compiled.
 #[proc_macro]
 pub fn asset(input: TokenStream) -> TokenStream {
     let key = parse_macro_input!(input as LitStr);

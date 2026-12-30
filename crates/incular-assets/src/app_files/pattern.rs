@@ -1,6 +1,12 @@
 //! The path patterns of `[assets]` and `[fonts]` in `Incular.toml`.
 
-use std::{collections::BTreeSet, fmt, io, path::Path};
+use std::{
+    collections::BTreeSet,
+    fmt, io,
+    path::{Path, PathBuf},
+};
+
+use super::INDEX_KEY;
 
 /// A `/`-separated path inside the app's directory. `*` and `?` stand for
 /// characters of one name and `**` for any number of directories. A pattern
@@ -48,7 +54,13 @@ impl Pattern {
     /// Reads only the directories that can hold one.
     pub(super) fn find(&self, root: &Path) -> io::Result<BTreeSet<String>> {
         let mut found = BTreeSet::new();
-        walk(root, "", &self.segments, &mut found)?;
+        walk(
+            root,
+            "",
+            &self.segments,
+            &mut vec![root.canonicalize()?],
+            &mut found,
+        )?;
         Ok(found)
     }
 }
@@ -83,10 +95,12 @@ fn is_skipped(segment: &str, name: &str) -> bool {
     (name.starts_with('.') || matches!(name, "Thumbs.db" | "desktop.ini")) && segment != name
 }
 
+/// `above` are the real paths of the directories the walk is in.
 fn walk(
     directory: &Path,
     prefix: &str,
     segments: &[Box<str>],
+    above: &mut Vec<PathBuf>,
     found: &mut BTreeSet<String>,
 ) -> io::Result<()> {
     // An empty pattern is what is left inside a directory a pattern names.
@@ -95,7 +109,7 @@ fn walk(
         .map_or(("**", segments), |(first, rest)| (&**first, rest));
     let any_depth = first == "**";
     if any_depth && !rest.is_empty() {
-        walk(directory, prefix, rest, found)?;
+        walk(directory, prefix, rest, above, found)?;
     }
     for entry in std::fs::read_dir(directory)? {
         let entry = entry?;
@@ -116,7 +130,14 @@ fn walk(
             } else {
                 rest
             };
-            walk(&entry.path(), &format!("{key}/"), inside, found)?;
+            let real = entry.path().canonicalize()?;
+            // A link to a directory it is in has no end, and a package that
+            // `cargo incular` made here holds only copies.
+            if !above.contains(&real) && !real.join(INDEX_KEY).is_file() {
+                above.push(real);
+                walk(&entry.path(), &format!("{key}/"), inside, above, found)?;
+                above.pop();
+            }
         } else if matches && rest.is_empty() {
             found.insert(key);
         }

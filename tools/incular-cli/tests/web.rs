@@ -84,7 +84,7 @@ fn a_site_has_the_files_under_a_name_of_their_own() {
     let app = tempfile::tempdir().unwrap();
     let assets = app.path().join("assets");
     fs::create_dir_all(assets.join("fonts")).unwrap();
-    for (name, text) in [("a.json", "1"), ("b.png", "2"), ("fonts/c.ttf", "3")] {
+    for (name, text) in [("a.json", "1"), ("b.png", "2"), ("fonts/c.ttf", "OTTO")] {
         fs::write(assets.join(name), text).unwrap();
     }
     let config = "[assets]\npreload = [\"assets/a.json\"]\n[fonts]\nC = \"assets/fonts/c.ttf\"\n";

@@ -1114,31 +1114,31 @@ thread_local! {
 
 /// The fonts in the app's `Incular.toml`, which every thread's engines start
 /// with. A page loads them after this list may have been used, so its host
-/// calls [`register_app_fonts`] instead.
+/// calls [`register_app_font`] instead.
 fn fonts_of_the_app() -> Vec<ApplicationFont> {
     if cfg!(target_arch = "wasm32") {
         Vec::new()
     } else {
-        app_fonts()
+        let fonts = incular_assets::app_fonts().iter().cloned();
+        fonts.map(ApplicationFont::from).collect()
     }
 }
 
-/// Shares the bytes, which may be a file mapping.
-fn app_fonts() -> Vec<ApplicationFont> {
-    incular_assets::app_fonts()
-        .iter()
-        .map(|font| ApplicationFont {
-            blob: parley::fontique::Blob::new(Arc::new(font.bytes.clone())),
-            alias: Some(font.family.clone()),
-        })
-        .collect()
+impl From<incular_assets::AppFont> for ApplicationFont {
+    /// Shares the bytes, which may be a file mapping.
+    fn from(font: incular_assets::AppFont) -> Self {
+        Self {
+            blob: parley::fontique::Blob::new(Arc::new(font.bytes)),
+            alias: Some(font.family),
+        }
+    }
 }
 
-/// Registers the fonts in the app's `Incular.toml` on the current UI thread.
-/// Only a browser host calls this, once it has loaded them: elsewhere engines
-/// have them from the start.
-pub fn register_app_fonts() {
-    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().extend(app_fonts()));
+/// Registers a font of the app's `Incular.toml` on the current UI thread.
+/// Only a browser host calls this, once it has loaded the font: elsewhere
+/// engines have them from the start.
+pub fn register_app_font(font: incular_assets::AppFont) {
+    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(font.into()));
 }
 
 /// The platform's fonts, or the thread that is looking for them.

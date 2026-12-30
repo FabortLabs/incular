@@ -1,7 +1,7 @@
 //! `cargo incular assets`, and the directory of files every package gets.
 
 use incular_assets::{AppFiles, AssetManifestFormat, INDEX_KEY, PACKAGE_DIRECTORY};
-use incular_cli::assets;
+use incular_cli::{assets, process};
 use std::{
     collections::BTreeSet,
     fs,
@@ -24,7 +24,7 @@ fn app() -> TempDir {
         ("assets/a.png", "a"),
         ("assets/2.0x/a.png", "aa"),
         ("assets/data/words.txt", "words"),
-        ("fonts/Inter.ttf", "font"),
+        ("fonts/Inter.ttf", "OTTOfont"),
     ] {
         write(&app.path().join(file), contents);
     }
@@ -164,4 +164,45 @@ fn a_desktop_build_with_files_is_a_directory() {
             .join("assets/a.png")
             .is_file()
     );
+}
+
+/// What runs from a copy, or maps it, keeps what it opened.
+#[test]
+fn a_new_copy_takes_the_place_of_the_old_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let (from, to) = (directory.path().join("from"), directory.path().join("to"));
+    let copy = || {
+        process::copy_if_changed(&from, &to).unwrap();
+        fs::read_to_string(&to).unwrap()
+    };
+    write(&from, "one");
+    assert_eq!(copy(), "one");
+    let mut opened = fs::File::open(&to).unwrap();
+    write(&from, "two");
+    // An older file of the same length is a change too.
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+    let file = fs::File::options().write(true).open(&from).unwrap();
+    file.set_modified(old).unwrap();
+    // Windows does not let a file go that is open.
+    if cfg!(unix) {
+        assert_eq!(copy(), "two");
+        let mut before = String::new();
+        std::io::Read::read_to_string(&mut opened, &mut before).unwrap();
+        assert_eq!(before, "one");
+    } else {
+        drop(opened);
+        assert_eq!(copy(), "two");
+    }
+    // Nothing is written when nothing changed.
+    let copied = fs::metadata(&to).unwrap().modified().unwrap();
+    assert_eq!(copied, old);
+    write(&to, "tw0");
+    fs::File::options()
+        .write(true)
+        .open(&to)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert_eq!(copy(), "tw0");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
 }
