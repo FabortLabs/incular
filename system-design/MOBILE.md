@@ -662,6 +662,15 @@ in-app purchases come later and need extra store-side setup.
 
 ### 12.2 How Incular declares them
 
+> Status: the CLI does this for twelve names; its README lists them and their
+> options. A reason may stand alone (`camera = "Scan receipts."`), Bluetooth
+> has `finds-location` instead of `scan` and `connect`, and Play's restricted
+> permissions print a note for app bundles instead of needing `play-policy`.
+> Still open: `[strings]`, the privacy manifest, permissions that plugins
+> require, and the names of §12.4 left out (`reminders`, `push`,
+> `nearby-wifi`, `health`, `nfc`, `tracking`, `foreground-service`,
+> `background-tasks`, `exact-alarms`).
+
 One portable declaration in `Incular.toml`, keyed by capability rather than by
 platform constant:
 
@@ -840,6 +849,10 @@ schemes = ["myapp"]                                  # custom URL schemes
 domains = ["example.com", "*.example.com"]           # verified https links
 ```
 
+> Status: declared on Android, iOS, macOS (schemes) and Linux (schemes, a
+> desktop entry). `doctor --links`, the Windows registry and receiving links
+> are open.
+
 - Android: an `<intent-filter android:autoVerify="true">` with `VIEW`,
   `BROWSABLE`, `DEFAULT` per domain; custom schemes as separate filters. The
   site must host `/.well-known/assetlinks.json` with the signing certificate
@@ -922,9 +935,10 @@ my_app/
 
 `cargo incular` reads a first subset today: `[app]` `name`, `id`, `version`
 and `build`; `[build]` `bin` and `mobile-features`; `[network]` `cleartext`
-and `cleartext-domains`; `[android]` `min-sdk`, `abis`, `permissions`,
+and `cleartext-domains`; `[permissions]` (§12.2); `[links]` `schemes` and
+`domains`; `[android]` `min-sdk`, `abis`, `permissions`,
 `sources`, `dependencies` and `signing`; `[ios]` `deployment-target` and
-`info` (raw `Info.plist` entries until `[permissions]` exists). Of the
+`info` (raw `Info.plist` entries). Of the
 overlays, `platform/android` works with `AndroidManifest.xml`, `res` and
 `proguard-rules.pro`. Unknown keys are errors.
 The rest of this section is the plan.
