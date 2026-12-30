@@ -56,6 +56,10 @@ result uninterested and the UI bridge discards it. Shutdown aborts tracked work
 and calls Tokio's bounded `shutdown_timeout` policy rather than waiting
 indefinitely for blocking jobs.
 
+`LatestTasks` runs replaceable work, such as previews while the user types:
+new work for a key replaces what the key asked for before, a few jobs run at a
+time and the others wait their turn, and only the newest result arrives.
+
 `RuntimeEnvironment` is the normalized logical environment snapshot: viewport,
 physical size, DPI, brightness, text scale, logical insets, locale/direction,
 motion, and input capability. `BuildContext` records typed field reads so an

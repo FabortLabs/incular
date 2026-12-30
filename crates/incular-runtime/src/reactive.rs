@@ -87,6 +87,16 @@ fn current_binding() -> Option<ReactiveBinding> {
         .or_else(nested_binding)
 }
 
+/// Where a builder that runs now starts the work it owns.
+pub(crate) fn current_task_owner() -> Option<(
+    ReactiveRootId,
+    super::tasks::RuntimeSpawner,
+    super::tasks::TaskScope,
+)> {
+    let binding = current_binding()?;
+    Some((binding.root, binding.spawner?, binding.owner_scope?))
+}
+
 fn current_element() -> Option<ElementId> {
     super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().and_then(|scope| scope.element))
 }
@@ -1031,19 +1041,16 @@ where
     }
 
     fn bind_current(&self) {
-        let Some(binding) = current_binding() else {
-            return;
-        };
-        let (Some(spawner), Some(owner_scope)) = (binding.spawner, binding.owner_scope) else {
+        let Some((root, spawner, owner_scope)) = current_task_owner() else {
             return;
         };
         let mut current = self.inner.binding.borrow_mut();
-        let same_root = current.as_ref().is_some_and(|current| {
-            current.root == binding.root && !current.owner_scope.is_cancelled()
-        });
+        let same_root = current
+            .as_ref()
+            .is_some_and(|current| current.root == root && !current.owner_scope.is_cancelled());
         if !same_root {
             *current = Some(ActionBinding {
-                root: binding.root,
+                root,
                 spawner,
                 owner_scope,
             });

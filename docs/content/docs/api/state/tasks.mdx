@@ -91,5 +91,68 @@ child scopes (`scope()`) and spawns in them (`spawn_in`,
 capture non-`Send` signals). Late-cancelled blocking results are discarded.
 [`TaskFailure`](/docs/api/state/tasks): `Cancelled` / `Panicked` / `RuntimeStopped`.
 
+## Only the newest result
+
+`LatestTasks<K>` runs work of which only the newest per key matters, such as
+previews and searches while the user types. New work for a key replaces what
+the key asked for before, and only a few jobs run at a time:
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let previews = LatestTasks::<&'static str>::new(2);
+    let shown = Signal::new(String::from("Tap to load"));
+    let taps = Signal::new(0u32);
+    let app = Application::new(move |_cx| {
+        previews.mount();
+        let (previews, taps, result) = (previews.clone(), taps.clone(), shown.clone());
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new(shown.get())).on_tap(move || {
+                taps.update(|taps| *taps += 1);
+                let (tap, result) = (taps.get(), result.clone());
+                previews
+                    .run_blocking(
+                        "preview",
+                        move |job| {
+                            let mut sum = 0u64;
+                            for step in 0..1_000_000u64 {
+                                if step % 1_000 == 0 && job.is_cancelled() {
+                                    break;
+                                }
+                                sum = sum.wrapping_add(step * u64::from(tap));
+                            }
+                            sum
+                        },
+                        move |sum, _| {
+                            result.set(format!("Tap {tap}: {sum:?}"));
+                        },
+                    )
+                    .expect("the root mounted the tasks");
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+| Call | Does |
+| --- | --- |
+| `new(running)` | Allows that many jobs at a time |
+| `max_waiting(jobs)` | Refuses further keys with `LatestTasksError::Full`; 1024 unless set |
+| `mount()` | Ties the work to the window that builds; it ends when that closes |
+| `run(key, future, complete)` | Runs a future; a replaced one is dropped at its next `await` |
+| `run_blocking(key, work, complete)` | Runs blocking work, which can stop early once `job.is_cancelled()` |
+| `cancel(&key)` | Drops what the key asked for |
+| `running()`, `waiting()` | How many jobs there are |
+
+`complete` never runs for a job that was replaced, so do not use this to save
+or send anything. Blocking work that has started cannot be interrupted: the
+newest job of its key starts after it. For one operation with a state to show,
+use [`Action`](/docs/api/state/action).
+
 Related: [`Action`](/docs/api/state/action),
 [`Signal`](/docs/api/state/signal).

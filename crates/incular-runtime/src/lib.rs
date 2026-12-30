@@ -33,6 +33,7 @@ mod focus_keys;
 mod frame;
 mod global_shortcuts;
 mod image_playback;
+mod latest_tasks;
 mod profile_overlay;
 mod profiling;
 mod raw_keyboard;
@@ -151,6 +152,7 @@ pub use incular_widgets::MouseCursor;
 pub use incular_widgets::RawKeyboardListenerError;
 pub use incular_widgets::internal::PointerHitTest;
 pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
+pub use latest_tasks::{LatestTasks, LatestTasksError};
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,
     FrameTimings, FrameWork, GpuResourceSummary, GpuSample, PerformanceHub, PerformanceProfiler,

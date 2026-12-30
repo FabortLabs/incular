@@ -77,7 +77,8 @@ pub mod scroll {
 pub mod reactive {
     pub use incular_macros::Store;
     pub use incular_runtime::{
-        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, Store, StoreState,
+        Action, ActionDispatchError, ActionError, ActionState, Effect, LatestTasks,
+        LatestTasksError, Memo, Store, StoreState,
     };
 }
 
@@ -302,18 +303,18 @@ pub mod prelude {
         AsyncState, AsyncValue, BudgetStatistics, BuildContext, ClaimedRestorationScope,
         EditingDiagnostics, FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord,
         FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
-        KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
-        NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
-        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot,
-        ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
-        RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
-        RestorationOwnershipConflict, RestorationRelocationError, RestorationStore,
-        RestorationStoreError, RouteFocusOwner, RouteFocusState, RouteOutlet, RouteOutletObservers,
-        RouteTaskBinding, Runtime, RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters,
-        Signal, Store, Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher,
-        UndoHistoryController, UndoHistoryState, WindowCommandEnqueueError, WindowDiagnostics,
-        WindowError, WindowFocusSubscription, WindowHandle, WindowOpener, WindowPlacementError,
-        WindowRestorationId,
+        KeyMessageHandlerError, LastWindowPolicy, LatestTasks, LatestTasksError, Memo,
+        NativeOperationCompletionStatus, NativeOperationRequest, NativeWindowCommand,
+        OutletAttachError, OutletError, OutletId, OutletPlacement, PendingRestorationScope,
+        PerformanceHub, PerformanceSnapshot, ProfilerMode, RenderFrameMetrics, Restorable,
+        RestorableWindowFactory, RestorationConfig, RestorationDiagnostics, RestorationHandle,
+        RestorationHandoffError, RestorationMigration, RestorationOwnershipConflict,
+        RestorationRelocationError, RestorationStore, RestorationStoreError, RouteFocusOwner,
+        RouteFocusState, RouteOutlet, RouteOutletObservers, RouteTaskBinding, Runtime,
+        RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters, Signal, Store, Task,
+        TaskFailure, TaskHandle, TaskScope, UiDispatcher, UndoHistoryController, UndoHistoryState,
+        WindowCommandEnqueueError, WindowDiagnostics, WindowError, WindowFocusSubscription,
+        WindowHandle, WindowOpener, WindowPlacementError, WindowRestorationId,
     };
     #[cfg(any(
         feature = "desktop-host",
