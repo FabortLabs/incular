@@ -800,6 +800,12 @@ impl DesktopHost {
                 .or_else(|| self.windows.values().next());
             if let Some(state) = window {
                 bring_to_front(&state.window);
+                // Wayland ignores that, and leaves it to the desktop what to
+                // do for a window that asks for the user.
+                if self.window_system == Some(NativeWindowSystem::Wayland) {
+                    let attention = NativeAttentionType::Informational;
+                    state.window.request_user_attention(Some(attention));
+                }
             }
         }
     }

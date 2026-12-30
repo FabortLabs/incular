@@ -2,7 +2,7 @@
 
 use incular_core::time::Duration;
 use incular_platform::device::{DeviceError, DeviceFuture, spawn, spawn_blocking};
-use incular_runtime::{Application, RuntimeWake};
+use incular_runtime::{Application, LastWindowPolicy, RuntimeWake};
 use incular_widgets::SizedBox;
 use std::sync::{Arc, mpsc};
 
@@ -61,4 +61,17 @@ fn device_work_runs_beside_the_ui_thread() {
 
     drop(application);
     assert_eq!(wait(spawn(async { Ok(()) })), Err(DeviceError::Stopped));
+}
+
+#[test]
+fn device_work_starts_without_an_open_window() {
+    let mut application =
+        Application::new(|_| SizedBox::shrink().into()).expect("a valid application");
+    application.set_last_window_policy(LastWindowPolicy::KeepRunning);
+    application.install_background_work();
+    assert!(application.close_window(application.primary_window()));
+
+    let first = spawn(async { Ok(7) });
+    application.process_runtime_work();
+    assert_eq!(wait(first), Ok(7));
 }

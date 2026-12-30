@@ -193,11 +193,11 @@ and opens others.
 
 ### Plain HTTP
 
-Android and iOS refuse `http://` addresses to their own HTTP clients, media
-players and web views. `[network]` allows them, for every host or for the ones
+Android, iOS and macOS app bundles refuse `http://` addresses to the system's own
+HTTP clients, media players and web views. `[network]` allows them, for every host or for the ones
 you name; it writes `usesCleartextTraffic` or a network security configuration
-on Android, and `NSAppTransportSecurity` on iOS. iOS takes no exceptions for
-addresses like `192.168.1.10`, so naming one there allows the whole local
+on Android, and `NSAppTransportSecurity` on iOS and macOS. Those take no
+exceptions for addresses like `192.168.1.10`, so naming one there allows the whole local
 network. Sockets opened from Rust, as `reqwest` does, are never restricted.
 
 ## Components
@@ -245,7 +245,10 @@ licence asks for.
 with or without the tool. The exception is macOS, which reads permissions and
 links from an app bundle: an app that declares any is built and run as
 `target/incular/<binary>/macos/<binary>.app`, and `build desktop` prints that
-path. `hot-run` never makes the bundle. `cargo incular hot-run` serves it with
+path. macOS takes an app that starts from a terminal for a part of it: prompts
+for the camera and the microphone then name the terminal, whose answer counts.
+Open the `.app` from the Finder to see what your users see. `hot-run` never makes
+the bundle. `cargo incular hot-run` serves it with
 `dx serve --hot-patch` instead. That needs the
 [Dioxus CLI](https://dioxuslabs.com/) (`cargo install dioxus-cli --locked`)
 and an app that can hot reload: it depends on Incular with the `hot-reload`

@@ -4,7 +4,7 @@
 use incular_platform::{
     CapabilitySupport,
     device::{DeviceError, post_to_ui_thread},
-    links::{Capabilities, Url, install_host},
+    links::{Capabilities, Url, install_host, to_rfc3986},
 };
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
@@ -17,7 +17,7 @@ pub(super) fn install() {
 }
 
 fn open(url: &Url) -> Result<(), DeviceError> {
-    let opened = NSURL::URLWithString(&NSString::from_str(url.as_str()))
+    let opened = NSURL::URLWithString(&NSString::from_str(&to_rfc3986(url)))
         .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url));
     if opened {
         Ok(())

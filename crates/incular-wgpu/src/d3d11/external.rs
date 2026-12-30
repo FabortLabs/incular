@@ -11,7 +11,7 @@ use windows::{
 use super::{Device, Texture, TextureFormat, TextureUsages, TextureView};
 use crate::{GpuTextureError, YuvLayout};
 
-fn rejected(error: windows::core::Error) -> GpuTextureError {
+pub(crate) fn rejected(error: windows::core::Error) -> GpuTextureError {
     GpuTextureError::Rejected(error.to_string())
 }
 
@@ -115,13 +115,15 @@ impl Device {
     }
 
     /// A copy of a texture the renderer made.
-    pub(crate) fn copy_plane(&self, source: &Texture) -> Result<Texture, GpuTextureError> {
-        Ok(Texture::imported(
+    pub(crate) fn copy_plane(&self, source: &Texture) -> Result<TextureView, GpuTextureError> {
+        Texture::imported(
             self.copy_raw(source)?,
             source.width,
             source.height,
             source.format,
-        ))
+        )
+        .try_create_view()
+        .map_err(rejected)
     }
 
     fn copy_raw(&self, source: &Texture) -> Result<ID3D11Texture2D, GpuTextureError> {
