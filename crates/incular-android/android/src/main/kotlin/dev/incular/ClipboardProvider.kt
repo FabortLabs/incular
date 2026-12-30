@@ -20,7 +20,7 @@ class ClipboardProvider : ContentProvider() {
     internal companion object {
         fun root(context: Context) = File(context.cacheDir, "incular-clipboard/copied")
 
-        private fun authority(context: Context) = "${context.packageName}.incular.clipboard"
+        fun authority(context: Context) = "${context.packageName}.incular.clipboard"
 
         /** The address of a [file] under [root]. */
         fun uri(context: Context, file: File): Uri {

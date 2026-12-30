@@ -121,10 +121,14 @@ pub async fn append(line: &str) -> Result<(), DeviceError> {
 | `remove(path)` | Removes a file, or a folder with what is in it |
 | `path()` | Where it is on the disk, for a library that wants a path |
 
-- Paths use `/` on every system and cannot lead out of the folder.
+- Paths use `/` on every system and cannot lead out of the folder, except through
+  a symbolic link that is in it. A write replaces a link to a file.
+- Windows has names that it does not keep, such as `CON` or one that ends in a dot
+  or a space. The calls refuse them there.
 - A write is all or nothing: after a crash the old file is still there.
 - Calls for the same file take effect in the order they are made, so an app may
-  save again without waiting.
+  save again without waiting. Wait for the last save before the app ends, and for
+  a write before you `list` its folder.
 - The calls answer once the application runs, so do not block on them before
   `incular::run`.
 
@@ -138,12 +142,19 @@ pub async fn append(line: &str) -> Result<(), DeviceError> {
 | Web | file input; save and folder pickers in Chromium | no | the site's private file system |
 
 - **Android** cannot replace a document in one step, so in a folder the user
-  picked a crash can leave half of a file.
+  picked a crash can leave half of a file. Shared storage has no names with `"`,
+  `*`, `:`, `<`, `>`, `?`, `\` or `|`, and takes `A` and `a` for the same one; a
+  write that would have to change the name fails.
 - **iOS** hands out photos as JPEG rather than HEIC.
 - **Browsers** without a save picker download the file, and the app does not learn
   whether the user kept it (`capabilities().choose_save_location`). Firefox and
   Safari cannot pick folders. A browser may clear a site's files when space runs
   out. App folders need HTTPS or `localhost`.
+  A new file is empty until its first write ends, and a handle from a folder
+  cannot be read any more once the file is written again, so `open` it again. In
+  Safari 16, a page that ends just as it replaces a file can lose it.
+- **Windows, macOS and Linux**: `save` keeps an earlier file until the new one is
+  complete, unless the system lets the app write only that one file.
 
 ## Testing
 

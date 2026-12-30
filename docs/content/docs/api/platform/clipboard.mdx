@@ -118,7 +118,8 @@ pub async fn watch() -> Result<(), DeviceError> {
 - **iOS** asks before the app reads what another one copied. After a refusal the
   clipboard reads as empty.
 - **Android** shows a notice at each read, and lets only the app in front read.
-  To others the clipboard is empty.
+  To others the clipboard is empty. An address that leads to the app's own files
+  is left out, because another app could have put it there to get at them.
 - **Phones** hand files over as copies in the app's temporary storage. Move them
   if you want to keep them.
 - **Writing** takes one item. Desktop systems keep one of HTML with its text, an
