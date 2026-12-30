@@ -14,6 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use std::{
+    fmt::Write as _,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -26,21 +27,13 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     if bundled {
         features.extend(project.permission_features());
     }
-    let mut command = project.cargo("build");
-    command.args(profile.cargo_args());
-    add_features(&mut command, &features);
-    process::run(&mut command)?;
-    let executable = project
-        .target_dir
-        .join(profile.dir())
-        .join(project.target.output_path(std::env::consts::EXE_SUFFIX));
+    let executable = compile(project, profile, &features)?;
     if bundled {
         let dir = project.generated_dir("macos");
         return bundle(&project.config, project.target.name(), &executable, &dir);
     }
-    if cfg!(target_os = "linux")
-        && let Some(entry) = desktop_entry(&project.config, &executable)
-    {
+    if cfg!(target_os = "linux") && !project.config.links.schemes.is_empty() {
+        let entry = desktop_entry(&project.config, &executable);
         let path = project
             .generated_dir("linux")
             .join(format!("{}.desktop", project.config.id));
@@ -54,6 +47,31 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     Ok(executable)
 }
 
+/// Compiles the app and returns its executable.
+fn compile(project: &Project, profile: Profile, features: &[String]) -> Result<PathBuf> {
+    let mut command = project.cargo("build");
+    command.args(profile.cargo_args());
+    add_features(&mut command, features);
+    process::run(&mut command)?;
+    Ok(project
+        .target_dir
+        .join(profile.dir())
+        .join(project.target.output_path(std::env::consts::EXE_SUFFIX)))
+}
+
+/// Compiles the app for an installer and returns its executable.
+pub(crate) fn compile_for_package(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+) -> Result<PathBuf> {
+    let mut features = features.unwrap_or_default().to_vec();
+    if cfg!(target_os = "macos") {
+        features.extend(project.permission_features());
+    }
+    compile(project, profile, &features)
+}
+
 /// Whether this computer needs an `.app` to see what the app declares.
 fn needs_bundle(config: &AppConfig) -> bool {
     let declares = !config.permissions.names().is_empty() || !config.links.schemes.is_empty();
@@ -64,13 +82,7 @@ fn needs_bundle(config: &AppConfig) -> bool {
 /// returns its path. Works on macOS only, which has `codesign`.
 pub fn bundle(config: &AppConfig, name: &str, executable: &Path, dir: &Path) -> Result<PathBuf> {
     let app = dir.join(format!("{name}.app"));
-    // Signing seals the whole bundle, so it is rebuilt from scratch.
-    if app.exists() {
-        std::fs::remove_dir_all(&app).with_context(|| format!("cannot clear {}", app.display()))?;
-    }
-    let contents = app.join("Contents");
-    process::copy_if_changed(executable, &contents.join("MacOS").join(name))?;
-    process::write_if_changed(&contents.join("Info.plist"), info_plist(config, name))?;
+    write_bundle(&app, name, executable, info_plist(config, name))?;
     process::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
@@ -79,24 +91,37 @@ pub fn bundle(config: &AppConfig, name: &str, executable: &Path, dir: &Path) -> 
     Ok(app)
 }
 
+/// Writes the bundle `app` anew, without a signature.
+pub(crate) fn write_bundle(app: &Path, name: &str, executable: &Path, plist: String) -> Result<()> {
+    // Signing seals the whole bundle, so it is rebuilt from scratch.
+    if app.exists() {
+        std::fs::remove_dir_all(app).with_context(|| format!("cannot clear {}", app.display()))?;
+    }
+    let contents = app.join("Contents");
+    process::copy_if_changed(executable, &contents.join("MacOS").join(name))?;
+    process::write_if_changed(&contents.join("Info.plist"), plist)
+}
+
 /// The macOS bundle's `Info.plist`.
 #[must_use]
 pub fn info_plist(config: &AppConfig, executable: &str) -> String {
+    plist::document(plist_entries(config, executable))
+}
+
+/// What every macOS bundle's `Info.plist` holds.
+pub(crate) fn plist_entries(config: &AppConfig, executable: &str) -> plist::Entries {
     let mut entries = plist::shared_entries(config, executable);
     entries.extend([
         ("NSHighResolutionCapable", "<true/>".to_owned()),
         ("NSPrincipalClass", plist::string("NSApplication")),
     ]);
-    plist::document(entries)
+    entries
 }
 
-/// The desktop entry that makes Linux open the app for `[links] schemes`.
+/// The desktop entry that puts the app in Linux's menus, and opens it for
+/// `[links] schemes`.
 #[must_use]
-pub fn desktop_entry(config: &AppConfig, executable: &Path) -> Option<String> {
-    let schemes = &config.links.schemes;
-    if schemes.is_empty() {
-        return None;
-    }
+pub fn desktop_entry(config: &AppConfig, executable: &Path) -> String {
     // The format's own escapes apply on top of the quoting of `Exec`.
     let escape = |text: &str| text.replace('\\', r"\\");
     let mut exec = String::new();
@@ -107,16 +132,33 @@ pub fn desktop_entry(config: &AppConfig, executable: &Path) -> Option<String> {
             other => exec.push(other),
         }
     }
-    let types: String = schemes
-        .iter()
-        .map(|scheme| format!("x-scheme-handler/{scheme};"))
-        .collect();
-    Some(format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" %u\nTerminal=false\n\
-         MimeType={types}\n",
+    let mut entry = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" %u\nTerminal=false\n",
         escape(&config.name),
         escape(&exec)
-    ))
+    );
+    let mut add = |key: &str, value: &str| {
+        // Writing to a `String` can't fail.
+        let _ = writeln!(entry, "{key}={value}");
+    };
+    add("Icon", &config.id);
+    if let Some(name) = executable.file_name() {
+        // How X11 windows name their program, which ties them to the entry.
+        add("StartupWMClass", &escape(&name.to_string_lossy()));
+    }
+    if let Some(description) = &config.package.description {
+        add("Comment", &escape(description));
+    }
+    add("Categories", config.package.category.freedesktop());
+    let schemes = &config.links.schemes;
+    if !schemes.is_empty() {
+        let types = schemes.iter();
+        let types: String = types
+            .map(|scheme| format!("x-scheme-handler/{scheme};"))
+            .collect();
+        add("MimeType", &types);
+    }
+    entry
 }
 
 /// Runs the app with `cargo run`, or from its bundle, until it exits, passing

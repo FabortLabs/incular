@@ -6,7 +6,9 @@
 //! the package (its name and version fill the gaps) and validated, so an
 //! [`AppConfig`] always holds values every platform accepts.
 
-use crate::{links::Links, permissions::Permissions};
+use crate::{
+    links::Links, package::config::PackageConfig, permissions::Permissions, updates::Updates,
+};
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use serde::Deserialize;
@@ -22,6 +24,8 @@ pub const FILE_NAME: &str = "Incular.toml";
 pub const MIN_ANDROID_SDK: u32 = 26;
 /// The oldest iOS release Incular supports.
 pub const MIN_IOS_VERSION: (u32, u32) = (16, 0);
+/// The oldest macOS that packaged apps run on by default.
+const MIN_MACOS_VERSION: &str = "11.0";
 /// Android caps `versionCode` here.
 const MAX_ANDROID_VERSION_CODE: u32 = 2_100_000_000;
 
@@ -136,6 +140,8 @@ pub struct RawConfig {
     links: Links,
     android: RawAndroid,
     ios: RawIos,
+    package: PackageConfig,
+    updates: Option<Updates>,
     registry: RegistryConfig,
 }
 
@@ -227,6 +233,8 @@ pub struct Defaults<'a> {
     pub target: &'a str,
     /// The package version: the default app version.
     pub version: &'a str,
+    /// The package's description: the default for installers.
+    pub description: Option<&'a str>,
     /// Whether the package has a `mobile` feature, the default mobile
     /// feature set.
     pub has_mobile_feature: bool,
@@ -252,6 +260,9 @@ pub struct AppConfig {
     pub links: Links,
     pub android: AndroidConfig,
     pub ios: IosConfig,
+    pub package: PackageConfig,
+    /// Where installed copies find new versions, if the app updates itself.
+    pub updates: Option<Updates>,
     pub registry: RegistryConfig,
 }
 
@@ -295,8 +306,13 @@ impl AppConfig {
             links,
             android,
             ios,
+            mut package,
+            updates,
             registry,
         } = raw;
+        if package.description.is_none() {
+            package.description = defaults.description.map(one_line);
+        }
         let id = match app.id {
             Some(id) => id,
             None if explicit => bail!(
@@ -338,6 +354,8 @@ impl AppConfig {
                     .unwrap_or_else(|| format!("{}.{}", MIN_IOS_VERSION.0, MIN_IOS_VERSION.1)),
                 info: ios.info,
             },
+            package,
+            updates,
             registry,
         };
         config.validate()?;
@@ -349,6 +367,19 @@ impl AppConfig {
     #[must_use]
     pub fn ios_bundle_id(&self) -> String {
         self.id.replace('_', "-")
+    }
+
+    /// Who makes the app, as people know them.
+    #[must_use]
+    pub fn publisher(&self) -> &str {
+        self.package.publisher.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The oldest macOS a packaged app runs on.
+    #[must_use]
+    pub fn macos_minimum_version(&self) -> &str {
+        let version = self.package.macos.minimum_version.as_deref();
+        version.unwrap_or(MIN_MACOS_VERSION)
     }
 
     fn validate(&self) -> Result<()> {
@@ -371,6 +402,8 @@ impl AppConfig {
         }
         self.permissions.validate()?;
         self.links.validate()?;
+        self.package.validate()?;
+        self.updates.as_ref().map_or(Ok(()), Updates::validate)?;
         check_app_id(&self.id)?;
         check_version(&self.version)?;
         if !(1..=MAX_ANDROID_VERSION_CODE).contains(&self.build) {
@@ -454,6 +487,11 @@ impl AppConfig {
     }
 }
 
+/// `text` with its line breaks as spaces, as a manifest may wrap it.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Non-empty ASCII letters and digits, plus the characters in `extra`.
 pub(crate) fn is_word(text: &str, extra: &str) -> bool {
     !text.is_empty()
@@ -495,7 +533,7 @@ fn check_version(version: &str) -> Result<()> {
 }
 
 /// `major.minor` (or `major`) as numbers.
-fn parse_os_version(version: &str) -> Option<(u32, u32)> {
+pub(crate) fn parse_os_version(version: &str) -> Option<(u32, u32)> {
     let mut parts = version.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next().map_or(Some(0), |minor| minor.parse().ok())?;

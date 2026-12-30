@@ -163,6 +163,12 @@ permissions = []
 deployment-target = "16.0"
 # Info.plist entries, like NSCameraUsageDescription = "Scans receipts".
 info = {{}}
+
+# `cargo incular package`: installers for Windows, macOS and Linux.
+[package]
+# A square PNG of 512 pixels or more.
+# icon = "icon.png"
+category = "Utility"
 "#
         )
     }

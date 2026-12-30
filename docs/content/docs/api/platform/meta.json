@@ -7,6 +7,7 @@
     "displays",
     "window-events",
     "declarations",
+    "packaging",
     "file-dialogs",
     "clipboard",
     "device-apis",

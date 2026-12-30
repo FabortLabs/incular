@@ -9,6 +9,7 @@
 //! cargo incular hot-run             # desktop, patching edits in under dx
 //! cargo incular run android         # build, install, launch, show the log
 //! cargo incular build ios           # an .app bundle for the simulator
+//! cargo incular package             # an installer for this system
 //! cargo incular info                # the app and config resolved here
 //! cargo incular devices             # phones, emulators and simulators
 //! cargo incular add button          # copy components in from the registry
@@ -36,11 +37,13 @@ pub mod doctor;
 pub mod ios;
 pub mod links;
 pub mod new;
+pub mod package;
 pub mod permissions;
 pub mod plist;
 pub mod process;
 pub mod project;
 pub mod registry;
+pub mod updates;
 
 use anyhow::{Result, bail};
 use cli::{BuildArgs, CleanArgs, Cli, Command, HotRunArgs, InfoArgs, Platform, RunArgs};
@@ -80,6 +83,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
         Command::HotRun(args) => hot_run(&args),
+        Command::Package(args) => package::run(&args),
         Command::Add(args) => Ok(registry::add(
             &Project::find(&args.which.selection())?,
             &args,
@@ -249,6 +253,13 @@ fn info(args: &InfoArgs) -> Result<()> {
         (
             "iOS",
             format!("deployment target {}", config.ios.deployment_target),
+        ),
+        (
+            "Updates",
+            config
+                .updates
+                .as_ref()
+                .map_or_else(|| "none".to_owned(), |updates| updates.url.clone()),
         ),
         ("Generated", project.generated_dir("").display().to_string()),
     ];

@@ -216,6 +216,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular run ios` | Builds, installs and launches on the booted simulator (macOS) |
 | `cargo incular build android` | Builds an APK with every ABI in `Incular.toml` |
 | `cargo incular build ios` | Builds a simulator app; `--device` builds for an iPhone |
+| `cargo incular package` | Makes an installer for this system: MSIX, DMG, AppImage or Flatpak; see [Installers](docs/content/docs/api/platform/packaging.mdx) |
 | `cargo incular devices` | Lists connected Android devices and booted iOS simulators |
 | `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
 | `cargo incular search` | Lists the components in [Incular UI](#components-and-icons); `view <name>` prints one |
