@@ -128,6 +128,10 @@ Android's manifest and Apple's `Info.plist`. Without it a call answers
 
 - **Linux** cameras that need libcamera, as in some newer laptops, are not found
   yet.
+- Webcams mostly send MJPEG on **Linux**, which the app decodes: about 1 ms a
+  frame of 1280 by 720, but 120 ms in a development build without optimization.
+  Put `[profile.dev.package."*"]` with `opt-level = 3` into `Cargo.toml` if that
+  bothers you.
 - **Browsers** tell the names of cameras only after the user has allowed one.
 - Recording a video is not possible yet.
 

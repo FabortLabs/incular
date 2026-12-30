@@ -28,8 +28,8 @@ use windows::{
     Win32::{
         Foundation::{E_ACCESSDENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND},
         Media::MediaFoundation::{
-            IMF2DBuffer, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample, IMFSourceReader,
-            IMFSourceReaderEx, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+            IMF2DBuffer, IMFActivate, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample,
+            IMFSourceReader, IMFSourceReaderEx, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
             MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
             MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
             MF_E_HW_MFT_FAILED_START_STREAMING, MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED,
@@ -39,14 +39,15 @@ use windows::{
             MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
             MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFCreateAttributes,
             MFCreateDeviceSource, MFCreateMediaType, MFCreateSourceReaderFromMediaSource,
-            MFMediaType_Video, MFNominalRange_0_255, MFSTARTUP_LITE, MFStartup, MFVideoFormat_I420,
-            MFVideoFormat_MJPG, MFVideoFormat_NV12, MFVideoFormat_UYVY, MFVideoFormat_YUY2,
-            MFVideoInterlace_Progressive, MFVideoTransferMatrix_BT709,
-            MFVideoTransferMatrix_BT2020_10, MFVideoTransferMatrix_BT2020_12,
+            MFEnumDeviceSources, MFMediaType_Video, MFNominalRange_0_255, MFSTARTUP_LITE,
+            MFStartup, MFVideoFormat_I420, MFVideoFormat_MJPG, MFVideoFormat_NV12,
+            MFVideoFormat_UYVY, MFVideoFormat_YUY2, MFVideoInterlace_Progressive,
+            MFVideoTransferMatrix_BT709, MFVideoTransferMatrix_BT2020_10,
+            MFVideoTransferMatrix_BT2020_12,
         },
-        System::Com::CoIncrementMTAUsage,
+        System::Com::{CoIncrementMTAUsage, CoTaskMemFree},
     },
-    core::{Error, GUID, HSTRING, Interface as _},
+    core::{Error, GUID, HSTRING, Interface as _, PWSTR},
 };
 
 pub(crate) const CAPABILITIES: CameraCapabilities = CameraCapabilities {
@@ -265,17 +266,7 @@ impl Reader {
     fn open(id: &str, options: &CameraOptions) -> windows::core::Result<Self> {
         // SAFETY: calls with live objects and constants of Media Foundation.
         unsafe {
-            let source = attributes(|attributes| {
-                attributes.SetGUID(
-                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
-                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
-                )?;
-                attributes.SetString(
-                    &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-                    &HSTRING::from(id),
-                )
-            })?;
-            let source = MFCreateDeviceSource(&source)?;
+            let source = source(id)?;
             let settings = attributes(|attributes| {
                 attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)
             })?;
@@ -381,6 +372,52 @@ fn attributes(
     let attributes = attributes.expect("a success returns them");
     set(&attributes)?;
     Ok(attributes)
+}
+
+/// The camera with this id. Windows and Media Foundation name the same device by
+/// two of its interfaces: the ids only differ after `#{`.
+fn source(id: &str) -> windows::core::Result<IMFMediaSource> {
+    let device = |id: &str| id.split("#{").next().map(str::to_ascii_lowercase);
+    let cameras = |attributes: &IMFAttributes| {
+        // SAFETY: constants of Media Foundation.
+        unsafe {
+            attributes.SetGUID(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+            )
+        }
+    };
+    let (mut list, mut count) = (std::ptr::null_mut(), 0);
+    // SAFETY: a success returns an array of `count` objects in COM's memory,
+    // which are taken out of it before it is freed. So is each string.
+    unsafe {
+        MFEnumDeviceSources(&attributes(cameras)?, &raw mut list, &raw mut count)?;
+        let found: Vec<Option<IMFActivate>> = (0..count as usize)
+            .map(|index| list.add(index).read())
+            .collect();
+        CoTaskMemFree(Some(list.cast_const().cast()));
+        for camera in found.into_iter().flatten() {
+            let (mut link, mut length) = (PWSTR::null(), 0);
+            camera.GetAllocatedString(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                &raw mut link,
+                &raw mut length,
+            )?;
+            let name = link.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(link.as_ptr().cast_const().cast()));
+            if device(&name) == device(id) {
+                return camera.ActivateObject();
+            }
+        }
+        // One that is not listed, such as a camera of the network.
+        MFCreateDeviceSource(&attributes(|attributes| {
+            cameras(attributes)?;
+            attributes.SetString(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                &HSTRING::from(id),
+            )
+        })?)
+    }
 }
 
 /// What the frames of a compressed format become.
