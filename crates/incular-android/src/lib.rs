@@ -15,6 +15,8 @@
 pub mod accessibility;
 pub mod activity_reports;
 pub mod back_bridge;
+#[doc(hidden)]
+pub mod permissions;
 #[cfg(target_os = "android")]
 mod shell;
 
