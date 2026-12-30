@@ -237,6 +237,10 @@ struct Record {
     /// In milliseconds since 1970.
     due: u64,
     failures: u32,
+    /// When it is due once the run that goes on has succeeded, because the app
+    /// asked for the task again meanwhile. Until then `due` stays, or a run that
+    /// brings the app down would start again at once.
+    again: Option<u64>,
 }
 
 impl Record {
@@ -247,6 +251,7 @@ impl Record {
             asked: stamp(),
             due: millis(now, wait),
             failures: 0,
+            again: None,
         }
     }
 
@@ -281,6 +286,7 @@ impl Record {
         Self {
             due: millis(now, retry.min(LONGEST_RETRY).min(longest)),
             failures: self.failures.saturating_add(1),
+            again: None,
             ..self
         }
     }
@@ -446,17 +452,26 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
     async fn schedule(&mut self, schedule: Schedule) -> Result<(), DeviceError> {
         let mut records = self.shared.records().await?;
         let name = schedule.name.clone();
-        let mut is_known = records
+        let known = records
             .get(&name)
-            .is_some_and(|record| record.schedule == schedule);
-        if is_known && schedule.every.is_none() {
+            .filter(|record| record.schedule == schedule);
+        let changed = match known {
+            None => Some(Record::new(schedule, SystemTime::now())),
             // A run that goes on may have missed what the app wants done now,
             // so there has to be another. It may be in another process.
-            is_known =
-                !self.running.contains_key(&name) && self.shared.host.lock(&name).await?.is_some();
-        }
-        if !is_known {
-            let record = Record::new(schedule, SystemTime::now());
+            Some(known)
+                if schedule.every.is_none()
+                    && (self.running.contains_key(&name)
+                        || self.shared.host.lock(&name).await?.is_none()) =>
+            {
+                Some(Record {
+                    again: Some(Record::new(schedule, SystemTime::now()).due),
+                    ..known.clone()
+                })
+            }
+            Some(_) => None,
+        };
+        if let Some(record) = changed {
             self.shared.save(&name, Some(&record)).await?;
             records.insert(name, record);
         }
@@ -489,10 +504,12 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
     }
 
     /// Lets the run that the app asked for count for the schedule, unless it
-    /// began before that was made.
+    /// began before that was made or asked for again.
     async fn join(&mut self, name: &str, record: &Record) -> Result<(), DeviceError> {
         let running = self.running.get_mut(name);
-        if let Some(running) = running.filter(|it| it.record.is_none() && it.stamp > record.asked) {
+        if let Some(running) = running
+            .filter(|it| it.record.is_none() && it.stamp > record.asked && record.again.is_none())
+        {
             self.shared.save_attempt(name, record).await?;
             running.record = Some(record.clone());
         }
@@ -571,16 +588,29 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
             self.shared.host.report(name, error);
         }
         let mut records = self.shared.records().await?;
+        let succeeded = matches!(result, Some(Ok(())));
+        let again = records
+            .get(name)
+            .filter(|_| succeeded)
+            .and_then(|now| Some((now.clone(), now.again?)));
         // It may have been cancelled or scheduled anew meanwhile.
         let ran = running.record.filter(|ran| {
             let now = records.get(name);
             now.is_some_and(|now| now.asked == ran.asked)
         });
-        if let Some(ran) = ran {
-            let next = match &result {
-                Some(Ok(())) => ran.after_success(running.began),
-                _ => Some(ran.after_failure(SystemTime::now())),
-            };
+        let next = match (again, ran) {
+            (Some((now, due)), _) => Some(Some(Record {
+                asked: stamp(),
+                due,
+                failures: 0,
+                again: None,
+                ..now
+            })),
+            (None, Some(ran)) if succeeded => Some(ran.after_success(running.began)),
+            (None, Some(ran)) => Some(Some(ran.after_failure(SystemTime::now()))),
+            (None, None) => None,
+        };
+        if let Some(next) = next {
             self.shared.save(name, next.as_ref()).await?;
             records.remove(name);
             records.extend(next.map(|next| (name.to_owned(), next)));

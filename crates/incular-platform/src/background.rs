@@ -232,7 +232,8 @@ impl Schedule {
 /// in later runs of the app, until [`cancel`]. Call it at each start of the
 /// app: a schedule that is the same as before changes nothing, and another one
 /// with the same name takes its place. One that runs once is over after that,
-/// so the same call runs it again, also if it is made during the run.
+/// so the same call runs it again. Made during the run, it has another follow
+/// once that one has succeeded.
 ///
 /// Answers when the system knows, or:
 ///

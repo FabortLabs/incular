@@ -444,6 +444,70 @@ fn a_task_that_brings_the_app_down_waits_at_the_next_start() {
 }
 
 #[test]
+fn a_task_asked_for_during_its_run_does_not_bring_the_app_down_at_every_start() {
+    let _turn = turn();
+    let (runs, end) = register_held("fatal again");
+    let schedule = || block_on(background::schedule(Schedule::new("fatal again"))).unwrap();
+    let mut left: Option<String> = None;
+    for start in 0..3 {
+        let store = FileStore::new(None);
+        if let Some(left) = left.take() {
+            let mut record: serde_json::Value = serde_json::from_str(&left).unwrap();
+            let due = Duration::from_millis(record["due"].as_u64().unwrap());
+            let due = SystemTime::UNIX_EPOCH + due;
+            assert!(due > SystemTime::now() + Duration::from_secs(20) * start);
+            // The user opens the app after that.
+            record["due"] = 0.into();
+            block_on(store.save("fatal again", Some(record.to_string()))).unwrap();
+        }
+        let device = Device::new(store);
+        device.install(Clock::App);
+        if start == 0 {
+            schedule();
+        }
+        assert_eq!(runs.recv_timeout(LONG), Ok(start));
+        // As the app does at each start, here while the task runs already.
+        schedule();
+        // What is left if the process ends here.
+        left = block_on(device.load()).unwrap().pop();
+        if start < 2 {
+            block_on(background::cancel("fatal again")).unwrap();
+            end.send(()).unwrap();
+        }
+    }
+    // This time all goes well, so what the app asked for meanwhile comes next.
+    end.send(()).unwrap();
+    assert_eq!(runs.recv_timeout(LONG), Ok(0));
+    end.send(()).unwrap();
+    assert!(runs.recv_timeout(SOON).is_err());
+}
+
+#[test]
+fn a_task_asked_for_during_a_run_that_fails_waits_like_any_other() {
+    let _turn = turn();
+    let (go, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let runs = register("unlucky", move |_| {
+        wait.lock().unwrap().recv().unwrap();
+        Err("offline".into())
+    });
+    let device = Device::new(FileStore::new(None));
+    device.install(Clock::App);
+    let schedule = || block_on(background::schedule(Schedule::new("unlucky"))).unwrap();
+    schedule();
+    assert_eq!(runs.recv_timeout(LONG), Ok(0));
+    schedule();
+    go.send(()).unwrap();
+    wait_until("the run has ended", || {
+        !device.0.reports.lock().unwrap().is_empty()
+            && device.arranged().iter().all(|task| !task.running)
+    });
+    assert!(runs.recv_timeout(SOON).is_err());
+    assert!(device.arranged()[0].due > SystemTime::now() + Duration::from_secs(20));
+    block_on(background::cancel("unlucky")).unwrap();
+}
+
+#[test]
 fn a_clock_that_was_wrong_holds_tasks_up_no_longer_than_their_interval() {
     let _turn = turn();
     let _runs = register("sync", |_| Ok(()));
