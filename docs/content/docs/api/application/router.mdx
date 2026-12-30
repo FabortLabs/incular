@@ -6,7 +6,9 @@ icon: Route
 
 `Router<T>` is a declarative descriptor owning retained subscriptions after
 `into_widget`; `RouterConfig<T>` is the validated provider/parser/delegate
-bundle.
+bundle. For an app whose pages have paths,
+[`AppRouter`](/docs/api/navigation/typed-routes) needs less: an enum of routes and
+a function that builds their pages.
 
 ```rust
 use incular::prelude::*;
@@ -22,6 +24,9 @@ fn main() {
     incular::run(app).expect("run application");
 }
 ```
+
+The outermost mounted router also follows
+[the links that open the app](/docs/api/platform/links).
 
 ## Route information
 

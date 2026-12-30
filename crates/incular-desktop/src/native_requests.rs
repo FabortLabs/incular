@@ -42,9 +42,6 @@ pub(crate) fn drain_shell(
     let Some(system) = system else {
         return;
     };
-    services.set_application_shell_notification_identity(
-        application.application_shell().notification_identity(),
-    );
     for request in application.take_native_application_shell_requests() {
         let request_id = request.request_id;
         let target_window = match &request.operation {
@@ -56,11 +53,9 @@ pub(crate) fn drain_shell(
             _ => None,
         };
         let result = services.apply_application_shell_request(system, request, target_window);
-        if let incular_runtime::NativeApplicationShellApplyResult::Completed(result) = result {
-            application.complete_application_shell_request(NativeApplicationShellCompletion {
-                request_id,
-                result,
-            });
-        }
+        application.complete_application_shell_request(NativeApplicationShellCompletion {
+            request_id,
+            result,
+        });
     }
 }

@@ -29,6 +29,7 @@ impl WindowDragRegion {
 }
 
 impl From<WindowDragRegion> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: WindowDragRegion) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::WindowDragRegion),
@@ -60,6 +61,7 @@ impl WindowResizeRegion {
 }
 
 impl From<WindowResizeRegion> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: WindowResizeRegion) -> Self {
         Widget::from_kind(WidgetKind::RawInput {
             kind: Box::new(RawInputKind::WindowResizeRegion {

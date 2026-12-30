@@ -1,5 +1,6 @@
-//! A wgpu render pass shown by a [`Texture`] widget. The application draws on
-//! the renderer's own device, so no pixels pass through the CPU, and a new
+//! Frames an application makes itself, shown by [`Texture`] widgets: a wgpu
+//! render pass on the renderer's own device, which no pixels leave, and YUV
+//! pictures from memory, as software decoders and webcams hand them out. A new
 //! frame repaints the texture without rebuilding a widget.
 use std::sync::{
     Arc, Mutex, PoisonError,
@@ -10,7 +11,7 @@ use incular::{
     material::FilledButton,
     platform::PhysicalSize,
     prelude::*,
-    wgpu::{GpuDevice, GpuTexture, GpuTextureSource, external_texture},
+    wgpu::{GpuDevice, GpuTexture, GpuTextureSource, YuvLayout, YuvPlane, external_texture},
 };
 use ui::Ui;
 
@@ -175,7 +176,67 @@ impl GpuTextureSource for Plasma {
     }
 }
 
+/// Color bars that move a pixel per frame, written as I420: the brightness of
+/// every pixel, then blue and red differences for every four.
+#[derive(Default)]
+struct Bars {
+    shift: AtomicU32,
+    texture: Mutex<Option<GpuTexture>>,
+}
+
+impl Bars {
+    const SIZE: PhysicalSize = PhysicalSize::new(224, 126);
+    /// White, yellow, cyan, green, magenta, red and blue in BT.709.
+    const COLORS: [[u8; 3]; 7] = [
+        [235, 128, 128],
+        [219, 16, 138],
+        [188, 154, 16],
+        [173, 42, 26],
+        [78, 214, 230],
+        [63, 102, 240],
+        [32, 240, 118],
+    ];
+
+    /// One of the three planes, a row like all the others.
+    fn plane(channel: usize, width: u32, height: u32, shift: u32) -> Vec<u8> {
+        let row: Vec<u8> = (0..width)
+            .map(|x| Self::COLORS[((x + shift) % width * 7 / width) as usize][channel])
+            .collect();
+        row.repeat(height as usize)
+    }
+}
+
+impl GpuTextureSource for Bars {
+    fn texture(&self, gpu: &GpuDevice, _: PhysicalSize) -> Option<GpuTexture> {
+        let mut kept = self.texture.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.as_ref().is_none_or(|texture| texture.gpu() != gpu) {
+            *kept = gpu.create_yuv_texture(YuvLayout::I420, Self::SIZE).ok();
+        }
+        let texture = kept.clone()?;
+        let PhysicalSize { width, height } = Self::SIZE;
+        let shift = self.shift.fetch_add(1, Ordering::Relaxed) % width;
+        let (half_width, half_height) = (width / 2, height / 2);
+        let y = Self::plane(0, width, height, shift);
+        let u = Self::plane(1, half_width, half_height, shift / 2);
+        let v = Self::plane(2, half_width, half_height, shift / 2);
+        let plane = |data, stride| YuvPlane { data, stride };
+        texture
+            .write_yuv(&[
+                plane(&y, width),
+                plane(&u, half_width),
+                plane(&v, half_width),
+            ])
+            .ok()?;
+        Some(texture)
+    }
+
+    fn release(&self, _: &GpuDevice) {
+        *self.texture.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 const PLASMA: u64 = 1;
+const BARS: u64 = 2;
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
@@ -192,10 +253,13 @@ fn main() {
         time: Arc::clone(&time),
         pass: Mutex::default(),
     }));
+    let bars = textures.register(BARS).expect("a free texture ID");
+    bars.set_external_texture(external_texture(Bars::default()));
     // Announces a frame per display frame. Nothing is rebuilt for it.
     let ticker = Ticker::new(move |elapsed| {
         time.store(elapsed.as_secs_f32().to_bits(), Ordering::Relaxed);
         registration.mark_frame_available();
+        bars.mark_frame_available();
     });
     ticker.start();
     let frozen = Signal::new(false);
@@ -220,23 +284,34 @@ fn main() {
         };
         let page = ui.page(
             "External texture",
-            "Your own wgpu render pass inside the widget tree.",
-            [ui.section(
-                "Plasma",
-                "A shader on the renderer's own device, drawn once per display frame. \
+            "Your own wgpu render pass and YUV frames inside the widget tree.",
+            [
+                ui.section(
+                    "Plasma",
+                    "A shader on the renderer's own device, drawn once per display frame. \
                  No pixels pass through the CPU and no widget rebuilds.",
-                ui.stack([
-                    plasma.into(),
-                    Row::new([
-                        FilledButton::new(label)
-                            .on_click(move || toggle.update(|frozen| *frozen = !*frozen))
-                            .into(),
-                        state,
-                    ])
-                    .spacing(12.0)
-                    .into(),
-                ]),
-            )],
+                    ui.stack([
+                        plasma.into(),
+                        Row::new([
+                            FilledButton::new(label)
+                                .on_click(move || toggle.update(|frozen| *frozen = !*frozen))
+                                .into(),
+                            state,
+                        ])
+                        .spacing(12.0)
+                        .into(),
+                    ]),
+                ),
+                ui.section(
+                    "YUV frames",
+                    "Color bars in the format of cameras and video decoders. The GPU \
+                 converts them while it draws.",
+                    AspectRatio::new(
+                        16.0 / 9.0,
+                        ClipRRect::new(8.0, Texture::new(BARS).freeze(freeze)),
+                    ),
+                ),
+            ],
         );
         textures.scope(page)
     })

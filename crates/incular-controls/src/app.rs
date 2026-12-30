@@ -36,6 +36,7 @@ impl ControlThemeScope {
 }
 
 impl From<ControlThemeScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ControlThemeScope) -> Self {
         Widget::environment_scope_with_notification(value.theme, value.child, |previous, next| {
             previous != next

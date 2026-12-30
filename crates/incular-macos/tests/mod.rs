@@ -6,3 +6,5 @@
 mod application_shell;
 #[path = "application_shell_capabilities.rs"]
 mod application_shell_capabilities;
+#[path = "inserted_text.rs"]
+mod inserted_text;

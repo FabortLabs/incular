@@ -7,6 +7,7 @@ use super::shared::{
     line_text, mono, quiet_button, scrim, spacer, state_surface, strong, surface, surface_raised,
     text_style, warning,
 };
+use super::theme::Theme;
 use super::{background, danger, gap, primary, success, text_muted, text_primary, ui_text};
 use crate::inspector::ConnectionState;
 use incular::material::RawMaterialButton;
@@ -273,31 +274,14 @@ pub struct Modal {
     pub dismiss: std::rc::Rc<dyn Fn()>,
 }
 
-/// The last widget built for a region and the inputs it was built from.
-///
-/// Returning the identical widget while its inputs are unchanged lets the
-/// retained tree skip the whole subtree (an identical descriptor bails out of
-/// reconciliation), so a content update does not rebuild, lay out and paint
-/// the sidebar and top bar again.
-#[derive(Clone, Default)]
-pub struct WidgetCache(std::rc::Rc<std::cell::RefCell<Option<(u64, Widget)>>>);
-
-impl WidgetCache {
-    fn get_or_build(&self, key: u64, build: impl FnOnce() -> Widget) -> Widget {
-        if let Some((cached, widget)) = self.0.borrow().as_ref()
-            && *cached == key
-        {
-            return widget.clone();
-        }
-        let widget = build();
-        *self.0.borrow_mut() = Some((key, widget.clone()));
-        widget
-    }
-}
-
-fn hash_of(value: impl std::hash::Hash) -> u64 {
-    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
-    BuildHasherDefault::<DefaultHasher>::default().hash_one(value)
+/// What the sidebar and top bar show besides the shell's own data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChromeState {
+    /// Colours are read while widgets are built.
+    pub theme: Theme,
+    pub shortcuts_open: bool,
+    pub overlays_open: bool,
+    pub overlay_count: usize,
 }
 
 /// Content and persistent navigation for the native DevTools workspace.
@@ -344,11 +328,8 @@ pub struct ShellData {
     pub help_action: Widget,
     /// Command palette or dialog, when one is open.
     pub modal: Option<Modal>,
-    /// Inputs of the chrome the shell cannot see itself (theme, open menus,
-    /// overlay count); a change rebuilds the sidebar and top bar.
-    pub chrome_key: u64,
-    pub sidebar_cache: WidgetCache,
-    pub top_bar_cache: WidgetCache,
+    /// A change rebuilds the sidebar and top bar.
+    pub chrome: ChromeState,
 }
 
 pub const SIDEBAR_WIDTH: f32 = 232.;
@@ -392,7 +373,13 @@ fn connection_color(state: ConnectionState) -> Color {
     }
 }
 
-fn nav_item(view: ToolView, data: &ShellData, collapsed: bool, width: f32) -> Widget {
+fn nav_item(
+    view: ToolView,
+    data: &SidebarInputs,
+    tool_view: &Signal<ToolView>,
+    width: f32,
+) -> Widget {
+    let collapsed = data.collapsed;
     let selected = data.active_view == view;
     let icon_color = if selected { primary() } else { text_muted() };
     let label_color = if selected {
@@ -449,7 +436,7 @@ fn nav_item(view: ToolView, data: &ShellData, collapsed: bool, width: f32) -> Wi
         )
         .into()
     };
-    let signal = data.tool_view.clone();
+    let signal = tool_view.clone();
     let button = state_surface(
         RawMaterialButton::new(view.label())
             .size(Size::new(width, ITEM_HEIGHT))
@@ -470,23 +457,52 @@ fn nav_item(view: ToolView, data: &ShellData, collapsed: bool, width: f32) -> Wi
     item
 }
 
-fn sidebar(data: &ShellData, height: f32) -> Widget {
-    let collapsed = data.sidebar_collapsed.get();
-    let key = hash_of((
-        data.chrome_key,
-        data.active_view,
-        collapsed,
-        data.badges,
-        &data.target_title,
-        &data.target_detail,
-        format!("{:?}", data.connection),
-        height.to_bits(),
-    ));
-    data.sidebar_cache
-        .get_or_build(key, || build_sidebar(data, height, collapsed))
+/// Everything the sidebar shows. While it is equal, content updates leave the
+/// sidebar alone.
+#[derive(PartialEq)]
+struct SidebarInputs {
+    chrome: ChromeState,
+    active_view: ToolView,
+    collapsed: bool,
+    badges: NavBadges,
+    target_title: String,
+    target_detail: String,
+    connection: ConnectionState,
+    height: f32,
 }
 
-fn build_sidebar(data: &ShellData, height: f32, collapsed: bool) -> Widget {
+/// Handles the sidebar acts on, and buttons that follow from [`ChromeState`].
+struct SidebarParts {
+    tool_view: Signal<ToolView>,
+    collapsed: Signal<bool>,
+    scroll: ScrollController,
+    help_action: Widget,
+    theme_action: Widget,
+}
+
+fn sidebar(data: &ShellData, height: f32) -> Widget {
+    let inputs = SidebarInputs {
+        chrome: data.chrome,
+        active_view: data.active_view,
+        collapsed: data.sidebar_collapsed.get(),
+        badges: data.badges,
+        target_title: data.target_title.clone(),
+        target_detail: data.target_detail.clone(),
+        connection: data.connection,
+        height,
+    };
+    let parts = SidebarParts {
+        tool_view: data.tool_view.clone(),
+        collapsed: data.sidebar_collapsed.clone(),
+        scroll: data.sidebar_scroll.clone(),
+        help_action: data.help_action.clone(),
+        theme_action: data.theme_action.clone(),
+    };
+    Keep::new(inputs, move |_, inputs| build_sidebar(inputs, &parts)).into()
+}
+
+fn build_sidebar(data: &SidebarInputs, parts: &SidebarParts) -> Widget {
+    let (collapsed, height) = (data.collapsed, data.height);
     let width = if collapsed {
         SIDEBAR_COLLAPSED_WIDTH
     } else {
@@ -573,14 +589,14 @@ fn build_sidebar(data: &ShellData, height: f32, collapsed: bool) -> Widget {
             nav.push(
                 Padding::new(
                     EdgeInsets::only(SIDEBAR_PADDING, 0., SIDEBAR_PADDING, ITEM_GAP),
-                    nav_item(*view, data, collapsed, inner),
+                    nav_item(*view, data, &parts.tool_view, inner),
                 )
                 .into(),
             );
         }
     }
     let toggle = {
-        let signal = data.sidebar_collapsed.clone();
+        let signal = parts.collapsed.clone();
         super::shared::icon_button(
             IconName::PanelLeft,
             if collapsed {
@@ -594,9 +610,9 @@ fn build_sidebar(data: &ShellData, height: f32, collapsed: bool) -> Widget {
     };
     let footer: Widget = if collapsed {
         Column::new([
-            data.help_action.clone(),
+            parts.help_action.clone(),
             gap(1., 4.),
-            data.theme_action.clone(),
+            parts.theme_action.clone(),
             gap(1., 4.),
             toggle,
         ])
@@ -605,9 +621,9 @@ fn build_sidebar(data: &ShellData, height: f32, collapsed: bool) -> Widget {
         .into()
     } else {
         Row::new([
-            data.theme_action.clone(),
+            parts.theme_action.clone(),
             gap(4., 1.),
-            data.help_action.clone(),
+            parts.help_action.clone(),
             spacer(),
             toggle,
         ])
@@ -620,10 +636,7 @@ fn build_sidebar(data: &ShellData, height: f32, collapsed: bool) -> Widget {
             brand,
             target,
             SizedBox::from_size(Size::new(width, nav_height))
-                .child(ScrollView::vertical(
-                    data.sidebar_scroll.clone(),
-                    column(nav),
-                ))
+                .child(ScrollView::vertical(parts.scroll.clone(), column(nav)))
                 .into(),
             spacer(),
             Padding::new(
@@ -641,17 +654,29 @@ fn build_sidebar(data: &ShellData, height: f32, collapsed: bool) -> Widget {
 }
 
 fn top_bar(data: &ShellData) -> Widget {
-    let key = hash_of((
-        data.chrome_key,
+    let inputs = (
+        data.chrome,
         data.active_view,
         data.connected,
         data.picking_pill.is_some(),
-    ));
-    data.top_bar_cache.get_or_build(key, || build_top_bar(data))
+    );
+    // The buttons act through shared handles and look as the inputs say.
+    let picking_pill = data.picking_pill.clone();
+    let actions = [
+        data.fps_pill.clone(),
+        data.overlays_action.clone(),
+        data.command_action.clone(),
+        data.refresh_action.clone(),
+        data.export_action.clone(),
+    ];
+    Keep::new(inputs, move |_, (_, view, ..)| {
+        build_top_bar(*view, picking_pill.clone(), actions.clone())
+    })
+    .into()
 }
 
-fn build_top_bar(data: &ShellData) -> Widget {
-    let view = data.active_view;
+fn build_top_bar(view: ToolView, picking_pill: Option<Widget>, actions: [Widget; 5]) -> Widget {
+    let [fps_pill, overlays, command, refresh, export] = actions;
     let mut row = vec![
         Container::with_child(Align::new(
             Alignment::CENTER,
@@ -670,19 +695,19 @@ fn build_top_bar(data: &ShellData) -> Widget {
         ]))
         .into(),
     ];
-    if let Some(pill) = data.picking_pill.clone() {
+    if let Some(pill) = picking_pill {
         row.extend([pill, gap(8., 1.)]);
     }
     row.extend([
-        data.fps_pill.clone(),
+        fps_pill,
         gap(8., 1.),
-        data.overlays_action.clone(),
+        overlays,
         gap(8., 1.),
-        data.command_action.clone(),
+        command,
         gap(8., 1.),
-        data.refresh_action.clone(),
+        refresh,
         gap(2., 1.),
-        data.export_action.clone(),
+        export,
     ]);
     SizedBox::new()
         .height(TOP_BAR_HEIGHT)

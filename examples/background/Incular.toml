@@ -1,0 +1,13 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Background"
+id = "dev.incular.examples.background"
+
+[background]
+tasks = true
+finish = true
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]

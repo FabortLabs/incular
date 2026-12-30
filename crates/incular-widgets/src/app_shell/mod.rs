@@ -5,6 +5,9 @@ use crate::{
 };
 
 mod app;
+mod host_history;
+mod link_routes;
+pub use link_routes::follow_link;
 mod platform_route_provider;
 mod route_uri;
 mod router;
@@ -20,6 +23,7 @@ pub use app::{
     ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
     InitialRouteWarning, WidgetsApp, WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions,
 };
+pub use host_history::{HostRouteInformationProvider, connect_host_history};
 pub use platform_route_provider::{PlatformRouteInformationProvider, RouteHistoryTask};
 pub(crate) use router::RouterScope;
 pub use router::{

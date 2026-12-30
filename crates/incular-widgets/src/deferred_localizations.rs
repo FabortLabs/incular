@@ -168,6 +168,7 @@ impl MountedLocalizations {
 }
 
 impl From<DeferredLocalizations> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DeferredLocalizations) -> Self {
         Widget::mount_scoped_builder(
             |_| MountedLocalizations::default(),
