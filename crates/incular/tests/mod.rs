@@ -202,6 +202,8 @@ mod semantics_geometry_frames;
 mod semantics_incremental_consistency;
 #[path = "shared_routes.rs"]
 mod shared_routes;
+#[path = "store.rs"]
+mod store;
 #[path = "test_placement.rs"]
 mod test_placement;
 #[path = "text_field_allocations.rs"]

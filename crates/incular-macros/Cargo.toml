@@ -1,0 +1,37 @@
+[package]
+name = "incular-macros"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Derive macros for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-macros"
+keywords = ["gui", "ui", "incular"]
+categories = ["gui"]
+include = ["src/**", "README.md", "LICENSE"]
+# What the derives expand to is tested through the facade, in
+# `crates/incular/tests/`. The private unit tests cover what they reject.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+proc-macro = true
+# The examples need the facade, which depends on this crate.
+doctest = false
+
+[dependencies]
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = "2.0.119"
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = []
