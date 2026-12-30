@@ -96,6 +96,10 @@ runners are shared virtual machines on varying CPUs, so numbers from
 different runs differ by 5–15% with no code change. Within one job the
 noise is much smaller, but not gone: the runner drifts over a long job, and
 even two passes minutes apart have flagged the same workload as slower.
+`bench.py` also aligns every function to a cache line in both builds.
+Otherwise a change in one crate shifts the unchanged code of the others, which
+flagged slowdowns of up to 17% in code no change had touched.
+
 For each target with a flagged timing, CI builds and copies both executables
 before running them back to back in **base → head → head → base** order. The
 copies matter because Cargo can overwrite the same artifact path. For
