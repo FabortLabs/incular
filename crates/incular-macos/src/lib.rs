@@ -11,6 +11,8 @@ pub mod native_views;
 #[cfg(target_os = "macos")]
 mod owned_windows;
 #[cfg(target_os = "macos")]
+mod permissions;
+#[cfg(target_os = "macos")]
 mod platform_menus;
 #[cfg(target_os = "macos")]
 mod termination;
@@ -99,6 +101,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         incular_host::install_media_player(move || dispatcher.dispatch(|_| ()));
+    }
+
+    fn install_permissions(&self) {
+        incular_host::install_permissions(permissions::open_settings);
     }
 
     fn take_exit_request(&self, ask: bool) -> bool {

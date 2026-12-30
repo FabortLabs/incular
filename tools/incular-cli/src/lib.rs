@@ -36,7 +36,10 @@ pub mod desktop;
 pub mod devices;
 pub mod doctor;
 pub mod ios;
+pub mod links;
 pub mod new;
+pub mod permissions;
+pub mod plist;
 pub mod process;
 pub mod project;
 pub mod registry;
@@ -242,6 +245,11 @@ fn info(args: &InfoArgs) -> Result<()> {
         }
     };
     let abis: Vec<&str> = config.android.abis.iter().map(|abi| abi.name()).collect();
+    let schemes = config.links.schemes.iter();
+    let links: Vec<String> = schemes
+        .map(|scheme| format!("{scheme}:"))
+        .chain(config.links.domains.iter().cloned())
+        .collect();
     let rows = [
         (
             "Package",
@@ -260,6 +268,8 @@ fn info(args: &InfoArgs) -> Result<()> {
         ),
         ("Mobile features", config.mobile_features.join(", ")),
         ("Hot reload", hot_reload),
+        ("Permissions", list_or_none(&config.permissions.names())),
+        ("Links", list_or_none(&links)),
         (
             "Android",
             format!(
@@ -286,6 +296,15 @@ fn info(args: &InfoArgs) -> Result<()> {
         println!("{label:>15}  {value}");
     }
     Ok(())
+}
+
+/// `items` with commas, or `none`.
+fn list_or_none<T: std::borrow::Borrow<str>>(items: &[T]) -> String {
+    if items.is_empty() {
+        "none".to_owned()
+    } else {
+        items.join(", ")
+    }
 }
 
 fn clean(args: &CleanArgs) -> Result<()> {

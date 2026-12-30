@@ -161,6 +161,12 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (!Permissions.onResult(requestCode)) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
+    }
+
     /**
      * Claim the Android callback only while a committed route or PopScope
      * consumes Back. At an unguarded root, Android keeps its own cross-
@@ -239,6 +245,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             if (started) IncularNative.nativeLifecycle(LIFECYCLE_DETACHED)
             IncularNative.activity = null
         }
+        Permissions.detach(this)
         started = false
         setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null

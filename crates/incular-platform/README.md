@@ -23,6 +23,13 @@ Hosts that receive Flutter-style predictive back messages can decode
 framework. Message coordinates are already logical. Typed Android callers
 can keep using `PredictiveBackEvent::from_android` for DPI conversion.
 
+## Permissions and device requests
+
+`permissions` holds the calls an app makes and the `PermissionRequest`s that a
+host answers after `permissions::install_host`. Requests from before that wait.
+`device` has what every device API shares: `DeviceError`, and `DeviceFuture` with
+the `DeviceReply` through which a host answers from any thread.
+
 ## Window contract
 
 `WindowId` is an Incular-owned `(slot, generation)` identity, never a Winit

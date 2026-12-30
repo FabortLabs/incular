@@ -662,6 +662,15 @@ in-app purchases come later and need extra store-side setup.
 
 ### 12.2 How Incular declares them
 
+> Status: the CLI does this for twelve names; its README lists them and their
+> options. A reason may stand alone (`camera = "Scan receipts."`), Bluetooth
+> has `finds-location` instead of `scan` and `connect`, and Play's restricted
+> permissions print a note for app bundles instead of needing `play-policy`.
+> Still open: `[strings]`, the privacy manifest, permissions that plugins
+> require, and the names of §12.4 left out (`reminders`, `push`,
+> `nearby-wifi`, `health`, `nfc`, `tracking`, `foreground-service`,
+> `background-tasks`, `exact-alarms`).
+
 One portable declaration in `Incular.toml`, keyed by capability rather than by
 platform constant:
 
@@ -717,42 +726,16 @@ Validation the CLI performs before building:
 
 ### 12.3 Runtime API
 
-A new `permissions` module in `incular-platform`, implemented by
-`incular-mobile` (desktop and web report `Unsupported` or `Granted` per
-capability, never fabricated success — hard rule "Unsupported platform
-behavior must be explicit"):
+Implemented for camera, microphone, location in use and notifications as
+`incular::permissions`, on desktop and the web too; see the
+[docs page](../docs/content/docs/api/platform/permissions.mdx).
+[DEVICE_APIS.md](DEVICE_APIS.md) §5 has the design. Still open:
 
-```rust
-pub enum Permission { Camera, Microphone, Location(LocationAccess), Photos(PhotoAccess),
-                      Contacts, Calendar(CalendarAccess), Notifications, Bluetooth, Motion,
-                      SpeechRecognition, LocalNetwork, Tracking, /* … */ }
-
-pub enum PermissionStatus {
-    NotDetermined,          // never asked (iOS) / never asked and no rationale (Android)
-    Granted,
-    Limited,                // iOS limited photos/contacts, Android partial media, approximate location
-    Denied { can_ask_again: bool },   // Android "don't ask again" → false; iOS denied → false
-    Restricted,             // parental controls / MDM (iOS)
-    Provisional,            // iOS provisional notifications
-}
-
-// Context-level API, async through the existing native-request machinery:
-ctx.permissions().status(Permission::Camera) -> PermissionStatus
-ctx.permissions().request(&[Permission::Camera]) -> NativeRequestId  // completes with a map of statuses
-ctx.permissions().should_show_rationale(Permission::Camera) -> bool  // Android; false on iOS
-ctx.permissions().open_settings()
-```
-
-- Requesting a permission that was not declared returns
-  `PermissionError::NotDeclared { permission, add: "camera = { reason = … }" }`
-  in every build instead of crashing (iOS) or silently failing (Android).
-  The check also reads the live manifest (`PackageManager` requested
-  permissions, `Bundle.main.object(forInfoDictionaryKey:)`) so overlays are
-  respected.
-- One request in flight per permission group; a second request joins the
-  first.
-- Results arrive after the activity resumes (Android) or the prompt closes
-  (iOS); the runtime receives them as a lifecycle-aware completion.
+- The other permissions of the table below, each added to `Permission` with its
+  first use.
+- `DeviceError::NotDeclared` names raw manifest entries until `[permissions]`
+  (§12.2) exists; it should then name the line for that table. The iOS build
+  should also turn on the `permission-*` Cargo features that the table implies.
 
 ### 12.4 Mapping table
 
@@ -840,6 +823,10 @@ schemes = ["myapp"]                                  # custom URL schemes
 domains = ["example.com", "*.example.com"]           # verified https links
 ```
 
+> Status: declared on Android, iOS, macOS (schemes) and Linux (schemes, a
+> desktop entry). `doctor --links`, the Windows registry and receiving links
+> are open.
+
 - Android: an `<intent-filter android:autoVerify="true">` with `VIEW`,
   `BROWSABLE`, `DEFAULT` per domain; custom schemes as separate filters. The
   site must host `/.well-known/assetlinks.json` with the signing certificate
@@ -922,9 +909,10 @@ my_app/
 
 `cargo incular` reads a first subset today: `[app]` `name`, `id`, `version`
 and `build`; `[build]` `bin` and `mobile-features`; `[network]` `cleartext`
-and `cleartext-domains`; `[android]` `min-sdk`, `abis`, `permissions`,
+and `cleartext-domains`; `[permissions]` (§12.2); `[links]` `schemes` and
+`domains`; `[android]` `min-sdk`, `abis`, `permissions`,
 `sources`, `dependencies` and `signing`; `[ios]` `deployment-target` and
-`info` (raw `Info.plist` entries until `[permissions]` exists). Of the
+`info` (raw `Info.plist` entries). Of the
 overlays, `platform/android` works with `AndroidManifest.xml`, `res` and
 `proguard-rules.pro`. Unknown keys are errors.
 The rest of this section is the plan.

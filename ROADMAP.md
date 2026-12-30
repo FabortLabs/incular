@@ -20,6 +20,8 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 - Automate API compatibility comparisons once a published baseline exists.
 - Complete Android/iOS host lifecycle, input and rendering integration
   ([mobile spec](system-design/MOBILE.md), phases 0–4).
+- Device APIs for all six systems, such as camera, Bluetooth, notifications and
+  links ([design and order](system-design/DEVICE_APIS.md)).
 - Draw YUV video and camera frames without a copy. External textures take only
   8-bit RGBA and BGRA, so a producer has to convert; Android's video player
   does it with a GL pass per frame, and GStreamer on Linux on the CPU.
