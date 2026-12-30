@@ -83,6 +83,7 @@ plans and audits are input, not authority.
 - `incular-android`: Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
+- `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
 - `incular-config`: Shared constraints, alignment, insets, localization and application policies.
 - `incular-controls`: Themed Incular controls and visual slots over neutral widgets.
 - `incular-core`: Geometry, identity, input, interpolation and lower-level context values.
@@ -96,6 +97,7 @@ plans and audits are input, not authority.
 - `incular-layout`: Layout algorithms over measured sizes; config values are exact re-exports.
 - `incular-linux`: Linux desktop entry and native services over the shared desktop host.
 - `incular-macos`: macOS desktop entry and native services over the shared desktop host.
+- `incular-macros`: Derive macros that expand to the facade's public API.
 - `incular-material`: Material presentation composed from controls and neutral widgets.
 - `incular-material-icons`: The Material icon set: the outlines and names of Flutter's `Icons`.
 - `incular-mobile`: Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.

@@ -21,7 +21,8 @@ owns `Element`s, render objects, and layers. Every widget converts with
 ### 2. Reactive state
 
 [`Signal<T>`](/docs/api/state/signal) is the primitive. Read it during build to
-subscribe; write it from callbacks to invalidate. [`Memo`](/docs/api/state/memo)
+subscribe; write it from callbacks to invalidate.
+[`Store`](/docs/api/state/store) shares a struct of them, [`Memo`](/docs/api/state/memo)
 caches derivations, [`Effect`](/docs/api/state/effect) runs side effects,
 [`Action`](/docs/api/state/action) models async operations with
 `Idle / Loading / Ready / Error` state.
@@ -47,8 +48,8 @@ Neutral widgets carry no theme. Add one layer:
 
 Windows, Linux, and macOS share a Winit/WGPU host behind the `desktop`
 feature. The same host runs in the browser on `wasm32` behind the `web`
-feature (experimental; see [Web](/docs/api/platform/web)). Android/iOS crates
-are semantic adapters for a native host, not full runners.
+feature (experimental; see [Web](/docs/api/platform/web)). Android and
+iOS have shells of their own behind the `mobile` feature, also experimental.
 
 ## Status
 

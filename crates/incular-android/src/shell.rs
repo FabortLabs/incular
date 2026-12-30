@@ -44,7 +44,9 @@ use crate::{
 
 mod accessibility;
 pub(crate) mod activities;
+mod clipboard;
 mod feedback;
+mod files;
 mod java;
 mod links;
 #[cfg(feature = "media")]
@@ -472,6 +474,7 @@ extern "system" fn native_create(
         Some(files_dir) => _ = incular_platform::set_application_data_root(files_dir.into()),
         None => eprintln!("Incular: cannot read the app's files directory"),
     }
+    files::set_cache_root();
     #[cfg(feature = "media")]
     media::install();
     // SAFETY: the app binary's C `main` runs its Rust `main` on this (main)
@@ -505,10 +508,12 @@ extern "system" fn native_create(
     ui_work::install(wake.clone());
     application.install_background_work();
     permissions::install();
+    clipboard::install();
+    files::install();
     links::install();
     let mut engine = MobileEngine::new(application, wake);
     engine.begin_launch(ended_by_system != 0);
-    engine.set_clipboard(Box::new(text_input::AndroidClipboard));
+    engine.set_clipboard(Box::new(clipboard::AndroidClipboard));
     engine.set_android_stylus_handwriting_query(|| {
         java::call_bool(c"isScribeAvailable", c"()Z", &[])
     });
@@ -812,6 +817,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativePermissionResult",
             c"(I)V",
             permissions::native_result as *mut c_void,
+        ),
+        method(
+            c"nativeClipboardChanged",
+            c"()V",
+            clipboard::native_changed as *mut c_void,
         ),
         method(
             c"nativeActivityResult",

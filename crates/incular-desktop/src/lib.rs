@@ -3,6 +3,8 @@ mod application_shell;
 mod auxiliary_positioning;
 #[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
+#[cfg(not(target_arch = "wasm32"))]
+mod device_files;
 mod display;
 mod display_identity;
 mod environment;
@@ -19,6 +21,7 @@ mod platform_menus;
 mod platform_services;
 mod pointer;
 mod presentation;
+mod resize;
 mod window_host;
 pub mod winit_adapter;
 use input::{InputKind, WindowInputState};
@@ -35,6 +38,7 @@ pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_e
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 pub use external_drag::ExternalFileDragState;
 pub use gpu_recovery::GpuContextChange;
+pub use incular_host::PresentGate;
 pub use owned_windows::{centered_origin, satellite_offset, satellite_origin};
 #[doc(hidden)]
 pub use platform_menus::{
@@ -104,6 +108,8 @@ use crate::clipboard::DesktopClipboard;
 #[doc(hidden)]
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::clipboard::desktop_clipboard_write_report;
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::clipboard::install_device_clipboard;
 use crate::display::DesktopDisplayRegistry;
 use crate::environment::DesktopEnvironmentProvider;
 #[doc(hidden)]
@@ -156,6 +162,8 @@ enum RuntimeWakeEvent {
     DevTools,
     #[cfg(not(target_arch = "wasm32"))]
     UiWork(incular_platform::device::UiWork),
+    #[cfg(not(target_arch = "wasm32"))]
+    Files(incular_platform::files::FilesRequest),
     #[cfg(feature = "hot-reload")]
     HotPatch(incular_runtime::HotPatch),
     Accessibility(AccessKitEvent),
@@ -420,12 +428,14 @@ pub fn run_application_with_services(
         incular_platform::device::install_ui_thread(move |work| {
             let _ = work_proxy.send_event(RuntimeWakeEvent::UiWork(work));
         });
+        crate::device_files::install(proxy.clone());
     }
     #[cfg(target_arch = "wasm32")]
     incular_platform::device::install_ui_thread(|work| work());
     application.install_background_work();
     platform_services.install_media_player(application.dispatcher());
     platform_services.install_permissions();
+    platform_services.install_clipboard();
     platform_services.install_links(application.declared_links());
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
@@ -636,31 +646,35 @@ impl DesktopHost {
             .as_mut()
             .and_then(incular_host::Compositor::take_completion)
         {
-            let id = completion.window();
-            // A window closed after queueing its frame has nothing to settle.
-            let Some(state) = self
-                .native_ids
-                .get(&id)
-                .and_then(|native_id| self.windows.get_mut(native_id))
-            else {
-                continue;
-            };
-            if !state.surface.awaits(&completion) {
-                // Its device was lost, and the window has another renderer.
-                continue;
-            }
-            // Settling may resolve frame waiters that request more frames,
-            // and a frame held back by the full pipeline is due now.
-            presentation::settle_compositor_frame(
-                &mut self.application,
-                state,
-                completion,
-                #[cfg(feature = "devtools")]
-                &mut self.devtools_state,
-            );
-            self.reveal_window(id, false);
-            self.request_frame_if_needed(id);
+            self.settle_completion(completion);
         }
+    }
+
+    /// Return true only when the frame actually reached this window's current surface.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn settle_completion(&mut self, completion: incular_host::Completion) -> bool {
+        let id = completion.window();
+        // A closed window, or one with a replacement GPU, has nothing to settle.
+        let Some(state) = self
+            .native_ids
+            .get(&id)
+            .and_then(|native_id| self.windows.get_mut(native_id))
+        else {
+            return false;
+        };
+        if !state.surface.awaits(&completion) {
+            return false;
+        }
+        let outcome = presentation::settle_compositor_frame(
+            &mut self.application,
+            state,
+            completion,
+            #[cfg(feature = "devtools")]
+            &mut self.devtools_state,
+        );
+        self.reveal_window(id, false);
+        self.request_frame_if_needed(id);
+        outcome == presentation::Presentation::Presented
     }
 
     fn publish_outdated_states(&mut self) {
@@ -813,6 +827,20 @@ impl DesktopHost {
         };
         self.application
             .handle_application_activation(ApplicationActivation::GlobalShortcutInvoked(id));
+    }
+
+    /// Those of the focused window, or of any if another app has the focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn front_file_dialogs(&self) -> Option<incular_runtime::FileDialogService> {
+        let focused = |id: &IncularWindowId| {
+            self.native_ids
+                .get(id)
+                .and_then(|native| self.windows.get(native))
+                .is_some_and(|state| state.environment.is_focused())
+        };
+        let ids = self.application.active_window_ids();
+        let front = ids.iter().find(|id| focused(id)).or(ids.first())?;
+        Some(self.application.window_handle(*front)?.file_dialogs())
     }
 
     fn start_pending_file_dialogs(&mut self) {
@@ -1222,6 +1250,8 @@ impl DesktopHost {
                 .current_monitor()
                 .and_then(|m| m.refresh_rate_millihertz()),
         );
+        self.platform_services
+            .align_resizes(&window, surface.present_gate());
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
@@ -1622,10 +1652,26 @@ impl DesktopHost {
         let Some(native_id) = self.native_ids.get(&id).copied() else {
             return;
         };
+        if self.update_metrics(id, native_id, size, scale_factor) {
+            self.windows[&native_id].window.request_redraw();
+        }
+    }
+
+    fn update_metrics(
+        &mut self,
+        id: IncularWindowId,
+        native_id: NativeWindowId,
+        size: PhysicalSize,
+        scale_factor: f64,
+    ) -> bool {
         let Some(state) = self.windows.get_mut(&native_id) else {
-            return;
+            return false;
         };
-        let resized = state.surface.resize(size, scale_factor);
+        let resized = if self.window_system == Some(NativeWindowSystem::Win32) {
+            state.surface.resize_on_present(size, scale_factor)
+        } else {
+            state.surface.resize(size, scale_factor)
+        };
         if resized.metrics_changed {
             self.application
                 .handle_window_event(IncularWindowEvent::platform(
@@ -1634,7 +1680,6 @@ impl DesktopHost {
                 ));
         }
         if resized.redraw {
-            state.window.request_redraw();
             self.application.note_frame_requested(id);
         }
         if resized.metrics_changed && size.is_zero() {
@@ -1642,6 +1687,7 @@ impl DesktopHost {
             // Withdraw accessibility children without scheduling GPU work.
             self.sync_window_accessibility(id, native_id);
         }
+        resized.redraw
     }
 
     fn sync_window_accessibility(&mut self, id: IncularWindowId, native_id: NativeWindowId) {
@@ -1724,9 +1770,10 @@ impl DesktopHost {
         }
     }
 
-    fn redraw_window(&mut self, target: &ActiveEventLoop, id: IncularWindowId) {
+    fn redraw_window(&mut self, target: &ActiveEventLoop, id: IncularWindowId) -> bool {
+        let mut presented = false;
         let Some(native_id) = self.native_ids.get(&id).copied() else {
-            return;
+            return false;
         };
         if let Some(state) = self.windows.get_mut(&native_id) {
             let suppressed = state.environment.is_occluded()
@@ -1742,7 +1789,7 @@ impl DesktopHost {
                 // suppressed. The first unoccluded/restored event-loop turn will
                 // request one frame containing every retained invalidation queued
                 // while the window could not contribute visible pixels.
-                return;
+                return false;
             }
         }
         if self.windows.get(&native_id).is_some_and(|state| {
@@ -1755,7 +1802,7 @@ impl DesktopHost {
             // the armed deadline (or a recovery event) re-fires the attempt.
             // This gate covers every RedrawRequested path, so ordinary
             // demand cannot bypass the retry pacing and recreate a loop.
-            return;
+            return false;
         }
         if self
             .windows
@@ -1765,14 +1812,14 @@ impl DesktopHost {
             // Both pipeline slots are taken: presentation paces the
             // application. Demand stays set, and settling a frame asks
             // for this one again. So does a new GPU device after a loss.
-            return;
+            return false;
         }
         let Some(metrics) = self
             .windows
             .get(&native_id)
             .map(|state| state.surface.metrics())
         else {
-            return;
+            return false;
         };
         let started = Instant::now();
         self.windows[&native_id].surface.begin_visible_work();
@@ -1876,7 +1923,7 @@ impl DesktopHost {
                 self.ready_transient_partitions = ready;
 
                 let Some(state) = self.windows.get_mut(&native_id) else {
-                    return;
+                    return false;
                 };
                 state.last_frame_error = None;
                 // Nor is an unchanged owner drawn again with its popups.
@@ -1888,7 +1935,7 @@ impl DesktopHost {
                     state.scene_beside_popups = incular_rendering::DisplayList::default();
                     parent_list
                 };
-                let render_settled = presentation::present_window(
+                let outcome = presentation::present_window(
                     &mut self.application,
                     state,
                     parent_list,
@@ -1899,11 +1946,10 @@ impl DesktopHost {
                     &mut self.devtools_state,
                 );
                 #[cfg(target_arch = "wasm32")]
-                if render_settled {
+                if outcome != presentation::Presentation::Pending {
                     self.platform_services.window_render_settled(&state.window);
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                let _ = render_settled;
+                presented = outcome == presentation::Presentation::Presented;
                 // Flashes fade over time, so keep the window redrawing until
                 // they finish even when the application itself went idle.
                 #[cfg(feature = "devtools")]
@@ -1937,7 +1983,7 @@ impl DesktopHost {
         }
         self.sync_window_accessibility(id, native_id);
         let Some(state) = self.windows.get_mut(&native_id) else {
-            return;
+            return false;
         };
         if let Some(cursor) = self.application.window_mouse_cursor(id) {
             show_cursor(&mut state.native_cursor, cursor, &state.window);
@@ -1946,6 +1992,7 @@ impl DesktopHost {
         self.reveal_window(id, false);
         #[cfg(feature = "devtools")]
         self.devtools_state.stream_tree_updates(&self.application);
+        presented
     }
 
     fn apply_editing_commands(&mut self, id: IncularWindowId) {
@@ -2798,7 +2845,13 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     .surface
                     .metrics()
                     .scale_factor;
-                self.resize_window(id, PhysicalSize::new(size.width, size.height), scale);
+                self.native_resize(
+                    target,
+                    native_id,
+                    id,
+                    PhysicalSize::new(size.width, size.height),
+                    scale,
+                );
                 self.publish_window_state(id);
                 self.reposition_native_auxiliary(id);
                 self.reposition_native_auxiliary_children(id);
@@ -2825,7 +2878,13 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     .expect("known native window")
                     .window
                     .inner_size();
-                self.resize_window(id, PhysicalSize::new(size.width, size.height), scale_factor);
+                self.native_resize(
+                    target,
+                    native_id,
+                    id,
+                    PhysicalSize::new(size.width, size.height),
+                    scale_factor,
+                );
                 self.refresh_displays(target);
                 self.publish_window_state(id);
                 self.transient_context().reposition_transient_hosts(id);
@@ -3096,6 +3155,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::Runtime => self.application.process_runtime_work(),
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::UiWork(work) => work(),
+            #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::Files(request) => {
+                crate::device_files::start(request, self.front_file_dialogs());
+            }
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]

@@ -2,8 +2,6 @@ package dev.incular
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
@@ -373,21 +371,6 @@ internal object IncularNative {
         if (shouldSave) manager.commit() else manager.cancel()
     }
 
-    private fun clipboard(): ClipboardManager? = context?.getSystemService(ClipboardManager::class.java)
-
-    @JvmStatic fun clipboardText(): String? {
-        val clip = clipboard()?.primaryClip ?: return null
-        if (clip.itemCount == 0) return null
-        return clip.getItemAt(0).coerceToText(context).toString()
-    }
-
-    @JvmStatic fun setClipboardText(text: String) {
-        clipboard()?.setPrimaryClip(ClipData.newPlainText("text", text))
-    }
-
-    /** `Clipboard.hasStrings`: checks without reading, which Android 12+ would announce. */
-    @JvmStatic fun clipboardHasText(): Boolean {
-        val clipboard = clipboard() ?: return false
-        return clipboard.hasPrimaryClip() && clipboard.primaryClipDescription?.hasMimeType("text/*") == true
-    }
+    /** The clipboard has new contents; see [SystemClipboard.watch]. */
+    @JvmStatic external fun nativeClipboardChanged()
 }

@@ -1,5 +1,15 @@
 {
   "title": "State & Async",
   "icon": "GitBranch",
-  "pages": ["signal", "memo", "effect", "action", "tasks", "undo"]
+  "pages": [
+    "signal",
+    "store",
+    "preferences",
+    "memo",
+    "effect",
+    "keep",
+    "action",
+    "tasks",
+    "undo"
+  ]
 }
