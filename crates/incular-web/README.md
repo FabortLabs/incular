@@ -134,7 +134,9 @@ on the browser target.
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
-  `localStorage` (`BrowserRestorationStore`).
+  `localStorage` (`BrowserRestorationStore`), where a new tab finds the latest
+  one, and each tab's own in its `sessionStorage`, which it restores when it
+  reloads.
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
   `forced-colors` feed the runtime environment and are observed for changes.
   Winit reports the color scheme per window. A hidden page is `Suspended`

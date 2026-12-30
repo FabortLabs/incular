@@ -291,7 +291,7 @@ pub mod prelude {
     pub use incular_rendering::{PathBooleanError, PathOperation};
     pub use incular_rendering::{PathMetric, PathMetrics, PathTangent};
     pub use incular_rendering::{VertexMode, Vertices, VerticesError};
-    /// `localStorage` persistence, the browser default for restoration.
+    /// `localStorage` persistence, which all tabs of a site share.
     #[cfg(target_arch = "wasm32")]
     pub use incular_runtime::BrowserRestorationStore;
     /// Browser targets have no Tokio runtime.

@@ -68,7 +68,8 @@ directory and end it with a slash: with `<base href="/app/">` the route
 - `BrowserRouteInformationProvider` connects routers to session history.
 - The clipboard keeps text, HTML and images.
 - Restoration snapshots persist to `localStorage`, and are flushed when the
-  page is hidden.
+  page is hidden. A new tab continues from there. A reloaded tab restores its
+  own state, which it keeps in `sessionStorage`.
 - Noto fonts for scripts the bundled fonts do not cover load on demand.
   `Intl.Segmenter` supplies word boundaries.
 - Native services that a page cannot offer report themselves as unsupported.
