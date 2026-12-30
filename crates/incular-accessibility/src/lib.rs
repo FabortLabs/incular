@@ -1456,9 +1456,12 @@ impl AccessKitProjection {
             }
             if let Some(row) = table.row {
                 node.set_row_index(row);
+                // Windows reads the number from here, counted from 1.
+                node.set_row_index_text((row + 1).to_string());
             }
             if let Some(column) = table.column {
                 node.set_column_index(column);
+                node.set_column_index_text((column + 1).to_string());
             }
             if let Some(sort) = table.sort {
                 node.set_sort_direction(match sort {

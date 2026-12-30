@@ -412,6 +412,7 @@ impl<T: 'static> Grid for Model<T> {
                     .map(|column| (column.text)(row))
                     .collect()
             },
+            saved: Vec::new(),
         }))
     }
 
@@ -425,14 +426,17 @@ impl<T: 'static> Grid for Model<T> {
                 Rows::Slice(rows) => position(rows, record.source, |row| (key.is)(row, &**wanted)),
                 Rows::Lazy { .. } => near(&|row| (key.is)(row, &**wanted)),
             },
-            // Only a row that has not changed at all in a list of the same
-            // length passes for the same one.
+            // Only a row that has not changed in a list of the same length
+            // passes for the same one, but for what the grid itself has saved
+            // in it since.
             _ if record.rows == self.rows.len() && record.texts.len() == self.columns.len() => {
                 near(&|row| {
-                    self.columns
+                    let texts: Vec<String> = self
+                        .columns
                         .iter()
-                        .zip(&*record.texts)
-                        .all(|(column, text)| (column.text)(row) == *text)
+                        .map(|column| (column.text)(row))
+                        .collect();
+                    record.is_same(&texts)
                 })
             }
             _ => None,

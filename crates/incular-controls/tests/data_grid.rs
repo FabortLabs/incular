@@ -1340,3 +1340,79 @@ fn screen_readers_learn_the_size_of_the_table_and_the_place_in_it() {
     let header = rig.nodes(Role::ColumnHeader).remove(1);
     assert_eq!(table(&header).sort, Some(SemanticSortDirection::Ascending));
 }
+
+#[test]
+fn a_key_past_the_last_row_wishes_for_no_other_row() {
+    for key in [NamedKey::ArrowDown, NamedKey::PageDown] {
+        let mut app = changing(5, keyed);
+        app.rig.grid.select(CellIndex::new(4, 1));
+        app.rig.press(key);
+        app.change(|rows| rows.push(newcomer()));
+        assert_eq!(app.rig.active(), (4, 1));
+    }
+    // An application can still ask for the row it is about to add.
+    let mut app = changing(5, keyed);
+    app.rig.grid.select(CellIndex::new(5, 1));
+    app.change(|rows| rows.push(newcomer()));
+    assert_eq!(app.rig.active(), (5, 1));
+    // The wish ends with another selection, and with rows that do not come.
+    app.rig.grid.select(CellIndex::new(6, 1));
+    app.rig.grid.select_all();
+    app.change(|rows| rows.push(newcomer()));
+    assert_eq!(app.rig.grid.selection().unwrap().rows().len(), 6);
+    app.rig.grid.select(CellIndex::new(9, 1));
+    app.rig.grid.select_range(range((0, 0), (1, 1)));
+    app.change(|_| {});
+    assert_eq!(app.rig.grid.selection(), Some(range((0, 0), (1, 1))));
+}
+
+#[test]
+fn an_editor_follows_its_row_out_of_view() {
+    let mut app = changing(400, keyed);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.type_text("4");
+    for (added, row) in [(100, 102), (150, 252)] {
+        app.change(|rows| {
+            for index in 0..added {
+                rows.insert(
+                    0,
+                    Item {
+                        name: format!("new {} {index}", rows.len()),
+                        price: 1,
+                    },
+                );
+            }
+        });
+        assert_eq!(app.edits(), []);
+        assert_eq!(app.rig.grid.editing(), Some(CellIndex::new(row, 1)));
+    }
+    app.rig.type_text("2");
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.edits(), [edit("item 2", "42")]);
+
+    // Leaving the editor afterwards still keeps its text.
+    app.rig.type_text("7");
+    app.change(|rows| rows.rotate_right(100));
+    app.rig.frame();
+    app.search.request_focus();
+    app.rig.frame();
+    assert_eq!(app.edits(), [edit("item 3", "7")]);
+    assert!(app.search.has_focus());
+}
+
+#[test]
+fn saving_a_cell_leaves_the_next_editor_in_its_row_open() {
+    let (mut rig, rows) = editable();
+    let price = CellIndex::new(1, 1);
+    rig.grid.start_edit(CellIndex::new(1, 0));
+    rig.frame();
+    rig.type_text("s");
+    // The application moves on before the grid is built again.
+    assert!(rig.grid.commit_edit() && rig.grid.start_edit(price));
+    rig.frame();
+    assert_eq!(rows.borrow()[1].name, "item 1s");
+    assert_eq!(rig.grid.editing(), Some(price));
+    rig.press(NamedKey::Escape);
+    rig.press(NamedKey::Escape);
+    assert_eq!(rig.grid.editing(), None);
+}

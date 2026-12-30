@@ -80,7 +80,9 @@ editor then follow their rows.
 
 Without a key the selection stays at its row numbers. An open editor closes
 without saving when rows are added or removed, or when its own row changes, so
-that the text cannot end up in another row.
+that the text cannot end up in another row. Only a cell the user has just saved
+may change. Where that also changes a column computed from it, such as a total,
+the next editor in the row needs a `row_key` to stay open.
 
 ## Editing
 
@@ -184,9 +186,10 @@ your rows. You can add a row and `select` it before the grid is built again;
   longer grids.
 - Rows cannot differ in height, columns cannot be moved, and a selection is one
   rectangle.
-- Screen readers hear the row and column of a cell and the size of the table,
-  but cells are not grouped into rows, so commands that read a whole row do
-  not work everywhere.
+- Every screen reader hears a cell with the name of its column. The number of its
+  row and the size of the table reach Android, the web and, in part, Windows.
+  Cells are not grouped into rows, so commands that read a whole row do not
+  work everywhere.
 - On a touchscreen only one cell or row can be selected.
 - `on_edit` on rows in memory copies the list when the grid still holds it, as
   `Rc::make_mut` does. For very long lists, store `Rc`s of rows.

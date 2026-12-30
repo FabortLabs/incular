@@ -146,6 +146,19 @@ pub(super) struct Record {
     /// Without a key: how many rows there were, and the text of every cell.
     pub(super) rows: usize,
     pub(super) texts: Rc<[String]>,
+    /// The columns the user has saved a text in that the application's rows did
+    /// not show yet.
+    pub(super) saved: Vec<usize>,
+}
+
+impl Record {
+    /// Whether a row with these texts passes for this one. Only a column that
+    /// the user has saved since may differ, whatever the application made of
+    /// the text.
+    pub(super) fn is_same(&self, texts: &[String]) -> bool {
+        let mut pairs = texts.iter().zip(&*self.texts).enumerate();
+        pairs.all(|(column, (new, old))| new == old || self.saved.contains(&column))
+    }
 }
 
 /// An open editor.
@@ -202,7 +215,21 @@ struct State {
     unrevealed: Cell<Option<CellIndex>>,
     /// A selection that reached past the last row, for rows that the
     /// application has added but not shown yet.
-    wanted: Cell<Option<CellRange>>,
+    wanted: Cell<Option<Wanted>>,
+    /// What the user has saved in a row without a key since its last change.
+    saved: RefCell<Option<(usize, Vec<usize>)>>,
+    /// Set while the open editor is on its way to where its row is now. It
+    /// loses the focus on the way, which does not mean that the user left.
+    /// The number tells one move from the next.
+    moving: Cell<Option<u32>>,
+    moves: Cell<u32>,
+}
+
+/// A selection for rows that are to come, and how many there were.
+#[derive(Clone, Copy)]
+struct Wanted {
+    range: CellRange,
+    rows: usize,
 }
 
 /// A column's own id, and how many columns before it have the same.
@@ -267,6 +294,9 @@ impl DataGridController {
             parked: RefCell::default(),
             unrevealed: Cell::new(None),
             wanted: Cell::new(None),
+            saved: RefCell::default(),
+            moving: Cell::new(None),
+            moves: Cell::new(0),
         }))
     }
 
@@ -300,15 +330,16 @@ impl DataGridController {
     /// so an application can add a row and select it at once.
     pub fn select_range(&self, range: CellRange) {
         let clamped = self.clamp(range);
-        let is_past_end = self
-            .grid()
-            .is_some_and(|grid| range.active.row.max(range.anchor.row) >= grid.row_count());
-        self.0.wanted.set(is_past_end.then_some(range));
         if let Some(range) = clamped {
             self.0.header.set(None);
             self.set_selection(Some(range));
             self.reveal(range.active);
         }
+        let rows = self.grid().map(|grid| grid.row_count());
+        let wanted = rows
+            .filter(|rows| range.active.row.max(range.anchor.row) >= *rows)
+            .map(|rows| Wanted { range, rows });
+        self.0.wanted.set(wanted);
     }
 
     /// Selects every cell. The first one becomes active, but the grid does not
@@ -327,7 +358,6 @@ impl DataGridController {
     }
 
     pub fn clear_selection(&self) {
-        self.0.wanted.set(None);
         self.set_selection(None);
     }
 
@@ -530,9 +560,15 @@ impl DataGridController {
         }
         self.finish_edit();
         self.select(cell);
-        let Some(record) = grid.record(cell.row) else {
+        let Some(mut record) = grid.record(cell.row) else {
             return false;
         };
+        if let Some((source, saved)) = &*self.0.saved.borrow()
+            && *source == record.source
+            && record.key.is_none()
+        {
+            record.saved.clone_from(saved);
+        }
         let opened = grid.text(cell);
         let editor = TextEditingController::new();
         editor.set_text(replacement.unwrap_or(&opened));
@@ -568,7 +604,11 @@ impl DataGridController {
         let result = if *text == *edit.opened {
             Ok(())
         } else {
-            grid.commit(edit.cell, &text)
+            let result = grid.commit(edit.cell, &text);
+            if result.is_ok() && edit.record.key.is_none() {
+                self.note_saved(edit.record.source, edit.cell.column);
+            }
+            result
         };
         match result {
             Ok(()) => {
@@ -581,6 +621,18 @@ impl DataGridController {
                 false
             }
         }
+    }
+
+    /// The application is about to change a row because of this grid. Another
+    /// editor in that row must not take it for a change from elsewhere.
+    fn note_saved(&self, source: usize, column: usize) {
+        let mut saved = self.0.saved.borrow_mut();
+        let (row, columns) = saved.get_or_insert_with(|| (source, Vec::new()));
+        if *row != source {
+            *row = source;
+            columns.clear();
+        }
+        columns.push(column);
     }
 
     /// Closes the editor without changing the cell.
@@ -611,6 +663,7 @@ impl DataGridController {
     }
 
     fn set_edit(&self, edit: Option<Edit>) {
+        self.0.moving.set(None);
         *self.0.edit.borrow_mut() = edit;
         self.refresh_cells();
         self.0.edit.source().notify();
@@ -709,6 +762,10 @@ impl DataGridController {
         self.0.grid.replace(Some(Rc::downgrade(grid)));
         let selection = *self.0.selection.borrow();
         let wanted = self.0.wanted.take();
+        // Without more rows there is none that it could have been meant for.
+        let wanted = wanted
+            .filter(|wanted| grid.row_count() > wanted.rows)
+            .map(|wanted| wanted.range);
         let carried = wanted
             .or_else(|| selection.map(carry))
             .and_then(|range| self.clamp(range));
@@ -725,17 +782,60 @@ impl DataGridController {
                 grid.find(&edit.record)
             };
             match row.and_then(|row| Some((row, grid.record(row)?))) {
-                Some((row, record)) if grid.is_editable(edit.cell.column) => {
+                Some((row, mut record)) if grid.is_editable(edit.cell.column) => {
                     if row != edit.cell.row {
                         edit.cell.row = row;
                         self.0.unrevealed.set(Some(edit.cell));
+                        if edit.focus.has_focus() || self.is_edit_moving() {
+                            self.follow_edit(edit.focus.clone());
+                        }
                     }
+                    // Saves that still do not show may do so next time.
+                    record.saved = edit.record.saved;
+                    record.saved.retain(|column| {
+                        record.texts.get(*column) == edit.record.texts.get(*column)
+                    });
                     edit.record = record;
                     *self.0.edit.borrow_mut() = Some(edit);
                 }
                 _ => self.drop_edit(),
             }
         }
+        if !same {
+            self.0.saved.take();
+        }
+    }
+
+    /// Gives the focus back to an editor whose row has moved. If the row is
+    /// out of view now, its element goes, the grid scrolls there after the
+    /// frame, and the next frame builds another one.
+    fn follow_edit(&self, focus: FocusNode) {
+        let number = self.0.moves.get().wrapping_add(1);
+        self.0.moves.set(number);
+        self.0.moving.set(Some(number));
+        self.refocus_edit(focus, number, 3);
+    }
+
+    fn refocus_edit(&self, focus: FocusNode, number: u32, frames: u32) {
+        let controller = self.clone();
+        after_frame(move || {
+            // A later move or another editor has its own turn.
+            if controller.0.moving.get() != Some(number) {
+                return;
+            }
+            if frames == 0 {
+                controller.0.moving.set(None);
+                return;
+            }
+            if !focus.has_focus() {
+                focus.request_focus();
+            }
+            controller.refocus_edit(focus, number, frames - 1);
+        });
+    }
+
+    pub(super) fn is_edit_moving(&self) -> bool {
+        self.0.moving.get().is_some()
     }
 
     /// Changes the selection during a build. Those who read it hear of it
@@ -755,6 +855,7 @@ impl DataGridController {
 
     /// Closes the editor during a build, because its cell is gone.
     fn drop_edit(&self) {
+        self.0.moving.set(None);
         *self.0.edit.borrow_mut() = None;
         let controller = self.clone();
         // The editor takes the focus with it when it goes.
@@ -872,6 +973,7 @@ impl DataGridController {
     fn set_selection(&self, selection: Option<CellRange>) {
         let changed =
             std::mem::replace(&mut *self.0.selection.borrow_mut(), selection) != selection;
+        self.0.wanted.set(None);
         self.refresh_cells();
         if changed {
             self.0.selection.source().notify();

@@ -202,7 +202,9 @@ impl<T: 'static> DataGrid<T> {
     /// Set it when rows can come, go or move while the user works. The
     /// selection then follows its rows, and so does an open editor. Without a
     /// key the selection stays at its row numbers, and an editor closes, with
-    /// its text lost, unless its row is unchanged and the number of rows is.
+    /// its text lost, unless the number of rows and all of its row are
+    /// unchanged. A cell the user has just saved in that row may differ, but
+    /// not a column computed from it.
     ///
     /// Rows from [`from_fn`](Self::from_fn) are not searched. A key only
     /// keeps an editor from going on in another row.

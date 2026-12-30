@@ -174,7 +174,10 @@ impl<T: 'static> CellFactory<T> {
             .skip_traversal(true)
             .include_semantics(false)
             .on_focus_change(move |has_focus| {
-                if !has_focus && controller.current_edit() == Some(cell) {
+                if !has_focus
+                    && controller.current_edit() == Some(cell)
+                    && !controller.is_edit_moving()
+                {
                     controller.finish_edit();
                 }
             });

@@ -20,7 +20,10 @@ const TOUCH_SLOP: f32 = 18.0;
 
 pub(super) fn focus_changed(controller: &DataGridController, has_focus: bool) {
     controller.set_focused(has_focus);
-    if !has_focus {
+    if !has_focus && controller.is_edit_moving() {
+        // The editor is only being built again where its row is now.
+        controller.set_shift(false);
+    } else if !has_focus {
         // The user has gone elsewhere, for example with a click outside.
         controller.finish_edit();
         controller.set_header(None);
@@ -76,9 +79,11 @@ pub(super) fn key(controller: &DataGridController, event: &KeyboardEvent) -> boo
         KeyboardKey::Named(NamedKey::ArrowUp) if jump => CellIndex::new(0, column),
         KeyboardKey::Named(NamedKey::ArrowUp) => CellIndex::new(row.saturating_sub(1), column),
         KeyboardKey::Named(NamedKey::ArrowDown) if jump => CellIndex::new(rows - 1, column),
-        KeyboardKey::Named(NamedKey::ArrowDown) => CellIndex::new(row + 1, column),
+        KeyboardKey::Named(NamedKey::ArrowDown) => CellIndex::new((row + 1).min(rows - 1), column),
         KeyboardKey::Named(NamedKey::PageUp) => CellIndex::new(row.saturating_sub(page), column),
-        KeyboardKey::Named(NamedKey::PageDown) => CellIndex::new(row + page, column),
+        KeyboardKey::Named(NamedKey::PageDown) => {
+            CellIndex::new((row + page).min(rows - 1), column)
+        }
         KeyboardKey::Named(NamedKey::Home) => CellIndex::new(if jump { 0 } else { row }, 0),
         KeyboardKey::Named(NamedKey::End) => {
             CellIndex::new(if jump { rows - 1 } else { row }, columns - 1)
@@ -113,7 +118,8 @@ fn first_key(controller: &DataGridController, key: &KeyboardKey) -> bool {
                 | NamedKey::PageDown
         )
     );
-    if moves {
+    let has_rows = controller.grid().is_some_and(|grid| grid.row_count() > 0);
+    if moves && has_rows {
         controller.select(CellIndex::default());
     }
     moves
@@ -145,10 +151,13 @@ fn editing_key(controller: &DataGridController, key: &KeyboardKey, shift: bool) 
         KeyboardKey::Named(NamedKey::Escape) => controller.cancel_edit(),
         KeyboardKey::Named(NamedKey::Enter) => {
             if controller.commit_edit() {
+                let last = controller
+                    .grid()
+                    .map_or(0, |grid| grid.row_count().saturating_sub(1));
                 let row = if shift {
                     cell.row.saturating_sub(1)
                 } else {
-                    cell.row + 1
+                    (cell.row + 1).min(last)
                 };
                 controller.select(CellIndex::new(row, cell.column));
             }
@@ -195,6 +204,7 @@ fn header_key(
         }
         KeyboardKey::Named(NamedKey::Home) => controller.set_header(Some(0)),
         KeyboardKey::Named(NamedKey::End) => controller.set_header(Some(columns - 1)),
+        KeyboardKey::Named(NamedKey::ArrowDown) if grid.row_count() == 0 => {}
         KeyboardKey::Named(NamedKey::ArrowDown) => controller.select(CellIndex::new(0, column)),
         KeyboardKey::Named(NamedKey::Enter) => controller.cycle_sort(column, shift),
         KeyboardKey::Character(text) if text == " " => controller.cycle_sort(column, shift),
