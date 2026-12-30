@@ -59,7 +59,8 @@ pub enum PermissionStatus {
     Restricted,
     /// The system has no prompt that an app can open for this. The app may go
     /// on, but using the feature can still ask the user or fail. Linux answers
-    /// this for everything, Windows for notifications.
+    /// this for everything, Windows for notifications, and all but macOS for
+    /// [`Permission::ScreenCapture`].
     NotRequired,
 }
 

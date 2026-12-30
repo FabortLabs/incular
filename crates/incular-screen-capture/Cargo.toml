@@ -32,6 +32,23 @@ incular-video = { workspace = true }
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tokio = { workspace = true }
 
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-core-foundation = { workspace = true }
+objc2-core-media = { workspace = true, features = ["CMSampleBuffer", "objc2-core-video"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSValue"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-core-media = { workspace = true, features = ["CMAttachment"] }
+objc2-replay-kit = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = { workspace = true }
+libc = { workspace = true }
+objc2-app-kit = { workspace = true }
+objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 tracing = { workspace = true }

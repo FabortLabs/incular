@@ -23,6 +23,15 @@ pub(super) fn install() {
 
 fn answer(request: PermissionRequest) {
     match request {
+        // Android's own dialog asks for each capture.
+        PermissionRequest::Status {
+            permission: Permission::ScreenCapture,
+            reply,
+        }
+        | PermissionRequest::Prompt {
+            permission: Permission::ScreenCapture,
+            reply,
+        } => reply.send(Ok(PermissionStatus::NotRequired)),
         PermissionRequest::Status { permission, reply } => reply.send(status(permission)),
         PermissionRequest::Prompt { permission, reply } => {
             PROMPTS.with_borrow_mut(|prompts| prompts.add(permission, reply));
