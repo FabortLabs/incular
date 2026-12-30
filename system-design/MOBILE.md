@@ -729,7 +729,8 @@ Validation the CLI performs before building:
 
 Implemented for camera, microphone, location in use and notifications as
 `incular::permissions`, on desktop and the web too; see the
-[docs page](../docs/content/docs/api/platform/permissions.mdx). Still open:
+[docs page](../docs/content/docs/api/platform/permissions.mdx).
+[DEVICE_APIS.md](DEVICE_APIS.md) §5 has the design. Still open:
 
 - The other permissions of the table below, each added to `Permission` with its
   first use.

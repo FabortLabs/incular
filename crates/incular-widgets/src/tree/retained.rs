@@ -335,6 +335,13 @@ impl WidgetTree {
         self.dependency_root.install_dirty_notifier(notify);
     }
 
+    /// Installs what `incular_core::active_build` reports for the
+    /// builds of this retained root.
+    #[doc(hidden)]
+    pub fn install_build_host(&self, host: Rc<dyn std::any::Any>) {
+        self.dependency_root.install_host(host);
+    }
+
     /// Whether a value a build read (an inherited value or another tracked
     /// dependency such as a `UiFuture`) changed since the last layout, a
     /// paint subscription has pending work, a local layout boundary is
