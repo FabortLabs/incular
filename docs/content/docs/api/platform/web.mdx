@@ -30,6 +30,12 @@ soon as the host is installed; the application keeps running in browser
 callbacks. Ship the workspace's size-optimized `dist` profile rather than
 `release`.
 
+With `UrlStrategy::Path`, routes are paths such as `/settings`. Add
+`<base href="/">` to the page's head, before the script, so that `./counter.js`
+also loads on `/users/7`. For an app served from a directory, name that
+directory and end it with a slash: with `<base href="/app/">` the route
+`/settings` is at `/app/settings`.
+
 | Feature | Effect |
 | --- | --- |
 | `web` | `web-host` plus both GPU backends |
@@ -63,7 +69,8 @@ callbacks. Ship the workspace's size-optimized `dist` profile rather than
 - The clipboard keeps text, HTML and images.
 - [`Preferences`](/docs/api/state/preferences) are saved in `localStorage`.
 - Restoration snapshots persist to `localStorage`, and are flushed when the
-  page is hidden.
+  page is hidden. A new tab continues from there. A reloaded tab restores its
+  own state, which it keeps in `sessionStorage`.
 - Noto fonts for scripts the bundled fonts do not cover load on demand.
   `Intl.Segmenter` supplies word boundaries.
 - Native services that a page cannot offer report themselves as unsupported.
