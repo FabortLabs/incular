@@ -201,6 +201,7 @@ impl<T: 'static> RepeatingState<T> {
 }
 
 impl<T: 'static> From<RepeatingAnimationBuilder<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RepeatingAnimationBuilder<T>) -> Self {
         let config = Rc::new(value);
         Widget::retained_builder(

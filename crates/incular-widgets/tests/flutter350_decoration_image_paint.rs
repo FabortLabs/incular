@@ -418,7 +418,7 @@ fn explicit_image_direction_settings_report_a_missing_scope_before_paint() {
             .map(|_| ())
     });
     fn missing_direction(failure: &TreeError) -> bool {
-        match failure {
+        match failure.cause() {
             TreeError::LayoutDiagnostics(error) => {
                 error.diagnostics().len() == 4
                     && error.diagnostics()[0]

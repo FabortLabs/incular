@@ -32,6 +32,7 @@ impl SelectionListener {
 }
 
 impl From<SelectionListener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SelectionListener) -> Self {
         Widget::selection_listener(value.selection_notifier, value.child)
     }

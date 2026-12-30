@@ -16,7 +16,7 @@ pub fn observe_browser_character_action() -> String {
     use std::{cell::Cell, rc::Rc};
     std::panic::set_hook(Box::new(|info| wasm_bindgen::throw_str(&info.to_string())));
     incular_text::register_application_font(include_bytes!(
-        "../../../../crates/incular-web/fonts/Inter-Regular.ttf"
+        "../../../../crates/incular-assets/fonts/Inter-Regular.ttf"
     ));
     let event = || KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::ArrowRight), Code::ArrowRight);
     for mode in ["raw", "combined", "host"] {
@@ -95,7 +95,7 @@ impl EditorArrowProbe {
         FONT.with(|font| {
             font.get_or_init(|| {
                 incular_text::register_application_font(include_bytes!(
-                    "../../../../crates/incular-web/fonts/Inter-Regular.ttf"
+                    "../../../../crates/incular-assets/fonts/Inter-Regular.ttf"
                 ));
                 incular_text::register_application_font_as(
                     "FlutterTest scroll fixture",

@@ -1125,7 +1125,7 @@ impl WidgetTree {
             .elements
             .get(id.0)
             .ok_or(TreeError::MissingElement(id))?;
-        if current.widget.type_() != new.type_() {
+        if !current.widget.has_same_type(new) {
             return Err(TreeError::InvalidWidgetConfiguration {
                 widget: new.debug_type_name(),
                 reason: format!(
@@ -1980,11 +1980,8 @@ impl WidgetTree {
         }
         // This update satisfies only this element's build request. Dirty
         // descendants and independently scheduled layout work remain live.
-        #[cfg(feature = "devtools")]
-        element.widget.set_inspector_source(
-            widget.inspector_source(),
-            widget.inspector_source_is_framework(),
-        );
+        #[cfg(any(debug_assertions, feature = "devtools"))]
+        element.widget.copy_inspector_source(widget);
         element.dirty.remove(DirtyFlags::BUILD);
         self.diagnostics.identical_child_bailouts += 1;
         Ok(None)
@@ -2980,7 +2977,7 @@ impl WidgetTree {
         match self.elements.get(id.0) {
             Some(element) => {
                 self.diagnostics.widget_type_comparisons += 1;
-                element.widget.type_() == widget.type_() && {
+                element.widget.has_same_type(widget) && {
                     self.diagnostics.key_comparisons += 1;
                     element.widget.key() == widget.key()
                 }
@@ -3143,7 +3140,7 @@ impl WidgetTree {
             if let Some((id, old_position)) = candidate.filter(|(id, _)| {
                 self.elements
                     .get(id.0)
-                    .is_some_and(|e| e.widget.type_() == widget.type_())
+                    .is_some_and(|e| e.widget.has_same_type(widget))
             }) {
                 self.update_existing(id, widget)?;
                 used[old_position] = true;
@@ -3624,8 +3621,7 @@ impl WidgetTree {
                 reflow.replaced_roots.insert(outer_id);
             }
             let outer = self.element_live(outer_id, "grid viewport child");
-            let compatible =
-                |old: &Widget, new: &Widget| old.key() == new.key() && old.type_() == new.type_();
+            let compatible = |old: &Widget, new: &Widget| old.can_update(new);
             if old_columns == 0 {
                 if let Some(index) = row.item_index()
                     && let Some(&(_, cell)) = packed_destinations.get(&(scope, index))

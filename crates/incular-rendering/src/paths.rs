@@ -179,18 +179,18 @@ fn geometry_hash(elements: &[PathEl]) -> u64 {
     hash ^ (hash >> 32)
 }
 
-fn as_rect(bounds: kurbo::Rect) -> Rect {
-    Rect::from_origin_size(
-        Offset::new(bounds.x0 as f32, bounds.y0 as f32),
-        Size::new(
-            (bounds.x1 - bounds.x0) as f32,
-            (bounds.y1 - bounds.y0) as f32,
-        ),
-    )
+/// `None` for bounds that single precision can't hold.
+fn as_rect(bounds: kurbo::Rect) -> Option<Rect> {
+    let origin = Offset::new(bounds.x0 as f32, bounds.y0 as f32);
+    let size = Size::maybe_new(bounds.width() as f32, bounds.height() as f32)?;
+    (origin.x.is_finite() && origin.y.is_finite()).then(|| Rect::from_origin_size(origin, size))
 }
 
 fn tight_path_bounds(path: &BezPath) -> Option<Rect> {
-    (!path.is_empty() && path.is_finite()).then(|| as_rect(path.bounding_box()))
+    if path.is_empty() || !path.is_finite() {
+        return None;
+    }
+    as_rect(path.bounding_box())
 }
 
 // WGPU implicitly closes fill contours. Cache the missing ray-crossing
@@ -321,7 +321,9 @@ impl Path {
             if reported_control_count(elements) < elements.len() {
                 self.source_control_bounds(&[])
             } else {
-                (!elements.is_empty() && path.is_finite()).then(|| as_rect(path.control_box()))
+                (!elements.is_empty() && path.is_finite())
+                    .then(|| as_rect(path.control_box()))
+                    .flatten()
             }
         })
     }
@@ -389,7 +391,7 @@ impl Path {
                 PathEl::ClosePath => {}
             }
         }
-        bounds.map(as_rect)
+        bounds.and_then(as_rect)
     }
     /// Tight bounds of the actual curve geometry, for culling and paint damage.
     #[must_use]
@@ -668,7 +670,7 @@ impl Path {
                 return None;
             }
         }
-        Some(as_rect(kurbo::Rect::new(left, top, right, bottom)))
+        as_rect(kurbo::Rect::new(left, top, right, bottom))
     }
 
     /// Returns the analytic shape only if this path was built as a rounded

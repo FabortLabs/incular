@@ -2,7 +2,9 @@
 
 use crate::{Offset, Size};
 mod flutter_keyboard;
+mod shortcut_letters;
 pub use flutter_keyboard::{LogicalKeyboardKey, PhysicalKeyboardKey};
+pub use shortcut_letters::shortcut_letter;
 
 /// Whether a logical key label is exactly one C0 or C1 control character,
 /// matching Flutter's `LogicalKeyboardKey.isControlCharacter`.

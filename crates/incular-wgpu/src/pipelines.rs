@@ -601,6 +601,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) table_pipeline: Option<crate::image_tables::TablePipeline>,
     pub(crate) image_pipeline: DeferredPipeline,
     pub(crate) filtered_image_pipeline: DeferredPipeline,
+    pub(crate) yuv_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
     pub(crate) solid_rounded_rect_pipeline: DeferredPipeline,
@@ -680,6 +681,7 @@ impl SharedPipelineResources {
             &self.snapped_clear_text_pipeline,
             &self.image_pipeline,
             &self.filtered_image_pipeline,
+            &self.yuv_image_pipeline,
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
             &self.solid_rounded_rect_pipeline,
@@ -754,6 +756,8 @@ pub(crate) enum PipelineClass {
     SnappedClearText,
     Image,
     FilteredImage,
+    /// Images from the planes of a YUV frame, with or without a filter.
+    YuvImage,
     RoundedRect,
     /// Rounded-rectangle instances without corner radii: the same streams
     /// and bindings through a fragment stage with no rounded distance field.
@@ -1008,6 +1012,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader_module_label: "incular filtered image pipeline",
             shader: FILTERED_IMAGE_SHADER,
             resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::ImageInstances,
+            blend: ColorBlend::PremultipliedAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::YuvImage,
+            label: "incular YUV image pipeline",
+            shader_module_label: "incular YUV image pipeline",
+            shader: YUV_IMAGE_SHADER,
+            resources: ResourceSet::YuvImages,
             streams: VertexStreams::ImageInstances,
             blend: ColorBlend::PremultipliedAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
@@ -1337,6 +1352,7 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
 pub(crate) struct SharedBindGroupLayouts<'a> {
     pub(crate) atlas: &'a wgpu::BindGroupLayout,
     pub(crate) images: &'a wgpu::BindGroupLayout,
+    pub(crate) yuv_images: &'a wgpu::BindGroupLayout,
     pub(crate) gradients: &'a wgpu::BindGroupLayout,
     pub(crate) composite: &'a wgpu::BindGroupLayout,
     pub(crate) blur: &'a wgpu::BindGroupLayout,
@@ -1353,6 +1369,7 @@ pub(crate) struct SharedBindGroupLayouts<'a> {
 pub(crate) struct SharedBindGroupLayoutsOwned {
     pub(crate) atlas: wgpu::BindGroupLayout,
     pub(crate) images: wgpu::BindGroupLayout,
+    pub(crate) yuv_images: wgpu::BindGroupLayout,
     pub(crate) gradients: wgpu::BindGroupLayout,
     pub(crate) composite: wgpu::BindGroupLayout,
     pub(crate) blur: wgpu::BindGroupLayout,
@@ -1381,6 +1398,7 @@ impl SharedBindGroupLayoutsOwned {
                 layout(ResourceSet::GlyphAtlas),
             ),
             images: create("incular image layout", layout(ResourceSet::Images)),
+            yuv_images: create("incular YUV image layout", layout(ResourceSet::YuvImages)),
             gradients: create(
                 "incular gradient lookup layout",
                 layout(ResourceSet::Gradients),
@@ -1412,6 +1430,7 @@ impl SharedBindGroupLayoutsOwned {
         SharedBindGroupLayouts {
             atlas: &self.atlas,
             images: &self.images,
+            yuv_images: &self.yuv_images,
             gradients: &self.gradients,
             composite: &self.composite,
             blur: &self.blur,
@@ -1555,6 +1574,7 @@ pub(crate) fn create_contract_pipeline(
         ResourceSet::None => None,
         ResourceSet::GlyphAtlas => Some(layouts.atlas),
         ResourceSet::Images => Some(layouts.images),
+        ResourceSet::YuvImages => Some(layouts.yuv_images),
         ResourceSet::Gradients => Some(layouts.gradients),
         ResourceSet::Composite => Some(layouts.composite),
         ResourceSet::BlurUniforms => Some(layouts.blur),
@@ -1577,6 +1597,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::SnappedClearText
                 | PipelineClass::Image
                 | PipelineClass::FilteredImage
+                | PipelineClass::YuvImage
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
                 | PipelineClass::SolidRoundedRect
@@ -1669,6 +1690,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let SharedBindGroupLayoutsOwned {
         atlas: atlas_bind_group_layout,
         images: image_bind_group_layout,
+        yuv_images: _,
         gradients: gradient_bind_group_layout,
         composite: composite_bind_group_layout,
         blur: blur_bind_group_layout,
@@ -1821,6 +1843,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let snapped_clear_text_pipeline = take_pipeline(PipelineClass::SnappedClearText);
     let image_pipeline = take_pipeline(PipelineClass::Image);
     let filtered_image_pipeline = take_pipeline(PipelineClass::FilteredImage);
+    let yuv_image_pipeline = take_pipeline(PipelineClass::YuvImage);
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
     let solid_rounded_rect_pipeline = take_pipeline(PipelineClass::SolidRoundedRect);
@@ -1869,6 +1892,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         table_pipeline,
         image_pipeline,
         filtered_image_pipeline,
+        yuv_image_pipeline,
         rounded_rect_pipeline,
         square_rect_pipeline,
         solid_rounded_rect_pipeline,
@@ -2470,6 +2494,7 @@ pub(crate) fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLa
         BindingKind::UintTexture | BindingKind::SlotPage => texture(wgpu::TextureSampleType::Uint),
         BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         BindingKind::Uniform => uniform(false, 0),
+        BindingKind::SizedUniform(bytes) => uniform(false, bytes),
         BindingKind::ClipState => uniform(true, 16),
         BindingKind::EffectParams => uniform(true, size_of::<GpuBlurParams>() as u64),
         BindingKind::SlotTable => uniform(false, SLOT_TABLE_BYTES),

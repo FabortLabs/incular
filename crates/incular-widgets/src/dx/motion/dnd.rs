@@ -339,6 +339,7 @@ impl<T: Clone + 'static> DragSite<T> {
 }
 
 impl<T: Clone + 'static> From<DragSite<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(site: DragSite<T>) -> Self {
         let mut motion = site.motion;
         if motion.drag.is_none() {
@@ -370,6 +371,7 @@ impl<T: Clone + 'static> DropSite<T> {
 }
 
 impl<T: Clone + 'static> From<DropSite<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(site: DropSite<T>) -> Self {
         let mut motion = site.motion;
         motion.behaviors.push(Rc::new(Sink {
