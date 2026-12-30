@@ -4697,6 +4697,7 @@ impl Application {
         }
         primary_record.runtime.window_manager = None;
         primary_record.runtime.window_id = None;
+        primary_record.runtime.rebind_builders();
         primary_record.runtime.rebind_semantics_dispatcher();
         primary_record
             .runtime
