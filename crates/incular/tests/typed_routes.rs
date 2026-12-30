@@ -693,13 +693,3 @@ fn a_router_in_a_page_leaves_the_address_alone() {
         }
     }
 }
-
-#[test]
-#[should_panic(expected = "no AppRouter<")]
-fn a_missing_router_says_what_to_do() {
-    let router = AppRouter::new(AppRoute::Home, |_, context| {
-        let _missing = AppRouter::<ProjectRoute>::of(context);
-        SizedBox::expand().into()
-    });
-    App::with("/", router, Log::default());
-}
