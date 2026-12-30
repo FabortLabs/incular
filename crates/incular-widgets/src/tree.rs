@@ -204,7 +204,6 @@ pub use context::{
 };
 pub(crate) use context::{missing_media_query, missing_widgets_localizations};
 pub use descriptors::*;
-pub(crate) use specs::WidgetKind;
 pub use specs::{
     AnimationRetargetBridge, ButtonSpec, ExplicitSemantics, FrameDelegate, FrameGeometry,
     FrameTick, RasterSourceEffects, TextFieldSpec,
@@ -212,6 +211,7 @@ pub use specs::{
 pub(crate) use specs::{
     ChildLayoutMode, DecorationHitGeometry, DirectionRequirement, GestureSemanticPolicy,
 };
+pub(crate) use specs::{RebuildWhen, WidgetKind};
 use specs::{SemanticCallbacks, SemanticProperties};
 
 use semantics::widget_text;

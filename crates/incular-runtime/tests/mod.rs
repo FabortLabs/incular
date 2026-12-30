@@ -28,6 +28,8 @@ mod caret_on_screen;
 mod child_scope_memory;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "device_work.rs"]
+mod device_work;
 #[path = "direct_properties.rs"]
 mod direct_properties;
 #[path = "display_placement.rs"]
@@ -1672,6 +1674,8 @@ mod hot_reload;
 mod initial_focus;
 #[path = "input_trigger_allocations.rs"]
 mod input_trigger_allocations;
+#[path = "keep.rs"]
+mod keep;
 #[path = "layer_hit_pass_through.rs"]
 mod layer_hit_pass_through;
 #[path = "native_request_protocol.rs"]

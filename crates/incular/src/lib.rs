@@ -33,6 +33,14 @@ pub use incular_text as text;
 pub use incular_widgets as widgets;
 pub use incular_widgets::widget_previews;
 
+#[cfg(any(
+    feature = "desktop-host",
+    feature = "web-host",
+    feature = "mobile-host"
+))]
+#[doc(inline)]
+pub use incular_platform::{device, permissions};
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration
@@ -440,7 +448,7 @@ pub mod prelude {
         HeroShuttleContext, HeroTag, Icon, IconTheme, IgnoreBaseline, IgnorePointer, Image,
         ImageErrorBuilder, ImageFiltered, ImageFrameBuilder, ImageIcon, ImageLoadingBuilder,
         ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer,
-        InteractiveViewerViewport, InvalidChildVicinity, KeepAlive, KeepAliveHandle,
+        InteractiveViewerViewport, InvalidChildVicinity, Keep, KeepAlive, KeepAliveHandle,
         KeepAliveNotification, KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
         LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
         ListWheelScrollView, ListWheelViewport, Listener, ListenerCallbacks, Localizations,

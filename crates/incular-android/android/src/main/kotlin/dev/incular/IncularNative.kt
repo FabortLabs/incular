@@ -1,8 +1,10 @@
 package dev.incular
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -105,6 +107,18 @@ internal object IncularNative {
     /** The app opened for [token] answered; a null [text] means it changed nothing. */
     @JvmStatic external fun nativeProcessTextResult(token: Long, succeeded: Boolean, text: String?)
 
+    /** The prompt for the permission [code] closed, or never will. */
+    @JvmStatic external fun nativePermissionResult(code: Int)
+
+    /** What Android knows about a permission; see [Permissions] for these three. */
+    @JvmStatic fun permissionFlags(code: Int): Int =
+        (activity ?: context)?.let { Permissions.flags(it, activity, code) } ?: 0
+
+    @JvmStatic fun requestPermission(code: Int): Boolean =
+        activity?.let { Permissions.request(it, code) } ?: false
+
+    @JvmStatic fun openAppSettings(): Boolean = activity?.let(Permissions::openSettings) ?: false
+
     @JvmStatic external fun nativeSpellCheckerAvailable(available: Boolean)
 
     /** The misspelled words of the last checked text, as [TextServices] encodes them. */
@@ -173,6 +187,18 @@ internal object IncularNative {
 
     /** A native view, or something in it, took the input focus. */
     @JvmStatic external fun nativePlatformViewFocused(id: Long)
+
+    /** The activity Rust gives to Android's API. */
+    @JvmStatic fun currentActivity(): Activity? = activity
+
+    /** An activity that [ActivityResults] opened has closed. */
+    @JvmStatic external fun nativeActivityResult(request: Int, result: Int, data: Intent?)
+
+    /** No result will come for [request]. */
+    @JvmStatic external fun nativeActivityAbandoned(request: Int)
+
+    /** [intent] opened the app or reached it. */
+    @JvmStatic external fun nativeIntent(intent: Intent)
 
     @JvmStatic external fun nativeMemoryWarning()
 
