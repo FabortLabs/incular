@@ -204,7 +204,11 @@ fn a_task_that_fails_runs_again_and_counts() {
     block_on(background::schedule(Schedule::new("shaky").every(SOON))).unwrap();
     let failures: Vec<_> = (0..4).map(|_| runs.recv_timeout(LONG).unwrap()).collect();
     assert_eq!(failures, [0, 1, 2, 0]);
-    assert_eq!(*device.0.reports.lock().unwrap(), ["shaky: no luck", "shaky: no luck"]);
+    // The fourth run may have failed by now too.
+    assert_eq!(
+        device.0.reports.lock().unwrap()[..2],
+        ["shaky: no luck", "shaky: no luck"]
+    );
     block_on(background::cancel("shaky")).unwrap();
 }
 
