@@ -35,6 +35,20 @@ FIND = """
 
 WEBGL = 'Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined });'
 
+# Chrome keeps a notification before it displays it. In between, the question
+# which ones show finds it missing on the screen and forgets it. So the page
+# counts those that are up, and the worker is asked after that.
+COUNT = """
+{
+  const show = ServiceWorkerRegistration.prototype.showNotification;
+  window.notificationsUp = 0;
+  ServiceWorkerRegistration.prototype.showNotification = async function (...options) {
+    await show.apply(this, options);
+    window.notificationsUp += 1;
+  };
+}
+"""
+
 SHOWN = """
 registration.getNotifications().then(all => all.map(({ title, body, tag, actions }) =>
   ({ title, body, tag, actions: actions.map(({ action }) => action) })))
@@ -75,7 +89,7 @@ class Page:
         chrome.call("Runtime.enable", session=self.session)
         chrome.call("Page.enable", session=self.session)
         # Like web-smoke.py on CI: the runners' software WebGPU fails.
-        chrome.call("Page.addScriptToEvaluateOnNewDocument", {"source": WEBGL}, session=self.session)
+        chrome.call("Page.addScriptToEvaluateOnNewDocument", {"source": WEBGL + COUNT}, session=self.session)
         chrome.call("Page.navigate", {"url": url}, session=self.session)
 
     def find(self, text):
@@ -96,6 +110,11 @@ class Page:
         place = {**self.find(text), "button": "left", "clickCount": 1}
         for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
             self.chrome.call("Input.dispatchMouseEvent", {"type": kind, **place}, session=self.session)
+
+    def show(self, count):
+        self.click("Show")
+        wait(f"notification {count} does not show",
+             lambda: evaluate(self.chrome, self.session, "notificationsUp") == count, self)
 
     def close(self):
         self.chrome.call("Target.closeTarget", {"targetId": self.target})
@@ -120,7 +139,10 @@ def worker(chrome):
         return next((target["targetId"] for target in targets
                      if target["type"] == "service_worker" and target["url"].endswith("/notifications.js")), None)
 
-    return attach(chrome, wait("no service worker runs", find))
+    session = attach(chrome, wait("no service worker runs", find))
+    # So that a failure shows its errors too.
+    chrome.call("Runtime.enable", session=session)
+    return session
 
 
 def main():
@@ -138,25 +160,24 @@ def main():
         page = Page(chrome, url)
         page.find("Nothing yet.")
 
-        page.click("Show")
+        page.show(1)
         background = worker(chrome)
         shown = lambda: evaluate(chrome, background, SHOWN)
-        wait("the notification does not show", shown, page)
         if shown() != TEA:
             sys.exit(f"shown: {shown()}")
         evaluate(chrome, background, CLICK % '"longer"')
         page.find("You let it steep longer.")
-        wait("a pressed notification stays", lambda: shown() == [])
+        wait("a pressed notification stays", lambda: shown() == [], page)
         print("A button reaches the open page.")
 
-        page.click("Show")
-        wait("the second notification does not show", shown)
+        page.show(2)
+        wait("the second notification is gone", shown, page)
         page.click("Cancel")
-        wait("a cancelled notification stays", lambda: shown() == [])
+        wait("a cancelled notification stays", lambda: shown() == [], page)
         print("Cancel takes it away.")
 
-        page.click("Show")
-        wait("the third notification does not show", shown)
+        page.show(3)
+        wait("the third notification is gone", shown, page)
         page.close()
         evaluate(chrome, background, CLICK % '""')
         wait("a tapped notification stays", lambda: shown() == [])
