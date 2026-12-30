@@ -446,7 +446,6 @@ fn frames_come_in_the_order_in_which_they_are_shown() {
     }
 }
 
-/// A quiet 440 Hz with one channel, as other programs compressed it.
 /// Splits an H.264 packet in front of its picture.
 fn split_headers(packet: &Packet) -> (Packet, Packet) {
     let data = packet.data();
@@ -481,6 +480,7 @@ fn headers_may_come_in_a_packet_of_their_own() {
     }
 }
 
+/// A quiet 440 Hz with one channel, as other programs compressed it.
 #[test]
 fn sound_from_files_is_heard() {
     let mut flac = packets(include_bytes!("media/tone.flac"));
