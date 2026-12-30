@@ -268,6 +268,12 @@ pub trait RouteInformationProvider: 'static {
     /// Returns the current platform route.
     fn value(&self) -> RouteInformation;
 
+    /// Whether the platform chose [`Self::value`], as a link or an address
+    /// does. A plain start is at `/` because no route was named.
+    fn names_route(&self) -> bool {
+        self.value() != RouteInformation::default()
+    }
+
     /// Whether an incoming platform message should be claimed. Explicit
     /// platform-history providers opt in only while they have listeners.
     fn accepts_platform_updates(&self) -> bool {
@@ -351,6 +357,12 @@ impl MemoryRouteInformationProvider {
         for listener in listeners {
             listener(value.clone());
         }
+    }
+
+    /// Takes a route the router chose, without a word to the listeners or an
+    /// entry in [`Self::reports`].
+    pub(super) fn accept(&self, value: RouteInformation) {
+        self.state.borrow_mut().value = value;
     }
 
     /// Convenience alias matching the platform provider vocabulary.
@@ -619,6 +631,16 @@ impl RouteInformationParser<String> for StringRouteInformationParser {
 /// A subscription that keeps one delegate listener alive.
 pub struct RouterDelegateSubscription {
     _listener: Option<RouterDelegateListener>,
+}
+
+impl RouterDelegateSubscription {
+    /// Keeps `listener`, of which the delegate holds a [`Weak`], alive.
+    #[must_use]
+    pub fn new(listener: RouterDelegateListener) -> Self {
+        Self {
+            _listener: Some(listener),
+        }
+    }
 }
 
 impl fmt::Debug for RouterDelegateSubscription {
@@ -1642,6 +1664,7 @@ impl<T: 'static> Router<T> {
 }
 
 impl<T: 'static> From<Router<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Router<T>) -> Self {
         value.into_widget()
     }
@@ -1768,7 +1791,8 @@ struct RouterRuntime<T: 'static> {
     subscriptions: Vec<SubscriptionKeepAlive>,
     /// Without a provider there is no parser for a link either.
     _linked: Option<Rc<LinkedRouter>>,
-    /// A link names the first route, which then goes before the saved one.
+    /// A link from before this router names its first route, which then goes
+    /// before the saved one.
     opened_by_link: bool,
 }
 

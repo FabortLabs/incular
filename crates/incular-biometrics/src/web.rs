@@ -9,7 +9,7 @@
 use crate::{
     BiometricCapabilities, BiometricError, BiometricRequest, BiometricStatus, VerifyOptions,
     VerifyReply,
-    outcome::{is_user_verified, webauthn_error},
+    outcome::{StoredPasskey, is_user_verified, webauthn_error},
 };
 use incular_platform::{
     CapabilitySupport::{Supported, Unsupported},
@@ -37,8 +37,8 @@ pub(crate) const CAPABILITIES: BiometricCapabilities = BiometricCapabilities {
 /// Where the page keeps the id of its passkey, which is no secret.
 const STORED: &str = "incular.biometrics.passkey";
 
-/// The same for every passkey of this module, so that a new one takes the
-/// place of the last where the browser lists them.
+/// Whose passkeys the page makes where it cannot remember any. Each check makes
+/// one there, which takes the place of the last.
 const USER: &[u8] = b"incular.biometrics";
 
 /// ES256 and RS256, which between them every device has.
@@ -130,9 +130,9 @@ fn open() -> Result<Prompt, BiometricError> {
     let controller = AbortController::new().map_err(|error| read(&error))?;
     let signal = controller.signal();
     let passkey = Passkey::load(&window);
-    let asked = match &passkey.id {
+    let asked = match &passkey.kept.credential {
         Some(id) => ask(&window, id, &signal),
-        None => create(&window, &signal),
+        None => create(&window, &passkey.kept.user, &signal),
     }
     .map_err(|error| read(&error))?;
     Ok(Prompt {
@@ -145,11 +145,16 @@ fn open() -> Result<Prompt, BiometricError> {
 impl Prompt {
     async fn finish(mut self) -> Result<(), BiometricError> {
         let result = self.wait().await;
-        match (&result, &self.passkey.id) {
-            (Ok(id), _) => self.passkey.keep(id),
-            (Err(_), Some(_)) => self.passkey.doubt(),
-            (Err(_), None) => {}
+        let kept = &mut self.passkey.kept;
+        match &result {
+            Ok(id) => {
+                kept.credential = Some(id.clone());
+                kept.is_doubted = false;
+            }
+            Err(_) if kept.credential.is_some() => kept.doubt(),
+            Err(_) => return result.map(drop),
         }
+        self.passkey.store();
         result.map(drop)
     }
 
@@ -163,11 +168,12 @@ impl Prompt {
             .dyn_into()
             .map_err(|_| BiometricError::NotRecognized)?;
         let id = bytes(&credential.raw_id());
-        if self.passkey.id.as_ref().is_some_and(|known| *known != id) {
+        let known = self.passkey.kept.credential.as_ref();
+        if known.is_some_and(|known| *known != id) {
             return Err(BiometricError::NotRecognized);
         }
         let response = credential.response();
-        let data = if self.passkey.id.is_some() {
+        let data = if known.is_some() {
             response
                 .unchecked_into::<AuthenticatorAssertionResponse>()
                 .authenticator_data()
@@ -203,7 +209,7 @@ fn ask(window: &Window, id: &[u8], signal: &AbortSignal) -> Result<js_sys::Promi
     window.navigator().credentials().get_with_options(&options)
 }
 
-fn create(window: &Window, signal: &AbortSignal) -> Result<js_sys::Promise, JsValue> {
+fn create(window: &Window, user: &[u8], signal: &AbortSignal) -> Result<js_sys::Promise, JsValue> {
     let host = window.location().hostname()?;
     let algorithms = Array::new();
     for algorithm in ALGORITHMS {
@@ -221,7 +227,7 @@ fn create(window: &Window, signal: &AbortSignal) -> Result<js_sys::Promise, JsVa
         &challenge(window)?,
         &algorithms,
         &PublicKeyCredentialRpEntity::new(&host),
-        &PublicKeyCredentialUserEntity::new(&host, &host, &Uint8Array::from(USER)),
+        &PublicKeyCredentialUserEntity::new(&host, &host, &Uint8Array::from(user)),
     );
     key.set_authenticator_selection(&authenticator);
     let options = CredentialCreationOptions::new();
@@ -235,20 +241,22 @@ fn create(window: &Window, signal: &AbortSignal) -> Result<js_sys::Promise, JsVa
 
 /// Nobody checks the signature, but WebAuthn wants one of 16 bytes or more.
 fn challenge(window: &Window) -> Result<Object, JsValue> {
-    let challenge = Uint8Array::new_with_length(32);
-    window
-        .crypto()?
-        .get_random_values_with_array_buffer_view(&challenge)?;
-    Ok(challenge.into())
+    random(window, 32).map(Into::into)
 }
 
-/// The passkey this page made, by the id in its storage.
+fn random(window: &Window, length: u32) -> Result<Uint8Array, JsValue> {
+    let bytes = Uint8Array::new_with_length(length);
+    window
+        .crypto()?
+        .get_random_values_with_array_buffer_view(&bytes)?;
+    Ok(bytes)
+}
+
+/// The passkey this page made, by the ids in its storage.
 struct Passkey {
     /// Null where the browser keeps nothing. Each check then makes a passkey.
     storage: Option<Storage>,
-    id: Option<Vec<u8>>,
-    /// The last check with it failed.
-    is_doubted: bool,
+    kept: StoredPasskey,
 }
 
 impl Passkey {
@@ -257,56 +265,32 @@ impl Passkey {
         let stored = storage
             .as_ref()
             .and_then(|storage| storage.get_item(STORED).ok().flatten())
-            .unwrap_or_default();
-        let (is_doubted, id) = match stored.strip_prefix('?') {
-            Some(id) => (true, id),
-            None => (false, stored.as_str()),
-        };
-        Self {
-            id: from_hex(id),
+            .and_then(|text| StoredPasskey::parse(&text));
+        if let Some(kept) = stored {
+            return Self { storage, kept };
+        }
+        // Accounts carry passkeys to the user's other devices, and one for the
+        // same user of a site takes the place of theirs.
+        let user = random(window, 16).map_or_else(|_| USER.to_vec(), |user| user.to_vec());
+        let mut passkey = Self {
             storage,
-            is_doubted,
+            kept: StoredPasskey {
+                user,
+                ..StoredPasskey::default()
+            },
+        };
+        if !passkey.store() {
+            passkey.kept.user = USER.to_vec();
         }
+        passkey
     }
 
-    fn keep(&self, id: &[u8]) {
-        self.store(&to_hex(id));
+    /// Whether the browser keeps it. It may be full, or its storage off.
+    fn store(&self) -> bool {
+        self.storage
+            .as_ref()
+            .is_some_and(|storage| storage.set_item(STORED, &self.kept.to_text()).is_ok())
     }
-
-    /// Browsers do not tell a passkey that the user deleted from a closed
-    /// prompt. After two failures in a row the next check makes a new one.
-    fn doubt(&self) {
-        if self.is_doubted {
-            if let Some(storage) = &self.storage {
-                // Fails only where storage is off.
-                let _ = storage.remove_item(STORED);
-            }
-        } else if let Some(id) = &self.id {
-            self.store(&format!("?{}", to_hex(id)));
-        }
-    }
-
-    fn store(&self, text: &str) {
-        if let Some(storage) = &self.storage {
-            // Full or off: the next check makes a passkey again.
-            let _ = storage.set_item(STORED, text);
-        }
-    }
-}
-
-fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// `None` for anything [`to_hex`] does not write.
-fn from_hex(text: &str) -> Option<Vec<u8>> {
-    if text.is_empty() || !text.is_ascii() || !text.len().is_multiple_of(2) {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|start| u8::from_str_radix(&text[start..start + 2], 16).ok())
-        .collect()
 }
 
 fn bytes(buffer: &ArrayBuffer) -> Vec<u8> {

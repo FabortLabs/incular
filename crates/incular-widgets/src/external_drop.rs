@@ -98,6 +98,7 @@ impl ExternalDropTarget {
 }
 
 impl From<ExternalDropTarget> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ExternalDropTarget) -> Self {
         let binding = ExternalDropTargetBinding {
             on_will_accept: value.on_will_accept,

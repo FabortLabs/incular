@@ -12,7 +12,7 @@ use incular_platform::{
     },
 };
 use objc2::{
-    MainThreadOnly, define_class, extern_class, msg_send,
+    MainThreadOnly, Message as _, define_class, extern_class, msg_send,
     rc::{Allocated, Retained},
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
@@ -159,10 +159,15 @@ define_class!(
     impl PickerDelegate {
         #[unsafe(method(picker:didFinishPicking:))]
         fn picked_photos(&self, picker: &PhotoPicker, results: &NSArray<PHPickerResult>) {
-            picker.dismissViewControllerAnimated_completion(true, None);
-            if let Some(Waiting::Files(reply)) = take_waiting() {
-                load_photos(results, reply);
-            }
+            // The app may open another picker once it has the answer, and UIKit
+            // refuses that until this one is gone.
+            let results = results.retain();
+            let gone = RcBlock::new(move || {
+                if let Some(Waiting::Files(reply)) = take_waiting() {
+                    load_photos(&results, reply);
+                }
+            });
+            picker.dismissViewControllerAnimated_completion(true, Some(&gone));
         }
     }
 );
@@ -213,6 +218,12 @@ fn present(
         earlier.waiting.cancel();
     }
     front.presentViewController_animated_completion(&picker, true, None);
+    // UIKit only logs that it refused, such as while another one still closes.
+    if picker.presentingViewController().is_none()
+        && let Some(waiting) = take_waiting()
+    {
+        waiting.fail(DeviceError::Unavailable);
+    }
 }
 
 fn open_documents(filter: &FileFilter, reply: PickReply) {
@@ -412,7 +423,10 @@ fn content_types(filter: &FileFilter) -> Retained<NSArray<UTType>> {
         "audio/*" => content_type("public.audio"),
         "video/*" => content_type("public.movie"),
         "text/*" => content_type("public.text"),
-        name => UTType::typeWithMIMEType(&NSString::from_str(name)),
+        // iOS makes up a type for a name it does not know. No file has it.
+        name => {
+            UTType::typeWithMIMEType(&NSString::from_str(name)).filter(|kind| !kind.isDynamic())
+        }
     });
     let types: Option<Vec<_>> = extensions.chain(mime_types).collect();
     match types {

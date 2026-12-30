@@ -1,6 +1,8 @@
 //! Shared desktop event-loop bridge for Incular.
 mod application_shell;
 mod auxiliary_positioning;
+#[cfg(not(target_arch = "wasm32"))]
+mod background;
 #[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
 #[cfg(not(target_arch = "wasm32"))]
@@ -36,6 +38,8 @@ mod transients;
 pub use application_shell::NativeTrays;
 pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_event};
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
+#[cfg(not(target_arch = "wasm32"))]
+pub use background::install as install_background_host;
 pub use external_drag::ExternalFileDragState;
 pub use gpu_recovery::GpuContextChange;
 pub use incular_host::PresentGate;
@@ -79,8 +83,8 @@ use incular_platform::{
     WindowObservedState, WindowOperation, WindowOptions,
 };
 use incular_runtime::{
-    Application, NativeApplicationShellCompletion, NativeApplicationShellEvent,
-    NativeFileDialogCompletion, NativeWindowCommand, Runtime, RuntimeWake, TransientFallbackReason,
+    Application, NativeApplicationShellEvent, NativeFileDialogCompletion, NativeWindowCommand,
+    Runtime, RuntimeWake, TransientFallbackReason,
 };
 use incular_wgpu::{ReclaimStaleTextures, SharedGpuContext, SharedImageMaintenance};
 use incular_widgets::{PlatformMenuDelegate, ShortcutModifiers, internal::ActionId};
@@ -164,6 +168,8 @@ enum RuntimeWakeEvent {
     UiWork(incular_platform::device::UiWork),
     #[cfg(not(target_arch = "wasm32"))]
     Files(incular_platform::files::FilesRequest),
+    #[cfg(not(target_arch = "wasm32"))]
+    Quit,
     #[cfg(feature = "hot-reload")]
     HotPatch(incular_runtime::HotPatch),
     Accessibility(AccessKitEvent),
@@ -171,7 +177,8 @@ enum RuntimeWakeEvent {
     ApplicationActivation(ApplicationActivation),
     GlobalShortcut(NativeGlobalShortcutEvent),
     ApplicationShell(NativeApplicationShellEvent),
-    ApplicationShellCompletion(NativeApplicationShellCompletion),
+    /// The user responded to a notification, which may lead to a link.
+    NotificationOpened(Option<Box<incular_platform::links::Url>>),
     SingleInstanceActivation,
     SystemEnvironmentChanged,
     /// The compositor thread finished a frame; settle it on this thread.
@@ -394,11 +401,6 @@ pub fn run_application_with_services(
     let event_loop = event_loop_builder.build().map_err(RunError::EventLoop)?;
     let window_system = event_loop_window_system(&event_loop);
     let global_shortcuts = DesktopGlobalShortcuts::new(window_system);
-    platform_services
-        .application_shell()
-        .set_application_shell_notification_identity(
-            application.application_shell().notification_identity(),
-        );
     let mut capabilities = refine_window_capabilities(
         desktop_platform_capabilities(),
         window_system,
@@ -429,6 +431,10 @@ pub fn run_application_with_services(
             let _ = work_proxy.send_event(RuntimeWakeEvent::UiWork(work));
         });
         crate::device_files::install(proxy.clone());
+        let quit_proxy = proxy.clone();
+        incular_platform::device::install_quit(move || {
+            let _ = quit_proxy.send_event(RuntimeWakeEvent::Quit);
+        });
     }
     #[cfg(target_arch = "wasm32")]
     incular_platform::device::install_ui_thread(|work| work());
@@ -437,6 +443,13 @@ pub fn run_application_with_services(
     platform_services.install_permissions();
     platform_services.install_clipboard();
     platform_services.install_links(application.declared_links());
+    platform_services.install_notifications(application.declared_app());
+    platform_services.install_background(application.declared_id());
+    let notification_proxy = proxy.clone();
+    incular_platform::notifications::install_opener(move |link| {
+        let opened = RuntimeWakeEvent::NotificationOpened(link.map(Box::new));
+        let _ = notification_proxy.send_event(opened);
+    });
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
         let _ = activation_proxy.send_event(RuntimeWakeEvent::ApplicationActivation(activation));
@@ -453,18 +466,11 @@ pub fn run_application_with_services(
             let _ = shortcut_proxy.send_event(RuntimeWakeEvent::GlobalShortcut(event));
         }));
     let shell_proxy = proxy.clone();
-    let shell_completion_proxy = proxy.clone();
     platform_services
         .application_shell()
-        .start_application_shell_watch(
-            Arc::new(move |event| {
-                let _ = shell_proxy.send_event(RuntimeWakeEvent::ApplicationShell(event));
-            }),
-            Arc::new(move |completion| {
-                let _ = shell_completion_proxy
-                    .send_event(RuntimeWakeEvent::ApplicationShellCompletion(completion));
-            }),
-        );
+        .start_application_shell_watch(Arc::new(move |event| {
+            let _ = shell_proxy.send_event(RuntimeWakeEvent::ApplicationShell(event));
+        }));
     #[cfg(feature = "devtools")]
     let devtools_mode = devtools_launch_mode();
     #[cfg(feature = "devtools")]
@@ -516,6 +522,8 @@ pub fn run_application_with_services(
     let mut app = DesktopHost {
         first_windows: None,
         suspended: false,
+        opened_window: false,
+        failed_window: false,
         application,
         windows: HashMap::new(),
         native_ids: HashMap::new(),
@@ -566,6 +574,10 @@ pub fn run_application_with_services(
 /// IDs stay in these two maps and are never exposed through Incular APIs.
 struct DesktopHost {
     suspended: bool,
+    /// Whether any window could be shown, and whether one could not. An
+    /// application that only failed has not run as it should.
+    opened_window: bool,
+    failed_window: bool,
     /// Whether windows were visible and focused when first looked at.
     first_windows: Option<(bool, bool)>,
     application: Application,
@@ -792,14 +804,25 @@ impl DesktopHost {
             opened_link |= !activation.urls().is_empty();
             self.application.handle_application_activation(activation);
         }
-        // The user clicked a link in another app and expects this one now.
         if opened_link {
-            let primary = self.native_ids.get(&self.application.primary_window());
-            let window = primary
-                .and_then(|native_id| self.windows.get(native_id))
-                .or_else(|| self.windows.values().next());
-            if let Some(state) = window {
-                bring_to_front(&state.window);
+            self.show_primary_window();
+        }
+    }
+
+    /// The user clicked a link or a notification and expects this app now.
+    fn show_primary_window(&self) {
+        let primary = self.native_ids.get(&self.application.primary_window());
+        let window = primary
+            .and_then(|native_id| self.windows.get(native_id))
+            .or_else(|| self.windows.values().next());
+        if let Some(state) = window {
+            bring_to_front(&state.window);
+            // Wayland lets no app come forward by itself. The desktop marks the
+            // window, so that the user finds it.
+            if self.window_system == Some(NativeWindowSystem::Wayland) {
+                state
+                    .window
+                    .request_user_attention(Some(winit::window::UserAttentionType::Informational));
             }
         }
     }
@@ -974,6 +997,12 @@ impl DesktopHost {
         }
     }
 
+    /// Gives up a window that the system or the graphics driver refused.
+    fn fail_window(&mut self, id: IncularWindowId) {
+        self.failed_window = true;
+        let _ = self.application.close_window(id);
+    }
+
     fn create_window(
         &mut self,
         target: &ActiveEventLoop,
@@ -994,7 +1023,7 @@ impl DesktopHost {
             let _ = self
                 .application
                 .record_platform_operation_error(id, PlatformOperationError::unsupported());
-            let _ = self.application.close_window(id);
+            self.fail_window(id);
             return;
         }
         let attributes = match window_attributes(&options, &self.displays) {
@@ -1018,7 +1047,7 @@ impl DesktopHost {
             }
             Err(error) => {
                 let _ = self.application.record_platform_operation_error(id, error);
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -1026,7 +1055,9 @@ impl DesktopHost {
             Ok(window) => Arc::new(window),
             Err(error) => {
                 incular_core::console_error!("Incular window error: {error}");
-                let _ = self.application.close_window(id);
+                #[cfg(target_arch = "wasm32")]
+                self.platform_services.window_failed();
+                self.fail_window(id);
                 return;
             }
         };
@@ -1109,8 +1140,10 @@ impl DesktopHost {
             }
             Err(error) => {
                 incular_core::console_error!("Incular renderer initialization failed: {error}");
+                #[cfg(target_arch = "wasm32")]
+                self.platform_services.window_failed();
                 self.track_native_window_drop(window.id());
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -1252,6 +1285,7 @@ impl DesktopHost {
         );
         self.platform_services
             .align_resizes(&window, surface.present_gate());
+        self.opened_window = true;
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
@@ -1961,12 +1995,14 @@ impl DesktopHost {
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
-                let message = format!("{error:?}");
+                let message = error.to_string();
                 self.application.fail_simulation_frame(id, message.clone());
                 // The frame is tried again and fails the same way until the
-                // application changes, so say so once.
+                // application changes, so say so once. The first line names
+                // the problem; the limits below it change with the window.
+                let summary = message.lines().next().unwrap_or_default().to_owned();
                 let repeated = self.windows.get_mut(&native_id).is_some_and(|state| {
-                    state.last_frame_error.replace(message.clone()).as_ref() == Some(&message)
+                    state.last_frame_error.replace(summary.clone()) == Some(summary)
                 });
                 if !repeated {
                     incular_core::console_error!("Incular runtime error: {message}");
@@ -2799,6 +2835,12 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             self.application
                 .handle_application_lifecycle(PlatformLifecycle::Stopping);
         }
+        // Not after `run_app`, which macOS never returns from when the user
+        // quits from the menu or the Dock.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.opened_window || !self.failed_window {
+            incular_platform::device::run_at_quit();
+        }
     }
 
     fn window_event(
@@ -2892,6 +2934,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Focused(focused) => {
+                if focused {
+                    // The computer may have slept through the time of a task.
+                    incular_platform::background::check();
+                }
                 let environment_changed = self
                     .windows
                     .get_mut(&native_id)
@@ -3160,6 +3206,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 crate::device_files::start(request, self.front_file_dialogs());
             }
             #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::Quit => self.application.request_exit(),
+            #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]
             RuntimeWakeEvent::DevTools => {
@@ -3194,9 +3242,12 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::ApplicationShell(event) => {
                 let _ = self.application.handle_application_shell_event(event);
             }
-            RuntimeWakeEvent::ApplicationShellCompletion(completion) => {
-                self.application
-                    .complete_application_shell_request(completion);
+            RuntimeWakeEvent::NotificationOpened(link) => {
+                if let Some(link) = link {
+                    self.application
+                        .handle_application_activation(ApplicationActivation::open_urls([*link]));
+                }
+                self.show_primary_window();
             }
             RuntimeWakeEvent::SingleInstanceActivation => self.drain_single_instance_activations(),
             RuntimeWakeEvent::SystemEnvironmentChanged => self.refresh_system_environment(true),
@@ -3316,7 +3367,33 @@ fn window_attributes(
         );
     attributes.min_inner_size = minimum.map(Into::into);
     attributes.max_inner_size = maximum.map(Into::into);
+    #[cfg(target_os = "linux")]
+    if let Some(id) = application_id() {
+        use winit::platform::wayland::WindowAttributesExtWayland as _;
+        // X11 takes the same name as the window's class.
+        attributes = attributes.with_name(id, id);
+    }
     Ok(styled_for_kind(attributes, options.kind))
+}
+
+/// The id of an app that `cargo incular package` made, from the file it puts
+/// beside the executable. The app's desktop entry has the same name, by which
+/// desktops give its windows their icon.
+#[cfg(target_os = "linux")]
+fn application_id() -> Option<&'static str> {
+    #[derive(serde::Deserialize)]
+    struct Package {
+        id: String,
+    }
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let file = std::env::current_exe()
+            .ok()?
+            .with_file_name("incular-package.json");
+        let package: Package = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        Some(package.id)
+    })
+    .as_deref()
 }
 
 /// Native styling for what a window is for. Popups and tooltips are

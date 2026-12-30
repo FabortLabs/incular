@@ -5,8 +5,8 @@ use accesskit::{
 use incular_accessibility::{
     AccessKitProjection, AccessKitUpdateKind, MobileAccessibilityEvent,
     MobileAccessibilityEventKind, MobileAccessibilityProjection, SemanticAction,
-    SemanticActionKind, SemanticActionRequest, SemanticNode, SemanticNodeId, SemanticState,
-    SemanticsTree,
+    SemanticActionKind, SemanticActionRequest, SemanticNode, SemanticNodeId, SemanticSortDirection,
+    SemanticState, SemanticTableInfo, SemanticsTree,
 };
 use incular_core::{ArenaId, Offset, Rect, Size};
 use incular_semantics::Role;
@@ -573,4 +573,38 @@ fn native_input_kind_keeps_specific_editable_fields_without_overriding_passwords
         let (_, node) = update.nodes.iter().find(|(id, _)| id.0 == native).unwrap();
         assert_eq!(node.role(), expected);
     }
+}
+
+#[test]
+fn a_table_reports_its_size_order_and_the_place_of_its_cells() {
+    let mut tree = SemanticsTree::new();
+    let mut header = node(Role::ColumnHeader);
+    header.state.table = Some(Box::new(SemanticTableInfo {
+        sort: Some(SemanticSortDirection::Descending),
+        ..SemanticTableInfo::cell(0, 1)
+    }));
+    let header_id = tree.insert(header);
+    let mut cell = node(Role::Cell);
+    cell.state.table = Some(Box::new(SemanticTableInfo::cell(700, 1)));
+    let cell_id = tree.insert(cell);
+    let mut table = node(Role::Table);
+    table.state.table = Some(Box::new(SemanticTableInfo::size(1001, 3)));
+    table.children = vec![header_id, cell_id];
+    let table_id = tree.insert(table);
+    tree.set_root(Some(table_id));
+    let mut projection = AccessKitProjection::new();
+    let update = full(&mut projection, &tree);
+    let get = |id| {
+        let native = projection.native_node_id(id).unwrap();
+        let found = update.nodes.iter().find(|(node, _)| node.0 == native);
+        &found.unwrap().1
+    };
+    assert_eq!(get(table_id).row_count(), Some(1001));
+    assert_eq!(get(table_id).column_count(), Some(3));
+    assert_eq!(get(cell_id).row_index(), Some(700));
+    assert_eq!(get(cell_id).column_index(), Some(1));
+    assert_eq!(
+        get(header_id).sort_direction(),
+        Some(accesskit::SortDirection::Descending)
+    );
 }

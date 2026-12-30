@@ -385,7 +385,7 @@ internal class IncularInputConnection(
             android.R.id.paste -> {
                 val clip = clipboard.primaryClip ?: return true
                 if (clip.itemCount == 0) return true
-                val text = clip.getItemAt(0).coerceToText(view.context)
+                val text = SystemClipboard.text(view.context, clip.getItemAt(0)) ?: return true
                 mirror.replace(from, to, text)
                 // Replacing a selection would leave the new text selected.
                 Selection.setSelection(mirror, from + text.length)

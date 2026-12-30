@@ -167,6 +167,7 @@ impl UnmanagedRestorationScope {
 }
 
 impl From<UnmanagedRestorationScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: UnmanagedRestorationScope) -> Self {
         Widget::environment_scope(RestorationEnvironment::fixed(value.scope), value.child)
     }
@@ -339,6 +340,7 @@ impl RootRestorationScope {
 }
 
 impl From<RootRestorationScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RootRestorationScope) -> Self {
         let RootRestorationScope {
             source,

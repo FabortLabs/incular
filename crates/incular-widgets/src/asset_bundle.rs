@@ -43,6 +43,7 @@ impl DefaultAssetBundle {
 }
 
 impl From<DefaultAssetBundle> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DefaultAssetBundle) -> Self {
         Widget::environment_scope(BundleScope(value.bundle), value.child)
     }

@@ -407,7 +407,7 @@ impl ScaffoldMessengerController {
         let mut current = self.current.borrow_mut();
         if current.is_none() {
             *current = Some(snack_bar);
-            self.shown_at.set(Some(Instant::now()));
+            self.shown_at.set(Some(incular_core::time::now()));
         } else {
             self.queue.borrow_mut().push_back(snack_bar);
         }
@@ -424,8 +424,12 @@ impl ScaffoldMessengerController {
         let result = self.current.borrow_mut().take();
         let next = self.queue.borrow_mut().pop_front();
         *self.current.borrow_mut() = next;
-        self.shown_at
-            .set(self.current.borrow().as_ref().map(|_| Instant::now()));
+        self.shown_at.set(
+            self.current
+                .borrow()
+                .as_ref()
+                .map(|_| incular_core::time::now()),
+        );
         if result.is_some() {
             self.bump_revision();
         }
@@ -710,7 +714,7 @@ impl From<BackButtonIcon> for Widget {
     fn from(_: BackButtonIcon) -> Self {
         incular_widgets::Builder::new(|context| {
             let platform = crate::Theme::of(context)
-                .map_or_else(TargetPlatform::host, |theme| theme.core().platform);
+                .map_or_else(TargetPlatform::current, |theme| theme.core().platform);
             let apple = matches!(platform, TargetPlatform::Ios | TargetPlatform::MacOs);
             if apple && !cfg!(target_arch = "wasm32") {
                 Icons::ARROW_BACK_IOS_NEW_ROUNDED.into()

@@ -13,7 +13,7 @@ documentation = "https://docs.rs/incular-web"
 keywords = ["gui", "ui", "incular", "wasm", "web"]
 categories = ["gui", "wasm"]
 # Repository tests and galleries are validated from the workspace, not shipped.
-include = ["src/**", "fonts/Inter.ttc", "fonts/OFL.txt", "README.md", "LICENSE"]
+include = ["src/**", "README.md", "LICENSE"]
 # Integration tests compile into the workspace test binary, `incular-tests`.
 autotests = false
 
@@ -33,6 +33,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+incular-assets = { workspace = true, features = ["inter"], optional = true }
 incular-accessibility = { workspace = true }
 incular-platform = { workspace = true }
 incular-wgpu = { workspace = true, optional = true }
@@ -114,7 +115,7 @@ web-sys = { workspace = true, features = [
 # at launch, because browsers expose no system fonts to the text engine.
 # Disable it to ship only the fonts the application registers itself.
 default = ["default-font"]
-default-font = []
+default-font = ["dep:incular-assets"]
 # Plays videos and sounds in `<video>` elements.
 media = [
     "dep:incular-wgpu",

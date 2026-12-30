@@ -50,6 +50,8 @@ mod flutter350_resize_image;
 mod flutter350_widget_image_listener_errors;
 #[path = "image_stream.rs"]
 mod image_stream;
+#[path = "orientation.rs"]
+mod orientation;
 #[path = "public_api.rs"]
 mod public_api;
 #[path = "thumbnail.rs"]

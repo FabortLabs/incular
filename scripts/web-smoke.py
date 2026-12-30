@@ -88,10 +88,17 @@ if (BACKEND === "webgl") {
 """
 
 PAGE = """<!doctype html>
-<html><head><meta charset="utf-8"><title>{name}</title></head>
+<html><head><meta charset="utf-8"><title>{name}</title>
+<meta name="incular-worker" content="incular-worker.js"></head>
 <body style="margin:0;background:#000">
 <script type="module">import init from "./app.js"; await init();</script>
 </body></html>
+"""
+
+# Runs an app's background tasks after its page was closed; see
+# crates/incular-web/src/background.js.
+WORKER = """import init from "./app.js";
+self.incular = init;
 """
 
 
@@ -196,6 +203,7 @@ def build(profile, only, out):
         subprocess.run(["wasm-bindgen", "--target", "web", "--no-typescript", "--out-dir", str(page),
                         "--out-name", "app", str(built / f"{name}.wasm")], check=True)
         (page / "index.html").write_text(PAGE.format(name=name), encoding="utf-8")
+        (page / "incular-worker.js").write_text(WORKER, encoding="utf-8")
     return names
 
 
@@ -237,7 +245,9 @@ class Chrome:
     def __init__(self, path, headed, software, *, extra_flags=()):
         self.profile = tempfile.mkdtemp(prefix="incular-web-smoke-")
         flags = [f"--user-data-dir={self.profile}", "--remote-debugging-port=0", "--no-first-run",
-                 "--no-default-browser-check", "--window-size=1024,768", "--enable-unsafe-webgpu"]
+                 "--no-default-browser-check", "--window-size=1024,768", "--enable-unsafe-webgpu",
+                 # A camera and a screen with test pictures, which the page may use without a prompt.
+                 "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
         if not headed:
             flags.append("--headless=new")
         if software:

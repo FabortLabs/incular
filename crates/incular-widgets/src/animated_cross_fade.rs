@@ -296,6 +296,7 @@ impl CrossFadeStateData {
 }
 
 impl From<AnimatedCrossFade> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedCrossFade) -> Self {
         let config = Rc::new(value);
         Widget::retained_builder(

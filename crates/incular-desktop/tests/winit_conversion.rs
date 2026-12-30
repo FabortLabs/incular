@@ -105,3 +105,14 @@ fn fractional_view_ratio_does_not_round_host_coordinates_before_dividing() {
     // Incular reports content offsets, so the Winit wheel sign is reversed.
     assert_eq!(delta, Offset::new(-expect_position.x, -expect_position.y));
 }
+
+#[test]
+fn the_space_bar_is_a_character_as_on_other_hosts() {
+    use incular_core::{KeyboardKey, NamedKey};
+    use winit::keyboard::{Key, NamedKey as WinitKey};
+
+    let space = logical_key(&Key::Named(WinitKey::Space));
+    assert_eq!(space, KeyboardKey::Character(" ".to_owned()));
+    let enter = logical_key(&Key::Named(WinitKey::Enter));
+    assert_eq!(enter, KeyboardKey::Named(NamedKey::Enter));
+}

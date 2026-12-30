@@ -1,6 +1,6 @@
 ---
 title: Example Gallery
-description: All 47 runnable demos with what each explores.
+description: All 48 runnable demos with what each explores.
 icon: GalleryVerticalEnd
 ---
 
@@ -12,6 +12,7 @@ scenario, and an integration test. Each is an app made the way
 ```text
 cargo run -p incular-<name>-example
 cargo incular run android -p incular-<name>-example
+cargo incular run web -p incular-<name>-example
 ```
 
 Only `hello` ships inside the registry archive
@@ -30,12 +31,17 @@ Each gallery doubles as executable documentation for its reference pages.
 | `core_defaults` | What neutral widgets do when nothing is set; `Container::new()` vs `builder()` |
 | `counter` | Reactive counter with compact Material hit target |
 | `custom` | Starting point for an app of your own: one signal, one button |
+| `data_grid` | A hundred thousand rows to sort, edit and copy in a [`DataGrid`](/docs/api/design/data-grid) |
 | `devtools_playground` | One app for every part of Incular DevTools |
 | `effects` | Compositor blur, shadow, and opacity effects |
 | `environment` | Viewport/DPI, scale, locale/direction, SafeArea |
 | `external_texture` | A wgpu render pass and YUV frames shown by [`Texture`](/docs/api/content/texture) widgets |
+| `camera` | Preview, photos, zoom and light of the device's [camera](/docs/api/platform/camera) |
+| `screen_capture` | A live view of the [screen](/docs/api/platform/screen-capture), and screenshots |
+| `updater` | An app that updates itself and can go [back](/docs/api/platform/updates) |
 | `video` | A network video with a seek bar and full screen, in the system's [player](/docs/api/content/video) |
 | `flutter_widgets_gallery` | Flutter-vocabulary widget coverage |
+| `forms` | A form derived from a struct, with a check that asks a server |
 | `gesture_gallery` | Tap/pan input with multi-pointer scale |
 | `hot_reload` | [Hot reload](/docs/api/platform/hot-reload): edit it while it runs |
 | `images` | Image providers and decoding |
@@ -49,6 +55,8 @@ Each gallery doubles as executable documentation for its reference pages.
 | `motion` | Hover effects, staggered entries, animated removal, drag to reorder |
 | `multi_window` | Shared signals across independent native windows |
 | `navigation_showcase` | Stack, presentations, dialogs, sheets, overlays |
+| `background` | [Tasks](/docs/api/platform/background) on a schedule, and an upload that goes on after the user left |
+| `notifications` | [Notifications](/docs/api/platform/notifications) now and later, with a button, and what the user does with them |
 | `opacity` | Opacity groups and fades |
 | `painting` | Canvas, paint, paths, and brushes |
 | `performance_gallery` | Overlay metrics under load |
@@ -56,6 +64,7 @@ Each gallery doubles as executable documentation for its reference pages.
 | `reactive` | [`Memo`](/docs/api/state/memo), [`Effect`](/docs/api/state/effect), and [`Action`](/docs/api/state/action) primitives |
 | `responsive_layout` | Constraints, insets, wrapping, tables on resize |
 | `restoration` | Versioned session restoration across relaunch |
+| `routes` | [Typed routes](/docs/api/navigation/typed-routes): an enum of paths and the pages for it |
 | `scroll` | Scrolling basics |
 | `scrolling_complete` | Nested wheel transfer, lazy rows, scroll policy |
 | `semantics_gallery` | Roles, labels, toggles, merged/excluded trees |

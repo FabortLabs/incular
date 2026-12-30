@@ -216,6 +216,10 @@ mod text_field_allocations;
 mod text_overflow_surface;
 #[path = "theme_invalidation.rs"]
 mod theme_invalidation;
+#[path = "typed_form.rs"]
+mod typed_form;
+#[path = "typed_routes.rs"]
+mod typed_routes;
 #[path = "widgets_api.rs"]
 mod widgets_api;
 #[path = "workspace_layout.rs"]

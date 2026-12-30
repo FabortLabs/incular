@@ -5,8 +5,8 @@ use futures_core::{FusedStream, Stream};
 use incular_platform::{
     device::{
         BackgroundWork, DeviceError, DeviceEventHub, DeviceEvents, DeviceFuture, DeviceHost,
-        DeviceReply, UiWork, install_background, install_ui_thread, on_ui_thread,
-        post_to_ui_thread, spawn, spawn_blocking,
+        DeviceReply, UiWork, at_quit, install_background, install_ui_thread, on_ui_thread,
+        post_to_ui_thread, run_at_quit, spawn, spawn_blocking,
     },
     permissions::{self, Permission, PermissionStatus},
 };
@@ -156,19 +156,22 @@ fn a_hub_reaches_every_listener() {
 }
 
 #[test]
-fn a_hub_can_keep_the_first_event_for_later_listeners() {
-    let hub = DeviceEventHub::keeping_first();
+fn a_hub_can_repeat_its_last_events_for_later_listeners() {
+    let hub = DeviceEventHub::keeping_last(2);
     let mut early = hub.subscribe(4);
     hub.send(&"launch");
     hub.send(&"second");
     let mut late = hub.subscribe(4);
     hub.send(&"third");
+    let mut later = hub.subscribe(4);
     for expected in ["launch", "second", "third"] {
         assert_eq!(next(&mut early), Poll::Ready(Some(Ok(expected))));
-    }
-    for expected in ["launch", "third"] {
         assert_eq!(next(&mut late), Poll::Ready(Some(Ok(expected))));
     }
+    for expected in ["second", "third"] {
+        assert_eq!(next(&mut later), Poll::Ready(Some(Ok(expected))));
+    }
+    assert_eq!(next(&mut later), Poll::Pending);
 }
 
 #[test]
@@ -305,6 +308,7 @@ fn background_work_answers_and_goes_on_without_a_listener() {
                 assert!(future.as_mut().poll(context).is_ready());
             }
             BackgroundWork::Blocking(work) => work(),
+            BackgroundWork::Sleep(_, reply) => reply.send(Ok(())),
         }
     }
     assert_eq!(answer(&mut task), Poll::Ready(Ok(1)));
@@ -331,4 +335,18 @@ fn a_hub_can_keep_events_until_someone_listens() {
     drop((first, second));
     hub.send(&5);
     assert_eq!(drain(&mut hub.subscribe(4)), [5]);
+}
+
+/// One test, because the work belongs to the whole process.
+#[test]
+fn work_for_the_end_runs_once() {
+    let (sender, ran) = mpsc::channel();
+    for number in [1, 2] {
+        let sender = sender.clone();
+        at_quit(move || sender.send(number).expect("the test listens"));
+    }
+    assert!(ran.try_recv().is_err());
+    run_at_quit();
+    run_at_quit();
+    assert_eq!(ran.try_iter().collect::<Vec<_>>(), [1, 2]);
 }

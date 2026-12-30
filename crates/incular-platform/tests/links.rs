@@ -4,7 +4,7 @@
 use incular_platform::{
     CapabilitySupport,
     device::{DeviceError, DeviceFuture},
-    links::{self, Capabilities, DeclaredLinks, LinkRequest, Url, is_link},
+    links::{self, Capabilities, DeclaredLinks, LinkRequest, Url, is_link, to_rfc3986},
 };
 use std::{
     ffi::OsString,
@@ -132,4 +132,39 @@ fn a_declared_link_is_the_only_argument() {
 fn windows_paths_are_not_links() {
     assert!(!is_link(&url(r"C:\app.exe")));
     assert!(is_link(&url("tel:+123")));
+}
+
+#[test]
+fn apple_gets_addresses_without_the_liberties_of_browsers() {
+    for (address, expected) in [
+        (
+            "https://a.example/?tag[]=a%20b",
+            "https://a.example/?tag%5B%5D=a%20b",
+        ),
+        (
+            "https://a.example/a|b?c={d}^`",
+            "https://a.example/a%7Cb?c=%7Bd%7D%5E%60",
+        ),
+        (
+            "https://a.example/50%?q=%zz%4",
+            "https://a.example/50%25?q=%25zz%254",
+        ),
+        (
+            "https://a.example/#one#two[3]",
+            "https://a.example/#one%23two%5B3%5D",
+        ),
+        ("https://[::1]:8080/a[1]", "https://[::1]:8080/a%5B1%5D"),
+        ("notes:a b<c>\"\\", "notes:a%20b%3Cc%3E%22%5C"),
+        (
+            "mailto:ann@a.example?subject=Hi%20[1]",
+            "mailto:ann@a.example?subject=Hi%20%5B1%5D",
+        ),
+        ("tel:+123;ext=4", "tel:+123;ext=4"),
+        (
+            "https://user:p@a.example/é?ü=1&b=it's",
+            "https://user:p@a.example/%C3%A9?%C3%BC=1&b=it%27s",
+        ),
+    ] {
+        assert_eq!(to_rfc3986(&url(address)), expected, "{address}");
+    }
 }

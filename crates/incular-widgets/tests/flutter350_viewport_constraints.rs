@@ -59,12 +59,12 @@ fn expanding_viewport_identifies_which_axis_is_unbounded() {
         ),
     ] {
         let (mut tree, controller) = nested_lists(outer, inner, false, false);
-        let TreeError::InvalidWidgetConfiguration { widget, reason } =
-            tree.layout(bounds()).unwrap_err()
+        let TreeError::UnboundedViewport(error) = tree.layout(bounds()).unwrap_err().into_cause()
         else {
             panic!("expected a viewport constraint diagnostic");
         };
-        assert_eq!(widget, "RenderViewport");
+        assert!(!error.shrink_wrap);
+        let reason = error.to_string();
         assert!(reason.starts_with(headline), "{reason}");
         let explanation = if main_axis {
             "Viewports expand in the scrolling direction"
@@ -85,12 +85,12 @@ fn shrink_wrapping_still_requires_a_bounded_cross_axis_even_when_empty() {
         (Axis::Horizontal, Axis::Vertical, false),
     ] {
         let (mut tree, controller) = nested_lists(outer, inner, true, has_child);
-        let TreeError::InvalidWidgetConfiguration { widget, reason } =
-            tree.layout(bounds()).unwrap_err()
+        let TreeError::UnboundedViewport(error) = tree.layout(bounds()).unwrap_err().into_cause()
         else {
             panic!("expected a shrink-wrapping viewport constraint diagnostic");
         };
-        assert_eq!(widget, "RenderShrinkWrappingViewport");
+        assert!(error.shrink_wrap);
+        let reason = error.to_string();
         assert!(
             reason.contains("Viewports expand in the cross axis"),
             "{reason}"
