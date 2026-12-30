@@ -17,6 +17,7 @@ use incular_core::{
     PRIMARY_POINTER_BUTTON, PointerPhase, Size,
 };
 use incular_gestures::{PointerDeviceKind, RawPointerEvent};
+use incular_platform::{PlatformEvent, WindowEvent, WindowLifecycle};
 use incular_runtime::Runtime;
 use incular_semantics::{Role, SemanticAction, SemanticNode};
 
@@ -1111,4 +1112,42 @@ fn deep_rows_keep_room_for_their_text() {
     ui.frame();
     let least = widths.borrow().iter().copied().fold(f32::MAX, f32::min);
     assert!(least > 70., "{least}");
+}
+
+#[test]
+fn a_modifier_held_while_leaving_the_window_does_not_stick() {
+    let tree = files().selection_mode(TreeSelection::Multiple);
+    let shown = tree.clone();
+    let mut app = Application::new(move |_| {
+        Directionality::new(TextDirection::Ltr, TreeView::new(&shown)).into()
+    })
+    .expect("application");
+    let window = app.primary_window();
+    let mut now = Instant::now();
+    let mut send = |event: WindowEvent| {
+        app.handle_window_event(event);
+        now += Duration::from_millis(600);
+        let size = Constraints::tight(Size::new(240., 280.));
+        app.run_window_frame_at(window, size, now).expect("frame");
+    };
+    let input = |event| WindowEvent::platform(window, PlatformEvent::Input(event));
+    let click = |send: &mut dyn FnMut(WindowEvent), row| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let position = at_row(row, 0.5);
+            send(input(InputEvent::Pointer { phase, position }));
+        }
+    };
+    send(WindowEvent::lifecycle(window, WindowLifecycle::Focused));
+    click(&mut send, 0);
+    let mut shift = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Shift), Code::ShiftLeft);
+    shift.modifiers = Modifiers::SHIFT;
+    send(input(InputEvent::Key(shift)));
+    click(&mut send, 2);
+    assert_eq!(tree.selected(), ["src", "main", "ui"]);
+
+    // Alt+Tab with Shift down: the key goes up over another window.
+    send(WindowEvent::lifecycle(window, WindowLifecycle::Unfocused));
+    send(WindowEvent::lifecycle(window, WindowLifecycle::Focused));
+    click(&mut send, 1);
+    assert_eq!(tree.selected(), ["main"]);
 }
