@@ -428,6 +428,7 @@ fn work_can_be_stopped_and_refused() {
 
 #[test]
 fn a_fake_says_what_the_system_can_do() {
+    let _turn = turn();
     let _background = background::fake(|request| {
         if let BackgroundRequest::Capabilities { reply } = request {
             reply.send(Ok(Capabilities::new(CapabilitySupport::Supported)
