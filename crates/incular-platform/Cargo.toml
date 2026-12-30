@@ -25,6 +25,7 @@ path = "src/lib.rs"
 
 [dependencies]
 directories = { workspace = true }
+futures-core = { workspace = true }
 incular-config = { workspace = true }
 incular-core = { workspace = true }
 serde = { workspace = true }

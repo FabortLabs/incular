@@ -14,6 +14,8 @@ mod alpha_shadow_targets;
 mod batch_reordering_readback;
 #[path = "built_in_shaders.rs"]
 mod built_in_shaders;
+#[path = "canvas_blend_modes.rs"]
+mod canvas_blend_modes;
 #[path = "clip_geometry.rs"]
 mod clip_geometry;
 #[path = "color_filter_stage.rs"]

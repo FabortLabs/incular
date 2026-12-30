@@ -28,6 +28,8 @@ mod caret_on_screen;
 mod child_scope_memory;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "device_work.rs"]
+mod device_work;
 #[path = "direct_properties.rs"]
 mod direct_properties;
 #[path = "display_placement.rs"]
@@ -1672,6 +1674,8 @@ mod hot_reload;
 mod initial_focus;
 #[path = "input_trigger_allocations.rs"]
 mod input_trigger_allocations;
+#[path = "keep.rs"]
+mod keep;
 #[path = "layer_hit_pass_through.rs"]
 mod layer_hit_pass_through;
 #[path = "native_request_protocol.rs"]
@@ -1708,6 +1712,8 @@ mod selectable_text_shortcuts;
 mod semantic_action_dispatch;
 #[path = "semantic_set_text_user_edit.rs"]
 mod semantic_set_text_user_edit;
+#[path = "shortcut_keyboard_layouts.rs"]
+mod shortcut_keyboard_layouts;
 #[path = "simulation.rs"]
 mod simulation;
 #[path = "stack_over_scroll_hits.rs"]
@@ -1751,6 +1757,12 @@ mod window_control;
 mod flutter350_service_extensions;
 #[path = "flutter350_widget_inspector_service.rs"]
 mod flutter350_widget_inspector_service;
+#[path = "link_routes.rs"]
+mod link_routes;
+#[path = "nested_reactivity.rs"]
+mod nested_reactivity;
+#[path = "reactive_graph.rs"]
+mod reactive_graph;
 #[path = "video_player.rs"]
 mod video_player;
 #[path = "window_id_snapshots.rs"]

@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use incular_config::{Constraints, Locale, LocalizationCatalog, TextDirection};
+use incular_config::{Constraints, Locale, LocalizationCatalog, RuntimeEnvironment, TextDirection};
 use incular_core::{DiagnosticLevel, Size};
 use incular_runtime::Runtime;
 use incular_widgets::{
@@ -71,6 +71,35 @@ fn only_the_actual_widget_resource_scope_satisfies_the_debug_check() {
         &*seen.borrow(),
         &["Copy", "Move to the start", "Not selected"]
     );
+}
+
+#[test]
+fn the_direction_follows_the_locale_without_a_catalog() {
+    let locales = ["ar", "en", "he"].map(|tag| tag.parse::<Locale>().unwrap());
+    let seen = Rc::new(RefCell::new(None));
+    let app = WidgetsApp::new(Builder::new({
+        let seen = seen.clone();
+        move |context| {
+            let widgets = WidgetsLocalizations::of(context).unwrap();
+            *seen.borrow_mut() = Some((widgets.text_direction(), context.text_direction()));
+            SizedBox::shrink().into()
+        }
+    }))
+    .supported_locales(locales.clone())
+    .checked_mode_banner(false);
+    let mut runtime = Runtime::new(app.into()).unwrap();
+    for (locale, direction) in
+        locales
+            .into_iter()
+            .zip([TextDirection::Rtl, TextDirection::Ltr, TextDirection::Rtl])
+    {
+        runtime.set_environment(RuntimeEnvironment {
+            locales: vec![locale],
+            ..Default::default()
+        });
+        pump(&mut runtime);
+        assert_eq!(*seen.borrow(), Some((direction, Some(direction))));
+    }
 }
 
 #[test]

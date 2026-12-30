@@ -13,7 +13,7 @@ documentation = "https://docs.rs/incular-web"
 keywords = ["gui", "ui", "incular", "wasm", "web"]
 categories = ["gui", "wasm"]
 # Repository tests and galleries are validated from the workspace, not shipped.
-include = ["src/**", "fonts/Inter.ttc", "fonts/OFL.txt", "README.md", "LICENSE"]
+include = ["src/**", "README.md", "LICENSE"]
 # Integration tests compile into the workspace test binary, `incular-tests`.
 autotests = false
 
@@ -34,6 +34,7 @@ thiserror = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 incular-accessibility = { workspace = true }
+incular-assets = { workspace = true }
 incular-platform = { workspace = true }
 incular-wgpu = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
@@ -47,6 +48,7 @@ web-sys = { workspace = true, features = [
     "CanvasRenderingContext2d",
     "Clipboard",
     "ClipboardEvent",
+    "ClipboardItem",
     "CompositionEvent",
     "console",
     "CssStyleDeclaration",
@@ -59,12 +61,24 @@ web-sys = { workspace = true, features = [
     "Event",
     "EventTarget",
     "File",
+    "FileList",
+    "FileSystemDirectoryHandle",
+    "FileSystemFileHandle",
+    "FileSystemGetDirectoryOptions",
+    "FileSystemGetFileOptions",
+    "FileSystemHandle",
+    "FileSystemHandleKind",
+    "FileSystemRemoveOptions",
+    "FileSystemWritableFileStream",
     "FocusEvent",
     "FocusOptions",
+    "Geolocation",
     "History",
+    "HtmlAnchorElement",
     "HtmlCanvasElement",
     "HtmlCollection",
     "HtmlElement",
+    "HtmlInputElement",
     "HtmlTextAreaElement",
     "ImageBitmap",
     "ImageData",
@@ -72,13 +86,28 @@ web-sys = { workspace = true, features = [
     "KeyboardEvent",
     "KeyboardEventInit",
     "Location",
+    "MediaDevices",
     "MediaQueryList",
+    "MediaStream",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
     "Navigator",
     "Node",
     "NodeList",
+    "Notification",
+    "NotificationPermission",
+    "PermissionState",
+    "PermissionStatus",
+    "Permissions",
+    "PositionError",
+    "PositionOptions",
     "Response",
+    "StorageManager",
+    "Url",
     "VisibilityState",
     "Window",
+    "Worker",
+    "WritableStream",
 ] }
 
 [features]
@@ -86,7 +115,7 @@ web-sys = { workspace = true, features = [
 # at launch, because browsers expose no system fonts to the text engine.
 # Disable it to ship only the fonts the application registers itself.
 default = ["default-font"]
-default-font = []
+default-font = ["incular-assets/inter"]
 # Plays videos and sounds in `<video>` elements.
 media = [
     "dep:incular-wgpu",
@@ -95,7 +124,6 @@ media = [
     "web-sys/HtmlVideoElement",
     "web-sys/MediaError",
     "web-sys/TimeRanges",
-    "web-sys/Url",
 ]
 
 [package.metadata.docs.rs]

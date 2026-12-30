@@ -76,9 +76,21 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
                 include_str!("src/image_sampling.wgsl"),
                 concat!(
                     include_str!("src/image_single.wgsl"),
+                    include_str!("src/image_cubic.wgsl"),
                     include_str!("src/image_mitchell.wgsl")
                 ),
                 include_str!("src/convex_scan_coverage.wgsl")
+            );
+        }
+        "yuv_image_shader" => {
+            return format!(
+                "const CONVEX_SCAN_POINTS = 8u;\n{base}\n{}\n{}\n{}\n{}\n{}\n{}",
+                include_str!("src/image_sampling.wgsl"),
+                include_str!("src/image_cubic.wgsl"),
+                include_str!("src/image_mitchell.wgsl"),
+                include_str!("src/artistic_blend.wgsl"),
+                include_str!("src/color_filter_math.wgsl"),
+                include_str!("src/convex_scan_coverage.wgsl"),
             );
         }
         "filtered_image_shader" => {
@@ -87,6 +99,7 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
                 include_str!("src/image_sampling.wgsl"),
                 concat!(
                     include_str!("src/image_single.wgsl"),
+                    include_str!("src/image_cubic.wgsl"),
                     include_str!("src/image_mitchell.wgsl")
                 ),
                 include_str!("src/artistic_blend.wgsl"),
@@ -110,6 +123,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool, web: bool) -
                 | "convex_path_shader"
                 | "image_shader"
                 | "filtered_image_shader"
+                | "yuv_image_shader"
                 | "filtered_path_shader"
                 | "text_shader"
                 | "composite_shader"
@@ -133,7 +147,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool, web: bool) -
     };
     let base = if matches!(
         name,
-        "convex_path_shader" | "image_shader" | "filtered_image_shader"
+        "convex_path_shader" | "image_shader" | "filtered_image_shader" | "yuv_image_shader"
     ) {
         base
     } else {
@@ -179,7 +193,11 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool, web: bool) -
         ("", "color * weight")
     } else if matches!(
         name,
-        "rect_shader" | "vertex_mesh_shader" | "image_shader" | "filtered_image_shader"
+        "rect_shader"
+            | "vertex_mesh_shader"
+            | "image_shader"
+            | "filtered_image_shader"
+            | "yuv_image_shader"
     ) {
         (include_str!("src/clip_math.wgsl"), "color * weight")
     } else {
@@ -203,6 +221,7 @@ pub fn reads_slots(name: &str) -> bool {
             | "filtered_path_shader"
             | "image_shader"
             | "filtered_image_shader"
+            | "yuv_image_shader"
             | "text_shader"
             | "composite_shader"
     )

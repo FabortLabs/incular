@@ -11,6 +11,9 @@ pub struct WindowPlacement {
     /// included.
     pub anchor: Option<Rect>,
     pub positioner: WindowPositioner,
+    /// Whether the window may go outside its parent. Otherwise the point it
+    /// attaches to stays within the parent, as in Flutter.
+    pub detached: bool,
 }
 
 impl WindowPlacement {
@@ -20,6 +23,7 @@ impl WindowPlacement {
         Self {
             anchor: Some(anchor),
             positioner,
+            detached: false,
         }
     }
 
@@ -29,6 +33,35 @@ impl WindowPlacement {
         Self {
             anchor: None,
             positioner,
+            detached: false,
+        }
+    }
+
+    /// Puts the top-left corner of the window's frame at a point in the
+    /// parent's logical client coordinates. The point may lie outside the
+    /// parent, on any display. The window slides to stay on that display;
+    /// if no display holds the point any more, it slides to the parent's.
+    #[must_use]
+    pub const fn at_point(origin: Offset) -> Self {
+        Self {
+            anchor: Some(Rect {
+                origin,
+                size: Size::ZERO,
+            }),
+            positioner: WindowPositioner {
+                parent_anchor: WindowPositionerAnchor::TopLeft,
+                child_anchor: WindowPositionerAnchor::TopLeft,
+                offset: Offset::ZERO,
+                constraint_adjustment: WindowPositionerConstraintAdjustment {
+                    flip_x: false,
+                    flip_y: false,
+                    slide_x: true,
+                    slide_y: true,
+                    resize_x: false,
+                    resize_y: false,
+                },
+            },
+            detached: true,
         }
     }
 

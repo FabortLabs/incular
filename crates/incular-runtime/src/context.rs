@@ -6,6 +6,7 @@ use crate::first_frame::FirstFrameController;
 use crate::frame::Runtime;
 use crate::global_shortcuts::GlobalShortcutService;
 use crate::restoration::{self, Restorable, RestorationHandle};
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{RuntimeSpawner, Task, TaskFailure, TaskHandle, TaskScope};
@@ -68,14 +69,14 @@ impl BuildContext {
     /// `Send`; use [`Self::spawn_into`] to update UI-local state on completion.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner.spawn_in(&self.owner_scope, future)
     }
     pub fn spawn_in<F, T>(&self, scope: &TaskScope, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner.spawn_in(scope, future)
@@ -88,7 +89,7 @@ impl BuildContext {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner
@@ -133,7 +134,7 @@ impl BuildContext {
             current.as_ref().map(|build| {
                 (
                     build.element,
-                    build.queue.clone(),
+                    build.binding.queue.clone(),
                     build.initial_dependencies.clone(),
                 )
             })
@@ -466,11 +467,13 @@ impl BuildContext {
         self.record_environment(EnvironmentFields::ACCESSIBILITY);
         self.environment.borrow().paragraph_spacing_override
     }
-    /// Flutter's `MediaQueryData.disableAnimations`, which Incular reads
-    /// from the reduced-motion preference.
+    /// Flutter's `MediaQueryData.disableAnimations`: whether animations should
+    /// be left out. It follows the reduced-motion preference on a platform
+    /// with one setting for both; iOS reports only reduced motion.
     #[must_use]
     pub fn disable_animations(&self) -> bool {
-        self.reduced_motion()
+        self.record_environment(EnvironmentFields::REDUCED_MOTION);
+        self.environment.borrow().animations_disabled()
     }
     fn record_environment(&self, field: EnvironmentFields) {
         self.environment_dependencies

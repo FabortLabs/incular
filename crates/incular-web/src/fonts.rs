@@ -302,7 +302,7 @@ fn cjk_for_language(language: &str) -> usize {
 mod page {
     use std::{cell::RefCell, collections::HashSet};
 
-    use wasm_bindgen::{JsCast as _, JsValue};
+    use wasm_bindgen::JsValue;
 
     use super::{FONTS, FontFallback, cjk_for_language, font_for};
 
@@ -349,9 +349,9 @@ mod page {
                 _ => format!("{NOTO_CDN}{}", font.cdn_path),
             };
             wasm_bindgen_futures::spawn_local(async move {
-                match fetch(&url).await {
+                match crate::package_files::fetch(&url).await {
                     Ok(bytes) => {
-                        incular_text::register_application_font(bytes);
+                        incular_text::register_application_font(bytes.to_vec());
                         crate::wake_host();
                     }
                     Err(error) => {
@@ -363,18 +363,6 @@ mod page {
                 }
             });
         }
-    }
-
-    async fn fetch(url: &str) -> Result<Vec<u8>, JsValue> {
-        let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
-        let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url))
-            .await?
-            .dyn_into::<web_sys::Response>()?;
-        if !response.ok() {
-            return Err(JsValue::from_str(&format!("HTTP {}", response.status())));
-        }
-        let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer()?).await?;
-        Ok(js_sys::Uint8Array::new(&buffer).to_vec())
     }
 }
 

@@ -170,6 +170,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         value.build_ambient()
     }
@@ -197,6 +198,7 @@ impl Thumb {
     }
 }
 impl From<Thumb> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Thumb) -> Self {
         value
             .child
