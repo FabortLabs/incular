@@ -3,21 +3,27 @@
 //! them in packaged apps.
 
 use incular_platform::{
-    device::{DeviceError, DeviceReply},
+    device::{DeviceError, DeviceReply, post_to_ui_thread, spawn_blocking},
     permissions::{Permission, PermissionRequest, PermissionStatus, install_host},
 };
 use windows::{
     Security::Authorization::AppCapabilityAccess::{AppCapability, AppCapabilityAccessStatus},
     core::HSTRING,
 };
-use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
 pub(super) fn install() {
     install_host(|request| match request {
         PermissionRequest::Status { permission, reply } => reply.send(status(permission)),
-        PermissionRequest::Prompt { permission, reply } => prompt(permission, reply),
+        // Windows prompts only for the UI thread.
+        PermissionRequest::Prompt { permission, reply } => {
+            post_to_ui_thread(move || prompt(permission, reply));
+        }
         PermissionRequest::OpenSettings { permission, reply } => {
-            reply.send(open_settings(permission));
+            // Starting another program may take a while.
+            drop(spawn_blocking(move || {
+                reply.send(open_settings(permission));
+                Ok(())
+            }));
         }
     });
 }
@@ -90,31 +96,15 @@ fn prompt(permission: Permission, reply: DeviceReply<PermissionStatus>) {
 }
 
 fn open_settings(permission: Permission) -> Result<(), DeviceError> {
-    let page = HSTRING::from(match permission {
+    super::links::open(match permission {
         Permission::Camera => "ms-settings:privacy-webcam",
         Permission::Microphone => "ms-settings:privacy-microphone",
         Permission::Location => "ms-settings:privacy-location",
         Permission::Notifications => "ms-settings:notifications",
+        // Where Windows Hello is set up.
+        Permission::Biometrics => "ms-settings:signinoptions",
         _ => return Err(DeviceError::Unsupported),
-    });
-    // SAFETY: `page` is a NUL-terminated UTF-16 string that outlives the call;
-    // the other strings may be null.
-    let result = unsafe {
-        ShellExecuteW(
-            0,
-            std::ptr::null(),
-            page.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    // Up to 32 are error codes.
-    if result > 32 {
-        Ok(())
-    } else {
-        Err(DeviceError::Unavailable)
-    }
+    })
 }
 
 fn platform_error(error: windows::core::Error) -> DeviceError {

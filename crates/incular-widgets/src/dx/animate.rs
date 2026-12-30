@@ -525,6 +525,7 @@ impl Animate {
 }
 
 impl From<Animate> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(animate: Animate) -> Self {
         let (child, motion) = animate.into_parts();
         crate::dx::motion::node::motion_widget(child, motion)

@@ -238,7 +238,7 @@ fn enabled_radio_without_a_registry_reports_a_configuration_error() {
         let Some(TreeError::InvalidWidgetConfiguration {
             widget: "RawRadio",
             reason,
-        }) = result.err()
+        }) = result.err().map(TreeError::into_cause)
         else {
             panic!("enabled RawRadio without a registry must report a configuration error");
         };

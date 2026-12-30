@@ -1,0 +1,156 @@
+---
+title: DockArea
+description: Tabs in resizable splits that the user rearranges, tears off into windows and saves.
+icon: PanelsTopLeft
+---
+
+A dock area shows panes the way an IDE does. The user drags a tab to reorder
+it, onto another group to join it, or to a side to split, and drags it out of
+the window to give it a window of its own.
+
+```rust
+use incular::controls::dock::{DockArea, DockController, DockLayout, DockNode, DockSide, DropZone, Pane};
+use incular::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Tool {
+    Files,
+    Editor,
+    Terminal,
+}
+
+fn main() {
+    let dock = DockController::new(DockLayout::new(DockNode::row([
+        DockNode::pane(Tool::Files).weight(1.0),
+        DockNode::column([
+            DockNode::pane(Tool::Editor).weight(3.0),
+            DockNode::pane(Tool::Terminal),
+        ])
+        .weight(4.0),
+    ])));
+    // Any code can change the layout, for example a menu.
+    let _ = dock.dock(Tool::Terminal, DropZone::Beside(Tool::Editor, DockSide::Right));
+
+    let app = Application::new(move |_cx| {
+        let area = DockArea::new(dock.clone(), |tool: &Tool| match tool {
+            Tool::Files => Pane::new("Files", Text::new("src")),
+            Tool::Editor => Pane::new("main.rs", Text::new("fn main() {}")).closable(false),
+            Tool::Terminal => Pane::new("Terminal", Text::new("$ cargo run")),
+        });
+        Directionality::new(TextDirection::Ltr, Widget::from(area)).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+The layout only names panes, with any type that is `Clone + Eq + Hash`: an
+enum for a fixed set of tools, or an id or path for documents. `DockArea` asks
+its closure what each name stands for.
+
+## Controller
+
+`DockController` owns the layout. Clones share it. Show it in one area at a
+time.
+
+| Method | What it does |
+| --- | --- |
+| `open(pane)` | Brings a pane to the front. A closed one returns to where it was docked. |
+| `close(&pane)` / `toggle(pane)` / `is_open(&pane)` | Closing here does not ask `Pane::on_close` |
+| `activate(&pane)` | Shows an open pane's tab or window |
+| `dock(pane, zone)` | Opens a pane at a [`DropZone`](/docs/api/design/dock) or moves it there |
+| `float(pane)` / `dock_back(&pane)` | Tears a pane off, and returns it to its old place |
+| `layout()` / `set_layout(layout)` / `reset()` | Reads, replaces, or restores the first layout. A widget that reads it rebuilds with it. |
+| `on_change(callback)` | Runs after each change until the subscription drops. A drag that resizes counts once, at its end. |
+
+| `DropZone` | Place |
+| --- | --- |
+| `Tab(pane)` / `TabAt(pane, index)` | In the group that holds `pane` |
+| `Beside(pane, side)` | A new group at one side of that group |
+| `Edge(side)` | A new group along one side of the whole area |
+| `Float(rect)` | Torn off, in the area's coordinates |
+
+## Pane and area
+
+| `Pane` | Default |
+| --- | --- |
+| `icon(widget)` | None |
+| `closable(bool)` / `floatable(bool)` | `true` |
+| `min_size(size)` | `theme.dock.min_pane_width` × `min_pane_height` (80 × 48). Dividers stop there. |
+| `on_close(callback)` | Return `false` to keep the pane open, for example to ask about unsaved work |
+
+`DockArea` takes `float_mode` (`Windows`, `InPage`, `Never`), `empty(widget)`
+to show while nothing is docked, and `wrap_window`, which wraps the content of
+each torn-off window. A window inherits only the control theme and the text
+direction, so add other scopes that the panes need there.
+
+A pane keeps its scroll offsets, text and other state while it moves around
+the area, hides behind a tab or floats in the page. A torn-off window is a
+separate widget tree, so the content is built anew there. Keep what has to
+follow a pane into a window in a signal or a controller that both read.
+
+## Saving
+
+`to_string()` writes a layout as one line, and `DockLayout::parse` reads it
+with a closure that turns a name into a pane:
+
+```rust
+use incular::controls::dock::{DockLayout, DockNode};
+
+fn main() {
+    let layout = DockLayout::new(DockNode::row([
+        DockNode::pane("files"),
+        DockNode::tabs(["editor", "preview"]),
+    ]));
+    let saved = layout.to_string();
+    // The next version of the app has no preview. Its room closes up.
+    let restored = DockLayout::parse(&saved, |name| {
+        ["files", "editor"].into_iter().find(|known| *known == name)
+    });
+    println!("{saved}\n{}", restored.expect("saved by this app"));
+}
+```
+
+A name comes from the pane's `Display`. Panes that the closure does not know
+are left out. Text that is no layout gives a `DockLayoutParseError` with its
+position.
+
+Save in `on_change`, and once more when the application ends: moving a
+torn-off window is not a change, but `layout()` always tells where the windows
+are, or were when they closed.
+
+## Torn-off panes by system
+
+| System | A torn-off pane | Back by |
+| --- | --- | --- |
+| Windows, macOS, X11 | A tool window where the tab was dropped. It follows the main window. | Dragging its tab into the main window, its dock button, or closing it |
+| Wayland | An ordinary window that the system places | Its dock button, or closing it |
+| Android, iOS, browsers | A panel inside the area that the user moves and resizes | Dragging its tab, or its dock button |
+
+`FloatMode::InPage` uses the panel everywhere.
+
+## Keyboard, touch and assistive tools
+
+| Keys | On | Action |
+| --- | --- | --- |
+| Left, Right, Home, End | A tab | Shows another tab of the group |
+| Ctrl+Page Up, Ctrl+Page Down | Anywhere in a pane | Shows the previous or next tab |
+| Delete | A tab | Closes it |
+| Ctrl+Shift+Page Up, Ctrl+Shift+Page Down | A tab | Moves it within its group |
+| Ctrl+Shift+arrow | A tab | Moves it to the group on that side, or splits there |
+| Ctrl+Shift+Enter | A tab | Tears it off, or docks it again |
+| Arrows, Shift+arrows | A floating panel's tab | Moves or resizes the panel |
+| Arrows, Home, End, Enter | A divider | Moves it, as far as it goes, or evens out its two sides |
+| Escape | While dragging | Cancels |
+
+A double click on a divider also evens it out, and a middle click closes a
+tab. A finger scrolls the tabs, and drags one after a long press. Screen
+readers get a tab list, tabs, tab panels, and dividers as adjustable sliders.
+Tabs run left to right in right-to-left layouts too.
+
+`ControlTheme::dock` ([`DockTheme`](/docs/api/design/theme)) sets the tab
+height and padding, the divider, the minimum sizes and `panel_grip`, the width
+of the edges that resize a panel. On Android and iOS that is at least 24 px.
+
+Related: [`WindowRegistry`](/docs/api/application/window). The `dock` example
+is a small editor built this way.
