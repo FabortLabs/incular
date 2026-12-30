@@ -33,7 +33,13 @@ async function respond(data, action) {
     // Fails if the user took too long. The page has the response anyway.
     await page.focus().catch(() => {});
   } else {
-    await clients.openWindow(data.open);
+    // The browser may refuse, such as when the user took too long. An open page
+    // that was too busy to answer then takes the response once it can.
+    await clients.openWindow(data.open).catch(async () => {
+      for (const page of await clients.matchAll({ type: "window", includeUncontrolled: true })) {
+        page.postMessage({ incularCollect: data.box });
+      }
+    });
   }
 }
 
