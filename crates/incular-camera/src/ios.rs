@@ -70,6 +70,7 @@ pub(super) fn devices() -> Vec<Retained<AVCaptureDevice>> {
 
 pub(super) struct Phone {
     photos: Retained<AVCapturePhotoOutput>,
+    facing: Option<Facing>,
     pub(super) has_torch: bool,
     /// As the user sees it: 1 is the main lens.
     pub(super) zoom: RangeInclusive<f32>,
@@ -106,6 +107,7 @@ impl Phone {
             }
             Self {
                 photos,
+                facing,
                 has_torch: device.hasTorch(),
                 zoom: 1.0..=1.0,
                 main_lens: 1.,
@@ -162,6 +164,7 @@ impl Phone {
 
     pub(super) fn take_photo(&self, reply: DeviceReply<Photo>) {
         let photos = PhotoOutput(self.photos.clone());
+        let is_built_in = self.facing.is_some();
         // Only the main thread knows how the user holds the phone.
         post_to_ui_thread(move || {
             let photos = photos.into_inner();
@@ -177,7 +180,15 @@ impl Phone {
                     // The app is in the background.
                     return reply.send(Err(DeviceError::Unavailable));
                 }
-                set_orientation(&connection, interface_orientation());
+                // A camera on a cable does not turn with the phone.
+                set_orientation(
+                    &connection,
+                    if is_built_in {
+                        interface_orientation()
+                    } else {
+                        UIInterfaceOrientation::LandscapeRight
+                    },
+                );
                 let settings = match (AVVideoCodecKey, AVVideoCodecTypeJPEG) {
                     (Some(key), Some(jpeg)) => {
                         let jpeg: Retained<AnyObject> = jpeg.retain().into_super().into_super();
@@ -265,7 +276,7 @@ fn interface_orientation() -> UIInterfaceOrientation {
 
 /// How far to turn the frames, which come as [`Phone::new`] ordered them.
 pub(super) struct Turn {
-    is_front: bool,
+    facing: Option<Facing>,
     /// Quarter turns, as the main thread last saw it.
     quarters: Arc<AtomicU8>,
     asked: Mutex<Option<Instant>>,
@@ -274,7 +285,7 @@ pub(super) struct Turn {
 impl Turn {
     pub(super) fn new(facing: Option<Facing>) -> Self {
         Self {
-            is_front: facing == Some(Facing::Front),
+            facing,
             quarters: Arc::new(AtomicU8::new(1)),
             asked: Mutex::new(None),
         }
@@ -284,12 +295,16 @@ impl Turn {
     /// the frames ask now and then.
     pub(super) fn rotation(&self) -> Rotation {
         const OFTEN: Duration = Duration::from_millis(100);
+        // A camera on a cable does not turn with the phone.
+        let Some(facing) = self.facing else {
+            return Rotation::None;
+        };
         let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
         if asked.is_none_or(|asked| asked.elapsed() > OFTEN) {
             *asked = Some(Instant::now());
-            let (is_front, quarters) = (self.is_front, self.quarters.clone());
+            let quarters = self.quarters.clone();
             post_to_ui_thread(move || {
-                quarters.store(turns(interface_orientation(), is_front), Ordering::Relaxed);
+                quarters.store(turns(interface_orientation(), facing), Ordering::Relaxed);
             });
         }
         Rotation::from_degrees(i32::from(self.quarters.load(Ordering::Relaxed)) * 90)
@@ -298,12 +313,12 @@ impl Turn {
 
 /// The sensor behind the screen lies the other way round than the one on the
 /// back.
-fn turns(orientation: UIInterfaceOrientation, is_front: bool) -> u8 {
-    match (orientation, is_front) {
-        (UIInterfaceOrientation::LandscapeRight, false)
-        | (UIInterfaceOrientation::LandscapeLeft, true) => 0,
-        (UIInterfaceOrientation::LandscapeLeft, false)
-        | (UIInterfaceOrientation::LandscapeRight, true) => 2,
+fn turns(orientation: UIInterfaceOrientation, facing: Facing) -> u8 {
+    match (orientation, facing) {
+        (UIInterfaceOrientation::LandscapeRight, Facing::Back)
+        | (UIInterfaceOrientation::LandscapeLeft, Facing::Front) => 0,
+        (UIInterfaceOrientation::LandscapeLeft, Facing::Back)
+        | (UIInterfaceOrientation::LandscapeRight, Facing::Front) => 2,
         (UIInterfaceOrientation::PortraitUpsideDown, _) => 3,
         _ => 1,
     }

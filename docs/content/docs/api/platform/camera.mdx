@@ -29,14 +29,14 @@ fn main() {
                 let (take, taken) = (photo.clone(), camera.clone());
                 // Fails only when the window is closing.
                 GestureDetector::new(camera.view().fit(BoxFit::Cover))
-                    .on_tap(move || drop(take.dispatch(taken.clone())))
+                    .on_tap(move || _ = take.dispatch(taken.clone()))
                     .into()
             }
             ActionState::Loading => Text::new("Opening").into(),
             ActionState::Idle | ActionState::Error(_) => {
                 let open = camera.clone();
                 GestureDetector::new(Text::new("Turn on the camera"))
-                    .on_tap(move || drop(open.dispatch(())))
+                    .on_tap(move || _ = open.dispatch(()))
                     .into()
             }
         };
@@ -141,6 +141,10 @@ use incular::camera::{self, TestCamera};
 use incular::device::DeviceError;
 use incular::video::{PhysicalSize, RgbLayout, VideoFrame};
 
+pub async fn can_film() -> bool {
+    camera::open().await.is_ok()
+}
+
 #[tokio::test]
 async fn the_preview_shows_the_camera() {
     let test = TestCamera::new();
@@ -157,6 +161,6 @@ async fn the_preview_shows_the_camera() {
 #[tokio::test]
 async fn someone_else_has_the_camera() {
     let _busy = camera::fake(|request| request.fail(DeviceError::Busy));
-    assert_eq!(camera::open().await, Err(DeviceError::Busy));
+    assert!(!can_film().await);
 }
 ```

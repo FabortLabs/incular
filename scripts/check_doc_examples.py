@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs" / "content" / "docs"
 FENCE = re.compile(r"```rust\r?\n(.*?)```", re.DOTALL)
-SIG = re.compile(r"^\s*pub (fn|struct|enum|trait|type|const)\b", re.MULTILINE)
+SIG = re.compile(r"^\s*pub (async fn|fn|struct|enum|trait|type|const)\b", re.MULTILINE)
 
 
 def main() -> int:
