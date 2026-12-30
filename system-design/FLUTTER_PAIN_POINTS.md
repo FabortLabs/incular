@@ -11,21 +11,20 @@ is a recommendation: impact first, then how well it fits what exists.
    dozen competing packages. Incular has `#[derive(Store)]`, which gives every
    field of a struct its own signal, `store.provide(child)` to pass one down and
    `Store::<T>::of(context)` to find it. A change to one field rebuilds only its
-   readers. Still missing: nested and generic stores, field names in DevTools,
-   and memos cached in nested builders (`INCULAR-GAPS.md`).
+   readers, and a store can be a field of another. Still missing: generic
+   stores, field names in DevTools, and memos cached in nested builders
+   (`INCULAR-GAPS.md`).
 2. **Server data.** Every Flutter app rebuilds caching, retries, refresh and
-   "loading, error, data" by hand or with a package. Add a `Query`: a key, an
-   async loader and a policy, with shared results, refetch on focus, retry with
-   backoff, pagination and optimistic updates. It can stand on the runtime's
-   tasks, which already cancel with their owner. Keep server data out of
-   `Store`: a cache of its own, passed down with the same `provide` and `of`,
-   holds one signal per key. A store's fields can then be part of a key.
+   "loading, error, data" by hand or with a package. **Built:** `Query`, a key
+   and an async loader with a policy, and `QueryCache`, which shares results,
+   loads stale ones again on focus, retries with backoff, pages, and shows
+   changes before they are saved. Still missing: loading again when the network
+   returns or at an interval, saving the cache to disk, and queries in DevTools.
 3. **Local storage.** `shared_preferences`, `path_provider`, secure storage and
-   a database are four plugins in Flutter. Incular saves only restoration data
-   today. Add a typed `Preferences` value that is a signal, and a
-   keychain-backed `Secrets`. `Store` covers the state: a `StoreState` that is
-   also `Serialize` and `Deserialize` can load through `Store::new`, and one
-   effect that reads `store.get()` can save it after a change.
+   a database are four plugins in Flutter. **Built:** `Preferences`, a `Store`
+   that loads before the first frame and saves the fields that change. Still
+   missing: a keychain-backed `Secrets`, a database, and seeing changes from
+   another tab or process while running.
 4. **Pixel tests that agree everywhere.** Flutter goldens differ per system, so
    teams run them on one machine in CI. Incular can render offscreen with
    bundled fonts, and accepts a software adapter. Ship `assert_matches_image` with a

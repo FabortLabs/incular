@@ -4,7 +4,7 @@
 //! event loop, input, renderer, accessibility and teardown paths here exactly
 //! as it does on native targets. This crate only binds windows to page
 //! canvases and reports page-level environment and lifecycle state. Native
-//! services a page cannot offer (file dialogs, global shortcuts, trays,
+//! services a page cannot offer (window-owned file dialogs, global shortcuts, trays,
 //! single-instance ownership, native popups) are reported unsupported by the
 //! shared host.
 //!
@@ -21,11 +21,15 @@ mod dom_view_placement;
 mod dom_views;
 #[cfg(target_arch = "wasm32")]
 mod environment;
+#[cfg(target_arch = "wasm32")]
+mod files;
 mod fonts;
 #[cfg(target_arch = "wasm32")]
 mod gpu_context;
 mod history;
 mod html_element_view;
+#[cfg(target_arch = "wasm32")]
+mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
@@ -218,6 +222,7 @@ impl WebPlatformServices {
         segmentation::install();
         text_input::install();
         clipboard::install();
+        files::install();
         Self {
             primary_canvas: canvas.clone(),
             page_canvas: canvas.clone().filter(|_| page_owned),
@@ -415,8 +420,16 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         media::install(dispatcher);
     }
 
+    fn install_clipboard(&self) {
+        clipboard::install_device_clipboard();
+    }
+
     fn install_permissions(&self) {
         permissions::install();
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
     }
 
     fn apply_text_input_command(

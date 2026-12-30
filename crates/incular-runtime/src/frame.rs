@@ -13,6 +13,7 @@ use crate::environment::{
 use crate::focus_keys::{FocusKeyHandlers, FocusKeySubscription};
 use crate::profiling;
 use crate::profiling::FrameTimings;
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{
@@ -1749,7 +1750,7 @@ impl Runtime {
     /// work whose completion must be tied to a mounted declarative owner.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner().spawn_in(&self.window_scope, future)
@@ -1761,7 +1762,7 @@ impl Runtime {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner()
@@ -8066,9 +8067,10 @@ impl Runtime {
         let editor_toolbar_hidden_before_layout = self.sync_editable_toolbar_viewport();
         if self.reactive.borrow().has_work() {
             build_guard.get_or_insert_with(enter_build);
+            crate::reactive::begin_flush();
             loop {
                 while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
-                    node.run(root);
+                    node.run(root, &|consumer| self.tree.is_consumer_dirty(consumer));
                 }
                 while let Some(id) = { self.reactive.borrow_mut().take() } {
                     if self.tree.element_exists(id) && self.builders.contains_key(&id) {

@@ -470,8 +470,14 @@ fn character_code(key: &winit::keyboard::Key) -> Code {
     }
     .unwrap_or(Code::Unidentified)
 }
-fn logical_key(key: &winit::keyboard::Key) -> KeyboardKey {
+/// The key's meaning in the active keyboard layout. Winit names the space bar,
+/// while W3C key values, and so every other host, give it as a character.
+#[must_use]
+pub fn logical_key(key: &winit::keyboard::Key) -> KeyboardKey {
     match key {
+        winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => {
+            KeyboardKey::Character(" ".to_owned())
+        }
         winit::keyboard::Key::Named(named) => format!("{named:?}")
             .parse::<NamedKey>()
             .map(KeyboardKey::Named)

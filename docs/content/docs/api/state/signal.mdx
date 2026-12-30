@@ -45,8 +45,11 @@ Outside a build it just returns the value.
 Rules:
 
 - Write only from event callbacks, [`Effect`](/docs/api/state/effect)s, or [`Action`](/docs/api/state/action)s. A write
-  while a widget builder runs applies, but logs an error and rebuilds again next
-  frame.
+  while a widget builder runs, the root builder or a nested one, is reported as
+  an error. The value changes at once and its readers rebuild in the next frame.
+  A write in a [`Memo`](/docs/api/state/memo) panics.
+- Do not read a signal inside its own `update` or `update_if_changed`, also not
+  through a memo or `Store::get`: that panics. Use the value the closure gets.
 - Prefer `set` for replacements (skips redundant rebuilds), `update` for
   in-place mutation.
 

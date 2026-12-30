@@ -5,6 +5,8 @@ use crate::{
 };
 
 mod app;
+mod link_routes;
+pub use link_routes::follow_link;
 mod platform_route_provider;
 mod route_uri;
 mod router;

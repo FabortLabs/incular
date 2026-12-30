@@ -28,6 +28,8 @@ mod caret_on_screen;
 mod child_scope_memory;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "device_work.rs"]
+mod device_work;
 #[path = "direct_properties.rs"]
 mod direct_properties;
 #[path = "display_placement.rs"]
@@ -1755,8 +1757,12 @@ mod window_control;
 mod flutter350_service_extensions;
 #[path = "flutter350_widget_inspector_service.rs"]
 mod flutter350_widget_inspector_service;
+#[path = "link_routes.rs"]
+mod link_routes;
 #[path = "nested_reactivity.rs"]
 mod nested_reactivity;
+#[path = "reactive_graph.rs"]
+mod reactive_graph;
 #[path = "video_player.rs"]
 mod video_player;
 #[path = "window_id_snapshots.rs"]
