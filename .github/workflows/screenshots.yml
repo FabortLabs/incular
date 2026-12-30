@@ -66,7 +66,7 @@ jobs:
   android:
     name: Android emulator
     needs: changes
-    if: *capture
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -75,7 +75,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - *selection
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -118,6 +117,8 @@ jobs:
           disable-animations: true
           script: |
             python3 scripts/screenshots.py android --release --abi x86_64 --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"} || true
+            adb shell monkey -p dev.incular.examples.camera 1
+            sleep 15
             adb shell pidof dev.incular.examples.camera || true
             adb shell input keyevent 3
             sleep 4
