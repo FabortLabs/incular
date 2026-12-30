@@ -543,7 +543,11 @@ fn an_old_copy_elsewhere_leaves_the_new_version_on_trial() {
     // It has nothing to go back to, and what is saved is not for it.
     world.plan("1.0.0", "back");
     world.launch_file(&downloaded);
-    world.expect(&["1.0.0: Normally", "1.0.0: Err(NoEarlierVersion)", "1.0.0: done"]);
+    world.expect(&[
+        "1.0.0: Normally",
+        "1.0.0: Err(NoEarlierVersion)",
+        "1.0.0: done",
+    ]);
     world.launch();
     world.expect(&["2.0.0: Normally"]);
     std::thread::sleep(Duration::from_millis(500));

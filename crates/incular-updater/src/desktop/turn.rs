@@ -53,14 +53,22 @@ impl Copy {
         self.running.unlock()?;
         let others = taken(self.running.try_lock())?;
         if others {
-            self.share()?;
+            self.run_with_others()?;
         }
         Ok(!others)
     }
 
+    /// Ends what [`alone`](Self::alone) began.
     pub fn share(&self) -> io::Result<()> {
         self.running.unlock()?;
-        // Refused only while another copy looks whether it is alone.
+        self.run_with_others()
+    }
+
+    /// Windows reports the unlocking of a file without a lock as an error, so
+    /// this is for one without.
+    fn run_with_others(&self) -> io::Result<()> {
+        // Refused only while another copy looks whether it is alone, or an
+        // installer begins.
         taken(self.running.try_lock_shared()).map(drop)
     }
 }
