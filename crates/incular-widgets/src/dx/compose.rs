@@ -19,6 +19,7 @@ pub trait WidgetListItem {
     fn append_to(self, list: &mut Vec<Widget>);
 }
 
+#[diagnostic::do_not_recommend]
 impl<W: Into<Widget>> WidgetListItem for W {
     fn append_to(self, list: &mut Vec<Widget>) {
         list.push(self.into());
