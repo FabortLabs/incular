@@ -481,7 +481,7 @@ fn permissions_reach_both_apple_plists() {
 }
 
 #[test]
-fn background_work_reaches_phones_and_desktops() {
+fn background_work_reaches_phones() {
     let nothing = manifest("");
     assert!(!nothing.contains("<service"), "{nothing}");
     let tasks = manifest("[background]\ntasks = true\n");
@@ -507,12 +507,9 @@ fn background_work_reaches_phones_and_desktops() {
     assert!(both.contains(&format!(
         "<key>BGTaskSchedulerPermittedIdentifiers</key><array>\
          <string>{id}.incular.refresh</string><string>{id}.incular.process</string>\
-         <string>{id}.incular.finish.*</string></array>"
+         <string>{id}.incular.charge</string><string>{id}.incular.finish.*</string></array>"
     )));
     assert!(!plist("finish = true").contains("UIBackgroundModes"));
-
-    let config = config(&format!("{APP}[background]\ntasks = true\n"));
-    assert!(desktop::app_variable(&config).is_some());
 }
 
 const LINKS: &str = "[links]\nschemes = [\"notes\", \"notes-beta\"]\n\

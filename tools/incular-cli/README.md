@@ -195,10 +195,10 @@ Windows and Linux, so that the app knows which of its arguments is a link.
 [`incular::links`](../../docs/content/docs/api/platform/links.mdx) reads links
 and opens others.
 
-With `notifications` under `[permissions]` or `tasks` under `[background]`, it
-also sets `INCULAR_APP` to the app's ID and name.
-[Notifications](../../docs/content/docs/api/platform/notifications.mdx) show the
-name there, and background tasks are kept under the ID.
+With `notifications` under `[permissions]`, it also sets `INCULAR_APP` to the
+app's ID and name, which
+[notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
+Every desktop build gets the ID as `INCULAR_APP_ID`.
 
 ### Background work
 
@@ -210,13 +210,13 @@ finish = true                  # what the user began goes on after they leave
 
 These declare what
 [`incular::background`](../../docs/content/docs/api/platform/background.mdx) uses
-on phones. The user is asked for neither.
+on phones. The user is asked for neither, but Android shows the progress of
+`finish` only to those who allow `notifications`.
 
 - **Android** gets the services and their permissions. Google Play asks in its
   console what an app with `finish` does in its foreground service.
 - **iOS** gets the background modes and the identifiers of the tasks.
-- **Desktops and browsers** have nothing to declare, but desktops keep the
-  schedules under the app's ID.
+- **Desktops and browsers** have nothing to declare.
 
 ### Plain HTTP
 

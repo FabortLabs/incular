@@ -444,7 +444,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         notifications::install();
     }
 
-    fn install_background(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
+    fn install_background(&self, _id: Option<&str>) {
         background::install();
     }
 

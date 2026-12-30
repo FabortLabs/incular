@@ -4,7 +4,8 @@
 use incular_platform::{
     CapabilitySupport, application_data_local_directory,
     background::{
-        BackgroundHost, Capabilities, Clock, Conditions, FileStore, Work, install_host, is_online,
+        BackgroundHost, Capabilities, Clock, Conditions, FileStore, TaskLock, Work, install_host,
+        is_online,
     },
     device::{DeviceError, DeviceFuture},
 };
@@ -15,11 +16,14 @@ use objc2::{
 use objc2_foundation::{NSActivityOptions, NSBundle, NSProcessInfo, NSString, ns_string};
 use std::sync::{Mutex, PoisonError};
 
-pub(crate) fn install() {
-    // A program outside a bundle has no name to keep its schedules under.
-    let directory = NSBundle::mainBundle()
-        .bundleIdentifier()
-        .and_then(|id| application_data_local_directory(&id.to_string()));
+/// Keeps tasks under `id`, or the id of the bundle. A program without either has
+/// no name to keep them under.
+pub(crate) fn install(id: Option<&str>) {
+    let bundle_id = || NSBundle::mainBundle().bundleIdentifier();
+    let id = id
+        .map(str::to_owned)
+        .or_else(|| bundle_id().map(|id| id.to_string()));
+    let directory = id.as_deref().and_then(application_data_local_directory);
     install_host(
         Capabilities::new(CapabilitySupport::Supported).closed(CapabilitySupport::Unsupported),
         Clock::App,
@@ -36,6 +40,10 @@ impl BackgroundHost for MacosBackground {
 
     fn save(&self, name: &str, record: Option<String>) -> DeviceFuture<()> {
         self.0.save(name, record)
+    }
+
+    fn lock(&self, name: &str) -> DeviceFuture<Option<TaskLock>> {
+        self.0.lock(name)
     }
 
     fn conditions(&self) -> Conditions {

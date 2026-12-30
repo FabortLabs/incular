@@ -79,7 +79,7 @@ impl Background {
         let mut identifiers = Vec::new();
         let mut entries = plist::Entries::new();
         if self.tasks {
-            identifiers.extend(["refresh", "process"]);
+            identifiers.extend(["refresh", "process", "charge"]);
             entries.push(("UIBackgroundModes", plist::strings(["fetch", "processing"])));
         }
         if self.finish {

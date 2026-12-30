@@ -118,8 +118,7 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         notifications::install(app);
     }
 
-    fn install_background(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
-        let id = app.map(incular_platform::notifications::DeclaredApp::id);
+    fn install_background(&self, id: Option<&str>) {
         incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 

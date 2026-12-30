@@ -1,14 +1,14 @@
 //! Background work on iOS. The app's own timer runs its tasks while the app
 //! does. For the time after that, the task scheduler of iOS is asked to start
-//! the app: one request stands for all light tasks and one for those that need
-//! a network or a charger, because iOS keeps few of each kind.
+//! the app, with one request for each kind of task, because iOS keeps few: light
+//! tasks, those that need a network, and those that need a charger.
 
 use block2::RcBlock;
 use incular_core::time::{SystemTime, UNIX_EPOCH};
 use incular_platform::{
     CapabilitySupport, application_data_local_directory,
     background::{
-        self, BackgroundHost, Capabilities, Clock, Conditions, FileStore, Waiting, Work,
+        self, BackgroundHost, Capabilities, Clock, Conditions, FileStore, TaskLock, Waiting, Work,
         install_host, is_online,
     },
     device::{DeviceError, DeviceFuture, post_to_ui_thread, spawn},
@@ -49,14 +49,21 @@ pub(super) fn install() {
     let mut host = IosBackground {
         store: FileStore::new(application_data_local_directory(&bundle_id)),
         // The app is ended for registering what it did not declare.
-        starts_app: is_declared("refresh") && is_declared("process"),
+        starts_app: ["refresh", "process", "charge"]
+            .into_iter()
+            .all(is_declared),
         shows_work: objc2::available!(ios = 26.0) && is_declared("finish.*"),
         bundle_id,
     };
     if host.starts_app {
         let refresh = register(&host.identifier("refresh"), |task| run_due(task, true));
         let process = register(&host.identifier("process"), |task| run_due(task, false));
-        host.starts_app = refresh && process;
+        let charge = register(&host.identifier("charge"), |task| {
+            // iOS waited for the charger. The app reads it later, maybe too late.
+            IS_CHARGING.store(true, Ordering::Relaxed);
+            run_due(task, false);
+        });
+        host.starts_app = refresh && process && charge;
     }
     let on_device = |supported| CapabilitySupport::from_supported(supported && !IS_SIMULATOR);
     let capabilities = Capabilities::new(CapabilitySupport::Supported)
@@ -169,6 +176,10 @@ impl BackgroundHost for IosBackground {
         self.store.save(name, record)
     }
 
+    fn lock(&self, name: &str) -> DeviceFuture<Option<TaskLock>> {
+        self.store.lock(name)
+    }
+
     /// Asked only for heavy tasks, which wait for the other request rather than
     /// be stopped halfway.
     fn conditions(&self) -> Conditions {
@@ -186,10 +197,11 @@ impl BackgroundHost for IosBackground {
         if !self.starts_app {
             return Ok(());
         }
-        let (heavy, light): (Vec<_>, Vec<_>) = tasks
-            .iter()
-            .partition(|task| task.schedule.network || task.schedule.charging);
-        self.request("refresh", &light, |identifier, _| {
+        let (charge, rest): (Vec<_>, Vec<_>) =
+            tasks.iter().partition(|task| task.schedule.charging);
+        let (process, refresh): (Vec<_>, Vec<_>) =
+            rest.into_iter().partition(|task| task.schedule.network);
+        self.request("refresh", &refresh, |identifier, _| {
             // SAFETY: a new request with an identifier.
             unsafe {
                 BGAppRefreshTaskRequest::initWithIdentifier(
@@ -199,20 +211,23 @@ impl BackgroundHost for IosBackground {
             }
             .into_super()
         });
-        self.request("process", &heavy, |identifier, waiting| {
-            // What only some need is looked at again before they run.
-            let all = |needs: fn(&Waiting) -> bool| waiting.iter().all(|task| needs(task));
-            // SAFETY: a new request with an identifier, still unknown to iOS.
-            unsafe {
-                let request = BGProcessingTaskRequest::initWithIdentifier(
-                    BGProcessingTaskRequest::alloc(),
-                    identifier,
-                );
-                request.setRequiresNetworkConnectivity(all(|task| task.schedule.network));
-                request.setRequiresExternalPower(all(|task| task.schedule.charging));
-                request.into_super()
-            }
-        });
+        // What a request waits for is enough for all its tasks. If it were not,
+        // one that cannot run yet could use the request up for the others.
+        for (name, tasks, charging) in [("process", process, false), ("charge", charge, true)] {
+            self.request(name, &tasks, |identifier, waiting| {
+                let network = waiting.iter().any(|task| task.schedule.network);
+                // SAFETY: a new request with an identifier, still unknown to iOS.
+                unsafe {
+                    let request = BGProcessingTaskRequest::initWithIdentifier(
+                        BGProcessingTaskRequest::alloc(),
+                        identifier,
+                    );
+                    request.setRequiresNetworkConnectivity(network);
+                    request.setRequiresExternalPower(charging);
+                    request.into_super()
+                }
+            });
+        }
         Ok(())
     }
 

@@ -119,8 +119,8 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         incular_host::install_notifications();
     }
 
-    fn install_background(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
-        background::install();
+    fn install_background(&self, id: Option<&str>) {
+        background::install(id);
     }
 
     fn take_exit_request(&self, ask: bool) -> bool {

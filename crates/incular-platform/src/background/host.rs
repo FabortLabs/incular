@@ -17,6 +17,11 @@ pub enum BackgroundRequest {
         name: String,
         reply: DeviceReply<()>,
     },
+    /// Runs the task at once, and answers when it has ended.
+    RunNow {
+        name: String,
+        reply: DeviceReply<()>,
+    },
     /// Work has begun. Answering starts it, and an error ends it.
     Finish { work: Work, reply: DeviceReply<()> },
 }
@@ -64,9 +69,7 @@ pub trait BackgroundHost: Send + Sync {
     fn save(&self, name: &str, record: Option<String>) -> DeviceFuture<()>;
 
     /// Answers `None` when another process or page of the app runs `name` now.
-    fn lock(&self, _name: &str) -> DeviceFuture<Option<TaskLock>> {
-        DeviceFuture::ready(Ok(Some(Box::new(()))))
-    }
+    fn lock(&self, name: &str) -> DeviceFuture<Option<TaskLock>>;
 
     /// Not asked for tasks that the system starts by name.
     fn conditions(&self) -> Conditions;
@@ -119,7 +122,8 @@ pub fn install_host(capabilities: Capabilities, clock: Clock, host: impl Backgro
 ///         println!("{} runs every {:?}", schedule.name, schedule.every);
 ///         reply.send(Ok(()));
 ///     }
-///     BackgroundRequest::Cancel { reply, .. } => reply.send(Ok(())),
+///     BackgroundRequest::Cancel { reply, .. }
+///     | BackgroundRequest::RunNow { reply, .. } => reply.send(Ok(())),
 ///     // The user leaves, and the system stops it.
 ///     BackgroundRequest::Finish { work, reply } => {
 ///         reply.send(Ok(()));

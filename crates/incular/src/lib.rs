@@ -625,10 +625,19 @@ const DECLARED_LINKS: Option<&str> = option_env!("INCULAR_LINKS");
 ))]
 const DECLARED_APP: Option<&str> = option_env!("INCULAR_APP");
 
+/// The app's id, under which its background tasks are kept; set like the
+/// others.
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+const DECLARED_ID: Option<&str> = option_env!("INCULAR_APP_ID");
+
 /// Runs an application on the native backend selected by the compilation target.
 #[cfg(all(feature = "desktop-host", target_os = "linux"))]
 pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_linux::RunError> {
     application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_id(DECLARED_ID);
     application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_linux::run_application(application)
 }
@@ -637,13 +646,15 @@ pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_
 #[cfg(all(feature = "desktop-host", target_os = "windows"))]
 pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_windows::RunError> {
     application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_id(DECLARED_ID);
     application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_windows::run_application(application)
 }
 /// Runs the native macOS event loop on the calling main thread.
 /// Returns typed backend errors.
 #[cfg(all(feature = "desktop-host", target_os = "macos"))]
-pub fn run(application: incular_runtime::Application) -> Result<(), incular_macos::RunError> {
+pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_macos::RunError> {
+    application.declare_id(DECLARED_ID);
     incular_macos::run_application(application)
 }
 

@@ -8,8 +8,8 @@ use incular_core::time::UNIX_EPOCH;
 use incular_platform::{
     CapabilitySupport, application_data_local_directory,
     background::{
-        BackgroundHost, Capabilities, Clock, Conditions, FileStore, Waiting, Work, install_host,
-        is_online, run_task, stop_task,
+        BackgroundHost, Capabilities, Clock, Conditions, FileStore, TaskLock, Waiting, Work,
+        install_host, is_online, run_task, stop_task,
     },
     device::{DeviceError, DeviceFuture, spawn},
 };
@@ -66,6 +66,10 @@ impl BackgroundHost for Host {
         self.store.save(name, record)
     }
 
+    fn lock(&self, name: &str) -> DeviceFuture<Option<TaskLock>> {
+        self.store.lock(name)
+    }
+
     fn conditions(&self) -> Conditions {
         Conditions {
             network: is_online(),
@@ -109,10 +113,13 @@ impl BackgroundHost for Host {
 
     fn finish(&self, work: &Work) -> Result<(), DeviceError> {
         if !self.can_finish {
-            return Err(DeviceError::Platform {
-                code: 0,
-                message: "add `finish = true` under [background] in Incular.toml".into(),
-            });
+            // Nor does it on other systems that cannot keep the app going.
+            eprintln!(
+                "Incular: \"{}\" may not end once the user leaves: add `finish = true` under \
+                 [background] in Incular.toml",
+                work.title()
+            );
+            return Ok(());
         }
         with_env(|env| {
             let class = work_service(env)?;

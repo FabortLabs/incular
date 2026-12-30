@@ -17,7 +17,7 @@
 //! ```
 //!
 //! `tasks = true` and `finish = true` under `[background]` in `Incular.toml`
-//! declare the two for phones.
+//! declare the two for phones. Other systems need neither.
 
 mod files;
 mod finish;
@@ -34,7 +34,7 @@ pub use scheduler::{check, run_due, run_task, stop_all, stop_task};
 
 use crate::{
     CapabilitySupport,
-    device::{DeviceError, DeviceFuture, MaybeSend, SpawnedFuture, boxed, spawn},
+    device::{DeviceError, DeviceFuture, MaybeSend, SpawnedFuture, boxed},
 };
 use host::HOST;
 use serde::{Deserialize, Serialize};
@@ -139,8 +139,9 @@ fn tasks() -> MutexGuard<'static, BTreeMap<String, Runner>> {
 ///
 /// An error makes it run again after a while, each time a longer one. A system
 /// that needs its time back stops a task by dropping its future, which counts
-/// as an error too, and so does an app that ends meanwhile. So a task may start
-/// over: have it save as it goes, and do no harm twice.
+/// as an error too, and so does an app that ends or crashes meanwhile. So a task
+/// may start over: have it save as it goes, and do no harm twice. It never runs
+/// twice at the same time.
 ///
 /// Phones leave a task some minutes, and iOS half a minute if it needs neither
 /// a network nor a charger.
@@ -231,7 +232,7 @@ impl Schedule {
 /// in later runs of the app, until [`cancel`]. Call it at each start of the
 /// app: a schedule that is the same as before changes nothing, and another one
 /// with the same name takes its place. One that runs once is over after that,
-/// so the same call runs it again.
+/// so the same call runs it again, also if it is made during the run.
 ///
 /// Answers when the system knows, or:
 ///
@@ -254,19 +255,19 @@ pub fn cancel(name: impl Into<String>) -> DeviceFuture<()> {
     HOST.ask(|reply| BackgroundRequest::Cancel { name, reply })
 }
 
-/// Runs the task `name` now, whatever its schedule, which stays as it is. For
-/// trying it out, and for a button such as "Sync now".
+/// Runs the task `name` now, whatever its schedule. For trying it out, and for a
+/// button such as "Sync now". If it runs already, this waits for the end of that
+/// run instead of starting another. The schedule stays as it is, except that a
+/// time which passes meanwhile counts as done.
 ///
-/// Answers what went wrong as [`DeviceError::Platform`].
+/// Answers what went wrong as [`DeviceError::Platform`], and
+/// [`DeviceError::Busy`] when another page or process of the app runs it.
 pub fn run_now(name: impl Into<String>) -> DeviceFuture<()> {
     let name = name.into();
-    match start(&name, 0) {
-        Ok(run) => spawn(async move {
-            run.await
-                .map_err(|message| DeviceError::Platform { code: 0, message })
-        }),
-        Err(error) => DeviceFuture::ready(Err(error)),
+    if !is_registered(&name) {
+        return DeviceFuture::ready(Err(unknown_task(&name)));
     }
+    HOST.ask(|reply| BackgroundRequest::RunNow { name, reply })
 }
 
 fn is_registered(name: &str) -> bool {

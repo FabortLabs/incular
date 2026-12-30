@@ -19,7 +19,10 @@ use std::{
     collections::BTreeMap,
     future::{Future as _, poll_fn},
     pin::Pin,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     task::Poll,
 };
 
@@ -43,6 +46,11 @@ enum Command {
         reply: DeviceReply<()>,
     },
     Run {
+        name: String,
+        reply: DeviceReply<()>,
+    },
+    /// Whatever its schedule.
+    RunNow {
         name: String,
         reply: DeviceReply<()>,
     },
@@ -129,6 +137,9 @@ pub(super) fn install(
         BackgroundRequest::Cancel { name, reply } => {
             app.send(clock, Command::Cancel { name, reply });
         }
+        BackgroundRequest::RunNow { name, reply } => {
+            app.send(clock, Command::RunNow { name, reply });
+        }
         BackgroundRequest::Finish { work, reply } => reply.send(app.host.finish(&work)),
     });
     // Those from earlier runs of the app go on. An app without tasks needs no
@@ -177,6 +188,19 @@ impl<H: BackgroundHost + 'static> Shared<H> {
         Ok(())
     }
 
+    /// The records, none of which is due later than it can be.
+    async fn settled_records(&self) -> Result<Records, DeviceError> {
+        let mut records = self.records().await?;
+        let now = SystemTime::now();
+        for (name, record) in &mut records {
+            // Kept, or the time would move on with the clock.
+            if record.settle(now) {
+                self.save(name, Some(record)).await?;
+            }
+        }
+        Ok(records)
+    }
+
     /// Not kept between calls, because other pages of the app write them too.
     async fn records(&self) -> Result<Records, DeviceError> {
         let records = self.host.load().await?;
@@ -187,6 +211,13 @@ impl<H: BackgroundHost + 'static> Shared<H> {
         Ok(records
             .map(|record| (record.schedule.name.clone(), record))
             .collect())
+    }
+
+    /// Notes a run as one that failed before it starts, which its end corrects.
+    /// If it brings the app down, the app must not start it again at once.
+    async fn save_attempt(&self, name: &str, record: &Record) -> Result<(), DeviceError> {
+        let attempt = record.clone().after_failure(SystemTime::now());
+        self.save(name, Some(&attempt)).await
     }
 
     async fn save(&self, name: &str, record: Option<&Record>) -> Result<(), DeviceError> {
@@ -200,6 +231,9 @@ impl<H: BackgroundHost + 'static> Shared<H> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Record {
     schedule: Schedule,
+    /// When the app asked for it, as [`stamp`] counts. A run that began before
+    /// has not seen what the app wants done now.
+    asked: u64,
     /// In milliseconds since 1970.
     due: u64,
     failures: u32,
@@ -210,17 +244,25 @@ impl Record {
         let wait = schedule.after.or(schedule.every).unwrap_or_default();
         Self {
             schedule,
+            asked: stamp(),
             due: millis(now, wait),
             failures: 0,
         }
     }
 
-    /// Not later than it can be, should someone have set the clock back.
-    fn due(&self, now: SystemTime) -> SystemTime {
+    fn due(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_millis(self.due)
+    }
+
+    /// Moves a time that is later than it can be, because someone has set the
+    /// clock back since. Whether there was one.
+    fn settle(&mut self, now: SystemTime) -> bool {
         let Schedule { every, after, .. } = self.schedule;
         let longest = every.max(after).unwrap_or_default().max(LONGEST_RETRY);
-        let due = self.due.min(millis(now, longest));
-        UNIX_EPOCH + Duration::from_millis(due)
+        let latest = millis(now, longest);
+        let is_late = self.due > latest;
+        self.due = self.due.min(latest);
+        is_late
     }
 
     /// After a run that began at `began`. `None` when there is no other.
@@ -229,7 +271,7 @@ impl Record {
         Some(Self {
             due: millis(began, every),
             failures: 0,
-            schedule: self.schedule,
+            ..self
         })
     }
 
@@ -239,25 +281,44 @@ impl Record {
         Self {
             due: millis(now, retry.min(LONGEST_RETRY).min(longest)),
             failures: self.failures.saturating_add(1),
-            schedule: self.schedule,
+            ..self
         }
     }
 }
 
-/// The time `wait` after `time`, small enough for any [`SystemTime`].
+/// The time `wait` after `time`, small enough for any [`SystemTime`]: Windows
+/// has the shortest, which ends after about 29,000 years.
 fn millis(time: SystemTime, wait: Duration) -> u64 {
-    const LAST: u64 = 1 << 52;
+    const LAST: u64 = 1 << 48;
     let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(since.saturating_add(wait).as_millis())
         .unwrap_or(LAST)
         .min(LAST)
 }
 
+/// A number that is higher than all before. It follows the clock, so that this
+/// also holds for those from earlier runs of the app.
+fn stamp() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let now = u64::try_from(since.as_micros()).unwrap_or(0);
+    let next = |last: u64| now.max(last + 1);
+    let last = LAST.try_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+        Some(next(last))
+    });
+    next(last.unwrap_or_else(|last| last))
+}
+
 type Records = BTreeMap<String, Record>;
 
 struct Running {
-    schedule: Schedule,
+    /// What it runs for. `None` for a run that only the app asked for.
+    record: Option<Record>,
     began: SystemTime,
+    /// `began` as [`stamp`] counts.
+    stamp: u64,
     /// Dropping it stops the task.
     stop: DeviceReply<()>,
     waiters: Vec<DeviceReply<()>>,
@@ -285,11 +346,12 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
         };
         report(shared.forget_unregistered().await);
         loop {
+            let now = SystemTime::now();
             if self.clock == Clock::App || !self.due_waiters.is_empty() {
-                report(self.start_due().await);
+                report(self.start_due(now).await);
             }
             // `start_due` met the same error, if there is one.
-            let records = shared.records().await.unwrap_or_default();
+            let records = shared.settled_records().await.unwrap_or_default();
             // Whoever schedules hears of errors.
             let _ = self.arrange(&records);
             if self.running.is_empty() {
@@ -297,7 +359,7 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
                     waiter.send(Ok(()));
                 }
             }
-            self.set_timer(&records);
+            self.set_timer(&records, now);
             match self.next().await {
                 Some(command) => report(self.follow(command).await),
                 None if self.timer.is_some() => {}
@@ -343,21 +405,34 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
                 reply.send(cancelled);
             }
             Command::Run { name, reply } => {
-                if let Some(running) = self.running.get_mut(&name) {
-                    running.waiters.push(reply);
-                } else {
-                    let record = self.shared.records().await?.remove(&name);
-                    let started = match record {
-                        Some(record) => self.start(&name, &record).await?,
-                        None => false,
-                    };
-                    match self.running.get_mut(&name) {
-                        Some(running) if started => running.waiters.push(reply),
-                        _ => reply.send(Ok(())),
+                if let Some(record) = self.shared.records().await?.remove(&name) {
+                    if self.running.contains_key(&name) {
+                        self.join(&name, &record).await?;
+                    } else {
+                        self.start(&name, Some(&record)).await?;
                     }
                 }
+                match self.running.get_mut(&name) {
+                    Some(running) => running.waiters.push(reply),
+                    None => reply.send(Ok(())),
+                }
             }
-            Command::RunDue { reply } => self.due_waiters.push(reply),
+            Command::RunNow { name, reply } => {
+                if !self.running.contains_key(&name) {
+                    self.start(&name, None).await?;
+                }
+                match self.running.get_mut(&name) {
+                    Some(running) => running.waiters.push(reply),
+                    // Another page or process of the app runs it.
+                    None => reply.send(Err(DeviceError::Busy)),
+                }
+            }
+            Command::RunDue { reply } => {
+                self.due_waiters.push(reply);
+                // The system has started the app as it was asked to, and does
+                // not again unless it is asked again.
+                self.arranged = None;
+            }
             Command::Stop { name } => self.stop(name.as_deref()),
             Command::Check => {}
             Command::Ended { name, result, lock } => {
@@ -371,10 +446,16 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
     async fn schedule(&mut self, schedule: Schedule) -> Result<(), DeviceError> {
         let mut records = self.shared.records().await?;
         let name = schedule.name.clone();
-        let is_same = records
+        let mut is_known = records
             .get(&name)
             .is_some_and(|record| record.schedule == schedule);
-        if !is_same {
+        if is_known && schedule.every.is_none() {
+            // A run that goes on may have missed what the app wants done now,
+            // so there has to be another. It may be in another process.
+            is_known =
+                !self.running.contains_key(&name) && self.shared.host.lock(&name).await?.is_some();
+        }
+        if !is_known {
             let record = Record::new(schedule, SystemTime::now());
             self.shared.save(&name, Some(&record)).await?;
             records.insert(name, record);
@@ -382,12 +463,15 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
         self.arrange(&records)
     }
 
-    /// Starts the tasks whose time has come, if the device has what they need.
-    async fn start_due(&mut self) -> Result<(), DeviceError> {
-        let now = SystemTime::now();
+    /// Starts the tasks whose time had come at `now`, if the device has what they need.
+    async fn start_due(&mut self, now: SystemTime) -> Result<(), DeviceError> {
         let mut conditions: Option<Conditions> = None;
         for (name, record) in self.shared.records().await? {
-            if record.due(now) > now || self.running.contains_key(&name) {
+            if record.due() > now {
+                continue;
+            }
+            if self.running.contains_key(&name) {
+                self.join(&name, &record).await?;
                 continue;
             }
             let Schedule {
@@ -399,33 +483,49 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
                     continue;
                 }
             }
-            self.start(&name, &record).await?;
+            self.start(&name, Some(&record)).await?;
         }
         Ok(())
     }
 
-    /// Whether the task runs now. It does not if another page of the app got to
-    /// it first.
-    async fn start(&mut self, name: &str, record: &Record) -> Result<bool, DeviceError> {
+    /// Lets the run that the app asked for count for the schedule, unless it
+    /// began before that was made.
+    async fn join(&mut self, name: &str, record: &Record) -> Result<(), DeviceError> {
+        let running = self.running.get_mut(name);
+        if let Some(running) = running.filter(|it| it.record.is_none() && it.stamp > record.asked) {
+            self.shared.save_attempt(name, record).await?;
+            running.record = Some(record.clone());
+        }
+        Ok(())
+    }
+
+    /// Runs the task for its `record`, if it has one. Does nothing if another
+    /// page or process of the app got to it first.
+    async fn start(&mut self, name: &str, record: Option<&Record>) -> Result<(), DeviceError> {
         let Some(lock) = self.shared.host.lock(name).await? else {
-            return Ok(false);
+            return Ok(());
         };
-        // The other page may be done by now.
-        let is_current = self
-            .shared
-            .records()
-            .await?
-            .get(name)
-            .is_some_and(|now| now.due == record.due && now.schedule == record.schedule);
-        if !is_current || !is_registered(name) {
-            return Ok(false);
+        if !is_registered(name) {
+            return Ok(());
+        }
+        if let Some(record) = record {
+            // The other may be done by now.
+            let records = self.shared.records().await?;
+            let is_current = records
+                .get(name)
+                .is_some_and(|now| now.due == record.due && now.asked == record.asked);
+            if !is_current {
+                return Ok(());
+            }
+            self.shared.save_attempt(name, record).await?;
         }
         let (stop, stopped) = DeviceFuture::channel();
         self.running.insert(
             name.to_owned(),
             Running {
-                schedule: record.schedule.clone(),
+                record: record.cloned(),
                 began: SystemTime::now(),
+                stamp: stamp(),
                 stop,
                 waiters: Vec::new(),
             },
@@ -436,7 +536,7 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
             result: None,
             lock: Some(lock),
         };
-        let failures = record.failures;
+        let failures = record.map_or(0, |record| record.failures);
         drop(spawn(async move {
             let end = end;
             let result = match start(&end.name, failures) {
@@ -446,7 +546,7 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
             end.finish(result);
             Ok(())
         }));
-        Ok(true)
+        Ok(())
     }
 
     /// Their ends arrive as commands.
@@ -471,18 +571,18 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
             self.shared.host.report(name, error);
         }
         let mut records = self.shared.records().await?;
-        // It may have been cancelled or have got another schedule meanwhile.
-        if let Some(record) = records.remove(name) {
-            let next = if record.schedule != running.schedule {
-                Some(record)
-            } else {
-                let next = match &result {
-                    Some(Ok(())) => record.after_success(running.began),
-                    _ => Some(record.after_failure(SystemTime::now())),
-                };
-                self.shared.save(name, next.as_ref()).await?;
-                next
+        // It may have been cancelled or scheduled anew meanwhile.
+        let ran = running.record.filter(|ran| {
+            let now = records.get(name);
+            now.is_some_and(|now| now.asked == ran.asked)
+        });
+        if let Some(ran) = ran {
+            let next = match &result {
+                Some(Ok(())) => ran.after_success(running.began),
+                _ => Some(ran.after_failure(SystemTime::now())),
             };
+            self.shared.save(name, next.as_ref()).await?;
+            records.remove(name);
             records.extend(next.map(|next| (name.to_owned(), next)));
         }
         let _ = self.arrange(&records);
@@ -498,14 +598,16 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
     }
 
     fn arrange(&mut self, records: &Records) -> Result<(), DeviceError> {
-        let now = SystemTime::now();
         let tasks: Vec<_> = records
             .iter()
             .filter(|(name, _)| is_registered(name))
             .map(|(name, record)| Waiting {
                 schedule: record.schedule.clone(),
-                due: record.due(now),
-                running: self.running.contains_key(name),
+                due: record.due(),
+                running: self
+                    .running
+                    .get(name)
+                    .is_some_and(|running| running.record.is_some()),
             })
             .collect();
         if self.arranged.as_ref() != Some(&tasks) {
@@ -516,13 +618,15 @@ impl<H: BackgroundHost + 'static> Scheduler<H> {
         Ok(())
     }
 
-    fn set_timer(&mut self, records: &Records) {
+    /// `looked` is when the scheduler last started what was due. A task whose time
+    /// has come since then must not wait for the next look.
+    fn set_timer(&mut self, records: &Records, looked: SystemTime) {
         let now = SystemTime::now();
         let next = records
             .iter()
             .filter(|(name, _)| !self.running.contains_key(*name))
-            .map(|(_, record)| match record.due(now) {
-                due if due > now => due,
+            .map(|(_, record)| match record.due() {
+                due if due > looked => due,
                 _ => now + RECHECK,
             })
             .min();

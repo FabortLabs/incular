@@ -90,15 +90,15 @@ pub trait DesktopPlatformServices {
     }
 
     /// Installs what answers `incular_platform::background`, before the first
-    /// window opens. Tasks are kept under the id of `app`, as `Incular.toml`
-    /// declares it, and run while the application does. Without an id they are
-    /// forgotten when it ends.
-    fn install_background(&self, app: Option<&DeclaredApp>) {
+    /// window opens. Tasks are kept under `id`, the app's in `Incular.toml`, and
+    /// run while the application does. Without an id they are forgotten when it
+    /// ends.
+    fn install_background(&self, id: Option<&str>) {
         #[cfg(not(target_arch = "wasm32"))]
-        crate::background::install(app.map(DeclaredApp::id), None);
+        crate::background::install(id, None);
         // A page has no files. `incular-web` brings its own.
         #[cfg(target_arch = "wasm32")]
-        let _ = app;
+        let _ = id;
     }
 
     /// Installs what answers `incular_platform::links`, before the first window

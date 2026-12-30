@@ -3,7 +3,9 @@
 
 use incular_platform::{
     CapabilitySupport, application_data_local_directory,
-    background::{self, BackgroundHost, Capabilities, Clock, Conditions, FileStore, is_online},
+    background::{
+        self, BackgroundHost, Capabilities, Clock, Conditions, FileStore, TaskLock, is_online,
+    },
     device::DeviceFuture,
 };
 
@@ -36,6 +38,10 @@ impl BackgroundHost for Desktop {
 
     fn save(&self, name: &str, record: Option<String>) -> DeviceFuture<()> {
         self.store.save(name, record)
+    }
+
+    fn lock(&self, name: &str) -> DeviceFuture<Option<TaskLock>> {
+        self.store.lock(name)
     }
 
     fn conditions(&self) -> Conditions {

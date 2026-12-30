@@ -56,10 +56,7 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
 
 /// Whether this computer needs an `.app` to see what the app declares.
 fn needs_bundle(config: &AppConfig) -> bool {
-    // Tasks are kept under the id of the bundle.
-    let declares = !config.permissions.names().is_empty()
-        || !config.links.schemes.is_empty()
-        || config.background.tasks;
+    let declares = !config.permissions.names().is_empty() || !config.links.schemes.is_empty();
     cfg!(target_os = "macos") && declares
 }
 
@@ -179,9 +176,11 @@ fn cargo(project: &Project, subcommand: &str) -> Command {
     command
 }
 
-/// Tells `incular` what Windows and Linux learn from the app itself. It reads
-/// this while it is compiled.
+/// Tells `incular` what desktops learn from the app itself. It reads this while
+/// it is compiled.
 fn declare(command: &mut Command, config: &AppConfig) {
+    // Background tasks are kept under it.
+    command.env("INCULAR_APP_ID", &config.id);
     if let Some(app) = app_variable(config) {
         command.env("INCULAR_APP", app);
     }
@@ -191,12 +190,11 @@ fn declare(command: &mut Command, config: &AppConfig) {
     }
 }
 
-/// The app's id, under which its background tasks are kept, and its name,
-/// which its notifications show, as
+/// The app's id and its name, which its notifications show, as
 /// `incular::notifications::DeclaredApp` reads them.
 #[must_use]
 pub fn app_variable(config: &AppConfig) -> Option<String> {
-    let declared = config.permissions.notifications.is_some() || config.background.tasks;
+    let declared = config.permissions.notifications.is_some();
     declared.then(|| format!("{} {}", config.id, config.name))
 }
 

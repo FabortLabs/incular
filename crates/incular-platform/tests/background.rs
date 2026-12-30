@@ -22,7 +22,7 @@ use std::{
     },
     task::{Context, Poll, Wake, Waker},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const SOON: Duration = Duration::from_millis(30);
@@ -81,6 +81,7 @@ struct State {
     online: AtomicBool,
     locked: AtomicBool,
     arranged: Mutex<Vec<Waiting>>,
+    arrangements: AtomicU32,
     reports: Mutex<Vec<String>>,
     works: Mutex<Vec<Work>>,
 }
@@ -92,6 +93,7 @@ impl Device {
             online: AtomicBool::new(true),
             locked: AtomicBool::new(false),
             arranged: Mutex::default(),
+            arrangements: AtomicU32::new(0),
             reports: Mutex::default(),
             works: Mutex::default(),
         }))
@@ -117,9 +119,11 @@ impl BackgroundHost for Device {
         self.0.store.save(name, record)
     }
 
-    fn lock(&self, _name: &str) -> DeviceFuture<Option<TaskLock>> {
-        let is_free = !self.0.locked.load(Ordering::SeqCst);
-        DeviceFuture::ready(Ok(is_free.then(|| Box::new(()) as TaskLock)))
+    fn lock(&self, name: &str) -> DeviceFuture<Option<TaskLock>> {
+        if self.0.locked.load(Ordering::SeqCst) {
+            return DeviceFuture::ready(Ok(None));
+        }
+        self.0.store.lock(name)
     }
 
     fn conditions(&self) -> Conditions {
@@ -131,6 +135,7 @@ impl BackgroundHost for Device {
 
     fn arrange(&self, tasks: &[Waiting]) -> Result<(), DeviceError> {
         *self.0.arranged.lock().unwrap() = tasks.to_vec();
+        self.0.arrangements.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -382,6 +387,7 @@ fn a_stopped_task_is_dropped_and_runs_again() {
 fn a_task_can_run_at_once() {
     let _turn = turn();
     let runs = register("now", |_| Err("offline".into()));
+    Device::new(FileStore::new(None)).install(Clock::App);
     assert_eq!(
         block_on(background::run_now("now")),
         Err(DeviceError::Platform {
@@ -390,6 +396,192 @@ fn a_task_can_run_at_once() {
         })
     );
     assert_eq!(runs.try_recv(), Ok(0));
+}
+
+/// A task whose runs last until the test lets one end.
+fn register_held(name: &str) -> (mpsc::Receiver<u32>, mpsc::Sender<()>) {
+    let (sender, runs) = mpsc::channel();
+    let (end, ends) = mpsc::channel::<()>();
+    let ends = Arc::new(Mutex::new(ends));
+    background::register(name, move |task| {
+        let _ = sender.send(task.failures);
+        let ends = ends.clone();
+        async move {
+            // Each run has a thread of its own here.
+            ends.lock()
+                .unwrap()
+                .recv()
+                .map_err(|error| error.to_string())
+        }
+    });
+    (runs, end)
+}
+
+#[test]
+fn a_task_that_brings_the_app_down_waits_at_the_next_start() {
+    let _turn = turn();
+    let (runs, end) = register_held("fatal");
+    let directories = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let store = |app: usize| FileStore::new(Some(directories[app].path().to_owned()));
+    Device::new(store(0)).install(Clock::App);
+    block_on(background::schedule(Schedule::new("fatal"))).unwrap();
+    assert_eq!(runs.recv_timeout(LONG), Ok(0));
+    // What is left if the process ends here.
+    let file = |app: usize| directories[app].path().join("background-tasks.json");
+    std::fs::copy(file(0), file(1)).unwrap();
+    end.send(()).unwrap();
+    wait_until("the first app is done", || {
+        !std::fs::read_to_string(file(0)).unwrap().contains("fatal")
+    });
+
+    let device = Device::new(store(1));
+    device.install(Clock::App);
+    // As the app does at each start.
+    block_on(background::schedule(Schedule::new("fatal"))).unwrap();
+    assert!(runs.recv_timeout(SOON).is_err());
+    assert!(device.arranged()[0].due > SystemTime::now() + Duration::from_secs(20));
+    block_on(background::cancel("fatal")).unwrap();
+}
+
+#[test]
+fn a_clock_that_was_wrong_holds_tasks_up_no_longer_than_their_interval() {
+    let _turn = turn();
+    let _runs = register("sync", |_| Ok(()));
+    let directory = tempfile::tempdir().unwrap();
+    let store = || FileStore::new(Some(directory.path().to_owned()));
+    let hours = Duration::from_hours(6);
+    let schedule = Schedule::new("sync").every(hours);
+    Device::new(store()).install(Clock::System);
+    block_on(background::schedule(schedule)).unwrap();
+    // The run before was in the year 2100.
+    let mut record: serde_json::Value =
+        serde_json::from_str(&block_on(store().load()).unwrap()[0]).unwrap();
+    record["due"] = 4_102_444_800_000_u64.into();
+    block_on(store().save("sync", Some(record.to_string()))).unwrap();
+
+    let due = || {
+        let device = Device::new(store());
+        device.install(Clock::System);
+        wait_until("the task is arranged", || !device.arranged().is_empty());
+        device.arranged()[0].due
+    };
+    let first = due();
+    assert!(first <= SystemTime::now() + hours);
+    thread::sleep(Duration::from_millis(5));
+    // It does not move on with the clock.
+    assert_eq!(due(), first);
+}
+
+#[test]
+fn a_task_scheduled_during_its_run_runs_again() {
+    let _turn = turn();
+    let (runs, end) = register_held("flush");
+    let device = Device::new(FileStore::new(None));
+    device.install(Clock::App);
+    let flush = || block_on(background::schedule(Schedule::new("flush"))).unwrap();
+    flush();
+    assert_eq!(runs.recv_timeout(LONG), Ok(0));
+    // The outbox has another message, which the run may have missed.
+    flush();
+    end.send(()).unwrap();
+    assert_eq!(runs.recv_timeout(LONG), Ok(0));
+
+    // The end of the cancelled run says nothing of the new schedule.
+    block_on(background::cancel("flush")).unwrap();
+    let later = Schedule::new("flush").after(Duration::from_hours(6));
+    block_on(background::schedule(later)).unwrap();
+    end.send(()).unwrap();
+    wait_until("the run has ended", || {
+        device.arranged().iter().all(|task| !task.running)
+    });
+    background::check();
+    thread::sleep(SOON);
+    let arranged = device.arranged();
+    assert_eq!(arranged.len(), 1);
+    assert!(arranged[0].due > SystemTime::now() + Duration::from_hours(5));
+    block_on(background::cancel("flush")).unwrap();
+}
+
+#[test]
+fn a_task_never_runs_twice_at_the_same_time() {
+    let _turn = turn();
+    let (runs, end) = register_held("sync");
+    let device = Device::new(FileStore::new(None));
+    device.install(Clock::App);
+    // Someone presses the button twice.
+    let presses = [background::run_now("sync"), background::run_now("sync")];
+    assert_eq!(runs.recv_timeout(LONG), Ok(0));
+    // Asked for after the run began, so it needs one of its own.
+    block_on(background::schedule(Schedule::new("sync"))).unwrap();
+    assert!(runs.recv_timeout(SOON).is_err());
+    end.send(()).unwrap();
+    for press in presses {
+        assert_eq!(block_on(press), Ok(()));
+    }
+    assert_eq!(runs.recv_timeout(LONG), Ok(0));
+    let press = background::run_now("sync");
+    end.send(()).unwrap();
+    assert_eq!(block_on(press), Ok(()));
+    wait_until("the schedule is over", || device.arranged().is_empty());
+    assert!(runs.recv_timeout(SOON).is_err());
+
+    device.0.locked.store(true, Ordering::SeqCst);
+    assert_eq!(
+        block_on(background::run_now("sync")),
+        Err(DeviceError::Busy)
+    );
+}
+
+#[test]
+fn two_copies_of_an_app_share_their_tasks() {
+    let _turn = turn();
+    let directory = tempfile::tempdir().unwrap();
+    let copy = || FileStore::new(Some(directory.path().to_owned()));
+    let (one, other) = (copy(), copy());
+    block_on(one.save("sync", Some("1".into()))).unwrap();
+    block_on(other.save("upload", Some("2".into()))).unwrap();
+    block_on(one.save("sync", Some("3".into()))).unwrap();
+    assert_eq!(block_on(other.load()).unwrap(), ["3", "2"]);
+
+    let lock = block_on(one.lock("sync")).unwrap();
+    assert!(lock.is_some());
+    assert!(block_on(other.lock("sync")).unwrap().is_none());
+    assert!(block_on(other.lock("upload")).unwrap().is_some());
+    drop(lock);
+    assert!(block_on(other.lock("sync")).unwrap().is_some());
+}
+
+#[test]
+fn the_system_is_asked_again_after_it_started_the_app() {
+    let _turn = turn();
+    let _runs = register("heavy", |_| Ok(()));
+    let device = Device::new(FileStore::new(None));
+    device.0.online.store(false, Ordering::SeqCst);
+    device.install(Clock::System);
+    block_on(background::schedule(Schedule::new("heavy").needs_network())).unwrap();
+    let before = device.0.arrangements.load(Ordering::SeqCst);
+    // It cannot run, and nothing about it changes.
+    block_on(background::run_due()).unwrap();
+    assert!(device.0.arrangements.load(Ordering::SeqCst) > before);
+}
+
+#[test]
+fn an_endless_interval_is_no_time_that_a_system_lacks() {
+    let _turn = turn();
+    let _runs = register("rare", |_| Ok(()));
+    let device = Device::new(FileStore::new(None));
+    device.install(Clock::System);
+    block_on(background::schedule(
+        Schedule::new("rare").every(Duration::MAX),
+    ))
+    .unwrap();
+    let since = device.arranged()[0]
+        .due
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap();
+    // Windows counts steps of 100 nanoseconds since the year 1601 in 63 bits.
+    let last = Duration::from_secs(i64::MAX as u64 / 10_000_000 - 11_644_473_600);
+    assert!(since < last);
 }
 
 #[test]
