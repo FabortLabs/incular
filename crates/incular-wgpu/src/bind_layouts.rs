@@ -25,6 +25,9 @@ pub(crate) enum BindingKind {
     Sampler,
     /// A uniform buffer.
     Uniform,
+    /// A uniform buffer of at least this many bytes. Bind groups are checked
+    /// against that, so WGPU does not check and allocate for every draw.
+    SizedUniform(u64),
     /// The clip state, a uniform buffer bound with a dynamic offset.
     #[cfg_attr(incular_d3d11, expect(dead_code, reason = "only soft clips bind it"))]
     ClipState,
@@ -59,6 +62,9 @@ pub(crate) enum ResourceSet {
     None,
     GlyphAtlas,
     Images,
+    /// The planes of a YUV frame, a paint's color filter, and the
+    /// conversions to RGB.
+    YuvImages,
     Gradients,
     Composite,
     BlurUniforms,
@@ -82,6 +88,14 @@ impl ResourceSet {
         Some(match self {
             Self::None => return None,
             Self::GlyphAtlas | Self::Images | Self::Gradients | Self::Composite => SAMPLED,
+            Self::YuvImages => &[
+                (0, FloatTexture),
+                (1, Sampler),
+                (2, SizedUniform(112)),
+                (3, FloatTexture),
+                (4, FloatTexture),
+                (5, SizedUniform(576)),
+            ],
             Self::BlurUniforms => &[(0, FloatTexture), (1, Sampler), (2, EffectParams)],
             Self::ColorMatrixUniforms => &[(0, FloatTexture), (1, Sampler), (2, Uniform)],
             Self::DestinationBlend => &[(0, FloatTexture), (1, FloatTexture), (2, Sampler)],

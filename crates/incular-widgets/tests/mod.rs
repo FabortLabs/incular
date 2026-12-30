@@ -1368,6 +1368,8 @@ mod tree_reconciliation;
 mod tree_rendering;
 #[path = "tree_scrolling_slivers.rs"]
 mod tree_scrolling_slivers;
+#[path = "two_dimensional_pinned.rs"]
+mod two_dimensional_pinned;
 #[path = "update_allocations.rs"]
 mod update_allocations;
 #[path = "utility_coverage.rs"]

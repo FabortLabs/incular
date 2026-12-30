@@ -5,7 +5,7 @@
 //! [`SingleInstanceError::Unsupported`] at launch instead of a lock that
 //! nothing enforces.
 
-use incular_platform::{ApplicationActivation, SingleInstancePolicy};
+use incular_platform::{ApplicationActivation, SingleInstancePolicy, links::DeclaredLinks};
 use std::{convert::Infallible, sync::Arc};
 
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +17,7 @@ pub enum SingleInstanceError {
 #[doc(hidden)]
 pub enum SingleInstanceRole {
     Primary(SingleInstancePrimary),
+    Secondary,
     SecondaryForwarded,
 }
 
@@ -45,4 +46,12 @@ pub fn acquire_single_instance(
     _activation: ApplicationActivation,
 ) -> Result<SingleInstanceRole, SingleInstanceError> {
     Err(SingleInstanceError::Unsupported)
+}
+
+/// A browser opens every link in a page of its own.
+pub(crate) fn acquire_for_links(
+    _links: &DeclaredLinks,
+    _activation: &ApplicationActivation,
+) -> SingleInstanceRole {
+    SingleInstanceRole::Secondary
 }

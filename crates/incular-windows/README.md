@@ -49,3 +49,13 @@ are copied on the GPU into textures that the renderer shares.
 
 `incular::permissions` reads the privacy settings with `AppCapability` and opens
 their pages. Notifications need no permission here.
+
+`links::open` goes through the shell. When the app starts, it registers the schemes
+it declares under `HKEY_CURRENT_USER\Software\Classes`, with its ID as
+`IncularAppId`. It takes over a scheme that nobody has, that it wrote earlier, or
+whose program is gone; another app keeps its own.
+
+`incular::notifications` shows toasts. An app without an installer has to say who
+it is, so at its start it writes its name and a COM class under
+`HKEY_CURRENT_USER\Software\Classes`. Windows calls that class for a click, and
+starts the app for it.

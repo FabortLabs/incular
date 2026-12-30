@@ -1,7 +1,7 @@
 use super::{
     BindGroup, BufferSlice, Device, RenderPipeline, Texture, TextureView, resources::Binding,
 };
-use ::wgpu::{Color, Extent3d, LoadOp, Operations, TexelCopyBufferLayout, TextureFormat};
+use ::wgpu::{Color, Extent3d, LoadOp, Operations, TexelCopyBufferLayout};
 use std::{ops::Range, sync::Arc};
 use windows::{
     Win32::{
@@ -57,11 +57,11 @@ fn upload(
     layout: TexelCopyBufferLayout,
     size: Extent3d,
 ) {
-    let pixel = if dst.texture.format == TextureFormat::R8Unorm {
-        1
-    } else {
-        4
-    };
+    let pixel = dst
+        .texture
+        .format
+        .block_copy_size(None)
+        .expect("a format with one plane");
     let pitch = layout.bytes_per_row.unwrap_or(size.width * pixel);
     let data = &data[layout.offset as usize..];
     assert!(
@@ -117,6 +117,12 @@ impl Device {
         size: Extent3d,
     ) {
         upload(&self.0.immediate, dst, data, layout, size);
+    }
+    /// Starts the GPU on submitted work, which Direct3D 11 otherwise puts off
+    /// until the present.
+    pub fn start(&self) {
+        // SAFETY: flushes the immediate context of the live device.
+        unsafe { self.0.immediate.Flush() };
     }
     pub fn submit(&self, commands: impl IntoIterator<Item = CommandBuffer>) {
         for command in commands {

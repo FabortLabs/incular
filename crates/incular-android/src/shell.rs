@@ -43,15 +43,21 @@ use crate::{
 };
 
 mod accessibility;
+pub(crate) mod activities;
+mod clipboard;
 mod feedback;
+mod files;
 mod java;
+mod links;
 #[cfg(feature = "media")]
 mod media;
+mod notifications;
 mod permissions;
 mod platform_views;
 mod system_chrome;
 mod text_input;
 mod text_services;
+mod ui_work;
 
 use java::method;
 
@@ -319,7 +325,7 @@ unsafe extern "C" fn on_wake(_fd: c_int, _events: c_int, _data: *mut c_void) -> 
         while matches!((&shell.wake_reader).read(&mut buffer), Ok(n) if n > 0) {}
         shell.engine.process_runtime_work();
     });
-    permissions::answer();
+    ui_work::run();
     1
 }
 
@@ -469,6 +475,7 @@ extern "system" fn native_create(
         Some(files_dir) => _ = incular_platform::set_application_data_root(files_dir.into()),
         None => eprintln!("Incular: cannot read the app's files directory"),
     }
+    files::set_cache_root();
     #[cfg(feature = "media")]
     media::install();
     // SAFETY: the app binary's C `main` runs its Rust `main` on this (main)
@@ -499,10 +506,16 @@ extern "system" fn native_create(
         );
     }
     let wake = Arc::new(LooperWake(wake_writer));
-    permissions::install(wake.clone());
+    ui_work::install(wake.clone());
+    application.install_background_work();
+    permissions::install();
+    clipboard::install();
+    files::install();
+    links::install();
+    notifications::install();
     let mut engine = MobileEngine::new(application, wake);
     engine.begin_launch(ended_by_system != 0);
-    engine.set_clipboard(Box::new(text_input::AndroidClipboard));
+    engine.set_clipboard(Box::new(clipboard::AndroidClipboard));
     engine.set_android_stylus_handwriting_query(|| {
         java::call_bool(c"isScribeAvailable", c"()Z", &[])
     });
@@ -808,6 +821,26 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             permissions::native_result as *mut c_void,
         ),
         method(
+            c"nativeClipboardChanged",
+            c"()V",
+            clipboard::native_changed as *mut c_void,
+        ),
+        method(
+            c"nativeActivityResult",
+            c"(IILandroid/content/Intent;)V",
+            activities::native_result as *mut c_void,
+        ),
+        method(
+            c"nativeActivityAbandoned",
+            c"(I)V",
+            activities::native_abandoned as *mut c_void,
+        ),
+        method(
+            c"nativeIntent",
+            c"(Landroid/content/Intent;)V",
+            activities::native_intent as *mut c_void,
+        ),
+        method(
             c"nativeSpellCheckerAvailable",
             c"(Z)V",
             text_services::native_spell_checker_available as *mut c_void,
@@ -918,6 +951,8 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         }
         let env = env.cast::<JNIEnv>();
         java::remember_vm(vm);
+        // `native` finds it there.
+        let _ = jni::JavaVM::from_raw(vm.cast());
         if !java::NATIVE.load(env, c"dev/incular/IncularNative", &methods) {
             return JNI_ERR;
         }

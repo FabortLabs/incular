@@ -1,7 +1,7 @@
 //! The application and scene delegates.
 
 use super::{
-    CONTROLLER, controller::IncularViewController, environment, launch, view::IncularView,
+    CONTROLLER, controller::IncularViewController, environment, launch, links, view::IncularView,
     with_shell,
 };
 use incular_platform::AppLifecycleState;
@@ -10,11 +10,11 @@ use objc2::{
     rc::{Allocated, Retained},
     runtime::{AnyObject, NSObject, NSObjectProtocol},
 };
-use objc2_foundation::{MainThreadMarker, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{MainThreadMarker, NSDictionary, NSNumber, NSSet, NSString, NSUserActivity};
 use objc2_ui_kit::{
-    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIResponder, UIScene,
-    UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindow, UIWindowScene,
-    UIWindowSceneDelegate,
+    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIOpenURLContext,
+    UIResponder, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindow,
+    UIWindowScene, UIWindowSceneDelegate,
 };
 use std::cell::RefCell;
 
@@ -100,7 +100,7 @@ define_class!(
             &self,
             scene: &UIScene,
             session: &UISceneSession,
-            _options: &UISceneConnectionOptions,
+            options: &UISceneConnectionOptions,
         ) {
             let mtm = MainThreadMarker::from(self);
             let Some(scene) = scene.downcast_ref::<UIWindowScene>() else { return; };
@@ -110,6 +110,22 @@ define_class!(
                     shell.engine.begin_launch(ended_by_system);
                 }
             });
+            // The links that started the app, or that UIKit connects a scene
+            // for. No other callback brings them.
+            // UIKit returns nil when there are none, though it declares neither
+            // as nullable, and the methods of `objc2` panic then.
+            // SAFETY: takes no arguments and returns a set or nil.
+            let urls: Option<Retained<NSSet<UIOpenURLContext>>> =
+                unsafe { msg_send![options, URLContexts] };
+            // SAFETY: as above.
+            let activities: Option<Retained<NSSet<NSUserActivity>>> =
+                unsafe { msg_send![options, userActivities] };
+            if let Some(urls) = urls {
+                links::follow(&urls);
+            }
+            for activity in activities.into_iter().flatten() {
+                links::follow_activity(&activity);
+            }
             let window = UIWindow::initWithWindowScene(mtm.alloc(), scene);
             let view = IncularView::new(mtm, window.bounds());
             let controller = IncularViewController::new(mtm, &view);
@@ -127,6 +143,16 @@ define_class!(
                 launch::cover(&window, mtm);
             }
             environment::refresh();
+        }
+
+        #[unsafe(method(scene:openURLContexts:))]
+        fn open_urls(&self, _scene: &UIScene, contexts: &NSSet<UIOpenURLContext>) {
+            links::follow(contexts);
+        }
+
+        #[unsafe(method(scene:continueUserActivity:))]
+        fn continue_activity(&self, _scene: &UIScene, activity: &NSUserActivity) {
+            links::follow_activity(activity);
         }
 
         #[unsafe(method(sceneDidBecomeActive:))]

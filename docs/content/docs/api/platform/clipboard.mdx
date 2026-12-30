@@ -1,8 +1,155 @@
 ---
 title: Clipboard & Transfer
-description: Formats, representations, read requests, and error taxonomy.
+description: Read and write text, HTML, images and files, and hear of changes, on every platform.
 icon: Clipboard
 ---
+
+`incular::clipboard` works the same on Android, iOS, Windows, macOS, Linux and
+the web. Like all [device APIs](/docs/api/platform/device-apis), its functions
+need no context, work on any thread and return a future. Text fields copy and
+paste by themselves.
+
+| Call | Answer |
+| --- | --- |
+| `read_text()` | The plain text, or `None` |
+| `write_text(text)` | Replaces the clipboard |
+| `read(request)` | A `DataTransfer` with the requested formats that are there; it can be empty |
+| `write(transfer)` | Replaces the clipboard; the report names formats that had to be left out |
+| `changes()` | A stream that reports changes, but not the contents |
+| `capabilities()` | What this system can do, at once and without a prompt |
+
+## Copy and paste
+
+The work starts with the call, so call it in the click handler: browsers allow
+it only then.
+
+```rust
+use incular::clipboard;
+use incular::prelude::*;
+use incular::reactive::{Action, ActionState};
+
+fn main() {
+    let copy = Action::new(|link: &'static str| clipboard::write_text(link));
+    let paste = Action::new(|()| clipboard::read_text());
+    let app = Application::new(move |_context| {
+        let pasted = match paste.state() {
+            ActionState::Ready(Some(text)) => text,
+            ActionState::Ready(None) => "No text to paste".to_string(),
+            ActionState::Error(_) => "Pasting is not allowed".to_string(),
+            _ => "Paste".to_string(),
+        };
+        let (copy, paste) = (copy.clone(), paste.clone());
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([
+                GestureDetector::new(Text::new("Copy link")).on_tap(move || {
+                    // Fails only when the window is closing.
+                    let _ = copy.dispatch("https://example.com");
+                }),
+                GestureDetector::new(Text::new(pasted)).on_tap(move || {
+                    let _ = paste.dispatch(());
+                }),
+            ]),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## Images, HTML and files
+
+Large images are encoded and decoded in the background on native systems. Ask
+only for the formats you use.
+
+```rust
+use incular::clipboard;
+use incular::device::DeviceError;
+use incular::prelude::*;
+
+pub async fn copy_greeting() -> Result<(), DeviceError> {
+    // Programs without formatting get the second text.
+    clipboard::write(DataTransfer::html("<b>Hello</b>", "Hello")).await?;
+    Ok(())
+}
+
+pub async fn pasted_image() -> Result<Option<TransferImage>, DeviceError> {
+    let request = TransferReadRequest::format(TransferFormat::Rgba8Image);
+    let pasted = clipboard::read(request).await?;
+    Ok(pasted.image_value().ok().flatten())
+}
+```
+
+`DataTransfer::image` and `DataTransfer::files` make the others, and
+`plain_text_value`, `html_value` and `files_value` read them.
+
+## Changes
+
+```rust
+use incular::clipboard;
+use incular::device::DeviceError;
+
+pub async fn watch() -> Result<(), DeviceError> {
+    let mut changes = clipboard::changes();
+    while changes.try_next().await?.is_some() {
+        println!("the clipboard changed");
+    }
+    Ok(())
+}
+```
+
+## What each system does
+
+| | Text, HTML, images | Files | Changes |
+| --- | --- | --- | --- |
+| Windows | yes | yes | yes |
+| macOS | yes | yes | the app's own at once, others when the user comes back |
+| Linux | yes | yes | on X11; not on Wayland |
+| Android | yes | yes | while the app is in front, others when the user comes back |
+| iOS | yes | yes | the app's own at once, others when the user comes back |
+| Web | yes, on HTTPS pages | no | in Chromium, after the first click |
+
+- **Browsers** may ask the user before a read, or show a small paste button. A
+  refusal is `DeviceError::PermissionDenied`, and a call outside a click handler
+  `NeedsUserGesture`.
+  A read made while the app handles Ctrl/Cmd+V needs no consent: it gets what
+  the user pasted.
+- **iOS** asks before the app reads what another one copied. After a refusal the
+  clipboard reads as empty.
+- **Android** shows a notice at each read, and lets only the app in front read.
+  To others the clipboard is empty. An address that leads to the app's own files
+  is left out, because another app could have put it there to get at them.
+- **Phones** hand files over as copies in the app's temporary storage. Move them
+  if you want to keep them.
+- **Writing** takes one item. Desktop systems keep one of HTML with its text, an
+  image or files; iOS keeps files apart from the rest. The report's `skipped` has
+  what was left out.
+
+An Android app with a manifest of its own needs the provider
+`dev.incular.ClipboardProvider` in it, with the authority
+`${applicationId}.incular.clipboard`, `exported="false"` and
+`grantUriPermissions="true"`, to copy images and files. `cargo incular` adds it
+to the manifest it generates.
+
+## Testing
+
+`clipboard::fake_memory()` puts an empty clipboard in memory in place of the
+system's until its result is dropped. `clipboard::fake` answers with errors.
+
+```rust
+use incular::clipboard;
+
+#[tokio::test]
+async fn copies_text() {
+    let _clipboard = clipboard::fake_memory();
+    clipboard::write_text("hello").await.unwrap();
+    let text = clipboard::read_text().await.unwrap();
+    assert_eq!(text.as_deref(), Some("hello"));
+}
+```
+
+## Formats
 
 [`TransferFormat`](/docs/api/platform/clipboard): `PlainText` / `Html` / `UriList` / `Files` / `Rgba8Image` /
 `Custom(MediaType)`, each with a `media_type()` string.
@@ -23,30 +170,6 @@ fn main() {
     println!("wants html: {}", request.includes(&TransferFormat::Html));
     let ops = TransferOperations::COPY;
     println!("copy: {}", ops.contains(TransferOperation::Copy));
-}
-```
-
-Callbacks reach the clipboard through the application builder's dispatcher,
-which runs a callback on the UI thread after the current event:
-
-```rust
-use incular::prelude::*;
-
-fn copy_button(context: &BuildContext) -> Widget {
-    let ui = context.dispatcher();
-    GestureDetector::new(Text::new("Copy link"))
-        .on_tap(move || {
-            ui.dispatch(|runtime| runtime.set_clipboard_text("https://example.com"));
-        })
-        .into()
-}
-
-fn main() {
-    let app = Application::new(|context| {
-        Directionality::new(TextDirection::Ltr, copy_button(context)).into()
-    })
-    .expect("valid application");
-    incular::run(app).expect("run application");
 }
 ```
 

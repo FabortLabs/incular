@@ -5,7 +5,7 @@ use incular_core::Size;
 use incular_widgets::internal::TextEditingController;
 use incular_widgets::{
     Border, BorderRadius, BoxDecoration, BuildContext, Container, EditableText as RawEditableText,
-    FocusNode, Widget,
+    FieldBinding, FocusNode, Semantics, TextFieldBinding, Widget,
 };
 use std::rc::Rc;
 use typed_builder::TypedBuilder;
@@ -48,6 +48,10 @@ pub struct TextField {
     focus_node: Option<FocusNode>,
     #[builder(default)]
     autofocus: bool,
+    #[builder(default)]
+    obscure_text: bool,
+    #[builder(default, setter(skip))]
+    binding: Option<FieldBinding>,
     #[builder(
         default,
         setter(
@@ -115,6 +119,18 @@ impl TextField {
         Self::builder().controller(controller).build()
     }
 
+    /// Edits a field of a typed form: `TextField::bind(&form.email)`. The
+    /// border marks an error; [`field::Root`](crate::field::Root) around it
+    /// shows the text.
+    #[must_use]
+    pub fn bind(field: impl Into<TextFieldBinding>) -> Self {
+        let field = field.into();
+        let mut input =
+            Self::new(field.controller().clone()).focus_node(field.field().focus_node().clone());
+        input.binding = Some(field.field().clone());
+        input
+    }
+
     /// Sets an explicit logical size. A zero component keeps the natural
     /// intrinsic size for that axis.
     #[must_use]
@@ -163,6 +179,13 @@ impl TextField {
         self
     }
 
+    /// Shows dots instead of the text, for a password.
+    #[must_use]
+    pub fn obscure_text(mut self, obscure: bool) -> Self {
+        self.obscure_text = obscure;
+        self
+    }
+
     #[must_use]
     pub fn on_submit(mut self, on_submit: impl Fn(String) + 'static) -> Self {
         self.on_submit = Some(Rc::new(on_submit));
@@ -177,17 +200,22 @@ impl TextField {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_form(theme, None)
+        self.build_with_form(theme, None, None)
     }
 
     fn build_with_context(&self, context: &BuildContext<'_>, theme: &ControlTheme) -> Widget {
-        self.build_with_form(theme, context.depend_on::<crate::form::FormScope>())
+        self.build_with_form(
+            theme,
+            context.depend_on::<crate::form::FormScope>(),
+            context.depend_on::<crate::field::FieldScope>(),
+        )
     }
 
     fn build_with_form(
         &self,
         theme: &ControlTheme,
         form: Option<crate::form::FormScope>,
+        field: Option<crate::field::FieldScope>,
     ) -> Widget {
         let multiline = self.layout != EditorLayout::SingleLine;
         let bg = self.style.background.unwrap_or(theme.colors.surface);
@@ -200,17 +228,23 @@ impl TextField {
                 theme.density.padding()
             }
         });
-        let border = self
-            .style
-            .border
-            .unwrap_or_else(|| Border::new(theme.input.border_width, theme.colors.border));
+        let error = self.binding.as_ref().and_then(FieldBinding::error_text);
+        let border = self.style.border.unwrap_or_else(|| {
+            let color = if error.is_some() {
+                theme.colors.error
+            } else {
+                theme.colors.border
+            };
+            Border::new(theme.input.border_width, color)
+        });
         let placeholder_color = self
             .style
             .placeholder_color
             .unwrap_or(theme.colors.foreground_muted);
 
-        let effective_enabled =
-            self.enabled && !form.as_ref().is_some_and(|scope| scope.disabled());
+        let effective_enabled = self.enabled
+            && !form.as_ref().is_some_and(|scope| scope.disabled())
+            && !field.as_ref().is_some_and(|field| field.disabled);
         // The editor has no inset of its own (Flutter's `EditableText`);
         // the field keeps its 8 px text inset and 32 px minimum height.
         let mut raw = RawEditableText::new(self.controller.clone())
@@ -227,6 +261,7 @@ impl TextField {
             .enabled(effective_enabled)
             .read_only(self.read_only)
             .autofocus(self.autofocus)
+            .obscure_text(self.obscure_text)
             .paragraph_layout(self.layout == EditorLayout::Paragraphs)
             .context_menu_builder_rc(self.context_menu_builder.clone());
         if let Some(node) = &self.focus_node {
@@ -259,6 +294,11 @@ impl TextField {
         if let Some(callback) = self.on_changed.clone() {
             raw = raw.on_changed(move |text: &str| callback(text.to_owned()));
         }
+        let raw = match (field, error) {
+            (Some(field), _) => field.describe(raw),
+            (None, Some(error)) => Semantics::new(raw).hint(error).invalid(true).into(),
+            (None, None) => raw.into(),
+        };
         let editor: Widget = incular_widgets::ConstrainedBox::new(
             incular_config::Constraints::new(0., f32::INFINITY, FIELD_MIN_HEIGHT, f32::INFINITY),
             raw,
@@ -307,6 +347,8 @@ pub struct TextArea {
     focus_node: Option<FocusNode>,
     #[builder(default)]
     autofocus: bool,
+    #[builder(default, setter(skip))]
+    binding: Option<FieldBinding>,
     #[builder(
         default,
         setter(
@@ -325,6 +367,17 @@ impl TextArea {
     #[must_use]
     pub fn new(controller: TextEditingController) -> Self {
         Self::builder().controller(controller).build()
+    }
+
+    /// Edits a field of a typed form, as
+    /// [`TextField::bind`] does.
+    #[must_use]
+    pub fn bind(field: impl Into<TextFieldBinding>) -> Self {
+        let field = field.into();
+        let mut input =
+            Self::new(field.controller().clone()).focus_node(field.field().focus_node().clone());
+        input.binding = Some(field.field().clone());
+        input
     }
 
     /// Sets an explicit logical size. A zero component keeps the natural
@@ -383,17 +436,22 @@ impl TextArea {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_form(theme, None)
+        self.build_with_form(theme, None, None)
     }
 
     fn build_with_context(&self, context: &BuildContext<'_>, theme: &ControlTheme) -> Widget {
-        self.build_with_form(theme, context.depend_on::<crate::form::FormScope>())
+        self.build_with_form(
+            theme,
+            context.depend_on::<crate::form::FormScope>(),
+            context.depend_on::<crate::field::FieldScope>(),
+        )
     }
 
     fn build_with_form(
         &self,
         theme: &ControlTheme,
         form: Option<crate::form::FormScope>,
+        field: Option<crate::field::FieldScope>,
     ) -> Widget {
         TextField {
             controller: self.controller.clone(),
@@ -404,6 +462,8 @@ impl TextArea {
             read_only: self.read_only,
             focus_node: self.focus_node.clone(),
             autofocus: self.autofocus,
+            obscure_text: false,
+            binding: self.binding.clone(),
             on_submit: None,
             on_changed: self.on_changed.clone(),
             layout: EditorLayout::Multiline,
@@ -411,7 +471,7 @@ impl TextArea {
                 crate::text_context_menu::default_text_context_menu_builder(),
             ),
         }
-        .build_with_form(theme, form)
+        .build_with_form(theme, form, field)
     }
 }
 
@@ -528,17 +588,22 @@ impl DocumentEditor {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_form(theme, None)
+        self.build_with_form(theme, None, None)
     }
 
     fn build_with_context(&self, context: &BuildContext<'_>, theme: &ControlTheme) -> Widget {
-        self.build_with_form(theme, context.depend_on::<crate::form::FormScope>())
+        self.build_with_form(
+            theme,
+            context.depend_on::<crate::form::FormScope>(),
+            context.depend_on::<crate::field::FieldScope>(),
+        )
     }
 
     fn build_with_form(
         &self,
         theme: &ControlTheme,
         form: Option<crate::form::FormScope>,
+        field: Option<crate::field::FieldScope>,
     ) -> Widget {
         TextField {
             controller: self.controller.clone(),
@@ -549,6 +614,8 @@ impl DocumentEditor {
             read_only: self.read_only,
             focus_node: self.focus_node.clone(),
             autofocus: self.autofocus,
+            obscure_text: false,
+            binding: None,
             on_submit: None,
             on_changed: self.on_changed.clone(),
             layout: EditorLayout::Paragraphs,
@@ -556,7 +623,7 @@ impl DocumentEditor {
                 crate::text_context_menu::default_text_context_menu_builder(),
             ),
         }
-        .build_with_form(theme, form)
+        .build_with_form(theme, form, field)
     }
 }
 

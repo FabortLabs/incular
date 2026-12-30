@@ -6,7 +6,7 @@
 //! currently accepted route. The router owns its subscriptions, restoration
 //! snapshot, reporting policy, and back transaction.
 
-use super::Widget;
+use super::{Widget, link_routes::LinkedRouter};
 use crate::back_gesture::{
     BackGestureObserver, BackGestureObserverRegistration, add_shared_back_gesture_observer,
 };
@@ -268,6 +268,12 @@ pub trait RouteInformationProvider: 'static {
     /// Returns the current platform route.
     fn value(&self) -> RouteInformation;
 
+    /// Whether the platform chose [`Self::value`], as a link or an address
+    /// does. A plain start is at `/` because no route was named.
+    fn names_route(&self) -> bool {
+        self.value() != RouteInformation::default()
+    }
+
     /// Whether an incoming platform message should be claimed. Explicit
     /// platform-history providers opt in only while they have listeners.
     fn accepts_platform_updates(&self) -> bool {
@@ -351,6 +357,12 @@ impl MemoryRouteInformationProvider {
         for listener in listeners {
             listener(value.clone());
         }
+    }
+
+    /// Takes a route the router chose, without a word to the listeners or an
+    /// entry in [`Self::reports`].
+    pub(super) fn accept(&self, value: RouteInformation) {
+        self.state.borrow_mut().value = value;
     }
 
     /// Convenience alias matching the platform provider vocabulary.
@@ -619,6 +631,16 @@ impl RouteInformationParser<String> for StringRouteInformationParser {
 /// A subscription that keeps one delegate listener alive.
 pub struct RouterDelegateSubscription {
     _listener: Option<RouterDelegateListener>,
+}
+
+impl RouterDelegateSubscription {
+    /// Keeps `listener`, of which the delegate holds a [`Weak`], alive.
+    #[must_use]
+    pub fn new(listener: RouterDelegateListener) -> Self {
+        Self {
+            _listener: Some(listener),
+        }
+    }
 }
 
 impl fmt::Debug for RouterDelegateSubscription {
@@ -1767,6 +1789,11 @@ struct RouterRuntime<T: 'static> {
     /// its window closes; foreign tags are left for their owner.
     pending_delegate: Option<(u64, RouteInformation)>,
     subscriptions: Vec<SubscriptionKeepAlive>,
+    /// Without a provider there is no parser for a link either.
+    _linked: Option<Rc<LinkedRouter>>,
+    /// A link from before this router names its first route, which then goes
+    /// before the saved one.
+    opened_by_link: bool,
 }
 
 /// Restores the previously open operation when an application ends.  The
@@ -1859,6 +1886,8 @@ impl<T: 'static> RouterRuntime<T> {
                 open_operation: None,
                 pending_delegate: None,
                 subscriptions: Vec::new(),
+                _linked: None,
+                opened_by_link: false,
             })
         });
 
@@ -1866,6 +1895,8 @@ impl<T: 'static> RouterRuntime<T> {
         // Release the borrow before `subscribe`: the provider is application
         // code and may report its current route synchronously.
         let provider = runtime.borrow().provider.clone();
+        // Before it reads the first route, which a link may name.
+        let linked = provider.clone().map(LinkedRouter::register);
         let provider_subscription = provider.map(|provider| {
             let weak_runtime = weak_runtime.clone();
             provider.subscribe(Rc::new(move |information| {
@@ -1902,6 +1933,10 @@ impl<T: 'static> RouterRuntime<T> {
 
         {
             let mut state = runtime.borrow_mut();
+            if let Some((router, opened_by_link)) = linked {
+                state._linked = Some(router);
+                state.opened_by_link = opened_by_link;
+            }
             if let Some(subscription) = provider_subscription {
                 state
                     .subscriptions
@@ -2034,9 +2069,14 @@ impl<T: 'static> RouterRuntime<T> {
     }
 
     fn initialize(runtime: &Rc<RefCell<Self>>) {
-        let restoration = runtime.borrow().restoration.clone();
+        let (restoration, opened_by_link) = {
+            let mut state = runtime.borrow_mut();
+            let opened_by_link = std::mem::take(&mut state.opened_by_link);
+            (state.restoration.clone(), opened_by_link)
+        };
 
-        if let Some(restoration) = restoration
+        if !opened_by_link
+            && let Some(restoration) = restoration
             && let Some(value) = restoration.scope.get_json(&restoration.key)
         {
             match RouteInformation::from_json(&value) {

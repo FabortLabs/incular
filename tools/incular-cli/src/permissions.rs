@@ -295,6 +295,8 @@ impl Permissions {
         }
         if self.notifications.is_some() {
             declare("POST_NOTIFICATIONS", None);
+            // Those to show later are forgotten when the device restarts.
+            declare("RECEIVE_BOOT_COMPLETED", None);
         }
         if let Some(bluetooth) = &self.bluetooth {
             declare("BLUETOOTH_SCAN", None);
