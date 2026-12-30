@@ -229,6 +229,30 @@ fn agents_guide_names_real_commands() {
 }
 
 #[test]
+fn a_checkout_is_named_by_a_path_cargo_takes() {
+    let checkout = tempfile::tempdir().unwrap();
+    let template = TemplateArgs {
+        incular_path: Some(checkout.path().to_owned()),
+        ..TemplateArgs::default()
+    };
+    let app = NewApp::with_package("demo".to_owned(), &template).unwrap();
+    let (_, manifest) = &app.files().unwrap()[0];
+    let manifest: toml::Table = toml::from_str(manifest).unwrap();
+    let path = manifest["dependencies"]["incular"]["path"]
+        .as_str()
+        .unwrap();
+    assert!(std::path::Path::new(path).is_absolute(), "{path}");
+    // What `canonicalize` puts before every path on Windows.
+    assert!(!path.starts_with("//?/"), "{path}");
+
+    let missing = TemplateArgs {
+        incular_path: Some(checkout.path().join("missing")),
+        ..TemplateArgs::default()
+    };
+    NewApp::with_package("demo".to_owned(), &missing).unwrap_err();
+}
+
+#[test]
 fn new_rejects_bad_names_and_ids() {
     let args = |path: &str, id: Option<&str>| NewArgs {
         path: PathBuf::from(path),

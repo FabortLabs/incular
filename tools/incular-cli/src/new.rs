@@ -63,7 +63,11 @@ impl NewApp {
             .incular_path
             .as_deref()
             .map(|path| {
-                std::fs::canonicalize(path)
+                // Not `canonicalize`: Cargo takes none of the `\\?\` paths that
+                // it makes on Windows.
+                std::path::absolute(path)
+                    .ok()
+                    .filter(|path| path.is_dir())
                     .with_context(|| format!("cannot find Incular checkout {}", path.display()))
             })
             .transpose()?;
