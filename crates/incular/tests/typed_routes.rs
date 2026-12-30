@@ -377,7 +377,7 @@ fn a_changed_query_keeps_the_page() {
             builds.borrow_mut().push(route.to_path());
             let page = Widget::from(SizedBox::expand());
             match route {
-                AppRoute::Note { id, .. } => page.with_key(format!("note {id}")),
+                AppRoute::Note { id, .. } => page.with_key(format!("note {id}").as_str()),
                 _ => page,
             }
         }

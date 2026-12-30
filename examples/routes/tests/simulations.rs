@@ -3,7 +3,7 @@ use incular::testing::Simulation;
 
 pub const SCENARIO: ExampleScenario = ExampleScenario::new(
     "routes",
-    &["Notes", "Travel", "Oldest first", "Back", "Broken link"],
+    &["Notes", "Oldest first", "Travel", "Back", "Broken link"],
     &[(24., 24.), (400., 160.)],
     None,
     None,
