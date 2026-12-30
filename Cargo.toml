@@ -64,6 +64,7 @@ incular-config = { path = "crates/incular-config", version = "0.1.6" }
 incular-controls = { path = "crates/incular-controls", version = "0.1.6" }
 incular-gestures = { path = "crates/incular-gestures", version = "0.1.6" }
 incular-layout = { path = "crates/incular-layout", version = "0.1.6" }
+incular-macros = { path = "crates/incular-macros", version = "0.1.6" }
 incular-navigation = { path = "crates/incular-navigation", version = "0.1.6" }
 incular-scroll = { path = "crates/incular-scroll", version = "0.1.6" }
 incular-material-icons = { path = "crates/incular-material-icons", version = "0.1.6" }
@@ -200,7 +201,9 @@ icu_decimal = { version = "2.2.0", features = ["compiled_data"] }
 icu_datetime = { version = "2.2.0", features = ["compiled_data"] }
 icu_plurals = { version = "2.2.0", features = ["compiled_data"] }
 icu_properties = { version = "2.2.0", features = ["compiled_data"] }
-icu_segmenter = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
+# `incular-segmenter` names data markers from `icu_segmenter::provider`, which
+# ICU may rename in any minor release; 2.4 did. Raise the cap with that code.
+icu_segmenter = { version = ">=2.2.0, <2.4", default-features = false, features = ["compiled_data"] }
 keyboard-types = "0.8.3"
 sys-locale = "0.3.2"
 crash-handler = "0.8.1"
