@@ -84,6 +84,8 @@ mod gradient_tiling;
 mod list_culling;
 #[path = "path_boolean.rs"]
 mod path_boolean;
+#[path = "path_data.rs"]
+mod path_data;
 #[path = "path_shapes.rs"]
 mod path_shapes;
 #[path = "prefetch_pictures.rs"]
