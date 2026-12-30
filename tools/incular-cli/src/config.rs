@@ -16,6 +16,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod build_version;
+
 /// The configuration file's name.
 pub const FILE_NAME: &str = "Incular.toml";
 /// The oldest Android API level the Incular shell runs on (Android 8.0).
