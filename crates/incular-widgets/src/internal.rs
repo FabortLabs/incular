@@ -141,18 +141,19 @@ pub use crate::tree::{
     ActionId, AnimationRetargetBridge, Blend, Blur, BlurController, BoxFit, BuildContext,
     ButtonInk, ButtonSpec, ButtonState, ColorFilterController, ColorFiltered, DecoratedBox,
     Diagnostics, DropShadow, DropShadowController, EditableText, Effects, Element, ElementAddress,
-    ElementId, ExplicitSemantics, FadeTransition, FrameDelegate, FrameGeometry, FrameTick,
-    GeneratedChildIdentity, GlobalKey, Icon, Image, ImageFit, ImageRepeat, InheritedScopeValue,
-    InvariantCategory, InvariantViolation, Key, MAX_ANIMATION_TIME_SCALE, OpacityController,
-    PathView, PointerHitTest, RenderKind, RotationController, ScaleController, ScrollView,
-    ScrollbarDragDiagnostics, SlideTransition, SliverPaddingHit, SliverViewportDiagnostics, Text,
-    TextFieldInputSnapshot, TextFieldSpec, TextInputActionHint, TextInputTypeHint, Transform,
-    Transition, TranslationController, TreeError, Widget, WidgetTree, image_fit_rects,
-    image_repeat_destinations, render_kind,
+    ElementId, ExplicitSemantics, FadeTransition, GeneratedChildIdentity, GlobalKey, Icon, Image,
+    ImageFit, ImageRepeat, InheritedScopeValue, InvariantCategory, InvariantViolation, Key,
+    MAX_ANIMATION_TIME_SCALE, OpacityController, PathView, PointerHitTest, RenderKind,
+    RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics, SlideTransition,
+    SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot, TextFieldSpec,
+    TextInputActionHint, TextInputTypeHint, Transform, Transition, TranslationController,
+    TreeError, Widget, WidgetTree, building_element, image_fit_rects, image_repeat_destinations,
+    render_kind,
 };
 pub use crate::tree::{
     DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,
 };
+pub use crate::tree::{FrameDelegate, FrameGeometry, FrameTick};
 #[cfg(feature = "devtools")]
 pub use crate::tree::{InvalidationCause, LayoutHistoryRecord};
 pub use crate::utilities::HostPerformanceOverlay;
