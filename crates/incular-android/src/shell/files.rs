@@ -12,18 +12,25 @@ use incular_platform::{
 };
 use jni::{
     Env, jni_sig, jni_str,
-    objects::{JClass, JObject, JString, JValue},
+    objects::{Global, JClass, JObject, JString, JValue},
     signature::MethodSignature,
     strings::JNIStr,
 };
 use std::{
     fs::File,
-    os::fd::{FromRawFd as _, OwnedFd},
-    sync::Arc,
+    io::{self, Read},
+    os::fd::BorrowedFd,
+    path::PathBuf,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// Between the values of a list, as in `Files.kt`.
 const SEPARATOR: char = '\0';
+
+static CACHE: OnceLock<PathBuf> = OnceLock::new();
 
 /// The app's folder for what it can make again. The one for its data comes with
 /// the start of the activity.
@@ -49,7 +56,11 @@ pub(super) fn set_cache_root() {
         string(env, path)
     });
     match root {
-        Ok(Some(root)) => _ = incular_platform::set_application_cache_root(root.into()),
+        Ok(Some(root)) => {
+            let root = PathBuf::from(root);
+            let _ = CACHE.set(root.clone());
+            let _ = incular_platform::set_application_cache_root(root);
+        }
         _ => eprintln!("Incular: cannot read the app's cache directory"),
     }
 }
@@ -180,7 +191,7 @@ fn save(file: FileHandle, reply: DeviceReply<Option<FileHandle>>) {
             return Ok(None);
         };
         spawn_blocking(move || {
-            file.copy_to(&mut open_document(&address, "wt")?)?;
+            write_document(&address, &file)?;
             document(address).map(Some)
         })
         .await
@@ -201,24 +212,140 @@ fn document(address: String) -> Result<FileHandle, DeviceError> {
     Ok(FileHandle::from_opener(
         name,
         size.parse().ok(),
-        move || open_document(&address, "r"),
+        move || open_reader(&address),
     ))
 }
 
-fn open_document(address: &str, mode: &str) -> Result<File, DeviceError> {
-    let descriptor = with_env(|env| {
-        let arguments = Arguments::new(env, &[address, mode])?;
-        let class = files_class(env)?;
-        env.call_static_method(
-            class,
-            jni_str!("openDescriptor"),
-            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)I"),
-            &arguments.values(),
-        )?
-        .i()
+fn open_reader(address: &str) -> Result<Box<dyn Read + Send>, DeviceError> {
+    Ok(Box::new(Document::open(address, "r")?))
+}
+
+/// Replaces what is in a document.
+fn write_document(address: &str, file: &FileHandle) -> Result<(), DeviceError> {
+    // It may be a handle of this very document, or one that no longer opens,
+    // so have all of it before the document is emptied.
+    let copy = match file.bytes() {
+        Some(_) => None,
+        None => Some(copy_to_cache(file)?),
+    };
+    let mut target = Document::open(address, "wt")?;
+    match copy.as_ref().unwrap_or(file).copy_to(&mut target.file) {
+        Ok(()) => target.close(jni_str!("finish")),
+        Err(error) => {
+            let _ = target.close(jni_str!("fail"));
+            Err(error)
+        }
+    }
+}
+
+/// A copy that is removed with its handle.
+fn copy_to_cache(file: &FileHandle) -> Result<FileHandle, DeviceError> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Temporary(PathBuf);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    let folder = CACHE.get().ok_or(DeviceError::Unavailable)?;
+    let path = folder.join(format!(
+        "incular-files-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temporary = Temporary(path);
+    let mut target = File::create(&temporary.0).map_err(|error| DeviceError::Platform {
+        code: error.raw_os_error().unwrap_or(0).into(),
+        message: error.to_string(),
     })?;
-    // SAFETY: Kotlin detached the open descriptor for its caller to close.
-    Ok(unsafe { OwnedFd::from_raw_fd(descriptor) }.into())
+    file.copy_to(&mut target)?;
+    Ok(FileHandle::from_path(&temporary.0).with_guard(temporary))
+}
+
+/// An open document. Java's object tells the app it belongs to when it is
+/// closed, and how; `file` is a duplicate of its descriptor.
+struct Document {
+    file: File,
+    java: Option<Global<JObject<'static>>>,
+}
+
+impl Document {
+    fn open(address: &str, mode: &str) -> Result<Self, DeviceError> {
+        with_env(|env| {
+            let arguments = Arguments::new(env, &[address, mode])?;
+            let java = call(
+                env,
+                jni_str!("open"),
+                jni_sig!(
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;"
+                ),
+                &arguments.values(),
+            )?;
+            let descriptor = env
+                .call_method(&java, jni_str!("getFd"), jni_sig!("()I"), &[])?
+                .i()?;
+            // SAFETY: `java` keeps the descriptor open meanwhile.
+            let descriptor = unsafe { BorrowedFd::borrow_raw(descriptor) };
+            let java = Some(env.new_global_ref(&java)?);
+            Ok(descriptor
+                .try_clone_to_owned()
+                .map(|file| Self {
+                    file: file.into(),
+                    java,
+                })
+                .map_err(|error| DeviceError::Platform {
+                    code: error.raw_os_error().unwrap_or(0).into(),
+                    message: error.to_string(),
+                }))
+        })?
+    }
+
+    /// Calls `check`, `finish` or `fail` of `Files`.
+    fn tell(java: &Global<JObject<'static>>, method: &JNIStr) -> Result<(), DeviceError> {
+        with_env(|env| {
+            let class = files_class(env)?;
+            env.call_static_method(
+                class,
+                method,
+                jni_sig!("(Landroid/os/ParcelFileDescriptor;)V"),
+                &[JValue::Object(java.as_obj())],
+            )?
+            .v()
+        })
+    }
+
+    fn close(mut self, method: &JNIStr) -> Result<(), DeviceError> {
+        match self.java.take() {
+            Some(java) => Self::tell(&java, method),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Read for Document {
+    /// A download that broke off ends like a complete one, so this asks.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.file.read(buffer)?;
+        if count == 0
+            && !buffer.is_empty()
+            && let Some(java) = &self.java
+        {
+            Self::tell(java, jni_str!("check"))
+                .map_err(|error| io::Error::other(error.to_string()))?;
+        }
+        Ok(count)
+    }
+}
+
+impl Drop for Document {
+    fn drop(&mut self) {
+        if let Some(java) = self.java.take() {
+            // For a reader. A writer has said how it went.
+            let _ = Self::tell(&java, jni_str!("finish"));
+        }
+    }
 }
 
 fn folder(tree: String) -> Result<FolderHandle, DeviceError> {
@@ -245,7 +372,7 @@ fn answer_in_tree(tree: Arc<str>, request: FolderRequest) {
             let Some(address) = find(tree, path)? else {
                 return Ok(None);
             };
-            let file = FileHandle::from_opener(path, None, move || open_document(&address, "r"));
+            let file = FileHandle::from_opener(path, None, move || open_reader(&address));
             let mut bytes = Vec::new();
             file.copy_to(&mut bytes)?;
             Ok(Some(bytes))
@@ -262,7 +389,7 @@ fn answer_in_tree(tree: Arc<str>, request: FolderRequest) {
                 &[tree, path],
             )?
             .ok_or(DeviceError::Unavailable)?;
-                file.copy_to(&mut open_document(&address, "wt")?)
+                write_document(&address, &file)
             })
         }
         FolderRequest::List { path, reply } => in_turn(tree, path, reply, |tree, path| {
@@ -286,19 +413,24 @@ fn answer_in_tree(tree: Arc<str>, request: FolderRequest) {
             entries.sort();
             Ok(entries)
         }),
-        FolderRequest::Remove { path, reply } => in_turn(tree, path, reply, |tree, path| {
-            with_env(|env| {
-                let arguments = Arguments::new(env, &[tree, path])?;
-                let class = files_class(env)?;
-                env.call_static_method(
-                    class,
-                    jni_str!("removeFromTree"),
-                    jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
-                    &arguments.values(),
-                )?
-                .v()
+        FolderRequest::Remove { path, reply } => {
+            let turn = Turn::take_folder(turn_key(&tree, &path));
+            run_in(turn, tree, path, reply, |tree, path| {
+                with_env(|env| {
+                    let arguments = Arguments::new(env, &[tree, path])?;
+                    let class = files_class(env)?;
+                    env.call_static_method(
+                        class,
+                        jni_str!("removeFromTree"),
+                        jni_sig!(
+                            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"
+                        ),
+                        &arguments.values(),
+                    )?
+                    .v()
+                })
             })
-        }),
+        }
     }
 }
 
@@ -309,7 +441,21 @@ fn in_turn<T: Send + 'static>(
     reply: DeviceReply<T>,
     work: impl FnOnce(&str, &str) -> Result<T, DeviceError> + Send + 'static,
 ) {
-    let mut turn = Turn::take(format!("{tree}\n{path}"));
+    let turn = Turn::take(turn_key(&tree, &path));
+    run_in(turn, tree, path, reply, work);
+}
+
+fn turn_key(tree: &str, path: &str) -> String {
+    format!("{tree}\n{path}")
+}
+
+fn run_in<T: Send + 'static>(
+    mut turn: Turn,
+    tree: Arc<str>,
+    path: String,
+    reply: DeviceReply<T>,
+    work: impl FnOnce(&str, &str) -> Result<T, DeviceError> + Send + 'static,
+) {
     answer(reply, async move {
         turn.ready().await;
         let result = spawn_blocking(move || work(&tree, &path)).await;

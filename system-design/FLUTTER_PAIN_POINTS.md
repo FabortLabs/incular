@@ -11,8 +11,9 @@ is a recommendation: impact first, then how well it fits what exists.
    dozen competing packages. Incular has `#[derive(Store)]`, which gives every
    field of a struct its own signal, `store.provide(child)` to pass one down and
    `Store::<T>::of(context)` to find it. A change to one field rebuilds only its
-   readers. Still missing: nested and generic stores, field names in DevTools,
-   and memos cached in nested builders (`INCULAR-GAPS.md`).
+   readers, and a store can be a field of another. Still missing: generic
+   stores, field names in DevTools, and memos cached in nested builders
+   (`INCULAR-GAPS.md`).
 2. **Server data.** Every Flutter app rebuilds caching, retries, refresh and
    "loading, error, data" by hand or with a package. **Built:** `Query`, a key
    and an async loader with a policy, and `QueryCache`, which shares results,

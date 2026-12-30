@@ -35,12 +35,30 @@ const FORMATS: TransferFormatCapabilities = TransferFormatCapabilities {
 pub(super) struct AndroidClipboard;
 
 /// Lets `incular_platform::clipboard` use the clipboard in the background.
+/// On the UI thread.
 pub(super) fn install() {
+    if let Err(error) = prepare() {
+        eprintln!("Incular: cannot prepare the clipboard: {error}");
+    }
     install_blocking_host(BlockingClipboard {
         capabilities: Capabilities::new(FORMATS),
         open: || Box::new(AndroidClipboard),
         watch: Some(watch),
     });
+}
+
+/// Before Android 9 the clipboard's worker could not be the first to ask for it.
+fn prepare() -> Result<(), DeviceError> {
+    with_env(|env| {
+        let (class, context) = system_clipboard(env)?;
+        env.call_static_method(
+            class,
+            jni_str!("prepare"),
+            jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::Object(&context)],
+        )?;
+        Ok(())
+    })
 }
 
 /// Android tells only the app in front. Kotlin finds out what it missed when it

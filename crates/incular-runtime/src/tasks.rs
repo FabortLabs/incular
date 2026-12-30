@@ -456,11 +456,28 @@ impl RuntimeSpawner {
         F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
+        self.spawn_or_discard_in(scope, future, complete, || {})
+    }
+
+    /// [`Self::spawn_into_in`] that calls `discard` in place of `complete`
+    /// once the work was cancelled, on its own or with its scope. `discard`
+    /// can run while the scheduler is in use, so it must not spawn.
+    pub(crate) fn spawn_or_discard_in<F, T>(
+        &self,
+        scope: &TaskScope,
+        future: F,
+        complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
+        discard: impl FnOnce() + 'static,
+    ) -> TaskHandle
+    where
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
+        T: Send + 'static,
+    {
         self.scheduler
             .upgrade()
             .expect("runtime spawner outlived runtime")
             .borrow_mut()
-            .spawn_into(scope, future, complete)
+            .spawn_into(scope, future, complete, discard)
     }
 
     /// Submits work to Tokio's blocking facility. A cancellation after work
@@ -532,6 +549,13 @@ impl UiDispatcher {
             callback: Box::new(callback),
         });
     }
+
+    /// Starts Tokio on the UI thread, if it does not run yet, and passes it on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_tokio(&self, callback: impl FnOnce(TokioHandle) + Send + 'static) {
+        self.bridge
+            .enqueue(RuntimeMessage::StartTokio(Box::new(callback)));
+    }
 }
 
 pub(crate) type UiCallback = Box<dyn FnOnce(&mut Runtime) + Send>;
@@ -544,6 +568,9 @@ enum RuntimeMessage {
         window_id: Option<WindowId>,
         callback: UiCallback,
     },
+    /// For the runtime itself, so it does not need an open window.
+    #[cfg(not(target_arch = "wasm32"))]
+    StartTokio(Box<dyn FnOnce(TokioHandle) + Send>),
 }
 
 struct RuntimeBridge {
@@ -751,6 +778,7 @@ impl TaskScheduler {
         scope: &TaskScope,
         future: F,
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
+        discard: impl FnOnce() + 'static,
     ) -> TaskHandle
     where
         F: std::future::Future<Output = T> + MaybeSend + 'static,
@@ -768,7 +796,7 @@ impl TaskScheduler {
                     failure
                 }
             },
-            || {},
+            discard,
         )
     }
 
@@ -916,6 +944,8 @@ impl TaskScheduler {
                         work.push(UiWork::Task(pending));
                     }
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                RuntimeMessage::StartTokio(callback) => callback(self.tokio_handle()),
             }
         }
         if processed == DEFAULT_UI_MESSAGE_BUDGET && self.bridge.queued.load(Ordering::Acquire) > 0

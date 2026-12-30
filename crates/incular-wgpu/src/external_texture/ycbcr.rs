@@ -99,6 +99,9 @@ pub(super) struct Format {
     /// The driver's number for it, or zero.
     pub(super) external: u64,
     pub(super) chroma_offsets: [vk::ChromaLocation; 2],
+    /// Where red, green, blue and alpha come from: some drivers name a format
+    /// with U and V the other way round.
+    pub(super) components: [vk::ComponentSwizzle; 4],
 }
 
 /// An image to read, with memory of its own. Destroyed with this value.
@@ -128,8 +131,26 @@ impl Drop for Source {
 pub(super) struct Converter {
     /// One for each format seen, which is one for a camera.
     pipelines: Vec<Arc<Pipelines>>,
-    targets: Vec<GpuTexture>,
+    targets: Vec<Target>,
+    /// Counts the frames converted.
+    now: u64,
 }
+
+struct Target {
+    texture: GpuTexture,
+    /// [`Converter::now`] when it was last written.
+    used: u64,
+}
+
+impl Target {
+    fn is_free(&self) -> bool {
+        Arc::strong_count(&self.texture.shared) == 1
+    }
+}
+
+/// Frames converted until a free target that fits none of them goes. Two
+/// cameras or videos of different sizes both keep theirs, whatever their rates.
+const KEPT_FOR: u64 = 32;
 
 impl std::fmt::Debug for Converter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -212,14 +233,17 @@ impl Converter {
         size: PhysicalSize,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<GpuTexture, GpuTextureError> {
-        // Another size means another camera or video.
-        self.targets.retain(|target| target.size() == size);
+        self.now += 1;
+        let now = self.now;
+        self.targets
+            .retain(|target| now - target.used <= KEPT_FOR || !target.is_free());
         if let Some(free) = self
             .targets
-            .iter()
-            .find(|target| Arc::strong_count(&target.shared) == 1)
+            .iter_mut()
+            .find(|target| target.texture.size() == size && target.is_free())
         {
-            return Ok(free.clone());
+            free.used = now;
+            return Ok(free.texture.clone());
         }
         let target = gpu.checked(|| {
             let planes = YuvLayout::Nv12.textures(size).map(|plane| {
@@ -251,9 +275,12 @@ impl Converter {
                 });
                 plane
             });
-            Ok(gpu.wrap(planes.collect(), Some(YuvLayout::Nv12), size))
+            gpu.wrap(planes.collect(), Some(YuvLayout::Nv12), size)
         })?;
-        self.targets.push(target.clone());
+        self.targets.push(Target {
+            texture: target.clone(),
+            used: now,
+        });
         Ok(target)
     }
 }
@@ -308,6 +335,9 @@ impl Pipelines {
             .chroma_filter(vk::Filter::NEAREST);
         if self.format.external != 0 {
             conversion = conversion.push_next(&mut external);
+        } else {
+            let [r, g, b, a] = self.format.components;
+            conversion = conversion.components(vk::ComponentMapping { r, g, b, a });
         }
         // SAFETY: the caller's promise covers this function.
         unsafe {

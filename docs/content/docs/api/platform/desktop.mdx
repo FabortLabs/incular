@@ -14,7 +14,7 @@ Android and iOS have shells of their own behind `mobile`; both are experimental.
 | Clipboard/Drag | [`ClipboardCapabilities`](/docs/api/platform/desktop), [`DataTransfer`](/docs/api/platform/desktop), [`ExternalDragEvent`](/docs/api/platform/desktop) |
 | Text input | [`TextInputConfiguration`](/docs/api/platform/desktop), `TextInputState`, `TextInputAction` |
 | Files | [`FileDialogCapabilities`](/docs/api/platform/desktop), [`FileDialogOptions`](/docs/api/platform/desktop) |
-| Shortcuts/Notify | [`GlobalShortcutChord`](/docs/api/platform/desktop), [`NotificationAction`](/docs/api/platform/desktop), [`TrayItemPresentation`](/docs/api/platform/desktop) |
+| Shortcuts/Tray | [`GlobalShortcutChord`](/docs/api/platform/desktop), [`TrayItemPresentation`](/docs/api/platform/desktop) |
 | Input events | [`InputEvent`](/docs/api/platform/desktop), [`KeyboardEvent`](/docs/api/input/keyboard), [`PointerPhase`](/docs/api/platform/desktop), [`TrackpadGesture`](/docs/api/input/gesture-detector), [`ImeEvent`](/docs/api/platform/desktop) |
 
 ## Queries
@@ -42,7 +42,8 @@ these, so they are left out there.
 Clipboard, external drag, text input, file dialogs, shortcuts, notifications,
 and the full input-event vocabulary each have a dedicated page: file dialogs
 ([`File Dialogs`](/docs/api/platform/file-dialogs)), transfers
-([`Clipboard`](/docs/api/platform/clipboard)), IME
+([`Clipboard`](/docs/api/platform/clipboard)),
+[`Notifications`](/docs/api/platform/notifications), IME
 ([`Text Input`](/docs/api/platform/text-input)), shortcuts and tray
 ([`Shortcuts & Tray`](/docs/api/platform/shortcuts-tray)), and keyboard/pointer
 details below.
@@ -60,9 +61,8 @@ External drags arrive as `ExternalDragEvent { phase, … }` with an
 `ExternalDragResponse` decision.
 
 Linux uses the XDG FileChooser portal; Windows/macOS use native dialogs.
-On Linux, tray icons and notifications come from the `linux-tray` and
-`linux-notifications` features, which `desktop` turns on; with
-`desktop-minimal` their capabilities report unsupported.
+On Linux, tray icons come from the `linux-tray` feature, which `desktop` turns
+on; with `desktop-minimal` their capability reports unsupported.
 `incular-wgpu` owns surfaces and command execution. App code stays on
 `incular::rendering`, and shows its own GPU textures through
 [`Texture`](/docs/api/content/texture).

@@ -73,8 +73,13 @@ The newer visual integration galleries are:
 - `external_texture` — a wgpu render pass on the renderer's own device, and YUV
   frames from CPU memory, shown by `Texture` widgets that can be frozen. It turns on `dx12`, so that the
   Windows renderer uses wgpu.
+- `camera` — the device's camera on every system: preview, photos, zoom and the
+  light. It asks for the camera when it is turned on.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
+- `notifications` — a tea timer whose notification comes now or in ten seconds,
+  with a button, on every system. Run it with `cargo incular run`: macOS shows
+  notifications only of an app bundle.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.

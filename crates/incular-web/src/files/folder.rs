@@ -28,7 +28,8 @@ impl Root {
     fn key(&self, path: &str) -> String {
         match self {
             Self::Site([app, kind]) => format!("{app}/{kind}/{path}"),
-            Self::Picked(_, id) => format!("{id}:{path}"),
+            // No app's ID has a colon.
+            Self::Picked(_, id) => format!(":{id}/{path}"),
         }
     }
 
@@ -75,7 +76,12 @@ pub(super) fn answer(root: Root, request: FolderRequest) {
         | FolderRequest::List { path, .. }
         | FolderRequest::Remove { path, .. } => path.clone(),
     };
-    let mut turn = Turn::take(root.key(&path));
+    let key = root.key(&path);
+    let mut turn = if matches!(request, FolderRequest::Remove { .. }) {
+        Turn::take_folder(key)
+    } else {
+        Turn::take(key)
+    };
     spawn_local(async move {
         turn.ready().await;
         match request {

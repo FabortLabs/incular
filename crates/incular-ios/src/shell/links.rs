@@ -6,7 +6,7 @@ use block2::RcBlock;
 use incular_platform::{
     CapabilitySupport,
     device::{DeviceError, DeviceReply, post_to_ui_thread},
-    links::{Capabilities, Url, install_host},
+    links::{Capabilities, Url, install_host, to_rfc3986},
 };
 use objc2::{rc::Retained, runtime::Bool};
 use objc2_foundation::{
@@ -19,7 +19,7 @@ use std::cell::Cell;
 pub(super) fn install() {
     let supported = CapabilitySupport::Supported;
     install_host(Capabilities::new(supported, supported), |url, reply| {
-        post_to_ui_thread(move || open(&NSString::from_str(url.as_str()), reply));
+        post_to_ui_thread(move || open(&NSString::from_str(&to_rfc3986(&url)), reply));
     });
 }
 

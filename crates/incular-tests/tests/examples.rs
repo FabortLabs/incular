@@ -9,6 +9,8 @@ mod async_runtime;
 mod audio;
 #[path = "../../../examples/base_ui_controls/tests/example_tests.rs"]
 mod base_ui_controls;
+#[path = "../../../examples/camera/tests/example_tests.rs"]
+mod camera;
 #[path = "../../../examples/canvas_layers/tests/example_tests.rs"]
 mod canvas_layers;
 #[path = "../../../examples/color_effects/tests/example_tests.rs"]
@@ -53,6 +55,8 @@ mod material_workbench;
 mod multi_window;
 #[path = "../../../examples/navigation_showcase/tests/example_tests.rs"]
 mod navigation_showcase;
+#[path = "../../../examples/notifications/tests/example_tests.rs"]
+mod notifications;
 #[path = "../../../examples/opacity/tests/example_tests.rs"]
 mod opacity;
 #[path = "../../../examples/painting/tests/example_tests.rs"]

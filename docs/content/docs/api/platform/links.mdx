@@ -49,8 +49,9 @@ are `Unsupported`, because the system could run them.
 ## Following links into the app
 
 An app with a [`Router`](/docs/api/application/router) needs no code for it. The
-outermost router goes to the link's route, and if a link started the app, that is
-the first route:
+outermost router goes to the link's route. A link that starts the app comes right
+after the router's first or saved route, so a delegate that adds pages has that
+one below:
 
 | Link | Route |
 | --- | --- |
@@ -123,7 +124,8 @@ schemes other than `https` start other apps.
 - **Browsers** open web addresses in a new tab.
 
 Windows and Linux start a new process for each link. It hands the link to the
-app that already runs, whose window comes to the front, and ends. Starting the
+app that already runs, whose window comes to the front, and ends. Wayland lets no
+app come to the front by itself, so there the desktop may only mark the window. Starting the
 app without a link still opens another copy, unless the app has a
 `SingleInstancePolicy`. For this, `cargo incular` tells the app its schemes while
 it builds it. With plain `cargo`, set `INCULAR_LINKS="<app id> <scheme> <scheme>"`

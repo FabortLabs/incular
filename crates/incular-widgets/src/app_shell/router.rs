@@ -1768,7 +1768,8 @@ struct RouterRuntime<T: 'static> {
     subscriptions: Vec<SubscriptionKeepAlive>,
     /// Without a provider there is no parser for a link either.
     _linked: Option<Rc<LinkedRouter>>,
-    /// A link names the first route, which then goes before the saved one.
+    /// A link from before this router names its first route, which then goes
+    /// before the saved one.
     opened_by_link: bool,
 }
 

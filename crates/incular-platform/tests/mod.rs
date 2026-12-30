@@ -110,6 +110,8 @@ mod flutter350_undo_channel;
 mod flutter350_window_positioner;
 #[path = "links.rs"]
 mod links;
+#[path = "notifications.rs"]
+mod notifications;
 #[path = "permissions.rs"]
 mod permissions;
 #[path = "platform.rs"]

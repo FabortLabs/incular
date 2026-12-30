@@ -8071,9 +8071,10 @@ impl Runtime {
         let editor_toolbar_hidden_before_layout = self.sync_editable_toolbar_viewport();
         if self.reactive.borrow().has_work() {
             build_guard.get_or_insert_with(enter_build);
+            crate::reactive::begin_flush();
             loop {
                 while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
-                    node.run(root);
+                    node.run(root, &|consumer| self.tree.is_consumer_dirty(consumer));
                 }
                 while let Some(id) = { self.reactive.borrow_mut().take() } {
                     if self.tree.element_exists(id) && self.builders.contains_key(&id) {

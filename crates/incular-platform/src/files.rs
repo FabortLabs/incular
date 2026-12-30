@@ -30,6 +30,8 @@ mod folder;
 mod handle;
 mod turns;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use disk::replace_file;
 pub use filter::FileFilter;
 pub use folder::{FolderEntry, FolderHandle, FolderRequest};
 pub use handle::{FileHandle, FileReader};
@@ -92,7 +94,7 @@ pub fn pick_photos() -> DeviceFuture<Vec<FileHandle>> {
 /// not learn then whether the user kept it.
 pub fn save(name: impl Into<String>, data: impl Into<Vec<u8>>) -> DeviceFuture<Option<FileHandle>> {
     let name = name.into();
-    if name.trim().is_empty() || folder::relative(&name).is_err() || name.contains('/') {
+    if name.trim().is_empty() || !folder::is_plain(&name) {
         return DeviceFuture::ready(Err(invalid(format!("`{name}` is not a file name"))));
     }
     let file = FileHandle::from_bytes(name, data);

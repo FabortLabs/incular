@@ -108,9 +108,11 @@ pub struct BiometricCapabilities {
     /// [`VerifyOptions::biometrics_only`] works. Windows and browsers always
     /// take a PIN too. Android needs version 9.
     pub biometrics_only: CapabilitySupport,
-    /// The system's prompt shows the reason. Browsers show only their own
-    /// text, and Linux has no prompt at all: show the reason yourself while you
-    /// wait there, with a way to cancel that drops the [`Verification`].
+    /// The system's prompt always shows the reason. Browsers show only their
+    /// own text, and Linux has no prompt at all: show the reason yourself while
+    /// you wait there, with a way to cancel that drops the [`Verification`].
+    /// Face ID on iPhones shows none and scans at once, so for anything a glance
+    /// must not approve, show it and wait for a tap before you call [`verify`].
     pub shows_reason: CapabilitySupport,
 }
 
@@ -129,7 +131,8 @@ pub struct VerifyOptions {
 }
 
 impl VerifyOptions {
-    /// `reason` tells the user what they allow, such as "Open your diary".
+    /// `reason` tells the user what they allow, such as "Open your diary". Not
+    /// every system shows it; see [`BiometricCapabilities::shows_reason`].
     #[must_use]
     pub fn new(reason: impl Into<String>) -> Self {
         Self {

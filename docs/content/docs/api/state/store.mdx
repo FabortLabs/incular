@@ -64,6 +64,9 @@ fn add_button() -> Widget {
 
 - The struct needs named fields and no generics. Every field needs `Clone`,
   `PartialEq` and no borrowed data.
+- A field can be a store, such as `rows: Vec<Store<Row>>`, so that a change in
+  one row rebuilds only the readers of that row. Two stores are equal if they
+  share the state. A field cannot be a `Signal`, as each field already is one.
 - `of` takes the context of a widget builder such as `Builder`, not the `cx` of
   `Application::new`. There, use the store itself.
 - Clones share the state. Move one into a callback, an
@@ -71,6 +74,8 @@ fn add_button() -> Widget {
 - Provide a store outside the navigator when several routes use it. A route
   does not see stores that another route provides.
 - Several writes before a frame rebuild a reader once.
+- Inside `store.field.update(..)`, use the value the closure gets. Reading the
+  field or `store.get()` there panics.
 
 ## Derived values and tests
 
