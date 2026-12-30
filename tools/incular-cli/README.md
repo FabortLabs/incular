@@ -191,6 +191,10 @@ Windows and Linux, so that the app knows which of its arguments is a link.
 [`incular::links`](../../docs/content/docs/api/platform/links.mdx) reads links
 and opens others.
 
+With `notifications` under `[permissions]`, it also sets `INCULAR_APP` to the
+app's ID and name, which
+[notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
+
 ### Plain HTTP
 
 Android, iOS and macOS app bundles refuse `http://` addresses to the system's own

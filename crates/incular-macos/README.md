@@ -35,5 +35,8 @@ text; settings open at the page of the permission.
 
 `links::open` goes through `NSWorkspace`.
 
+`incular::notifications` needs `permission-notifications` and an app bundle. It
+shares its code with iOS (`incular_host::install_notifications`).
+
 The adapter intentionally does not duplicate or source-include another
 platform crate's implementation.

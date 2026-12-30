@@ -51,6 +51,7 @@ mod java;
 mod links;
 #[cfg(feature = "media")]
 mod media;
+mod notifications;
 mod permissions;
 mod platform_views;
 mod system_chrome;
@@ -511,6 +512,7 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    notifications::install();
     let mut engine = MobileEngine::new(application, wake);
     engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(clipboard::AndroidClipboard));

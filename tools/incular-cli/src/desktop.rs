@@ -172,16 +172,28 @@ pub fn hot_run(project: &Project, features: Option<&[String]>, app_args: &[Strin
 
 fn cargo(project: &Project, subcommand: &str) -> Command {
     let mut command = project.cargo(subcommand);
-    declare_links(&mut command, &project.config);
+    declare(&mut command, &project.config);
     command
 }
 
-/// Windows and Linux hand a link over as an argument, so `incular` has to know
-/// the app's schemes. It reads them while it is compiled.
-fn declare_links(command: &mut Command, config: &AppConfig) {
+/// Tells `incular` what Windows and Linux learn from the app itself. It reads
+/// this while it is compiled.
+fn declare(command: &mut Command, config: &AppConfig) {
+    if let Some(app) = app_variable(config) {
+        command.env("INCULAR_APP", app);
+    }
+    // They hand a link over as an argument.
     if let Some(links) = links_variable(config) {
         command.env("INCULAR_LINKS", links);
     }
+}
+
+/// The app's id and its name, which its notifications show, as
+/// `incular::notifications::DeclaredApp` reads them.
+#[must_use]
+pub fn app_variable(config: &AppConfig) -> Option<String> {
+    let declared = config.permissions.notifications.is_some();
+    declared.then(|| format!("{} {}", config.id, config.name))
 }
 
 /// The app's id and its schemes, as `incular::links::DeclaredLinks` reads them.
@@ -244,7 +256,7 @@ pub fn serve_command(
         ])
         .args(project.target.cargo_args())
         .current_dir(&project.dir);
-    declare_links(&mut command, &project.config);
+    declare(&mut command, &project.config);
     add_features(&mut command, &features);
     if !app_args.is_empty() {
         command.arg("--args").arg(app_args.join(" "));
