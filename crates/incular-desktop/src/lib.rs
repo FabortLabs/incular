@@ -344,6 +344,11 @@ pub fn run_application_with_services(
     // observe it and later subscribers can drain it from the activation buffer.
     application.handle_application_activation(launch_activation);
     let platform_menu_delegate = platform_services.platform_menu_delegate();
+    // Loading Vulkan and OpenGL drivers takes about as long as connecting to
+    // the display server and opening the window, and needs neither.
+    #[cfg(target_os = "linux")]
+    let gpu_preload =
+        (!application.active_window_ids().is_empty()).then(incular_wgpu::GpuPreload::start);
     let mut event_loop_builder = EventLoop::<RuntimeWakeEvent>::with_user_event();
     // Windows and Linux run an event loop on whichever thread creates it.
     // Winit refuses anything but the main thread by default, which rules out
@@ -501,6 +506,8 @@ pub fn run_application_with_services(
             })
         },
         shared_gpu: None,
+        #[cfg(target_os = "linux")]
+        gpu_preload,
         gpu_recovery: gpu_recovery::GpuRecovery::default(),
         shared_image_maintenance: SharedImageMaintenance::new(),
         frame_timestamp: Instant::now(),
@@ -553,6 +560,9 @@ struct DesktopHost {
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<incular_host::Compositor>,
     shared_gpu: Option<SharedGpuContext>,
+    /// The drivers the first window starts the GPU with.
+    #[cfg(target_os = "linux")]
+    gpu_preload: Option<incular_wgpu::GpuPreload>,
     gpu_recovery: gpu_recovery::GpuRecovery,
     /// Revision gate for shared image-texture reclamation. Compared against
     /// the device-owned eviction revision once per event-loop pass; only an
@@ -982,9 +992,24 @@ impl DesktopHost {
 
     /// Makes a renderer for `pending`. A browser takes a while for it.
     fn start_renderer(&mut self, target: &ActiveEventLoop, pending: PendingWindow) {
+        let surface_target = incular_wgpu::WindowSurfaceTarget::new(pending.window.clone());
+        let shared = self.shared_gpu.clone();
+        #[cfg(target_os = "linux")]
+        let shared = match self.gpu_preload.take() {
+            // After an error, starting over below reports it or recovers.
+            Some(preload) if shared.is_none() => {
+                pollster::block_on(incular_wgpu::SharedGpuContext::new_preloaded(
+                    preload,
+                    surface_target.clone(),
+                    pending.options.transparency_mode,
+                ))
+                .ok()
+            }
+            _ => shared,
+        };
         let create = incular_host::create_renderer(
-            self.shared_gpu.clone(),
-            incular_wgpu::WindowSurfaceTarget::new(pending.window.clone()),
+            shared,
+            surface_target,
             pending.metrics.physical_size,
             pending.options.transparency_mode,
             pending.options.background_color,
