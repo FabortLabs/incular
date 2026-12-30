@@ -120,6 +120,12 @@ def bench_command(target: dict) -> list[str]:
     return command
 
 
+# Starts every function at a cache line. A change elsewhere in the workspace
+# moves the unchanged functions of a crate, and hot code that then straddles
+# other cache lines measured up to 17% slower with the same instructions.
+ALIGN_FUNCTIONS = "-C llvm-args=-align-all-functions=6"
+
+
 def build_env() -> dict:
     """The environment to build a checkout in, without a shared target directory.
 
@@ -129,6 +135,7 @@ def build_env() -> dict:
     """
     env = dict(os.environ)
     env.pop("CARGO_TARGET_DIR", None)
+    env["RUSTFLAGS"] = f"{env.get('RUSTFLAGS', '')} {ALIGN_FUNCTIONS}".strip()
     return env
 
 
