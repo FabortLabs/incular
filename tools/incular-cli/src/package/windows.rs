@@ -171,24 +171,41 @@ pub fn manifest(config: &AppConfig, executable: &str, arch: &str) -> Result<Stri
   </Applications>
 </Package>
 "#,
-        version = four_part_version(&config.version)?,
+        version = four_part_version(config)?,
         publisher = escape(&publisher),
         publisher_name = escape(config.publisher()),
         executable = escape(executable),
     ))
 }
 
-/// The app's version as Windows writes it. The Microsoft Store keeps the last
-/// part for itself.
-fn four_part_version(version: &str) -> Result<String> {
-    let mut parts = [0_u16; 4];
-    for (part, text) in parts.iter_mut().zip(version.split('.')) {
-        *part = text
-            .parse()
-            .with_context(|| format!("app.version {version:?}: Windows takes parts to 65535"))?;
+/// The version as Windows writes it. Its last part tells builds of one version
+/// apart, except for the Microsoft Store, which keeps it for itself.
+fn four_part_version(config: &AppConfig) -> Result<String> {
+    let mut parts = [0_u16; 3];
+    for (part, text) in parts.iter_mut().zip(config.version.split('.')) {
+        *part = text.parse().with_context(|| {
+            format!(
+                "app.version {:?}: Windows takes parts to 65535",
+                config.version
+            )
+        })?;
     }
-    let [major, minor, patch, revision] = parts;
-    Ok(format!("{major}.{minor}.{patch}.{revision}"))
+    let windows = &config.package.windows;
+    let for_store = windows.publisher.is_some() && windows.signing.is_none();
+    let build = if for_store {
+        0
+    } else {
+        u16::try_from(config.build - 1).unwrap_or_else(|_| {
+            eprintln!(
+                "note: app.build {} is too large for Windows, which will not install this over \
+                 another build of {}",
+                config.build, config.version
+            );
+            0
+        })
+    };
+    let [major, minor, patch] = parts;
+    Ok(format!("{major}.{minor}.{patch}.{build}"))
 }
 
 /// The application's extension that opens it for `[links] schemes`.
