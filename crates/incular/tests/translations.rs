@@ -336,8 +336,8 @@ fn an_application_and_its_texts_agree_on_the_language() {
 
     // Chinese is written in two ways, and Norwegian has two tags.
     let languages = || ["en", "zh-Hans", "zh-Hant", "no"].map(locale);
-    type Shell = fn(Widget, Vec<Locale>) -> Widget;
-    let shells: [(&str, Shell); 2] = [
+    type WrapPage = fn(Widget, Vec<Locale>) -> Widget;
+    let shells: [(&str, WrapPage); 2] = [
         ("MaterialApp", |page, languages| {
             MaterialApp::new(page).supported_locales(languages).into()
         }),
