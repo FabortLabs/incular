@@ -65,6 +65,7 @@ ignored = [
     "incular-material-icons",
     "incular-mobile",
     "incular-navigation",
+    "incular-package",
     "incular-platform",
     "incular-rendering",
     "incular-runtime",
@@ -72,6 +73,7 @@ ignored = [
     "incular-segmenter",
     "incular-semantics",
     "incular-text",
+    "incular-updater",
     "incular-web",
     "incular-wgpu",
     "incular-widgets",
@@ -151,7 +153,7 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["runner"] }
+incular = { workspace = true, features = ["runner", "updater"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
@@ -171,6 +173,7 @@ incular-material = { workspace = true }
 incular-material-icons = { workspace = true }
 incular-mobile = { workspace = true }
 incular-navigation = { workspace = true }
+incular-package = { workspace = true }
 incular-platform = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
@@ -178,6 +181,7 @@ incular-scroll = { workspace = true }
 incular-segmenter = { workspace = true, features = ["chinese-japanese-dictionary"] }
 incular-semantics = { workspace = true }
 incular-text = { workspace = true }
+incular-updater = { workspace = true }
 incular-web = { workspace = true }
 incular-widgets = { workspace = true }
 incular-windows = { workspace = true }

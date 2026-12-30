@@ -156,6 +156,8 @@ enum RuntimeWakeEvent {
     DevTools,
     #[cfg(not(target_arch = "wasm32"))]
     UiWork(incular_platform::device::UiWork),
+    #[cfg(not(target_arch = "wasm32"))]
+    Quit,
     #[cfg(feature = "hot-reload")]
     HotPatch(incular_runtime::HotPatch),
     Accessibility(AccessKitEvent),
@@ -412,6 +414,10 @@ pub fn run_application_with_services(
         let work_proxy = proxy.clone();
         incular_platform::device::install_ui_thread(move |work| {
             let _ = work_proxy.send_event(RuntimeWakeEvent::UiWork(work));
+        });
+        let quit_proxy = proxy.clone();
+        incular_platform::device::install_quit(move || {
+            let _ = quit_proxy.send_event(RuntimeWakeEvent::Quit);
         });
     }
     #[cfg(target_arch = "wasm32")]
@@ -3072,6 +3078,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::Runtime => self.application.process_runtime_work(),
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::UiWork(work) => work(),
+            #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::Quit => self.application.request_exit(),
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]

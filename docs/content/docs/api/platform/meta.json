@@ -12,6 +12,7 @@
     "clipboard",
     "device-apis",
     "permissions",
+    "updates",
     "text-input",
     "shortcuts-tray",
     "capabilities",

@@ -73,6 +73,8 @@ The newer visual integration galleries are:
 - `external_texture` — a wgpu render pass on the renderer's own device, shown
   by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
   Windows renderer uses wgpu.
+- `updater` — looks for a new version, shows the download, restarts into it
+  and can go back. Only an installed package has something to update.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional

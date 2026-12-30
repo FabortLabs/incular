@@ -12,6 +12,7 @@
 //! cargo incular package             # an installer for this system
 //! cargo incular info                # the app and config resolved here
 //! cargo incular devices             # phones, emulators and simulators
+//! cargo incular release sign      # the feed that updates installed copies
 //! cargo incular add button          # copy components in from the registry
 //! cargo incular clean               # delete the generated native projects
 //! cargo incular doctor              # what each platform still needs
@@ -43,6 +44,7 @@ pub mod plist;
 pub mod process;
 pub mod project;
 pub mod registry;
+pub mod releases;
 pub mod updates;
 
 use anyhow::{Result, bail};
@@ -84,6 +86,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Run(args) => run_app(&args),
         Command::HotRun(args) => hot_run(&args),
         Command::Package(args) => package::run(&args),
+        Command::Release(args) => releases::run(&args),
         Command::Add(args) => Ok(registry::add(
             &Project::find(&args.which.selection())?,
             &args,

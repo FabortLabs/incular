@@ -300,6 +300,7 @@
         "incular-scroll",
         "incular-semantics",
         "incular-text",
+        "incular-updater",
         "incular-web",
         "incular-wgpu",
         "incular-widgets",
@@ -611,6 +612,15 @@
       "evidence": "crates/incular-navigation/README.md"
     },
     {
+      "name": "incular-package",
+      "default_api_class": "backend",
+      "owner": "What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.",
+      "support": "Windows, macOS and Linux.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-package",
+      "evidence": "crates/incular-package/README.md"
+    },
+    {
       "name": "incular-platform",
       "default_api_class": "backend",
       "owner": "Portable native IDs, events, capabilities, commands, metrics and errors.",
@@ -709,6 +719,18 @@
       ],
       "path": "crates/incular-text",
       "evidence": "crates/incular-text/README.md"
+    },
+    {
+      "name": "incular-updater",
+      "default_api_class": "application",
+      "owner": "Self-update of installed desktop apps, with a way back when a version fails.",
+      "support": "AppImages on Linux, app bundles on macOS and MSIX packages on Windows 10 1809+. Flatpak, stores and browsers update their apps themselves.",
+      "allowed_dependencies": [
+        "incular-package",
+        "incular-platform"
+      ],
+      "path": "crates/incular-updater",
+      "evidence": "crates/incular-updater/README.md"
     },
     {
       "name": "incular-web",
@@ -860,7 +882,9 @@
       "default_api_class": "application",
       "owner": "Developer tool that creates, builds, runs, screenshots and packages Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
       "support": "Desktop runs and installers, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
-      "allowed_dependencies": []
+      "allowed_dependencies": [
+        "incular-package"
+      ]
     },
     {
       "name": "incular-tests",

@@ -101,3 +101,9 @@ flatpak-runtime = "25.08"      # of org.freedesktop.Platform
 An AppImage uses the system's libraries, so it runs on distributions as old as
 the one that built it. The tool says which glibc it needs; build on an older
 distribution to reach more.
+
+## Updates
+
+With `[updates]` in `Incular.toml`, every package but the Flatpak can
+[update itself](/docs/api/platform/updates). `cargo incular release sign` offers
+the packages to installed copies.

@@ -35,7 +35,8 @@ sends the same events to several listeners.
 
 Shells install where work runs: `install_ui_thread` for `on_ui_thread`, and
 `Application::install_background_work` for `spawn` and `spawn_blocking`. This
-crate has no executor of its own.
+crate has no executor of its own. Desktop shells also install what
+`request_quit` does (`install_quit`).
 
 `permissions` is the first such API: `permissions::install_host` is for shells
 and `permissions::fake` for tests.

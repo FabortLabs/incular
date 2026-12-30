@@ -1,0 +1,130 @@
+//! What must outlive a run: one small file that only one process at a time
+//! reads or writes.
+
+use incular_package::Version;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, TryLockError},
+    io::{self, Write},
+    ops::{Deref, DerefMut},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Record {
+    /// An update that has not run long enough yet.
+    pub trial: Option<Trial>,
+    /// A package that the system installs once the app has ended.
+    pub waiting: Option<Waiting>,
+    /// The version to go back to.
+    pub previous: Option<Version>,
+    /// The newest version that failed or that the user left.
+    pub refused: Option<Version>,
+    /// The version that was just left, for [`Started`](crate::Started).
+    pub left: Option<Version>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trial {
+    pub to: Version,
+    pub from: Version,
+    /// Starts that nothing confirmed.
+    pub starts: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub version: Version,
+    /// A start has handed it to the system.
+    pub tried: bool,
+}
+
+impl Waiting {
+    pub const fn new(version: Version) -> Self {
+        Self {
+            version,
+            tried: false,
+        }
+    }
+}
+
+/// The [`Record`] and the right to change it.
+#[derive(Debug)]
+pub struct State {
+    record: Record,
+    path: PathBuf,
+    _lock: File,
+}
+
+impl State {
+    /// Waits for its turn, then reads `dir`. A file that nobody can read counts
+    /// as none: the app must start.
+    pub fn lock(dir: &Path) -> io::Result<Self> {
+        let lock = open_lock(dir, "state.lock")?;
+        lock.lock()?;
+        let path = dir.join("state.json");
+        let record = fs::read(&path)
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default();
+        Ok(Self {
+            record,
+            path,
+            _lock: lock,
+        })
+    }
+
+    /// Replaces the file in one step, so that a crash leaves the old or the new
+    /// one.
+    pub fn save(&self) -> io::Result<()> {
+        let next = self.path.with_extension("json.new");
+        let mut file = File::create(&next)?;
+        file.write_all(&serde_json::to_vec(&self.record)?)?;
+        file.sync_all()?;
+        fs::rename(next, &self.path)
+    }
+}
+
+impl Deref for State {
+    type Target = Record;
+
+    fn deref(&self) -> &Record {
+        &self.record
+    }
+}
+
+impl DerefMut for State {
+    fn deref_mut(&mut self) -> &mut Record {
+        &mut self.record
+    }
+}
+
+fn open_lock(dir: &Path, name: &str) -> io::Result<File> {
+    fs::create_dir_all(dir)?;
+    File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(name))
+}
+
+/// Takes the lock `name` until the result is dropped or the process ends.
+/// `None` when another process has it.
+pub fn lock_file(dir: &Path, name: &str) -> io::Result<Option<File>> {
+    let file = open_lock(dir, name)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Deletes a file or a directory with all it holds. Follows no link.
+pub fn remove(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}

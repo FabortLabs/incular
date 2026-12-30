@@ -2,7 +2,7 @@
 //! its own system, with that system's tools: MSIX on Windows, a DMG on macOS,
 //! AppImage and Flatpak on Linux.
 //!
-//! Every package holds [`INFO_FILE`], by which the app knows what it was
+//! Every package holds [`PackageInfo`], by which the app knows what it was
 //! installed from and where its updates are.
 
 pub mod config;
@@ -20,15 +20,11 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use icons::Icon;
-use serde::Serialize;
+use incular_package::{PackageFormat, PackageInfo};
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
 };
-
-/// The file in every package that tells the running app about it. It is beside
-/// the executable, and in `Contents/Resources` on macOS.
-pub const INFO_FILE: &str = "incular-package.json";
 
 /// What to make.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,14 +68,14 @@ impl Format {
         }
     }
 
-    /// What [`INFO_FILE`] calls it. A DMG only carries the app, which has no
+    /// What [`PackageInfo::FILE_NAME`] calls it. A DMG only carries the app, which has no
     /// more to do with it once it is copied out.
-    const fn installed_as(self) -> &'static str {
+    const fn installed_as(self) -> PackageFormat {
         match self {
-            Self::Msix => "msix",
-            Self::Dmg => "app",
-            Self::AppImage => "appimage",
-            Self::Flatpak => "flatpak",
+            Self::Msix => PackageFormat::Msix,
+            Self::Dmg => PackageFormat::App,
+            Self::AppImage => PackageFormat::AppImage,
+            Self::Flatpak => PackageFormat::Flatpak,
         }
     }
 }
@@ -108,26 +104,15 @@ impl FromStr for Format {
     }
 }
 
-/// [`INFO_FILE`]'s contents.
-#[derive(Debug, Serialize)]
-struct Info<'a> {
-    id: &'a str,
-    version: &'a str,
-    build: u32,
-    format: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    updates: Option<&'a Updates>,
-}
-
-/// [`INFO_FILE`] for an app in `format`.
+/// [`PackageInfo::FILE_NAME`]'s contents for an app in `format`.
 #[must_use]
 pub fn info_json(config: &AppConfig, format: Format) -> String {
-    let info = Info {
-        id: &config.id,
-        version: &config.version,
+    let info = PackageInfo {
+        id: config.id.clone(),
+        version: config.version.clone(),
         build: config.build,
         format: format.installed_as(),
-        updates: config.updates.as_ref(),
+        updates: config.updates.as_ref().map(Updates::source),
     };
     serde_json::to_string_pretty(&info).expect("strings and numbers are JSON") + "\n"
 }
@@ -236,9 +221,9 @@ pub fn run(args: &PackageArgs) -> Result<()> {
     Ok(())
 }
 
-/// Copies the executable, and [`INFO_FILE`] beside it.
+/// Copies the executable, and [`PackageInfo::FILE_NAME`] beside it.
 fn install_executable(packager: &Packager<'_>, format: Format, path: &Path) -> Result<()> {
     process::copy_if_changed(&packager.executable, path)?;
     let info = info_json(packager.config, format);
-    process::write_if_changed(&path.with_file_name(INFO_FILE), info)
+    process::write_if_changed(&path.with_file_name(PackageInfo::FILE_NAME), info)
 }

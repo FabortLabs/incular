@@ -42,8 +42,9 @@ is a recommendation: impact first, then how well it fits what exists.
    parents and cross-window placement now exist; Flutter cannot do this without
    native code.
 9. **Installers and updates.** Flutter stops at a folder of files on desktop.
-   `cargo incular package` makes signed MSIX, DMG, AppImage and Flatpak files;
-   next is an updater with rollback.
+   `cargo incular package` makes signed MSIX, DMG, AppImage and Flatpak files,
+   and `incular::updates` lets the app update itself from a signed feed and go
+   back when a version fails.
 10. **Printing and PDF.** Replay the same paint commands into a PDF.
 
 ## Everyday friction

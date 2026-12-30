@@ -4,6 +4,7 @@ use crate::{
     config::Abi,
     package::Format,
     project::{Profile, Selection, Target},
+    releases::ReleaseArgs,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -62,6 +63,9 @@ pub enum Command {
     /// Make installers of the app: an MSIX on Windows, a DMG on macOS, an
     /// AppImage or a Flatpak on Linux.
     Package(PackageArgs),
+    /// Let installed copies of the app update themselves: make the key for it,
+    /// and sign the list of packages that they read.
+    Release(ReleaseArgs),
     /// Copy components from the registry into the app, where they are yours
     /// to change.
     Add(AddArgs),

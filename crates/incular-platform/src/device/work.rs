@@ -36,6 +36,19 @@ pub fn on_ui_thread<T: Send + 'static>(
     answer
 }
 
+static QUIT: DeviceHost<()> = DeviceHost::new();
+
+/// Installs what [`request_quit`] does, for shells whose apps can quit.
+pub fn install_quit(quit: impl Fn() + Send + Sync + 'static) {
+    QUIT.install(move |()| quit());
+}
+
+/// Quits the application as the user would: what guards unsaved work is asked
+/// first. Phones and browsers end apps themselves, so nothing happens there.
+pub fn request_quit() {
+    QUIT.send(());
+}
+
 /// What a shell runs beside the UI thread.
 pub enum BackgroundWork {
     /// To poll inside the application's Tokio runtime, or as a task of the

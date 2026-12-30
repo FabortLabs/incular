@@ -61,6 +61,8 @@ mod incular_material_icons;
 mod incular_mobile;
 #[path = "../../incular-navigation/tests/mod.rs"]
 mod incular_navigation;
+#[path = "../../incular-package/tests/mod.rs"]
+mod incular_package;
 #[path = "../../incular-platform/tests/mod.rs"]
 mod incular_platform;
 #[path = "../../incular-rendering/tests/mod.rs"]
@@ -75,6 +77,8 @@ mod incular_segmenter;
 mod incular_semantics;
 #[path = "../../incular-text/tests/mod.rs"]
 mod incular_text;
+#[path = "../../incular-updater/tests/mod.rs"]
+mod incular_updater;
 #[path = "../../incular-web/tests/mod.rs"]
 mod incular_web;
 #[path = "../../incular-wgpu/tests/mod.rs"]

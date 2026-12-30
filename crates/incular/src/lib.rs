@@ -41,6 +41,11 @@ pub use incular_widgets::widget_previews;
 #[doc(inline)]
 pub use incular_platform::{device, permissions};
 
+/// Lets an installed desktop app update itself.
+#[cfg(feature = "updater")]
+#[doc(inline)]
+pub use incular_updater as updates;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration

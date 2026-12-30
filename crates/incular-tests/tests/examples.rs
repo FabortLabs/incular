@@ -87,6 +87,8 @@ mod text_quality;
 mod text_selection;
 #[path = "../../../examples/undecorated_window/tests/example_tests.rs"]
 mod undecorated_window;
+#[path = "../../../examples/updater/tests/example_tests.rs"]
+mod updater;
 #[path = "../../../examples/video/tests/example_tests.rs"]
 mod video;
 #[path = "../../../examples/widget_basics/tests/example_tests.rs"]

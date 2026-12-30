@@ -7,6 +7,7 @@
 //!   and lets a test answer instead.
 //! - [`on_ui_thread`], [`spawn`] and [`spawn_blocking`] run that code where it
 //!   has to run, from any thread and without a context.
+//! - [`request_quit`] ends the application as the user would.
 //! - [`DeviceReply`], [`DeviceEventSender`] and [`DeviceEventHub`] bring its
 //!   answers back.
 
@@ -17,8 +18,8 @@ mod work;
 pub use events::{DeviceEventHub, DeviceEventSender, DeviceEvents};
 pub use host::{DeviceHost, FakeHost};
 pub use work::{
-    BackgroundWork, UiWork, install_background, install_ui_thread, on_ui_thread, post_to_ui_thread,
-    spawn, spawn_blocking,
+    BackgroundWork, UiWork, install_background, install_quit, install_ui_thread, on_ui_thread,
+    post_to_ui_thread, request_quit, spawn, spawn_blocking,
 };
 
 use crate::permissions::Permission;
