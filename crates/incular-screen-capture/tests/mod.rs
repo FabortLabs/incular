@@ -3,6 +3,9 @@
 //! listed here; `crates/incular-tests/tests/registration.rs` fails when one is
 //! missing.
 
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod macos;
 #[path = "screen_capture.rs"]
 mod screen_capture;
 #[path = "x11.rs"]

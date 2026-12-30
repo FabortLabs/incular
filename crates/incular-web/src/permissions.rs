@@ -35,6 +35,8 @@ async fn status(permission: Permission) -> StatusResult {
         Permission::Microphone => "microphone",
         Permission::Location => "geolocation",
         Permission::Notifications => return notification_status(),
+        // The browser's own dialog asks each time.
+        Permission::ScreenCapture => return Ok(PermissionStatus::NotRequired),
         _ => return Err(DeviceError::Unsupported),
     };
     let navigator = secure_navigator()?;

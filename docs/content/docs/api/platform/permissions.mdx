@@ -15,7 +15,8 @@ return a future.
 | `open_settings(permission)` | Opens the system settings where the user can change it |
 
 The permissions are `Camera`, `Microphone`, `Location` (while the app is in
-use) and `Notifications`.
+use), `Notifications` and `ScreenCapture`, which only macOS asks for, and only
+when the app names the display.
 
 ## Asking
 
@@ -85,6 +86,7 @@ declaration answers `NotDeclared`; without that check, iOS would end the app.
 | `Microphone` | `android.permission.RECORD_AUDIO` | `NSMicrophoneUsageDescription` | `permission-microphone` |
 | `Location` | `android.permission.ACCESS_COARSE_LOCATION`, and `ACCESS_FINE_LOCATION` for the precise one | `NSLocationWhenInUseUsageDescription` | `permission-location` |
 | `Notifications` | `android.permission.POST_NOTIFICATIONS` | nothing | `permission-notifications` |
+| `ScreenCapture` | nothing | nothing | none |
 
 For an app that scans receipts on a phone, `Incular.toml` has:
 
@@ -105,8 +107,14 @@ feature. The features do nothing on other systems.
 - **Android** cannot tell a prompt that was closed from one that was never shown,
   so both are `NotDetermined`. Before Android 13 notifications need no prompt.
 - **iOS and macOS** show each prompt once. After that only the settings help.
+  macOS does not say whether the user refused `ScreenCapture`: `status` is
+  `Granted` or `NotDetermined`. Its prompt leads to the settings, so the first
+  `request` answers `Denied`, and what the user changes there holds from the
+  app's next start on.
 - **Windows** lets desktop apps use the camera, the microphone and the location
-  unless its privacy settings say otherwise. Notifications are `NotRequired`.
+  unless its privacy settings say otherwise. Notifications and `ScreenCapture`
+  are `NotRequired`.
 - **Linux** answers `NotRequired` to everything and has no settings page to open.
-- **Browsers** tell whether a site may ask. `open_settings` is `Unsupported`,
-  since a page cannot open the browser's settings.
+- **Browsers** tell whether a site may ask. `ScreenCapture` is
+  `NotRequired`, because the browser asks each time, and `open_settings` is
+  `Unsupported`, since a page cannot open the browser's settings.

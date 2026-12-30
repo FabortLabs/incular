@@ -2671,6 +2671,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-location 0.3.2",
  "objc2-core-media",
  "objc2-core-video",
@@ -3077,6 +3078,8 @@ name = "incular-screen-capture"
 version = "0.1.6"
 dependencies = [
  "ashpd",
+ "block2 0.6.2",
+ "dispatch2",
  "futures-core",
  "image",
  "incular-image",
@@ -3085,6 +3088,12 @@ dependencies = [
  "js-sys",
  "libc",
  "libloading",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
+ "objc2-replay-kit",
  "tokio",
  "tracing",
  "wasm-bindgen",
@@ -4653,6 +4662,18 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
+]
+
+[[package]]
+name = "objc2-replay-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa486b6d0bb488bfac2bf6a84ebb1d0de1552c95e8f691fc68f04c98dbd8a25b"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
