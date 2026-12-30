@@ -27,6 +27,11 @@ or of the AppKit class its type names. One transparent layer per window holds
 them above the Metal layer and clips each to its slot. AppKit gives them the
 mouse and the keyboard.
 
+Text from the emoji viewer and from dictation arrives without a key press, and
+Winit's view drops it unless an input method composes. `text_input` wraps the
+view's `keyDown:` and `insertText:replacementRange:` and delivers that text as
+an input method's commit.
+
 The `media` feature plays videos and sounds with `AVPlayer`.
 
 The adapter intentionally does not duplicate or source-include another
