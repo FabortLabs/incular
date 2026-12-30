@@ -38,7 +38,7 @@ rustls = { workspace = true }
 # Without its default features, which bring a second library for cryptography
 # from 3.6 on. The setter for `ring` is outside its promise of compatibility, so
 # raise the cap with that code.
-ureq = { version = ">=3.5, <3.7", default-features = false, features = ["gzip", "platform-verifier", "rustls-no-provider", "win-system-proxy"] }
+ureq = { version = ">=3.5, <3.7", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
 url = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
@@ -50,7 +50,7 @@ tar = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 base64 = { workspace = true }
-windows = { workspace = true, features = ["Win32_Storage_Packaging_Appx"] }
+windows = { workspace = true, features = ["ApplicationModel", "Win32_Storage_Packaging_Appx"] }
 
 # Linux runs the unit tests of the macOS half.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

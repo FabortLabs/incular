@@ -16,6 +16,7 @@ fn feed() -> Feed {
     };
     Feed {
         app: APP.into(),
+        signed_at: 1,
         releases: vec![Release {
             version: "1.1".into(),
             build: 1,

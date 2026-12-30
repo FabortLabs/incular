@@ -13,6 +13,11 @@ use std::{
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Record {
+    /// The installed app that all of this is about, where a user may have
+    /// several. `None` where the system has one.
+    pub installed: Option<PathBuf>,
+    /// When the newest feed that was seen was signed.
+    pub newest_feed: u64,
     /// An update that has not run long enough yet.
     pub trial: Option<Trial>,
     /// A package that the system installs once the app has ended.
@@ -31,6 +36,18 @@ pub struct Trial {
     pub from: Version,
     /// Starts that nothing confirmed.
     pub starts: u32,
+    /// The new version is in place.
+    pub replaced: bool,
+}
+
+impl Record {
+    /// Whether this is about the app at `path`. It moves along when the user
+    /// moves the app.
+    pub fn is_about(&self, path: Option<&Path>) -> bool {
+        self.installed
+            .as_deref()
+            .is_none_or(|installed| Some(installed) == path || !installed.exists())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +117,7 @@ impl DerefMut for State {
     }
 }
 
-fn open_lock(dir: &Path, name: &str) -> io::Result<File> {
+pub fn open_lock(dir: &Path, name: &str) -> io::Result<File> {
     fs::create_dir_all(dir)?;
     File::options()
         .write(true)

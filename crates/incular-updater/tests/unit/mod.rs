@@ -7,14 +7,21 @@
 #[path = "../../src/desktop/bundle.rs"]
 mod bundle;
 
-use super::{download, install_error, newest, place::Place as AppImage, state, unix};
+use super::{
+    Installation, download, install_error, newest,
+    place::Place as AppImage,
+    state::{self, Record, Trial, Waiting},
+    turn::{self, Copy, Next, Outcome, settle},
+    unix,
+};
 use crate::UpdateError;
-use bundle::{designated, extract};
+use bundle::{check_held, designated, extract};
 use flate2::{Compression, write::GzEncoder};
 use incular_package::{Artifact, Feed, PackageFormat, PackageInfo, Release, Version, artifact_key};
 use std::{
     fs::{self, File},
     path::Path,
+    time::Duration,
 };
 use tar::{Builder, EntryType, Header};
 
@@ -59,6 +66,7 @@ fn only_a_later_version_for_this_computer_is_offered() {
     let appimage = PackageFormat::AppImage;
     let feed = Feed {
         app: "a.b".into(),
+        signed_at: 1,
         releases: vec![
             release("9.0-beta", appimage, "beta"),
             release("3.0", PackageFormat::Flatpak, "flatpak"),
@@ -241,4 +249,108 @@ fn a_developers_requirement_is_read_from_codesign() {
     // An ad hoc signature names only its own build.
     assert_eq!(designated("# designated => cdhash H\"00\"\n"), None);
     assert_eq!(designated(""), None);
+}
+
+#[test]
+fn a_bundle_holds_the_version_that_the_feed_promised() {
+    let info = |id: &str, version: &str, build| PackageInfo {
+        id: id.into(),
+        version: version.into(),
+        build,
+        format: PackageFormat::App,
+        updates: None,
+    };
+    let installed = info("a.b", "1.1", 1);
+    let promised = Version::new("1.2.0", 6).unwrap();
+    assert!(check_held(&info("a.b", "1.2", 6), &installed, promised).is_ok());
+    assert!(check_held(&info("a.b", "1.2", 5), &installed, promised).is_err());
+    assert!(check_held(&info("a.c", "1.2", 6), &installed, promised).is_err());
+}
+
+#[test]
+fn an_installation_waits_until_the_last_copy_has_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let enter = || Copy::enter(dir).unwrap();
+    let (first, second) = (enter().unwrap(), enter().unwrap());
+    // Asking leaves this copy among those that run.
+    assert!(!second.alone().unwrap());
+    drop(first);
+    assert!(second.alone().unwrap());
+    assert!(enter().is_none(), "the installer is about to start");
+    second.share().unwrap();
+    let third = enter().unwrap();
+    assert!(!second.alone().unwrap());
+
+    let no_time = Duration::ZERO;
+    assert!(!turn::wait_for_installer(dir, no_time));
+    let installer = state::lock_file(dir, "installer.lock").unwrap().unwrap();
+    assert!(turn::wait_for_installer(dir, no_time));
+    assert!(enter().is_none(), "the app is being installed");
+    drop((second, third, installer));
+    assert!(enter().is_some());
+}
+
+#[test]
+fn the_next_start_knows_how_the_installation_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let said = |text: &str| {
+        fs::write(dir.path().join(turn::OUTCOME), text).unwrap();
+        turn::outcome(dir.path()).unwrap()
+    };
+    assert_eq!(said("installed"), Outcome::Installed);
+    assert_eq!(said("busy\r\n"), Outcome::Busy);
+    assert_eq!(said("no room"), Outcome::Failed("no room".into()));
+    assert_eq!(turn::outcome(dir.path()), None, "it is said once");
+
+    let version = |text: &str| Version::new(text, 1).unwrap();
+    let (old, new) = (version("1.0"), version("2.0"));
+    let record = |tried| Record {
+        waiting: Some(Waiting {
+            version: new,
+            tried,
+        }),
+        trial: Some(Trial {
+            to: new,
+            from: old,
+            starts: 0,
+            replaced: false,
+        }),
+        ..Record::default()
+    };
+
+    let mut fresh = record(false);
+    assert_eq!(settle(&mut fresh, old, None), Next::Install(new));
+    assert_eq!(fresh, record(false));
+
+    // Other copies ran: a later start tries again, and the trial stays.
+    let mut busy = record(true);
+    assert_eq!(settle(&mut busy, old, Some(Outcome::Busy)), Next::Run);
+    assert_eq!(busy, record(false));
+
+    let mut installed = record(true);
+    let outcome = Some(Outcome::Installed);
+    assert_eq!(settle(&mut installed, new, outcome.clone()), Next::Run);
+    assert_eq!(installed.waiting, None);
+    assert_eq!(
+        installed.trial,
+        record(true).trial,
+        "the new one is on trial"
+    );
+
+    let failures = [
+        (None, None),
+        (Some(Outcome::Failed("no room".into())), None),
+        // It would come again and again.
+        (outcome, Some(new)),
+    ];
+    for (outcome, refused) in failures {
+        let mut failed = record(true);
+        assert!(matches!(settle(&mut failed, old, outcome), Next::Report(_)));
+        let left = Record {
+            refused,
+            ..Record::default()
+        };
+        assert_eq!(failed, left);
+    }
 }

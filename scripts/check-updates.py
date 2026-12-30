@@ -85,10 +85,16 @@ fn main() {
 
 
 def tell(command):
+    """Has one running copy of the app do `command`, and waits until it starts."""
     print(f"> {command}", flush=True)
-    draft = TALK / "command.new"
+    draft, order = TALK / "command.new", TALK / "command"
     draft.write_text(command)
-    draft.replace(TALK / "command")
+    draft.replace(order)
+    deadline = time.monotonic() + WAIT_SECONDS
+    while order.exists():
+        if time.monotonic() > deadline:
+            raise SystemExit(f"no copy of the app took {command!r}")
+        time.sleep(0.05)
 
 
 class Log:
@@ -105,6 +111,15 @@ class Log:
             print(f"  {found[self.seen]}", flush=True)
             assert found[self.seen] == line, f"expected {line!r}"
             self.seen += 1
+
+    def rest(self):
+        """What the app logged since, once it is quiet."""
+        time.sleep(8)
+        new = self.lines()[self.seen :]
+        self.seen += len(new)
+        for line in new:
+            print(f"  {line}", flush=True)
+        return new
 
     @staticmethod
     def lines():
@@ -177,6 +192,30 @@ def launch(starter):
     threading.Thread(target=process.wait, daemon=True).start()
 
 
+def check_copies(starter, log):
+    """Windows installs 1.1.0 once no copy runs, and never closes one for it."""
+    launch(starter)
+    log.expect("1.0.0 Normally")
+    # One restarts while the other stays: nothing is installed yet.
+    tell("restart")
+    log.expect("1.0.0 Normally")
+    assert log.rest() == [], "a copy was closed"
+    for _ in range(2):
+        tell("quit")
+        time.sleep(3)
+    launch(starter)
+    # The user sees nothing and clicks again while it is being installed.
+    time.sleep(1.5)
+    launch(starter)
+    log.expect('1.1.0 Updated { from: "1.0.0" }')
+    # The second click may have come after the installation.
+    more = log.rest()
+    assert all(line == "1.1.0 Normally" for line in more), more
+    for _ in more:
+        tell("quit")
+        time.sleep(3)
+
+
 def main():
     for directory in (WEB, TALK):
         shutil.rmtree(directory, ignore_errors=True)
@@ -194,8 +233,17 @@ def main():
     log.expect("1.0.0 Normally")
     tell("install")
     log.expect("1.0.0 Ok(())")
-    tell("restart")
-    log.expect('1.1.0 Updated { from: "1.0.0" }')
+    if sys.platform == "win32":
+        check_copies(starter, log)
+    else:
+        tell("restart")
+        log.expect('1.1.0 Updated { from: "1.0.0" }')
+    # Short looks at the new version are no failures.
+    for _ in range(3):
+        tell("quit")
+        time.sleep(3)
+        launch(starter)
+        log.expect("1.1.0 Normally")
 
     tell("back")
     log.expect("1.1.0 Ok(())")

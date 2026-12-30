@@ -2,7 +2,12 @@
 //! thread and without a context.
 
 use super::{DeviceError, DeviceFuture, DeviceHost};
-use std::{fmt, future::Future, pin::Pin};
+use std::{
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 /// What a shell runs on its UI thread.
 pub type UiWork = Box<dyn FnOnce() + Send>;
@@ -47,6 +52,30 @@ pub fn install_quit(quit: impl Fn() + Send + Sync + 'static) {
 /// first. Phones and browsers end apps themselves, so nothing happens there.
 pub fn request_quit() {
     QUIT.send(());
+}
+
+type AtQuit = Vec<Box<dyn FnOnce() + Send>>;
+
+static AT_QUIT: Mutex<AtQuit> = Mutex::new(Vec::new());
+
+/// Runs `work` when the application ends as it should: the user quits it, or
+/// closes its last window. A crash, or a system that ends the process, skips it.
+/// Phones and browsers never run it.
+pub fn at_quit(work: impl FnOnce() + Send + 'static) {
+    lock(&AT_QUIT).push(Box::new(work));
+}
+
+/// Runs what [`at_quit`] got, for shells, on their way out.
+pub fn run_at_quit() {
+    // The work may add more, which has no turn any more.
+    for work in std::mem::take(&mut *lock(&AT_QUIT)) {
+        work();
+    }
+}
+
+/// Nothing panics under the lock.
+fn lock(work: &Mutex<AtQuit>) -> MutexGuard<'_, AtQuit> {
+    work.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What a shell runs beside the UI thread.

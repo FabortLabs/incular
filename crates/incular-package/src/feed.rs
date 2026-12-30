@@ -23,6 +23,10 @@ const MAX_SIGNATURES: usize = 8;
 pub struct Feed {
     /// `app.id`: one key may sign the feeds of several apps.
     pub app: String,
+    /// When it was signed, in seconds since 1970, and later than the feed before
+    /// it. Copies that have seen a later one refuse it, so that nobody can bring
+    /// back a release that was withdrawn.
+    pub signed_at: u64,
     pub releases: Vec<Release>,
 }
 

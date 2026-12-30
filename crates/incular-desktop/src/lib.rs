@@ -2734,6 +2734,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             self.application
                 .handle_application_lifecycle(PlatformLifecycle::Stopping);
         }
+        // Not after `run_app`, which macOS never returns from when the user
+        // quits from the menu or the Dock.
+        #[cfg(not(target_arch = "wasm32"))]
+        incular_platform::device::run_at_quit();
     }
 
     fn window_event(

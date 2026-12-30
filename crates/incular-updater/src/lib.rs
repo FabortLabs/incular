@@ -90,12 +90,12 @@ pub enum UpdatedBy {
     App,
     /// Flatpak, from the remote it was installed from.
     Flatpak,
-    /// The store of a phone or tablet.
+    /// The store it came from.
     Store,
     /// The browser, when it loads the page again.
     Browser,
-    /// Nobody: this is a build that no package holds, such as one from
-    /// `cargo incular run`.
+    /// Nobody: no package holds this build, such as one from `cargo incular
+    /// run`, or `Incular.toml` had no `[updates]`.
     Nobody,
 }
 
@@ -106,7 +106,7 @@ impl std::fmt::Display for UpdatedBy {
             Self::Flatpak => "Flatpak",
             Self::Store => "its store",
             Self::Browser => "the browser",
-            Self::Nobody => "nobody, because it is not in a package",
+            Self::Nobody => "nobody: it is not from a package with [updates]",
         })
     }
 }
@@ -138,8 +138,14 @@ pub enum Started {
 /// puts the previous version back and starts that instead of returning. On
 /// Windows it also installs an update that the last run left waiting.
 ///
-/// A start has failed when the app ended before [`confirm`], which happens by
-/// itself after ten seconds. Later calls return the first one's answer.
+/// A start has failed when the app crashed, or was ended from outside, before
+/// [`confirm`]. That happens by itself after ten seconds, and when the user
+/// quits the app. A program that leaves `main` without running an application,
+/// as for `--version`, does so before `start` or calls [`confirm`].
+///
+/// On Windows this ends the process when an installation is under way, which
+/// starts the app when it is done. While other copies of the app run, an update
+/// waits. Later calls return the first one's answer.
 pub fn start() -> Started {
     system::start()
 }
@@ -200,6 +206,8 @@ impl Update {
     /// version, which goes on running until [`restart`] or until the user
     /// closes it.
     ///
+    /// On Windows the package is installed once every copy of the app has ended.
+    ///
     /// Dropping the result stops the download.
     pub fn install(&self) -> Installation {
         let (reply, installation) = Installation::channel();
@@ -240,7 +248,7 @@ pub fn check() -> UpdateFuture<Option<Update>> {
 
 /// Goes back to the version before the last update, from the next start on.
 /// Follow it with [`restart`]. [`check`] then waits for a version after this
-/// one.
+/// one. The version before has to read what this one saved.
 pub fn roll_back() -> UpdateFuture<()> {
     ask(|reply| UpdateRequest::RollBack { reply })
 }

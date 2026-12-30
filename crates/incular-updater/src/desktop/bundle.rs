@@ -2,10 +2,10 @@
 //! one in one step.
 
 pub use super::unix::start_after_exit;
-use super::{install_error, state::remove, unix};
+use super::{Installation, install_error, state::remove, unix};
 use crate::UpdateError;
 use flate2::read::GzDecoder;
-use incular_package::{PackageFormat, PackageInfo};
+use incular_package::{PackageFormat, PackageInfo, Version};
 use std::{
     ffi::{CString, OsStr, OsString},
     fs::{self, File},
@@ -27,6 +27,11 @@ pub fn marker(executable: &Path) -> Option<PathBuf> {
     Some(bundle.join(MARKER).join(PackageInfo::FILE_NAME))
 }
 
+/// Stores for Linux and macOS bring other packages than these.
+pub const fn is_from_store() -> bool {
+    false
+}
+
 pub struct Place {
     bundle: PathBuf,
 }
@@ -35,6 +40,11 @@ impl Place {
     pub fn find(executable: &Path, info: &PackageInfo) -> Option<Self> {
         let bundle = executable.ancestors().nth(3)?.canonicalize().ok()?;
         (info.format == PackageFormat::App).then_some(Self { bundle })
+    }
+
+    /// Which of the user's copies this is.
+    pub fn path(&self) -> Option<&Path> {
+        Some(&self.bundle)
     }
 
     pub fn data_dir(&self, id: &str) -> Option<PathBuf> {
@@ -61,10 +71,11 @@ impl Place {
         download: &Path,
         package: &Path,
         info: &PackageInfo,
+        version: Version,
     ) -> Result<(), UpdateError> {
         let dir = package.with_extension("part");
         let _ = remove(&dir);
-        let result = self.unpack_in(&dir, download, package, info);
+        let result = self.unpack_in(&dir, download, package, info, version);
         let _ = remove(&dir);
         result
     }
@@ -75,6 +86,7 @@ impl Place {
         download: &Path,
         package: &Path,
         info: &PackageInfo,
+        version: Version,
     ) -> Result<(), UpdateError> {
         let bundle = extract(download, dir)?;
         let marker = bundle.join(MARKER).join(PackageInfo::FILE_NAME);
@@ -82,9 +94,7 @@ impl Place {
             .map_err(|error| error.to_string())
             .and_then(|text| serde_json::from_slice(&text).map_err(|error| error.to_string()))
             .map_err(|error| UpdateError::Refused(format!("not a package of Incular: {error}")))?;
-        if held.id != info.id {
-            return Err(UpdateError::Refused(format!("it holds {}", held.id)));
-        }
+        check_held(&held, info, version)?;
         verify_signature(&self.bundle, &bundle)?;
         let _ = remove(package);
         fs::rename(&bundle, package).map_err(install_error)
@@ -126,7 +136,7 @@ impl Place {
         Ok(())
     }
 
-    pub fn relaunch(&self, arguments: &[OsString], _: Option<&Path>) -> io::Result<()> {
+    pub fn relaunch(&self, arguments: &[OsString], _: Option<Installation>) -> io::Result<()> {
         let mut open = vec![OsString::from("-n"), self.bundle.clone().into()];
         if !arguments.is_empty() {
             open.push("--args".into());
@@ -134,11 +144,25 @@ impl Place {
         }
         start_after_exit(OsStr::new("/usr/bin/open"), &open)
     }
+}
 
-    /// Why the system refused the waiting package. None waits here.
-    pub fn failure(&self, _: &Path) -> String {
-        String::new()
+/// Checks that a package holds `version` of the app in `info`. Another version
+/// would be offered and installed for ever.
+pub fn check_held(
+    held: &PackageInfo,
+    info: &PackageInfo,
+    version: Version,
+) -> Result<(), UpdateError> {
+    if held.id != info.id {
+        return Err(UpdateError::Refused(format!("it holds {}", held.id)));
     }
+    if held.version().ok() != Some(version) {
+        return Err(UpdateError::Refused(format!(
+            "the package holds {}+{}, not {version}",
+            held.version, held.build
+        )));
+    }
+    Ok(())
 }
 
 /// Unpacks the only bundle of a `.app.tar.gz` into the new directory `dir`.
@@ -216,6 +240,15 @@ fn verify_signature(current: &Path, new: &Path) -> Result<(), UpdateError> {
         .arg(current)
         .output()
         .map_err(install_error)?;
+    if !requirement.status.success() {
+        // Not the same as an app without a developer's certificate, which has
+        // a requirement too.
+        let message = String::from_utf8_lossy(&requirement.stderr);
+        return Err(UpdateError::Install(format!(
+            "the app's own code signature cannot be read: {}",
+            message.trim()
+        )));
+    }
     let mut verify = codesign();
     verify.args(["--verify", "--deep", "--strict"]);
     if let Some(requirement) = designated(&String::from_utf8_lossy(&requirement.stdout)) {

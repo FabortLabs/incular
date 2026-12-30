@@ -4,17 +4,22 @@
 use crate::{
     cli::AppSelection,
     config::{AppConfig, FILE_NAME},
+    package::release_label,
     process,
     project::Project,
 };
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
-use incular_package::{Artifact, Digest, Feed, PackageFormat, Release, SigningKey, artifact_key};
+use incular_package::{
+    Artifact, Digest, Feed, PackageFormat, Release, SigningKey, Version, artifact_key,
+};
 use std::{
     collections::BTreeMap,
     fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Holds the private key, or the path of its file.
@@ -47,12 +52,16 @@ pub enum ReleaseCommand {
 pub struct SignArgs {
     /// Packages of this version: .msix, .AppImage and .app.tar.gz files, as
     /// `cargo incular package` names them.
-    #[arg(required = true, value_name = "FILE")]
+    #[arg(required_unless_present = "withdraw", value_name = "FILE")]
     pub files: Vec<PathBuf>,
     /// The feed as it is now, to keep its earlier releases and the files of this
     /// one for other systems.
     #[arg(long, value_name = "FILE")]
     pub feed: Option<PathBuf>,
+    /// Take a version out of the feed, such as 1.2.0, so that nobody gets it any
+    /// more. Copies that have it keep it until a later one is out.
+    #[arg(long, value_name = "VERSION", requires = "feed")]
+    pub withdraw: Vec<String>,
     /// Where the packages will be, such as `https://example.com/downloads`
     /// [default: beside the feed].
     #[arg(long, value_name = "URL")]
@@ -78,6 +87,7 @@ pub fn run(args: &ReleaseArgs) -> Result<()> {
 }
 
 fn keygen(path: &Path) -> Result<()> {
+    check_kept_from_git(path)?;
     let text = SigningKey::generate();
     let key = SigningKey::parse(&text)?;
     let mut options = File::options();
@@ -103,6 +113,30 @@ fn keygen(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a place from which the next `git add` takes the key along.
+fn check_kept_from_git(path: &Path) -> Result<()> {
+    let path = std::path::absolute(path)
+        .with_context(|| format!("{} is no place for a file", path.display()))?;
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        bail!("{} is not a file", path.display());
+    };
+    let ignored = Command::new("git")
+        .args(["check-ignore", "--quiet", "--"])
+        .arg(name)
+        .current_dir(dir)
+        .output();
+    // 1 says that Git would take the file. All else, that there is no work tree
+    // here, or no Git.
+    if ignored.is_ok_and(|output| output.status.code() == Some(1)) {
+        bail!(
+            "Git would take the private key along: add {} to .gitignore first, or name a place \
+             outside the repository with --output",
+            name.display()
+        );
+    }
+    Ok(())
+}
+
 fn sign(args: &SignArgs) -> Result<()> {
     let project = Project::find(&args.which.selection())?;
     let config = &project.config;
@@ -119,8 +153,13 @@ fn sign(args: &SignArgs) -> Result<()> {
         ),
         None => args.notes.clone(),
     };
-    let base = args.url_base.as_deref();
-    let feed = feed(config, &args.files, base, notes, earlier.as_deref(), &keys)?;
+    let changes = Changes {
+        files: &args.files,
+        url_base: args.url_base.as_deref(),
+        notes,
+        withdraw: &args.withdraw,
+    };
+    let feed = feed(config, &changes, earlier.as_deref(), &keys)?;
     process::write_if_changed(&args.output, feed)?;
     println!("{}", args.output.display());
     Ok(())
@@ -150,13 +189,21 @@ pub fn signing_keys(text: &str) -> Result<Vec<SigningKey>> {
     Ok(keys)
 }
 
-/// The signed feed with `files` as the app's version, and what `earlier` has
-/// besides.
+/// What a new feed has that the earlier one has not.
+#[derive(Clone, Debug, Default)]
+pub struct Changes<'a> {
+    /// The packages of the app's version.
+    pub files: &'a [PathBuf],
+    pub url_base: Option<&'a str>,
+    pub notes: Option<String>,
+    /// Versions to take out.
+    pub withdraw: &'a [String],
+}
+
+/// The signed feed with `changes` to what `earlier` has.
 pub fn feed(
     config: &AppConfig,
-    files: &[PathBuf],
-    url_base: Option<&str>,
-    notes: Option<String>,
+    changes: &Changes<'_>,
     earlier: Option<&[u8]>,
     keys: &[SigningKey],
 ) -> Result<String> {
@@ -172,7 +219,7 @@ pub fn feed(
              app would refuse the feed"
         );
     }
-    if let Some(base) = url_base
+    if let Some(base) = changes.url_base
         && !base.starts_with("https://")
     {
         bail!("--url-base: {base:?} is not an https:// address, which the app insists on");
@@ -182,9 +229,40 @@ pub fn feed(
             .context("cannot use the feed of --feed")?,
         None => Feed {
             app: config.id.clone(),
-            releases: Vec::new(),
+            ..Feed::default()
         },
     };
+    for version in changes.withdraw {
+        withdraw(&mut feed, version)?;
+    }
+    if !changes.files.is_empty() {
+        add_release(&mut feed, config, changes)?;
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("the clock of this computer is wrong")?;
+    // Later than the feed before, whatever the clock says.
+    feed.signed_at = now.as_secs().max(feed.signed_at + 1);
+    Ok(feed.sign(keys) + "\n")
+}
+
+/// Takes `version` out: all its builds, or one as in `1.2.0+6`.
+fn withdraw(feed: &mut Feed, version: &str) -> Result<()> {
+    let wanted: Version = version.parse()?;
+    let is_wanted = |release: &Release| {
+        release.version().is_ok_and(|found| {
+            found == wanted || (!version.contains('+') && found.number() == wanted.number())
+        })
+    };
+    let before = feed.releases.len();
+    feed.releases.retain(|release| !is_wanted(release));
+    if feed.releases.len() == before {
+        bail!("--withdraw: the feed has no version {version}");
+    }
+    Ok(())
+}
+
+fn add_release(feed: &mut Feed, config: &AppConfig, changes: &Changes<'_>) -> Result<()> {
     let mut release = Release {
         version: config.version.clone(),
         build: config.build,
@@ -195,15 +273,17 @@ pub fn feed(
     if let Some(index) = feed.releases.iter().position(is_this) {
         release = feed.releases.remove(index);
     }
-    if let Some(notes) = notes {
+    if let Some(notes) = &changes.notes {
         release.notes = notes.trim().to_owned();
     }
-    release.files.extend(artifacts(config, files, url_base)?);
+    release
+        .files
+        .extend(artifacts(config, changes.files, changes.url_base)?);
     feed.releases.push(release);
     feed.releases
         .sort_by_key(|release| std::cmp::Reverse(release.version().unwrap_or_default()));
     feed.releases.truncate(KEPT_RELEASES);
-    Ok(feed.sign(keys) + "\n")
+    Ok(())
 }
 
 fn artifacts(
@@ -217,7 +297,7 @@ fn artifacts(
             .file_name()
             .and_then(|name| name.to_str())
             .with_context(|| format!("{} is not a file", path.display()))?;
-        let key = key_of(name, &config.version)?;
+        let key = key_of(name, &release_label(config))?;
         let (size, sha256) =
             digest(path).with_context(|| format!("cannot read {}", path.display()))?;
         let name = url_segment(name);
@@ -233,8 +313,10 @@ fn artifacts(
     Ok(artifacts)
 }
 
-/// The feed's key for a package named `App-1.2.0-x86_64.AppImage`.
-fn key_of(name: &str, version: &str) -> Result<String> {
+/// The feed's key for a package named `App-1.2.0-x86_64.AppImage`. `release` is
+/// its middle part, so that a package from before a change of `app.build` is not
+/// signed as the new one.
+fn key_of(name: &str, release: &str) -> Result<String> {
     let formats = [
         (".msix", PackageFormat::Msix),
         (".app.tar.gz", PackageFormat::App),
@@ -252,14 +334,17 @@ fn key_of(name: &str, version: &str) -> Result<String> {
         }
         bail!("{name} is not an .msix, .AppImage or .app.tar.gz package");
     };
-    let mut parts = stem.rsplitn(3, '-');
-    let arch = parts.next().unwrap_or_default();
-    if parts.next() != Some(version) || parts.next().is_none() {
+    let arch = stem
+        .rsplit_once('-')
+        .filter(|(rest, _)| rest.ends_with(&format!("-{release}")))
+        .map(|(_, arch)| arch);
+    let Some(arch) = arch else {
         bail!(
-            "{name} is not named like App-{version}-{arch}, as `cargo incular package` names \
-             packages of version {version}, which {FILE_NAME} has"
+            "{name} is not named like App-{release}-{}, as `cargo incular package` names the \
+             packages of the version and build that {FILE_NAME} has",
+            std::env::consts::ARCH
         );
-    }
+    };
     Ok(artifact_key(arch, format))
 }
 

@@ -9,9 +9,10 @@ use incular_package::{
     Artifact, Digest, Feed, PackageFormat, PackageInfo, Release, SigningKey, UpdateSource,
     artifact_key,
 };
-use incular_platform::device::{BackgroundWork, install_background, install_quit};
+use incular_platform::device::{BackgroundWork, install_background, install_quit, run_at_quit};
 use incular_updater::{self as updates, UpdateError};
 use std::{
+    cell::Cell,
     collections::HashMap,
     fs::{self, File},
     io::{BufRead, BufReader, Write},
@@ -50,7 +51,11 @@ fn installed_app() {
             std::thread::spawn(work);
         }
     });
-    install_quit(|| std::process::exit(0));
+    // The desktop's event loop does both when the user quits.
+    install_quit(|| {
+        run_at_quit();
+        std::process::exit(0);
+    });
     let plan = fs::read_to_string(dir.join(format!("plan-{version}"))).unwrap_or_default();
     for step in plan.split_whitespace() {
         match step {
@@ -62,6 +67,7 @@ fn installed_app() {
             }),
             "install" => log(format!("{:?}", pollster::block_on(install()))),
             "back" => log(format!("{:?}", pollster::block_on(updates::roll_back()))),
+            "quit" => return run_at_quit(),
             "restart" => {
                 updates::restart();
                 std::thread::sleep(Duration::from_secs(20));
@@ -133,6 +139,8 @@ struct World {
     address: String,
     files: Files,
     seen: usize,
+    /// When the next feed is signed.
+    time: Cell<u64>,
 }
 
 impl World {
@@ -147,6 +155,7 @@ impl World {
             address: serve(files.clone()),
             files,
             seen: 0,
+            time: Cell::new(1),
         };
         let first = world.appimage("1.0.0");
         fs::create_dir(world.path("Apps")).unwrap();
@@ -226,6 +235,7 @@ impl World {
     fn publish(&self, app: &str, releases: Vec<Release>, key: &SigningKey) {
         let feed = Feed {
             app: app.into(),
+            signed_at: self.time.replace(self.time.get() + 1),
             releases,
         };
         let text = feed.sign(std::slice::from_ref(key));
@@ -238,7 +248,11 @@ impl World {
     }
 
     fn launch(&self) {
-        let mut app = Command::new(self.installed())
+        self.launch_file(&self.installed());
+    }
+
+    fn launch_file(&self, file: &Path) {
+        let mut app = Command::new(file)
             .args(["--exact", "incular_updater::appimage::installed_app"])
             .args(["--ignored", "--nocapture"])
             .env(DIR, self.dir.path())
@@ -491,4 +505,91 @@ fn an_app_in_a_directory_of_the_administrator_stays() {
     let path = world.installed().canonicalize().unwrap();
     refused(&mut world, &format!("ReadOnly({path:?})"));
     fs::set_permissions(&apps, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_look_at_the_new_version_is_no_failure() {
+    let mut world = World::new();
+    world.publish_versions(&["2.0.0"]);
+    world.plan("1.0.0", "install restart");
+    world.plan("2.0.0", "quit");
+    world.launch();
+    world.expect(&[
+        "1.0.0: Normally",
+        "1.0.0: Ok(\"About 2.0.0\")",
+        "2.0.0: Updated { from: \"1.0.0\" }",
+    ]);
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(500));
+        world.launch();
+        world.expect(&["2.0.0: Normally"]);
+    }
+}
+
+#[test]
+fn an_old_copy_elsewhere_leaves_the_new_version_on_trial() {
+    let mut world = World::new();
+    let downloaded = world.path("downloaded.AppImage");
+    fs::copy(world.installed(), &downloaded).unwrap();
+    world.publish_versions(&["2.0.0"]);
+    world.plan("1.0.0", "install restart");
+    world.plan("2.0.0", "crash");
+    world.launch();
+    world.expect(&[
+        "1.0.0: Normally",
+        "1.0.0: Ok(\"About 2.0.0\")",
+        "2.0.0: Updated { from: \"1.0.0\" }",
+    ]);
+    // It has nothing to go back to, and what is saved is not for it.
+    world.plan("1.0.0", "back");
+    world.launch_file(&downloaded);
+    world.expect(&["1.0.0: Normally", "1.0.0: Err(NoEarlierVersion)", "1.0.0: done"]);
+    world.launch();
+    world.expect(&["2.0.0: Normally"]);
+    std::thread::sleep(Duration::from_millis(500));
+    world.plan("1.0.0", "");
+    world.launch();
+    world.expect(&["1.0.0: RolledBack { from: \"2.0.0\" }", "1.0.0: done"]);
+    assert!(world.installed_is("1.0.0"));
+}
+
+#[test]
+fn a_package_of_another_version_than_promised_comes_once() {
+    let mut world = World::new();
+    let wrong = world.release("1.5.0");
+    let release = Release {
+        version: "2.0.0".into(),
+        ..wrong
+    };
+    world.publish(ID, vec![release], &world.key);
+    world.plan("1.0.0", "install restart");
+    world.plan("1.5.0", "check");
+    world.launch();
+    world.expect(&[
+        "1.0.0: Normally",
+        "1.0.0: Ok(\"About 1.5.0\")",
+        "1.5.0: Normally",
+        "1.5.0: None",
+        "1.5.0: done",
+    ]);
+}
+
+#[test]
+fn a_feed_from_before_the_last_one_is_refused() {
+    let mut world = World::new();
+    world.publish_versions(&["1.1.0"]);
+    let withdrawn = world.files.lock().unwrap()["/feed/updates.json"].clone();
+    world.publish_versions(&["1.0.0"]);
+    world.plan("1.0.0", "check");
+    world.launch();
+    world.expect(&["1.0.0: Normally", "1.0.0: None", "1.0.0: done"]);
+    world
+        .files
+        .lock()
+        .unwrap()
+        .insert("/feed/updates.json".into(), withdrawn);
+    refused(
+        &mut world,
+        "Refused(\"the feed is older than one that this app has seen\")",
+    );
 }

@@ -5,8 +5,8 @@ use futures_core::{FusedStream, Stream};
 use incular_platform::{
     device::{
         BackgroundWork, DeviceError, DeviceEventHub, DeviceEvents, DeviceFuture, DeviceHost,
-        DeviceReply, UiWork, install_background, install_ui_thread, on_ui_thread,
-        post_to_ui_thread, spawn, spawn_blocking,
+        DeviceReply, UiWork, at_quit, install_background, install_ui_thread, on_ui_thread,
+        post_to_ui_thread, run_at_quit, spawn, spawn_blocking,
     },
     permissions::{self, Permission, PermissionStatus},
 };
@@ -306,4 +306,18 @@ fn background_work_answers_and_goes_on_without_a_listener() {
     was_finished
         .recv_timeout(Duration::ZERO)
         .expect("it ran to its end");
+}
+
+/// One test, because the work belongs to the whole process.
+#[test]
+fn work_for_the_end_runs_once() {
+    let (sender, ran) = mpsc::channel();
+    for number in [1, 2] {
+        let sender = sender.clone();
+        at_quit(move || sender.send(number).expect("the test listens"));
+    }
+    assert!(ran.try_recv().is_err());
+    run_at_quit();
+    run_at_quit();
+    assert_eq!(ran.try_iter().collect::<Vec<_>>(), [1, 2]);
 }

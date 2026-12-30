@@ -1,9 +1,9 @@
 //! Windows: the system installs packages, and only once the app has ended.
 
-use super::{PATIENCE, install_error};
+use super::{Installation, PATIENCE, install_error, turn::OUTCOME};
 use crate::UpdateError;
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use incular_package::{PackageFormat, PackageInfo};
+use incular_package::{PackageFormat, PackageInfo, Version};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
@@ -12,6 +12,7 @@ use std::{
     process::{Command, Stdio},
 };
 use windows::{
+    ApplicationModel::{Package, PackageSignatureKind},
     Win32::{Foundation::ERROR_SUCCESS, Storage::Packaging::Appx::GetCurrentPackageFamilyName},
     core::PWSTR,
 };
@@ -19,23 +20,61 @@ use windows::{
 pub const EXTENSION: &str = "msix";
 pub const REPLACES_AT_EXIT: bool = true;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// Holds why the last installation failed, beside the packages.
-const FAILURE: &str = "failure.txt";
-
 /// Waits for the app to end, installs `INCULAR_PACKAGE` in its place, which may
 /// be an older version, and starts what is then installed. The values come in
 /// variables, so none of them can be read as code.
+///
+/// The locks are those of `turn`. With `INCULAR_NOW` the installer's is taken
+/// before the app ends, which waits for it. Copies that run all the same are
+/// never closed: the package waits on.
 const INSTALL: &str = r#"
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+function Lock($name) {
+    $path = Join-Path $env:INCULAR_DIR $name
+    # Copies look at the locks for a moment, and Windows frees those of an ended
+    # process a little later.
+    for ($left = 50; $left -gt 0; $left--) {
+        $file = [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'ReadWrite, Delete')
+        try {
+            $file.Lock(0, [long]::MaxValue)
+            return $file
+        } catch {
+            $file.Dispose()
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}
+$installer = $null
+if ($env:INCULAR_NOW) {
+    $installer = Lock 'installer.lock'
+    # Another one is at work.
+    if (-not $installer) { exit 1 }
+}
 $app = Get-Process -Id $env:INCULAR_PROCESS -ErrorAction SilentlyContinue
 if ($app -and -not $app.WaitForExit($env:INCULAR_PATIENCE)) { exit 1 }
 if ($env:INCULAR_PACKAGE) {
-    try {
-        Add-AppxPackage -Path $env:INCULAR_PACKAGE -ForceUpdateFromAnyVersion -ForceApplicationShutdown
-    } catch {
-        Set-Content -LiteralPath $env:INCULAR_FAILURE -Value "$_" -Encoding UTF8
+    if (-not $installer) { $installer = Lock 'installer.lock' }
+    if (-not $installer) { exit 1 }
+    $outcome = 'busy'
+    $running = Lock 'running.lock'
+    if ($running) {
+        for ($left = 20; ; $left--) {
+            try {
+                Add-AppxPackage -Path $env:INCULAR_PACKAGE -ForceUpdateFromAnyVersion
+                $outcome = 'installed'
+                break
+            } catch {
+                $outcome = "$_"
+                # In use: the process that just ended counts for a moment.
+                if ($left -le 0 -or $outcome -notmatch '0x80073D02') { break }
+            }
+            Start-Sleep -Milliseconds 500
+        }
     }
+    [IO.File]::WriteAllText((Join-Path $env:INCULAR_DIR 'outcome.txt'), $outcome)
+    if ($running) { $running.Dispose() }
+    $installer.Dispose()
 }
 Start-Process explorer.exe -ArgumentList "shell:AppsFolder\$env:INCULAR_APP"
 "#;
@@ -52,6 +91,14 @@ pub fn marker(executable: &Path) -> Option<PathBuf> {
     Some(executable.with_file_name(PackageInfo::FILE_NAME))
 }
 
+/// Whether the Microsoft Store signed this process' package. The store updates
+/// it then, and Windows refuses packages with another signature.
+pub fn is_from_store() -> bool {
+    Package::Current()
+        .and_then(|package| package.SignatureKind())
+        .is_ok_and(|kind| kind == PackageSignatureKind::Store)
+}
+
 pub struct Place {
     /// The package's name with the publisher's hash, the same in all versions.
     family: String,
@@ -61,6 +108,11 @@ impl Place {
     pub fn find(_: &Path, info: &PackageInfo) -> Option<Self> {
         (info.format == PackageFormat::Msix).then_some(())?;
         family().map(|family| Self { family })
+    }
+
+    /// Windows has one copy of a package.
+    pub fn path(&self) -> Option<&Path> {
+        None
     }
 
     /// The package's own directory. Unlike the rest of `AppData`, which a
@@ -83,6 +135,7 @@ impl Place {
         download: &Path,
         package: &Path,
         _: &PackageInfo,
+        _: Version,
     ) -> Result<(), UpdateError> {
         fs::rename(download, package).map_err(install_error)
     }
@@ -92,30 +145,21 @@ impl Place {
         Err(UpdateError::Install("Windows installs packages".into()))
     }
 
-    pub fn relaunch(&self, _: &[OsString], package: Option<&Path>) -> io::Result<()> {
+    pub fn relaunch(&self, _: &[OsString], installation: Option<Installation>) -> io::Result<()> {
         let mut command = powershell(INSTALL)?;
         command.env("INCULAR_APP", format!("{}!App", self.family));
-        if let Some(package) = package {
-            let failure = package.with_file_name(FAILURE);
-            let _ = fs::remove_file(&failure);
+        if let Some(Installation { package, now }) = installation {
+            let dir = package.parent().unwrap_or(&package);
+            // What an earlier installer said is not about this one.
+            let _ = fs::remove_file(dir.join(OUTCOME));
             command
-                .env("INCULAR_PACKAGE", package)
-                .env("INCULAR_FAILURE", failure);
+                .env("INCULAR_DIR", dir)
+                .env("INCULAR_PACKAGE", &package);
+            if now {
+                command.env("INCULAR_NOW", "1");
+            }
         }
         command.spawn().map(drop)
-    }
-
-    /// Why the system refused the waiting package.
-    pub fn failure(&self, dir: &Path) -> String {
-        let path = dir.join(FAILURE);
-        let text = fs::read_to_string(&path).unwrap_or_default();
-        let _ = fs::remove_file(path);
-        let text = text.trim_start_matches('\u{feff}').trim();
-        if text.is_empty() {
-            "Windows did not say why".into()
-        } else {
-            text.into()
-        }
     }
 }
 
@@ -146,6 +190,7 @@ fn powershell(script: &str) -> io::Result<Command> {
         .env("INCULAR_PROCESS", std::process::id().to_string())
         .env("INCULAR_PATIENCE", PATIENCE.as_millis().to_string())
         .env_remove("INCULAR_PACKAGE")
+        .env_remove("INCULAR_NOW")
         // Another PowerShell's modules do not load in this one.
         .env_remove("PSModulePath")
         // The app's own directory goes with the old version.

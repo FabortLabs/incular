@@ -365,8 +365,9 @@ have more on certificates and stores.
 
 An app with the `updater` feature of `incular` updates itself from a signed
 feed; see [Updates](../../docs/content/docs/api/platform/updates.mdx).
-`release keygen` makes the private key, in a new file that only you may read, and
-prints `[updates]` with the public one. `release sign` takes packages from any
+`release keygen` makes the private key, in a new file that only you may read (on
+Windows, whoever may read its directory), and prints `[updates]` with the public
+one. It refuses a place from which Git would take the key along. `release sign` takes packages from any
 system and writes `updates.json`:
 
 ```sh
@@ -379,10 +380,12 @@ INCULAR_UPDATE_KEY=incular-update.key cargo incular release sign \
   comma between them sign for a change of keys.
 - `--feed` is the feed as it is now. Its earlier releases stay, up to ten, and
   so do this version's files for other systems.
+- `--withdraw 1.2.0` takes a release out of `--feed`, with or without new files.
+  Copies refuse a feed from before the newest one they have seen.
 - `-o` names the new feed [default: `updates.json`]. Upload the packages first.
 
 The command uploads nothing. It refuses a key that is not in `public-keys`, and
-files that are not of the version in `Incular.toml`.
+files that are not of the version and build in `Incular.toml`, going by their names.
 
 ## Contract
 

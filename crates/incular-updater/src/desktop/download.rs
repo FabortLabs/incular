@@ -64,6 +64,8 @@ fn get(url: &Url, size: u64) -> Result<Body, UpdateError> {
         .timeout_recv_response(Some(ANSWER))
         .timeout_recv_body(Some(ANSWER + Duration::from_secs(size / SLOWEST)))
         .user_agent("incular-updater")
+        // Digests are of the files as they are, and `.tar.gz` stays one.
+        .accept_encoding("identity")
         .tls_config(
             TlsConfig::builder()
                 .unversioned_rustls_crypto_provider(cryptography())

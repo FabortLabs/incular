@@ -53,7 +53,9 @@ the user decide. The [`updater`](/docs/api/examples) example has the buttons.
    ```
 
    Keep the private key out of Git, and keep a copy. Without it, installed
-   copies take no more updates.
+   copies take no more updates. `keygen` writes no key that Git would take along;
+   new apps ignore `*.key`. On Windows the file can be read by whoever may read
+   its directory.
 
 2. For each release, raise the version, make the packages and sign the feed:
 
@@ -70,6 +72,18 @@ the user decide. The [`updater`](/docs/api/examples) example has the buttons.
 earlier releases stay in it. Packages are looked for beside the feed; `--url-base`
 names another place, such as a GitHub release. macOS updates from the
 `.app.tar.gz`, not from the disk image.
+
+Raise `version` for every release: Windows takes no second package of the same
+one. Elsewhere a higher `build` is enough.
+
+To take a release back, sign the feed without it:
+
+```sh
+cargo incular release sign --feed updates.json --withdraw 1.2.0
+```
+
+Nobody gets 1.2.0 any more. Copies that have it stay there until a later version is
+out.
 
 ## Show the progress
 
@@ -90,12 +104,21 @@ Dropping the installation stops the download. The running version goes on until
 `restart` quits as the user would, so an app that asks about unsaved work still
 does.
 
+Windows installs a package only while the app does not run. With several copies
+open, the new version comes once the last one is closed: no copy is ever closed for
+it. The installation takes some seconds in which nothing shows, then the app opens.
+
 ## When a version fails
 
-The version before is kept. When the new one ends within ten seconds twice in a
-row, the next start puts the old one back and runs that. For this, `start` must be
-the first line of `main`: a program that fails before it, for example because a
-library is missing, cannot be helped.
+The version before is kept. When the new one crashes, or is ended from outside,
+within ten seconds twice in a row, the next start puts the old one back and runs
+that. Quitting the app early is no failure. For this, `start` must be the first line
+of `main`: a program that fails before it, for example because a library is missing,
+cannot be helped. A program that sometimes ends without a window, as for
+`--version`, does that before `start`.
+
+**The old version then opens what the new one saved.** Keep files and databases
+readable by the version before, or change their format only after `confirm()`.
 
 - `confirm()` says earlier that the version works, for example after the first
   sync.
@@ -113,28 +136,35 @@ library is missing, cannot be helped.
 | `UpdateFailed { reason }` | Windows refused the package; the app is as it was |
 
 On Windows the way back needs the running version in the feed, which `--feed`
-sees to: Windows keeps no package that could be installed again.
+sees to: Windows keeps no package that could be installed again. Without it the
+update is installed all the same, and cannot be undone.
+
+One copy of an AppImage or a macOS app is looked after: the one that was updated
+last. Another copy elsewhere updates itself, but does not touch the first one.
 
 ## Who updates what
 
 `updated_by()` says at once who brings new versions, so that the app can leave out
-the button. `check` answers `UpdateError::UpdatedElsewhere` for all but the first:
+the button. `check` finds updates only for the first:
 
 | Copy of the app | `UpdatedBy` | New versions |
 | --- | --- | --- |
 | AppImage, macOS app, MSIX | `App` | With this API |
 | Flatpak | `Flatpak` | From the remote it was installed from |
-| Android, iOS | `Store` | From the store, which allows no other way |
+| Android, iOS, MSIX from the Microsoft Store | `Store` | From the store, which allows no other way |
 | Web | `Browser` | With the next load of the page |
-| `cargo incular run` | `Nobody` | None: no package holds it |
+| `cargo incular run`, or a package without `[updates]` | `Nobody` | None |
 
 ## What it protects against
 
 Every feed carries an Ed25519 signature, and the public key is inside the app.
 Someone who controls the web host, the network or a certificate authority can
-therefore keep updates away, but cannot install anything. The app refuses a feed
-that is signed by another key or made for another app, a version that is not later
-than its own, and a package whose size or SHA-256 differs from the signed feed.
+therefore keep updates away, or offer a release that you signed and that is later
+than the copy's own, but nothing else. The app refuses a feed that is signed by
+another key, made for another app, or older than one it has seen; a version that is
+not later than its own; and a package whose size or SHA-256 differs from the signed
+feed. A copy that has not looked since you withdrew a release can still be offered it
+by an old feed.
 Addresses must be `https`. macOS packages must also carry the developer's code
 signature that the app has, if it has one, and Windows checks the certificate of an
 MSIX.

@@ -2,10 +2,12 @@
 //! in.
 //!
 //! `place` is the installed package on this system. `state` remembers between
-//! runs what was installed and whether it works.
+//! runs what was installed and whether it works. `turn` keeps an installation by
+//! the system away from running copies.
 
 mod download;
 mod state;
+mod turn;
 #[cfg(unix)]
 mod unix;
 
@@ -20,17 +22,17 @@ mod tests;
 
 use crate::{InstallReply, Progress, Started, Update, UpdateError, UpdateRequest, UpdatedBy};
 use incular_package::{Artifact, Feed, PackageFormat, PackageInfo, Version, artifact_key};
-use incular_platform::device::{DeviceError, request_quit, spawn_blocking};
+use incular_platform::device::{DeviceError, at_quit, request_quit, spawn_blocking};
 use place::Place;
-use state::{State, Trial, Waiting};
+use state::{Record, State, Trial, Waiting};
 use std::{
-    convert::Infallible,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
+use turn::Next;
 use url::Url;
 
 /// How often a new version may fail to start before the old one is back.
@@ -39,6 +41,8 @@ const MAX_FAILED_STARTS: u32 = 2;
 const TRIAL: Duration = Duration::from_secs(10);
 /// How long [`restart`](crate::restart) waits for the app to quit.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long the system's installer may take to begin.
+const HANDOVER: Duration = Duration::from_secs(30);
 /// What a package may weigh. The feed's size is signed; this only stops a
 /// mistake in it from filling the disk.
 const MAX_PACKAGE: u64 = 8 << 30;
@@ -53,6 +57,20 @@ pub struct Source {
     /// the installed app.
     current: Option<(Url, Artifact)>,
 }
+
+/// What [`Place::relaunch`] has the system install first, where that installs
+/// packages.
+#[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code, reason = "the app replaces itself"))]
+pub struct Installation {
+    package: PathBuf,
+    /// Keep other copies from starting from now on, not only once this process
+    /// has ended: it is about to end for sure.
+    now: bool,
+}
+
+/// This process among the running copies.
+static RUNNING: OnceLock<turn::Copy> = OnceLock::new();
 
 /// The package that this process runs from.
 struct App {
@@ -74,6 +92,7 @@ fn app() -> Result<&'static App, UpdateError> {
 pub fn updated_by() -> UpdatedBy {
     match app() {
         Err(UpdateError::UpdatedElsewhere(by)) => by,
+        Ok(app) if app.info.updates.is_none() => UpdatedBy::Nobody,
         _ => UpdatedBy::App,
     }
 }
@@ -119,12 +138,15 @@ fn relaunch() -> Result<(), UpdateError> {
     if last.is_some_and(|last| last.elapsed() < PATIENCE) {
         return Ok(());
     }
-    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let arguments = arguments();
     let started = match app() {
         Ok(app) => {
             let waiting = app.state()?.waiting.as_ref().map(|next| next.version);
-            let package = waiting.map(|version| app.package(version));
-            app.place.relaunch(&arguments, package.as_deref())
+            let installation = waiting.map(|version| Installation {
+                package: app.package(version),
+                now: false,
+            });
+            app.place.relaunch(&arguments, installation)
         }
         // Handy while developing.
         Err(_) => std::env::current_exe()
@@ -169,6 +191,9 @@ impl App {
         if info.format == PackageFormat::Flatpak {
             return Err(UpdatedBy::Flatpak);
         }
+        if place::is_from_store() {
+            return Err(UpdatedBy::Store);
+        }
         let version = info.version().map_err(|_| UpdatedBy::Nobody)?;
         let place = Place::find(&executable, &info).ok_or(UpdatedBy::Nobody)?;
         let dir = place.data_dir(&info.id).ok_or(UpdatedBy::Nobody)?;
@@ -198,6 +223,11 @@ impl App {
         Ok(lock.ok_or(DeviceError::Busy)?)
     }
 
+    /// Whether `record` is about this copy of the app, not one elsewhere.
+    fn is_mine(&self, record: &Record) -> bool {
+        record.is_about(self.place.path())
+    }
+
     fn check(&'static self) -> Result<Option<Update>, UpdateError> {
         let source = self
             .info
@@ -208,7 +238,18 @@ impl App {
         let bytes = download::feed(&address)?;
         let feed = Feed::open(&bytes, &self.info.id, &source.public_keys)
             .map_err(|error| UpdateError::Refused(error.to_string()))?;
-        let refused = self.state()?.refused;
+        let mut state = self.state()?;
+        if feed.signed_at < state.newest_feed {
+            return Err(UpdateError::Refused(
+                "the feed is older than one that this app has seen".into(),
+            ));
+        }
+        if feed.signed_at > state.newest_feed {
+            state.newest_feed = feed.signed_at;
+            state.save().map_err(install_error)?;
+        }
+        let refused = state.refused.filter(|_| self.is_mine(&state));
+        drop(state);
         let saved = self.package(self.version).exists();
         newest(
             &feed,
@@ -227,7 +268,16 @@ impl App {
         let _alone = self.alone()?;
         // Who updates has seen this version work.
         self.confirm()?;
-        let state = self.state()?;
+        let mut state = self.state()?;
+        if !self.is_mine(&state) {
+            // Another copy of the app was updated last. One is looked after.
+            *state = Record {
+                newest_feed: state.newest_feed,
+                ..Record::default()
+            };
+        }
+        state.installed = self.place.path().map(Path::to_owned);
+        state.save().map_err(install_error)?;
         let installed = self.installed_version(&state);
         if installed == source.version {
             return Ok(());
@@ -248,17 +298,25 @@ impl App {
         let download = self.dir.join("download");
         let result = download::package(&source.url, &source.artifact, &download, progress)
             .and_then(|()| {
+                let package = self.package(source.version);
                 self.place
-                    .unpack(&download, &self.package(source.version), &self.info)
+                    .unpack(&download, &package, &self.info, source.version)
             });
         // Unpacking may have moved it.
         let _ = fs::remove_file(&download);
         result?;
         if let Some((url, artifact)) = &source.current {
-            download::package(url, artifact, &download, |downloaded| {
+            let saved = download::package(url, artifact, &download, |downloaded| {
                 progress(source.artifact.size + downloaded)
-            })?;
-            fs::rename(&download, self.package(self.version)).map_err(install_error)?;
+            })
+            .and_then(|()| {
+                fs::rename(&download, self.package(self.version)).map_err(install_error)
+            });
+            if let Err(error) = saved {
+                let _ = fs::remove_file(&download);
+                // Better a new version without a way back than none.
+                eprintln!("incular-updater: this version cannot be kept: {error}");
+            }
         }
         if reply.is_abandoned() {
             return Err(DeviceError::Stopped.into());
@@ -271,6 +329,7 @@ impl App {
             to: source.version,
             from: self.version,
             starts: 0,
+            replaced: false,
         });
         state.left = None;
         if place::REPLACES_AT_EXIT {
@@ -288,11 +347,14 @@ impl App {
             state.save().map_err(install_error)?;
             return Err(error);
         }
+        if let Some(trial) = &mut state.trial {
+            trial.replaced = true;
+        }
         self.finish(state)
     }
 
     /// The version that the next start runs, unless the user replaces it.
-    fn installed_version(&self, state: &state::Record) -> Version {
+    fn installed_version(&self, state: &Record) -> Version {
         state
             .trial
             .as_ref()
@@ -305,13 +367,16 @@ impl App {
         self.confirm()?;
         self.place.check_writable()?;
         let mut state = self.state()?;
+        if !self.is_mine(&state) {
+            return Err(UpdateError::NoEarlierVersion);
+        }
         self.put_back(&mut state)?;
         self.finish(state)
     }
 
     /// Replaces the installed version with the one before it, or has that wait
     /// for the next start.
-    fn put_back(&self, state: &mut state::Record) -> Result<(), UpdateError> {
+    fn put_back(&self, state: &mut Record) -> Result<(), UpdateError> {
         let previous = state.previous.ok_or(UpdateError::NoEarlierVersion)?;
         let package = self.package(previous);
         if !package.exists() {
@@ -366,11 +431,8 @@ impl App {
             return Ok(());
         }
         let mut state = self.state()?;
-        if state
-            .trial
-            .as_ref()
-            .is_some_and(|trial| trial.to == self.version)
-        {
+        let is_tried = |trial: &Trial| trial.to == self.version;
+        if state.trial.as_ref().is_some_and(is_tried) && self.is_mine(&state) {
             state.trial = None;
             state.save().map_err(install_error)?;
         }
@@ -378,21 +440,44 @@ impl App {
     }
 
     fn start(&'static self) -> Result<Started, UpdateError> {
-        if !self.dir.exists() {
+        if place::REPLACES_AT_EXIT {
+            let copy = turn::Copy::enter(&self.dir).map_err(install_error)?;
+            let Some(copy) = copy else {
+                // The installer starts the app when it is done.
+                std::process::exit(0);
+            };
+            let _ = RUNNING.set(copy);
+        } else if !self.dir.exists() {
             return Ok(Started::Normally);
         }
         let mut state = self.state()?;
-        if let Some(next) = state.waiting.clone() {
-            let failed = self.apply_waiting(&mut state, next)?;
-            if let Some(reason) = failed {
-                return Ok(Started::UpdateFailed { reason });
+        if !self.is_mine(&state) {
+            return Ok(Started::Normally);
+        }
+        if state.waiting.is_some() {
+            let outcome = turn::outcome(&self.dir);
+            match turn::settle(&mut state, self.version, outcome) {
+                Next::Run => state.save().map_err(install_error)?,
+                Next::Install(version) => return self.hand_over(state, version),
+                Next::Report(reason) => {
+                    self.finish(state)?;
+                    return Ok(Started::UpdateFailed { reason });
+                }
+            }
+            if state.waiting.is_some() {
+                // Its turn comes with a later start.
+                return Ok(Started::Normally);
             }
         }
         if let Some(trial) = state.trial.clone() {
             if trial.to == self.version {
                 return self.try_out(state, &trial);
             }
-            // The swap never happened, or the user installed something else.
+            if trial.replaced {
+                // The package did not hold what the feed said, or the user put
+                // another one there. Either way that release is not for here.
+                state.refused = state.refused.max(Some(trial.to));
+            }
             state.trial = None;
             state.save().map_err(install_error)?;
         }
@@ -406,32 +491,47 @@ impl App {
         Ok(Started::Normally)
     }
 
-    /// Has the system install the package that waits, and ends this process.
-    /// Returns when that is done already, or why it failed.
-    fn apply_waiting(
-        &self,
-        state: &mut State,
-        next: Waiting,
-    ) -> Result<Option<String>, UpdateError> {
-        let done = next.version == self.version;
-        if !done && !next.tried {
-            // Saved first: whatever happens to the installation, the next
-            // start runs the app.
-            state.waiting = Some(Waiting {
-                tried: true,
-                ..next
-            });
-            state.save().map_err(install_error)?;
-            let Err(error) = self.restart_with(Some(&self.package(next.version)));
-            return Err(error);
+    /// Ends this process and has the system install the package of `version`,
+    /// or lets the app run when other copies do.
+    fn hand_over(&self, mut state: State, version: Version) -> Result<Started, UpdateError> {
+        let Some(copy) = RUNNING.get() else {
+            return Ok(Started::Normally);
+        };
+        if !copy.alone().map_err(install_error)? {
+            if turn::is_installing(&self.dir).unwrap_or(false) {
+                // It came just now, after a restart.
+                std::process::exit(0);
+            }
+            return Ok(Started::Normally);
         }
-        state.waiting = None;
-        if !done {
-            state.trial = None;
-            state.left = None;
-        }
+        // Saved first: whatever happens to the installation, the next start
+        // runs the app.
+        state.waiting = Some(Waiting {
+            version,
+            tried: true,
+        });
         state.save().map_err(install_error)?;
-        Ok((!done).then(|| self.place.failure(&self.dir)))
+        drop(state);
+        let installation = Installation {
+            package: self.package(version),
+            now: true,
+        };
+        let started = self.place.relaunch(&arguments(), Some(installation));
+        if started.is_ok() && turn::wait_for_installer(&self.dir, HANDOVER) {
+            std::process::exit(0);
+        }
+        copy.share().map_err(install_error)?;
+        let mut state = self.state()?;
+        state.waiting = None;
+        state.trial = None;
+        state.left = None;
+        self.finish(state)?;
+        Ok(Started::UpdateFailed {
+            reason: started.err().map_or_else(
+                || "the installation did not begin".into(),
+                |error| error.to_string(),
+            ),
+        })
     }
 
     /// Counts this start of a new version, or puts the old one back when it had
@@ -444,8 +544,7 @@ impl App {
             return Ok(Started::Normally);
         };
         if trial.starts >= MAX_FAILED_STARTS {
-            let Err(error) = self.give_up(state);
-            return Err(error);
+            return self.give_up(state);
         }
         if let Some(trial) = &mut state.trial {
             trial.starts += 1;
@@ -453,6 +552,7 @@ impl App {
         state.save().map_err(install_error)?;
         drop(state);
         let _ = TRYING.set(trying);
+        at_quit(confirm);
         std::thread::spawn(|| {
             std::thread::sleep(TRIAL);
             confirm();
@@ -466,31 +566,29 @@ impl App {
         })
     }
 
-    /// Puts the version before this one back and starts it. Returns only when it
-    /// cannot.
-    fn give_up(&self, mut state: State) -> Result<Infallible, UpdateError> {
+    /// Puts the version before this one back and starts it. Returns when it
+    /// cannot, or not now.
+    fn give_up(&self, mut state: State) -> Result<Started, UpdateError> {
         let result = self.put_back(&mut state);
         // Without a way back, this version is all there is.
         state.trial = None;
-        let mut package = None;
-        if let Some(next) = &mut state.waiting {
-            next.tried = true;
-            package = Some(self.package(next.version));
-        }
         self.finish(state)?;
         result?;
-        self.restart_with(package.as_deref())
-    }
-
-    /// Ends this process, which has done nothing yet, for the installed
-    /// version. Returns only when that cannot be started.
-    fn restart_with(&self, package: Option<&Path>) -> Result<Infallible, UpdateError> {
-        let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+        let state = self.state()?;
+        if let Some(waiting) = state.waiting.clone() {
+            return self.hand_over(state, waiting.version);
+        }
+        drop(state);
         self.place
-            .relaunch(&arguments, package)
+            .relaunch(&arguments(), None)
             .map_err(install_error)?;
         std::process::exit(0)
     }
+}
+
+/// What this process was started with.
+fn arguments() -> Vec<OsString> {
+    std::env::args_os().skip(1).collect()
 }
 
 /// The newest release for this computer that comes after `current` and after

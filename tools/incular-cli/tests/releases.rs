@@ -3,7 +3,8 @@
 use incular_cli::{
     cli::Cli,
     config::{AppConfig, Defaults, RawConfig},
-    releases::{feed, signing_keys},
+    package::output_name,
+    releases::{Changes, feed, signing_keys},
     run,
 };
 use incular_package::{Feed, SigningKey};
@@ -44,7 +45,11 @@ fn a_feed_grows_by_release_and_by_system() {
     let open = |text: &str| Feed::open(text.as_bytes(), ID, &trusted).unwrap();
 
     let linux = package(&dir, "Notes-1.0.0-x86_64.AppImage");
-    let first = feed(&config("1.0.0", &key), &[linux], None, None, None, keys).unwrap();
+    let changes = Changes {
+        files: &[linux],
+        ..Changes::default()
+    };
+    let first = feed(&config("1.0.0", &key), &changes, None, keys).unwrap();
     let release = &open(&first).releases[0];
     let artifact = &release.files["linux-x86_64-appimage"];
     assert_eq!(artifact.url, "Notes-1.0.0-x86_64.AppImage");
@@ -52,12 +57,23 @@ fn a_feed_grows_by_release_and_by_system() {
 
     let new = config("1.1.0", &key);
     let windows = package(&dir, "Notes-é-1.1.0-aarch64.msix");
-    let base = Some("https://cdn.example.com/notes/");
-    let notes = Some(" Faster.\n".to_owned());
-    let second = feed(&new, &[windows], base, notes, Some(first.as_bytes()), keys).unwrap();
+    let changes = Changes {
+        files: &[windows],
+        url_base: Some("https://cdn.example.com/notes/"),
+        notes: Some(" Faster.\n".to_owned()),
+        ..Changes::default()
+    };
+    let second = feed(&new, &changes, Some(first.as_bytes()), keys).unwrap();
     // The Mac adds its package later.
     let mac = package(&dir, "Notes-1.1.0-aarch64.app.tar.gz");
-    let third = feed(&new, &[mac], base, None, Some(second.as_bytes()), keys).unwrap();
+    let changes = Changes {
+        files: &[mac],
+        ..Changes::default()
+    };
+    let third = feed(&new, &changes, Some(second.as_bytes()), keys).unwrap();
+    // Within one second, too.
+    let signed = [&first, &second, &third].map(|text| open(text).signed_at);
+    assert!(signed.is_sorted_by(|a, b| a < b), "{signed:?}");
     let releases = open(&third).releases;
     assert_eq!(releases.len(), 2);
     assert_eq!(
@@ -70,6 +86,67 @@ fn a_feed_grows_by_release_and_by_system() {
         releases[0].files["windows-aarch64-msix"].url,
         "https://cdn.example.com/notes/Notes-%C3%A9-1.1.0-aarch64.msix"
     );
+
+    let withdraw = |version: &str| {
+        let changes = Changes {
+            withdraw: &[version.to_owned()],
+            ..Changes::default()
+        };
+        feed(&new, &changes, Some(third.as_bytes()), keys)
+    };
+    let left = open(&withdraw("1.1.0").unwrap());
+    assert!(left.signed_at > signed[2]);
+    assert_eq!(left.releases.len(), 1);
+    assert_eq!(left.releases[0].version, "1.0.0");
+    assert!(withdraw("1.1.0+1").is_ok());
+    assert!(withdraw("1.1.0+2").is_err());
+    assert!(withdraw("3.0").is_err());
+}
+
+#[test]
+fn a_package_of_another_build_is_not_signed_as_this_one() {
+    let (dir, key) = (tempfile::tempdir().unwrap(), key());
+    let mut config = config("1.2.0", &key);
+    config.build = 6;
+    let sign = |name: &str| {
+        let changes = Changes {
+            files: &[package(&dir, name)],
+            ..Changes::default()
+        };
+        feed(&config, &changes, None, std::slice::from_ref(&key))
+    };
+    let name = format!("{}.AppImage", output_name(&config, "x86_64"));
+    assert_eq!(name, "notes-1.2.0-build6-x86_64.AppImage");
+    sign(&name).unwrap();
+    for old in [
+        "notes-1.2.0-x86_64.AppImage",
+        "notes-1.2.0-build5-x86_64.AppImage",
+        "1.2.0-build6-x86_64.AppImage",
+    ] {
+        assert!(sign(old).is_err(), "{old}");
+    }
+}
+
+#[test]
+fn a_key_is_not_written_where_git_takes_it_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let keygen = |name: &str| {
+        let path = dir.path().join(name);
+        let path = path.to_str().unwrap();
+        run(Cli::from_args(["cargo-incular", "release", "keygen", "-o", path]).unwrap())
+    };
+    let git = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&dir)
+        .status();
+    if !git.is_ok_and(|status| status.success()) {
+        return;
+    }
+    let error = keygen("update.key").unwrap_err().to_string();
+    assert!(error.contains(".gitignore"), "{error}");
+    assert!(!dir.path().join("update.key").exists());
+    fs::write(dir.path().join(".gitignore"), "/target\n*.key\n").unwrap();
+    keygen("update.key").unwrap();
 }
 
 #[test]
@@ -77,17 +154,14 @@ fn a_feed_that_no_app_would_take_is_not_written() {
     let (dir, key, other) = (tempfile::tempdir().unwrap(), key(), key());
     let config = config("1.0.0", &key);
     let write = |name: &str, base, earlier: Option<&str>, key: &SigningKey| {
-        let files = [package(&dir, name)];
+        let changes = Changes {
+            files: &[package(&dir, name)],
+            url_base: base,
+            ..Changes::default()
+        };
         let earlier = earlier.map(str::as_bytes);
-        feed(
-            &config,
-            &files,
-            base,
-            None,
-            earlier,
-            std::slice::from_ref(key),
-        )
-        .map_err(|error| format!("{error:#}"))
+        feed(&config, &changes, earlier, std::slice::from_ref(key))
+            .map_err(|error| format!("{error:#}"))
     };
     let good = "Notes-1.0.0-x86_64.AppImage";
     let error = |result: Result<String, String>| result.unwrap_err();

@@ -1,9 +1,9 @@
 //! Linux: the app is one AppImage file, which a rename replaces while it runs.
 
 pub use super::unix::start_after_exit;
-use super::{install_error, unix};
+use super::{Installation, install_error, unix};
 use crate::UpdateError;
-use incular_package::{PackageFormat, PackageInfo};
+use incular_package::{PackageFormat, PackageInfo, Version};
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
@@ -18,6 +18,11 @@ pub const REPLACES_AT_EXIT: bool = false;
 /// Where a package says what it holds.
 pub fn marker(executable: &Path) -> Option<PathBuf> {
     Some(executable.with_file_name(PackageInfo::FILE_NAME))
+}
+
+/// Stores for Linux and macOS bring other packages than these.
+pub const fn is_from_store() -> bool {
+    false
 }
 
 pub struct Place {
@@ -45,6 +50,11 @@ impl Place {
         Some(Self { file })
     }
 
+    /// Which of the user's copies this is.
+    pub fn path(&self) -> Option<&Path> {
+        Some(&self.file)
+    }
+
     pub fn data_dir(&self, id: &str) -> Option<PathBuf> {
         Some(directories::BaseDirs::new()?.data_local_dir().join(id))
     }
@@ -63,6 +73,7 @@ impl Place {
         download: &Path,
         package: &Path,
         _: &PackageInfo,
+        _: Version,
     ) -> Result<(), UpdateError> {
         fs::rename(download, package).map_err(install_error)
     }
@@ -98,13 +109,8 @@ impl Place {
         result
     }
 
-    pub fn relaunch(&self, arguments: &[OsString], _: Option<&Path>) -> io::Result<()> {
+    pub fn relaunch(&self, arguments: &[OsString], _: Option<Installation>) -> io::Result<()> {
         start_after_exit(self.file.as_os_str(), arguments)
-    }
-
-    /// Why the system refused the waiting package. None waits here.
-    pub fn failure(&self, _: &Path) -> String {
-        String::new()
     }
 }
 

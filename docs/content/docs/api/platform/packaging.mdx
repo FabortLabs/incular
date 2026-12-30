@@ -12,7 +12,9 @@ one command builds the app and makes what people install:
 cargo incular package
 ```
 
-It prints the path of each file it made, in `target/incular/<binary>/package`.
+It prints the path of each file it made, in `target/incular/<binary>/package`, such
+as `Notes-1.2.0-x86_64.msix`. A higher `build` than 1 is in the name too:
+`Notes-1.2.0-build6-x86_64.msix`.
 Each system makes its own formats, so use a CI job for each:
 
 | System | Formats | Tools |

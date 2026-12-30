@@ -148,6 +148,16 @@ impl Packager<'_> {
     }
 }
 
+/// What tells one release from another in a file name: `1.2.0`, or
+/// `1.2.0-build6` once `app.build` is raised.
+#[must_use]
+pub fn release_label(config: &AppConfig) -> String {
+    match config.build {
+        1 => config.version.clone(),
+        build => format!("{}-build{build}", config.version),
+    }
+}
+
 /// `My-App-1.2.0-x86_64`: a package's file name before its extension. It reads
 /// well in an address too.
 #[must_use]
@@ -155,9 +165,10 @@ pub fn output_name(config: &AppConfig, arch: &str) -> String {
     let words = config
         .name
         .split(|character: char| !character.is_alphanumeric());
+    let release = release_label(config);
     let words: Vec<_> = words
         .filter(|word| !word.is_empty())
-        .chain([config.version.as_str(), arch])
+        .chain([release.as_str(), arch])
         .collect();
     words.join("-")
 }

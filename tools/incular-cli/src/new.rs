@@ -86,7 +86,8 @@ impl NewApp {
             (config::FILE_NAME, self.incular_toml()),
             ("src/main.rs", MAIN_RS.to_owned()),
             (AGENTS_FILE, AGENTS_MD.to_owned()),
-            (".gitignore", "/target\n".to_owned()),
+            // `cargo incular release keygen` writes a key.
+            (".gitignore", "/target\n*.key\n".to_owned()),
         ])
     }
 
