@@ -55,8 +55,8 @@ of the browser.
 | Android | Yes | Once the site has [`assetlinks.json`](https://developer.android.com/training/app-links/verify-android-applinks) |
 | iOS | Yes | Once the site has [`apple-app-site-association`](https://developer.apple.com/documentation/xcode/supporting-associated-domains) and the app a provisioning profile |
 | macOS | Yes | No |
-| Linux | Once the desktop entry from `cargo incular build desktop` is installed | No |
-| Windows | Not yet: the app or its installer adds them to the registry | No |
+| Linux | Once the app is installed from its [Flatpak](/docs/api/platform/packaging), or the desktop entry from `cargo incular build desktop` is | No |
+| Windows | Once the app is installed from its [MSIX](/docs/api/platform/packaging) | No |
 | Web | The page has its own address | The page has its own address |
 
 A link opens the app. Reading which link it was is not available on every

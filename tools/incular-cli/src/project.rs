@@ -134,6 +134,7 @@ struct Package {
     id: String,
     name: String,
     version: String,
+    description: Option<String>,
     manifest_path: PathBuf,
     targets: Vec<CargoTarget>,
     #[serde(default)]
@@ -280,6 +281,10 @@ impl Project {
             Defaults {
                 target: target.name(),
                 version: &package.version,
+                description: package
+                    .description
+                    .as_deref()
+                    .filter(|text| !text.trim().is_empty()),
                 has_mobile_feature: package.features.contains_key("mobile"),
             },
             explicit,

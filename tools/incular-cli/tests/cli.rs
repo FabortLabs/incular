@@ -193,6 +193,7 @@ fn new_app_files_are_valid() {
     let defaults = Defaults {
         target: "weather_app",
         version: "0.1.0",
+        description: None,
         has_mobile_feature: true,
     };
     let config = AppConfig::resolve(
@@ -307,6 +308,7 @@ fn init_adds_only_the_config_to_an_existing_package() {
     let defaults = Defaults {
         target: "shop",
         version: "0.2.0",
+        description: None,
         has_mobile_feature: false,
     };
     let config = AppConfig::resolve(config, defaults, true).unwrap();
