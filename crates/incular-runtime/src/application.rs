@@ -29,6 +29,7 @@ use crate::restoration::{self, RestorationConfig, RestorationDiagnostics};
 use crate::scheduler_counters;
 use crate::simulation::{self, Simulation};
 use crate::system_assets::SystemEventObservers;
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle, UiDispatcher};
@@ -53,6 +54,8 @@ use incular_core::{
     ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, KeyboardEvent, Offset,
     RestorationKey,
 };
+use incular_platform::links::{self, DeclaredLinks};
+use incular_platform::notifications::DeclaredApp;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot,
     ExternalDragEvent, ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
@@ -63,10 +66,10 @@ use incular_platform::{
     WindowFocusEvent, WindowId, WindowLifecycle, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
-use incular_widgets::internal::{MouseCursor, PlatformMenuBinding, TreeError};
+use incular_widgets::internal::{MouseCursor, PlatformMenuBinding, TreeError, follow_link};
 use incular_widgets::{RouteInformation, RouteInformationProvider, View, ViewCollection, Widget};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
     sync::{Arc, RwLock, atomic::Ordering, mpsc},
@@ -207,6 +210,9 @@ pub struct Application {
     activations: ApplicationActivationService,
     launch_activation: LaunchActivation,
     single_instance_policy: Option<SingleInstancePolicy>,
+    declared_links: Option<DeclaredLinks>,
+    declared_app: Option<DeclaredApp>,
+    link_routing: Cell<bool>,
     display_catalog: Arc<RwLock<DisplayCatalog>>,
     pub(crate) simulation_receiver: mpsc::Receiver<simulation::SimulationRequest>,
     pub(crate) simulation_bridge: Arc<simulation::SimulationBridge>,
@@ -522,6 +528,9 @@ impl Application {
             activations,
             launch_activation: LaunchActivation::current_process(),
             single_instance_policy: None,
+            declared_links: None,
+            declared_app: None,
+            link_routing: Cell::new(true),
             display_catalog,
             simulation_receiver,
             simulation_bridge,
@@ -818,6 +827,46 @@ impl Application {
         self.single_instance_policy = policy;
     }
 
+    /// Tells which schemes the app declares, for Windows and Linux. The app may
+    /// have been started by such a link, and a second process passes its link
+    /// on to the first.
+    #[doc(hidden)]
+    pub fn declare_links(&mut self, links: Option<DeclaredLinks>) {
+        if let Some(links) = &links
+            && self.launch_activation.urls().is_empty()
+            && let Some(link) = links.launch_link(self.launch_activation.arguments())
+        {
+            self.launch_activation = self.launch_activation.clone().with_urls([link]);
+        }
+        self.declared_links = links;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared_links(&self) -> Option<&DeclaredLinks> {
+        self.declared_links.as_ref()
+    }
+
+    /// Tells the app's id and name, which notifications on Windows and Linux
+    /// need.
+    #[doc(hidden)]
+    pub fn declare_app(&mut self, app: Option<DeclaredApp>) {
+        self.declared_app = app;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared_app(&self) -> Option<&DeclaredApp> {
+        self.declared_app.as_ref()
+    }
+
+    /// Whether the outermost mounted `Router` follows the links that open the
+    /// app, which it does unless this or [`Self::bridge_activation_routes`]
+    /// turns it off.
+    pub fn set_link_routing(&mut self, enabled: bool) {
+        self.link_routing.set(enabled);
+    }
+
     #[must_use]
     pub fn single_instance_policy(&self) -> Option<&SingleInstancePolicy> {
         self.single_instance_policy.as_ref()
@@ -827,13 +876,16 @@ impl Application {
     ///
     /// The application supplies URL-to-route interpretation. This keeps deep
     /// link parsing in the route layer and prevents desktop adapters from
-    /// acquiring application navigation policy.
+    /// acquiring application navigation policy. The router stops following links
+    /// by itself, also once the bridge is dropped; [`Self::set_link_routing`]
+    /// turns that on again.
     #[must_use]
     pub fn bridge_activation_routes(
         &self,
         provider: Rc<dyn RouteInformationProvider>,
         map: impl Fn(&str) -> Option<RouteInformation> + 'static,
     ) -> ActivationRouteBridge {
+        self.link_routing.set(false);
         ActivationRouteBridge::new(&self.activations, provider, map)
     }
 
@@ -842,6 +894,13 @@ impl Application {
     /// normal application code observes [`Self::activations`] instead.
     #[doc(hidden)]
     pub fn handle_application_activation(&mut self, activation: ApplicationActivation) {
+        let routed = self.link_routing.get();
+        for url in activation.urls().iter().filter(|url| links::is_link(url)) {
+            links::deliver(url);
+            if routed {
+                follow_link(url);
+            }
+        }
         self.activations.publish(activation);
     }
 
@@ -1731,6 +1790,17 @@ impl Application {
         Simulation::new(self.simulation_bridge.clone(), self.primary_window)
     }
 
+    /// Runs `access` with one window's runtime, for tests and embedders that
+    /// draw frames themselves. `None` when the window is gone or already in
+    /// use further up the stack.
+    pub fn with_window_runtime<R>(
+        &mut self,
+        window_id: WindowId,
+        access: impl FnOnce(&mut Runtime) -> R,
+    ) -> Option<R> {
+        self.with_window_mut(window_id, |record| access(&mut record.runtime))
+    }
+
     pub(crate) fn with_window_mut<R>(
         &mut self,
         window_id: WindowId,
@@ -1748,7 +1818,7 @@ impl Application {
     /// individual window closes.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         tasks::TaskScheduler::spawner(&self.scheduler).spawn(future)
@@ -1780,7 +1850,7 @@ impl Application {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         tasks::TaskScheduler::spawner(&self.scheduler).spawn_into(future, complete)
@@ -1870,7 +1940,7 @@ impl Application {
     }
 
     pub fn process_runtime_work(&mut self) {
-        self.process_runtime_work_at(Instant::now());
+        self.process_runtime_work_at(incular_core::time::now());
     }
 
     fn discard_stale_ui_work(&mut self, work: tasks::UiWork) {
@@ -2035,7 +2105,7 @@ impl Application {
                         let packet = match event {
                             PlatformEvent::Input(input) => PlatformEvent::InputAt {
                                 input,
-                                time: Instant::now(),
+                                time: incular_core::time::now(),
                                 embedder_id: 0,
                             },
                             packet => packet,
@@ -2189,7 +2259,9 @@ impl Application {
     pub fn handle_app_lifecycle(&mut self, state: AppLifecycleState) {
         // Someone using the application proves that the computer is awake.
         self.asleep &= state != AppLifecycleState::Resumed;
+        let mut resumed = false;
         for step in state.path_from(self.app_lifecycle.state()) {
+            resumed |= step == AppLifecycleState::Resumed;
             if !self.asleep
                 && let Some(lifecycle) = platform_lifecycle(step)
             {
@@ -2202,6 +2274,18 @@ impl Application {
             }
             self.app_lifecycle.transition_to(step);
             incular_widgets::internal::media_players_follow_app_lifecycle(step);
+        }
+        // Hosts can report a state again that has not changed.
+        if resumed {
+            crate::query::resume_all();
+        }
+        // The listeners may have changed settings, and the system can stop a
+        // paused application before the background save.
+        if matches!(
+            state,
+            AppLifecycleState::Paused | AppLifecycleState::Detached
+        ) {
+            crate::preferences::flush_all();
         }
     }
 
@@ -2232,6 +2316,7 @@ impl Application {
             });
         }
         if matches!(lifecycle, PlatformLifecycle::Suspended) {
+            crate::preferences::flush_all();
             self.flush_restoration_and_wait();
         }
     }
@@ -4560,6 +4645,7 @@ impl Application {
     }
 
     pub fn shutdown(&mut self) {
+        crate::preferences::flush_all();
         self.flush_restoration_before_shutdown();
         self.application_shell.stop();
         self.manager.bridge.stop();

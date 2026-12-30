@@ -114,6 +114,8 @@ pub struct Project {
     pub hot_reload: HotReload,
     main_source: PathBuf,
     dependencies: Vec<String>,
+    /// What the package calls its `incular` dependency, when it has one.
+    incular_name: Option<String>,
     /// The `Incular.toml` the config came from, when there is one.
     pub config_file: Option<PathBuf>,
     cargo_flags: Vec<&'static str>,
@@ -216,40 +218,19 @@ struct Dependency {
     kind: Option<String>,
 }
 
+impl Dependency {
+    /// The name the package's features and code use.
+    fn local_name(&self) -> &str {
+        self.rename.as_deref().unwrap_or(&self.name)
+    }
+}
+
 impl Project {
     /// Finds the app the command line selects. Without `--app` or `-p`, that
     /// is the package in the nearest directory with an `Incular.toml`, else
     /// the package Cargo would pick here, else the workspace's only package.
     pub fn find(selection: &Selection) -> Result<Self> {
-        let (start, manifest) = match (&selection.app, &selection.package) {
-            (Some(dir), _) => {
-                let manifest =
-                    std::path::absolute(dir.join("Cargo.toml")).context("bad --app directory")?;
-                if !manifest.is_file() {
-                    bail!("{} has no Cargo.toml", dir.display());
-                }
-                (dir.clone(), Manifest::Required(manifest))
-            }
-            (None, Some(_)) => (PathBuf::from("."), Manifest::None),
-            (None, None) => {
-                let cwd = std::env::current_dir().context("cannot read the current directory")?;
-                let with_config = cwd
-                    .ancestors()
-                    .find(|dir| dir.join(FILE_NAME).is_file() && dir.join("Cargo.toml").is_file());
-                let manifest = match with_config {
-                    Some(dir) => Manifest::Required(dir.join("Cargo.toml")),
-                    // A virtual workspace manifest is no package; then the
-                    // workspace's only package is the app.
-                    None => cwd
-                        .ancestors()
-                        .map(|dir| dir.join("Cargo.toml"))
-                        .find(|manifest| manifest.is_file())
-                        .map_or(Manifest::None, Manifest::Preferred),
-                };
-                (cwd, manifest)
-            }
-        };
-        let metadata = Metadata::load(&start, &selection.cargo_flags)?;
+        let (metadata, manifest) = Metadata::find(selection)?;
         let package = metadata.select(selection.package.as_deref(), &manifest)?;
         let dir = package
             .manifest_path
@@ -277,6 +258,9 @@ impl Project {
         )
         .with_context(|| format!("in {}", dir.join(FILE_NAME).display()))?;
         let hot_reload = package.hot_reload();
+        let incular_name = package
+            .incular_dependency()
+            .map(|dependency| dependency.local_name().to_owned());
         let main_source = package.source_of(&target)?.to_path_buf();
         let dependencies = package
             .dependencies
@@ -294,10 +278,37 @@ impl Project {
             hot_reload,
             main_source,
             dependencies,
+            incular_name,
             config_file,
             cargo_flags: selection.cargo_flags.clone(),
             metadata,
         })
+    }
+
+    /// The Cargo features of `incular` that hold Apple's code for the declared
+    /// permissions, such as `incular/permission-camera`. Apple refuses apps
+    /// with that code but no reason in `Info.plist`, so only `[permissions]`
+    /// turns them on. A name that this version of `incular` has no feature for
+    /// is left out.
+    #[must_use]
+    pub fn permission_features(&self) -> Vec<String> {
+        let known = |feature: &str| {
+            self.metadata
+                .packages
+                .iter()
+                .any(|package| package.name == "incular" && package.features.contains_key(feature))
+        };
+        let Some(incular) = &self.incular_name else {
+            return Vec::new();
+        };
+        self.config
+            .permissions
+            .names()
+            .into_iter()
+            .map(|name| format!("permission-{name}"))
+            .filter(|feature| known(feature))
+            .map(|feature| format!("{incular}/{feature}"))
+            .collect()
     }
 
     /// Where `cargo incular` generates every app's native projects:
@@ -483,7 +494,84 @@ enum Manifest {
     Preferred(PathBuf),
 }
 
+/// A package with tests, which need not be an app: it may have no binary and
+/// no `Incular.toml`.
+#[derive(Debug)]
+pub struct TestPackage {
+    pub name: String,
+    /// The package's directory.
+    pub dir: PathBuf,
+    pub target_dir: PathBuf,
+    manifest: PathBuf,
+    cargo_flags: Vec<&'static str>,
+}
+
+impl TestPackage {
+    /// Finds the package the way [`Project::find`] finds an app.
+    pub fn find(selection: &Selection) -> Result<Self> {
+        let (metadata, manifest) = Metadata::find(selection)?;
+        let package = metadata.select(selection.package.as_deref(), &manifest)?;
+        Ok(Self {
+            name: package.name.clone(),
+            dir: package
+                .manifest_path
+                .parent()
+                .context("package manifest has no directory")?
+                .to_path_buf(),
+            target_dir: metadata.target_directory.clone(),
+            manifest: package.manifest_path.clone(),
+            cargo_flags: selection.cargo_flags.clone(),
+        })
+    }
+
+    /// `cargo test` for this package, run from its directory.
+    #[must_use]
+    pub fn cargo_test(&self) -> Command {
+        let mut command = Command::new(cargo_program());
+        command
+            .args(["test", "--manifest-path"])
+            .arg(&self.manifest)
+            .args(&self.cargo_flags)
+            .current_dir(&self.dir);
+        command
+    }
+}
+
 impl Metadata {
+    /// The workspace that the command line's directory is in, and the
+    /// manifest it names.
+    fn find(selection: &Selection) -> Result<(Self, Manifest)> {
+        let (start, manifest) = match (&selection.app, &selection.package) {
+            (Some(dir), _) => {
+                let manifest =
+                    std::path::absolute(dir.join("Cargo.toml")).context("bad --app directory")?;
+                if !manifest.is_file() {
+                    bail!("{} has no Cargo.toml", dir.display());
+                }
+                (dir.clone(), Manifest::Required(manifest))
+            }
+            (None, Some(_)) => (PathBuf::from("."), Manifest::None),
+            (None, None) => {
+                let cwd = std::env::current_dir().context("cannot read the current directory")?;
+                let with_config = cwd
+                    .ancestors()
+                    .find(|dir| dir.join(FILE_NAME).is_file() && dir.join("Cargo.toml").is_file());
+                let manifest = match with_config {
+                    Some(dir) => Manifest::Required(dir.join("Cargo.toml")),
+                    // A virtual workspace manifest is no package; then the
+                    // workspace's only package is the app.
+                    None => cwd
+                        .ancestors()
+                        .map(|dir| dir.join("Cargo.toml"))
+                        .find(|manifest| manifest.is_file())
+                        .map_or(Manifest::None, Manifest::Preferred),
+                };
+                (cwd, manifest)
+            }
+        };
+        Ok((Self::load(&start, &selection.cargo_flags)?, manifest))
+    }
+
     /// Resolves with every feature enabled: apps usually make the mobile
     /// shell a non-default feature, and its packages must still be found.
     fn load(dir: &Path, cargo_flags: &[&str]) -> Result<Self> {
@@ -609,7 +697,7 @@ impl Package {
         {
             return HotReload::Always;
         }
-        let local = incular.rename.as_deref().unwrap_or("incular");
+        let local = incular.local_name();
         let enables = |entry: &String| {
             entry.split_once('/').is_some_and(|(dependency, feature)| {
                 dependency.trim_end_matches('?') == local && feature == "hot-reload"

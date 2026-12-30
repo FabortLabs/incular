@@ -1906,6 +1906,7 @@ impl WgpuRenderer {
                                 let binding =
                                     self.filtered_image_bind_group(image.id(), sampler, params)?;
                                 Some(ImageBinding::Filtered(Arc::new(ImagePaintFilter {
+                                    yuv: false,
                                     params,
                                     binding,
                                 })))

@@ -1,0 +1,177 @@
+---
+title: Camera
+description: Preview, photos and frames of the device's cameras on every platform.
+icon: Camera
+---
+
+`incular::camera` opens the device's cameras. Turn on the `camera` feature of
+`incular`.
+
+| Call | Answer |
+| --- | --- |
+| `open()` | The camera on a phone's back, or the first one of a computer |
+| `open_with(options)` | The same with `CameraOptions` |
+| `cameras()` | The cameras there are; never shows a prompt |
+| `capabilities()` | What the platform can do, at once |
+
+```rust
+use incular::camera::{self, Camera};
+use incular::device::DeviceError;
+use incular::prelude::*;
+use incular::reactive::{Action, ActionState};
+
+fn main() {
+    let camera = Action::new(|()| camera::open());
+    let photo = Action::new(|camera: Camera| camera.photo());
+    let app = Application::new(move |_context| {
+        let page: Widget = match camera.state() {
+            ActionState::Ready(camera) => {
+                let (take, taken) = (photo.clone(), camera.clone());
+                // Fails only when the window is closing.
+                GestureDetector::new(camera.view().fit(BoxFit::Cover))
+                    .on_tap(move || _ = take.dispatch(taken.clone()))
+                    .into()
+            }
+            ActionState::Loading => Text::new("Opening").into(),
+            ActionState::Idle | ActionState::Error(_) => {
+                let open = camera.clone();
+                GestureDetector::new(Text::new("Turn on the camera"))
+                    .on_tap(move || _ = open.dispatch(()))
+                    .into()
+            }
+        };
+        Directionality::new(TextDirection::Ltr, page).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+
+pub async fn portrait() -> Result<Vec<u8>, DeviceError> {
+    let camera = camera::open_with(camera::CameraOptions::new().front()).await?;
+    Ok(camera.photo().await?.into_jpeg())
+}
+```
+
+- `open` asks the user for permission if that is still needed. A refusal is
+  `DeviceError::PermissionDenied`, and
+  [`permissions::open_settings`](/docs/api/platform/permissions) is the way out.
+- `Camera` can be cloned. Dropping the last one turns the camera off: there is
+  nothing to dispose of.
+- When the user leaves a phone's app, the system takes the camera away. It comes
+  back with the app, without a line of yours.
+- New frames repaint the preview without a build or layout.
+
+## A camera
+
+| `Camera` | |
+| --- | --- |
+| `view()` | The preview as a widget, upright, and mirrored unless the camera looks away from the user |
+| `texture()` | The same picture for a `VideoView` of your own |
+| `photo()` | A `Photo`: a JPEG file that `Image::memory` shows |
+| `frames()` | The frames of the preview, always the newest |
+| `set_zoom(factor)`, `zoom_range()` | Zooms the preview, frames and photos. 1 is the normal picture; a phone with a wide lens starts below it |
+| `set_torch(on)`, `has_torch()` | The light beside the camera |
+| `stopped()` | Answers when the camera stops by itself, such as when its plug is pulled |
+| `info()` | Its id, name and where it looks |
+
+`CameraOptions` has `front()`, `back()`, `camera(id)`, `size(width, height)`
+(1280 by 720 by default) and `frame_rate` (30). The camera takes the closest it has.
+
+## Looking at frames
+
+A slow reader misses frames instead of piling them up. `to_luma` is the
+brightness, a byte a pixel, which is what barcode readers want.
+
+```rust
+use incular::camera::Camera;
+use incular::device::{self, DeviceFuture};
+
+/// Waits until it is bright.
+pub fn daylight(camera: &Camera) -> DeviceFuture<()> {
+    let mut frames = camera.frames();
+    device::spawn(async move {
+        while let Some(frame) = frames.try_next().await? {
+            let light = frame.read().await?.to_luma();
+            let sum: usize = light.iter().map(|sample| usize::from(*sample)).sum();
+            if sum / light.len() > 100 {
+                break;
+            }
+        }
+        Ok(())
+    })
+}
+```
+
+Let go of each frame soon. The camera has only a few buffers for them.
+
+## Declaring it
+
+```toml
+[permissions]
+camera = "Scan receipts."
+```
+
+[Declared in `Incular.toml`](/docs/api/platform/declarations), it reaches
+Android's manifest and Apple's `Info.plist`. Without it a call answers
+`NotDeclared` there. Browsers want HTTPS or `localhost`.
+
+## What each system does
+
+| System | Through | Photos | Zoom | Torch |
+| --- | --- | --- | --- | --- |
+| Android 8 and later | Camera2 | the sensor's full size | the lenses' own | yes |
+| iOS 16 and later | AVFoundation | the largest the camera allows | the lenses' own | yes |
+| macOS | AVFoundation | the size of the preview | digital | no |
+| Windows | Media Foundation | the size of the preview | digital | no |
+| Linux | Video4Linux | the size of the preview | digital | no |
+| Web | `getUserMedia` | the size of the preview | digital | in browsers that offer it |
+
+- **iPads** may take the camera while the user sees another app beside yours: the
+  preview stands still until yours has the screen, and `open()` answers
+  `DeviceError::Busy` there.
+- **iPhones** film at most as fast as they usually do at a size, which is 30
+  frames a second for most.
+- **Windows N** needs its Media Feature Pack. Your app runs without it, and
+  `open()` answers `DeviceError::Unsupported`.
+- **Linux** cameras that need libcamera, as in some newer laptops, are not found
+  yet.
+- Webcams mostly send MJPEG on **Linux**, which the app decodes: about 1 ms a
+  frame of 1280 by 720, but 120 ms in a development build without optimization.
+  Put `[profile.dev.package."*"]` with `opt-level = 3` into `Cargo.toml` if that
+  bothers you.
+- **Browsers** tell the names of cameras only after the user has allowed one.
+- Recording a video is not possible yet.
+
+## Testing
+
+A `TestCamera` is the only camera there is until it is dropped. The test shows
+the frames.
+
+```rust
+use incular::camera::{self, TestCamera};
+use incular::device::DeviceError;
+use incular::video::{PhysicalSize, RgbLayout, VideoFrame};
+
+pub async fn can_film() -> bool {
+    camera::open().await.is_ok()
+}
+
+#[tokio::test]
+async fn the_preview_shows_the_camera() {
+    let test = TestCamera::new();
+    let camera = camera::open().await.unwrap();
+    let red = [255, 0, 0, 255];
+    let frame = VideoFrame::from_rgb(RgbLayout::Rgba, PhysicalSize::new(1, 1), red);
+    test.show(frame.unwrap());
+    assert!(camera.texture().latest().is_some());
+
+    drop(camera);
+    assert!(!test.is_open());
+}
+
+#[tokio::test]
+async fn someone_else_has_the_camera() {
+    let _busy = camera::fake(|request| request.fail(DeviceError::Busy));
+    assert!(!can_film().await);
+}
+```

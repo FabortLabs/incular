@@ -50,7 +50,7 @@ pub fn text_context_menu(context: &BuildContext<'_>, menu: &TextContextMenu) -> 
         })
         .collect();
     let touch = matches!(
-        TargetPlatform::host(),
+        TargetPlatform::current(),
         TargetPlatform::Android | TargetPlatform::Ios | TargetPlatform::Fuchsia
     );
     if touch {

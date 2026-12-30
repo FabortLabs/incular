@@ -22,6 +22,7 @@ cargo incular run                   # desktop, like cargo run; `-- args` go to t
 cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
+cargo incular test                  # `cargo test`, then the pictures that no longer match; --update saves them
 cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
 cargo incular devices               # connected Android devices and booted iOS simulators
@@ -98,14 +99,19 @@ mobile-features = ["mobile"]   # features of Android and iOS builds, which drop 
 [android]
 min-sdk = 26
 abis = ["arm64-v8a", "x86_64"] # what `build android` packages; also armeabi-v7a
-permissions = []               # beyond INTERNET, e.g. "android.permission.CAMERA"
+permissions = []               # those [permissions] has no name for, e.g. "android.permission.NFC"
 sources = []                   # directories of your own Kotlin or Java, e.g. "android"
 dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
 # signing = { keystore = "$MY_KEYSTORE", alias = "upload" }  # the release key; see Android below
 
 [ios]
 deployment-target = "16.0"
-info = {}                      # Info.plist entries, e.g. { NSCameraUsageDescription = "…" }
+info = {}                      # Info.plist entries, e.g. { UIFileSharingEnabled = true }
+
+[permissions]                  # none by default; see below
+[links]
+schemes = []                   # e.g. "notes", for notes://today
+domains = []                   # e.g. "example.com" or "*.example.com"
 
 [network]
 cleartext = false              # plain HTTP to any host
@@ -124,13 +130,79 @@ The generated projects live under `target/incular/<binary>/{android,ios}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
 
+### Permissions
+
+Declare what the app asks the user for, with the reason the prompt shows:
+
+```toml
+[permissions]
+camera = "Scan receipts."
+location = { access = "always", precision = "approximate", reason = "Show shops nearby." }
+notifications = {}
+```
+
+| Name | Options besides `reason` |
+| --- | --- |
+| `camera`, `microphone`, `motion`, `speech-recognition`, `biometrics` | |
+| `location` | `access = "when-in-use"` (default) or `"always"`; `precision = "precise"` (default) or `"approximate"` |
+| `photos` | `access = "add-only"` or `"read"`, required. The system's photo picker needs no permission. |
+| `contacts` | `access = "read"` (default) or `"full"`; Apple has only one |
+| `calendar` | `access = "write-only"` or `"full"`, required |
+| `bluetooth` | `finds-location = true` when scans tell where the user is, as with beacons |
+| `local-network` | `services = ["_http._tcp"]`, the Bonjour services the app looks for |
+| `notifications` | no reason: `{}` |
+
+- **Android** gets the `<uses-permission>`s, limited to the versions that need
+  each, and `<uses-feature android:required="false">` so that Google Play still
+  offers the app to devices without the hardware.
+- **iOS and macOS** get the usage descriptions, and the Cargo features
+  `incular/permission-<name>` that hold Apple's code for them, when the app's
+  version of `incular` has them. Speech recognition from the microphone needs
+  `microphone` too.
+- **Windows, Linux and browsers** have nothing to declare.
+
+`[android] permissions` and `[ios] info` are for what has no name here; an
+entry in `[ios] info` replaces the generated one.
+
+### Links
+
+```toml
+[links]
+schemes = ["notes"]            # notes://today
+domains = ["example.com"]      # https://example.com/today
+```
+
+- **Android and iOS** open the app for both. A domain works once its site
+  names the app: Android reads
+  [`/.well-known/assetlinks.json`](https://developer.android.com/training/app-links/verify-android-applinks),
+  iOS
+  [`/.well-known/apple-app-site-association`](https://developer.apple.com/documentation/xcode/supporting-associated-domains).
+  iOS also wants a provisioning profile with Associated Domains; the
+  entitlements for it are in `target/incular/<binary>/ios/App.entitlements`
+  after `build ios --device`. The simulator opens schemes only.
+- **macOS** opens schemes.
+- **Linux** opens schemes once the desktop entry that `build desktop` writes to
+  `target/incular/<binary>/linux` is installed. It starts the executable of
+  that build: change `Exec` when you package the app.
+- **Windows** opens schemes once the app has started for the first time: it
+  registers them for the user, unless another app has them.
+
+The tool sets `INCULAR_LINKS` to the app's ID and schemes while it builds for
+Windows and Linux, so that the app knows which of its arguments is a link.
+[`incular::links`](../../docs/content/docs/api/platform/links.mdx) reads links
+and opens others.
+
+With `notifications` under `[permissions]`, it also sets `INCULAR_APP` to the
+app's ID and name, which
+[notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
+
 ### Plain HTTP
 
-Android and iOS refuse `http://` addresses to their own HTTP clients, media
-players and web views. `[network]` allows them, for every host or for the ones
+Android, iOS and macOS app bundles refuse `http://` addresses to the system's own
+HTTP clients, media players and web views. `[network]` allows them, for every host or for the ones
 you name; it writes `usesCleartextTraffic` or a network security configuration
-on Android, and `NSAppTransportSecurity` on iOS. iOS takes no exceptions for
-addresses like `192.168.1.10`, so naming one there allows the whole local
+on Android, and `NSAppTransportSecurity` on iOS and macOS. Those take no
+exceptions for addresses like `192.168.1.10`, so naming one there allows the whole local
 network. Sockets opened from Rust, as `reqwest` does, are never restricted.
 
 ## Components
@@ -175,7 +247,13 @@ licence asks for.
 ## Desktop and hot reload
 
 `cargo incular run` runs the app with `cargo run`, so it behaves the same
-with or without the tool. `cargo incular hot-run` serves it with
+with or without the tool. The exception is macOS, which reads permissions and
+links from an app bundle: an app that declares any is built and run as
+`target/incular/<binary>/macos/<binary>.app`, and `build desktop` prints that
+path. macOS takes an app that starts from a terminal for a part of it: prompts
+for the camera and the microphone then name the terminal, whose answer counts.
+Open the `.app` from the Finder to see what your users see. `hot-run` never makes
+the bundle. `cargo incular hot-run` serves it with
 `dx serve --hot-patch` instead. That needs the
 [Dioxus CLI](https://dioxuslabs.com/) (`cargo install dioxus-cli --locked`)
 and an app that can hot reload: it depends on Incular with the `hot-reload`
@@ -244,7 +322,7 @@ feature, or has a feature that turns it on (`hot-reload =
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
+| Ownership | Developer tool that creates, builds, runs, tests and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
 | Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; no framework crates. |
 | Support | Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |

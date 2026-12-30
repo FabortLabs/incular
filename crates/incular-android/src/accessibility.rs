@@ -429,6 +429,18 @@ impl AccessibilityBridge {
                 heading: entry.semantic.is_header(),
             });
         }
+        if let Some(table) = entry.semantic.state.table.as_deref() {
+            if let (Some(rows), Some(columns)) = (table.rows, table.columns) {
+                described.collection = Some(Collection { rows, columns });
+            }
+            if let (Some(row), Some(column)) = (table.row, table.column) {
+                described.collection_item = Some(CollectionItem {
+                    row,
+                    column,
+                    heading: entry.semantic.role == incular_accessibility::Role::ColumnHeader,
+                });
+            }
+        }
         Some(described)
     }
 

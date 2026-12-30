@@ -41,7 +41,7 @@ hot-reload = [
 ]
 default = ["desktop", "controls", "material"]
 # Only the adapter for the compilation target contributes its backend.
-desktop = ["desktop-minimal", "image-formats", "chinese-japanese-dictionary", "linux-tray", "linux-notifications", "linux-adwaita-decorations"]
+desktop = ["desktop-minimal", "image-formats", "chinese-japanese-dictionary", "linux-tray", "linux-adwaita-decorations"]
 # `desktop` without the JPEG, WebP and GIF decoders, the Chinese and Japanese
 # word dictionary and the optional Linux extras below: same backends and
 # windows, smaller binaries.
@@ -49,8 +49,6 @@ desktop-minimal = ["desktop-host", "incular-windows?/native-gpu", "incular-macos
 # Linux tray icons (StatusNotifierItem). Without it the capability reports
 # unsupported. Ignored on other platforms.
 linux-tray = ["desktop-host", "incular-linux?/tray"]
-# Linux desktop notifications (freedesktop.org). Ignored elsewhere.
-linux-notifications = ["desktop-host", "incular-linux?/notifications"]
 # Titled Adwaita-style frames on Wayland compositors without server-side
 # decorations (GNOME). Without it, Winit's plain frame. Ignored elsewhere.
 linux-adwaita-decorations = ["desktop-host", "incular-linux?/adwaita-decorations"]
@@ -100,14 +98,34 @@ platform-verifier = ["incular-android?/platform-verifier"]
 # ExoPlayer on Android, which adds to the APK, AVPlayer on iOS and macOS,
 # MediaPlayer on Windows, GStreamer on Linux and `<video>` on the web.
 media = ["incular-android?/media", "incular-ios?/media", "incular-linux?/media", "incular-macos?/media", "incular-web?/media", "incular-windows?/media"]
+# Checks the user by fingerprint or face (`incular::biometrics`). Android wants
+# `USE_BIOMETRIC` in the manifest for it, and iOS a reason in `Info.plist`.
+biometrics = ["dep:incular-platform", "dep:incular-biometrics"]
+# Shows video frames that an app makes itself (`incular::video`).
+video = ["dep:incular-video"]
+# The device's cameras (`incular::camera`), whose frames `video` shows. Android
+# wants the permission in the manifest for it, and iOS and macOS a reason in
+# `Info.plist`; `[permissions]` in Incular.toml writes both.
+camera = ["video", "permission-camera", "dep:incular-camera"]
+# What an app on iOS and macOS may ask the user for (`incular::permissions`).
+# Apple refuses apps that contain the code for one of these without its text in
+# `Info.plist`, so each is opt-in. Other platforms need no feature.
+permission-camera = ["incular-ios?/permission-camera", "incular-macos?/permission-camera"]
+permission-location = ["incular-ios?/permission-location", "incular-macos?/permission-location"]
+permission-microphone = ["incular-ios?/permission-microphone", "incular-macos?/permission-microphone"]
+permission-notifications = ["incular-ios?/permission-notifications", "incular-macos?/permission-notifications"]
 controls = ["dep:incular-controls"]
 material = ["controls", "dep:incular-material"]
+# `incular::testing`'s headless `TestApp` and picture tests, for
+# [dev-dependencies]. A desktop feature supplies the renderer.
+testing = ["dep:incular-testing"]
 
 [dependencies]
 incular-accessibility = { workspace = true }
 incular-semantics = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-biometrics = { workspace = true, optional = true }
 incular-image = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
@@ -119,9 +137,12 @@ incular-macros = { workspace = true }
 incular-navigation = { workspace = true }
 incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
+incular-camera = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
+incular-testing = { workspace = true, optional = true }
 incular-text = { workspace = true }
+incular-video = { workspace = true, optional = true }
 incular-wgpu = { workspace = true, optional = true }
 incular-widgets = { workspace = true }
 incular-web = { workspace = true, optional = true }

@@ -1463,6 +1463,7 @@ impl SliverReorderableList {
     /// let invalid = SliverReorderableList::new(-1, |_| SizedBox::shrink());
     /// ```
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
         W: Into<Widget> + 'static,
@@ -1595,6 +1596,7 @@ impl SliverReorderableList {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn prototype_item(mut self, prototype: impl Into<Widget>) -> Self {
         self.prototype_item = Some(prototype.into());
         self.item_extent = None;
@@ -1740,7 +1742,7 @@ impl SliverAnimatedListController {
 
     /// Inserts one logical item and starts its expansion from zero extent.
     pub fn insert(&self, index: usize) -> bool {
-        self.insert_at(index, Instant::now())
+        self.insert_at(index, incular_core::time::now())
     }
 
     /// Deterministic-clock form of [`Self::insert`], useful for tests.
@@ -1797,7 +1799,7 @@ impl SliverAnimatedListController {
     /// the reverse animation reaches zero, so the retained element and drag
     /// state are not destroyed halfway through the transition.
     pub fn remove(&self, index: usize) -> bool {
-        self.remove_at(index, Instant::now())
+        self.remove_at(index, incular_core::time::now())
     }
 
     /// Deterministic-clock form of [`Self::remove`], useful for tests.
@@ -1807,6 +1809,7 @@ impl SliverAnimatedListController {
 
     /// Replaces the logical item with its outgoing builder until its
     /// frame-clock animation finishes.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn remove_at_with_builder_and_duration<W, F>(
         &self,
         index: usize,
@@ -1827,6 +1830,7 @@ impl SliverAnimatedListController {
     }
 
     /// Removes all live items, without modifying existing outgoing slots.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn remove_all_at_with_builder_and_duration<W, F>(
         &self,
         now: Instant,
@@ -2268,6 +2272,7 @@ pub struct SliverAnimatedList {
 
 impl SliverAnimatedList {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
         W: Into<Widget> + 'static,
@@ -2289,6 +2294,7 @@ impl SliverAnimatedList {
     /// [`SliverAnimatedListController::animation_for_id`] for the live
     /// controller.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn animated<W>(
         item_count: usize,
         builder: impl Fn(usize, AnimatedItem) -> W + 'static,
