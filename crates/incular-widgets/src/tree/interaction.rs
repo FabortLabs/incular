@@ -1960,8 +1960,9 @@ impl WidgetTree {
                     // Flutter `LongPressDraggable` and the delayed reorder
                     // listener use a `DelayedMultiDragGestureRecognizer`: one
                     // recognizer that starts the drag after the delay.
-                    if let Some(delay) =
-                        drag_source.as_ref().and_then(|source| source.start_delay())
+                    if let Some(delay) = drag_source
+                        .as_ref()
+                        .and_then(|source| source.start_delay(kind))
                     {
                         recognizer.set_delayed_drag(Some(delay));
                     }
@@ -4866,6 +4867,7 @@ impl WidgetTree {
             for (_, target) in &active.entered {
                 target.update(active.session, position.feedback_origin);
             }
+            self.report_drag_positions(key, position.hit_point);
             return;
         }
         active.target = None;
@@ -4885,7 +4887,29 @@ impl WidgetTree {
         for (_, target) in &active.entered {
             target.update(active.session, position.feedback_origin);
         }
+        self.report_drag_positions(key, position.hit_point);
     }
+
+    /// Tells the entered targets that ask for it where the pointer is in
+    /// their own coordinates.
+    fn report_drag_positions(&self, key: GestureArenaKey, point: Offset) {
+        let Some(active) = self.input.active_drags.get(&key) else {
+            return;
+        };
+        for (element, target) in &active.entered {
+            if !target.wants_position() {
+                continue;
+            }
+            let (Ok(local), Some(size)) = (
+                self.element_global_to_local(*element, point, None),
+                self.element_layout_size(*element),
+            ) else {
+                continue;
+            };
+            target.moved(active.session, local, size);
+        }
+    }
+
     fn finish_drag(&mut self, key: GestureArenaKey, cancelled: bool) {
         let Some(active) = self.input.active_drags.remove(&key) else {
             return;

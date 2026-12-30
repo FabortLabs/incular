@@ -24,6 +24,8 @@ mod resize_rebuilds;
 mod slider_thumb;
 #[path = "theme_defaults.rs"]
 mod theme_defaults;
+#[path = "tree_view.rs"]
+mod tree_view;
 #[path = "w7_compound_controls.rs"]
 mod w7_compound_controls;
 #[path = "w7_form_text.rs"]

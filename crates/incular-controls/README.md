@@ -60,6 +60,14 @@ layout, which saves as one line of text. The crate depends on
 `incular-platform` for the options of those windows; it opens them through the
 `WindowRegistry` of `incular-widgets`.
 
+## Tree view
+
+`TreeController` holds keyed `TreeNode`s, the open branches and the selection;
+`TreeView` shows them with virtual rows, lazy branches, the usual tree keys and
+drag and drop, also between trees that share a `TreeDragGroup`. The controller
+never holds a borrow while it calls the application, so callbacks may edit the
+tree. Its sizes are the `TreeTheme` in `ControlTheme::tree`.
+
 ## W7 retained-control contract
 
 Custom/default visuals do not replace action, focus, editing, selection or

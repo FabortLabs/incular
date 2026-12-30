@@ -282,7 +282,7 @@ pub use dismissible::{DismissDirection, DismissUpdateDetails, Dismissible};
 pub use display_feature_sub_screen::DisplayFeatureSubScreen;
 pub use drag_boundary::{DragBoundary, DragBoundaryDelegate, RectDragBoundary};
 pub use drag_drop::{
-    DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, Draggable,
+    DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, DragTargetMove, Draggable,
     DraggableDetails, LongPressDraggable,
 };
 #[doc(hidden)]

@@ -14,9 +14,9 @@ use std::{
 };
 
 use incular_config::Axis;
-use incular_core::{Offset, PRIMARY_POINTER_BUTTON};
+use incular_core::{Offset, PRIMARY_POINTER_BUTTON, Size};
 
-use crate::gestures::{HitTestBehavior, Velocity};
+use crate::gestures::{HitTestBehavior, PointerDeviceKind, Velocity};
 use crate::tree::RetainedState;
 use crate::{
     BuildContext, ExcludeSemantics, IgnorePointer, OverlayPortal, Positioned, Stack, Widget,
@@ -98,9 +98,15 @@ struct ManagedDragFeedback {
 }
 
 /// Typed local state shared by related drag sources and targets.
-#[derive(Clone)]
 pub struct DragDropContext<T> {
     state: Rc<RefCell<Vec<DragState<T>>>>,
+}
+impl<T> Clone for DragDropContext<T> {
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+        }
+    }
 }
 impl<T> Default for DragDropContext<T> {
     fn default() -> Self {
@@ -214,7 +220,8 @@ pub trait RetainedDragSource {
     }
     /// Flutter `DelayedMultiDragGestureRecognizer.delay`: the drag starts only
     /// after the press has lasted this long. `None` starts on movement.
-    fn start_delay(&self) -> Option<Duration> {
+    /// A finger may need a delay where a mouse does not.
+    fn start_delay(&self, _kind: PointerDeviceKind) -> Option<Duration> {
         None
     }
     /// Computes the drag offset while the source's mounted context is live.
@@ -243,6 +250,23 @@ pub trait RetainedDragTarget {
     fn update(&self, session: DragSessionId, offset: Offset);
     fn leave(&self, session: DragSessionId);
     fn drop_payload(&self, session: DragSessionId, offset: Offset);
+    /// Whether [`Self::moved`] has a listener. The tree maps the pointer into
+    /// the target only then.
+    fn wants_position(&self) -> bool {
+        false
+    }
+    /// Follows `update` with the pointer in the target's own coordinates.
+    fn moved(&self, _session: DragSessionId, _local: Offset, _size: Size) {}
+}
+
+/// Where a drag is over a [`DragTarget`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DragTargetMove<T> {
+    pub data: T,
+    /// The pointer in the target's own coordinates.
+    pub local_position: Offset,
+    /// The target's size.
+    pub size: Size,
 }
 
 /// Flutter `DragAnchorStrategy`: where the feedback sits relative to the
@@ -298,6 +322,7 @@ pub struct Draggable<T: Clone + 'static> {
     drag_anchor: Option<DragAnchorBuilder>,
     max_simultaneous_drags: Option<usize>,
     start_delay: Option<Duration>,
+    touch_start_delay: Option<Duration>,
     haptic_feedback_on_start: bool,
     on_start: Option<Rc<dyn Fn(T)>>,
     on_drag_started: Option<Rc<dyn Fn()>>,
@@ -340,6 +365,7 @@ impl<T: Clone + 'static> Draggable<T> {
             drag_anchor: None,
             max_simultaneous_drags: None,
             start_delay: None,
+            touch_start_delay: None,
             haptic_feedback_on_start: false,
             on_start: None,
             on_drag_started: None,
@@ -445,6 +471,14 @@ impl<T: Clone + 'static> Draggable<T> {
     #[must_use]
     pub fn max_simultaneous_drags(mut self, max: usize) -> Self {
         self.max_simultaneous_drags = Some(max);
+        self
+    }
+    /// Starts the drag at once with a mouse or pen, but only after a finger
+    /// has been held for `delay`, so that a swipe still scrolls. Flutter needs
+    /// a different widget for each of the two.
+    #[must_use]
+    pub fn touch_start_delay(mut self, delay: Duration) -> Self {
+        self.touch_start_delay = Some(delay);
         self
     }
     /// Starts the drag only after the press has been held for `delay` within
@@ -556,6 +590,7 @@ struct DragSourceBinding<T: Clone + 'static> {
     drag_anchor: Option<DragAnchorBuilder>,
     max_simultaneous_drags: Option<usize>,
     start_delay: Option<Duration>,
+    touch_start_delay: Option<Duration>,
     haptic_feedback_on_start: bool,
     on_start: Option<Rc<dyn Fn(T)>>,
     on_drag_started: Option<Rc<dyn Fn()>>,
@@ -656,11 +691,14 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
     fn affinity(&self) -> Option<Axis> {
         self.affinity
     }
-    fn start_delay(&self) -> Option<Duration> {
-        self.start_delay
+    fn start_delay(&self, kind: PointerDeviceKind) -> Option<Duration> {
+        self.start_delay.or(self
+            .touch_start_delay
+            .filter(|_| kind == PointerDeviceKind::Touch))
     }
     fn haptic_feedback_on_start(&self) -> bool {
-        self.haptic_feedback_on_start
+        // A finger that held still feels when the drag starts.
+        self.haptic_feedback_on_start || self.touch_start_delay.is_some()
     }
     fn can_start(&self) -> bool {
         self.max_simultaneous_drags
@@ -882,6 +920,7 @@ impl<T: Clone + 'static> MountedDragSource<T> {
                 drag_anchor: value.drag_anchor,
                 max_simultaneous_drags: value.max_simultaneous_drags,
                 start_delay: value.start_delay,
+                touch_start_delay: value.touch_start_delay,
                 haptic_feedback_on_start: value.haptic_feedback_on_start,
                 on_start: value.on_start,
                 on_drag_started: value.on_drag_started,
@@ -952,6 +991,7 @@ pub struct DragTarget<T: Clone + 'static> {
     on_update: Option<Rc<dyn Fn(T, Offset)>>,
     on_drop: Option<Rc<dyn Fn(T)>>,
     on_accept_with_details: Option<Rc<dyn Fn(T, Offset)>>,
+    on_move: Option<Rc<dyn Fn(DragTargetMove<T>)>>,
 }
 impl<T: Clone + 'static> DragTarget<T> {
     #[must_use]
@@ -967,6 +1007,7 @@ impl<T: Clone + 'static> DragTarget<T> {
             on_update: None,
             on_drop: None,
             on_accept_with_details: None,
+            on_move: None,
         }
     }
     /// Flutter `DragTarget.builder`: builds the child from the candidate
@@ -1065,6 +1106,15 @@ impl<T: Clone + 'static> DragTarget<T> {
         self.on_leave = Some(Rc::new(callback));
         self
     }
+    /// Reports the pointer in the target's own coordinates as a drag enters
+    /// and moves over it, so that one target can tell which of its parts is
+    /// under the pointer. Like [`Self::on_update`], a target that rejects the
+    /// payload hears it too.
+    #[must_use]
+    pub fn on_move(mut self, callback: impl Fn(DragTargetMove<T>) + 'static) -> Self {
+        self.on_move = Some(Rc::new(callback));
+        self
+    }
     /// Flutter `onMove`: the payload and the feedback's top-left.
     #[must_use]
     pub fn on_update(mut self, callback: impl Fn(T, Offset) + 'static) -> Self {
@@ -1092,6 +1142,7 @@ struct DragTargetCallbacks<T: Clone + 'static> {
     on_update: Option<Rc<dyn Fn(T, Offset)>>,
     on_drop: Option<Rc<dyn Fn(T)>>,
     on_accept_with_details: Option<Rc<dyn Fn(T, Offset)>>,
+    on_move: Option<Rc<dyn Fn(DragTargetMove<T>)>>,
 }
 
 impl<T: Clone + 'static> DragTarget<T> {
@@ -1103,6 +1154,7 @@ impl<T: Clone + 'static> DragTarget<T> {
             on_update: self.on_update.clone(),
             on_drop: self.on_drop.clone(),
             on_accept_with_details: self.on_accept_with_details.clone(),
+            on_move: self.on_move.clone(),
         }
     }
 }
@@ -1173,6 +1225,19 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
         };
         if let Some(Some(payload)) = self.payload(session) {
             callback(payload, offset);
+        }
+    }
+    fn wants_position(&self) -> bool {
+        self.hover.callbacks.borrow().on_move.is_some()
+    }
+    fn moved(&self, session: DragSessionId, local_position: Offset, size: Size) {
+        let callback = self.hover.callbacks.borrow().on_move.clone();
+        if let (Some(callback), Some(Some(data))) = (callback, self.payload(session)) {
+            callback(DragTargetMove {
+                data,
+                local_position,
+                size,
+            });
         }
     }
     /// Flutter `didLeave`.

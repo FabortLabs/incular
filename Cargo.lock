@@ -2266,6 +2266,7 @@ dependencies = [
  "incular-layout",
  "incular-linux",
  "incular-macos",
+ "incular-macros",
  "incular-material",
  "incular-navigation",
  "incular-platform",
@@ -2798,6 +2799,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-macros"
+version = "0.1.6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "incular-material"
 version = "0.1.6"
 dependencies = [
@@ -3260,6 +3270,13 @@ dependencies = [
 
 [[package]]
 name = "incular-text-selection-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-tree-view-example"
 version = "0.1.6"
 dependencies = [
  "incular",

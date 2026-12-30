@@ -635,7 +635,7 @@ fn apply_node(
         "aria-selected",
         state
             .declared_selected()
-            .filter(|_| matches!(semantic.role, Role::Tab | Role::ListItem))
+            .filter(|_| matches!(semantic.role, Role::Tab | Role::ListItem | Role::TreeItem))
             .map(|selected| if selected { "true" } else { "false" }),
     );
     set_flag(
@@ -684,6 +684,8 @@ fn apply_node(
         "aria-level",
         state
             .heading_level
+            .map(u16::from)
+            .or(state.level)
             .map(|level| level.to_string())
             .as_deref(),
     );
@@ -887,6 +889,8 @@ fn element_kind(role: Role, labelled: bool) -> (&'static str, Option<&'static st
         Role::SearchField => ("div", Some("searchbox")),
         Role::List => ("div", Some("list")),
         Role::ListItem => ("div", Some("listitem")),
+        Role::Tree => ("div", Some("tree")),
+        Role::TreeItem => ("div", Some("treeitem")),
         Role::Table => ("div", Some("table")),
         Role::Row => ("div", Some("row")),
         Role::Cell => ("div", Some("cell")),
