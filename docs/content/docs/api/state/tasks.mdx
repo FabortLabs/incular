@@ -60,8 +60,7 @@ fn main() {
 `AsyncValue<T> = AsyncState<T, TaskFailure>` (legacy alias; prefer
 `AsyncState<T, E>`).
 
-Inside a build, own the slot with `cx.state(|| Signal::new(AsyncState::Idle))`
-and render the signal as the runnable program above does.
+Create the slot outside the build, as `Signal::new(AsyncState::Idle)`, and render the signal as the runnable program above does.
 
 ## Spawning from a build
 
