@@ -43,10 +43,6 @@ fn main() {
 Not evaluated until first read. Panics on dependency cycles
 (`"reactive memo dependency cycle"`).
 
-A memo that only a nested builder such as `Builder` reads is not cached: that
-builder rebuilds whenever a dependency changes. Read it in the root builder to
-get the caching.
-
 Inside a build, read with `doubled.get()` as the runnable program above does.
 
 Caching works the same in the root builder and in builders nested below it. A
