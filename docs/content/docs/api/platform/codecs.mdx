@@ -238,8 +238,8 @@ pub async fn compress(samples: Vec<f32>) -> Result<Vec<u8>, DeviceError> {
   decoded where the chip or the system can. On iOS, video that is read or made
   while the app is in the background skips frames until it is back.
 - **Windows** gets some codecs from the Microsoft Store, such as H.265 and AV1.
-  It encodes AAC at 44100 and 48000 samples a second, and no Opus. Decoded frames
-  are in CPU memory.
+  It encodes AAC at 44100 and 48000 samples a second, and no Opus. FLAC
+  cannot be decoded there yet. Decoded frames are in CPU memory.
 - **Linux** applications build without GStreamer. It is loaded when a codec is
   first asked for, and `can_decode` and `can_encode` answer `false` without it.
   On Debian and Ubuntu:

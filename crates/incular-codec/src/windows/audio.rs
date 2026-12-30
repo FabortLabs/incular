@@ -52,7 +52,16 @@ fn audio_type(subtype: GUID, sample_rate: u32, channels: u16, bits: u32) -> Resu
     }
 }
 
+/// Whether its decoder does not work here. The one for FLAC takes the type, and
+/// then a call to it never returns.
+fn is_broken(codec: AudioCodec) -> bool {
+    codec == AudioCodec::Flac
+}
+
 pub(super) fn can_decode(codec: AudioCodec) -> bool {
+    if is_broken(codec) {
+        return false;
+    }
     let sound = Sound {
         codec,
         sample_rate: 48_000,
@@ -72,6 +81,9 @@ pub(super) fn open_decoder(
     sound: &Sound,
     outlet: &Outlet<AudioBuffer>,
 ) -> std::result::Result<Machine<Decoder>, DeviceError> {
+    if is_broken(sound.codec) {
+        return Err(DeviceError::Unsupported);
+    }
     decoders(sound.codec).first(|device| {
         let format = set_up_decoder(&device, sound)?;
         let decoder = Decoder {
