@@ -1,0 +1,67 @@
+---
+title: Permissions and Links
+description: Declare what the app asks for, and the addresses that open it, once for every system.
+icon: ShieldCheck
+---
+
+Android wants permissions in a manifest, Apple wants a reason for each in
+`Info.plist`, and links are declared differently everywhere. With
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli),
+write them once in `Incular.toml`, and every build generates the rest.
+
+## Permissions
+
+Name what the app uses and say why. The reason is what the system's prompt
+shows on iOS and macOS:
+
+```toml
+[permissions]
+camera = "Scan receipts."
+location = { precision = "approximate", reason = "Show shops nearby." }
+notifications = {}
+```
+
+| Name | Options besides `reason` |
+| --- | --- |
+| `camera`, `microphone`, `motion`, `speech-recognition`, `biometrics` | |
+| `location` | `access`: `"when-in-use"` (default) or `"always"`; `precision`: `"precise"` (default) or `"approximate"` |
+| `photos` | `access`, required: `"add-only"` or `"read"` |
+| `contacts` | `access`: `"read"` (default) or `"full"` |
+| `calendar` | `access`, required: `"write-only"` or `"full"` |
+| `bluetooth` | `finds-location = true` when scans tell where the user is |
+| `local-network` | `services`: the Bonjour services the app looks for |
+| `notifications` | no reason |
+
+Windows, Linux and browsers have nothing to declare. For anything without a
+name here, use `permissions` under `[android]` and `info` under `[ios]`.
+
+Declaring a permission doesn't ask for it: the prompt appears when the app
+first needs the camera, for example.
+
+## Links
+
+```toml
+[links]
+schemes = ["notes"]
+domains = ["example.com"]
+```
+
+`schemes` are the app's own addresses, such as `notes://today`. `domains` are
+web addresses, such as `https://example.com/today`, that open the app instead
+of the browser.
+
+| System | `schemes` | `domains` |
+| --- | --- | --- |
+| Android | Yes | Once the site has [`assetlinks.json`](https://developer.android.com/training/app-links/verify-android-applinks) |
+| iOS | Yes | Once the site has [`apple-app-site-association`](https://developer.apple.com/documentation/xcode/supporting-associated-domains) and the app a provisioning profile |
+| macOS | Yes | No |
+| Linux | Once the desktop entry from `cargo incular build desktop` is installed | No |
+| Windows | Not yet: the app or its installer adds them to the registry | No |
+| Web | The page has its own address | The page has its own address |
+
+A link opens the app. Reading which link it was is not available on every
+system yet.
+
+On macOS, both tables need an app bundle, so `cargo incular run` and `build`
+make one for an app that uses them. `cargo run` and `cargo incular hot-run`
+don't.
