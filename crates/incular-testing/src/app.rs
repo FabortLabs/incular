@@ -14,7 +14,7 @@ use incular_platform::{
 use incular_runtime::{
     Application, BuildContext, RuntimeWake, Screenshot, SimulationError, simulated_key,
 };
-use incular_wgpu::WgpuRenderer;
+use incular_wgpu::{GlyphHinting, WgpuRenderer};
 use incular_widgets::{Directionality, Widget};
 use std::{
     cell::RefCell,
@@ -28,6 +28,9 @@ const LARGEST_NATURAL_SIZE: Size = Size {
     width: 800.,
     height: 600.,
 };
+/// Text as on Linux, Android and the web. Windows and Apple's systems fit
+/// glyphs to the pixels in other ways, so their own look is not the same.
+const TEXT: GlyphHinting = GlyphHinting::Light;
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 /// How much time [`TestApp::settle`] lets pass for an animation that never
 /// ends, such as a spinner. The app then shows the same moment every time.
@@ -810,7 +813,7 @@ fn with_renderer<R>(
     // Taken out meanwhile: a renderer that panics is not used again.
     let mut renderer = match slot.take() {
         Some(renderer) => renderer,
-        None => pollster::block_on(WgpuRenderer::new_headless_software()).map_err(|error| {
+        None => pollster::block_on(WgpuRenderer::new_headless_software(TEXT)).map_err(|error| {
             let fix = if cfg!(target_os = "linux") {
                 "; install Mesa's software Vulkan driver (`mesa-vulkan-drivers` on Debian and \
                  Ubuntu)"

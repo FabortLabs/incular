@@ -1522,6 +1522,13 @@ impl SharedGpuContext {
         Ok(Self::from_device(instance, adapter, device, queue))
     }
 
+    /// Fits glyphs as `hinting` says. For a new context, whose atlas is empty.
+    pub(crate) fn set_glyph_hinting(&self, hinting: crate::GlyphHinting) {
+        let mut resources = self.inner.resources.lock().expect("shared resource lock");
+        let atlas = std::mem::take(&mut resources.glyph_atlas);
+        resources.glyph_atlas = atlas.with_hinting(hinting);
+    }
+
     #[cfg(not(incular_d3d11))]
     async fn request_device(
         adapter: &wgpu::Adapter,

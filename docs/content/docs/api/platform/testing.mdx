@@ -66,9 +66,14 @@ fn main() {
 | `advance` | Lets time pass, and holds the app in the middle of an animation |
 | `settle` | Runs animations to their end and waits for images and tasks |
 
-Actions and pictures settle the app first, so a test never waits or polls. An
+Actions and pictures settle the app first, so a test never waits or polls:
+image files and tasks report back, then animations run to their end. An
 animation that never ends, such as a spinner, runs for five seconds of the
-app's time and is always at the same point.
+app's time after the last change and is always at the same point. Work on other
+threads has 30 seconds of real time to end, and async tasks one second.
+
+A test may use several apps: each has its own clock, fonts and platform. On
+Android and iOS a tap is a finger's, so nothing is hovered.
 
 ## Picture tests
 
@@ -82,10 +87,11 @@ cargo incular test --update   # save the new and changed pictures
 ```
 
 One picture serves every system. The app draws with bundled fonts on the
-system's software renderer, its clock moves only when the test moves it, and it
-follows Linux conventions unless `platform` picks others. Save pictures on
-Windows and compare them on Linux. On Linux the tests need Mesa's Vulkan
-drivers (`mesa-vulkan-drivers` on Debian and Ubuntu).
+system's software renderer, with text as Linux and Android show it. Its clock
+moves only when the test moves it, and it follows Linux conventions unless
+`platform` picks others. Save pictures on Windows and compare them on Linux. On
+Linux the tests need Mesa's Vulkan drivers (`mesa-vulkan-drivers` on Debian and
+Ubuntu).
 
 A check that fails says what changed, and saves the expected picture, the
 actual one and the changes side by side:
@@ -97,6 +103,9 @@ the app no longer matches tests/pictures/counter.png
   look at: target/incular/pictures/shop/counter.diff.png (expected, actual, changes)
   accept:  cargo incular test --update
 ```
+
+Optimized builds (`--release`) follow the platform they run on, so an app of
+another platform panics in them.
 
 `--update` leaves a picture that still matches alone, so it does not rewrite
 pictures that another system saved. After a full run, `cargo incular test` also

@@ -391,8 +391,13 @@ impl WgpuRenderer {
     /// on Windows and Mesa's lavapipe on Linux. Its pictures do not depend on
     /// the machine's GPU. Where the system has none, as on macOS, this uses
     /// the GPU.
-    pub async fn new_headless_software() -> Result<Self, RendererError> {
-        Self::new_headless_with_shared(SharedGpuContext::new_headless(true).await?).await
+    ///
+    /// Every system's own text looks a little different, so `hinting` says
+    /// which one's to draw.
+    pub async fn new_headless_software(hinting: GlyphHinting) -> Result<Self, RendererError> {
+        let shared = SharedGpuContext::new_headless(true).await?;
+        shared.set_glyph_hinting(hinting);
+        Self::new_headless_with_shared(shared).await
     }
 
     /// Creates an offscreen renderer sharing a device and its caches with

@@ -207,6 +207,20 @@ fn new_app_files_are_valid() {
     assert!(text("src/main.rs").contains("incular::run"));
 }
 
+/// Cargo resolves every feature a manifest names, also those only tests use.
+#[test]
+fn a_new_app_asks_only_for_features_that_are_published() {
+    let app = NewApp::with_package("demo".to_owned(), &TemplateArgs::default()).unwrap();
+    let files = app.files().unwrap();
+    let (_, manifest) = files
+        .iter()
+        .find(|(name, _)| *name == "Cargo.toml")
+        .unwrap();
+    let manifest: toml::Table = toml::from_str(manifest).unwrap();
+    let has_testing = env!("CARGO_PKG_VERSION") != "0.1.6";
+    assert_eq!(manifest.contains_key("dev-dependencies"), has_testing);
+}
+
 #[test]
 fn agents_guide_names_real_commands() {
     let app = NewApp::with_package("demo".to_owned(), &TemplateArgs::default()).unwrap();
