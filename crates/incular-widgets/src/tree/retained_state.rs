@@ -192,6 +192,11 @@ impl RetainedSlot {
         self.behavior.type_id == TypeId::of::<S>()
     }
 
+    /// The type of the state this slot mounts.
+    pub(crate) fn state_type(&self) -> TypeId {
+        self.behavior.type_id
+    }
+
     pub(crate) fn revision(&self) -> Rc<Cell<u64>> {
         self.revision.clone()
     }

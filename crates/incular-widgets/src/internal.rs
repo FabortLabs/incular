@@ -12,6 +12,7 @@ use incular_core::{Color, Size};
 use incular_rendering::CornerRadii;
 use incular_text::TextStyle;
 
+pub use crate::dx::modal::Modal;
 pub use crate::environment::ContentSensitivityDelivery;
 pub use crate::hero::{HeroFlights, RouteHeroes};
 pub use crate::navigation::ModalBarrierDismissScope;

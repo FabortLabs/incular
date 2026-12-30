@@ -215,3 +215,42 @@ fn a_dialog_opens_over_its_page_and_closes() {
     assert!(deleted.get_untracked());
     assert!(!asking.get_untracked());
 }
+
+#[test]
+fn local_state_stays_when_another_builder_comes_before_it() {
+    let offline = Signal::new(false);
+    let made = Rc::new(Cell::new((0, 0)));
+    let mut app = Application::new({
+        let (offline, made) = (offline.clone(), made.clone());
+        move |_cx| {
+            let (banner, form) = (made.clone(), made.clone());
+            // The same type of state as the form's, in a `local` of its own.
+            let banner = offline.get().then(|| {
+                local(
+                    move || banner.set((banner.get().0 + 1, banner.get().1)),
+                    |(), _cx| "Offline",
+                )
+            });
+            let form = local(
+                move || form.set((form.get().0, form.get().1 + 1)),
+                |(), _cx| "Form",
+            );
+            let watched = offline.get().then(|| offline.watch(|_| "Watched"));
+            Directionality::new(
+                TextDirection::Ltr,
+                Column::new(widgets![..watched, ..banner, form]),
+            )
+            .into()
+        }
+    })
+    .unwrap();
+    frame(&mut app);
+    for banners in 1..=2 {
+        offline.set(true);
+        frame(&mut app);
+        assert_eq!(made.get(), (banners, 1));
+        offline.set(false);
+        frame(&mut app);
+        assert_eq!(made.get(), (banners, 1));
+    }
+}

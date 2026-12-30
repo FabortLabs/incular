@@ -2456,6 +2456,7 @@ struct FocusScopeState {
     _allocation: incular_core::memory::allocations::ObjectLifetime,
     traversal_edge_behavior: Cell<TraversalEdgeBehavior>,
     directional_traversal_edge_behavior: Cell<TraversalEdgeBehavior>,
+    modal: Cell<bool>,
     anchor: OnceCell<ScopeFocusAnchor>,
     hosted_history: RefCell<Vec<Weak<FocusState>>>,
     manager: RefCell<FocusManager>,
@@ -2507,6 +2508,7 @@ impl FocusScopeNode {
                 ),
                 traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::ClosedLoop),
                 directional_traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::Stop),
+                modal: Cell::new(false),
                 anchor: OnceCell::new(),
                 hosted_history: RefCell::new(Vec::new()),
                 manager: RefCell::new(FocusManager::create(
@@ -2532,6 +2534,22 @@ impl FocusScopeNode {
         if self.state.traversal_edge_behavior.replace(behavior) != behavior {
             self.state.bump_revision();
         }
+    }
+
+    /// The scope of a dialog or a sheet: the host gives the focus back to
+    /// whatever had it once this scope unmounts.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn modal() -> Self {
+        let scope = Self::new();
+        scope.state.modal.set(true);
+        scope
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_modal(&self) -> bool {
+        self.state.modal.get()
     }
 
     /// Discards the focused-child memory after traversal unfocuses this scope.
