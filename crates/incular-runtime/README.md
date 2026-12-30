@@ -172,6 +172,14 @@ window idle. Physical metrics, DPI, safe/view insets, and native activation are
 window fields. Locale, direction, and text scale may still originate from an
 application default but resolve through the owning `BuildContext`.
 
+## Shared application state
+
+`Store<T>` keeps each field of `T` in its own `Signal`, so a write rebuilds only
+the readers of that field. `T` implements `StoreState` through the facade's
+`#[derive(Store)]`. `Store::provide` publishes the store to a subtree and
+`Store::of` finds the nearest one; replacing the provided store rebuilds its
+readers. The state is dropped with the last clone and provider.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It

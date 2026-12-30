@@ -46,3 +46,6 @@ minidump to `%LOCALAPPDATA%\Incular\CrashReports` (or
 
 The `media` feature plays videos and sounds with `Windows.Media.Playback`. Frames
 are copied on the GPU into textures that the renderer shares.
+
+`incular::permissions` reads the privacy settings with `AppCapability` and opens
+their pages. Notifications need no permission here.

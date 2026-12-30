@@ -719,6 +719,13 @@ impl<T: 'static> Signal<T> {
         reactive::track_dependency(self.inner.clone());
         self.inner.value.borrow().clone()
     }
+    /// Reads by reference and registers a dependency, as [`Self::get`] does
+    /// without cloning. `read` must not write this signal.
+    pub fn with<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        scheduler_counters::SIGNAL_READS.fetch_add(1, Ordering::Relaxed);
+        reactive::track_dependency(self.inner.clone());
+        read(&self.inner.value.borrow())
+    }
     /// Replaces the value and invalidates dependents when it changed.
     ///
     /// Reactive state must be changed from an event callback, effect, or

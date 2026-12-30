@@ -1672,6 +1672,8 @@ mod hot_reload;
 mod initial_focus;
 #[path = "input_trigger_allocations.rs"]
 mod input_trigger_allocations;
+#[path = "keep.rs"]
+mod keep;
 #[path = "layer_hit_pass_through.rs"]
 mod layer_hit_pass_through;
 #[path = "native_request_protocol.rs"]
