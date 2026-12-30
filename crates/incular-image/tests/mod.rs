@@ -52,5 +52,7 @@ mod flutter350_widget_image_listener_errors;
 mod image_stream;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "resize_kernel.rs"]
+mod resize_kernel;
 #[path = "thumbnail.rs"]
 mod thumbnail;
