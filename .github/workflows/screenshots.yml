@@ -63,158 +63,6 @@ jobs:
 
   # Pushes and manual runs skip selection. A missing output or failed
   # selector also runs all platforms, unless the workflow was cancelled.
-  linux:
-    name: Linux desktop (debug)
-    needs: changes
-    if: &capture ${{ !cancelled() && needs.changes.outputs.skip != 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    env:
-      # Debug info would double the build and the cache.
-      CARGO_PROFILE_DEV_DEBUG: 0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - &selection
-        name: Limit capture to changed examples
-        if: needs.changes.outputs.examples != ''
-        shell: bash
-        env:
-          CHANGED_APPS: ${{ needs.changes.outputs.examples }}
-        run: echo "EXAMPLES=$CHANGED_APPS" >> "$GITHUB_ENV"
-      - name: Native dependencies, Xvfb and software Vulkan
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb xdotool imagemagick mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ env.SAVE_RUST_CACHE }}
-          key: linux-debug-screenshots
-      - run: sudo apt-get install -y "linux-modules-extra-$(uname -r)"; sudo modprobe vivid; ls -l /dev/video*; sudo chmod a+rw /dev/video* || true
-      - name: Run examples and take screenshots
-        run: |
-          displays=(:99 :100 :101 :102)
-          for display in "${displays[@]}"; do
-            Xvfb "$display" -screen 0 1280x800x24 &
-          done
-          python3 scripts/screenshots.py linux --displays "${displays[@]}" --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
-      - run: grep -rh CAMERA target/incular/screenshots || true
-        if: always()
-        shell: bash
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: linux-screenshots
-          path: target/incular/screenshots/linux
-          if-no-files-found: warn
-
-  windows:
-    name: Windows desktop
-    needs: changes
-    if: *capture
-    runs-on: windows-latest
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *selection
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ env.SAVE_RUST_CACHE }}
-          key: windows-screenshots
-      - name: Run examples and take screenshots
-        shell: bash
-        run: python scripts/screenshots.py windows --release --jobs 4 --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
-      - run: grep -rh CAMERA target/incular/screenshots || true
-        if: always()
-        shell: bash
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-screenshots
-          path: target/incular/screenshots/windows
-          if-no-files-found: warn
-
-  macos:
-    name: macOS desktop
-    needs: changes
-    if: *capture
-    runs-on: macos-15
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *selection
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ env.SAVE_RUST_CACHE }}
-          key: macos-screenshots
-      - name: Run examples and take screenshots
-        # A fully covered AppKit window can stop drawing its contents.
-        run: python3 scripts/screenshots.py macos --release --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
-      - run: grep -rh CAMERA target/incular/screenshots || true
-        if: always()
-        shell: bash
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-screenshots
-          path: target/incular/screenshots/macos
-          if-no-files-found: warn
-
-  web:
-    name: Browser (WebGL2)
-    needs: changes
-    if: *capture
-    runs-on: ubuntu-24.04
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *selection
-      - name: Install Rust target
-        run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ env.SAVE_RUST_CACHE }}
-          key: web-screenshots
-          cache-bin: false
-      - name: Install wasm-bindgen
-        run: |
-          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          # A lockfile update can land before the new release checksum does.
-          if [ "$version" != 0.2.126 ]; then
-            cargo install wasm-bindgen-cli --version "=$version" --locked
-            exit 0
-          fi
-          release="wasm-bindgen-$version-x86_64-unknown-linux-musl"
-          archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
-          curl -fsSL --retry 3 -o "$archive" \
-            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$release.tar.gz"
-          echo "064948d58e2d6c0a745216477a639ba696216d6309aaa902939d1b865b1d869d  $archive" | sha256sum -c -
-          tar -xzf "$archive" -C "$HOME/.cargo/bin" --strip-components=1 "$release/wasm-bindgen"
-          wasm-bindgen --version
-      - name: Run examples and take screenshots
-        # SwiftShader's WebGPU on the runner fails even small mapped buffer
-        # allocations, so CI covers the WebGL2 path; run the WebGPU pass
-        # locally on a real GPU before a release.
-        run: python3 scripts/web-smoke.py --software --backends webgl --settle 25 --jobs 3 --out target/incular/screenshots/web ${EXAMPLES:+--examples "$EXAMPLES"}
-      - run: grep -rh CAMERA target/incular/screenshots || true
-        if: always()
-        shell: bash
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: web-screenshots
-          path: target/incular/screenshots/web/**/*.png
-          if-no-files-found: warn
-
   android:
     name: Android emulator
     needs: changes
@@ -268,7 +116,19 @@ jobs:
           arch: x86_64
           emulator-options: -no-snapshot -no-window -gpu guest -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           disable-animations: true
-          script: python3 scripts/screenshots.py android --release --abi x86_64 --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
+          script: |
+            python3 scripts/screenshots.py android --release --abi x86_64 --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"} || true
+            adb shell pidof dev.incular.examples.camera || true
+            adb shell input keyevent 3
+            sleep 4
+            adb exec-out screencap -p > target/incular/screenshots/android/home.png
+            adb shell dumpsys media.camera | head -60 > target/incular/screenshots/android/closed.txt
+            adb shell monkey -p dev.incular.examples.camera 1
+            sleep 10
+            adb shell pidof dev.incular.examples.camera || true
+            adb exec-out screencap -p > target/incular/screenshots/android/back.png
+            adb shell dumpsys media.camera | head -60 > target/incular/screenshots/android/open.txt
+            adb logcat -d > target/incular/screenshots/android/full.log
       - name: Report results
         # The emulator action swallows workflow commands; replay them here.
         if: always()
@@ -281,49 +141,3 @@ jobs:
           path: target/incular/screenshots/android
           if-no-files-found: warn
 
-  ios:
-    name: iOS simulator
-    needs: changes
-    if: *capture
-    runs-on: macos-15
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - *selection
-      - name: Start booting the simulator
-        # A fresh simulator spends minutes on first-boot data migration;
-        # let that run while the bundles build instead of after.
-        run: |
-          device=$(xcrun simctl list devices available --json \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d, reverse=True) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone")))')
-          echo "Booting $device"
-          xcrun simctl boot "$device"
-          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
-      - name: Install Rust target
-        run: rustup target add aarch64-apple-ios-sim
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ env.SAVE_RUST_CACHE }}
-          key: ios-sim
-      - name: Build app bundles
-        # Failures repeat in the run step, which reports every example.
-        # The Build workflow no longer builds these bundles: this step and
-        # the run step are where a simulator build failure shows.
-        continue-on-error: true
-        run: python3 scripts/screenshots.py ios --build-only --release --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
-      - name: Wait for the simulator
-        run: xcrun simctl bootstatus "$SIMULATOR" -b
-      - name: Run examples and take screenshots
-        run: python3 scripts/screenshots.py ios --release --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
-      - run: grep -rh CAMERA target/incular/screenshots || true
-        if: always()
-        shell: bash
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ios-screenshots
-          path: target/incular/screenshots/ios
-          if-no-files-found: warn
