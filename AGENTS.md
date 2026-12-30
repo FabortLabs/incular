@@ -84,6 +84,7 @@ plans and audits are input, not authority.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
 - `incular-camera`: The device's cameras: preview, photos and frames.
+- `incular-codec`: The system's video and audio encoders and decoders, as streams.
 - `incular-config`: Shared constraints, alignment, insets, localization and application policies.
 - `incular-controls`: Themed Incular controls and visual slots over neutral widgets.
 - `incular-core`: Geometry, identity, input, interpolation and lower-level context values.

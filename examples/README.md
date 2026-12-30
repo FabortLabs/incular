@@ -75,6 +75,8 @@ The newer visual integration galleries are:
   Windows renderer uses wgpu.
 - `camera` — the device's camera on every system: preview, photos, zoom and the
   light. It asks for the camera when it is turned on.
+- `codec` — a drawn film and a tone through every codec of the system and back,
+  with what came of it. It needs no permission.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional

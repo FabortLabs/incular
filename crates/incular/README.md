@@ -78,6 +78,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `media` | The system's player behind `VideoPlayerController` and `AudioPlayer`: Media3 on Android (0.9 MB of the APK), AVPlayer on iOS and macOS, `MediaPlayer` on Windows, GStreamer on Linux (loaded when used) and `<video>` on the web | No |
 | `video` | `incular::video`: shows video frames of your own, and lets you read those of a camera. | No |
 | `camera` | `incular::camera`: the device's cameras, with preview, photos and frames. Enables `video` and `permission-camera`. | No |
+| `codec` | `incular::codec`: the system's video and audio encoders and decoders. Enables `video`. On Linux they are GStreamer's, loaded when used. | No |
 | `permission-camera`, `permission-microphone`, `permission-location`, `permission-notifications` | What `incular::permissions` may ask for on iOS and macOS, where the code needs a text in `Info.plist`. Other systems need no feature. | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |

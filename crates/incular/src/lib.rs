@@ -46,6 +46,11 @@ pub use incular_platform::{device, permissions};
 #[doc(inline)]
 pub use incular_camera as camera;
 
+/// The system's video and audio encoders and decoders, as streams.
+#[cfg(feature = "codec")]
+#[doc(inline)]
+pub use incular_codec as codec;
+
 /// Video frames, on the GPU or in memory, and the widget that shows them.
 #[cfg(feature = "video")]
 #[doc(inline)]

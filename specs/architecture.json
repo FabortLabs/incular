@@ -284,6 +284,7 @@
         "incular-animation",
         "incular-assets",
         "incular-camera",
+        "incular-codec",
         "incular-config",
         "incular-controls",
         "incular-core",
@@ -376,6 +377,18 @@
       ],
       "path": "crates/incular-camera",
       "evidence": "crates/incular-camera/README.md"
+    },
+    {
+      "name": "incular-codec",
+      "default_api_class": "application",
+      "owner": "The system's video and audio encoders and decoders, as streams.",
+      "support": "Android 8+, iOS 16+, macOS, Windows, Linux (GStreamer, loaded when used) and browsers (WebCodecs). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-codec",
+      "evidence": "crates/incular-codec/README.md"
     },
     {
       "name": "incular-config",

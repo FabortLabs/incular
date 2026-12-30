@@ -12,6 +12,7 @@
     "device-apis",
     "permissions",
     "camera",
+    "codecs",
     "text-input",
     "shortcuts-tray",
     "capabilities",

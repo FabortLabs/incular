@@ -106,6 +106,9 @@ video = ["dep:incular-video"]
 # wants the permission in the manifest for it, and iOS and macOS a reason in
 # `Info.plist`; `[permissions]` in Incular.toml writes both.
 camera = ["video", "permission-camera", "dep:incular-camera"]
+# The system's video and audio encoders and decoders (`incular::codec`), whose
+# frames `video` shows.
+codec = ["video", "dep:incular-codec"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
@@ -133,6 +136,7 @@ incular-navigation = { workspace = true }
 incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
 incular-camera = { workspace = true, optional = true }
+incular-codec = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
 incular-text = { workspace = true }
