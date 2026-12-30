@@ -110,7 +110,9 @@ def evaluate(chrome, session, expression):
 def worker(chrome):
     def find():
         targets = chrome.call("Target.getTargets")["targetInfos"]
-        return next((target["targetId"] for target in targets if target["type"] == "service_worker"), None)
+        # Chrome's own extensions have workers too.
+        return next((target["targetId"] for target in targets
+                     if target["type"] == "service_worker" and target["url"].endswith("/notifications.js")), None)
 
     return attach(chrome, wait("no service worker runs", find))
 
@@ -133,20 +135,6 @@ def main():
         page.click("Show")
         background = worker(chrome)
         shown = lambda: evaluate(chrome, background, SHOWN)
-        time.sleep(4)
-        print("TRIAL worker", evaluate(chrome, background, """(async () => {
-          const before = (await registration.getNotifications()).length;
-          let error = null;
-          try { await registration.showNotification("x", { tag: "x" }); } catch (e) { error = String(e); }
-          const after = (await registration.getNotifications()).length;
-          return JSON.stringify([before, error, after, Notification.permission, registration.scope, registration.active?.state]);
-        })()"""))
-        print("TRIAL page", evaluate(chrome, page.session, """(async () => {
-          const all = await navigator.serviceWorker.getRegistrations();
-          const out = [];
-          for (const r of all) out.push([r.scope, r.active?.state, (await r.getNotifications()).map(n => n.title)]);
-          return JSON.stringify([out, Notification.permission, Notification.maxActions, isSecureContext]);
-        })()"""))
         wait("the notification does not show", shown, page)
         if shown() != TEA:
             sys.exit(f"shown: {shown()}")

@@ -6,13 +6,11 @@
 //! Each permission is therefore a Cargo feature, and its text is looked up
 //! first.
 
-use block2::RcBlock;
 use incular_platform::{
     device::{DeviceError, DeviceReply, post_to_ui_thread},
     permissions::{Permission, PermissionRequest, PermissionStatus, install_host},
 };
 use objc2_foundation::{NSBundle, NSString};
-use std::cell::Cell;
 
 type Reply = DeviceReply<PermissionStatus>;
 
@@ -103,11 +101,16 @@ pub(crate) fn check_declared(permission: Permission) -> Result<(), DeviceError> 
         ),
         _ => return Err(DeviceError::Unsupported),
     };
+    let bundle = NSBundle::mainBundle();
+    // An executable outside a bundle can hold an Info.plist too.
+    let unbundled = permission == Permission::Notifications
+        && !bundle.bundlePath().to_string().ends_with(".app");
     let add = if !feature {
         add_feature
-    } else if NSBundle::mainBundle()
-        .objectForInfoDictionaryKey(&NSString::from_str(text))
-        .is_none()
+    } else if unbundled
+        || bundle
+            .objectForInfoDictionaryKey(&NSString::from_str(text))
+            .is_none()
     {
         add_text
     } else {
@@ -123,7 +126,7 @@ pub(crate) fn check_declared(permission: Permission) -> Result<(), DeviceError> 
     feature = "permission-microphone",
     feature = "permission-notifications"
 ))]
-struct OnceReply(Cell<Option<Reply>>);
+struct OnceReply(std::cell::Cell<Option<Reply>>);
 
 #[cfg(any(
     feature = "permission-camera",
@@ -132,7 +135,7 @@ struct OnceReply(Cell<Option<Reply>>);
 ))]
 impl OnceReply {
     fn new(reply: Reply) -> Self {
-        Self(Cell::new(Some(reply)))
+        Self(std::cell::Cell::new(Some(reply)))
     }
 
     fn send(&self, status: PermissionStatus) {
@@ -148,7 +151,8 @@ impl OnceReply {
     all(feature = "permission-microphone", target_os = "macos")
 ))]
 mod capture {
-    use super::{DENIED, OnceReply, PermissionStatus, RcBlock, Reply};
+    use super::{DENIED, OnceReply, PermissionStatus, Reply};
+    use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaType};
 
@@ -216,7 +220,8 @@ mod microphone {
 /// records sound to explain the camera too.
 #[cfg(all(feature = "permission-microphone", target_os = "ios"))]
 mod microphone {
-    use super::{DENIED, OnceReply, PermissionStatus, RcBlock, Reply};
+    use super::{DENIED, OnceReply, PermissionStatus, Reply};
+    use block2::RcBlock;
     use objc2::{
         class, msg_send,
         rc::Retained,
@@ -374,13 +379,15 @@ mod location {
 
 #[cfg(feature = "permission-notifications")]
 mod notifications {
-    use super::{Cell, DENIED, OnceReply, PermissionStatus, RcBlock, Reply};
+    use super::{DENIED, OnceReply, PermissionStatus, Reply};
+    use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::NSError;
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings,
         UNUserNotificationCenter,
     };
+    use std::cell::Cell;
     use std::ptr::NonNull;
 
     /// Replies from a thread of the notification center.

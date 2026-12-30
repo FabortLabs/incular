@@ -786,6 +786,13 @@ impl DesktopHost {
             .or_else(|| self.windows.values().next());
         if let Some(state) = window {
             bring_to_front(&state.window);
+            // Wayland lets no app come forward by itself. The desktop marks the
+            // window, so that the user finds it.
+            if self.window_system == Some(NativeWindowSystem::Wayland) {
+                state
+                    .window
+                    .request_user_attention(Some(winit::window::UserAttentionType::Informational));
+            }
         }
     }
 

@@ -17,8 +17,8 @@ use incular_platform::{
     permissions::Permission,
 };
 use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Arc, OnceLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use windows::{
     Data::Xml::Dom::XmlDocument,
@@ -53,7 +53,7 @@ pub(super) fn install(app: Option<&DeclaredApp>) {
         WindowsNotifications(identity.clone()),
     );
     drop(spawn_blocking(move || {
-        let registered = register(&identity).and_then(|()| {
+        let registered = registered(&identity).and_then(|()| {
             listen(&GUID::from_u128(identity.activator)).map_err(|error| error.message())
         });
         if let Err(error) = registered {
@@ -61,6 +61,13 @@ pub(super) fn install(app: Option<&DeclaredApp>) {
         }
         Ok(())
     }));
+}
+
+/// Registers the app before the first notification, which may be faster than the
+/// app's start.
+fn registered(identity: &Identity) -> Result<(), String> {
+    static REGISTERED: OnceLock<Result<(), String>> = OnceLock::new();
+    REGISTERED.get_or_init(|| register(identity)).clone()
 }
 
 /// Tells Windows about the app, and how to start it for a click.
@@ -170,6 +177,8 @@ fn run(reply: DeviceReply<()>, work: impl FnOnce() -> Result<(), DeviceError> + 
 }
 
 fn notifier(identity: &Identity) -> windows::core::Result<ToastNotifier> {
+    // `install` reports a failure. Windows may show them all the same.
+    let _ = registered(identity);
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&identity.id))
 }
 
@@ -190,26 +199,32 @@ fn show(identity: &Identity, notification: &Notification) -> Result<(), DeviceEr
 
 fn present(notifier: &ToastNotifier, notification: &Notification) -> windows::core::Result<()> {
     let (tag, group) = (HSTRING::from(&*tag(&notification.id)), HSTRING::from(GROUP));
-    unschedule(notifier, Some(&tag))?;
+    // They go once this one is in, which Windows may refuse.
+    let replaced = scheduled(notifier, Some(&tag))?;
     let content = XmlDocument::new()?;
     content.LoadXml(&HSTRING::from(xml(notification)))?;
-    if let Some(at) = notification.at {
+    // Windows refuses a time that has passed since the app's call.
+    let soon = SystemTime::now() + Duration::from_secs(1);
+    if let Some(at) = notification.at.filter(|at| *at > soon) {
         let toast =
             ScheduledToastNotification::CreateScheduledToastNotification(&content, date_time(at))?;
         toast.SetTag(&tag)?;
         toast.SetGroup(&group)?;
-        notifier.AddToSchedule(&toast)
+        notifier.AddToSchedule(&toast)?;
     } else {
         let toast = ToastNotification::CreateToastNotification(&content)?;
         toast.SetTag(&tag)?;
         toast.SetGroup(&group)?;
-        notifier.Show(&toast)
+        notifier.Show(&toast)?;
     }
+    unschedule(notifier, &replaced);
+    Ok(())
 }
 
 fn cancel(identity: &Identity, id: Option<&str>) -> windows::core::Result<()> {
     let tag = id.map(|id| HSTRING::from(&*tag(id)));
-    unschedule(&notifier(identity)?, tag.as_ref())?;
+    let notifier = notifier(identity)?;
+    unschedule(&notifier, &scheduled(&notifier, tag.as_ref())?);
     let (history, app) = (
         ToastNotificationManager::History()?,
         HSTRING::from(&identity.id),
@@ -222,14 +237,23 @@ fn cancel(identity: &Identity, id: Option<&str>) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// Removes the notification `tag`, or all, from those to show later.
-fn unschedule(notifier: &ToastNotifier, tag: Option<&HSTRING>) -> windows::core::Result<()> {
-    for toast in notifier.GetScheduledToastNotifications()? {
-        if tag.is_none_or(|tag| toast.Tag().is_ok_and(|other| other == *tag)) {
-            notifier.RemoveFromSchedule(&toast)?;
-        }
+/// The notification `tag`, or all, of those to show later.
+fn scheduled(
+    notifier: &ToastNotifier,
+    tag: Option<&HSTRING>,
+) -> windows::core::Result<Vec<ScheduledToastNotification>> {
+    Ok(notifier
+        .GetScheduledToastNotifications()?
+        .into_iter()
+        .filter(|toast| tag.is_none_or(|tag| toast.Tag().is_ok_and(|other| other == *tag)))
+        .collect())
+}
+
+fn unschedule(notifier: &ToastNotifier, toasts: &[ScheduledToastNotification]) {
+    for toast in toasts {
+        // Fails when its time came meanwhile.
+        let _ = notifier.RemoveFromSchedule(toast);
     }
-    Ok(())
 }
 
 /// Windows counts tenths of a microsecond since 1601.
