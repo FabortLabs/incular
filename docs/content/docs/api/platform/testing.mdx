@@ -12,7 +12,7 @@ desktop capture.
 | `click("Label")`, `click_at(offset)` | Press a widget by its label or a point |
 | `type_text("hello")`, `press(Code::Escape)` | Send text and keys to the focused widget |
 | `scroll(Offset::new(0.0, 120.0))` | Turn the wheel |
-| `wait_for_frame()` | Build, lay out and paint what changed |
+| `wait_for_frame()` | Wait until the running window has painted its next frame |
 | `capture()` | A `Screenshot` of the window; needs a GPU |
 
 Each call waits until the app has served it. A test therefore sends input from

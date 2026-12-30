@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 
 use incular::material_prelude::*;
 use incular::testing::{Simulation as AppSimulation, SimulationError};
@@ -20,6 +21,13 @@ fn drive(
     input.join().unwrap().unwrap();
 }
 
+fn frame(app: &mut Application) {
+    let window = app.primary_window();
+    let size = Constraints::tight(Size::new(800., 600.));
+    app.run_window_frame_at(window, size, Instant::now())
+        .expect("frame");
+}
+
 #[test]
 fn a_widget_list_mixes_types_and_spreads_iterables() {
     let owned = String::from("owned");
@@ -32,7 +40,7 @@ fn a_widget_list_mixes_types_and_spreads_iterables() {
         ..Some(Text::new("some")),
         ..None::<Text>,
         ..(0..2).map(|index| index.to_string()),
-        ..false.then(|| Divider::new()),
+        ..false.then(Divider::new),
     ];
     assert_eq!(list.len(), 9);
     assert!(widgets![].is_empty());
@@ -119,7 +127,7 @@ fn local_state_outlives_rebuilds_and_ends_with_its_widget() {
     assert_eq!(count(&kept), 0);
 
     shown.set(false);
-    drive(&mut app, |app| app.wait_for_frame());
+    frame(&mut app);
     shown.set(true);
     drive(&mut app, |app| app.click("Add"));
     assert_eq!(
@@ -146,10 +154,10 @@ fn watch_rebuilds_only_its_own_part() {
         }
     })
     .unwrap();
-    drive(&mut app, |app| app.wait_for_frame());
+    frame(&mut app);
     let before = (outer.get(), inner.get());
     count.set(1);
-    drive(&mut app, |app| app.wait_for_frame());
+    frame(&mut app);
     assert_eq!((outer.get(), inner.get()), (before.0, before.1 + 1));
 }
 
@@ -195,18 +203,15 @@ fn a_dialog_opens_over_its_page_and_closes() {
 
     drive(&mut app, |app| app.click("Open"));
     assert!(asking.get_untracked());
-    drive(&mut app, |app| {
-        app.wait_for_frame()?;
-        app.press(Code::Escape)
-    });
+    frame(&mut app);
+    drive(&mut app, |app| app.press(Code::Escape));
     assert!(!asking.get_untracked(), "Escape closes it");
     assert!(!deleted.get_untracked());
 
-    drive(&mut app, |app| {
-        app.click("Open")?;
-        app.wait_for_frame()?;
-        app.click("Delete")
-    });
+    frame(&mut app);
+    drive(&mut app, |app| app.click("Open"));
+    frame(&mut app);
+    drive(&mut app, |app| app.click("Delete"));
     assert!(deleted.get_untracked());
     assert!(!asking.get_untracked());
 }

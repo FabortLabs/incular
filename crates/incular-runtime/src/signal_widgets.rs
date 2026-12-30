@@ -29,7 +29,6 @@ impl<T: 'static> Signal<T> {
 
     /// A callback that replaces the value with the one it is given:
     /// `Switch::new(on.get()).on_changed(on.setter())`.
-    #[must_use]
     pub fn setter(&self) -> impl Fn(T) + Clone + use<T>
     where
         T: PartialEq,
@@ -42,7 +41,6 @@ impl<T: 'static> Signal<T> {
 
     /// A callback that sets one fixed value:
     /// `TextButton::new("Home").on_pressed(tab.set_to(0))`.
-    #[must_use]
     pub fn set_to(&self, value: T) -> impl Fn() + Clone + use<T>
     where
         T: Clone + PartialEq,
@@ -55,7 +53,6 @@ impl<T: 'static> Signal<T> {
 
     /// A callback that changes the value in place:
     /// `FilledButton::new("Add").on_pressed(count.update_with(|n| *n += 1))`.
-    #[must_use]
     pub fn update_with<F: Fn(&mut T) + 'static>(&self, change: F) -> impl Fn() + use<T, F> {
         let signal = self.clone();
         move || signal.update(&change)
