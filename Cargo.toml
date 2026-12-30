@@ -85,6 +85,7 @@ incular-printing = { path = "crates/incular-printing", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
 incular-testing = { path = "crates/incular-testing", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
+incular-audio = { path = "crates/incular-audio", version = "0.1.6" }
 incular-camera = { path = "crates/incular-camera", version = "0.1.6" }
 incular-screen-capture = { path = "crates/incular-screen-capture", version = "0.1.6" }
 incular-video = { path = "crates/incular-video", version = "0.1.6" }

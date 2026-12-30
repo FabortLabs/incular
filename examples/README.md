@@ -82,6 +82,8 @@ The newer visual integration galleries are:
   and a button for each display where the app may name one.
 - `updater` — looks for a new version, shows the download, restarts into it
   and can go back. Only an installed package has something to update.
+- `sound_lab` — records from the microphone, plays the recording,
+  and makes a tone whose pitch a slider changes while it sounds.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
 - `background` — a task that runs every 15 minutes, on phones also after the app

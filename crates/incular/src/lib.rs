@@ -52,6 +52,11 @@ pub use incular_platform::{
 #[doc(inline)]
 pub use incular_biometrics as biometrics;
 
+/// The device's microphones, and sound that the app makes as it plays.
+#[cfg(feature = "audio")]
+#[doc(inline)]
+pub use incular_audio as audio;
+
 /// The device's cameras: a preview, photos, and frames to look at.
 #[cfg(feature = "camera")]
 #[doc(inline)]

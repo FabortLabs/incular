@@ -2285,6 +2285,7 @@ dependencies = [
  "incular-android",
  "incular-animation",
  "incular-assets",
+ "incular-audio",
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",
@@ -2385,6 +2386,28 @@ name = "incular-async-runtime-example"
 version = "0.1.6"
 dependencies = [
  "incular",
+]
+
+[[package]]
+name = "incular-audio"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "incular-android",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "libloading",
+ "ndk",
+ "objc2 0.6.5",
+ "objc2-av-foundation",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
 ]
 
 [[package]]
@@ -3405,6 +3428,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-sound-lab-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-studio-example"
 version = "0.1.6"
 dependencies = [
@@ -3462,6 +3492,7 @@ dependencies = [
  "incular-android",
  "incular-animation",
  "incular-assets",
+ "incular-audio",
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",

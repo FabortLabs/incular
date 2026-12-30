@@ -80,6 +80,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `biometrics` | `incular::biometrics`: checks the user by fingerprint or face, on the web through passkeys. | No |
 | `bluetooth` | `incular::bluetooth`: finds and talks to Bluetooth Low Energy devices, on the web in browsers based on Chromium. | No |
 | `video` | `incular::video`: shows video frames of your own, and lets you read those of a camera. | No |
+| `audio` | `incular::audio`: records from the microphones, and plays sound that the app makes as it plays. Enables `permission-microphone`. | No |
 | `camera` | `incular::camera`: the device's cameras, with preview, photos and frames. Enables `video` and `permission-camera`. | No |
 | `screen-capture` | `incular::screen_capture`: captures the screen, as a stream of frames or a screenshot. Enables `video`. | No |
 | `permission-bluetooth`, `permission-camera`, `permission-microphone`, `permission-location`, `permission-notifications` | What `incular::permissions` may ask for on iOS and macOS, where the code needs a text in `Info.plist`. Other systems need no feature. | No |
