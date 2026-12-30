@@ -250,7 +250,7 @@ const DEFAULT_FONT_FAMILY: &str = if cfg!(feature = "default-font") {
 #[cfg(target_arch = "wasm32")]
 fn register_default_font() {
     #[cfg(feature = "default-font")]
-    incular_text::register_application_font(include_bytes!("../fonts/Inter.ttc"));
+    incular_text::register_default_font(DEFAULT_FONT_FAMILY, include_bytes!("../fonts/Inter.ttc"));
 }
 
 #[cfg(target_arch = "wasm32")]

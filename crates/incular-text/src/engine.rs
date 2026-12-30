@@ -1100,6 +1100,8 @@ impl<'a> LayoutKey<'a> {
 struct ApplicationFont {
     blob: parley::fontique::Blob<u8>,
     alias: Option<Arc<str>>,
+    /// Goes when another font of its family comes.
+    gives_way: bool,
 }
 
 // Fonts every engine on this thread registers, in registration order.
@@ -1130,6 +1132,7 @@ impl From<incular_assets::AppFont> for ApplicationFont {
         Self {
             blob: parley::fontique::Blob::new(Arc::new(font.bytes)),
             alias: Some(font.family),
+            gives_way: false,
         }
     }
 }
@@ -1276,9 +1279,25 @@ pub fn register_application_font_as(family: impl Into<Arc<str>>, bytes: impl Int
     enqueue_application_font(bytes.into(), Some(family.into()));
 }
 
+/// Registers the font that a host without system fonts brings, on the current
+/// UI thread. A font of the same family that is registered later takes its
+/// place instead of joining the family, where the two would mix.
+pub fn register_default_font(family: impl Into<Arc<str>>, bytes: &'static [u8]) {
+    let font = ApplicationFont {
+        blob: parley::fontique::Blob::new(Arc::new(bytes)),
+        alias: Some(family.into()),
+        gives_way: true,
+    };
+    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(font));
+}
+
 fn enqueue_application_font(bytes: Vec<u8>, alias: Option<Arc<str>>) {
-    let blob = parley::fontique::Blob::from(bytes);
-    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(ApplicationFont { blob, alias }));
+    let font = ApplicationFont {
+        blob: parley::fontique::Blob::from(bytes),
+        alias,
+        gives_way: false,
+    };
+    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(font));
 }
 
 #[derive(Default)]
@@ -1604,6 +1623,12 @@ impl TextEngine {
             return false;
         }
         self.system_font_revision = SYSTEM_FONT_REVISION.get();
+        self.rebuild_fonts();
+        true
+    }
+
+    /// Finds the system's fonts again and restores the registered ones.
+    fn rebuild_fonts(&mut self) {
         self.font_context = None;
         self.layout_context = LayoutContext::new();
         self.font_handles.clear();
@@ -1616,7 +1641,6 @@ impl TextEngine {
             );
         }
         self.clear_layouts_for_font_change();
-        true
     }
 
     /// Whether fonts were registered with [`register_application_font`]
@@ -1640,7 +1664,7 @@ impl TextEngine {
         self.application_fonts += pending.len();
         let registered = !pending.is_empty();
         for font in pending {
-            self.register_font_blob(font.blob, font.alias.as_deref());
+            self.register_or_replace(font);
         }
         registered
     }
@@ -1679,16 +1703,46 @@ impl TextEngine {
         blob: parley::fontique::Blob<u8>,
         alias: Option<&str>,
     ) -> bool {
+        self.register_font(ApplicationFont {
+            blob,
+            alias: alias.map(Arc::from),
+            gives_way: false,
+        })
+    }
+
+    /// Registers `font`, in the place of a default font of its family if there
+    /// is one.
+    fn register_or_replace(&mut self, font: ApplicationFont) {
+        let family = font.alias.clone();
+        // One that can't be read replaces nothing.
+        if !self.register_font(font) {
+            return;
+        }
+        let default = self.registered_fonts.iter().position(|registered| {
+            registered.gives_way
+                && registered
+                    .alias
+                    .as_deref()
+                    .zip(family.as_deref())
+                    .is_some_and(|(default, family)| default.eq_ignore_ascii_case(family))
+        });
+        let last = self.registered_fonts.len() - 1;
+        if let Some(default) = default.filter(|&default| default != last) {
+            // Its place too: the first font is the one for text without a
+            // family.
+            self.registered_fonts.swap_remove(default);
+            self.rebuild_fonts();
+        }
+    }
+
+    fn register_font(&mut self, font: ApplicationFont) -> bool {
         let inserted = Self::insert_font(
             font_context(&mut self.font_context, self.system_fonts),
-            blob.clone(),
-            alias,
+            font.blob.clone(),
+            font.alias.as_deref(),
         );
         if inserted {
-            self.registered_fonts.push(ApplicationFont {
-                blob,
-                alias: alias.map(Arc::from),
-            });
+            self.registered_fonts.push(font);
         }
         self.clear_layouts_for_font_change();
         inserted

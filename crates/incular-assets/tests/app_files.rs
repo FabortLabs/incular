@@ -5,7 +5,7 @@ use std::{fs, path::Path, sync::Arc};
 
 use incular_assets::{
     AppFiles, AssetBundle, AssetError, AssetManifest, AssetManifestFormat, INDEX_KEY,
-    PACKAGE_DIRECTORY, app_fonts, font_families, open_packaged, set_app_asset_bundle, startup_keys,
+    PACKAGE_DIRECTORY, StartupFiles, app_fonts, open_packaged, set_app_asset_bundle, startup_keys,
 };
 use tempfile::TempDir;
 
@@ -170,8 +170,13 @@ fn families_keep_the_order_they_are_written_in() {
     let families: Vec<_> = files.fonts().map(|(family, _)| family).collect();
     assert_eq!(families, ["Inter", "A Family", "Code"]);
     let [(_, index), _] = files.metadata(AssetManifestFormat::Binary);
-    let families = font_families(&index).unwrap();
-    assert_eq!(families[1], ("A Family".into(), vec!["a.ttf".into()]));
+    let mut startup = StartupFiles::from_index(&index).unwrap();
+    for key in startup.keys() {
+        startup.settle(&key);
+    }
+    let families = startup.settled_families();
+    let families: Vec<_> = families.iter().map(|family| &*family.name).collect();
+    assert_eq!(families, ["Inter", "A Family", "Code"]);
 }
 
 #[test]
@@ -344,6 +349,39 @@ fn a_page_loads_fonts_and_preloaded_files_first() {
         ["assets/data/words.txt", "assets/f.ttf"]
     );
     assert!(startup_keys(b"<html>").is_err());
+}
+
+#[test]
+fn a_family_is_ready_when_all_its_files_have_settled() {
+    let app = app(
+        "[assets]\npreload = [\"assets/words.txt\"]\n[fonts]\n\
+         Inter = [\"assets/r.ttf\", \"assets/b.ttf\"]\nIcons = \"assets/i.ttf\"\n",
+        &[
+            "assets/words.txt",
+            "assets/r.ttf",
+            "assets/b.ttf",
+            "assets/i.ttf",
+        ],
+    );
+    let [(_, index), _] = read(&app).metadata(AssetManifestFormat::WebJson);
+    let mut startup = StartupFiles::from_index(&index).unwrap();
+    // The app waits for the preloaded file however slow it is, and for fonts
+    // only a while.
+    assert!(startup.is_required("assets/words.txt"));
+    assert!(!startup.is_required("assets/r.ttf"));
+
+    let mut settle = |key: &str| -> Vec<String> {
+        let ready = startup.settle(key).into_iter();
+        ready.map(|family| family.name.to_string()).collect()
+    };
+    assert!(settle("assets/words.txt").is_empty());
+    assert!(settle("assets/r.ttf").is_empty());
+    assert_eq!(settle("assets/i.ttf"), ["Icons"]);
+    assert_eq!(settle("assets/b.ttf"), ["Inter"]);
+    assert!(settle("assets/b.ttf").is_empty());
+    let ready = startup.settled_families();
+    assert_eq!(&*ready[0].name, "Inter");
+    assert_eq!(ready[0].keys, ["assets/r.ttf", "assets/b.ttf"]);
 }
 
 /// The app's bundle is chosen once a process, so nextest runs this alone.

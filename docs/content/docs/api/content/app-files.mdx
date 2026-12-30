@@ -130,10 +130,10 @@ cargo incular assets --out dist
 <meta name="incular-assets" content="incular_assets/">
 ```
 
-A web app starts when its fonts are there, so text doesn't change its look. It
-waits for three seconds at most; a font that takes longer is used once it
-arrives. The other files load when the app asks for them. `cargo incular hot-run
-web` reloads the page when a file changes or a new one appears.
+A web app starts when the files under `preload` and its fonts are there. For
+fonts it waits three seconds at most, and uses a family that takes longer once
+it has arrived. The other files load when the app asks for them. `cargo incular
+hot-run web` reloads the page when a file changes or a new one appears.
 
 Related: [Image providers](/docs/api/content/image-providers),
 [Fonts](/docs/api/content/fonts), [Web](/docs/api/platform/web).
