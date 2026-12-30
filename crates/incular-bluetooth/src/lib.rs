@@ -119,7 +119,7 @@ pub fn choose(filter: ScanFilter) -> DeviceFuture<Option<ChosenDevice>> {
 /// ended.
 pub fn connect(device: &DeviceId) -> DeviceFuture<Connection> {
     let (reply, answer) = DeviceFuture::channel();
-    connection::connect(device.clone(), reply);
+    connection::connect(device.in_one_spelling(), reply);
     answer
 }
 

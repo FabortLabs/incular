@@ -272,7 +272,7 @@ fn read_advertisement(
     // 127 stands for unknown.
     advertisement.rssi = Some(rssi.as_i16()).filter(|rssi| *rssi != 127);
     // SAFETY: constant strings of Core Bluetooth, and a plain getter.
-    let (name_key, power_key, service_keys, service_data_key, manufacturer_key, known_name) = unsafe {
+    let (name_key, power_key, service_keys, service_data_key, manufacturer_key) = unsafe {
         (
             CBAdvertisementDataLocalNameKey,
             CBAdvertisementDataTxPowerLevelKey,
@@ -283,13 +283,11 @@ fn read_advertisement(
             ],
             CBAdvertisementDataServiceDataKey,
             CBAdvertisementDataManufacturerDataKey,
-            peripheral.name(),
         )
     };
     advertisement.name = data
         .objectForKey(name_key)
         .and_then(|name| name.downcast::<NSString>().ok())
-        .or(known_name)
         .map(|name| name.to_string());
     advertisement.tx_power = data
         .objectForKey(power_key)
@@ -348,11 +346,11 @@ fn read_uuid(uuid: &CBUUID) -> Option<Uuid> {
 }
 
 async fn connect(id: DeviceId, reply: ConnectReply) {
-    // Written as `id_of` does, by which the system's news find the device.
-    let Ok(uuid) = id.as_str().parse::<Uuid>() else {
+    // The system's news find the device by the text that `id_of` writes.
+    let uuid = id.as_str().parse::<Uuid>();
+    let Some(uuid) = uuid.ok().filter(|uuid| uuid.to_string() == id.as_str()) else {
         return reply.fail(DeviceError::Unavailable);
     };
-    let id = DeviceId::new(uuid.to_string());
     if let Err(error) = powered().await {
         return reply.fail(error);
     }

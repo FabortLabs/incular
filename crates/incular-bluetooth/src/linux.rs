@@ -239,9 +239,17 @@ fn is(fields: &Fields, name: &str, value: bool) -> bool {
 }
 
 async fn connect(device: DeviceId, reply: ConnectReply) {
-    let peer = match within_time(&reply, Peer::connect(&device)).await {
+    let mut attempt = None;
+    let peer = match within_time(&reply, Peer::connect(&device, &mut attempt)).await {
         Ok(peer) => peer,
-        Err(error) => return reply.fail(error),
+        Err(error) => {
+            // BlueZ takes two seconds. A new attempt meanwhile would end with
+            // this one.
+            if let Some(attempt) = attempt {
+                attempt.end().await;
+            }
+            return reply.fail(error);
+        }
     };
     let (disconnect, mut asked_to_disconnect) = oneshot::channel::<Disconnecting>();
     // Dropped with the connection. BlueZ may never answer what runs then.
@@ -510,7 +518,8 @@ struct Peer {
 }
 
 impl Peer {
-    async fn connect(id: &DeviceId) -> Result<Self, DeviceError> {
+    /// Leaves in `attempt` what must end if this fails or is dropped.
+    async fn connect(id: &DeviceId, attempt: &mut Option<Attempt>) -> Result<Self, DeviceError> {
         let bus = system_bus().await?;
         let known = objects(&bus).await?;
         let adapter = powered_adapter(&known)?;
@@ -536,12 +545,12 @@ impl Peer {
                 .build()],
         )
         .await?;
-        let attempt = Attempt {
+        *attempt = Some(Attempt {
             bus: bus.clone(),
             path: path.clone(),
             // Another program connected to it, and may still use it.
             disconnects: !was_connected,
-        };
+        });
         connect_device(&bus, &path).await?;
         let known = loop {
             let known = objects(&bus).await?;
@@ -575,6 +584,7 @@ impl Peer {
             paths.push(path.clone());
             mtu = mtu.or_else(|| get(fields, "MTU"));
         }
+        let attempt = attempt.take().ok_or(DeviceError::Stopped)?;
         Ok(Self {
             bus,
             attempt,

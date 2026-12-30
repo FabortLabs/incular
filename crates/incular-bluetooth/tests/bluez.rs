@@ -70,6 +70,7 @@ impl Adapter {
         note(&self.log, "start discovery");
         let device = Device {
             connected: AtomicBool::new(false),
+            resolves: AtomicBool::new(true),
             rssi: -70,
             log: self.log.clone(),
         };
@@ -84,6 +85,8 @@ impl Adapter {
 
 struct Device {
     connected: AtomicBool,
+    /// Whether the device answers what services it has.
+    resolves: AtomicBool,
     rssi: i16,
     log: Log,
 }
@@ -123,7 +126,7 @@ impl Device {
     /// Later than `connected`, as with a real device.
     #[zbus(property)]
     fn services_resolved(&self) -> bool {
-        self.connected()
+        self.connected() && self.resolves.load(Ordering::Relaxed)
     }
 
     async fn connect(
@@ -448,6 +451,26 @@ async fn scenario(
             "disconnected"
         ]
     );
+
+    // Nor the end of an attempt that the app gave up halfway.
+    let device = bluez
+        .object_server()
+        .interface::<_, Device>(DEVICE)
+        .await
+        .unwrap();
+    device.get().await.resolves.store(false, Ordering::Relaxed);
+    let given_up = bluetooth::connect(&id);
+    logged(log, "connect").await;
+    drop(given_up);
+    device.get().await.resolves.store(true, Ordering::Relaxed);
+    let connection = in_time(bluetooth::connect(&id)).await.unwrap();
+    assert_eq!(
+        take(log),
+        ["connect", "disconnect", "disconnected", "connect"]
+    );
+    drop(connection);
+    logged(log, "disconnected").await;
+    take(log);
 
     let mut events = bluetooth::scan(ScanFilter::new().service(HEART_RATE));
     let found = in_time(events.try_next()).await.unwrap().unwrap();

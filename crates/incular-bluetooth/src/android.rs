@@ -206,7 +206,7 @@ async fn connect(device: DeviceId, reply: ConnectReply) {
         lock(&PEERS).insert(id, peer);
         let is_started = on_ui_thread(move || {
             call(|env, class, context| {
-                let address = env.new_string(device.as_str().to_uppercase())?;
+                let address = env.new_string(device.as_str())?;
                 env.call_static_method(
                     class,
                     jni_str!("connect"),

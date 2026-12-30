@@ -23,6 +23,29 @@ impl DeviceId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The text as a scan reports it. An id that another program saved may
+    /// differ in case, and must not pass for another device.
+    pub(crate) fn in_one_spelling(&self) -> Self {
+        // Of iOS and macOS. Shorter texts are ids of browsers.
+        if self.0.len() >= 32
+            && let Ok(uuid) = self.0.parse::<Uuid>()
+        {
+            return Self::new(uuid.to_string());
+        }
+        // Of Android, Linux and Windows, which adds something behind it.
+        match self.0.split_at_checked(17) {
+            Some((address, rest))
+                if address.split(':').count() == 6
+                    && address
+                        .split(':')
+                        .all(|byte| byte.len() == 2 && u8::from_str_radix(byte, 16).is_ok()) =>
+            {
+                Self::new(address.to_ascii_uppercase() + rest)
+            }
+            _ => self.clone(),
+        }
+    }
 }
 
 impl fmt::Display for DeviceId {

@@ -421,3 +421,23 @@ fn an_attempt_that_the_app_gave_up_does_not_block_the_next() {
     reply.connected([], 0, |_| |_| {});
     assert!(now(next).is_ok());
 }
+
+#[test]
+fn one_device_has_one_connection_however_its_id_is_written() {
+    let monitor = Arc::new(Monitor::default());
+    let _radio = monitor.install();
+    for (saved, found) in [
+        (
+            "6E400001-B5A3-F393-E0A9-E50E24DCCA9E",
+            "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+        ),
+        ("c0:ff:ee:00:00:01-random", "C0:FF:EE:00:00:01-random"),
+    ] {
+        let connection = connect(saved).unwrap();
+        assert_eq!(connection.device().as_str(), found);
+        assert_eq!(connect(found).unwrap_err(), DeviceError::Busy);
+    }
+    // A browser's ids mean something else in another case.
+    let connection = connect("aBcDeFgHiJkLmNoPqRsTuA==").unwrap();
+    assert_eq!(connection.device().as_str(), "aBcDeFgHiJkLmNoPqRsTuA==");
+}
