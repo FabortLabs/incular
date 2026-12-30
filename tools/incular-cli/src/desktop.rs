@@ -214,6 +214,7 @@ pub fn serve_command(
     }
     let mut command = Command::new("dx");
     command
+        .envs(project.config.build_variables())
         .args([
             "serve",
             "--hot-patch",
