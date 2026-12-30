@@ -105,6 +105,22 @@ fn mac_uses_option_for_words_and_command_for_lines() {
 }
 
 #[test]
+fn select_all_follows_the_keyboard_layout() {
+    // The A of a French and a Russian keyboard, and the French Q.
+    for (character, code, selected) in [
+        ("a", Code::KeyQ, "hello"),
+        ("ф", Code::KeyA, "hello"),
+        ("q", Code::KeyA, ""),
+    ] {
+        let (mut runtime, controller) = mount(TextShortcutPlatform::Windows, "hello");
+        let mut event = KeyboardEvent::key_down(KeyboardKey::Character(character.to_owned()), code);
+        event.modifiers = Modifiers::CONTROL;
+        let _ = runtime.handle_input(InputEvent::Key(event));
+        assert_eq!(controller.selected_text(), selected, "{character}");
+    }
+}
+
+#[test]
 fn editing_keys_do_nothing() {
     let (mut runtime, controller) = mount(TextShortcutPlatform::Windows, "hello");
     press(&mut runtime, Code::KeyA, Modifiers::CONTROL);

@@ -11,6 +11,7 @@
 //! [`Effect`]s, which are applied once it is free.
 
 mod accessibility;
+mod background;
 mod clipboard;
 mod controller;
 mod cursor;
@@ -187,7 +188,7 @@ impl Effect {
 thread_local! {
     static PENDING: RefCell<Option<Application>> = const { RefCell::new(None) };
     static SHELL: RefCell<Option<IosShell>> = const { RefCell::new(None) };
-    /// The view controller of the scene the application is shown in.
+    /// The view controller of the scene the application is or was shown in.
     static CONTROLLER: RefCell<Option<Retained<IncularViewController>>> =
         const { RefCell::new(None) };
     static EFFECTS: RefCell<VecDeque<Effect>> = const { RefCell::new(VecDeque::new()) };
@@ -267,9 +268,10 @@ fn push_effect(effect: Effect) {
 }
 
 /// Applies the queued effects in order. An effect that runs the engine again
-/// queues its effects behind the others.
+/// queues its effects behind the others. What the app asks before the first
+/// scene connects, such as its orientations, waits for that scene.
 fn apply_effects() {
-    if APPLYING.replace(true) {
+    if controller().is_none() || APPLYING.replace(true) {
         return;
     }
     while let Some(effect) = EFFECTS.with_borrow_mut(VecDeque::pop_front) {
@@ -411,6 +413,13 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    incular_host::install_notifications();
+    background::install();
+    incular_platform::notifications::install_opener(|link| {
+        incular_platform::device::post_to_ui_thread(move || {
+            with_shell(|shell| shell.engine.open_links(link));
+        });
+    });
     let mut engine = MobileEngine::new(application, Arc::new(wake));
     engine.set_clipboard(Box::new(clipboard::IosClipboard));
     engine.set_spell_checker(Some(Rc::new(spelling::IosSpellChecker::default())));

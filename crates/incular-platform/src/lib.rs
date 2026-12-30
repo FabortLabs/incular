@@ -15,6 +15,7 @@ mod application_locale;
 mod application_shell;
 pub mod autofill;
 mod back_gesture;
+pub mod background;
 mod browser_context_menu;
 #[cfg(target_arch = "wasm32")]
 mod browser_tab_handoff;
@@ -74,6 +75,7 @@ pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedCon
 mod android_view_motion;
 pub mod links;
 pub mod message_codecs;
+pub mod notifications;
 mod operation;
 pub mod permissions;
 mod platform_view;
@@ -103,8 +105,7 @@ pub use application_activation::{
     UrlActivation,
 };
 pub use application_shell::{
-    ApplicationBadge, ApplicationShellError, ApplicationShellFeature, NotificationAction,
-    NotificationActionId, NotificationId, NotificationPresentation, TaskbarDockState,
+    ApplicationBadge, ApplicationShellError, ApplicationShellFeature, TaskbarDockState,
     TaskbarProgress, TaskbarProgressError, TrayItemId, TrayItemPresentation,
 };
 pub use back_gesture::{

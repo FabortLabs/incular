@@ -6,9 +6,10 @@ icon: Cpu
 
 The APIs that ask something of the device, such as
 [permissions](/docs/api/platform/permissions), the
-[clipboard](/docs/api/platform/clipboard) and
-[links](/docs/api/platform/links), work alike on Android, iOS, Windows, macOS,
-Linux and the web:
+[clipboard](/docs/api/platform/clipboard), [links](/docs/api/platform/links),
+[notifications](/docs/api/platform/notifications) and
+[background work](/docs/api/platform/background), work alike on Android, iOS,
+Windows, macOS, Linux and the web:
 
 - They are plain functions that need no context and work on any thread.
 - The call starts the work. Make it in the click handler, because browsers open
@@ -87,7 +88,7 @@ time wait for each other, so plain `cargo test` works too.
 ## Writing your own
 
 The parts are public. `DeviceFuture::channel()` and `DeviceEvents::channel(n)`
-make an answer and the way to send it. Three functions run your code in the
+make an answer and the way to send it. These functions run your code in the
 right place, from any thread:
 
 | Function | Runs the work |
@@ -95,6 +96,7 @@ right place, from any thread:
 | `on_ui_thread` | On the UI thread; in a browser at once, so that a click still counts |
 | `spawn` | In the application's Tokio runtime, or as a task of the page |
 | `spawn_blocking` | On a thread that may wait, such as for a file |
+| `sleep` | Nothing, and answers when the time has passed |
 
 ```rust
 use incular::device::{self, DeviceError, DeviceFuture};

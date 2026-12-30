@@ -1060,6 +1060,30 @@ impl WidgetTree {
                 self.mark_render_paint(id);
             }
         }
+        for render in self.expire_layout_builders() {
+            self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        }
+    }
+
+    /// Makes every builder that is given constraints run again. It may have
+    /// measured text itself, with the fonts there were.
+    fn expire_layout_builders(&mut self) -> Vec<RenderObjectId> {
+        self.elements
+            .iter_mut()
+            .filter_map(|(_, element)| {
+                matches!(
+                    element.widget.kind(),
+                    WidgetKind::LayoutBuilder {
+                        constraint_dependent: true,
+                        ..
+                    }
+                )
+                .then(|| {
+                    element.expire_layout_builder_child();
+                    element.render
+                })
+            })
+            .collect()
     }
 
     /// Whether fonts registered since the last layout still have to reach
@@ -1077,6 +1101,7 @@ impl WidgetTree {
         if !self.dry_shape_refreshed_fonts.replace(false) && !refreshed {
             return;
         }
+        self.expire_layout_builders();
         let renders = self
             .renders
             .iter()
@@ -1915,8 +1940,7 @@ impl WidgetTree {
         for vicinity in keep_alive {
             // Cached cells outside the materialized rectangle retain their
             // elements but don't participate in this layout or paint pass.
-            if (!layout.row_range.contains(&vicinity.y_index)
-                || !layout.column_range.contains(&vicinity.x_index))
+            if !layout.materializes(vicinity)
                 && let Some(child) = viewport.cached_child(vicinity)
             {
                 desired.push((AdvancedChildKey::TwoDimensional(vicinity), child.clone()));
@@ -3786,7 +3810,7 @@ impl WidgetTree {
         };
         let report = crate::widget_previews::PreviewLayoutError {
             unconstrained: matches!(
-                error,
+                error.cause(),
                 TreeError::UnboundedPreviewLayout { .. } | TreeError::UnboundedFlex { .. }
             ),
             original: error.to_string(),
@@ -3821,6 +3845,7 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(), TreeError> {
         with_recursive_tree_stack(|| self.layout_render_inner(id, constraints))
+            .map_err(|error| self.explain_layout_error(id, constraints, error))
     }
 
     pub(super) fn layout_render_inner(

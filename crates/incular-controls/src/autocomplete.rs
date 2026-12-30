@@ -98,6 +98,7 @@ pub(crate) fn editable_query_surface(
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&crate::theme::current_control_theme(context))

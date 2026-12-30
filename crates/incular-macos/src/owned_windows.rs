@@ -108,7 +108,9 @@ pub(crate) fn set_visible(
 fn open_sheet(parent: Retained<NSWindow>, sheet: Retained<NSWindow>) {
     OPENING_SHEETS.with_borrow_mut(|opening| opening.insert(address(&sheet)));
     let block = block2::RcBlock::new(move || {
-        if OPENING_SHEETS.with_borrow_mut(|opening| opening.remove(&address(&sheet))) {
+        let opening = OPENING_SHEETS.with_borrow_mut(|opening| opening.remove(&address(&sheet)));
+        // The application may show a dialog that is open already.
+        if opening && !sheet.isSheet() {
             parent.beginCriticalSheet_completionHandler(&sheet, None);
         }
     });

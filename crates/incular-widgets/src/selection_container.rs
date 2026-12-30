@@ -67,6 +67,7 @@ impl SelectionRegistrarScope {
 }
 
 impl From<SelectionRegistrarScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SelectionRegistrarScope) -> Self {
         Widget::environment_scope(value.registrar, value.child)
     }
@@ -141,6 +142,7 @@ impl SelectionContainer {
 }
 
 impl From<SelectionContainer> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SelectionContainer) -> Self {
         Widget::selection_container_in(value.delegate, value.registrar, value.child)
     }

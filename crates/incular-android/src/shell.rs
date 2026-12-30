@@ -44,6 +44,7 @@ use crate::{
 
 mod accessibility;
 pub(crate) mod activities;
+mod background;
 mod clipboard;
 mod feedback;
 mod files;
@@ -51,6 +52,8 @@ mod java;
 mod links;
 #[cfg(feature = "media")]
 mod media;
+mod notifications;
+mod package_files;
 mod permissions;
 mod platform_views;
 mod system_chrome;
@@ -80,6 +83,9 @@ struct AndroidShell {
     back_ownership: BackOwnership,
     lifecycle: ActivityLifecycle,
     accessibility: AccessibilityBridge,
+    /// Android started the app for a background task, and no activity has
+    /// shown it yet.
+    awaits_activity: bool,
     /// What the last calls gave the screen reader to report.
     accessibility_events: Vec<VirtualEvent>,
 }
@@ -430,12 +436,14 @@ unsafe fn publish_android_context(env: *mut JNIEnv, context: jobject) {
     }
 }
 
-/// Starts the app. Returns false when the library exported no application.
+/// Starts the app, for a background task if there is no activity, or hands it to
+/// a new activity. Returns false when the library exported no application.
 extern "system" fn native_create(
     env: *mut JNIEnv,
     _class: jclass,
     context: jobject,
     files_dir: jstring,
+    has_activity: jboolean,
     ended_by_system: jboolean,
 ) -> jboolean {
     static STDIO: std::sync::Once = std::sync::Once::new();
@@ -444,6 +452,8 @@ extern "system" fn native_create(
         // SAFETY: JNI passes a valid env and a local `Context` reference;
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
+        // SAFETY: as above.
+        unsafe { package_files::install(env, context) };
     });
     let reattached = SHELL.with(|shell| {
         let mut shell = shell.borrow_mut();
@@ -459,6 +469,7 @@ extern "system" fn native_create(
         }
     });
     if reattached {
+        begin_launch(ended_by_system != 0);
         // The new view has no input connection for the field with the focus.
         with_shell(|shell| {
             shell
@@ -481,7 +492,7 @@ extern "system" fn native_create(
     // thread; std accepts an empty argument vector.
     unsafe { main(0, std::ptr::null()) };
     install_fallback_subscriber();
-    let Some(application) = incular_mobile::take_application() else {
+    let Some(mut application) = incular_mobile::take_application() else {
         eprintln!("Incular: the app's main returned without calling incular::run");
         return 0;
     };
@@ -506,20 +517,22 @@ extern "system" fn native_create(
     }
     let wake = Arc::new(LooperWake(wake_writer));
     ui_work::install(wake.clone());
+    // The tasks that wait start background work at once, which has to wake the
+    // looper: without an activity, nothing else does.
+    application.set_wake_handler(wake.clone());
     application.install_background_work();
     permissions::install();
     clipboard::install();
     files::install();
     links::install();
+    notifications::install();
+    background::install();
     let mut engine = MobileEngine::new(application, wake);
     engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(clipboard::AndroidClipboard));
     engine.set_android_stylus_handwriting_query(|| {
         java::call_bool(c"isScribeAvailable", c"()Z", &[])
     });
-    if let Some(sensitivity) = system_chrome::content_sensitivity() {
-        engine.set_content_sensitivity(sensitivity);
-    }
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(AndroidShell {
             engine,
@@ -531,10 +544,29 @@ extern "system" fn native_create(
             back_ownership: BackOwnership::default(),
             lifecycle: ActivityLifecycle::default(),
             accessibility: AccessibilityBridge::new(),
+            awaits_activity: true,
             accessibility_events: Vec::new(),
         });
     });
+    if has_activity != 0 {
+        begin_launch(ended_by_system != 0);
+    }
     1
+}
+
+/// Does what waits for the first activity.
+fn begin_launch(ended_by_system: bool) {
+    let sensitivity = system_chrome::content_sensitivity();
+    SHELL.with_borrow_mut(|shell| {
+        if let Some(shell) = shell
+            && std::mem::take(&mut shell.awaits_activity)
+        {
+            shell.engine.begin_launch(ended_by_system);
+            if let Some(sensitivity) = sensitivity {
+                shell.engine.set_content_sensitivity(sensitivity);
+            }
+        }
+    });
 }
 
 extern "system" fn native_surface_created(
@@ -768,8 +800,23 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
     let methods = [
         method(
             c"nativeCreate",
-            c"(Landroid/content/Context;Ljava/lang/String;Z)Z",
+            c"(Landroid/content/Context;Ljava/lang/String;ZZ)Z",
             native_create as *mut c_void,
+        ),
+        method(
+            c"nativeRunTask",
+            c"(Ljava/lang/String;)V",
+            background::native_run_task as *mut c_void,
+        ),
+        method(
+            c"nativeStopTask",
+            c"(Ljava/lang/String;)V",
+            background::native_stop_task as *mut c_void,
+        ),
+        method(
+            c"nativeStopWork",
+            c"(J)V",
+            background::native_stop_work as *mut c_void,
         ),
         method(
             c"nativeSurfaceCreated",

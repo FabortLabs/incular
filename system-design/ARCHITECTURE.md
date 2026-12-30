@@ -25,6 +25,7 @@ text -> rendering + assets + config + segmenter -> core
 layout -> config -> core
 animation / gestures / scroll -> core/config
 devtools -> runtime + protocol
+testing -> runtime + wgpu + widgets
 ```
 
 Re-exporting a type never transfers ownership.
@@ -59,6 +60,8 @@ Re-exporting a type never transfers ownership.
   native-service coordination.
 - **OS crates**: Win32/AppKit/Linux-specific integration; `web` binds browser
   canvases and page services on `wasm32`.
+- **testing**: headless apps and picture checks for application tests, on the
+  real runtime and renderer with bundled fonts and a clock the test moves.
 - **devtools**: bounded diagnostic transport and tooling, never app-state ownership.
 
 ## Hard rules
