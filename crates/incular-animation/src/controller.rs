@@ -95,8 +95,9 @@ thread_local! {
 }
 
 /// Flutter `SemanticsBinding.disableAnimations`: whether the platform asks
-/// for animations to be turned off or reduced. The retained tree keeps it in
-/// step with the window environment's reduced-motion preference.
+/// for animations to be turned off. The retained tree keeps it in step with
+/// the window environment. Reduced motion alone sets it only on a platform
+/// that has one setting for both, so not on iOS.
 #[must_use]
 pub fn disable_animations() -> bool {
     DISABLE_ANIMATIONS.with(std::cell::Cell::get)

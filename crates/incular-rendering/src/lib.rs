@@ -71,6 +71,9 @@ pub use paint::{
 pub use painting_context::{InvalidPaintingContainer, PaintingContext};
 mod path_boolean;
 pub use path_boolean::{PathBooleanError, PathOperation};
+mod path_data;
+pub use path_data::{PathDataError, SvgNumbers};
+mod path_strokes;
 pub use paths::{
     ArcToPointOptions, EllipticalRRectClip, Path, PathBuilder, PathId, PathMetric, PathMetrics,
     PathTangent,

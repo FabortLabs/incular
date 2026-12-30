@@ -6,9 +6,10 @@ use crate::{BuildContext, Widget, WidgetKind, tree::LayoutBuilderCallback};
 
 /// Skips a subtree while its inputs are unchanged.
 ///
-/// Pass everything the subtree shows as `inputs`: one value, a tuple or a
-/// struct with `#[derive(PartialEq)]`. When the parent rebuilds and the inputs
-/// equal the previous ones, `build` does not run and nothing below is
+/// Pass every changing value that the subtree shows or its callbacks use as
+/// `inputs`, such as the id of the item a button deletes: one value, a tuple
+/// or a struct with `#[derive(PartialEq)]`. When the parent rebuilds and the
+/// inputs equal the previous ones, `build` does not run and nothing below is
 /// compared, laid out or painted again. Flutter needs a `const` widget or a
 /// cached instance for this.
 ///
@@ -39,12 +40,40 @@ use crate::{BuildContext, Widget, WidgetKind, tree::LayoutBuilderCallback};
 ///
 /// Read changing values from the second argument, not from captured variables:
 /// after an update with equal inputs, the earlier closure stays in use, and so
-/// does what it captured. Capture only handles that remain the same, such as a
-/// signal or a controller.
+/// does what it captured, callbacks included. Capture only handles that are the
+/// same in every build, such as a signal or a controller of the whole page.
 ///
-/// Two `Keep`s written at different places never stand in for each other, even
-/// with equal inputs. Function *pointers* (`fn(..)`) of one type cannot be told
-/// apart, so make the choice between them an input.
+/// In a list, the `Keep` of one row can be offered to the item that takes its
+/// place. Make the item's id an input, as a signal or controller of one row is
+/// another handle in the next:
+///
+/// ```
+/// use incular_widgets::{Column, GestureDetector, Keep, Text, Widget};
+///
+/// fn rows(items: &[(u32, String)], delete: impl Fn(u32) + Clone + 'static) -> Widget {
+///     Column::new(items.iter().map(|item| {
+///         let delete = delete.clone();
+///         Keep::new(item.clone(), move |_, (id, title)| {
+///             let (delete, id) = (delete.clone(), *id);
+///             GestureDetector::new(Text::new(title.as_str()))
+///                 .on_tap(move || delete(id))
+///                 .into()
+///         })
+///     }))
+///     .into()
+/// }
+/// ```
+///
+/// # What can be an input
+///
+/// Pass values, not shared cells. An `Rc<RefCell<..>>` always equals itself, so
+/// a change inside it would never show. Pass a copy of what it holds, or keep
+/// the state in a signal and read that in `build`.
+///
+/// Two `Keep`s with closures written at different places never stand in for
+/// each other, even with equal inputs. Function pointers (`fn(..)`) of one type
+/// cannot be told apart, and neither can boxed closures (`Box<dyn Fn(..)>`), so
+/// make the choice between them an input.
 #[derive(Clone)]
 pub struct Keep {
     kept: Kept,
@@ -77,6 +106,7 @@ impl Keep {
 }
 
 impl From<Keep> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Keep) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),

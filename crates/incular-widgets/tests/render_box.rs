@@ -434,7 +434,7 @@ fn a_size_outside_the_constraints_or_an_unlaid_child_is_a_layout_error() {
             .into(),
     );
     assert!(
-        matches!(&error, TreeError::InvalidWidgetConfiguration { reason, .. } if reason.contains("did not lay out child 0")),
+        matches!(error.cause(), TreeError::InvalidWidgetConfiguration { reason, .. } if reason.contains("did not lay out child 0")),
         "{error}"
     );
 }

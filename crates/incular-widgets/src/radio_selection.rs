@@ -241,6 +241,7 @@ impl<T: Clone + PartialEq + 'static> RadioGroup<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> From<RadioGroup<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RadioGroup<T>) -> Self {
         Widget::mount_scoped_builder(
             |_| RadioClients::<T>(RefCell::new(Vec::new())),
@@ -403,6 +404,7 @@ impl<T: 'static> crate::tree::RetainedState for RawRadioMount<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> From<RawRadio<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawRadio<T>) -> Self {
         Widget::mount_scoped_builder(
             |_| RawRadioMount::<T> {
@@ -712,6 +714,7 @@ impl SelectableRegion {
 }
 
 impl From<SelectableRegion> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SelectableRegion) -> Self {
         Widget::configured_selection_area(
             value.controller.unwrap_or_default(),

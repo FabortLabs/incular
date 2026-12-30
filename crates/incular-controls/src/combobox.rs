@@ -51,6 +51,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         crate::autocomplete::editable_query_surface(value.query, value.child, value.on_query_change)
     }

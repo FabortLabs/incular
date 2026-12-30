@@ -112,6 +112,7 @@ impl Scrollbar {
 }
 
 impl From<Scrollbar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Scrollbar) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);

@@ -1,0 +1,199 @@
+---
+title: DataGrid
+description: A table for any number of rows and columns, with sorting, resizing, range selection, copying and editing.
+icon: Table
+---
+
+`DataGrid` builds only the cells on screen, so a million rows open as fast as a
+thousand. The header and any frozen columns stay in place while the rest
+scrolls. It takes its colors from the [control theme](/docs/api/design/theme)
+and works the same on desktop, phones and the web.
+
+Give it the rows and, for each column, a title and the text to show for a row:
+
+```rust
+use incular::controls::data_grid::{DataGrid, GridColumn};
+use incular::prelude::*;
+use std::rc::Rc;
+
+struct City {
+    name: &'static str,
+    country: &'static str,
+    people: u32,
+}
+
+fn main() {
+    let cities: Rc<[City]> = Rc::from([
+        City { name: "Oslo", country: "Norway", people: 717_710 },
+        City { name: "Porto", country: "Portugal", people: 231_800 },
+        City { name: "Graz", country: "Austria", people: 302_749 },
+    ]);
+    let app = Application::new(move |_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            DataGrid::new(
+                cities.clone(),
+                [
+                    GridColumn::new("City", |city: &City| city.name)
+                        .flex(1.0)
+                        .sort_by_key(|city| city.name),
+                    GridColumn::new("Country", |city: &City| city.country)
+                        .sort_by_key(|city| city.country),
+                    GridColumn::new("People", |city: &City| city.people)
+                        .number()
+                        .sort_by_key(|city| city.people),
+                ],
+            ),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+The grid fills its space, so put it where both dimensions are bounded, for
+example in [`Expanded`](/docs/api/layout-widgets/expanded). Rows all have one
+height, set with `row_height`.
+
+## Columns
+
+| Method | Effect |
+| --- | --- |
+| `width`, `min_width`, `max_width` | Size in logical pixels; the user can change it unless `resizable(false)` |
+| `flex` | Takes a share of the width that is left |
+| `align`, `number` | Where the content sits; `number` aligns to the end |
+| `sort_by_key`, `sort_by` | The header sorts the rows, and keeps equal rows in order |
+| `sort_in_source` | The header only reports the order; you sort |
+| `cell` | Builds a widget instead of a line of text |
+| `on_edit` | The user can edit the cells |
+| `key` | Names the column, so that its width and sort order go with it when columns come and go; the title unless set |
+
+`frozen_columns(1)` on the grid keeps the first column in place, as long as
+that leaves room for the others.
+
+## Rows that come and go
+
+`row_key` tells the grid which record a row is, for example
+`row_key(|order| order.id)`. The selection and an open editor then follow their
+rows when others are added, removed or moved. A grid with cells to edit needs
+it, so that a text cannot end up in another record, and stops with an error
+without it. Take an id, not a value that the user can edit.
+
+Without a key the selection stays at its row numbers.
+
+## Editing
+
+`on_edit` gets the index of the row in the rows you passed, whatever the sort
+order, the row, and the new text. If rows can move between two builds of the
+grid, use the row to find what to change. Text that the user left as it was is
+not reported. Change your data and rebuild the grid with it. Return
+an error to refuse the text: the grid shows the message and keeps the editor
+open.
+
+```rust
+use incular::controls::data_grid::{DataGrid, GridColumn};
+use incular::prelude::*;
+use std::rc::Rc;
+
+fn main() {
+    // An id, and how many there are.
+    let stock = Signal::new(Rc::<[(u32, u32)]>::from([(1, 12), (2, 4), (3, 9)]));
+    let app = Application::new(move |_cx| {
+        let edited = stock.clone();
+        let column = GridColumn::new("In stock", |item: &(u32, u32)| item.1)
+            .number()
+            .on_edit(move |index, _, text| {
+                let count = text.parse().map_err(|_| "Enter a number".to_owned())?;
+                edited.update(|stock| Rc::make_mut(stock)[index].1 = count);
+                Ok(())
+            });
+        let grid = DataGrid::new(stock.get(), [column]).row_key(|item| item.0);
+        Directionality::new(TextDirection::Ltr, grid).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## Keyboard and mouse
+
+| Input | Effect |
+| --- | --- |
+| Arrow keys, Page Up, Page Down | Move the active cell |
+| Home, End | First, last column |
+| Ctrl or Cmd with an arrow, Home or End | To the edge of the grid |
+| Shift with any of these, Shift+click, mouse drag | Extend the selection |
+| Ctrl+A or Cmd+A, Ctrl+C or Cmd+C | Select all, copy |
+| Enter, F2, double click, typing | Edit the active cell |
+| Enter, Tab, Escape while editing | Keep and go down, keep and go on, discard |
+| Up from the first row | Go to the header |
+| Enter or Space on a header, click | Sort; with Shift, sort by this column as well |
+| Alt with Left or Right on a header, drag of its edge | Resize; double click resets |
+
+On a touchscreen a tap selects, a double tap edits and a drag scrolls. Copied
+cells have a tab between columns and a line for each row, which spreadsheets
+paste as cells. Copying stops at a million cells; `copy_limit` changes that and
+`on_copy_limit` runs instead, for example to offer an export.
+
+Leaving an editor in another way than with Escape keeps its text. If the column
+refuses it then, the text is dropped. Scrolling away does not leave the editor:
+it waits in its cell.
+
+`selection_mode` chooses between ranges of cells (`Cells`), whole rows (`Rows`)
+and one cell at a time (`Single`). `on_activate` runs when the user opens a row
+with Enter or a double click in a column that cannot be edited.
+
+## Rows that are computed or loaded
+
+`DataGrid::from_fn` asks for a row when it comes into view. It reads others only
+to copy them, so it does not sort: mark the columns with `sort_in_source` and
+order the rows in `on_sort_change`.
+
+```rust
+use incular::controls::data_grid::{DataGrid, GridColumn};
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_cx| {
+        let columns = (1..=1_000_u64).map(|factor| {
+            GridColumn::new(format!("× {factor}"), move |row: &u64| row * factor).number()
+        });
+        Directionality::new(
+            TextDirection::Ltr,
+            DataGrid::from_fn(1_000_000, |row| row as u64 + 1, columns),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## Controller
+
+Pass a `DataGridController` to read or change the state from outside:
+`selection`, `selected_source_rows`, `select`, `select_range`, `sort`,
+`set_sort`, `set_column_width`, `reveal`, `start_edit` and `copy_text`. Reading
+`selection`, `sort` or `editing` in a builder rebuilds it when the value
+changes. Row numbers count the rows as shown; `source_row` gives the index in
+your rows. You can add a row and `select` it before the grid is built again;
+`start_edit` needs a row that the grid already has.
+
+## Limits
+
+- Past about 16 million logical pixels, which is 500,000 rows of 32, positions
+  are rounded to the nearest 2 pixels or more. Choose an even row height for
+  longer grids.
+- Rows cannot differ in height, columns cannot be moved, and a selection is one
+  rectangle.
+- Every screen reader hears a cell with the name of its column. The number of its
+  row and the size of the table reach Android, the web and, in part, Windows.
+  Cells are not grouped into rows, so commands that read a whole row do not
+  work everywhere.
+- On a touchscreen only one cell or row can be selected.
+- `on_edit` on rows in memory copies the list when the grid still holds it, as
+  `Rc::make_mut` does. For very long lists, store `Rc`s of rows.
+
+Material's [`DataTable`](/docs/api/design/material-catalog) follows Flutter and
+builds every row.

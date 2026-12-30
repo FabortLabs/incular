@@ -27,7 +27,7 @@ impl DefaultAssetBundle {
     }
 
     /// `DefaultAssetBundle.of`: the nearest bundle, else the root bundle.
-    /// An unconfigured root is empty. Hosts can configure a root through
+    /// The root has the files the app ships with; without any, it is empty. Hosts can configure a root through
     /// [incular_assets::replace_root_asset_bundle].
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> Arc<dyn AssetBundle> {
@@ -43,6 +43,7 @@ impl DefaultAssetBundle {
 }
 
 impl From<DefaultAssetBundle> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DefaultAssetBundle) -> Self {
         Widget::environment_scope(BundleScope(value.bundle), value.child)
     }

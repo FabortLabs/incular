@@ -634,6 +634,7 @@ impl View {
 }
 
 impl From<View> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: View) -> Self {
         value.into_widget()
     }
@@ -790,6 +791,7 @@ impl ViewCollection {
 }
 
 impl From<ViewCollection> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ViewCollection) -> Self {
         value.into_widget()
     }
@@ -1565,6 +1567,7 @@ impl crate::tree::RetainedState for ViewAnchorMount {
 }
 
 impl From<ViewAnchor> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ViewAnchor) -> Self {
         value.into_widget()
     }

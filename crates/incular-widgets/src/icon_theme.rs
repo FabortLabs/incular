@@ -410,6 +410,7 @@ impl IconThemeBuilder<Widget> {
 }
 
 impl From<IconTheme> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: IconTheme) -> Self {
         let child = value.child.clone();
         Widget::scope_value(value.into_scope(), child)

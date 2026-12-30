@@ -538,6 +538,7 @@ impl ZoomablePreviewArea {
 }
 
 impl From<ZoomablePreviewArea> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(area: ZoomablePreviewArea) -> Self {
         if area.construction_error {
             return area.child;

@@ -1144,6 +1144,8 @@ mod layout_container;
 mod layout_defaults;
 #[path = "layout_dependencies.rs"]
 mod layout_dependencies;
+#[path = "layout_errors.rs"]
+mod layout_errors;
 #[path = "layout_flex.rs"]
 mod layout_flex;
 #[path = "layout_motion.rs"]
@@ -1182,6 +1184,8 @@ mod mouse_region_enter_order;
 mod navigation_platform_scopes;
 #[path = "navigation_scopes.rs"]
 mod navigation_scopes;
+#[path = "network_image.rs"]
+mod network_image;
 #[path = "neutral_defaults.rs"]
 mod neutral_defaults;
 #[path = "notification_retention.rs"]
@@ -1328,6 +1332,8 @@ mod stretch_overscroll;
 mod subtree_skipping;
 #[path = "subtree_validation_cache.rs"]
 mod subtree_validation_cache;
+#[path = "svg.rs"]
+mod svg;
 #[path = "tap_cancel_arena.rs"]
 mod tap_cancel_arena;
 #[path = "text_color.rs"]
@@ -1366,6 +1372,8 @@ mod tree_reconciliation;
 mod tree_rendering;
 #[path = "tree_scrolling_slivers.rs"]
 mod tree_scrolling_slivers;
+#[path = "two_dimensional_pinned.rs"]
+mod two_dimensional_pinned;
 #[path = "update_allocations.rs"]
 mod update_allocations;
 #[path = "utility_coverage.rs"]

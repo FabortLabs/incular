@@ -74,6 +74,7 @@ impl AutomaticKeepAliveClient {
 }
 
 impl From<AutomaticKeepAliveClient> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(client: AutomaticKeepAliveClient) -> Widget {
         Widget::mount_scoped_builder(
             |_| MountedClient::default(),
