@@ -413,7 +413,8 @@ fn registered_fonts_advance_generation_and_invalidate_layouts() {
 fn a_joiner_the_font_lacks_does_not_change_the_font_of_the_letter_before_it() {
     const FONT: &str = "Joinerless";
     let mut engine = TextEngine::new();
-    engine.register_font_bytes_as(FONT, incular_tests::fonts::inter());
+    let font = incular_tests::fonts::flutter_test_without("\u{200c}\u{200d}");
+    engine.register_font_bytes_as(FONT, font);
     let style = TextStyle::new().font_family(FONT);
     let mut widths = |text: &str| {
         let layout = engine.layout(text, &style, None, TextAlign::Left);
