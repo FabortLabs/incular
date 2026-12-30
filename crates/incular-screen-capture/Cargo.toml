@@ -38,8 +38,8 @@ tracing = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
-    "Document", "DomException", "Element", "EventTarget", "HtmlVideoElement", "MediaDevices",
-    "MediaStream", "MediaStreamTrack", "Navigator", "Window",
+    "DisplayMediaStreamConstraints", "Document", "DomException", "Element", "EventTarget",
+    "HtmlVideoElement", "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamTrackState", "Navigator", "Window",
 ] }
 
 [package.metadata.docs.rs]

@@ -65,6 +65,8 @@ mod reactive;
 mod responsive_layout;
 #[path = "../../../examples/restoration/tests/example_tests.rs"]
 mod restoration;
+#[path = "../../../examples/screen_capture/tests/example_tests.rs"]
+mod screen_capture;
 #[path = "../../../examples/scroll/tests/example_tests.rs"]
 mod scroll;
 #[path = "../../../examples/scrolling_complete/tests/example_tests.rs"]

@@ -238,7 +238,7 @@ class Chrome:
         self.profile = tempfile.mkdtemp(prefix="incular-web-smoke-")
         flags = [f"--user-data-dir={self.profile}", "--remote-debugging-port=0", "--no-first-run",
                  "--no-default-browser-check", "--window-size=1024,768", "--enable-unsafe-webgpu",
-                 # A camera with a test picture, which the page may use without a prompt.
+                 # A camera and a screen with test pictures, which the page may use without a prompt.
                  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
         if not headed:
             flags.append("--headless=new")

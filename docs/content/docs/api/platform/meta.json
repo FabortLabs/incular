@@ -12,6 +12,7 @@
     "device-apis",
     "permissions",
     "camera",
+    "screen-capture",
     "text-input",
     "shortcuts-tray",
     "capabilities",

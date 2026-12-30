@@ -149,5 +149,8 @@ fn a_refusal_reaches_the_app() {
     let _refused = screen_capture::fake(|request| request.fail(DeviceError::NeedsUserGesture));
     let refused = Err(DeviceError::NeedsUserGesture);
     assert_eq!(block_on(screen_capture::start()), refused);
-    assert_eq!(block_on(screen_capture::screenshot()), Err(DeviceError::NeedsUserGesture));
+    assert_eq!(
+        block_on(screen_capture::screenshot()),
+        Err(DeviceError::NeedsUserGesture)
+    );
 }
