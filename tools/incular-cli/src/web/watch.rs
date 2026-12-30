@@ -19,9 +19,12 @@ type Stamp = Option<(SystemTime, u64)>;
 pub struct Inputs {
     /// Files that a build read.
     pub files: BTreeSet<PathBuf>,
-    /// Directories where a new `.rs` file is a change too: Cargo lists a file
-    /// only once a build with it worked.
+    /// Directories where every `.rs` file counts, new ones too: Cargo lists a
+    /// file only once a build with it worked.
     pub sources: BTreeSet<PathBuf>,
+    /// The directories of the app and its local crates. What a failed build
+    /// lacked may appear anywhere in them.
+    pub crates: BTreeSet<PathBuf>,
     /// A directory where every file counts.
     pub overlay: PathBuf,
     /// Never looked into: Cargo's target directory.
@@ -29,27 +32,19 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    fn counts(&self, file: &Path) -> bool {
-        self.files.contains(file)
-            || file.extension().is_some_and(|extension| extension == "rs")
-            || file.starts_with(&self.overlay)
-    }
-
     /// Whether [`Self::look`] would find `file`, or miss it.
     fn covers(&self, file: &Path) -> bool {
         self.files.contains(file)
             || file.starts_with(&self.overlay)
-            || self
-                .sources
-                .iter()
-                .any(|directory| file.starts_with(directory))
+            || is_in(file, &self.sources)
+            || is_in(file, &self.crates)
     }
 
     /// Every file, whether it counts or not, as it is now.
     fn look(&self) -> BTreeMap<PathBuf, Stamp> {
         // A directory comes before those in it, which it covers.
         let mut roots: Vec<&Path> = Vec::new();
-        for directory in &self.sources {
+        for directory in self.sources.union(&self.crates) {
             if !roots.iter().any(|root| directory.starts_with(root)) {
                 roots.push(directory);
             }
@@ -72,12 +67,21 @@ impl Inputs {
     }
 }
 
+fn is_in(file: &Path, directories: &BTreeSet<PathBuf>) -> bool {
+    file.ancestors()
+        .any(|directory| directories.contains(directory))
+}
+
 /// The inputs as they were when last looked at.
 #[derive(Debug)]
 pub struct Watch {
     inputs: Inputs,
-    /// Whether any new or changed file counts.
-    any: bool,
+    /// Whether the last build failed. Nobody knows which file it lacked, so
+    /// then any new one counts. One that was there and only changed does not:
+    /// it may be the log that this command writes, which grows with each build.
+    failed: bool,
+    /// Files that counted for being new, whose later changes count too.
+    added: BTreeSet<PathBuf>,
     seen: BTreeMap<PathBuf, Stamp>,
 }
 
@@ -88,17 +92,20 @@ impl Watch {
         Self {
             seen: inputs.look(),
             inputs,
-            any: false,
+            failed: false,
+            added: BTreeSet::new(),
         }
     }
 
-    /// Watches `inputs` instead of the ones before. With `any`, a file of any
-    /// kind in their directories counts: after a build that failed, nobody
-    /// knows which file it lacked. What was watched already keeps its stamp, so
-    /// a change made during a build still counts.
-    pub fn set(&mut self, inputs: Inputs, any: bool) {
+    /// Watches `inputs` instead of the ones before, after a build that worked
+    /// or `failed`. What was watched already keeps its stamp, so a change made
+    /// during the build still counts.
+    pub fn set(&mut self, inputs: Inputs, failed: bool) {
         let before = std::mem::replace(&mut self.inputs, inputs);
-        self.any = any;
+        self.failed = failed;
+        if !failed {
+            self.added.clear();
+        }
         self.seen.retain(|file, _| self.inputs.covers(file));
         for (file, stamp) in self.inputs.look() {
             if !before.covers(&file) {
@@ -110,15 +117,22 @@ impl Watch {
     /// Whether a file changed, appeared or went since the last look.
     pub fn changed(&mut self) -> bool {
         let now = self.inputs.look();
-        let differs = |file: &PathBuf| {
-            let (before, after) = (self.seen.get(file), now.get(file));
-            before.copied().flatten() != after.copied().flatten()
-        };
-        let changed = self
-            .seen
-            .keys()
-            .chain(now.keys())
-            .any(|file| (self.any || self.inputs.counts(file)) && differs(file));
+        let mut changed = false;
+        for file in self.seen.keys().chain(now.keys()) {
+            let before = self.seen.get(file).copied().flatten();
+            let after = now.get(file).copied().flatten();
+            if before == after {
+                continue;
+            }
+            if self.failed && before.is_none() && !is_log(file) {
+                self.added.insert(file.clone());
+            }
+            let is_source = file.extension().is_some_and(|extension| extension == "rs");
+            changed |= self.inputs.files.contains(file)
+                || file.starts_with(&self.inputs.overlay)
+                || self.added.contains(file)
+                || is_source && (self.failed || is_in(file, &self.inputs.sources));
+        }
         self.seen = now;
         changed
     }
@@ -141,6 +155,12 @@ impl Watch {
 fn stamp(file: &Path) -> Stamp {
     let metadata = std::fs::metadata(file).ok()?;
     Some((metadata.modified().ok()?, metadata.len()))
+}
+
+/// Files that builds and tools write, and no build reads.
+fn is_log(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|extension| extension == "log" || extension == "lock")
 }
 
 /// The sources in a `.d` file, which Cargo writes beside what it builds:
