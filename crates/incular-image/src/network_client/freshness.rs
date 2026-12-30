@@ -21,6 +21,32 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// Allows everything, for an answer that no redirect led to.
+    pub const FREE: Self = Self {
+        store: true,
+        fresh_for: Duration::MAX,
+        must_revalidate: false,
+    };
+
+    /// What both this policy and `other` allow.
+    pub fn within(self, other: Self) -> Self {
+        Self {
+            store: self.store && other.store,
+            fresh_for: self.fresh_for.min(other.fresh_for),
+            must_revalidate: self.must_revalidate || other.must_revalidate,
+        }
+    }
+
+    /// The policy of a temporary redirect, which is fresh only if it says
+    /// for how long.
+    pub fn of_temporary(header: impl Fn(&str) -> Option<String>, now: SystemTime) -> Self {
+        let mut policy = Self::of(&header, now);
+        if !states_lifetime(header) {
+            policy.fresh_for = Duration::ZERO;
+        }
+        policy
+    }
+
     /// Reads the caching headers. `header` returns the value of a header by
     /// its lowercase name, with repeated headers joined by commas.
     pub fn of(header: impl Fn(&str) -> Option<String>, now: SystemTime) -> Self {
@@ -70,6 +96,17 @@ impl Policy {
         policy.fresh_for = lifetime.min(LONGEST).saturating_sub(age);
         policy
     }
+}
+
+/// Whether the headers say for how long an answer is fresh, or that it is not.
+pub fn states_lifetime(header: impl Fn(&str) -> Option<String>) -> bool {
+    header("expires").is_some()
+        || header("cache-control").is_some_and(|control| {
+            let control = control.to_ascii_lowercase();
+            ["max-age", "no-cache", "no-store"]
+                .iter()
+                .any(|directive| control.contains(directive))
+        })
 }
 
 /// A count of seconds. One too large to hold is very long, any other

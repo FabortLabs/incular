@@ -250,7 +250,7 @@ impl ProviderImage {
     }
 
     /// Flutter `semanticLabel`: the image's description for assistive
-    /// technology.
+    /// technology. It also describes what [`Self::error_builder`] shows.
     #[must_use]
     pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
         self.semantic_label = Some(label.into());
@@ -312,6 +312,21 @@ impl ProviderImage {
             },
         }
     }
+    /// Adds the image's description for assistive technology. What replaces
+    /// a failed image needs it even more; Flutter leaves it out there.
+    fn describe(&self, image: Widget) -> Widget {
+        if self.exclude_from_semantics {
+            ExcludeSemantics::new(image).into()
+        } else if let Some(label) = &self.semantic_label {
+            Semantics::new(image)
+                .label(label.clone())
+                .image(true)
+                .into()
+        } else {
+            image
+        }
+    }
+
     fn decorate(
         &self,
         context: &BuildContext<'_>,
@@ -320,14 +335,7 @@ impl ProviderImage {
         synchronous: bool,
         progress: Option<ImageChunkEvent>,
     ) -> Widget {
-        if self.exclude_from_semantics {
-            result = ExcludeSemantics::new(result).into();
-        } else if let Some(label) = &self.semantic_label {
-            result = Semantics::new(result)
-                .label(label.clone())
-                .image(true)
-                .into();
-        }
+        result = self.describe(result);
         if let Some(builder) = &self.frame_builder {
             result = builder(context, result, frame, synchronous);
         }
@@ -633,7 +641,7 @@ impl ProviderImageState {
         let error = self.error.borrow().clone();
         if let Some(error) = &error {
             if let Some(builder) = &config.error_builder {
-                return builder(context, error);
+                return config.describe(builder(context, error));
             }
             #[cfg(debug_assertions)]
             return debug_image_failure(error, note_debug_report(&self.debug_reported, error));

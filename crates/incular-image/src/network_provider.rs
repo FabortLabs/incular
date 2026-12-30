@@ -12,9 +12,16 @@ use std::{
     time::Duration,
 };
 
+use incular_animation::scheduler::{Priority, schedule_task};
 use lru::LruCache;
 use smart_default::SmartDefault;
 
+#[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+use crate::network_client::BuiltIn;
+#[cfg(all(feature = "network", target_arch = "wasm32"))]
+use crate::network_fetch::Cancel;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::network_image::Cancel;
 use crate::network_image::Limits;
 use crate::stream::WeakImageStream;
 use crate::{
@@ -69,16 +76,19 @@ pub struct NetworkImageOptions {
     /// Where to store them. By default in the system's cache directory for
     /// this application, by the name of its program on a computer.
     pub disk_directory: Option<PathBuf>,
-    /// How many pictures download at the same time, 6 by default.
+    /// How many pictures download at the same time, 6 by default. One server
+    /// gets at most half of them, so that a slow one does not hold up the
+    /// others. Pictures that are on disk do not wait for downloads.
     #[default(6)]
     pub max_downloads: usize,
     /// How many redirects one picture may take, 5 by default.
     #[default(5)]
     pub max_redirects: u32,
     /// How long to wait for a connection, for an answer, and for more of a
-    /// picture, 30 seconds by default. A whole download may take ten times
-    /// as long.
-    #[default(Duration::from_secs(30))]
+    /// picture, 15 seconds by default. A whole download may take ten times
+    /// as long, but is given up when it still brings less than a kilobyte a
+    /// second after this time.
+    #[default(Duration::from_secs(15))]
     pub timeout: Duration,
 }
 
@@ -98,6 +108,8 @@ enum Transport {
         client: Arc<dyn NetworkImageHttpClient>,
         submit: Box<SubmitJob>,
     },
+    #[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+    BuiltIn(Arc<BuiltIn>),
     #[cfg(all(feature = "network", target_arch = "wasm32"))]
     Fetch,
     /// Built without the `network` feature.
@@ -105,11 +117,25 @@ enum Transport {
     Missing,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// No request starts in this build.
+#[cfg(all(not(feature = "network"), target_arch = "wasm32"))]
+enum Cancel {}
+
+#[cfg(all(not(feature = "network"), target_arch = "wasm32"))]
+impl Cancel {
+    fn cancel(&self) {
+        match *self {}
+    }
+}
+
 impl Transport {
-    fn blocking(&self) -> Option<(&Arc<dyn NetworkImageHttpClient>, &SubmitJob)> {
+    /// The client that stores responses, if there is one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn client(&self) -> Option<&dyn NetworkImageHttpClient> {
         match self {
-            Self::Blocking { client, submit } => Some((client, submit.as_ref())),
+            Self::Blocking { client, .. } => Some(client.as_ref()),
+            #[cfg(feature = "network")]
+            Self::BuiltIn(built_in) => Some(built_in.client()),
             #[cfg(not(feature = "network"))]
             Self::Missing => None,
         }
@@ -118,16 +144,7 @@ impl Transport {
 
 #[cfg(all(feature = "network", not(target_arch = "wasm32")))]
 fn built_in(options: &NetworkImageOptions) -> Transport {
-    use crate::network_client::{HttpClient, Pool};
-
-    let pool = Pool::new(options.max_downloads);
-    Transport::Blocking {
-        client: Arc::new(HttpClient::new(options)),
-        submit: Box::new(move |job| {
-            pool.submit(job)
-                .map_err(|error| ImageError::Io(error.to_string()))
-        }),
-    }
+    Transport::BuiltIn(Arc::new(BuiltIn::new(options)))
 }
 
 #[cfg(all(feature = "network", target_arch = "wasm32"))]
@@ -161,6 +178,9 @@ struct Variant {
 struct Pending {
     generation: u64,
     stream: ImageStream,
+    cancel: Cancel,
+    /// How many handles the loader itself has on the stream.
+    own_holders: usize,
     _subscription: ImageFrameSubscription,
 }
 
@@ -185,6 +205,18 @@ struct Loader {
     state: RefCell<State>,
     #[cfg(debug_assertions)]
     debug_override: RefCell<Option<NetworkImageLoader>>,
+}
+
+/// Downloads that nothing can receive any more need not go on.
+#[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+impl Drop for Loader {
+    fn drop(&mut self) {
+        if let Transport::BuiltIn(_) = &self.transport {
+            for pending in self.state.get_mut().pending.values() {
+                pending.cancel.cancel();
+            }
+        }
+    }
 }
 
 /// A UI-thread network image loader. [`Self::shared`] serves
@@ -403,21 +435,36 @@ impl NetworkImageLoader {
         };
         drop(detached);
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some((client, _)) = self.0.transport.blocking() {
+        if let Some(client) = self.0.transport.client() {
             client.evict(request);
         }
     }
 
-    /// [`Self::clear`], and in the background everything that the client
-    /// stored on disk. Use it when a user signs out. A browser's own cache
-    /// is not affected.
+    /// Forgets every picture, in memory and in the client's own store. Use it
+    /// when a user signs out.
+    ///
+    /// Requests with headers, which can hold the user's credentials, are
+    /// cancelled, and their images fail. Other downloads go on for the
+    /// widgets that wait for them, but are not stored. The files are deleted
+    /// before this returns. A browser's own cache is not affected.
     pub fn clear_stored(&self) {
+        let private: Vec<_> = {
+            let state = self.0.state.borrow();
+            let private = |key: &Variant| key.request.headers().is_some_and(|all| !all.is_empty());
+            state
+                .pending
+                .iter()
+                .filter(|(key, _)| private(key))
+                .map(|(_, pending)| pending.cancel.clone())
+                .collect()
+        };
         self.clear();
+        for cancel in private {
+            cancel.cancel();
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some((client, submit)) = self.0.transport.blocking() {
-            let client = client.clone();
-            // Without a thread the files stay until they are the oldest.
-            let _ = submit(Box::new(move || client.clear()));
+        if let Some(client) = self.0.transport.client() {
+            client.clear();
         }
     }
 
@@ -435,33 +482,59 @@ impl NetworkImageLoader {
         drop(ready);
     }
 
-    /// The loading stream of a request, and what starts it. The caller first
-    /// registers the stream, because the work may end at any time.
-    fn prepare(&self, key: &Variant) -> Result<(ImageStream, Start), ImageError> {
+    /// The loading stream of a request, and what cancels and starts it. The
+    /// caller first registers the stream, because the work may end at any
+    /// time.
+    fn prepare(&self, key: &Variant) -> Result<(ImageStream, Cancel, Start), ImageError> {
         match &self.0.transport {
             #[cfg(not(target_arch = "wasm32"))]
             Transport::Blocking { client, .. } => {
-                let (stream, job) =
-                    key.request
-                        .prepare_resolution(client.clone(), key.resize, self.0.limits);
+                let client = client.clone();
+                let (stream, worker, cancel) =
+                    key.request.prepare_resolution(key.resize, self.0.limits);
                 let loader = self.clone();
                 let start = move || {
-                    if let Some((_, submit)) = loader.0.transport.blocking() {
-                        job.submit(submit);
+                    if let Transport::Blocking { submit, .. } = &loader.0.transport {
+                        worker.submit(client, submit);
                     }
                 };
-                Ok((stream, Box::new(start)))
+                Ok((stream, cancel, Box::new(start)))
+            }
+            #[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+            Transport::BuiltIn(built_in) => {
+                let built_in = built_in.clone();
+                let (stream, worker, cancel) =
+                    key.request.prepare_resolution(key.resize, self.0.limits);
+                Ok((stream, cancel, Box::new(move || built_in.start(worker))))
             }
             #[cfg(all(feature = "network", target_arch = "wasm32"))]
             Transport::Fetch => {
                 // This only queues work for a later turn.
-                let stream =
+                let (stream, cancel) =
                     crate::network_fetch::start(key.request.clone(), key.resize, self.0.limits);
-                Ok((stream, Box::new(|| {})))
+                Ok((stream, cancel, Box::new(|| {})))
             }
             #[cfg(not(feature = "network"))]
             Transport::Missing => Err(missing_transport()),
         }
+    }
+
+    /// Cancels a download once every widget that waited for it is gone.
+    /// Whoever else still has its stream, such as a precache, keeps it.
+    fn cancel_unwanted(&self, key: &Variant, generation: u64) {
+        let pending = {
+            let mut state = self.0.state.borrow_mut();
+            let unwanted = state.pending.get(key).is_some_and(|pending| {
+                pending.generation == generation
+                    && pending.stream.live_listener_count() == 0
+                    && pending.stream.holders() <= pending.own_holders
+            });
+            unwanted.then(|| state.pending.remove(key)).flatten()
+        };
+        if let Some(pending) = &pending {
+            pending.cancel.cancel();
+        }
+        drop(pending);
     }
 
     /// Loads on this thread, which must not be the UI thread.
@@ -474,6 +547,10 @@ impl NetworkImageLoader {
             #[cfg(not(target_arch = "wasm32"))]
             Transport::Blocking { client, .. } => {
                 request.load_events(client.as_ref(), resize, self.0.limits, |_| Ok(()))
+            }
+            #[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+            Transport::BuiltIn(built_in) => {
+                request.load_events(built_in.client(), resize, self.0.limits, |_| Ok(()))
             }
             #[cfg(all(feature = "network", target_arch = "wasm32"))]
             Transport::Fetch => {
@@ -490,6 +567,14 @@ impl NetworkImageLoader {
                 Err(missing_transport())
             }
         }
+    }
+
+    fn is_pending(&self, key: &Variant, generation: u64) -> bool {
+        let state = self.0.state.borrow();
+        state
+            .pending
+            .get(key)
+            .is_some_and(|pending| pending.generation == generation)
     }
 
     fn lookup(&self, key: &Variant) -> Option<ImageStream> {
@@ -512,7 +597,7 @@ impl NetworkImageLoader {
         if let Some(cached) = self.lookup(&key) {
             return cached;
         }
-        let (stream, start) = match self.prepare(&key) {
+        let (stream, cancel, start) = match self.prepare(&key) {
             Ok(prepared) => prepared,
             Err(error) => return ImageStream::failed(error).with_debug_label(key.request.uri()),
         };
@@ -560,11 +645,34 @@ impl NetworkImageLoader {
             // cache borrow so their destructors may use the loader.
             drop((pending, evicted));
         });
+        stream.on_abandoned({
+            let loader = Rc::downgrade(&self.0);
+            let key = key.clone();
+            move || {
+                let Some(loader) = loader.upgrade().map(Self) else {
+                    return;
+                };
+                if !loader.is_pending(&key, generation) {
+                    return;
+                }
+                // The widget still drops its own handle, or another one takes
+                // its place in this frame.
+                let key = key.clone();
+                drop(schedule_task(
+                    move || loader.cancel_unwanted(&key, generation),
+                    Priority::ANIMATION,
+                ));
+            }
+        });
+        let kept = stream.clone();
         let previous = self.0.state.borrow_mut().pending.insert(
             key,
             Pending {
                 generation,
-                stream: stream.clone(),
+                // All but the one that is returned.
+                own_holders: stream.holders() - 1,
+                stream: kept,
+                cancel,
                 _subscription: subscription,
             },
         );

@@ -11,18 +11,33 @@ use crate::{
     network_image::{Limits, decode},
 };
 
+/// Ends a download that nobody waits for any more. `None` in a browser
+/// without `AbortController`.
+#[derive(Clone)]
+pub(crate) struct Cancel(Option<AbortController>);
+
+impl Cancel {
+    pub(crate) fn cancel(&self) {
+        if let Some(controller) = &self.0 {
+            controller.abort();
+        }
+    }
+}
+
 /// Starts the request on a later turn of the page. The page's thread decodes
 /// the picture, as it does every other image.
 pub(crate) fn start(
     request: NetworkImageRequest,
     resize: Option<ImageResizeOptions>,
     limits: Limits,
-) -> ImageStream {
+) -> (ImageStream, Cancel) {
     let (stream, completion) = ImageStream::loading();
     let stream = stream.with_debug_label(request.uri());
+    let cancel = Cancel(AbortController::new().ok());
+    let abort = CancelOnDrop(cancel.clone());
     drop(schedule_async_task(
         move || async move {
-            let loaded = load(&request, resize, limits, |event| {
+            let loaded = load(&request, resize, limits, &abort.0, |event| {
                 completion.report_chunk(event);
             });
             match loaded.await {
@@ -32,15 +47,15 @@ pub(crate) fn start(
         },
         Priority::ANIMATION,
     ));
-    stream
+    (stream, cancel)
 }
 
 /// Ends the download when the rest of it is no longer wanted.
-struct AbortOnDrop(AbortController);
+struct CancelOnDrop(Cancel);
 
-impl Drop for AbortOnDrop {
+impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        self.0.abort();
+        self.0.cancel();
     }
 }
 
@@ -48,6 +63,7 @@ async fn load(
     request: &NetworkImageRequest,
     resize: Option<ImageResizeOptions>,
     limits: Limits,
+    cancel: &Cancel,
     mut progress: impl FnMut(ImageChunkEvent),
 ) -> Result<ImageHandle, ImageError> {
     let uri = request.uri();
@@ -55,9 +71,10 @@ async fn load(
     let rejected = |error: JsValue| failed(&message(&error));
     let window = web_sys::window().ok_or_else(|| failed("this page has no window"))?;
 
-    let abort = AbortOnDrop(AbortController::new().map_err(rejected)?);
     let init = RequestInit::new();
-    init.set_signal(Some(&abort.0.signal()));
+    if let Some(controller) = &cancel.0 {
+        init.set_signal(Some(&controller.signal()));
+    }
     let fetch = Request::new_with_str_and_init(uri, &init).map_err(rejected)?;
     for (name, value) in request.headers().into_iter().flatten() {
         fetch.headers().append(name, value).map_err(rejected)?;

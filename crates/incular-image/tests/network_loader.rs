@@ -17,7 +17,7 @@ use std::{
 use incular_animation::scheduler::{has_ready_scheduled_task, run_one_scheduled_task};
 use incular_image::{
     ImageConfiguration, ImageError, ImageHandle, ImageLoadState, ImageProvider, ImageStream,
-    NetworkImageLoader, NetworkImageOptions, NetworkImageRequest,
+    NetworkImageLoader, NetworkImageOptions, NetworkImageRequest, ResizeImage,
 };
 
 const PNG: &[u8] = include_bytes!("fixtures/network_progress_transparent.png");
@@ -464,7 +464,8 @@ fn a_feed_downloads_a_few_pictures_at_a_time() {
         }
     });
     let loader = NetworkImageLoader::with_options(NetworkImageOptions {
-        max_downloads: 2,
+        // One server gets half of them.
+        max_downloads: 4,
         ..options(directory.path())
     });
     let streams: Vec<_> = (0..12)
@@ -491,4 +492,370 @@ fn memory_pressure_releases_what_the_shared_loader_keeps() {
     assert_eq!(shared.retained().0, 1);
     NetworkImageLoader::release_shared_memory();
     assert_eq!(shared.retained(), (0, 0));
+}
+
+/// Lets a server's answers wait until the test opens it.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, std::sync::Condvar)>);
+
+impl Gate {
+    fn pass(&self) {
+        let (open, opened) = &*self.0;
+        let wait = Duration::from_secs(20);
+        drop(opened.wait_timeout_while(open.lock().unwrap(), wait, |open| !*open));
+    }
+
+    fn open(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+}
+
+fn pump_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what}");
+        while has_ready_scheduled_task() {
+            let _ = run_one_scheduled_task();
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_temporary_redirect_is_asked_again_however_long_its_target_stays_fresh() {
+    let forever = "cache-control: max-age=31536000, immutable\r\n";
+    for (status, control, requests, stored) in [
+        ("302 Found", "", 3, true),
+        ("302 Found", "cache-control: no-store\r\n", 3, false),
+        (
+            "307 Temporary Redirect",
+            "cache-control: max-age=60\r\n",
+            1,
+            true,
+        ),
+        ("301 Moved Permanently", "", 1, true),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let server = Server::start(move |request| match request.path.as_str() {
+            "/avatar" => Answer::new(status, &format!("location: /v1.png\r\n{control}"), b""),
+            _ => Answer::picture(forever),
+        });
+        for _ in 0..3 {
+            load(&launch(directory.path()), server.url("/avatar")).unwrap();
+        }
+        let asked = server
+            .seen()
+            .iter()
+            .filter(|seen| seen.path == "/avatar")
+            .count();
+        assert_eq!(asked, requests, "{status} {control}");
+        assert_eq!(
+            !files(directory.path()).is_empty(),
+            stored,
+            "{status} {control}"
+        );
+    }
+}
+
+#[test]
+fn validators_go_only_to_the_address_that_gave_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = Arc::new(Mutex::new("/v1.png"));
+    let server = Server::start({
+        let target = target.clone();
+        move |request| match request.path.as_str() {
+            "/avatar" => {
+                let location = format!("location: {}\r\n", target.lock().unwrap());
+                Answer::new("302 Found", &location, b"")
+            }
+            _ => Answer::picture("etag: \"1\"\r\n"),
+        }
+    });
+    let url = server.url("/avatar");
+    load(&launch(directory.path()), &url).unwrap();
+    load(&launch(directory.path()), &url).unwrap();
+    *target.lock().unwrap() = "/v2.png";
+    load(&launch(directory.path()), &url).unwrap();
+    let conditional: Vec<_> = server
+        .seen()
+        .iter()
+        .map(|seen| {
+            (
+                seen.path.clone(),
+                seen.headers.contains_key("if-none-match"),
+            )
+        })
+        .collect();
+    let expected = [
+        ("/avatar", false),
+        ("/v1.png", false),
+        ("/avatar", false),
+        ("/v1.png", true),
+        ("/avatar", false),
+        ("/v2.png", false),
+    ];
+    assert_eq!(
+        conditional,
+        expected.map(|(path, asked)| (path.to_owned(), asked))
+    );
+}
+
+#[test]
+fn a_confirmation_changes_only_the_rules_it_names() {
+    for (first, confirmation, requests, stored) in [
+        // Still to be confirmed each time.
+        ("no-cache", "", 4, true),
+        // Still fresh for a minute from now.
+        (
+            "max-age=0, must-revalidate",
+            "cache-control: max-age=60\r\n",
+            2,
+            true,
+        ),
+        ("no-cache", "cache-control: no-store\r\n", 4, false),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let server = Server::start(move |request| {
+            if request.headers.contains_key("if-none-match") {
+                Answer(
+                    format!("HTTP/1.1 304 Not Modified\r\n{confirmation}"),
+                    Vec::new(),
+                )
+            } else {
+                Answer::picture(&format!("etag: \"1\"\r\ncache-control: {first}\r\n"))
+            }
+        });
+        for _ in 0..4 {
+            load(&launch(directory.path()), server.url("/a.png")).unwrap();
+        }
+        assert_eq!(server.seen().len(), requests, "{first} then {confirmation}");
+        assert_eq!(
+            !files(directory.path()).is_empty(),
+            stored,
+            "{first} then {confirmation}"
+        );
+    }
+}
+
+#[test]
+fn an_old_picture_survives_a_broken_or_wrong_answer() {
+    let broken = || {
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n", PNG.len());
+        Answer(head, PNG[..PNG.len() / 2].to_vec())
+    };
+    let sign_in_page = || Answer::new("200 OK", "cache-control: max-age=60\r\n", b"<html>");
+    let answers: [fn() -> Answer; 2] = [broken, sign_in_page];
+    for answer in answers {
+        let directory = tempfile::tempdir().unwrap();
+        let first = AtomicBool::new(true);
+        let mut server = Server::start(move |_| {
+            if first.swap(false, Ordering::SeqCst) {
+                Answer::picture("cache-control: max-age=0\r\n")
+            } else {
+                answer()
+            }
+        });
+        let url = server.url("/a.png");
+        for _ in 0..3 {
+            load(&launch(directory.path()), &url).unwrap();
+        }
+        assert_eq!(server.seen().len(), 3);
+        server.stop();
+        load(&launch(directory.path()), &url).unwrap();
+    }
+}
+
+#[test]
+fn a_slow_server_holds_up_neither_others_nor_stored_pictures() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let slow = Server::start({
+        let gate = gate.clone();
+        move |request| {
+            if request.path != "/stored.png" {
+                gate.pass();
+            }
+            Answer::picture("cache-control: max-age=3600\r\n")
+        }
+    });
+    let quick = Server::start(|_| Answer::picture(""));
+    let stored = slow.url("/stored.png");
+    load(&launch(directory.path()), &stored).unwrap();
+    let loader = launch(directory.path());
+    let waiting: Vec<_> = (0..20)
+        .map(|number| {
+            loader
+                .image(slow.url(&format!("/{number}.png")))
+                .resolve(&ImageConfiguration::empty())
+        })
+        .collect();
+    load(&loader, quick.url("/a.png")).unwrap();
+    load(&loader, &stored).unwrap();
+    // Half of the 6 downloads, and the stored picture before.
+    pump_until("the slow server gets its share", || slow.seen().len() == 4);
+    assert!(waiting.iter().all(|stream| !stream.is_completed()));
+    gate.open();
+    for stream in &waiting {
+        wait(stream).unwrap();
+    }
+}
+
+#[test]
+fn a_download_that_trickles_in_is_given_up() {
+    let directory = tempfile::tempdir().unwrap();
+    // Sends one byte, and then another every 50 ms.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/a.png", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut connection, _) = listener.accept().unwrap();
+        read_request(&connection).unwrap();
+        let head = b"HTTP/1.1 200 OK\r\ncontent-length: 100000\r\n\r\n";
+        connection.write_all(head).unwrap();
+        while connection.write_all(b"x").is_ok() {
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let loader = NetworkImageLoader::with_options(NetworkImageOptions {
+        timeout: Duration::from_secs(1),
+        ..options(directory.path())
+    });
+    let started = Instant::now();
+    let error = load(&loader, url).unwrap_err();
+    assert!(error.to_string().contains("too slowly"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(8));
+    server.join().unwrap();
+}
+
+#[test]
+fn a_picture_shown_in_two_sizes_is_downloaded_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = Server::start(|_| Answer::picture("cache-control: max-age=3600\r\n"));
+    let loader = launch(directory.path());
+    let image = loader.image(server.url("/a.png"));
+    let config = ImageConfiguration::empty();
+    let streams = [
+        image.resolve(&config),
+        ResizeImage::new(image.clone(), Some(1), None).resolve(&config),
+        ResizeImage::new(image, None, Some(1)).resolve(&config),
+    ];
+    for stream in &streams {
+        wait(stream).unwrap();
+    }
+    assert_eq!(server.seen().len(), 1);
+}
+
+#[test]
+fn a_download_ends_when_its_last_listener_goes() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let server = Server::start({
+        let gate = gate.clone();
+        move |_| {
+            gate.pass();
+            Answer::picture("cache-control: max-age=3600\r\n")
+        }
+    });
+    let loader = NetworkImageLoader::with_options(NetworkImageOptions {
+        max_downloads: 1,
+        ..options(directory.path())
+    });
+    let resolve = |path: &str| {
+        loader
+            .image(server.url(path))
+            .resolve(&ImageConfiguration::empty())
+    };
+    // The first one takes the only thread.
+    let first = resolve("/first.png");
+    pump_until("the first request", || server.seen().len() == 1);
+    let (left, kept, replaced) = (
+        resolve("/left.png"),
+        resolve("/kept.png"),
+        resolve("/replaced.png"),
+    );
+    drop(left.retain_listener_group());
+    drop(left);
+    // Someone still has this stream, though no widget shows it.
+    drop(kept.retain_listener_group());
+    // Another widget takes over in the same frame.
+    let use_of_replaced = replaced.retain_listener_group();
+    let next = resolve("/replaced.png");
+    drop(use_of_replaced);
+    drop(replaced);
+    let _next_use = next.retain_listener_group();
+    pump_until("the cancellation", || loader.pending_image_count() == 3);
+    gate.open();
+    for stream in [&first, &kept, &next] {
+        wait(stream).unwrap();
+    }
+    // The disk is read on several threads, so the order is open.
+    let mut paths: Vec<_> = server.seen().into_iter().map(|seen| seen.path).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["/first.png", "/kept.png", "/replaced.png"]);
+}
+
+#[test]
+fn signing_out_stops_private_downloads_and_stores_no_other() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let server = Server::start({
+        let gate = gate.clone();
+        move |request| {
+            if request.path != "/before.png" {
+                gate.pass();
+            }
+            Answer::picture("cache-control: max-age=3600\r\n")
+        }
+    });
+    let loader = NetworkImageLoader::with_options(NetworkImageOptions {
+        max_downloads: 4,
+        ..options(directory.path())
+    });
+    load(&loader, server.url("/before.png")).unwrap();
+    assert_eq!(files(directory.path()).len(), 1);
+    let resolve =
+        |request: NetworkImageRequest| loader.image(request).resolve(&ImageConfiguration::empty());
+    let private =
+        |path: &str| NetworkImageRequest::new(server.url(path)).header("Authorization", "ann");
+    let public = resolve(NetworkImageRequest::new(server.url("/public.png")));
+    let running = resolve(private("/running.png"));
+    pump_until("two downloads", || server.seen().len() == 3);
+    let waiting = resolve(private("/waiting.png"));
+
+    loader.clear_stored();
+    let stored = |file: &std::path::PathBuf| file.extension().is_some_and(|end| end == "img");
+    assert!(!files(directory.path()).iter().any(stored));
+    gate.open();
+    wait(&public).unwrap();
+    for stream in [&running, &waiting] {
+        let error = wait(stream).unwrap_err();
+        assert!(error.to_string().contains("cancelled"), "{error}");
+    }
+    assert!(server.seen().iter().all(|seen| seen.path != "/waiting.png"));
+    pump_until("the part files go", || files(directory.path()).is_empty());
+}
+
+#[test]
+fn an_eviction_also_holds_for_a_download_under_way() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let server = Server::start({
+        let gate = gate.clone();
+        move |_| {
+            gate.pass();
+            Answer::picture("cache-control: max-age=3600\r\n")
+        }
+    });
+    let loader = launch(directory.path());
+    let request = NetworkImageRequest::new(server.url("/a.png"));
+    let old = loader
+        .image(request.clone())
+        .resolve(&ImageConfiguration::empty());
+    pump_until("the request", || server.seen().len() == 1);
+    loader.evict(&request);
+    gate.open();
+    wait(&old).unwrap();
+    pump_until("the part file goes", || files(directory.path()).is_empty());
+    load(&loader, request).unwrap();
+    assert_eq!(server.seen().len(), 2);
 }

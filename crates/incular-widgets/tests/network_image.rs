@@ -8,8 +8,8 @@ use incular_config::Constraints;
 use incular_core::Size;
 use incular_image::ImageError;
 use incular_widgets::{
-    Image, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader, NetworkImageRequest,
-    NetworkImageResponse, SizedBox, Widget, internal::WidgetTree,
+    Column, Image, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
+    NetworkImageRequest, NetworkImageResponse, SizedBox, Widget, internal::WidgetTree,
 };
 
 const PNG: &[u8] = include_bytes!(
@@ -34,27 +34,46 @@ impl NetworkImageHttpClient for Client {
     }
 }
 
-/// Mounts the image `build` makes, and returns its size while the picture
-/// loads and once it has or has not.
-fn sizes(build: impl FnOnce() -> Widget) -> [Option<Size>; 2] {
-    let jobs = Rc::new(RefCell::new(Vec::<NetworkImageJob>::new()));
+fn room() -> Constraints {
+    Constraints::loose(Size::new(200., 200.))
+}
+
+/// Lets this thread's `Image::network` use a client without a network.
+/// Returns its loader and the downloads that wait to run.
+fn offline() -> (NetworkImageLoader, Rc<RefCell<Vec<NetworkImageJob>>>) {
+    let jobs = Rc::new(RefCell::new(Vec::new()));
     let queue = jobs.clone();
-    NetworkImageLoader::new(Arc::new(Client), move |job| {
+    let loader = NetworkImageLoader::new(Arc::new(Client), move |job| {
         queue.borrow_mut().push(job);
         Ok(())
-    })
-    .make_shared();
-    let mut tree = WidgetTree::new();
-    tree.mount(build()).unwrap();
-    let constraints = Constraints::loose(Size::new(200., 200.));
-    tree.layout(constraints).unwrap();
-    let loading = tree.root_layout_size();
-    let job = jobs.borrow_mut().pop().expect("one download");
-    std::thread::spawn(job).join().unwrap();
+    });
+    loader.clone().make_shared();
+    (loader, jobs)
+}
+
+fn pump() {
     while has_ready_scheduled_task() {
         let _ = run_one_scheduled_task();
     }
-    tree.layout(constraints).unwrap();
+}
+
+/// Mounts the image `build` makes, and returns its size while the picture
+/// loads and the tree once it has or has not.
+fn loaded(build: impl FnOnce() -> Widget) -> (Option<Size>, WidgetTree) {
+    let (_, jobs) = offline();
+    let mut tree = WidgetTree::new();
+    tree.mount(build()).unwrap();
+    tree.layout(room()).unwrap();
+    let loading = tree.root_layout_size();
+    let job = jobs.borrow_mut().pop().expect("one download");
+    std::thread::spawn(job).join().unwrap();
+    pump();
+    tree.layout(room()).unwrap();
+    (loading, tree)
+}
+
+fn sizes(build: impl FnOnce() -> Widget) -> [Option<Size>; 2] {
+    let (loading, tree) = loaded(build);
     [loading, tree.root_layout_size()]
 }
 
@@ -108,4 +127,42 @@ fn a_failure_shows_the_error_state_instead_of_the_placeholder() {
             uri: GONE.into()
         })
     );
+}
+
+#[test]
+fn a_failed_picture_keeps_its_description() {
+    let (_, mut tree) = loaded(|| {
+        Image::network(GONE)
+            .semantic_label("Ann, smiling")
+            .error_builder(|_, _| square(12.))
+            .into()
+    });
+    tree.update_semantics();
+    let described = tree.semantics().iter().any(|(_, node)| {
+        node.role == incular_semantics::SemanticRole::Image
+            && node.label.as_deref() == Some("Ann, smiling")
+    });
+    assert!(described);
+}
+
+#[test]
+fn a_download_ends_when_its_last_widget_goes() {
+    let (loader, _jobs) = offline();
+    let pair = |second: bool| -> Widget {
+        let image = || Widget::from(Image::network(GOOD));
+        let other = if second { image() } else { square(1.).into() };
+        Column::new([image(), other]).into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(pair(true)).unwrap();
+    tree.layout(room()).unwrap();
+    assert_eq!(loader.pending_image_count(), 1);
+    tree.update(root, pair(false)).unwrap();
+    tree.layout(room()).unwrap();
+    pump();
+    assert_eq!(loader.pending_image_count(), 1);
+    tree.mount(square(1.).into()).unwrap();
+    tree.layout(room()).unwrap();
+    pump();
+    assert_eq!(loader.pending_image_count(), 0);
 }

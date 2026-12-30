@@ -52,7 +52,9 @@ decoded pictures. With the `network` feature the crate brings its own
 downloads: `ureq` with the system's certificates and a disk cache on native
 targets, and `fetch` in browsers. `NetworkImageOptions` has the limits.
 
-- **Threads:** a small pool downloads and decodes. Together, pictures that
+- **Threads:** a few threads read stored pictures, and others download. One
+  server gets at most half of those, and one picture is downloaded once for all
+  its sizes. A download ends when its last widget goes. Together, pictures that
   decode at the same time take at most `MAX_DECODE_OUTPUT_BYTES`.
 - **Disk:** a file is named by the SHA-256 of the address and headers, and holds
   the picture, its expiry and validators, and a checksum. A damaged file is a
