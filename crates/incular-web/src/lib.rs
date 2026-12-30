@@ -89,6 +89,12 @@ pub fn run_application_in(
     {
         let page_owned = matches!(canvas, CanvasTarget::Element(_));
         let services = WebPlatformServices::new(resolve_canvas(canvas)?, page_owned);
+        // An app inside someone else's page leaves its address alone.
+        if !page_owned {
+            incular_widgets::internal::connect_host_history(|| {
+                std::rc::Rc::new(BrowserRouteInformationProvider::new())
+            });
+        }
         incular_desktop::run_application_with_services(application, services)?;
         Ok(())
     }

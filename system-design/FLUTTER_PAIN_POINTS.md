@@ -56,8 +56,11 @@ is a recommendation: impact first, then how well it fits what exists.
 11. **Forms.** Validation in Flutter is strings and callbacks, and async checks
     are manual. Derive a form from a struct: typed errors, async validators,
     dirty tracking and focus on the first error.
-12. **Typed routes.** `go_router` needs code generation for typed parameters. A
-    derive on an enum can parse and print paths and check them at compile time.
+12. **Typed routes.** `go_router` needs code generation for typed parameters.
+    Incular has `#[derive(Routes)]`, which parses and prints the paths of an enum
+    and checks them at compile time, and `AppRouter`, which shows their pages.
+    Still missing: transitions between the pages, a result from a pushed page,
+    and tabs that each keep a stack.
 13. **Layout errors that explain themselves.** "RenderFlex overflowed" and
     "unbounded height" are the classic Flutter questions. Name the widget and
     its source line, show the constraints it received and suggest the fix.

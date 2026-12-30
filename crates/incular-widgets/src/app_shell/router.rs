@@ -353,6 +353,12 @@ impl MemoryRouteInformationProvider {
         }
     }
 
+    /// Takes a route the router chose, without a word to the listeners or an
+    /// entry in [`Self::reports`].
+    pub(super) fn accept(&self, value: RouteInformation) {
+        self.state.borrow_mut().value = value;
+    }
+
     /// Convenience alias matching the platform provider vocabulary.
     pub fn push(&self, value: impl Into<RouteInformation>) {
         self.set_value(value);
@@ -619,6 +625,16 @@ impl RouteInformationParser<String> for StringRouteInformationParser {
 /// A subscription that keeps one delegate listener alive.
 pub struct RouterDelegateSubscription {
     _listener: Option<RouterDelegateListener>,
+}
+
+impl RouterDelegateSubscription {
+    /// Keeps `listener`, of which the delegate holds a [`Weak`], alive.
+    #[must_use]
+    pub fn new(listener: RouterDelegateListener) -> Self {
+        Self {
+            _listener: Some(listener),
+        }
+    }
 }
 
 impl fmt::Debug for RouterDelegateSubscription {

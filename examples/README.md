@@ -123,6 +123,9 @@ Additional visual feature demos:
 - `cargo run -p incular-multi-window-example` — one application with
   independently retained native windows sharing a Signal, Tokio runtime, and
   GPU device; the inspector shows its own logical metrics and DPI.
+- `cargo run -p incular-routes-example` — an enum of routes with checked paths,
+  an `AppRouter` for their pages, a side bar that follows it, and a page for
+  broken links. In a browser the route is in the address.
 - `cargo run -p incular-restoration-example` — opt-in, versioned session
   restoration for a counter, editor selection, scroll position, navigator
   stack, and a stable auxiliary inspector window. It prints the development

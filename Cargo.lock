@@ -2882,10 +2882,12 @@ dependencies = [
  "incular-animation",
  "incular-core",
  "incular-widgets",
+ "percent-encoding",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
  "typed-builder",
+ "url",
 ]
 
 [[package]]
@@ -3002,6 +3004,13 @@ version = "0.1.6"
 dependencies = [
  "incular",
  "serde_json",
+]
+
+[[package]]
+name = "incular-routes-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]

@@ -207,8 +207,10 @@ pub mod prelude {
     };
     /// `#[derive(Store)]`, next to the [`Store`](struct@Store) type.
     pub use incular_macros::Store;
+    /// `#[derive(Routes)]` and `#[derive(RouteParam)]`, next to the traits.
+    pub use incular_macros::{RouteParam, Routes};
     pub use incular_navigation::{
-        BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
+        AppRouter, BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
         DelegatedTransition, Dialog, GeneralDialog, GeneralDialogError, HeroController,
         HeroControllerScope, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
         InitialRouteWarning, LocalHistoryEntry, ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION,
@@ -219,9 +221,9 @@ pub mod prelude {
         RawDialogRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
         RestorableRouteFuture, RestorableRouteFutureError, RestorableRouteId,
         RestorableRouteIdError, RestorableRouteRegistrationError, Route, RouteBarrierBuilder,
-        RouteBarrierDetails, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
-        RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult, RouteScopeKey,
-        RouteScopeKeyError, RouteSettings, RouteTransition,
+        RouteBarrierDetails, RouteError, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
+        RouteParam, RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult,
+        RouteScopeKey, RouteScopeKeyError, RouteSettings, RouteTransition, Routes,
     };
     pub use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
     #[cfg(any(
