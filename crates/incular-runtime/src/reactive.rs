@@ -178,6 +178,29 @@ pub(super) fn track_dependency(dependency: Rc<dyn Dependency>) {
     });
 }
 
+/// Runs `read` outside any build, memo or effect, and returns the sources it
+/// read. A signal read in it does not subscribe the code that is running.
+pub(super) fn collect_sources<R>(
+    read: impl FnOnce() -> R,
+) -> (R, Vec<incular_core::reactivity::DependencySource>) {
+    struct Restore(Option<BuildScope>, Vec<TrackingScope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            super::BUILD_SCOPE.set(self.0.take());
+            TRACKING_STACK.set(std::mem::take(&mut self.1));
+        }
+    }
+    let _restore = Restore(super::BUILD_SCOPE.take(), TRACKING_STACK.take());
+    let sources = Rc::new(RefCell::new(Vec::new()));
+    let collected = sources.clone();
+    let _tracking = incular_core::reactivity::TrackingGuard::enter(move |source| {
+        collected.borrow_mut().push(source);
+    });
+    let result = read();
+    let sources = sources.take();
+    (result, sources)
+}
+
 /// Records a read when dropped. A memo brings itself up to date before its
 /// reader subscribes: the change it announces while doing so is the one being
 /// read, and must not invalidate that reader again. The read still counts if

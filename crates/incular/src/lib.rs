@@ -68,7 +68,8 @@ pub mod scroll {
 pub mod reactive {
     pub use incular_macros::Store;
     pub use incular_runtime::{
-        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, Store, StoreState,
+        Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, Preferences,
+        PreferencesError, Store, StoreState,
     };
 }
 
@@ -295,7 +296,7 @@ pub mod prelude {
         FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
         KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
         NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
-        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot,
+        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot, Preferences,
         ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
         RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
         RestorationOwnershipConflict, RestorationRelocationError, RestorationStore,

@@ -4,6 +4,7 @@
   "pages": [
     "signal",
     "store",
+    "preferences",
     "memo",
     "effect",
     "keep",

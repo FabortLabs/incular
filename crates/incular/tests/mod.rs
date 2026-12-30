@@ -192,6 +192,8 @@ mod material_menu;
 mod material_stress;
 #[path = "material_surface.rs"]
 mod material_surface;
+#[path = "preferences.rs"]
+mod preferences;
 #[path = "public_api.rs"]
 mod public_api;
 #[path = "reconciliation_allocations.rs"]

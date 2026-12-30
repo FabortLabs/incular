@@ -180,6 +180,13 @@ the readers of that field. `T` implements `StoreState` through the facade's
 `Store::of` finds the nearest one; replacing the provided store rebuilds its
 readers. The state is dropped with the last clone and provider.
 
+`Preferences<T>` is a `Store<T>` for settings. `Preferences::open` loads it
+synchronously from `preferences.json` next to the restoration snapshot, or from
+`localStorage`. A changed field is merged into the stored document after at
+most 250 ms on a short-lived thread, and by the runtime on suspend and shutdown.
+In browsers it is written in the next microtask. Fields another process or
+version saved are kept.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It

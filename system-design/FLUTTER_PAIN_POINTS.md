@@ -21,11 +21,10 @@ is a recommendation: impact first, then how well it fits what exists.
    `Store`: a cache of its own, passed down with the same `provide` and `of`,
    holds one signal per key. A store's fields can then be part of a key.
 3. **Local storage.** `shared_preferences`, `path_provider`, secure storage and
-   a database are four plugins in Flutter. Incular saves only restoration data
-   today. Add a typed `Preferences` value that is a signal, and a
-   keychain-backed `Secrets`. `Store` covers the state: a `StoreState` that is
-   also `Serialize` and `Deserialize` can load through `Store::new`, and one
-   effect that reads `store.get()` can save it after a change.
+   a database are four plugins in Flutter. **Built:** `Preferences`, a `Store`
+   that loads before the first frame and saves the fields that change. Still
+   missing: a keychain-backed `Secrets`, a database, and seeing changes from
+   another tab or process while running.
 4. **Pixel tests that agree everywhere.** Flutter goldens differ per system, so
    teams run them on one machine in CI. Incular can render offscreen with
    bundled fonts, and accepts a software adapter. Ship `assert_matches_image` with a
