@@ -7,3 +7,6 @@
 mod screen_capture;
 #[path = "x11.rs"]
 mod x11;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod windows;
