@@ -492,6 +492,7 @@ impl WgpuRenderer {
             return match filter.coverage_blend {
                 Blend::Source => &self.add_alpha_path_pipeline,
                 Blend::Clear | Blend::SourceIn => &self.erase_alpha_path_pipeline,
+                Blend::SourceOut => &self.src_out_alpha_path_pipeline,
                 _ => unreachable!("coverage blend has no alpha-only pass"),
             };
         }
@@ -506,6 +507,10 @@ impl WgpuRenderer {
             Blend::SourceAtop => BlendMode::SrcAtop,
             Blend::DestinationAtop => return &self.dst_atop_rgb_path_pipeline,
             Blend::Xor => BlendMode::Xor,
+            Blend::SourceOut => return &self.src_out_rgb_path_pipeline,
+            Blend::Plus => BlendMode::Plus,
+            Blend::Screen => BlendMode::Screen,
+            Blend::Modulate => BlendMode::Modulate,
         };
         let index = crate::pipelines::COVERED_PATH_BLEND_MODES
             .iter()
