@@ -9,8 +9,12 @@
     const fail = () => { if (page.incular === "loading") page.incular = "failed"; };
     page.incular = "loading";
     addEventListener("flutter-first-frame", () => { page.incular = "ready"; }, { once: true });
-    addEventListener("error", fail);
-    if (navigator.gpu || document.createElement("canvas").getContext("webgl2")) {
+    for (const event of ["incular-start-failed", "error", "unhandledrejection"]) {
+      addEventListener(event, fail);
+    }
+    // Some browsers have WebGPU and no graphics card that it may use.
+    const webgpu = await navigator.gpu?.requestAdapter().catch(() => null);
+    if (webgpu || document.createElement("canvas").getContext("webgl2")) {
       import("./{{script}}.js")
         .then(({ default: init }) => init())
         .catch((error) => { fail(); throw error; });

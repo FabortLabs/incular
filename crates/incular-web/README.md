@@ -38,11 +38,12 @@ wasm-bindgen --target web --out-dir dist \
 ```
 
 Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not
-`release`: the `counter` module is 11.1 MB, 4.4 MB with gzip. Running
-`wasm-opt -Oz` over the generated module, which `cargo incular` does when it is
-installed, and serving it compressed shrink the download further. The default
-Inter Regular and Bold fonts share identical tables in one 776,900-byte TrueType
-collection (see `default-font` below).
+`release`, and serve the module compressed: the `counter` module is 11.1 MB,
+4.36 MB with gzip and 3.19 MB with Brotli. Compare compressed sizes before
+adding a `wasm-opt` step. With Binaryen 108 its `-Oz`, `-Os` and `-O3` made
+this module 6 to 7% smaller but its download 1 to 1.7% larger. The default
+Inter Regular and Bold fonts share identical tables in one 776,900-byte
+TrueType collection (see `default-font` below).
 
 A page of your own loads the module with `import init from "./counter.js";
 await init();`, served over HTTP. `incular::run` returns as soon as the host is
@@ -81,6 +82,9 @@ on the browser target.
   launch. The browser host emits it once on an animation frame after the
   first primary-canvas render settles. Deferred initial renders and retriable
   surface skips do not trigger it.
+- `incular-start-failed` on `window` says that the application cannot start: the
+  host refused to run it, or its first window got no renderer. The console has
+  the reason.
 - The first window's title is the document title, and it takes keyboard
   focus at launch without scrolling the page that contains it. Canvases set `touch-action: none` so touches reach gesture
   recognizers instead of panning or zooming the page, and file drops on them

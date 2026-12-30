@@ -170,13 +170,6 @@ pub fn run() -> bool {
         },
     );
     report.check(
-        "wasm-opt",
-        match process::probe(Command::new("wasm-opt").arg("--version")) {
-            Some(version) => Status::Ok(version.trim().to_owned()),
-            None => Status::Optional("install Binaryen for smaller release builds".into()),
-        },
-    );
-    report.check(
         "Chrome",
         match web::browser::chrome() {
             Some(chrome) => Status::Ok(chrome.display().to_string()),

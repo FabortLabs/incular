@@ -36,10 +36,10 @@ restores from the browser's storage stays. A build that fails leaves the page
 as it is.
 
 `build web` writes `target/incular/<binary>/web`: a page, a script and the
-WebAssembly module. Any static web server can host the directory. Ship
-`--dist`, which is the smallest, install
-[Binaryen](https://github.com/WebAssembly/binaryen) to make it smaller still,
-and turn on compression in the server. The script and the module get a new name
+WebAssembly module. Any static web server can host the directory. `run` and
+`hot-run` write to other directories, so this one always holds what `build web`
+made last. Ship `--dist`, which is the smallest, and turn on compression in the
+server. The script and the module get a new name
 with every version: let browsers keep them for good, and ask again only for
 `index.html`.
 
@@ -51,7 +51,7 @@ cargo incular run web --screenshot shot.png --wait 8
 
 This opens the app in a headless Chrome, Chromium or Edge, saves a picture and
 the page's log beside it, and fails when the app drew nothing or left an error
-unhandled. It works in CI, also without a GPU.
+unhandled. It works in CI and in containers, also without a GPU.
 
 ### Your own page
 
@@ -76,8 +76,8 @@ Files in `platform/web`, next to `Incular.toml`, become part of the site. A
 
 `{{app}}` stands for what loads the app and comes first in the `<head>`. The
 `<html>` element's `data-incular` says how far it is: `loading`, `ready` once
-the app has drawn, `failed`, or `unsupported` in a browser with neither WebGPU
-nor WebGL2.
+the app has drawn, `failed` when it could not start, or `unsupported` in a
+browser with neither WebGPU nor WebGL2.
 
 ### Folders and routes
 

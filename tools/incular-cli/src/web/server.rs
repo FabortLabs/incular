@@ -5,14 +5,15 @@
 use anyhow::{Context, Result};
 use std::{
     io::{self, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
+    ops::Range,
     path::{Path, PathBuf},
     sync::{
         Arc, RwLock,
         atomic::{AtomicU32, Ordering},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Where `run web` serves when `--port` names no port, or one of the next
@@ -57,13 +58,16 @@ pub struct Options {
 /// A running server. It stops with the process.
 pub struct Server {
     state: Arc<State>,
-    address: SocketAddr,
-    accepting: JoinHandle<()>,
+    port: u16,
+    accepting: Vec<JoinHandle<()>>,
 }
 
 struct State {
     site: RwLock<Site>,
-    /// Counts the builds published, so that a page can tell its own is old.
+    /// When the server started, in milliseconds: a page that stayed open from
+    /// an earlier server must not take this one's build for its own.
+    server: u128,
+    /// Counts the builds published.
     build: AtomicU32,
     options: Options,
 }
@@ -72,33 +76,38 @@ impl Server {
     /// Serves `site` on `port`, or without one on [`DEFAULT_PORT`] or the next
     /// free port.
     pub fn start(site: Site, port: Option<u16>, options: Options) -> Result<Self> {
-        let bind = |port| TcpListener::bind((Ipv4Addr::LOCALHOST, port));
-        let listener = match port {
-            Some(port) => bind(port).with_context(|| format!("cannot serve on port {port}"))?,
+        let (port, listeners) = match port {
+            Some(port) => listen(port).with_context(|| format!("cannot serve on port {port}"))?,
             None => (DEFAULT_PORT..DEFAULT_PORT + 20)
-                .find_map(|port| bind(port).ok())
-                .map_or_else(|| bind(0), Ok)
+                .find_map(|port| listen(port).ok())
+                .map_or_else(|| listen(0), Ok)
                 .context("cannot serve on any port")?,
         };
-        let address = listener
-            .local_addr()
-            .context("cannot read the server's port")?;
         let state = Arc::new(State {
             site: RwLock::new(site),
+            server: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis()),
             build: AtomicU32::new(1),
             options,
         });
-        let shared = state.clone();
-        let accepting = std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let state = shared.clone();
-                // A browser that goes away in the middle is not our problem.
-                std::thread::spawn(move || state.serve(stream));
-            }
-        });
+        let accepting = listeners
+            .into_iter()
+            .map(|listener| {
+                let shared = state.clone();
+                std::thread::spawn(move || {
+                    for stream in listener.incoming().flatten() {
+                        let state = shared.clone();
+                        // A browser that goes away in the middle is not our
+                        // problem.
+                        std::thread::spawn(move || state.serve(stream));
+                    }
+                })
+            })
+            .collect();
         Ok(Self {
             state,
-            address,
+            port,
             accepting,
         })
     }
@@ -108,7 +117,7 @@ impl Server {
     pub fn url(&self) -> String {
         let site = self.state.site.read().expect("no writer panics");
         let base = site.base.as_deref().unwrap_or("/");
-        format!("http://localhost:{}{base}", self.address.port())
+        format!("http://localhost:{}{base}", self.port)
     }
 
     /// Serves `site` from now on, and reloads the open pages when
@@ -120,8 +129,24 @@ impl Server {
 
     /// Serves until the process ends.
     pub fn wait(self) {
-        // The thread ends only by panicking, which it has reported itself.
-        let _ = self.accepting.join();
+        for thread in self.accepting {
+            // It ends only by panicking, which it has reported itself.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Listens on `port` of both of this computer's own addresses, since browsers
+/// try either for `localhost`: another program on one of them would answer in
+/// place of the app. Port 0 picks a free one.
+fn listen(port: u16) -> io::Result<(u16, Vec<TcpListener>)> {
+    let first = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    let port = first.local_addr()?.port();
+    match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
+        Ok(second) => Ok((port, vec![first, second])),
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => Err(error),
+        // This computer has no IPv6.
+        Err(_) => Ok((port, vec![first])),
     }
 }
 
@@ -130,6 +155,8 @@ struct Request {
     path: String,
     /// Whether the browser asks for a page, not for an image or a script.
     wants_page: bool,
+    /// The bytes it asks for, as `Range` has them.
+    range: Option<String>,
     /// Sent by a page of another address.
     foreign: bool,
     body: Vec<u8>,
@@ -138,7 +165,8 @@ struct Request {
 struct Response {
     status: &'static str,
     kind: &'static str,
-    location: Option<String>,
+    /// More headers, each with its line end.
+    headers: String,
     body: Vec<u8>,
 }
 
@@ -147,7 +175,7 @@ impl Response {
         Self {
             status,
             kind,
-            location: None,
+            headers: String::new(),
             body: body.into(),
         }
     }
@@ -158,7 +186,7 @@ impl Response {
 
     fn redirect(location: String) -> Self {
         Self {
-            location: Some(location),
+            headers: format!("Location: {location}\r\n"),
             ..Self::text("307 Temporary Redirect", "")
         }
     }
@@ -173,25 +201,27 @@ impl State {
             Some(request) => self.answer(request),
             None => Response::text("400 Bad Request", "Bad request"),
         };
-        let location = response
-            .location
-            .map(|location| format!("Location: {location}\r\n"))
-            .unwrap_or_default();
         // Names with a hash could be cached, but a developer's changes to
         // other files must always show.
         let head = format!(
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{location}\
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}\
              Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
              Connection: close\r\n\r\n",
             response.status,
             response.kind,
-            response.body.len()
+            response.body.len(),
+            response.headers
         );
         stream.write_all(head.as_bytes())?;
         if request.is_none_or(|request| request.method != "HEAD") {
             stream.write_all(&response.body)?;
         }
         stream.flush()
+    }
+
+    /// Names a build of this server.
+    fn build(&self) -> String {
+        format!("{}-{}", self.server, self.build.load(Ordering::Acquire))
     }
 
     fn answer(&self, request: &Request) -> Response {
@@ -201,7 +231,7 @@ impl State {
             ("GET", Some("client.js")) => {
                 let options = format!(
                     "{{ build: \"{}\", reload: {}, hold: {} }}",
-                    self.build.load(Ordering::Acquire),
+                    self.build(),
                     self.options.reload,
                     self.options.hold.is_some()
                 );
@@ -211,9 +241,7 @@ impl State {
                     CLIENT.replace("__OPTIONS__", &options),
                 )
             }
-            ("GET", Some("build")) => {
-                Response::text("200 OK", &self.build.load(Ordering::Acquire).to_string())
-            }
+            ("GET", Some("build")) => Response::text("200 OK", &self.build()),
             ("GET", Some("hold")) => {
                 std::thread::sleep(self.options.hold.unwrap_or_default());
                 Response::text("404 Not Found", "")
@@ -269,7 +297,7 @@ impl State {
             {
                 Response::new("200 OK", media_type(&file), with_client(&body))
             }
-            Ok(body) => Response::new("200 OK", media_type(&file), body),
+            Ok(body) => part(body, media_type(&file), request.range.as_deref()),
             Err(_) => Response::text("404 Not Found", "Not found"),
         }
     }
@@ -321,12 +349,63 @@ impl Request {
             method: method.to_owned(),
             path: path.to_owned(),
             wants_page: header("accept").is_some_and(|accept| accept.contains("text/html")),
+            range: header("range").map(str::to_owned),
             foreign: header("origin").is_some_and(|origin| {
                 origin.split_once("://").map(|(_, host)| host) != header("host")
             }),
             body,
         }))
     }
+}
+
+/// The answer with the part of `body` that `range` asks for, or all of it.
+/// Browsers seek in videos and sounds this way, and Safari plays none without.
+fn part(mut body: Vec<u8>, kind: &'static str, range: Option<&str>) -> Response {
+    let length = body.len();
+    let accepts = "Accept-Ranges: bytes\r\n";
+    let Some(asked) = range.and_then(|range| byte_range(range, length)) else {
+        return Response {
+            headers: accepts.to_owned(),
+            ..Response::new("200 OK", kind, body)
+        };
+    };
+    if asked.is_empty() {
+        return Response {
+            headers: format!("Content-Range: bytes */{length}\r\n"),
+            ..Response::text("416 Range Not Satisfiable", "")
+        };
+    }
+    let headers = format!(
+        "{accepts}Content-Range: bytes {}-{}/{length}\r\n",
+        asked.start,
+        asked.end - 1
+    );
+    body.truncate(asked.end);
+    body.drain(..asked.start);
+    Response {
+        headers,
+        ..Response::new("206 Partial Content", kind, body)
+    }
+}
+
+/// The bytes of a file of `length` that a `Range` header names, empty when it
+/// has none of them. `None` for a header that may be ignored: another unit, or
+/// several ranges.
+fn byte_range(header: &str, length: usize) -> Option<Range<usize>> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    if first.is_empty() {
+        // The last bytes of the file.
+        let count: usize = last.parse().ok()?;
+        return Some(length.saturating_sub(count)..length);
+    }
+    let first: usize = first.parse().ok()?;
+    let end = if last.is_empty() {
+        length
+    } else {
+        let last: usize = last.parse().ok().filter(|last| *last >= first)?;
+        last.saturating_add(1).min(length)
+    };
+    Some(first.min(end)..end)
 }
 
 /// The file of `dir` that a URL path names, never one outside `dir`.

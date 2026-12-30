@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result, bail};
 use std::{
+    fs::File,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -80,6 +81,12 @@ pub fn screenshot(
     profile: &Path,
     limit: Duration,
 ) -> Result<()> {
+    std::fs::create_dir_all(profile)
+        .with_context(|| format!("cannot create {}", profile.display()))?;
+    // A file, since nobody empties a pipe while Chrome runs.
+    let messages = profile.join("messages.txt");
+    let output =
+        File::create(&messages).with_context(|| format!("cannot write {}", messages.display()))?;
     let mut command = Command::new(chrome);
     command
         .args(["--headless=new", "--no-first-run", "--hide-scrollbars"])
@@ -89,42 +96,66 @@ pub fn screenshot(
         .arg("--enable-unsafe-swiftshader")
         .arg(prefixed("--user-data-dir=", profile))
         .arg(prefixed("--screenshot=", path));
-    if std::env::var_os("CI").is_some() {
-        // CI runners restrict the user namespaces that Chrome's sandbox needs.
+    if std::env::var_os("CI").is_some() || is_root() {
+        // Chrome's sandbox does not work for root, nor in the user namespaces
+        // that CI runners have.
         command.arg("--no-sandbox");
     }
     let mut child = command
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(output)
         .spawn()
         .with_context(|| format!("cannot start {}", chrome.display()))?;
     let deadline = Instant::now() + limit;
-    while child
-        .try_wait()
-        .context("cannot wait for the browser")?
-        .is_none()
-    {
+    let ended = loop {
+        if let Some(status) = child.try_wait().context("cannot wait for the browser")? {
+            break Some(status);
+        }
         if Instant::now() > deadline {
             // It may just have ended; either way there is no picture.
             let _ = child.kill();
             let _ = child.wait();
-            bail!(
-                "{} took no picture within {} s",
-                chrome.display(),
-                limit.as_secs()
-            );
+            break None;
         }
         std::thread::sleep(Duration::from_millis(100));
+    };
+    let how = match ended {
+        Some(_) if path.is_file() => return Ok(()),
+        Some(status) => format!("ended with {status}"),
+        None => format!("was stopped after {} s", limit.as_secs()),
+    };
+    let messages = std::fs::read(&messages).unwrap_or_default();
+    bail!(
+        "{} took no picture and {how}{}",
+        chrome.display(),
+        last_lines(&String::from_utf8_lossy(&messages), 8)
+    );
+}
+
+/// The last `count` lines that say something, each on a new line.
+#[must_use]
+pub fn last_lines(text: &str, count: usize) -> String {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(count)..]
+        .iter()
+        .flat_map(|line| ["\n", line])
+        .collect()
+}
+
+/// Whether this process runs as root, as in most containers.
+fn is_root() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata("/proc/self").is_ok_and(|process| process.uid() == 0)
     }
-    if !path.is_file() {
-        bail!(
-            "{} took no picture of the page; `cargo incular run web` shows it in your browser",
-            chrome.display()
-        );
-    }
-    Ok(())
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 fn prefixed(flag: &str, path: &Path) -> std::ffi::OsString {

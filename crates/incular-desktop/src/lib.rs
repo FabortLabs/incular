@@ -956,6 +956,8 @@ impl DesktopHost {
             Ok(window) => Arc::new(window),
             Err(error) => {
                 incular_core::console_error!("Incular window error: {error}");
+                #[cfg(target_arch = "wasm32")]
+                self.platform_services.window_failed();
                 let _ = self.application.close_window(id);
                 return;
             }
@@ -1039,6 +1041,8 @@ impl DesktopHost {
             }
             Err(error) => {
                 incular_core::console_error!("Incular renderer initialization failed: {error}");
+                #[cfg(target_arch = "wasm32")]
+                self.platform_services.window_failed();
                 self.track_native_window_drop(window.id());
                 let _ = self.application.close_window(id);
                 return;

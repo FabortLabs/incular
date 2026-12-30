@@ -1,6 +1,8 @@
 //! Web: compile the app to WebAssembly, let `wasm-bindgen` write the script
 //! that loads it, and put both beside a page in `target/incular/<bin>/web`.
-//! That directory is the whole site: any static web server can host it.
+//! That directory is the whole site: any static web server can host it. The
+//! sites that `run` serves are kept apart, so that the one to publish is always
+//! what `build` wrote last.
 
 pub mod bindgen;
 pub mod browser;
@@ -18,6 +20,7 @@ use page::Page;
 use server::{Options, Report, Server, Site};
 use sha2::{Digest as _, Sha256};
 use std::{
+    collections::BTreeSet,
     fmt::Write as _,
     io::Write as _,
     path::{Path, PathBuf},
@@ -25,13 +28,41 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use watch::Watch;
+use watch::{Inputs, Watch};
 
 /// The browser's Rust target.
 pub const TRIPLE: &str = "wasm32-unknown-unknown";
 
+/// What a site is for. Each has a directory of its own under
+/// `target/incular/<bin>`, since commands may run at the same time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Purpose {
+    /// `build web`: to publish.
+    Publish,
+    /// `run web` and `hot-run web`.
+    Serve,
+    /// `run web --screenshot`.
+    Picture,
+}
+
+impl Purpose {
+    #[must_use]
+    pub const fn directory(self) -> &'static str {
+        match self {
+            Self::Publish => "web",
+            Self::Serve => "web-run",
+            Self::Picture => "web-screenshot",
+        }
+    }
+}
+
 /// Builds the site and returns its directory.
-pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -> Result<PathBuf> {
+pub fn build(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    purpose: Purpose,
+) -> Result<PathBuf> {
     let configured = project.web_features();
     let features = features.unwrap_or(&configured);
     if !has_target() {
@@ -62,7 +93,7 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
         command.arg("--features").arg(features.join(","));
     }
     process::run(&mut command)?;
-    package(project, profile, &bindgen)
+    package(project, profile, &bindgen, purpose.directory())
 }
 
 /// The module Cargo writes.
@@ -82,20 +113,42 @@ fn has_target() -> bool {
 }
 
 /// Writes the site for the module that Cargo built.
-fn package(project: &Project, profile: Profile, bindgen: &Path) -> Result<PathBuf> {
-    let site = project.generated_dir("web");
-    // Written aside, so that a page that is open meanwhile finds its files,
-    // and by this process alone: `build web` may run beside `hot-run web`.
-    let staging = project.generated_dir(&format!("web.{}", std::process::id()));
-    let written = write_site(project, profile, bindgen, &staging).and_then(|()| {
-        clear(&site)?;
-        std::fs::rename(&staging, &site).with_context(|| format!("cannot write {}", site.display()))
-    });
+fn package(project: &Project, profile: Profile, bindgen: &Path, name: &str) -> Result<PathBuf> {
+    let site = project.generated_dir(name);
+    // Written aside, and by this process alone, so that a page that is open
+    // meanwhile finds its files.
+    let staging = project.generated_dir(&format!("{name}.{}", std::process::id()));
+    let written =
+        write_site(project, profile, bindgen, &staging).and_then(|()| replace(&site, &staging));
     if written.is_err() {
         // The first error is the one to report.
         let _ = clear(&staging);
     }
     written.map(|()| site)
+}
+
+/// Puts the directory `new` in the place of `current`, which stays when that
+/// fails.
+pub fn replace(current: &Path, new: &Path) -> Result<()> {
+    let old = new.with_added_extension("old");
+    clear(&old)?;
+    let had_one = current.exists();
+    let put = |from: &Path, to: &Path| {
+        std::fs::rename(from, to).with_context(|| format!("cannot write {}", to.display()))
+    };
+    if had_one {
+        put(current, &old)?;
+    }
+    put(new, current).inspect_err(|_| {
+        if had_one {
+            // The error says what went wrong already.
+            let _ = std::fs::rename(&old, current);
+        }
+    })?;
+    // Best effort: on Windows a file that is being served can't go yet. The
+    // next build of this process or `cargo incular clean` removes it.
+    let _ = clear(&old);
+    Ok(())
 }
 
 fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Path) -> Result<()> {
@@ -104,7 +157,8 @@ fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Pat
     std::fs::create_dir_all(staging)
         .with_context(|| format!("cannot create {}", staging.display()))?;
     let overlay = overlay(project);
-    for file in watch::tree(&overlay) {
+    for file in watch::files(&overlay, |_| false) {
+        // A link to a directory is neither.
         if file.is_file() {
             let name = file.strip_prefix(&overlay).expect("found under it");
             process::copy_if_changed(&file, &staging.join(name))?;
@@ -121,9 +175,6 @@ fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Pat
         command.args(["--remove-name-section", "--remove-producers-section"]);
     }
     process::run(command.arg(&module))?;
-    if profile != Profile::Debug {
-        optimize(&staging.join(format!("{script}_bg.wasm")))?;
-    }
 
     let custom = overlay.join("index.html");
     let template = match std::fs::read_to_string(&custom) {
@@ -173,34 +224,6 @@ fn digest(module: &Path) -> Result<String> {
     Ok(digits)
 }
 
-/// Shrinks the module with Binaryen's `wasm-opt` when it is installed.
-fn optimize(module: &Path) -> Result<()> {
-    if process::probe(Command::new("wasm-opt").arg("--version")).is_none() {
-        eprintln!("Binaryen's `wasm-opt` would make the app smaller; it is not installed");
-        return Ok(());
-    }
-    let smaller = module.with_extension("opt");
-    // The compiler's defaults, which a stripped module no longer lists.
-    let enabled = [
-        "bulk-memory",
-        "multivalue",
-        "mutable-globals",
-        "nontrapping-float-to-int",
-        "reference-types",
-        "sign-ext",
-    ]
-    .map(|feature| format!("--enable-{feature}"));
-    process::run(
-        Command::new("wasm-opt")
-            .arg("-Oz")
-            .args(enabled)
-            .arg(module)
-            .arg("-o")
-            .arg(&smaller),
-    )?;
-    std::fs::rename(&smaller, module).with_context(|| format!("cannot write {}", module.display()))
-}
-
 /// Builds and serves the app, opens it in the browser, and shows its log
 /// until Ctrl-C.
 pub fn run(
@@ -209,7 +232,7 @@ pub fn run(
     features: Option<&[String]>,
     serve: &ServeArgs,
 ) -> Result<()> {
-    let site = site(project, build(project, profile, features)?);
+    let site = site(project, build(project, profile, features, Purpose::Serve)?);
     start(project, site, serve, false)?.wait();
     Ok(())
 }
@@ -222,45 +245,67 @@ pub fn hot_run(
     serve: &ServeArgs,
 ) -> Result<()> {
     let project = Project::find(selection)?;
-    let mut watch = Watch::default();
-    watch.set_files(inputs(&project));
-    let built = build(&project, Profile::Debug, features)?;
-    watch.set_files(inputs(&project));
+    let mut watch = Watch::new(inputs(&project));
+    let built = build(&project, Profile::Debug, features, Purpose::Serve)?;
+    watch.set(inputs(&project), false);
     let server = start(&project, site(&project, built), serve, true)?;
     eprintln!("Save a file to build again and reload the page");
     loop {
         watch.wait();
         // `Incular.toml` and `Cargo.toml` may have changed too.
         let rebuilt = Project::find(selection).and_then(|project| {
-            let built = build(&project, Profile::Debug, features)?;
+            let built = build(&project, Profile::Debug, features, Purpose::Serve)?;
             Ok((inputs(&project), site(&project, built)))
         });
         match rebuilt {
-            Ok((files, site)) => {
-                watch.set_files(files);
+            Ok((inputs, site)) => {
+                watch.set(inputs, false);
                 server.publish(site);
                 eprintln!("Reloaded");
             }
-            Err(error) => eprintln!("error: {error:#}\nThe page keeps the last build"),
+            Err(error) => {
+                // What is missing may be any kind of file.
+                watch.set(inputs(&project), true);
+                eprintln!("error: {error:#}\nThe page keeps the last build");
+            }
         }
     }
 }
 
-/// The files that a debug build of the app reads.
-fn inputs(project: &Project) -> Vec<PathBuf> {
+/// What a debug build of the app reads.
+fn inputs(project: &Project) -> Inputs {
     let listed = module(project, Profile::Debug).with_extension("d");
     let sources = std::fs::read_to_string(listed)
         .map(|text| watch::sources(&text))
         .unwrap_or_default();
-    let mut files = vec![
-        project.manifest.clone(),
-        project.dir.join(crate::config::FILE_NAME),
-        project.main_source().to_path_buf(),
-    ];
-    // Relative names are relative to where Cargo ran.
-    files.extend(sources.into_iter().map(|file| project.dir.join(file)));
-    files.extend(watch::tree(&overlay(project)));
-    files
+    let mut files: BTreeSet<PathBuf> = sources
+        .into_iter()
+        // Relative names are relative to where Cargo ran.
+        .map(|file| project.dir.join(file))
+        // Build scripts write theirs during the build.
+        .filter(|file| !file.starts_with(&project.target_dir))
+        .chain([project.main_source().to_path_buf()])
+        .collect();
+    let directories: BTreeSet<PathBuf> = files
+        .iter()
+        .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
+        .filter_map(|file| file.parent().map(Path::to_path_buf))
+        .collect();
+    // The manifests of the app, its workspace and its local crates.
+    let manifests: BTreeSet<PathBuf> = directories
+        .iter()
+        .flat_map(|directory| directory.ancestors())
+        .map(|directory| directory.join("Cargo.toml"))
+        .filter(|manifest| manifest.is_file())
+        .collect();
+    files.extend(manifests);
+    files.insert(project.dir.join(crate::config::FILE_NAME));
+    Inputs {
+        files,
+        sources: directories,
+        overlay: overlay(project),
+        ignored: project.target_dir.clone(),
+    }
 }
 
 fn site(project: &Project, dir: PathBuf) -> Site {
@@ -317,7 +362,7 @@ pub fn screenshot(
     let browser = browser::chrome().context(
         "--screenshot needs Chrome, Chromium or Edge; install one or set CHROME_EXECUTABLE",
     )?;
-    let dir = build(project, profile, features)?;
+    let dir = build(project, profile, features, Purpose::Picture)?;
     let path = std::path::absolute(path).context("bad --screenshot path")?;
     let log_path = path.with_extension("log");
     if let Some(parent) = path.parent() {
@@ -360,7 +405,8 @@ pub fn screenshot(
     }
     if !reports.contains(&Report::Ready) {
         bail!(
-            "the app drew nothing within {} s; see {}",
+            "the app drew nothing within {} s; see {}. When the log is empty, `main` may have \
+             returned an error, which a page does not show, or need a longer --wait",
             wait.as_secs(),
             log_path.display()
         );

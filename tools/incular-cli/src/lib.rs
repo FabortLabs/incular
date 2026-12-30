@@ -150,7 +150,7 @@ fn build(args: &BuildArgs) -> Result<()> {
             };
             ios::build(&project, profile, features, destination)?
         }
-        Platform::Web => web::build(&project, profile, features)?,
+        Platform::Web => web::build(&project, profile, features, web::Purpose::Publish)?,
     };
     println!("{}", built.display());
     Ok(())
