@@ -61,12 +61,16 @@ Every method works on a clone of the controller, from any callback. Reading
 
 | `TreeController` | |
 | --- | --- |
-| `insert`, `insert_all`, `remove`, `move_to`, `set_children` | Change the nodes. A `TreePlace` says where: `Before`, `After`, `Inside` or `End` |
+| `insert`, `insert_all`, `remove`, `remove_all`, `move_to` | Change the nodes. A `TreePlace` says where: `Before`, `After`, `Inside` or `End` |
+| `set_children`, `set_nodes` | Replace the children of one node, or the whole tree. Nodes whose keys return stay selected and open |
+| `sort_children` | Sorts one level |
 | `set_value`, `value` | One node's value |
 | `expand`, `collapse`, `toggle`, `expand_all`, `collapse_all` | Open and close |
-| `select`, `selected`, `is_selected`, `clear_selection`, `active` | The selection, and the row the keyboard acts on |
+| `select`, `toggle_selected`, `selected`, `is_selected`, `clear_selection`, `active` | The selection, and the row the keyboard acts on |
 | `reveal` | Opens the parents of a node and scrolls to it |
 | `focus` | Gives a row the keyboard |
+
+So to follow a folder on disk, pass its new listing to `set_children` each time.
 
 Edits return a `TreeError` for a key the tree doesn't have, a key it already
 has, or a move of a node into itself, and then change nothing.
@@ -120,7 +124,12 @@ for a `DragTarget` of your own such as a trash can.
 | Alt+Up, Alt+Down | Move the selection past its neighbor |
 | Alt+Right, Alt+Left | Move it into the branch above, or out of its parent |
 
-Left and Right swap in right-to-left layouts.
+Left and Right swap in right-to-left layouts. The keys act while the tree itself
+has the focus, so a text field or a button in a row keeps its own.
+
+A touch screen has no Ctrl key, so a tap selects one row there and activates it.
+To let people select several, put a checkbox in `row` that calls
+`toggle_selected`.
 
 ## Accessibility
 
@@ -131,7 +140,8 @@ Android and iOS have no tree of their own, so there the rows read without it.
 A custom `row` is not read out: the label is.
 
 The sizes are in `theme.tree`, a `TreeTheme`: `row_height`, `indent`,
-`arrow_size`, `gap` and `radius`.
+`arrow_size`, `gap` and `radius`. Rows deep in the tree stop indenting at half of
+the tree's width, so that their text stays in view.
 
 Related: [`Draggable`](/docs/api/input/gesture-detector),
 [`Scrollbar`](/docs/api/design/scrollbar),
