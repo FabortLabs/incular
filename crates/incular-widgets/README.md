@@ -548,6 +548,10 @@ layer branch, hit-test branch, and semantic branch. Use
 index is rejected and `None` deliberately hides every child.
 `LayoutBuilder` rebuilds and reconciles one retained child only when its
 incoming `Constraints` change.
+`Keep::new(inputs, build)` skips its subtree while `inputs` equal those of the
+previous build. `build` receives the inputs as its second argument; it should
+not capture values that change. Signals and inherited values read below still
+rebuild their readers.
 
 ## Coordinate spaces and transform composition
 

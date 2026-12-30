@@ -1339,7 +1339,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(builder),
                 environment: None,
                 environment_boundary: false,
@@ -1410,7 +1410,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new({
                     let child = child.clone();
                     move |_, _| child.clone()
@@ -1476,7 +1476,7 @@ impl Widget {
     pub(crate) fn with_separate_identity(child: Self) -> Self {
         Self::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
-            rebuild_key: None,
+            rebuild_when: None,
             builder: Rc::new({
                 let child = child.clone();
                 move |_, _| child.clone()
@@ -1513,7 +1513,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new({
                     let child = child.clone();
                     move |_, _| child.clone()
@@ -1547,7 +1547,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(builder),
                 environment: None,
                 environment_boundary: false,
@@ -1599,7 +1599,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(move |context, constraints| {
                     let state = builder_slot.get_or_init(&init);
                     build(&state, context, constraints)
@@ -1674,7 +1674,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: factory(slot.clone()),
                 environment: None,
                 environment_boundary: false,
@@ -1724,7 +1724,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(move |context, _| builder(context)),
                 environment: None,
                 environment_boundary: false,

@@ -17,6 +17,7 @@ mod environment;
 mod feedback;
 mod keyboard;
 mod launch;
+mod permissions;
 mod platform_views;
 mod pointers;
 mod scene;
@@ -364,6 +365,7 @@ fn start_engine(mtm: MainThreadMarker) {
     };
     display_link.setPaused(true);
     ask_for_full_frame_rate(&display_link, mtm);
+    incular_host::install_permissions(permissions::open_settings);
     let mut engine = MobileEngine::new(application, Arc::new(wake));
     engine.set_clipboard(Box::new(clipboard::IosClipboard));
     engine.set_spell_checker(Some(Rc::new(spelling::IosSpellChecker::default())));

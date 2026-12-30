@@ -610,7 +610,9 @@ impl From<LayoutBuilder> for Widget {
     fn from(value: LayoutBuilder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
-            rebuild_key: value.rebuild_key.map(Box::new),
+            rebuild_when: value
+                .rebuild_key
+                .map(|key| Box::new(crate::tree::RebuildWhen::KeyChanges(key))),
             builder: value.builder,
             environment: None,
             environment_boundary: false,
@@ -668,7 +670,7 @@ impl From<Builder> for Widget {
     fn from(value: Builder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
-            rebuild_key: None,
+            rebuild_when: None,
             builder: value.builder,
             environment: None,
             environment_boundary: false,
