@@ -293,6 +293,7 @@
         "incular-layout",
         "incular-linux",
         "incular-macos",
+        "incular-macros",
         "incular-material",
         "incular-navigation",
         "incular-platform",
@@ -557,6 +558,15 @@
       ],
       "path": "crates/incular-macos",
       "evidence": "crates/incular-macos/README.md"
+    },
+    {
+      "name": "incular-macros",
+      "default_api_class": "application",
+      "owner": "Derive macros that expand to the facade's public API.",
+      "support": "Available; applications use the derives through `incular`.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-macros",
+      "evidence": "crates/incular-macros/README.md"
     },
     {
       "name": "incular-material",
@@ -871,7 +881,7 @@
       "path": "tools/incular-cli",
       "evidence": "tools/incular-cli/README.md",
       "default_api_class": "application",
-      "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`.",
+      "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
       "support": "Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
       "allowed_dependencies": []
     },

@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular new` writes an `AGENTS.md` that tells coding agents the app's
+  layout, commands, core patterns and common mistakes. `init` writes it too when
+  it creates an app, and keeps one that is there.
+- Apps that depend on an Incular checkout build again: a new app resolved
+  `icu_segmenter` 2.4, which renamed the data markers `incular-segmenter` uses.
 - Long lists keep less memory: two repeated paddings, backgrounds or
   constraints that hash alike no longer replace each other in the cache that
   shares them. A list of 1,000 cards is 575 KB smaller.

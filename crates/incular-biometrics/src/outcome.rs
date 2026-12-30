@@ -1,29 +1,21 @@
-//! What the systems' answers mean. Kept apart from the calls, so that every
-//! host tests all of them.
+//! What the systems' answers mean. Kept apart from the calls, and built on
+//! every system, so that every host tests all of them.
 
-#![cfg_attr(test, allow(dead_code))]
+// Each system uses only its own answers.
+#![allow(dead_code)]
 
 use crate::BiometricError;
 use incular_platform::device::DeviceError;
 
 /// The user or an administrator does not let the app use the sensor.
-#[cfg(any(
-    target_os = "ios",
-    target_os = "macos",
-    target_os = "linux",
-    target_os = "windows",
-    test
-))]
 pub(crate) const REFUSED: BiometricError = BiometricError::Device(DeviceError::PermissionDenied {
     permission: incular_platform::permissions::Permission::Biometrics,
     can_ask_again: false,
 });
 
-#[cfg(any(not(target_arch = "wasm32"), test))]
 const UNAVAILABLE: BiometricError = BiometricError::Device(DeviceError::Unavailable);
 
 /// `BiometricPrompt.BIOMETRIC_ERROR_*`.
-#[cfg(any(target_os = "android", test))]
 pub(crate) fn android_error(code: i32, message: String) -> BiometricError {
     match code {
         // HW_UNAVAILABLE, HW_NOT_PRESENT, SECURITY_UPDATE_REQUIRED.
@@ -41,7 +33,6 @@ pub(crate) fn android_error(code: i32, message: String) -> BiometricError {
 }
 
 /// `LAError`. `is_face_id` is the sensor the device has.
-#[cfg(any(target_os = "ios", target_os = "macos", test))]
 pub(crate) fn apple_error(code: isize, is_face_id: bool, message: String) -> BiometricError {
     match code {
         // authenticationFailed.
@@ -62,7 +53,6 @@ pub(crate) fn apple_error(code: isize, is_face_id: bool, message: String) -> Bio
 }
 
 /// `UserConsentVerificationResult`.
-#[cfg(any(target_os = "windows", test))]
 pub(crate) fn windows_result(result: i32) -> Result<(), BiometricError> {
     Err(match result {
         0 => return Ok(()),
@@ -77,7 +67,6 @@ pub(crate) fn windows_result(result: i32) -> Result<(), BiometricError> {
 }
 
 /// What `VerifyStatus` of fprintd says about the scan under way.
-#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Scan {
     Matched,
@@ -88,7 +77,6 @@ pub(crate) enum Scan {
     Failed(BiometricError),
 }
 
-#[cfg(any(target_os = "linux", test))]
 pub(crate) fn fprintd_scan(status: &str, done: bool) -> Scan {
     match status {
         "verify-match" => Scan::Matched,
@@ -100,7 +88,6 @@ pub(crate) fn fprintd_scan(status: &str, done: bool) -> Scan {
 }
 
 /// A D-Bus error of fprintd, or of the bus on its behalf.
-#[cfg(any(target_os = "linux", test))]
 pub(crate) fn fprintd_error(name: &str, message: String) -> BiometricError {
     match name {
         "net.reactivated.Fprint.Error.NoEnrolledPrints" => BiometricError::NotEnrolled,
@@ -117,7 +104,6 @@ pub(crate) fn fprintd_error(name: &str, message: String) -> BiometricError {
 }
 
 /// The name of a `DOMException` that WebAuthn throws.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn webauthn_error(name: &str, message: String) -> BiometricError {
     match name {
         // Browsers do not tell a closed prompt from most other failures.
@@ -133,7 +119,6 @@ pub(crate) fn webauthn_error(name: &str, message: String) -> BiometricError {
 
 /// Whether the browser's authenticator data says that the device checked its
 /// user, not only that somebody touched it.
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn is_user_verified(data: &[u8]) -> bool {
     // After the hash of the site's name.
     const FLAGS: usize = 32;

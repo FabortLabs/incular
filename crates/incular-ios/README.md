@@ -43,6 +43,9 @@ iOS platform integration for Incular.
   (`incular_host::install_media_player`, shared with macOS).
 - `native::view_controller` is the controller to present another from, for crates
   that call UIKit.
+- `incular::clipboard` carries text, HTML, images and files through
+  `UIPasteboard`, on a background thread. Pasted files are copied into the
+  temporary directory.
 - The `permission-*` features answer `incular::permissions`
   (`incular_host::install_permissions`, shared with macOS). A permission without
   its feature or its text in `Info.plist` answers `NotDeclared`.

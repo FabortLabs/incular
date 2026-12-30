@@ -23,12 +23,14 @@ pub(super) fn install() {
 
 fn answer(request: PermissionRequest) {
     match request {
+        // The system asks when the sensor is used, and announces reads of the
+        // clipboard.
         PermissionRequest::Status {
-            permission: Permission::Biometrics,
+            permission: Permission::Biometrics | Permission::Clipboard,
             reply,
         }
         | PermissionRequest::Prompt {
-            permission: Permission::Biometrics,
+            permission: Permission::Biometrics | Permission::Clipboard,
             reply,
         } => reply.send(Ok(PermissionStatus::NotRequired)),
         PermissionRequest::Status { permission, reply } => reply.send(status(permission)),

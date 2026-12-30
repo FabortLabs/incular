@@ -35,19 +35,24 @@ async fn status(permission: Permission) -> StatusResult {
         Permission::Microphone => "microphone",
         Permission::Location => "geolocation",
         Permission::Notifications => return notification_status(),
+        Permission::Clipboard => "clipboard-read",
         Permission::Biometrics => return Ok(PermissionStatus::NotRequired),
         _ => return Err(DeviceError::Unsupported),
     };
     let navigator = secure_navigator()?;
-    // Some browsers do not tell. They show the prompt when asked.
+    // Some browsers do not tell. They show the prompt when asked, which for
+    // the clipboard is at every read.
+    let untold = if permission == Permission::Clipboard {
+        PermissionStatus::NotRequired
+    } else {
+        PermissionStatus::NotDetermined
+    };
     Ok(query(&navigator, name)
         .await
-        .map_or(PermissionStatus::NotDetermined, |status| {
-            match status.state() {
-                PermissionState::Granted => PermissionStatus::Granted,
-                PermissionState::Denied => denied(false),
-                _ => PermissionStatus::NotDetermined,
-            }
+        .map_or(untold, |status| match status.state() {
+            PermissionState::Granted => PermissionStatus::Granted,
+            PermissionState::Denied => denied(false),
+            _ => PermissionStatus::NotDetermined,
         }))
 }
 
@@ -61,6 +66,11 @@ async fn prompt(permission: Permission) -> StatusResult {
         Permission::Microphone => open_media(false).await?,
         Permission::Location => ask_for_position().await?,
         Permission::Notifications => return ask_for_notifications().await,
+        Permission::Clipboard => match incular_platform::clipboard::read_text().await {
+            Ok(_) => true,
+            Err(DeviceError::PermissionDenied { .. }) => false,
+            Err(error) => return Err(error),
+        },
         _ => return Err(DeviceError::Unsupported),
     };
     if allowed {
@@ -179,9 +189,7 @@ fn notification_status() -> StatusResult {
 
 async fn ask_for_notifications() -> StatusResult {
     // Without the user's click, browsers refuse in silence.
-    let activation = secure_navigator()
-        .and_then(|navigator| get(&navigator, "userActivation").ok_or(DeviceError::Unsupported));
-    if activation.is_ok_and(|state| get(&state, "isActive") == Some(JsValue::FALSE)) {
+    if !is_in_gesture() {
         return Err(DeviceError::NeedsUserGesture);
     }
     let answer = Notification::request_permission().map_err(|error| js_error(&error))?;
@@ -194,6 +202,25 @@ async fn ask_for_notifications() -> StatusResult {
     })
 }
 
+/// Whether the browser counts what the page does now as the user's doing. True
+/// if it does not tell.
+pub(crate) fn is_in_gesture() -> bool {
+    web_sys::window()
+        .and_then(|window| get(&window.navigator(), "userActivation"))
+        .is_none_or(|state| get(&state, "isActive") != Some(JsValue::FALSE))
+}
+
+/// Whether the browser says that the user refused the permission `name` for
+/// good.
+pub(crate) async fn is_blocked(name: &str) -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    query(&window.navigator(), name)
+        .await
+        .is_some_and(|status| status.state() == PermissionState::Denied)
+}
+
 fn get(object: &JsValue, key: &str) -> Option<JsValue> {
     Reflect::get(object, &key.into())
         .ok()
@@ -204,7 +231,7 @@ fn text(object: &JsValue, key: &str) -> Option<String> {
     get(object, key)?.as_string()
 }
 
-fn js_error(error: &JsValue) -> DeviceError {
+pub(crate) fn js_error(error: &JsValue) -> DeviceError {
     DeviceError::Platform {
         code: 0,
         message: text(error, "message").unwrap_or_else(|| format!("{error:?}")),
