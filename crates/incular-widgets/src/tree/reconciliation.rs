@@ -2091,8 +2091,8 @@ impl WidgetTree {
         let preserve_layout_build = matches!(
             (old.kind(), widget.kind()),
             (
-                WidgetKind::LayoutBuilder { rebuild_key: Some(previous), .. },
-                WidgetKind::LayoutBuilder { rebuild_key: Some(next), .. },
+                WidgetKind::LayoutBuilder { rebuild_when: Some(previous), .. },
+                WidgetKind::LayoutBuilder { rebuild_when: Some(next), .. },
             ) if previous == next
         );
         let queue_static_child = self.tracked.batch_static_scope_updates

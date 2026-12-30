@@ -2,33 +2,37 @@
 
 Incular follows Flutter's behavior. This page lists places where Flutter's
 users struggle and where Incular can do better instead of only the same. Each
-entry says what Incular has today, so nothing here is already done. The order
+entry says what Incular has today, and what is still missing. The order
 is a recommendation: impact first, then how well it fits what exists.
 
 ## Do first
 
 1. **State without a package war.** Flutter leaves state to `setState` and a
-   dozen competing packages. Incular has signals, memos and async values, but
-   no shared store shape. Add `#[derive(Store)]`, which gives every field of a
-   struct its own signal, and a `Provider`/`use_store(context)` pair to pass one
-   down. A change to one field then rebuilds only its readers.
+   dozen competing packages. Incular has `#[derive(Store)]`, which gives every
+   field of a struct its own signal, `store.provide(child)` to pass one down and
+   `Store::<T>::of(context)` to find it. A change to one field rebuilds only its
+   readers. Still missing: nested and generic stores, field names in DevTools,
+   and memos cached in nested builders (`INCULAR-GAPS.md`).
 2. **Server data.** Every Flutter app rebuilds caching, retries, refresh and
    "loading, error, data" by hand or with a package. Add a `Query`: a key, an
    async loader and a policy, with shared results, refetch on focus, retry with
    backoff, pagination and optimistic updates. It can stand on the runtime's
-   tasks, which already cancel with their owner.
+   tasks, which already cancel with their owner. Keep server data out of
+   `Store`: a cache of its own, passed down with the same `provide` and `of`,
+   holds one signal per key. A store's fields can then be part of a key.
 3. **Local storage.** `shared_preferences`, `path_provider`, secure storage and
    a database are four plugins in Flutter. Incular saves only restoration data
    today. Add a typed `Preferences` value that is a signal, and a
-   keychain-backed `Secrets`.
+   keychain-backed `Secrets`. `Store` covers the state: a `StoreState` that is
+   also `Serialize` and `Deserialize` can load through `Store::new`, and one
+   effect that reads `store.get()` can save it after a change.
 4. **Pixel tests that agree everywhere.** Flutter goldens differ per system, so
    teams run them on one machine in CI. Incular can render offscreen with
    bundled fonts, and accepts a software adapter. Ship `assert_matches_image` with a
    perceptual tolerance, a diff picture and a `cargo incular test --update`.
-5. **Skip unchanged subtrees.** Flutter relies on `const`; Incular has no
-   counterpart, which `INCULAR-GAPS.md` records. Add `Keep::new(inputs, build)`,
-   which keeps the subtree while its inputs compare equal, and a lint in
-   DevTools that names builders rebuilding with equal output.
+5. **Point out needless rebuilds.** `Keep` skips a subtree whose inputs are
+   unchanged, but nothing says where one is missing. Add a lint in DevTools that
+   names builders rebuilding with equal output.
 
 ## Desktop, where Flutter is weakest
 
@@ -70,5 +74,6 @@ is a recommendation: impact first, then how well it fits what exists.
 
 Keep these when working on the list above: chained animation (`animate`),
 responsive values and utility styling, one language for the app and the engine,
-frames that skip unchanged work down to the GPU, native windows of every kind,
-single-instance launch, tray icons and global shortcuts without plugins.
+`Keep` for unchanged subtrees, frames that skip unchanged work down to the GPU,
+native windows of every kind, single-instance launch, tray icons and global
+shortcuts without plugins.
