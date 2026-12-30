@@ -88,12 +88,12 @@ fn main() {
     let wanted = Signal::new(None);
     let asked = wanted.clone();
     let files = TreeController::new(project())
-        .selection(TreeSelection::Multiple)
+        .selection_mode(TreeSelection::Multiple)
         .on_load(move |_, key| {
             asked.set(Some(*key));
         });
     let listing = OnceCell::new();
-    let shelf = TreeController::new([folder(100, "Shelf", [])]).selection(TreeSelection::Multiple);
+    let shelf = TreeController::new([folder(100, "Shelf", [])]).selection_mode(TreeSelection::Multiple);
     let group = TreeDragGroup::new();
     let last = Signal::new(String::from("Nothing yet"));
 

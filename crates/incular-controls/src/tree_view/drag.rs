@@ -8,15 +8,10 @@ use std::{
     time::Duration,
 };
 
-use incular_core::{KeyboardKey, NamedKey, Offset, time::Instant};
+use incular_core::{KeyboardKey, NamedKey, Offset, reactivity::DependencySource, time::Instant};
 use incular_widgets::{DragDropContext, DragTargetMove, Ticker};
 
-use super::{
-    TreeController, TreeMove, TreePlace,
-    controller::Inner,
-    model::{Load, Model},
-    view::View,
-};
+use super::{TreeController, TreeMove, TreePlace, controller::Inner, model::Model, view::View};
 
 /// How long a drag rests on a closed branch before it opens.
 const OPEN_AFTER: Duration = Duration::from_millis(600);
@@ -58,12 +53,15 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeDrag<K, T> {
     /// under another of these are left out, since they move along.
     #[must_use]
     pub fn keys(&self) -> Vec<K> {
+        self.shared_keys().to_vec()
+    }
+
+    fn shared_keys(&self) -> Rc<[K]> {
         if self.tree.id(&self.key) != Some(self.id) {
             // The node went away during the drag.
-            return Vec::new();
+            return Rc::from([]);
         }
-        let ids = self.tree.grabbed(self.id);
-        self.tree.keys(&ids, &self.tree.0.model.borrow())
+        self.tree.grabbed_keys(self.id)
     }
 }
 
@@ -85,6 +83,10 @@ pub(super) enum Mark {
 #[derive(Default)]
 pub(super) struct DragOver {
     pub mark: Cell<Option<(u32, Mark)>>,
+    /// Whether a drop would go into a tree without rows, which has no row to
+    /// mark.
+    pub into_empty: Cell<bool>,
+    pub into_empty_changed: DependencySource,
     pointer: Cell<Offset>,
     /// The width of the tree, for right-to-left indentation.
     pub width: Cell<f32>,
@@ -98,7 +100,7 @@ pub(super) struct DragOver {
 /// A drop that the tree would take.
 struct Drop<K> {
     change: TreeMove<K>,
-    mark: (u32, Mark),
+    mark: Option<(u32, Mark)>,
     /// The branch it would go into.
     inside: Option<u32>,
 }
@@ -128,25 +130,26 @@ where
     }
 
     fn drag_ticker(self: &Rc<Self>, data: &TreeDrag<K, T>) -> Rc<Ticker> {
-        // The ticker lives in the controller, so it holds neither tree.
-        let view = Rc::downgrade(self);
+        // The ticker lives in the controller, so it holds neither tree. It
+        // asks for the view each time, since the view may rebuild.
+        let target = Rc::downgrade(&self.tree.0);
         let (source, id, key) = (Rc::downgrade(&data.tree.0), data.id, data.key.clone());
         Rc::new_cyclic(|ticker: &Weak<Ticker>| {
             let ticker = ticker.clone();
             Ticker::with_frame_time(move |now, _| {
-                let keep = view
+                let view = target
                     .upgrade()
-                    .zip(source.upgrade())
-                    .is_some_and(|(view, source)| {
-                        view.drag_tick(
-                            now,
-                            &TreeDrag {
-                                tree: TreeController(source),
-                                id,
-                                key: key.clone(),
-                            },
-                        )
-                    });
+                    .and_then(|tree| tree.view.borrow().upgrade());
+                let keep = view.zip(source.upgrade()).is_some_and(|(view, source)| {
+                    view.drag_tick(
+                        now,
+                        &TreeDrag {
+                            tree: TreeController(source),
+                            id,
+                            key: key.clone(),
+                        },
+                    )
+                });
                 if !keep && let Some(ticker) = ticker.upgrade() {
                     ticker.stop();
                 }
@@ -222,12 +225,14 @@ where
         if state.resting.get().map(|(id, _)| id) != closed {
             state.resting.set(closed.map(|id| (id, Instant::now())));
         }
-        self.tree.0.set_mark(found.map(|drop| drop.mark));
+        let into_empty = found.as_ref().is_some_and(|drop| drop.mark.is_none());
+        self.tree.0.set_into_empty(into_empty);
+        self.tree.0.set_mark(found.and_then(|drop| drop.mark));
     }
 
     fn find_drop(&self, data: &TreeDrag<K, T>) -> Option<Drop<K>> {
         let inner = &self.tree.0;
-        let keys = data.keys();
+        let keys = data.shared_keys();
         if keys.is_empty() {
             return None;
         }
@@ -246,24 +251,28 @@ where
                 return None;
             }
         }
-        candidates.into_iter().find_map(|(place, mark, inside)| {
-            let change = TreeMove {
-                keys: keys.clone(),
-                place,
-            };
-            self.allows(data, &change).then_some(Drop {
-                change,
-                mark,
-                inside,
-            })
-        })
+        let mut change = TreeMove {
+            keys: keys.to_vec(),
+            place: TreePlace::End,
+        };
+        for (place, mark, inside) in candidates {
+            change.place = place;
+            if self.allows(data, &change) {
+                return Some(Drop {
+                    change,
+                    mark,
+                    inside,
+                });
+            }
+        }
+        None
     }
 
     /// Whether a pointer at `x` is far enough in for a row of this depth.
     fn indented(&self, x: f32, depth: u16) -> bool {
         let width = self.tree.0.drag.width.get();
         let x = if self.tree.0.rtl.get() { width - x } else { x };
-        x >= f32::from(depth) * self.tree.0.indent.get()
+        x >= self.tree.0.indent_of(depth)
     }
 
     fn allows(&self, data: &TreeDrag<K, T>, change: &TreeMove<K>) -> bool {
@@ -289,18 +298,25 @@ where
         let Some(Drop { change, inside, .. }) = found else {
             return;
         };
-        if data.tree != self.tree && !self.take_from(&data.tree, &change) {
+        let inside = inside.map(|id| (id, self.tree.0.model.borrow().slot(id).generation));
+        let same = data.tree == self.tree;
+        let other = (!same).then(|| data.tree.selected().len());
+        let moved = if same {
+            self.tree.move_to(&change.keys, &change.place).is_ok()
+        } else {
+            self.take_from(&data.tree, &change)
+        };
+        if !moved {
             return;
         }
-        self.tree.0.keyboard.set(false);
-        self.tree.0.focus.request_focus();
-        if let Some(id) = inside {
-            self.tree.set_expanded(id, true);
-        }
-        if data.tree == self.tree {
-            self.apply_move(&change);
-        } else {
-            self.after_move(&change);
+        self.focus_by_pointer();
+        self.after_move(&change, inside);
+        if other.is_some_and(|before| before != data.tree.selected().len()) {
+            // Selected nodes left the other tree.
+            let view = data.tree.0.view.borrow().upgrade();
+            if let Some(view) = view {
+                view.report_selection();
+            }
         }
     }
 
@@ -321,22 +337,20 @@ where
         if clash {
             return false;
         }
-        let nodes: Vec<_> = change
-            .keys
-            .iter()
-            .filter_map(|key| source.remove(key).ok())
-            .collect();
-        self.tree.insert_all(nodes, &change.place).is_ok()
+        source
+            .remove_all(&change.keys)
+            .and_then(|nodes| self.tree.insert_all(nodes, &change.place))
+            .is_ok()
     }
 
-    /// Makes a move in the tree and reports it.
-    pub fn apply_move(&self, change: &TreeMove<K>) {
-        if self.tree.move_to(&change.keys, &change.place).is_ok() {
-            self.after_move(change);
+    /// Shows nodes that moved, `inside` a branch or not, and reports the move.
+    fn after_move(&self, change: &TreeMove<K>, inside: Option<(u32, u32)>) {
+        // A folder that was empty can open only now.
+        if let Some((id, generation)) = inside
+            && self.tree.is_live(id, generation)
+        {
+            self.tree.set_expanded(id, true);
         }
-    }
-
-    fn after_move(&self, change: &TreeMove<K>) {
         let ids: Vec<u32> = change
             .keys
             .iter()
@@ -357,7 +371,7 @@ where
     }
 }
 
-type Candidate<K> = (TreePlace<K>, (u32, Mark), Option<u32>);
+type Candidate<K> = (TreePlace<K>, Option<(u32, Mark)>, Option<u32>);
 
 /// The places that a pointer at `row` (with the fraction of the row) may mean,
 /// best first.
@@ -368,26 +382,26 @@ fn candidates<K: Clone + Eq + Hash, T>(
 ) -> Vec<Candidate<K>> {
     let rows = model.rows();
     let Some(&last) = rows.last() else {
-        return Vec::new();
+        return vec![(TreePlace::End, None, None)];
     };
     let index = row.max(0.) as usize;
     let Some(&id) = rows.get(index) else {
-        return vec![(TreePlace::End, (last, Mark::Below(0)), None)];
+        return vec![(TreePlace::End, Some((last, Mark::Below(0))), None)];
     };
     let slot = model.slot(id);
     let key = || slot.key.clone();
     let within = row.max(0.).fract();
     let before = (
         TreePlace::Before(key()),
-        (id, Mark::Above(slot.depth)),
+        Some((id, Mark::Above(slot.depth))),
         None,
     );
-    let inside = (TreePlace::Inside(key()), (id, Mark::Around), Some(id));
+    let inside = (TreePlace::Inside(key()), Some((id, Mark::Around)), Some(id));
     let after = match slot.children.first() {
         // Right below an open branch is above its first child.
         Some(&child) if slot.expanded => (
             TreePlace::Before(model.slot(child).key.clone()),
-            (id, Mark::Below(slot.depth + 1)),
+            Some((id, Mark::Below(slot.depth.saturating_add(1)))),
             None,
         ),
         _ => {
@@ -403,7 +417,7 @@ fn candidates<K: Clone + Eq + Hash, T>(
             let target = model.slot(target);
             (
                 TreePlace::After(target.key.clone()),
-                (id, Mark::Below(target.depth)),
+                Some((id, Mark::Below(target.depth))),
                 None,
             )
         }
@@ -427,8 +441,15 @@ impl<K: Clone + Eq + Hash, T> Inner<K, T> {
         }
     }
 
+    fn set_into_empty(&self, into_empty: bool) {
+        if self.drag.into_empty.replace(into_empty) != into_empty {
+            self.drag.into_empty_changed.notify();
+        }
+    }
+
     fn clear_drag(&self) {
         self.set_mark(None);
+        self.set_into_empty(false);
         self.drag.resting.set(None);
         let ticker = self.drag.ticker.take();
         if let Some(ticker) = ticker {
@@ -480,7 +501,8 @@ where
             ),
             NamedKey::ArrowLeft | NamedKey::ArrowRight if *arrow == forward => {
                 let into = sibling(first, -1);
-                (into.map(|id| TreePlace::Inside(key_of(id))), into)
+                let inside = into.map(|id| (id, model.slot(id).generation));
+                (into.map(|id| TreePlace::Inside(key_of(id))), inside)
             }
             NamedKey::ArrowLeft | NamedKey::ArrowRight => (
                 model.parent(first).map(|id| TreePlace::After(key_of(id))),
@@ -497,14 +519,8 @@ where
         id: active,
         key: change.keys[0].clone(),
     };
-    if view.allows(&data, &change) {
-        view.tree.0.keyboard.set(true);
-        view.apply_move(&change);
-        if let Some(id) = inside
-            && view.tree.0.model.borrow().slot(id).load != Load::Loading
-        {
-            view.tree.set_expanded(id, true);
-        }
+    if view.allows(&data, &change) && view.tree.move_to(&change.keys, &change.place).is_ok() {
+        view.after_move(&change, inside);
     }
     true
 }

@@ -296,13 +296,13 @@ fn arrows_are_mirrored_in_right_to_left_text() {
 
 #[test]
 fn clicks_select_and_modifiers_extend_the_selection() {
-    let tree = files().selection(TreeSelection::Multiple);
+    let tree = files().selection_mode(TreeSelection::Multiple);
     let seen = Rc::new(RefCell::new(Vec::new()));
     let (shown, log) = (tree.clone(), seen.clone());
     let mut ui = Harness::new(move || {
         let log = log.clone();
         TreeView::new(&shown)
-            .on_selection_changed(move |keys| log.borrow_mut().push(keys.to_vec()))
+            .on_selection_change(move |keys| log.borrow_mut().push(keys.to_vec()))
             .into()
     });
 
@@ -342,7 +342,7 @@ fn a_single_selection_ignores_the_modifiers() {
 
 #[test]
 fn a_held_key_reaches_the_click_through_the_runtime() {
-    let tree = files().selection(TreeSelection::Multiple);
+    let tree = files().selection_mode(TreeSelection::Multiple);
     let mut ui = Harness::of(&tree);
     ui.click(1);
     let shift = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Shift), Code::ShiftLeft);
@@ -592,7 +592,7 @@ fn the_pointer_picks_the_level_below_the_end_of_a_branch() {
 
 #[test]
 fn a_selection_moves_together() {
-    let tree = files().selection(TreeSelection::Multiple);
+    let tree = files().selection_mode(TreeSelection::Multiple);
     let (mut ui, _) = movable(&tree);
     tree.select([&"main", &"readme"]);
     ui.frame();
@@ -754,4 +754,363 @@ fn whoever_reads_the_active_row_hears_when_the_tree_moves_it() {
     // Into a closed branch, where the keyboard can't follow.
     tree.move_to(&["docs"], &TreePlace::Inside("src")).unwrap();
     assert_eq!(now_active(&mut ui), Some("src"));
+}
+
+fn lazy_tree(answer: bool) -> Tree {
+    TreeController::new([TreeNode::lazy("lazy", "lazy"), node("a"), node("b")]).on_load(
+        move |tree, key| {
+            if answer {
+                tree.set_children(key, [node("x"), node("y")]).unwrap();
+            }
+        },
+    )
+}
+
+#[test]
+fn nodes_put_into_a_branch_before_it_loads_stay() {
+    // The loader answers later, at once, and with a node that has the key.
+    let tree = lazy_tree(false);
+    tree.expand(&"lazy");
+    tree.move_to(&["a"], &TreePlace::Inside("lazy")).unwrap();
+    tree.set_children(&"lazy", [node("x"), node("y")]).unwrap();
+    assert_eq!(tree.row_keys(), ["lazy", "x", "y", "a", "b"]);
+    // Loaded now, so a new listing replaces what is there.
+    tree.set_children(&"lazy", [node("y")]).unwrap();
+    assert_eq!(tree.row_keys(), ["lazy", "y", "b"]);
+
+    let tree = lazy_tree(true);
+    tree.insert(node("new"), &TreePlace::Inside("lazy")).unwrap();
+    tree.expand(&"lazy");
+    assert_eq!(tree.children(Some(&"lazy")), ["x", "y", "new"]);
+
+    let tree = lazy_tree(false);
+    tree.move_to(&["a"], &TreePlace::Inside("lazy")).unwrap();
+    tree.expand(&"lazy");
+    let loaded = TreeNode::new("a", "loaded");
+    tree.set_children(&"lazy", [node("x"), loaded]).unwrap();
+    assert_eq!(tree.children(Some(&"lazy")), ["x", "a"]);
+    assert_eq!(*tree.value(&"a").unwrap(), "loaded");
+}
+
+#[test]
+fn a_drop_or_key_into_a_lazy_or_empty_folder_shows_the_node() {
+    for answer in [false, true] {
+        let tree = lazy_tree(answer);
+        let (mut ui, moves) = movable(&tree);
+        ui.drag(2, at_row(0, 0.5));
+        ui.mouse(PointerPhase::Up, at_row(0, 0.5));
+        if !answer {
+            tree.set_children(&"lazy", [node("x"), node("y")]).unwrap();
+        }
+        ui.frame();
+        assert_eq!(tree.row_keys(), ["lazy", "x", "y", "b", "a"]);
+        assert_eq!(moves.borrow().len(), 1);
+
+        let tree = lazy_tree(answer);
+        let (mut ui, _) = movable(&tree);
+        tree.focus(&"a");
+        ui.frame();
+        let right = KeyboardKey::Named(NamedKey::ArrowRight);
+        ui.press_with(right, Modifiers::ALT);
+        if !answer {
+            tree.set_children(&"lazy", [node("x"), node("y")]).unwrap();
+        }
+        assert_eq!(tree.row_keys(), ["lazy", "x", "y", "a", "b"]);
+    }
+    let tree = TreeController::new([node("shelf"), node("a")]);
+    let (mut ui, _) = movable(&tree);
+    ui.drag(1, at_row(0, 0.5));
+    ui.mouse(PointerPhase::Up, at_row(0, 0.5));
+    assert_eq!(tree.row_keys(), ["shelf", "a"]);
+    assert_eq!(tree.parent(&"a"), Some("shelf"));
+    assert_eq!(tree.active(), Some("a"));
+}
+
+#[test]
+fn a_new_listing_keeps_the_state_of_what_returns() {
+    let tree = files();
+    tree.expand(&"ui");
+    tree.select(&["button"]);
+    let listing = || {
+        [
+            node("added"),
+            TreeNode::lazy("ui", "ui again"),
+            node("main"),
+        ]
+    };
+    tree.set_children(&"src", listing()).unwrap();
+    assert_eq!(
+        tree.row_keys(),
+        [
+            "src", "added", "ui", "button", "menu", "main", "docs", "readme"
+        ]
+    );
+    assert_eq!(tree.selected(), ["button"]);
+    assert_eq!(tree.active(), Some("button"));
+    assert_eq!(*tree.value(&"ui").unwrap(), "ui again");
+
+    // The menu moved up, the button went away: its neighbor takes over.
+    let ui = node("ui").children([node("menu")]);
+    tree.set_children(&"src", [ui, node("main")]).unwrap();
+    assert_eq!(tree.active(), Some("menu"));
+    assert_eq!(tree.selected(), Vec::<&str>::new());
+    assert!(tree.is_expanded(&"ui"));
+    tree.set_children(&"src", [node("menu"), TreeNode::lazy("ui", "ui")])
+        .unwrap();
+    assert_eq!(tree.parent(&"menu"), Some("src"));
+    assert_eq!(tree.children(Some(&"ui")), Vec::<&str>::new());
+
+    // A whole new tree, and a key that is taken elsewhere.
+    let taken = tree.set_children(&"src", [node("readme")]);
+    assert_eq!(taken, Err(TreeError::DuplicateKey));
+    tree.set_nodes([node("readme"), node("src")]).unwrap();
+    assert_eq!(tree.row_keys(), ["readme", "src"]);
+    assert_eq!(tree.len(), 2);
+    tree.set_nodes([]).unwrap();
+    assert_eq!(tree.active(), None);
+}
+
+#[test]
+fn siblings_sort_by_what_they_hold() {
+    let tree = files();
+    tree.expand(&"ui");
+    tree.sort_children(None, |a, b| a.cmp(b)).unwrap();
+    tree.sort_children(Some(&"src"), |a, b| b.cmp(a)).unwrap();
+    assert_eq!(
+        tree.row_keys(),
+        ["docs", "readme", "src", "ui", "button", "menu", "main"]
+    );
+    let missing = tree.sort_children(Some(&"gone"), |a, b| a.cmp(b));
+    assert_eq!(missing, Err(TreeError::UnknownKey));
+}
+
+#[test]
+fn several_nodes_leave_at_once() {
+    let tree = files();
+    tree.expand(&"ui");
+    tree.focus(&"button");
+    let gone = tree.remove_all(&["menu", "readme", "ui"]).unwrap();
+    let keys: Vec<_> = gone.iter().map(|node| *node.key()).collect();
+    assert_eq!(keys, ["ui", "readme"]);
+    assert_eq!(gone[0].child_nodes().len(), 2);
+    assert_eq!(tree.row_keys(), ["src", "main", "docs"]);
+    assert_eq!(tree.active(), Some("main"));
+}
+
+#[test]
+fn a_callback_may_replace_the_nodes_it_hears_about() {
+    let activated = Rc::new(RefCell::new(Vec::new()));
+    let tree = TreeController::new([node("a"), node("b"), node("c")]);
+    let (shown, log) = (tree.clone(), activated.clone());
+    let mut ui = Harness::new(move || {
+        let (edited, log) = (shown.clone(), log.clone());
+        TreeView::new(&shown)
+            .on_selection_change(move |keys| {
+                if let Some(key) = keys.first() {
+                    edited.remove(key).unwrap();
+                    edited.insert(node("new"), &TreePlace::End).ok();
+                }
+            })
+            .on_activate(move |key| log.borrow_mut().push(*key))
+            .into()
+    });
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        ui.pointer(
+            PointerDeviceKind::Touch,
+            phase,
+            at_row(0, 0.5),
+            Modifiers::empty(),
+        );
+    }
+    assert_eq!(tree.row_keys(), ["b", "c", "new"]);
+    let item = ui.items()[0].id;
+    let _ = ui
+        .runtime
+        .dispatch_semantic_action(item, SemanticAction::Activate);
+    ui.frame();
+    assert!(!tree.contains(&"b"));
+    assert!(activated.borrow().is_empty(), "the row was gone by then");
+
+    // The branch goes away while a move into it is reported.
+    let tree = files();
+    let (shown, edited) = (tree.clone(), tree.clone());
+    let mut ui = Harness::new(move || {
+        let edited = edited.clone();
+        TreeView::new(&shown)
+            .on_move(move |_| {
+                edited.remove(&"docs").unwrap();
+            })
+            .into()
+    });
+    tree.focus(&"readme");
+    ui.frame();
+    let right = KeyboardKey::Named(NamedKey::ArrowRight);
+    ui.press_with(right, Modifiers::ALT);
+    assert_eq!(tree.row_keys(), ["src", "main", "ui"]);
+}
+
+#[test]
+fn an_empty_tree_takes_a_drop_and_the_other_one_reports_its_selection() {
+    let (left, right) = (files(), Tree::new([]));
+    left.select(&["readme"]);
+    let group = TreeDragGroup::new();
+    let reported = Rc::new(RefCell::new(None));
+    let (a, b, log) = (left.clone(), right.clone(), reported.clone());
+    let mut ui = Harness::new(move || {
+        let log = log.clone();
+        let source = TreeView::new(&a)
+            .drag_group(&group)
+            .on_selection_change(move |keys| {
+                log.replace(Some(keys.to_vec()));
+            });
+        incular_widgets::Column::new([
+            Widget::from(incular_widgets::SizedBox::new().height(140.).child(source)),
+            incular_widgets::Expanded::new(TreeView::new(&b).drag_group(&group)).into(),
+        ])
+        .into()
+    });
+    ui.drag(4, Offset::new(120., 200.));
+    ui.mouse(PointerPhase::Up, Offset::new(120., 200.));
+    assert_eq!(right.row_keys(), ["readme"]);
+    assert_eq!(*reported.borrow(), Some(Vec::new()));
+}
+
+#[test]
+fn a_reader_of_a_value_hears_when_it_changes() {
+    let tree = files();
+    let seen = Rc::new(RefCell::new(None));
+    let (shown, log) = (tree.clone(), seen.clone());
+    let mut ui = Harness::new(move || {
+        let (tree, log) = (shown.clone(), log.clone());
+        incular_widgets::Builder::new(move |_| {
+            log.replace(tree.value(&"main").map(|value| *value));
+            incular_widgets::SizedBox::shrink().into()
+        })
+        .into()
+    });
+    tree.set_value(&"main", "renamed").unwrap();
+    ui.frame();
+    assert_eq!(*seen.borrow(), Some("renamed"));
+}
+
+#[test]
+fn a_text_field_in_a_row_keeps_its_keys() {
+    let tree = files();
+    let shown = tree.clone();
+    let field = incular_widgets::FocusNode::new();
+    let node = field.clone();
+    let mut ui = Harness::new(move || {
+        let node = node.clone();
+        TreeView::new(&shown)
+            .row(move |row| {
+                if row.key == "main" {
+                    incular_widgets::Focus::new(Text::new("editing"))
+                        .node(node.clone())
+                        .into()
+                } else {
+                    Text::new(row.key).into()
+                }
+            })
+            .into()
+    });
+    tree.select(&["main"]);
+    field.request_focus();
+    ui.frame();
+    ui.type_text("r");
+    ui.press(NamedKey::ArrowDown);
+    ui.press(NamedKey::Home);
+    assert_eq!(tree.active(), Some("main"));
+    assert_eq!(tree.selected(), ["main"]);
+    tree.focus(&"main");
+    ui.frame();
+    ui.type_text("r");
+    assert_eq!(tree.active(), Some("readme"));
+}
+
+#[test]
+fn a_range_starts_where_the_keyboard_was() {
+    let tree = files().selection_mode(TreeSelection::Multiple);
+    let mut ui = Harness::of(&tree);
+    tree.focus(&"src");
+    ui.frame();
+    ui.press_with(
+        KeyboardKey::Named(NamedKey::ArrowDown),
+        Modifiers::SHIFT,
+    );
+    assert_eq!(tree.selected(), ["src", "main"]);
+    tree.toggle_selected(&"readme");
+    tree.toggle_selected(&"src");
+    assert_eq!(tree.selected(), ["main", "readme"]);
+    let single = files();
+    single.toggle_selected(&"src");
+    single.toggle_selected(&"docs");
+    assert_eq!(single.selected(), ["docs"]);
+}
+
+#[test]
+fn opening_everything_leaves_a_loading_branch_open() {
+    let tree = lazy_tree(false);
+    tree.expand(&"lazy");
+    tree.expand_all();
+    tree.set_children(&"lazy", [node("x")]).unwrap();
+    assert_eq!(tree.row_keys(), ["lazy", "x", "a", "b"]);
+}
+
+#[test]
+fn a_tree_may_be_deeper_than_the_stack_and_large_edits_stay_fast() {
+    let mut deep = TreeNode::new(0, 0);
+    for level in 1..100_000 {
+        deep = TreeNode::new(level, level).children([deep]);
+    }
+    let tree = TreeController::new([deep]);
+    let listing = |tree: &TreeController<i32, i32>| tree.remove(&99_999).unwrap();
+    let deep = listing(&tree);
+    tree.insert(deep, &TreePlace::End).unwrap();
+    tree.set_nodes([]).unwrap();
+    assert!(tree.is_empty());
+
+    // These took minutes when each node renumbered all rows.
+    let count = 50_000;
+    let rows = || (1..=count).map(|key| TreeNode::new(key, key));
+    let tree = TreeController::new([
+        TreeNode::new(0, 0).expanded(true).children(rows()),
+        TreeNode::new(-1, 0),
+    ]);
+    let keys: Vec<i32> = (1..=count).collect();
+    let start = std::time::Instant::now();
+    tree.set_children(&0, rows()).unwrap();
+    tree.move_to(&keys, &TreePlace::Inside(-1)).unwrap();
+    tree.remove_all(&keys).unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(tree.row_keys(), [0, -1]);
+}
+
+#[test]
+fn deep_rows_keep_room_for_their_text() {
+    let mut deep = node("leaf");
+    for name in [
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
+    ] {
+        deep = node(name).expanded(true).children([deep]);
+    }
+    let tree = TreeController::new([deep]);
+    let widths = Rc::new(RefCell::new(Vec::new()));
+    let (shown, log) = (tree.clone(), widths.clone());
+    let mut ui = Harness::new(move || {
+        let log = log.clone();
+        TreeView::new(&shown)
+            .row_height(10.)
+            .row(move |_| {
+                let log = log.clone();
+                incular_widgets::LayoutBuilder::new(move |_, constraints| {
+                    log.borrow_mut().push(constraints.max_width());
+                    incular_widgets::SizedBox::shrink().into()
+                })
+                .into()
+            })
+            .into()
+    });
+    ui.frame();
+    let least = widths.borrow().iter().copied().fold(f32::MAX, f32::min);
+    assert!(least > 70., "{least}");
 }

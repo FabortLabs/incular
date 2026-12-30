@@ -21,7 +21,7 @@ fn main() {
         ]),
         TreeNode::new("Cargo.toml", "Cargo.toml"),
     ])
-    .selection(TreeSelection::Multiple);
+    .selection_mode(TreeSelection::Multiple);
     let app = Application::new(move |_cx| {
         Directionality::new(
             TextDirection::Ltr,
@@ -45,7 +45,7 @@ elsewhere. The tree scrolls, so give it a bounded height.
 | --- | --- | --- |
 | `row` | The label | Builds what a row shows, from a `TreeRow` |
 | `on_activate` | — | Double click, Enter, or a tap on a touch screen |
-| `on_selection_changed` | — | The keys the user selected |
+| `on_selection_change` | — | The keys the user selected |
 | `reorderable` | Off | Lets the user move nodes |
 | `can_drop` | Anywhere | Decides about each `TreeMove`; turns moving on |
 | `on_move` | — | Reports a finished `TreeMove`; turns moving on |

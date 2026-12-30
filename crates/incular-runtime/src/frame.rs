@@ -1060,6 +1060,8 @@ impl Runtime {
                 | WindowLifecycle::Closed
         ) {
             self.retire_focused_password_echo();
+            // Keys let go of in another window are not reported here.
+            self.keyboard_modifiers = incular_core::Modifiers::empty();
         }
         if matches!(
             lifecycle,

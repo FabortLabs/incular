@@ -87,11 +87,7 @@ where
     let content = ExcludeSemantics::new(content);
     let focused = inner.focused.get();
     let mut line = Row::new([
-        SizedBox::from_size(Size::new(
-            MARGIN * 2. + f32::from(chain) * theme.tree.indent,
-            0.,
-        ))
-        .into(),
+        SizedBox::from_size(Size::new(MARGIN * 2. + inner.indent_of(chain), 0.)).into(),
         arrow(view, id, generation, &row, &theme),
         SizedBox::from_size(Size::new(theme.tree.gap, 0.)).into(),
         Expanded::new(DefaultTextStyle::new(
@@ -114,6 +110,7 @@ where
         },
         guides: chain,
         indent: theme.tree.indent,
+        max_indent: inner.max_indent.get(),
         arrow: theme.tree.arrow_size,
         radius: theme.tree.radius,
         guide_color: theme.colors.border,
@@ -180,8 +177,7 @@ where
     .exclude_from_semantics(true)
     .on_tap(move || {
         if view.is_live(id, generation) {
-            view.tree.0.keyboard.set(false);
-            view.tree.0.focus.request_focus();
+            view.focus_by_pointer();
             view.tree.toggle_id(id);
         }
     })
@@ -199,7 +195,7 @@ where
         .exclude_from_semantics(true)
         .on_tap(move || {
             if tapped.is_live(id, generation) {
-                tapped.tapped(id);
+                tapped.tapped(id, generation);
             }
         });
     let child = Listener::new(child).on_pointer_down(move |event| {
@@ -302,7 +298,9 @@ where
         .on_tap(move || {
             if tapped.is_live(id, generation) {
                 tapped.pick(id, Pick::Only);
-                tapped.activate_by_reader(id);
+                if tapped.is_live(id, generation) {
+                    tapped.activate_by_reader(id);
+                }
             }
         })
         .on_focus(move || {
@@ -335,15 +333,13 @@ where
 {
     /// Whether a callback still speaks of the node it was made for.
     fn is_live(&self, id: u32, generation: u32) -> bool {
-        let model = self.tree.0.model.borrow();
-        model.row(id).is_some() && model.get(id).is_some_and(|s| s.generation == generation)
+        self.tree.is_live(id, generation) && self.tree.0.model.borrow().row(id).is_some()
     }
 
-    fn tapped(&self, id: u32) {
+    fn tapped(&self, id: u32, generation: u32) {
         let inner = &self.tree.0;
         let (modifiers, kind) = inner.press.get();
-        inner.keyboard.set(false);
-        inner.focus.request_focus();
+        self.focus_by_pointer();
         let add = modifiers.intersects(Modifiers::CONTROL | Modifiers::META);
         let range = modifiers.contains(Modifiers::SHIFT);
         self.pick(
@@ -365,7 +361,9 @@ where
         inner.clicked.set((!second).then_some((id, now)));
         if second || kind == PointerDeviceKind::Touch {
             inner.clicked.set(None);
-            self.activate(id);
+            if self.is_live(id, generation) {
+                self.activate(id);
+            }
         }
     }
 
@@ -385,6 +383,7 @@ struct RowMarks {
     fill: Color,
     guides: u16,
     indent: f32,
+    max_indent: f32,
     arrow: f32,
     radius: f32,
     guide_color: Color,
@@ -398,7 +397,7 @@ struct RowMarks {
 impl RowMarks {
     /// Where the content of a row of this depth starts, from the near edge.
     fn start(&self, depth: u16) -> f32 {
-        MARGIN * 2. + f32::from(depth) * self.indent
+        MARGIN * 2. + (f32::from(depth) * self.indent).min(self.max_indent)
     }
 }
 
@@ -427,7 +426,7 @@ impl CustomPainter for RowMarks {
             canvas.rrect(inset(0.), self.fill);
         }
         // The guides run under the arrows of the rows above.
-        let shown = (size.width / self.indent.max(1.)) as u16;
+        let shown = (self.max_indent.min(size.width) / self.indent.max(1.)) as u16;
         for depth in 0..self.guides.min(shown) {
             let x = (self.start(depth) + self.arrow / 2. + 2.).round();
             let line = Rect::from_origin_size(Offset::new(x, 0.), Size::new(1., size.height));
