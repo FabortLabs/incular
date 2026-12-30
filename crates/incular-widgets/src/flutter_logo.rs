@@ -338,6 +338,7 @@ pub(crate) fn paint_mark(canvas: &mut Canvas, rect: Rect) {
 }
 
 impl From<FlutterLogo> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FlutterLogo) -> Self {
         Builder::new(move |context| {
             let size = value

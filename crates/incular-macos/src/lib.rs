@@ -5,7 +5,15 @@ mod activation;
 #[cfg(target_os = "macos")]
 mod application_shell;
 #[cfg(target_os = "macos")]
+mod background;
+#[cfg(target_os = "macos")]
+mod clipboard;
+#[cfg(target_os = "macos")]
 mod environment;
+#[cfg(target_os = "macos")]
+mod inserted_text;
+#[cfg(target_os = "macos")]
+mod links;
 #[cfg(target_os = "macos")]
 pub mod native_views;
 #[cfg(target_os = "macos")]
@@ -16,6 +24,8 @@ mod permissions;
 mod platform_menus;
 #[cfg(target_os = "macos")]
 mod termination;
+#[cfg(target_os = "macos")]
+mod text_input;
 
 pub use incular_desktop::RunError;
 
@@ -72,6 +82,26 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn window_destroyed(&self, window: &winit::window::Window) {
         self.native_views.window_destroyed(window);
+        text_input::window_destroyed(window);
+    }
+
+    /// Winit applies every command; this only learns where text can go.
+    fn apply_text_input_command(
+        &self,
+        window: &winit::window::Window,
+        command: &incular_platform::TextInputCommand,
+    ) -> bool {
+        if matches!(
+            command,
+            incular_platform::TextInputCommand::SetClient { .. }
+        ) {
+            text_input::observe(window);
+        }
+        false
+    }
+
+    fn take_text_input_events(&self) -> Vec<(winit::window::WindowId, incular_core::InputEvent)> {
+        text_input::take_events()
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
@@ -95,6 +125,7 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) {
         termination::install(wake.clone());
+        text_input::start_watch(wake.clone());
         self.environment.start_watch(wake);
     }
 
@@ -103,8 +134,24 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         incular_host::install_media_player(move || dispatcher.dispatch(|_| ()));
     }
 
+    fn install_clipboard(&self) {
+        clipboard::install();
+    }
+
     fn install_permissions(&self) {
         incular_host::install_permissions(permissions::open_settings);
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
+    }
+
+    fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
+        incular_host::install_notifications();
+    }
+
+    fn install_background(&self, id: Option<&str>) {
+        background::install(id);
     }
 
     fn take_exit_request(&self, ask: bool) -> bool {
@@ -148,15 +195,15 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         let native = appkit_window(window)?;
         let view = native.contentView()?;
         let point = native.mouseLocationOutsideOfEventStream();
+        // Winit's view is flipped, so this counts from the top already.
         let local = view.convertPoint_fromView(point, None);
-        let bounds = view.bounds();
         let scale = window.scale_factor();
         if !scale.is_finite() || scale <= 0.0 {
             return None;
         }
         Some(winit::dpi::PhysicalPosition::new(
             local.x * scale,
-            (bounds.size.height - local.y) * scale,
+            local.y * scale,
         ))
     }
 
@@ -409,18 +456,15 @@ impl incular_desktop::DesktopApplicationShellServices for MacosDesktopPlatformSe
     fn start_application_shell_watch(
         &self,
         deliver: std::sync::Arc<dyn Fn(incular_runtime::NativeApplicationShellEvent) + Send + Sync>,
-        complete: std::sync::Arc<
-            dyn Fn(incular_runtime::NativeApplicationShellCompletion) + Send + Sync,
-        >,
     ) {
-        self.application_shell.start_watch(deliver, complete);
+        self.application_shell.start_watch(deliver);
     }
     fn apply_application_shell_request(
         &self,
         system: incular_platform::NativeWindowSystem,
         request: incular_runtime::NativeApplicationShellRequest,
         target_window: Option<&winit::window::Window>,
-    ) -> incular_runtime::NativeApplicationShellApplyResult {
+    ) -> Result<(), incular_platform::ApplicationShellError> {
         self.application_shell.apply(system, request, target_window)
     }
 }

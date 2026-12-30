@@ -1,0 +1,59 @@
+---
+title: Layout errors
+description: Read a layout error, which names the widget, its source line, its limits and the fix.
+icon: Bug
+---
+
+Parents pass limits down and children pick a size inside them. When that cannot
+work, Incular says which widget failed, where your code wrote it, what it was
+given and what to change:
+
+```text
+ListView at src/main.rs:12:18: it fills its height, but the height is unlimited
+  received: width 0 to 400, height 0 to unlimited
+  unlimited by: Column at src/main.rs:10:5
+  fix: wrap the ListView in Expanded to fill the rest of the Column, or set shrink_wrap(true) on the ListView if it is short
+```
+
+- **First line:** the widget, its file, line and column, and the problem. A
+  widget that framework code made is placed by the closest one you wrote:
+  `Text in Button at src/main.rs:30:9`.
+- **received:** the limits its parent passed down.
+- **unlimited by:** the widget that removed the limit, which is often where the
+  fix belongs.
+- **fix:** what to change.
+
+## Content that does not fit
+
+A `Row`, `Column` or `Flex` whose children are too large still draws. Debug
+builds mark the edge with stripes and report it once:
+
+```text
+Row at src/main.rs:33:7 overflowed by 128 pixels on the right.
+  received: width 100, height 0 to 300
+  limited by: SizedBox at src/main.rs:32:23
+  largest child: children[1] (Text at src/main.rs:35:14), width 208.5
+  fix: wrap children[1] in Expanded so its text wraps, or replace the Row with Wrap to continue on a new line
+```
+
+`limited by` appears when one widget took much of the space away.
+
+## Common fixes
+
+| Problem | Fix |
+| --- | --- |
+| A list in a `Column` | Wrap the list in [`Expanded`](/docs/api/layout-widgets/expanded) |
+| A list in another scroll view | Use one [`CustomScrollView`](/docs/api/navigation/custom-scroll-view) |
+| `Expanded` inside a scroll view | Remove it, or give the `Column` a height with [`SizedBox`](/docs/api/layout-widgets/sized-box) |
+| Text too long for a `Row` | Wrap the text in [`Expanded`](/docs/api/layout-widgets/expanded) |
+| `Expanded` outside a `Row`, `Column` or `Flex` | Make one of them its direct parent |
+
+## Release builds
+
+Source lines and most of these checks exist in debug builds only, so they cost a
+release build nothing. A release build gives such content a fallback size and
+says nothing, and does not report overflow. The few errors it still has, such as
+an `AspectRatio` without any limit, name the widget without a line.
+
+Related: [`ErrorWidget`](/docs/api/layout-widgets/error-widget),
+[`ConstrainedBox`](/docs/api/layout-widgets/constrained-box).

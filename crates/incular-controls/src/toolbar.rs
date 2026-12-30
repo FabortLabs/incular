@@ -27,6 +27,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let child = value
             .child
@@ -48,6 +49,7 @@ macro_rules! toolbar_part {
             }
         }
         impl From<$name> for Widget {
+            #[cfg_attr(debug_assertions, track_caller)]
             fn from(value: $name) -> Self {
                 value.child
             }

@@ -43,6 +43,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         let child = value
             .child
@@ -70,6 +71,7 @@ impl Trigger {
     }
 }
 impl From<Trigger> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Trigger) -> Self {
         value.child
     }
@@ -100,6 +102,7 @@ impl Portal {
     }
 }
 impl From<Portal> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Portal) -> Self {
         let mut portal = OverlayPortal::new(value.child).open(value.open);
         if let Some(overlay) = value.overlay {
@@ -158,6 +161,7 @@ impl Positioner {
     }
 }
 impl From<Positioner> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Positioner) -> Self {
         let mut positioner = AnchoredPositioner::new(value.child)
             .side(value.side)
@@ -182,6 +186,7 @@ impl Popup {
     }
 }
 impl From<Popup> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Popup) -> Self {
         value.child
     }
@@ -208,6 +213,7 @@ impl Default for Arrow {
     }
 }
 impl From<Arrow> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Arrow) -> Self {
         value
             .child
@@ -232,6 +238,7 @@ impl Title {
     }
 }
 impl From<Title> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Title) -> Self {
         value.child
     }
@@ -254,6 +261,7 @@ impl Description {
     }
 }
 impl From<Description> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Description) -> Self {
         value.child
     }
@@ -274,6 +282,7 @@ impl Close {
     }
 }
 impl From<Close> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Close) -> Self {
         value.child
     }
