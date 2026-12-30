@@ -429,11 +429,8 @@ impl Runtime {
             },
             Some(share),
         );
-        if let Some(share) = items
-            .iter_mut()
-            .find(|item| item.button_type() == ContextMenuButtonType::Share)
-        {
-            share.label = Some(self.adaptive_text_menu_label(label, ContextMenuButtonType::Share));
+        for item in &mut items {
+            item.label = self.tree.context_menu_label_at(label, item.button_type());
         }
         if !self.process_text_actions.is_empty()
             && !cfg!(target_arch = "wasm32")
@@ -730,14 +727,8 @@ impl Runtime {
     }
 
     fn adaptive_text_menu_label(&self, field: ElementId, kind: ContextMenuButtonType) -> String {
-        let key = match kind {
-            ContextMenuButtonType::LookUp => "widgets.look_up_button_label",
-            ContextMenuButtonType::SearchWeb => "widgets.search_web_button_label",
-            ContextMenuButtonType::Share => "widgets.share_button_label",
-            _ => unreachable!("only adaptive menu buttons use these labels"),
-        };
         self.tree
-            .localized_text_at(field, key)
+            .context_menu_label_at(field, kind)
             .or_else(|| kind.default_label().map(str::to_owned))
             .unwrap_or_default()
     }
@@ -806,11 +797,13 @@ impl Runtime {
                         return Some(item.label(self.adaptive_text_menu_label(field, button_type)));
                     }
                 };
-                Some(ContextMenuButtonItem::new(button_type, move || {
+                let mut item = ContextMenuButtonItem::new(button_type, move || {
                     dispatcher.dispatch(move |runtime: &mut Runtime| {
                         runtime.run_text_menu_intent(field, intent);
                     });
-                }))
+                });
+                item.label = self.tree.context_menu_label_at(field, button_type);
+                Some(item)
             })
             .collect();
         if !self.process_text_actions.is_empty()
