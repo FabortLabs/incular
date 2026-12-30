@@ -104,6 +104,7 @@ plans and audits are input, not authority.
 - `incular-platform`: Portable native IDs, events, capabilities, commands, metrics and errors.
 - `incular-rendering`: Renderer-neutral commands, paths, canvas and retained compositor layers.
 - `incular-runtime`: Application lifecycle, scheduling, reactive dispatch, tasks and frame coordination.
+- `incular-screen-capture`: Captures the screen, as frames or a screenshot.
 - `incular-scroll`: Scroll controllers, physics, metrics, extent indexing and geometry.
 - `incular-segmenter`: ICU word and line segmenters with compressed dictionaries unpacked on first use.
 - `incular-semantics`: Platform-neutral semantic nodes, roles, labels, state and actions.

@@ -2272,6 +2272,7 @@ dependencies = [
  "incular-platform",
  "incular-rendering",
  "incular-runtime",
+ "incular-screen-capture",
  "incular-scroll",
  "incular-semantics",
  "incular-text",
@@ -3072,6 +3073,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-screen-capture"
+version = "0.1.6"
+dependencies = [
+ "image",
+ "incular-image",
+ "incular-platform",
+ "incular-video",
+ "js-sys",
+ "tokio",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "incular-scroll"
 version = "0.1.6"
 dependencies = [
@@ -3204,6 +3221,7 @@ dependencies = [
  "incular-platform",
  "incular-rendering",
  "incular-runtime",
+ "incular-screen-capture",
  "incular-scroll",
  "incular-segmenter",
  "incular-semantics",

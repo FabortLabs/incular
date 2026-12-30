@@ -22,6 +22,9 @@ pub enum Permission {
     Location,
     /// Showing notifications.
     Notifications,
+    /// Capturing a display that the app names, on macOS. The system's own
+    /// dialog for choosing a screen needs no permission, on any system.
+    ScreenCapture,
 }
 
 impl fmt::Display for Permission {
@@ -31,6 +34,7 @@ impl fmt::Display for Permission {
             Self::Microphone => "microphone",
             Self::Location => "location",
             Self::Notifications => "notifications",
+            Self::ScreenCapture => "screen capture",
         })
     }
 }

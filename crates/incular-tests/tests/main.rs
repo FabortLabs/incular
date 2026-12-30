@@ -69,6 +69,8 @@ mod incular_platform;
 mod incular_rendering;
 #[path = "../../incular-runtime/tests/mod.rs"]
 mod incular_runtime;
+#[path = "../../incular-screen-capture/tests/mod.rs"]
+mod incular_screen_capture;
 #[path = "../../incular-scroll/tests/mod.rs"]
 mod incular_scroll;
 #[path = "../../incular-segmenter/tests/mod.rs"]

@@ -106,6 +106,9 @@ video = ["dep:incular-video"]
 # wants the permission in the manifest for it, and iOS and macOS a reason in
 # `Info.plist`; `[permissions]` in Incular.toml writes both.
 camera = ["video", "permission-camera", "dep:incular-camera"]
+# Captures the screen and takes screenshots (`incular::screen_capture`), as
+# frames that `video` shows.
+screen-capture = ["video", "dep:incular-screen-capture"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
@@ -134,6 +137,7 @@ incular-rendering = { workspace = true }
 incular-camera = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
+incular-screen-capture = { workspace = true, optional = true }
 incular-text = { workspace = true }
 incular-video = { workspace = true, optional = true }
 incular-wgpu = { workspace = true, optional = true }
