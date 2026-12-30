@@ -40,9 +40,9 @@ cp -r <checkout>/benchmarks/tokens . && node tokens/count.mjs
 | --- | ---: |
 | `AGENTS.md` of a new app | 835 |
 | `cargo incular api` | 1,719 |
-| `llms.txt`, the list of pages | about 5,500 |
+| `llms.txt`, the list of pages | 5,854 |
 | A documentation page, median | 542 |
-| All 203 pages | 130,497 |
+| All 204 pages, as served | 117,324 |
 
 `cargo incular api` answers what took `llms.txt` and three to six pages before.
 Keep it under 2,000 tokens.
