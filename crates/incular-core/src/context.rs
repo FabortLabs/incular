@@ -1725,6 +1725,18 @@ pub fn active_build() -> Option<(ConsumerId, Option<Rc<dyn Any>>)> {
         .flatten()
 }
 
+/// Whether the build running on this thread has read `source` so far, not only
+/// the build before it.
+#[doc(hidden)]
+#[must_use]
+pub fn active_build_reads(source: &DependencySource) -> bool {
+    with_active_scope(|scope| {
+        let address = source.address();
+        scope.tracker.observes_source(scope.consumer, address)
+    })
+    .unwrap_or(false)
+}
+
 fn with_active_scope<R>(callback: impl FnOnce(&ActiveScope) -> R) -> Option<R> {
     ACTIVE_SCOPES.with(|scopes| scopes.borrow().last().map(callback))
 }

@@ -201,14 +201,26 @@ runtime if the data is missing, invalidated, or stale and new to that builder.
 Loads belong to the cache, not to a window or builder. A value that compares
 equal to the one before notifies nobody.
 
-A handle can also change data. An optimistic change is kept as a function until
-its save ends, and the shown value is the server's with those functions applied,
-so a refused change can be taken back without touching the others. No full load
-starts meanwhile.
+Only a load that succeeds, or `set`, makes data fresh. A failure is tried again
+by the next builder that starts to watch, by `load` and on `Resumed`, but not by
+a rebuild, nor within `retry_delay` of the failure, so that a view of the error
+cannot cause endless loads. `QueryCache::clear` loads nothing itself: it
+invalidates the watching builders, which load with the loaders of their next
+build. The data `keep_previous` shows belongs to the handle, never to the shared
+value.
 
-`Application::handle_app_lifecycle` reloads stale watched data on `Resumed`.
-There are no timers: data that nobody uses is dropped when a new key is added or
-the application resumes, once `keep_for` has passed.
+A handle can also change data. An optimistic change is kept as a function until
+it and all older changes are saved, and the shown value is the server's with
+those functions applied in order, so a refused change can be taken back without
+touching the others. Loaded data is not loaded again meanwhile.
+
+A paged query loads either the whole list or one more page. A page that was
+asked for during a load of the list, or cancelled by one, follows it. A page
+that failed waits for `retry` or a load of the list.
+
+`Application::handle_app_lifecycle` reloads stale or failed watched data on
+`Resumed`. There are no timers: data that nobody uses is dropped when a new key
+is added or the application resumes, once `keep_for` has passed.
 
 ## Derived values and asynchronous reactive work
 
