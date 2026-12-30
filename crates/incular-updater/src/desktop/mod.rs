@@ -13,12 +13,8 @@ mod unix;
 #[cfg_attr(target_os = "macos", path = "bundle.rs")]
 #[cfg_attr(target_os = "windows", path = "msix.rs")]
 mod place;
-// Its archives and signatures are checked where the tests run.
-#[cfg(all(test, target_os = "linux"))]
-#[allow(dead_code, reason = "the rest runs on macOS only")]
-mod bundle;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 #[path = "../../tests/unit/mod.rs"]
 mod tests;
 

@@ -1,11 +1,15 @@
 //! What goes on between the web and the disk, without either.
 
-use super::{
-    bundle::{self, designated, extract},
-    download, newest,
-    place::Place as AppImage,
-};
+#![cfg(target_os = "linux")]
+
+/// macOS' half, whose archives and signatures are checked here too.
+#[allow(dead_code, reason = "the rest runs on macOS only")]
+#[path = "../../src/desktop/bundle.rs"]
+mod bundle;
+
+use super::{download, install_error, newest, place::Place as AppImage, state, unix};
 use crate::UpdateError;
+use bundle::{designated, extract};
 use flate2::{Compression, write::GzEncoder};
 use incular_package::{Artifact, Feed, PackageFormat, PackageInfo, Release, Version, artifact_key};
 use std::{
