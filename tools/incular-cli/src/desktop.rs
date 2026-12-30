@@ -26,7 +26,7 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     if bundled {
         features.extend(project.permission_features());
     }
-    let mut command = project.cargo("build");
+    let mut command = cargo(project, "build");
     command.args(profile.cargo_args());
     add_features(&mut command, &features);
     process::run(&mut command)?;
@@ -140,7 +140,7 @@ pub fn run(
                 .current_dir(&project.dir),
         );
     }
-    let mut command = project.cargo("run");
+    let mut command = cargo(project, "run");
     command.args(profile.cargo_args());
     add_features(&mut command, features.unwrap_or_default());
     if !app_args.is_empty() {
@@ -168,6 +168,27 @@ pub fn hot_run(project: &Project, features: Option<&[String]>, app_args: &[Strin
         features.unwrap_or_default(),
         app_args,
     )?)
+}
+
+fn cargo(project: &Project, subcommand: &str) -> Command {
+    let mut command = project.cargo(subcommand);
+    declare_links(&mut command, &project.config);
+    command
+}
+
+/// Windows and Linux hand a link over as an argument, so `incular` has to know
+/// the app's schemes. It reads them while it is compiled.
+fn declare_links(command: &mut Command, config: &AppConfig) {
+    if let Some(links) = links_variable(config) {
+        command.env("INCULAR_LINKS", links);
+    }
+}
+
+/// The app's id and its schemes, as `incular::links::DeclaredLinks` reads them.
+#[must_use]
+pub fn links_variable(config: &AppConfig) -> Option<String> {
+    let schemes = &config.links.schemes;
+    (!schemes.is_empty()).then(|| format!("{} {}", config.id, schemes.join(" ")))
 }
 
 fn add_features(command: &mut Command, features: &[String]) {
@@ -223,6 +244,7 @@ pub fn serve_command(
         ])
         .args(project.target.cargo_args())
         .current_dir(&project.dir);
+    declare_links(&mut command, &project.config);
     add_features(&mut command, &features);
     if !app_args.is_empty() {
         command.arg("--args").arg(app_args.join(" "));

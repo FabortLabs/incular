@@ -11,7 +11,7 @@ use syn::{DeriveInput, parse_macro_input};
 /// For a struct `Cart` it generates `CartSignals`, which has the same fields
 /// with the same visibility and documentation, each a `Signal` of its type.
 /// `Store<Cart>` dereferences to it. Every field needs `Clone`, `PartialEq`
-/// and no borrowed data.
+/// and no borrowed data. Another `Store` can be a field, a `Signal` cannot.
 ///
 /// ```ignore
 /// #[derive(Store)]

@@ -6,13 +6,11 @@
 //! Each permission is therefore a Cargo feature, and its text is looked up
 //! first.
 
-use block2::RcBlock;
 use incular_platform::{
-    device::{DeviceError, DeviceReply},
+    device::{DeviceError, DeviceReply, post_to_ui_thread},
     permissions::{Permission, PermissionRequest, PermissionStatus, install_host},
 };
-use objc2_foundation::{NSBundle, NSOperationQueue, NSString};
-use std::cell::Cell;
+use objc2_foundation::{NSBundle, NSString};
 
 type Reply = DeviceReply<PermissionStatus>;
 
@@ -31,28 +29,24 @@ const DENIED: PermissionStatus = PermissionStatus::Denied {
 /// `open_settings` also runs.
 pub fn install_permissions(open_settings: fn(Permission, DeviceReply<()>)) {
     install_host(move |request| {
-        let request = Cell::new(Some(request));
-        let block = RcBlock::new(move || match request.take() {
-            Some(PermissionRequest::Status { permission, reply }) => {
-                answer(permission, reply, false);
-            }
-            Some(PermissionRequest::Prompt { permission, reply }) => {
-                answer(permission, reply, true);
-            }
-            Some(PermissionRequest::OpenSettings { permission, reply }) => {
+        post_to_ui_thread(move || match request {
+            PermissionRequest::Status { permission, reply } => answer(permission, reply, false),
+            PermissionRequest::Prompt { permission, reply } => answer(permission, reply, true),
+            PermissionRequest::OpenSettings { permission, reply } => {
                 open_settings(permission, reply);
             }
-            None => {}
         });
-        // SAFETY: requests may be sent between threads, and the queue runs the
-        // block once.
-        unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
     });
 }
 
 /// Replies with the status, after the prompt if `ask` is set and the user has
 /// not answered it before.
 fn answer(permission: Permission, reply: Reply, ask: bool) {
+    // iOS asks at the first use itself, and macOS never.
+    if matches!(permission, Permission::Biometrics | Permission::Clipboard) {
+        reply.send(Ok(PermissionStatus::NotRequired));
+        return;
+    }
     if let Err(error) = check_declared(permission) {
         reply.send(Err(error));
         return;
@@ -96,12 +90,19 @@ fn check_declared(permission: Permission) -> Result<(), DeviceError> {
             "NSMicrophoneUsageDescription, the reason to show the user, to the app's Info.plist \
              (for iOS, `info` under [ios] in Incular.toml)",
         ),
+        // macOS has a key of its own.
+        Permission::Location if cfg!(target_os = "macos") => (
+            cfg!(feature = "permission-location"),
+            "the `permission-location` feature of `incular` in Cargo.toml",
+            "NSLocationUsageDescription",
+            "NSLocationUsageDescription, the reason to show the user, to the app's Info.plist",
+        ),
         Permission::Location => (
             cfg!(feature = "permission-location"),
             "the `permission-location` feature of `incular` in Cargo.toml",
             "NSLocationWhenInUseUsageDescription",
             "NSLocationWhenInUseUsageDescription, the reason to show the user, to the app's \
-             Info.plist (for iOS, `info` under [ios] in Incular.toml)",
+             Info.plist (`info` under [ios] in Incular.toml)",
         ),
         // The notification center ends a process outside an app bundle.
         Permission::Notifications => (
@@ -132,7 +133,7 @@ fn check_declared(permission: Permission) -> Result<(), DeviceError> {
     feature = "permission-microphone",
     feature = "permission-notifications"
 ))]
-struct OnceReply(Cell<Option<Reply>>);
+struct OnceReply(std::cell::Cell<Option<Reply>>);
 
 #[cfg(any(
     feature = "permission-camera",
@@ -141,7 +142,7 @@ struct OnceReply(Cell<Option<Reply>>);
 ))]
 impl OnceReply {
     fn new(reply: Reply) -> Self {
-        Self(Cell::new(Some(reply)))
+        Self(std::cell::Cell::new(Some(reply)))
     }
 
     fn send(&self, status: PermissionStatus) {
@@ -157,7 +158,8 @@ impl OnceReply {
     all(feature = "permission-microphone", target_os = "macos")
 ))]
 mod capture {
-    use super::{DENIED, OnceReply, PermissionStatus, RcBlock, Reply};
+    use super::{DENIED, OnceReply, PermissionStatus, Reply};
+    use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaType};
 
@@ -225,7 +227,8 @@ mod microphone {
 /// records sound to explain the camera too.
 #[cfg(all(feature = "permission-microphone", target_os = "ios"))]
 mod microphone {
-    use super::{DENIED, OnceReply, PermissionStatus, RcBlock, Reply};
+    use super::{DENIED, OnceReply, PermissionStatus, Reply};
+    use block2::RcBlock;
     use objc2::{
         class, msg_send,
         rc::Retained,
@@ -283,7 +286,7 @@ mod location {
     /// The manager must live as long as its prompt, and holds its delegate
     /// weakly.
     struct Prompt {
-        _manager: Retained<CLLocationManager>,
+        manager: Retained<CLLocationManager>,
         _delegate: Retained<Delegate>,
         replies: Vec<Reply>,
     }
@@ -356,22 +359,27 @@ mod location {
         if status != PermissionStatus::NotDetermined {
             return reply.send(Ok(status));
         }
-        let joined = PROMPT.with_borrow_mut(|prompt| match prompt {
-            Some(prompt) => {
-                prompt.replies.push(reply);
-                None
-            }
-            None => Some(reply),
+        let mut reply = Some(reply);
+        let open = PROMPT.with_borrow_mut(|prompt| {
+            let prompt = prompt.as_mut()?;
+            prompt.replies.retain(|reply| !reply.is_abandoned());
+            prompt.replies.extend(reply.take());
+            Some(prompt.manager.clone())
         });
-        let Some(reply) = joined else {
+        if let Some(manager) = open {
+            // The system drops a request that it cannot show, such as one from
+            // the background, without a word. It ignores this one while the
+            // prompt is up.
+            // SAFETY: a plain call on the main thread.
+            unsafe { manager.requestWhenInUseAuthorization() };
             return;
-        };
+        }
         // SAFETY: a plain `NSObject` subclass without ivars.
         let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
         PROMPT.set(Some(Prompt {
-            _manager: manager.clone(),
+            manager: manager.clone(),
             _delegate: delegate.clone(),
-            replies: vec![reply],
+            replies: reply.into_iter().collect(),
         }));
         // SAFETY: `PROMPT` keeps the delegate for as long as the manager.
         unsafe {
@@ -383,14 +391,15 @@ mod location {
 
 #[cfg(feature = "permission-notifications")]
 mod notifications {
-    use super::{Cell, DENIED, OnceReply, PermissionStatus, RcBlock, Reply};
+    use super::{DENIED, OnceReply, PermissionStatus, Reply};
+    use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::NSError;
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings,
         UNUserNotificationCenter,
     };
-    use std::ptr::NonNull;
+    use std::{cell::Cell, ptr::NonNull};
 
     /// Replies from a thread of the notification center.
     pub(super) fn status(reply: Reply) {

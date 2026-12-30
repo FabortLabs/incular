@@ -35,7 +35,7 @@ incular-platform = { workspace = true }
 incular-config = { workspace = true }
 incular-core = { workspace = true }
 winit = { workspace = true }
-windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Debug", "Win32_System_Power", "Win32_UI_Shell"] }
+windows-sys = { workspace = true, features = ["Win32_Graphics_Dwm", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Power", "Win32_System_Registry", "Win32_UI_Shell"] }
 windows = { workspace = true, features = ["Security_Authorization_AppCapabilityAccess"] }
 incular-host = { workspace = true, optional = true }
 incular-wgpu = { workspace = true, optional = true }

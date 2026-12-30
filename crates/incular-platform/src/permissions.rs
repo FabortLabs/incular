@@ -9,11 +9,8 @@
 //! A call made before the application runs, such as from its first build,
 //! waits until it does.
 
-use crate::device::{DeviceFuture, DeviceReply};
-use std::{
-    fmt,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-};
+use crate::device::{DeviceError, DeviceFuture, DeviceHost, DeviceReply, FakeHost};
+use std::fmt;
 
 /// Something the user may have to allow before the app uses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,6 +22,15 @@ pub enum Permission {
     Location,
     /// Showing notifications.
     Notifications,
+    /// Reading the clipboard. Only some browsers have a permission for it.
+    /// Elsewhere it is [`NotRequired`](PermissionStatus::NotRequired), though
+    /// iOS asks the user at a read of what another app copied.
+    Clipboard,
+    /// Checking the user by fingerprint or face, which `incular::biometrics`
+    /// does. Its errors name this. No system lets an app ask in advance, so
+    /// the status is always [`PermissionStatus::NotRequired`] where there is
+    /// such a check; an iPhone asks at the first use of Face ID.
+    Biometrics,
 }
 
 impl fmt::Display for Permission {
@@ -34,6 +40,8 @@ impl fmt::Display for Permission {
             Self::Microphone => "microphone",
             Self::Location => "location",
             Self::Notifications => "notifications",
+            Self::Clipboard => "clipboard",
+            Self::Biometrics => "biometrics",
         })
     }
 }
@@ -68,17 +76,38 @@ impl PermissionStatus {
     pub const fn is_allowed(self) -> bool {
         matches!(self, Self::Granted | Self::Limited | Self::NotRequired)
     }
+
+    /// For device APIs that ask before they start: `Ok` if [allowed](Self::is_allowed).
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError::PermissionDenied`] for `permission` otherwise.
+    pub const fn require(self, permission: Permission) -> Result<(), DeviceError> {
+        if self.is_allowed() {
+            return Ok(());
+        }
+        Err(DeviceError::PermissionDenied {
+            permission,
+            can_ask_again: matches!(
+                self,
+                Self::NotDetermined
+                    | Self::Denied {
+                        can_ask_again: true
+                    }
+            ),
+        })
+    }
 }
 
 /// What the user decided so far. Never shows a prompt.
 pub fn status(permission: Permission) -> DeviceFuture<PermissionStatus> {
-    ask(|reply| PermissionRequest::Status { permission, reply })
+    HOST.ask(|reply| PermissionRequest::Status { permission, reply })
 }
 
 /// Asks the user, unless the system already has a final answer, and returns
 /// the decision. A refusal is a [`PermissionStatus`], not an error.
 pub fn request(permission: Permission) -> DeviceFuture<PermissionStatus> {
-    ask(|reply| PermissionRequest::Prompt { permission, reply })
+    HOST.ask(|reply| PermissionRequest::Prompt { permission, reply })
 }
 
 /// Opens the system settings where the user can change `permission`: the
@@ -86,7 +115,7 @@ pub fn request(permission: Permission) -> DeviceFuture<PermissionStatus> {
 /// browsers answer [`DeviceError::Unsupported`](crate::device::DeviceError).
 /// Check [`status`] again when the app resumes.
 pub fn open_settings(permission: Permission) -> DeviceFuture<()> {
-    ask(|reply| PermissionRequest::OpenSettings { permission, reply })
+    HOST.ask(|reply| PermissionRequest::OpenSettings { permission, reply })
 }
 
 /// What an application asks of its host.
@@ -107,42 +136,36 @@ pub enum PermissionRequest {
     },
 }
 
-type Handler = Arc<dyn Fn(PermissionRequest) + Send + Sync>;
-
-enum Host {
-    /// Requests from before the application ran.
-    Awaited(Vec<PermissionRequest>),
-    Installed(Handler),
-}
-
-static HOST: Mutex<Host> = Mutex::new(Host::Awaited(Vec::new()));
-
-fn host() -> MutexGuard<'static, Host> {
-    // Nothing panics under the lock.
-    HOST.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Installs what answers permission requests, in place of any earlier one.
-/// Hosts call it when the application starts; a test may call it with fixed
-/// answers. `handler` runs on the thread of each caller.
-pub fn install_host(handler: impl Fn(PermissionRequest) + Send + Sync + 'static) {
-    let handler: Handler = Arc::new(handler);
-    let previous = std::mem::replace(&mut *host(), Host::Installed(handler.clone()));
-    if let Host::Awaited(requests) = previous {
-        requests.into_iter().for_each(|request| handler(request));
+impl PermissionRequest {
+    /// Answers a status check or a prompt with `status`, and says that the
+    /// settings opened. For [`fake`] hosts.
+    pub fn answer(self, status: PermissionStatus) {
+        match self {
+            Self::Status { reply, .. } | Self::Prompt { reply, .. } => reply.send(Ok(status)),
+            Self::OpenSettings { reply, .. } => reply.send(Ok(())),
+        }
     }
 }
 
-fn ask<T>(request: impl FnOnce(DeviceReply<T>) -> PermissionRequest) -> DeviceFuture<T> {
-    let (reply, future) = DeviceFuture::channel();
-    let request = request(reply);
-    let handler = match &mut *host() {
-        Host::Awaited(requests) => {
-            requests.push(request);
-            return future;
-        }
-        Host::Installed(handler) => handler.clone(),
-    };
-    handler(request);
-    future
+static HOST: DeviceHost<PermissionRequest> = DeviceHost::new();
+
+/// Installs what answers permission requests, in place of any earlier one.
+/// Shells call it when the application starts; tests use [`fake`]. `handler`
+/// runs on the thread of each caller.
+pub fn install_host(handler: impl Fn(PermissionRequest) + Send + Sync + 'static) {
+    HOST.install(handler);
+}
+
+/// Lets `handler` answer in place of the system until the result is dropped,
+/// for tests.
+///
+/// ```
+/// use incular_platform::permissions::{self, PermissionStatus};
+///
+/// let _allowed = permissions::fake(|request| request.answer(PermissionStatus::Granted));
+/// ```
+///
+/// See [`DeviceHost::fake`] for tests that run at the same time.
+pub fn fake(handler: impl Fn(PermissionRequest) + Send + Sync + 'static) -> FakeHost {
+    HOST.fake(handler)
 }
