@@ -30,7 +30,7 @@ fn every_engine_starts_with_the_fonts_of_the_app() {
     let here = shaped();
     assert_eq!(here.as_ref(), bytes);
     // All engines, on any thread, share the one copy.
-    let elsewhere = std::thread::spawn(move || shaped()).join().unwrap();
+    let elsewhere = std::thread::spawn(shaped).join().unwrap();
     for font in [&here, &elsewhere] {
         assert_eq!(font.as_ref().as_ptr(), app_fonts()[0].bytes.as_ptr());
     }
