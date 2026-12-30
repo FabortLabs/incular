@@ -123,6 +123,9 @@ struct Collection {
     read: usize,
     /// Unread registrations moved out when the list became a table.
     unread: Vec<SourceRegistration>,
+    /// The table of the build before. A build of so many sources starts a new
+    /// list, but until it ends, its consumer still observes what it did.
+    replaced: Option<ArenaId>,
     /// Whether the consumer had registrations when the build started or got
     /// one during it. Most builds have none and end without a lookup.
     registered: bool,
@@ -154,6 +157,8 @@ pub(crate) struct TrackerInner {
     pinned_sources: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
     inherited_projections: RefCell<FastHashMap<ConsumerId, Projections>>,
     dirty: RefCell<FastHashSet<ConsumerId>>,
+    /// What the host installed for the builds of its consumers.
+    host: RefCell<Option<Rc<dyn Any>>>,
     on_first_dirty: OnceCell<Box<dyn Fn()>>,
 }
 impl TrackerInner {
@@ -363,14 +368,13 @@ impl TrackerInner {
             group.observer.renew();
             matches!(group.sources, ObservedSources::Many(_))
         });
-        if is_table {
-            let place = self.take_dependencies_of(consumer);
-            self.release_dependencies(place);
-        }
         self.collections.borrow_mut().push(Collection {
             consumer: consumer.id,
             read: 0,
             unread: Vec::new(),
+            replaced: is_table
+                .then(|| self.take_dependencies_of(consumer))
+                .flatten(),
             registered: place.is_some(),
         });
         let guard = CollectionGuard {
@@ -402,6 +406,7 @@ impl TrackerInner {
             }
         }
         let mut unread = smallvec::SmallVec::<[SourceRegistration; 4]>::new();
+        let replaced;
         {
             let mut collections = self.collections.borrow_mut();
             let innermost = collections
@@ -410,6 +415,7 @@ impl TrackerInner {
                 .expect("every collection ends once");
             let mut finished = collections.remove(innermost);
             unread.extend(finished.unread.drain(..));
+            replaced = finished.replaced;
             let mut dependencies = self.dependencies.borrow_mut();
             let mut read = 0;
             if let Some(place) = self.dependencies_of(consumer)
@@ -436,6 +442,7 @@ impl TrackerInner {
                 }
             }
         }
+        self.release_dependencies(replaced);
     }
 
     /// Ends every subscription of `consumer`, whose dependencies the caller
@@ -1628,6 +1635,14 @@ impl BuildContext {
         );
     }
 
+    /// Installs what [`active_build`] hands to code running in a build of this
+    /// retained root, replacing an earlier host. The root keeps it alive.
+    #[doc(hidden)]
+    pub fn install_host(&self, host: Rc<dyn Any>) {
+        let previous = self.tracker().host.replace(Some(host));
+        drop(previous);
+    }
+
     /// Drains all dirty consumers that share this retained dependency tracker.
     /// Schedulers use this to translate precise inherited-value invalidations
     /// into their own element work queues.
@@ -1659,6 +1674,14 @@ impl BuildContext {
         !self.tracker().dirty.borrow().is_empty()
     }
 
+    /// Whether `consumer` was invalidated and waits for its next build, for
+    /// any consumer that shares this retained dependency tracker.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_consumer_dirty(&self, consumer: ConsumerId) -> bool {
+        self.tracker().is_dirty(consumer)
+    }
+
     #[must_use]
     pub fn dependencies(&self) -> DependencySnapshot {
         DependencySnapshot {
@@ -1684,6 +1707,34 @@ impl Drop for ContextGuard {
             let _ = scopes.borrow_mut().pop();
         });
     }
+}
+
+/// The build running on this thread: the consumer that collects its reads and
+/// the host of its retained root, if one was installed.
+#[doc(hidden)]
+#[must_use]
+pub fn active_build() -> Option<(ConsumerId, Option<Rc<dyn Any>>)> {
+    // Reactive values can be dropped while the thread's storage is.
+    ACTIVE_SCOPES
+        .try_with(|scopes| {
+            let scopes = scopes.borrow();
+            let scope = scopes.last()?;
+            Some((scope.consumer.id, scope.tracker.host.borrow().clone()))
+        })
+        .ok()
+        .flatten()
+}
+
+/// Whether the build running on this thread has read `source` so far, not only
+/// the build before it.
+#[doc(hidden)]
+#[must_use]
+pub fn active_build_reads(source: &DependencySource) -> bool {
+    with_active_scope(|scope| {
+        let address = source.address();
+        scope.tracker.observes_source(scope.consumer, address)
+    })
+    .unwrap_or(false)
 }
 
 fn with_active_scope<R>(callback: impl FnOnce(&ActiveScope) -> R) -> Option<R> {

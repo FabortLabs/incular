@@ -11,6 +11,7 @@ use crate::tree::specs::{
 };
 
 impl Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from_node(node: WidgetNode) -> Self {
         Self {
             node: ManuallyDrop::new(Rc::new(WidgetAllocation {
@@ -20,67 +21,15 @@ impl Widget {
                 is_container: false,
                 is_raw_keyboard_listener: false,
                 implicit_keep_alive_scope: false,
-                #[cfg(feature = "devtools")]
+                #[cfg(debug_assertions)]
+                inspector_source: Some(std::panic::Location::caller()),
+                #[cfg(all(not(debug_assertions), feature = "devtools"))]
                 inspector_source: None,
-                #[cfg(feature = "devtools")]
+                #[cfg(any(debug_assertions, feature = "devtools"))]
                 inspector_source_is_framework: false,
+                #[cfg(debug_assertions)]
+                written_as: None,
             })),
-        }
-    }
-
-    /// Records the Rust call site for this widget in DevTools. This does not
-    /// change widget identity, layout, or the behavior of a no-DevTools build.
-    #[must_use]
-    #[track_caller]
-    pub fn track_inspector_source(self) -> Self {
-        self.track_creation_site(false)
-    }
-
-    /// Marks the actual source of a framework-created implementation node;
-    /// this is not the call site of the public composition or its child.
-    #[inline]
-    #[track_caller]
-    pub(crate) fn track_framework_inspector_source(self) -> Self {
-        self.track_creation_site(true)
-    }
-
-    #[inline]
-    #[track_caller]
-    fn track_creation_site(self, framework: bool) -> Self {
-        #[cfg(feature = "devtools")]
-        {
-            let mut widget = self;
-            widget.set_inspector_source(Some(std::panic::Location::caller()), framework);
-            widget
-        }
-        #[cfg(not(feature = "devtools"))]
-        {
-            let _ = framework;
-            self
-        }
-    }
-
-    #[cfg(feature = "devtools")]
-    pub(crate) fn inspector_source(&self) -> Option<&'static std::panic::Location<'static>> {
-        self.node.inspector_source
-    }
-
-    #[cfg(feature = "devtools")]
-    pub(crate) fn inspector_source_is_framework(&self) -> bool {
-        self.node.inspector_source_is_framework
-    }
-
-    #[cfg(feature = "devtools")]
-    pub(in crate::tree) fn set_inspector_source(
-        &mut self,
-        location: Option<&'static std::panic::Location<'static>>,
-        framework: bool,
-    ) {
-        if self.inspector_source() != location || self.inspector_source_is_framework() != framework
-        {
-            let node = Rc::make_mut(&mut self.node);
-            node.inspector_source = location;
-            node.inspector_source_is_framework = framework;
         }
     }
 
@@ -299,6 +248,7 @@ impl Widget {
 
     /// Creates a widget from a internal kind descriptor.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn from_kind(kind: WidgetKind) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -689,6 +639,7 @@ impl Widget {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn box_(size: Size, color: Color) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -697,6 +648,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(in crate::tree) fn shape(
         path: Arc<Path>,
         fill: Option<Brush>,
@@ -715,6 +667,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn decorated(
         size: Option<Size>,
         background: Option<Brush>,
@@ -725,6 +678,7 @@ impl Widget {
         Self::decorated_with_hit(size, background, border, radius, Some(child), None)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn decorated_with_hit(
         size: Option<Size>,
         background: Option<Brush>,
@@ -765,6 +719,7 @@ impl Widget {
         self
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn decorated_with_geometry(
         size: Option<Size>,
         background: Option<Brush>,
@@ -790,6 +745,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn button(size: Size, color: Color, action: ActionId) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -825,6 +781,7 @@ impl Widget {
     /// This is crate-internal plumbing rather than a Flutter-facing widget;
     /// applications should use `GestureDetector` or a Material button.
     #[doc(hidden)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn action_surface(surface: crate::internal::ActionSurface) -> Self {
         let (label, semantic_label) = match surface.content {
             Some(content) => {
@@ -911,6 +868,7 @@ impl Widget {
         }
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn text_styled(text: impl Into<String>, style: TextStyle, align: TextAlign) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -942,6 +900,7 @@ impl Widget {
         clippy::too_many_arguments,
         reason = "text descriptor lowering passes every paragraph field explicitly"
     )]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn text_configured(
         text: impl Into<String>,
         style: Arc<TextStyle>,
@@ -979,6 +938,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn selectable_text_styled(
         text: impl Into<String>,
         style: TextStyle,
@@ -995,6 +955,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn selection_area(controller: SelectionAreaController, child: Self) -> Self {
         Self::configured_selection_area(controller, child, None, None, None, Default::default())
     }
@@ -1002,6 +963,7 @@ impl Widget {
     /// A selection area whose secondary click opens the menu `builder`
     /// draws (Flutter's `SelectableRegion.contextMenuBuilder`).
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn selection_area_with_context_menu(
         controller: SelectionAreaController,
         child: Self,
@@ -1017,6 +979,7 @@ impl Widget {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn configured_selection_area(
         controller: SelectionAreaController,
         child: Self,
@@ -1056,9 +1019,11 @@ impl Widget {
         }
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn selection_container(delegate: SelectionContainerDelegate, child: Self) -> Self {
         Self::selection_container_in(delegate, None, child)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn selection_container_in(
         delegate: SelectionContainerDelegate,
         registrar: Option<crate::SelectionRegistrar>,
@@ -1075,6 +1040,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn selection_listener(notifier: SelectionListenerNotifier, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1087,6 +1053,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn indexed_semantics(index: usize, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1095,6 +1062,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn semantics_debugger(
         label_style: TextStyle,
         max_nodes: usize,
@@ -1129,6 +1097,7 @@ impl Widget {
         }
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn image(image: Option<ImageHandle>, options: ImageOptions) -> Self {
         let fit = options.fit.unwrap_or(if options.center_slice.is_some() {
             ImageFit::Fill
@@ -1185,6 +1154,7 @@ impl Widget {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn padding(padding: EdgeInsets, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1196,6 +1166,7 @@ impl Widget {
             semantics: None,
         })
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn repaint_boundary_with(
         child: Self,
         enabled: Option<bool>,
@@ -1215,12 +1186,14 @@ impl Widget {
     /// consumes its dependency-tracked value during build.
     #[doc(hidden)]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn animation_ticker(controller: AnimationController, child: impl Into<Self>) -> Self {
         Self::animation_ticker_with_revision(controller, false, Rc::new(Cell::new(0)), child)
     }
 
     #[doc(hidden)]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn animation_ticker_with_revision(
         controller: AnimationController,
         auto_start: bool,
@@ -1232,6 +1205,7 @@ impl Widget {
 
     #[doc(hidden)]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn animation_ticker_with_retarget(
         controller: AnimationController,
         auto_start: bool,
@@ -1248,6 +1222,7 @@ impl Widget {
     /// never at descriptor-construction wall-clock time.
     #[doc(hidden)]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn animation_ticker_repeating_with_retarget(
         controller: AnimationController,
         reverse: bool,
@@ -1269,6 +1244,7 @@ impl Widget {
     /// without rebuilding `child`.
     #[doc(hidden)]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn frame_ticker(delegate: FrameDelegate, child: impl Into<Self>) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1287,6 +1263,7 @@ impl Widget {
 
     #[doc(hidden)]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     fn animation_ticker_with_policy(
         controller: AnimationController,
         auto_start: bool,
@@ -1310,6 +1287,7 @@ impl Widget {
         })
     }
     /// Reports `child`'s laid-out size to `observer` after each layout.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn size_observer(observer: impl Fn(Size) + 'static, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1320,6 +1298,7 @@ impl Widget {
             semantics: None,
         })
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn draggable(
         source: Rc<dyn RetainedDragSource>,
         behavior: crate::gestures::HitTestBehavior,
@@ -1335,6 +1314,7 @@ impl Widget {
             semantics: None,
         })
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn drag_target(
         target: Rc<dyn RetainedDragTarget>,
         behavior: crate::gestures::HitTestBehavior,
@@ -1351,6 +1331,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn layout_builder(
         builder: impl for<'a> Fn(&BuildContext<'a>, Constraints) -> Self + 'static,
     ) -> Self {
@@ -1358,7 +1339,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(builder),
                 environment: None,
                 environment_boundary: false,
@@ -1389,6 +1370,7 @@ impl Widget {
     /// transparent to layout and paint; descendant builders read the value
     /// through their explicit [`BuildContext`].
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn environment_scope<T: Any>(value: T, child: Self) -> Self {
         Self::scope_value(InheritedScopeValue::new(value), child)
     }
@@ -1397,6 +1379,7 @@ impl Widget {
     /// most of Flutter's inherited widgets do. A parent that rebuilds with an
     /// equal value leaves them alone.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn compared_environment_scope<T: Any + PartialEq>(
         value: Rc<T>,
         child: Self,
@@ -1409,6 +1392,7 @@ impl Widget {
     /// the previous and replacement values. Returning false keeps existing
     /// dependents quiet, while subsequent reads still see the replacement.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn environment_scope_with_notification<T: Any>(
         value: T,
         child: Self,
@@ -1420,12 +1404,13 @@ impl Widget {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn scope_value(scope: InheritedScopeValue, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new({
                     let child = child.clone();
                     move |_, _| child.clone()
@@ -1481,15 +1466,17 @@ impl Widget {
         scope.into_iter().flat_map(InheritedScopeValue::values)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn shared_environment_scope<T: Any>(value: Rc<T>, child: Self) -> Self {
         Self::scope_value(InheritedScopeValue::from_shared(value), child)
     }
 
     /// Gives a composition widget its own key slot without changing layout.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn with_separate_identity(child: Self) -> Self {
         Self::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
-            rebuild_key: None,
+            rebuild_when: None,
             builder: Rc::new({
                 let child = child.clone();
                 move |_, _| child.clone()
@@ -1520,12 +1507,13 @@ impl Widget {
     /// Creates a transparent retained node that prevents descendants from
     /// reading typed environments installed above it.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn environment_boundary(child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new({
                     let child = child.clone();
                     move |_, _| child.clone()
@@ -1550,6 +1538,7 @@ impl Widget {
     /// This is the primitive used by uncontrolled controls such as checkbox,
     /// switch, toggle, and slider.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn stateful_layout_builder(
         revision: Rc<Cell<u64>>,
         builder: impl for<'a> Fn(&BuildContext<'a>, Constraints) -> Self + 'static,
@@ -1558,7 +1547,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(builder),
                 environment: None,
                 environment_boundary: false,
@@ -1585,6 +1574,7 @@ impl Widget {
     /// `StatefulWidget`). The state receives the builder's revision: bumping
     /// it rebuilds. `constraint_dependent` builders also rebuild when their
     /// constraints change.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn retained_builder<S: super::super::RetainedState>(
         init: impl Fn(Rc<Cell<u64>>) -> S + 'static,
         build: impl for<'a> Fn(&Rc<S>, &BuildContext<'a>, Constraints) -> Self + 'static,
@@ -1593,6 +1583,7 @@ impl Widget {
         Self::retained_builder_with_direction_requirement(init, build, constraint_dependent, None)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn retained_builder_with_direction_requirement<S: super::super::RetainedState>(
         init: impl Fn(Rc<Cell<u64>>) -> S + 'static,
         build: impl for<'a> Fn(&Rc<S>, &BuildContext<'a>, Constraints) -> Self + 'static,
@@ -1608,7 +1599,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(move |context, constraints| {
                     let state = builder_slot.get_or_init(&init);
                     build(&state, context, constraints)
@@ -1646,6 +1637,7 @@ impl Widget {
     /// A retained builder whose descriptor may be cloned across independent
     /// mounts. The attached state is created at the element, not shared by
     /// the immutable descriptor. Its builder is not constraint dependent.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn mount_scoped_builder<S: super::super::RetainedState>(
         init: impl Fn(Rc<Cell<u64>>) -> S + 'static,
         build: impl for<'a> Fn(&Rc<S>, &BuildContext<'a>) -> Self + 'static,
@@ -1658,6 +1650,7 @@ impl Widget {
     }
 
     /// A mount-scoped builder that can also react to the current constraints.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn mount_scoped_layout_builder<S: super::super::RetainedState>(
         init: impl Fn(Rc<Cell<u64>>) -> S + 'static,
         build: impl for<'a> Fn(&Rc<S>, &BuildContext<'a>, Constraints) -> Self + 'static,
@@ -1681,7 +1674,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: factory(slot.clone()),
                 environment: None,
                 environment_boundary: false,
@@ -1722,6 +1715,7 @@ impl Widget {
         Some(mounted)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn stateful_builder(
         revision: Rc<Cell<u64>>,
         builder: impl for<'a> Fn(&BuildContext<'a>) -> Self + 'static,
@@ -1730,7 +1724,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::LayoutBuilder {
                 preview_layout: Default::default(),
-                rebuild_key: None,
+                rebuild_when: None,
                 builder: Rc::new(move |context, _| builder(context)),
                 environment: None,
                 environment_boundary: false,
@@ -1746,6 +1740,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn scroll_view(controller: ScrollController, child: Self) -> Self {
         Self::scroll_view_with_config(
             controller,
@@ -1761,6 +1756,7 @@ impl Widget {
     /// vertical/clamping defaults; scroll descriptors use this crate-local
     /// constructor so axis, reverse, and physics survive lowering.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn scroll_view_with_config(
         controller: ScrollController,
         child: Self,
@@ -1788,6 +1784,7 @@ impl Widget {
         clippy::too_many_arguments,
         reason = "mirrors the Flutter ScrollView constructor parameters; a config struct would split the lowering path"
     )]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn scroll_view_with_options(
         controller: ScrollController,
         child: Self,
@@ -1821,6 +1818,7 @@ impl Widget {
     }
     /// Creates a raw scrollbar with explicit renderer-independent styling.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn raw_scrollbar_with_style(
         controller: ScrollController,
         style: RawScrollbarStyle,
@@ -1848,6 +1846,7 @@ impl Widget {
 
     /// Creates a retained list-wheel viewport from its focused model.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn list_wheel_viewport(viewport: ListWheelViewport<Self>) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1860,6 +1859,7 @@ impl Widget {
 
     /// Creates a retained list-wheel scroll view from its focused model.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn list_wheel_scroll_view(view: ListWheelScrollView<Self>) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1872,6 +1872,7 @@ impl Widget {
 
     /// Creates a retained draggable sheet from its focused model.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn draggable_scrollable_sheet(sheet: DraggableScrollableSheet<Self>) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1884,6 +1885,7 @@ impl Widget {
 
     /// Creates an actuator wrapper which resets the nearest descendant sheets.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn draggable_scrollable_actuator(
         actuator: DraggableScrollableActuator,
         child: impl Into<Self>,
@@ -1900,6 +1902,7 @@ impl Widget {
 
     /// Creates a retained two-dimensional viewport from its focused model.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn two_dimensional_viewport(viewport: TwoDimensionalViewport<Self>) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1912,6 +1915,7 @@ impl Widget {
 
     /// Creates a retained two-dimensional scroll view from its focused model.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn two_dimensional_scroll_view(view: TwoDimensionalScrollView<Self>) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -1925,6 +1929,7 @@ impl Widget {
     /// once it reaches that edge. Consecutive persistent headers push their
     /// predecessors away instead of visually overlapping them.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn persistent_header(controller: ScrollController, child: Self) -> Self {
         Self::persistent_header_with_config(controller, child, Axis::Vertical, false, true)
     }
@@ -1932,6 +1937,7 @@ impl Widget {
     /// viewport.  The plain helper retains the historical vertical defaults;
     /// sliver descriptors use this configured form during lowering.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn persistent_header_with_config(
         controller: ScrollController,
         child: Self,
@@ -1955,6 +1961,7 @@ impl Widget {
     /// Creates a retained notification-listener wrapper. The wrapper has no
     /// visual effect; the tree installs the callback on descendant scroll
     /// positions after those positions are mounted.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn notification_listener(
         callback: Option<Rc<dyn Fn(ScrollNotification) -> bool>>,
         child: Self,
@@ -1973,6 +1980,7 @@ impl Widget {
         clippy::too_many_arguments,
         reason = "ten Flutter viewport parameters are lowered together; grouping them would only move the list"
     )]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn sliver_viewport_with_delegate_options(
         controller: ScrollController,
         axis: Axis,
@@ -2162,6 +2170,7 @@ impl Widget {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn translate(controller: TranslationController, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2171,6 +2180,7 @@ impl Widget {
     }
     /// Applies an arbitrary affine transform after layout, with a center
     /// pivot unless the caller supplies an origin.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn transform_optional(
         transform: crate::Property<CoreTransform>,
         origin: Option<Offset>,
@@ -2196,6 +2206,7 @@ impl Widget {
     /// the fraction and hit-test policy instead of freezing pixels at
     /// conversion time, when the child size is not yet known.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn fractional_translation(
         fraction: Offset,
         transform_hit_tests: bool,
@@ -2218,6 +2229,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn fitted_box(
         fit: ImageFit,
         alignment: crate::AlignmentGeometry,
@@ -2237,6 +2249,7 @@ impl Widget {
     }
     /// A compositor-only transform whose parts follow `controller`.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn controlled_affine(controller: AffineController, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2245,6 +2258,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn controlled_scale(controller: ScaleController, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2258,10 +2272,12 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn controlled_rotation(controller: RotationController, child: Self) -> Self {
         Self::controlled_rotation_with_alignment(controller, None, child)
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn controlled_rotation_with_alignment(
         controller: RotationController,
         alignment: Option<Alignment>,
@@ -2280,6 +2296,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn opacity(alpha: impl Into<crate::Property<f32>>, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2292,6 +2309,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn controlled_opacity(controller: OpacityController, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2304,6 +2322,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn blur(sigma: f32, child: Self) -> Self {
         Self::blur_stage(
             sigma,
@@ -2316,6 +2335,7 @@ impl Widget {
         )
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn asymmetric_blur(sigma_x: f32, sigma_y: f32, child: Self) -> Self {
         Self::blur_stage(
             sigma_x,
@@ -2328,6 +2348,7 @@ impl Widget {
         )
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn controlled_blur(controller: BlurController, child: Self) -> Self {
         let sigma = controller.sigma();
         Self::blur_stage(
@@ -2341,6 +2362,7 @@ impl Widget {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn tight_picture(size: Size, display_list: DisplayList, bounds: Rect) -> Self {
         Self::from_kind(WidgetKind::CustomPaint {
             size: Some(size),
@@ -2355,6 +2377,7 @@ impl Widget {
         })
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn shadow_mask_blur(
         sigma: f32,
         profile: incular_rendering::BlurProfile,
@@ -2371,6 +2394,7 @@ impl Widget {
         )
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn blur_stage(
         sigma_x: f32,
         sigma_y: f32,
@@ -2416,9 +2440,11 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn drop_shadow(offset: Offset, sigma: f32, color: Color, child: Self) -> Self {
         Self::drop_shadow_with_mode(offset, sigma, color, false, child)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn drop_shadow_with_mode(
         offset: Offset,
         sigma: f32,
@@ -2441,6 +2467,7 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn controlled_drop_shadow(controller: DropShadowController, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2457,10 +2484,12 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn color_filtered(filter: ColorFilter, child: Self) -> Self {
         Self::color_filtered_with_child(filter, None, Some(child))
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn color_filtered_with_child(
         filter: ColorFilter,
         controller: Option<ColorFilterController>,
@@ -2468,9 +2497,11 @@ impl Widget {
     ) -> Self {
         Self::configured_color_filter(filter, controller, child, false)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn source_color_filter(filter: ColorFilter, child: Self) -> Self {
         Self::configured_color_filter(filter, None, Some(child), true)
     }
+    #[cfg_attr(debug_assertions, track_caller)]
     fn configured_color_filter(
         filter: ColorFilter,
         controller: Option<ColorFilterController>,
@@ -2489,14 +2520,17 @@ impl Widget {
         })
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn color_matrix(filter: ColorFilter, child: Self) -> Self {
         Self::color_filtered(filter, child)
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn controlled_color_filtered(controller: ColorFilterController, child: Self) -> Self {
         Self::color_filtered_with_child(controller.filter(), Some(controller), Some(child))
     }
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn blend(mode: BlendMode, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
@@ -2507,11 +2541,13 @@ impl Widget {
     /// Returns a typed layout error instead of building invalid geometry.
     #[doc(hidden)]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn layout_configuration_failure(widget: &'static str, reason: &'static str) -> Self {
         let failure = crate::tree::context::LayoutConfigurationFailure::Message { widget, reason };
         Self::environment_scope(failure, crate::SizedBox::shrink().into())
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn layout_diagnostic_failure(error: incular_core::FlutterError) -> Self {
         let failure = crate::tree::context::LayoutConfigurationFailure::Diagnostic(error);
         Self::environment_scope(failure, crate::SizedBox::shrink().into())
@@ -2704,7 +2740,25 @@ impl Widget {
     /// Flutter's `Widget.canUpdate`: the same widget type and key, so an
     /// element can take the other descriptor.
     pub(crate) fn can_update(&self, other: &Self) -> bool {
-        self.type_() == other.type_() && self.key() == other.key()
+        self.has_same_type(other) && self.key() == other.key()
+    }
+    /// Whether both are the same kind of widget. Builders share one kind, so
+    /// those that are a widget type of their own also compare that: like two
+    /// Dart widget classes, they never share an element.
+    pub(in crate::tree) fn has_same_type(&self, other: &Self) -> bool {
+        let kind = self.type_();
+        kind == other.type_()
+            && (kind != WidgetType::LayoutBuilder
+                || self.own_widget_type() == other.own_widget_type())
+    }
+    fn own_widget_type(&self) -> Option<std::any::TypeId> {
+        match self.kind() {
+            WidgetKind::LayoutBuilder {
+                retained: Some(slot),
+                ..
+            } => slot.own_widget_type(),
+            _ => None,
+        }
     }
     pub(in crate::tree) fn type_(&self) -> WidgetType {
         let cache = &self.node.widget_type;
@@ -2741,6 +2795,7 @@ impl RawScrollbar {
     /// Creates a retained bar that looks up its viewport's primary
     /// controller instead of taking an explicit controller.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn using_primary_controller(style: RawScrollbarStyle, child: impl Into<Widget>) -> Widget {
         use crate::advanced_scrolling::raw_scrollbar::ScrollbarControllerSource;
 
@@ -2799,24 +2854,28 @@ impl RawScrollbar {
 }
 
 impl From<RawScrollbar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawScrollbar) -> Self {
         value.into_widget(Widget::box_(Size::ZERO, Color::TRANSPARENT))
     }
 }
 
 impl From<ListWheelViewport<Widget>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ListWheelViewport<Widget>) -> Self {
         Widget::list_wheel_viewport(value)
     }
 }
 
 impl From<ListWheelScrollView<Widget>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ListWheelScrollView<Widget>) -> Self {
         Widget::list_wheel_scroll_view(value)
     }
 }
 
 impl From<DraggableScrollableSheet<Widget>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DraggableScrollableSheet<Widget>) -> Self {
         Widget::draggable_scrollable_sheet(value)
     }
@@ -2831,18 +2890,21 @@ impl DraggableScrollableActuator {
 }
 
 impl From<DraggableScrollableActuator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DraggableScrollableActuator) -> Self {
         value.with_child(Widget::box_(Size::ZERO, Color::TRANSPARENT))
     }
 }
 
 impl From<TwoDimensionalViewport<Widget>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TwoDimensionalViewport<Widget>) -> Self {
         Widget::two_dimensional_viewport(value)
     }
 }
 
 impl From<TwoDimensionalScrollView<Widget>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TwoDimensionalScrollView<Widget>) -> Self {
         Widget::two_dimensional_scroll_view(value)
     }

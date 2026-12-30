@@ -148,6 +148,7 @@ impl Provider {
 }
 
 impl From<Provider> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Provider) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&crate::theme::current_control_theme(context))
@@ -216,6 +217,7 @@ impl Default for Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -243,6 +245,7 @@ impl Title {
     }
 }
 impl From<Title> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Title) -> Self {
         value.0
     }
@@ -257,6 +260,7 @@ impl Description {
     }
 }
 impl From<Description> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Description) -> Self {
         value.0
     }

@@ -294,8 +294,10 @@ fn chains_children_properties_and_trees_address_live_elements() {
         &[root_group],
     );
     let names = descriptions(&summary);
-    assert_eq!(names.len(), 4, "{names:?}");
-    assert_eq!(summary["children"][2]["textPreview"], "c");
+    // Debug builds know the line of every widget the test wrote.
+    assert_eq!(names.len(), 6, "{names:?}");
+    let written_stack = &summary["children"][0]["children"][0];
+    assert_eq!(written_stack["children"][2]["textPreview"], "c");
     assert_eq!(summary["summaryTree"], json!(true));
     let local = call(
         &mut app,

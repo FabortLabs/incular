@@ -6,5 +6,9 @@
 mod accessibility;
 #[path = "activity_reports.rs"]
 mod activity_reports;
+#[path = "activity_requests.rs"]
+mod activity_requests;
 #[path = "back_bridge.rs"]
 mod back_bridge;
+#[path = "permissions.rs"]
+mod permissions;

@@ -19,6 +19,8 @@ Clones share identity across windows on the same UI thread.
 | `update(f)` | In-place mutation, always notifies |
 | `update_if_changed(f)` | Mutate, returns whether it changed |
 | `dependent_count()` | Current subscriber count |
+| `watch(f)` | A widget that alone rebuilds with the value |
+| `set_to(value)`, `update_with(f)`, `setter()` | Callbacks for `on_pressed`, `on_changed` and the like; see [Short forms](/docs/api/extensions/short-forms) |
 
 ## Creating
 
@@ -45,8 +47,11 @@ Outside a build it just returns the value.
 Rules:
 
 - Write only from event callbacks, [`Effect`](/docs/api/state/effect)s, or [`Action`](/docs/api/state/action)s. A write
-  while a widget builder runs applies, but logs an error and rebuilds again next
-  frame.
+  while a widget builder runs, the root builder or a nested one, is reported as
+  an error. The value changes at once and its readers rebuild in the next frame.
+  A write in a [`Memo`](/docs/api/state/memo) panics.
+- Do not read a signal inside its own `update` or `update_if_changed`, also not
+  through a memo or `Store::get`: that panics. Use the value the closure gets.
 - Prefer `set` for replacements (skips redundant rebuilds), `update` for
   in-place mutation.
 

@@ -38,17 +38,30 @@ impl Run {
     }
 }
 
-/// A tight coverage bitmap and its content origin within its run.
+/// A tight coverage bitmap and its content origin within its run. The bitmap
+/// is the one the rasterizer filled: its only copy goes into the upload.
 struct PendingGlyph {
-    x: usize,
-    width: usize,
-    height: usize,
-    bitmap: usize,
+    x: u32,
+    width: u16,
+    height: u16,
+    bitmap: Vec<u8>,
+}
+
+impl PendingGlyph {
+    /// The rows of coverage, each with its place in a staged run of `stride`
+    /// bytes a row.
+    fn rows(&self, stride: usize) -> impl Iterator<Item = (usize, &[u8])> {
+        let first = usize::from(GLYPH_ATLAS_PADDING) * stride + self.x as usize;
+        self.bitmap
+            .chunks_exact(usize::from(self.width))
+            .take(usize::from(self.height))
+            .enumerate()
+            .map(move |(row, coverage)| (first + row * stride, coverage))
+    }
 }
 
 #[derive(Default)]
 pub(crate) struct GlyphUploads {
-    bitmaps: Vec<u8>,
     glyphs: Vec<PendingGlyph>,
     runs: Vec<Run>,
     staged_bytes: usize,
@@ -61,7 +74,7 @@ impl GlyphUploads {
         queue: &wgpu::Queue,
         texture: wgpu::Texture,
         entry: AtlasEntry,
-        bitmap: &[u8],
+        bitmap: Vec<u8>,
     ) {
         if entry.width == 0 || entry.height == 0 {
             return;
@@ -88,17 +101,15 @@ impl GlyphUploads {
         let run = self.runs.last_mut().expect("current run");
         self.staged_bytes -= run.staged_bytes();
         self.glyphs.push(PendingGlyph {
-            x: (left - run.x + padding) as usize,
-            width: usize::from(entry.width),
-            height: usize::from(entry.height),
-            bitmap: self.bitmaps.len(),
+            x: left - run.x + padding,
+            width: entry.width,
+            height: entry.height,
+            bitmap,
         });
         run.width = left + width - run.x;
         run.height = run.height.max(height);
         run.glyphs.end += 1;
         self.staged_bytes += run.staged_bytes();
-        self.bitmaps
-            .extend_from_slice(&bitmap[..usize::from(entry.width) * usize::from(entry.height)]);
         if self.staged_bytes >= MAX_PENDING_BYTES {
             self.flush(device, queue);
         }
@@ -109,18 +120,14 @@ impl GlyphUploads {
         if self.runs.is_empty() {
             return false;
         }
-        let padding = usize::from(GLYPH_ATLAS_PADDING);
         let mut pixels = Vec::new();
         for run in &self.runs {
             let stride = run.stride();
             pixels.clear();
             pixels.resize(run.staged_bytes(), 0);
             for glyph in &self.glyphs[run.glyphs.clone()] {
-                for row in 0..glyph.height {
-                    let source = glyph.bitmap + row * glyph.width;
-                    let dest = (row + padding) * stride + glyph.x;
-                    pixels[dest..dest + glyph.width]
-                        .copy_from_slice(&self.bitmaps[source..source + glyph.width]);
+                for (start, coverage) in glyph.rows(stride) {
+                    pixels[start..start + coverage.len()].copy_from_slice(coverage);
                 }
             }
             queue.write_texture(
@@ -164,7 +171,6 @@ impl GlyphUploads {
             usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: true,
         });
-        let padding = usize::from(GLYPH_ATLAS_PADDING);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("incular batched glyph copies"),
         });
@@ -177,12 +183,11 @@ impl GlyphUploads {
             for run in &self.runs {
                 let stride = run.stride();
                 for glyph in &self.glyphs[run.glyphs.clone()] {
-                    for row in 0..glyph.height {
-                        let source = glyph.bitmap + row * glyph.width;
-                        let destination = offset + (row + padding) * stride + glyph.x;
+                    for (start, coverage) in glyph.rows(stride) {
+                        let start = offset + start;
                         staging
-                            .slice(destination..destination + glyph.width)
-                            .copy_from_slice(&self.bitmaps[source..source + glyph.width]);
+                            .slice(start..start + coverage.len())
+                            .copy_from_slice(coverage);
                     }
                 }
                 encoder.copy_buffer_to_texture(

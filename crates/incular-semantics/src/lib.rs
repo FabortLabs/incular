@@ -92,6 +92,11 @@ pub enum Role {
     TextArea,
     List,
     ListItem,
+    /// A list whose items open to show more items under them.
+    Tree,
+    /// One item of a tree. Its state carries the level, whether it is
+    /// expanded, and its place among its siblings.
+    TreeItem,
     /// A tabular collection of semantic rows.
     Table,
     /// One row of a table.
@@ -631,6 +636,52 @@ pub struct SemanticValueBoundsText {
     pub max: Option<String>,
 }
 
+/// The size of a table, on the table, or a place in it, on a cell. A table
+/// that builds only the cells on screen has no other way to say how large it
+/// is. Counts and indexes start with the header, which is row 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SemanticTableInfo {
+    pub rows: Option<usize>,
+    pub columns: Option<usize>,
+    pub row: Option<usize>,
+    pub column: Option<usize>,
+    /// How the rows are ordered by the column of a header.
+    pub sort: Option<SemanticSortDirection>,
+}
+
+impl SemanticTableInfo {
+    /// What a table says of itself.
+    #[must_use]
+    pub const fn size(rows: usize, columns: usize) -> Self {
+        Self {
+            rows: Some(rows),
+            columns: Some(columns),
+            row: None,
+            column: None,
+            sort: None,
+        }
+    }
+
+    /// What a cell or a header says of itself.
+    #[must_use]
+    pub const fn cell(row: usize, column: usize) -> Self {
+        Self {
+            rows: None,
+            columns: None,
+            row: Some(row),
+            column: Some(column),
+            sort: None,
+        }
+    }
+}
+
+/// The order of the rows of a sorted table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemanticSortDirection {
+    Ascending,
+    Descending,
+}
+
 /// Named traversal changes assistive reading order without moving paint
 /// or hit-test ancestry. The browser projects these links as DOM ownership.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -687,6 +738,8 @@ pub struct SemanticState {
     /// node has not been attached to a tree yet.
     pub item_index: Option<usize>,
     pub set_size: Option<usize>,
+    /// The size of a table or a place in it.
+    pub table: Option<Box<SemanticTableInfo>>,
     /// Indicates that the node's value is still being produced.
     pub busy: bool,
     /// Legacy invalid flag, which still takes precedence over a valid result.
@@ -706,6 +759,8 @@ pub struct SemanticState {
     pub value_bounds_text: Option<Arc<SemanticValueBoundsText>>,
     /// Heading level in the portable tree (1 is the most prominent level).
     pub heading_level: Option<u8>,
+    /// How deep a [`Role::TreeItem`] is nested. Items at the root are level 1.
+    pub level: Option<u16>,
     /// Flutter's `hasToggledState`/`isToggled`, for on/off controls such as
     /// switches; `None` when the node has no toggled state.
     pub toggled: Option<bool>,
@@ -918,6 +973,7 @@ impl Default for SemanticState {
             selection: None,
             item_index: None,
             set_size: None,
+            table: None,
             busy: false,
             invalid: false,
             validation_result: SemanticValidationResult::None,
@@ -929,6 +985,7 @@ impl Default for SemanticState {
             numeric_step: None,
             value_bounds_text: None,
             heading_level: None,
+            level: None,
             toggled: None,
             hidden: false,
             has_implicit_scrolling: false,
@@ -1045,6 +1102,8 @@ struct RetainedNode {
     changed_at: u64,
     /// The last such revision that changed more than framework tags.
     exported_at: u64,
+    /// The last such revision that changed more than the bounds.
+    content_at: u64,
 }
 
 /// Retained semantic arena. IDs are generational, so stale platform actions
@@ -1169,6 +1228,7 @@ impl SemanticsTree {
             node: Some(node),
             changed_at: self.diagnostics.revisions,
             exported_at: self.diagnostics.revisions,
+            content_at: self.diagnostics.revisions,
         }));
         self.nodes
             .get_mut(id.0)
@@ -1220,6 +1280,9 @@ impl SemanticsTree {
             self.diagnostics.nodes_updated += 1;
             self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
             retained.changed_at = self.diagnostics.revisions;
+            if properties_changed {
+                retained.content_at = retained.changed_at;
+            }
             if exported {
                 retained.exported_at = retained.changed_at;
             }
@@ -1270,8 +1333,13 @@ impl SemanticsTree {
         }
         old.bounds = bounds;
         if children_changed {
-            old.children.clear();
-            old.children.extend_from_slice(children);
+            if old.children.capacity() == 0 {
+                // Most lists never change, so the first one gets no spare room.
+                old.children = children.to_vec();
+            } else {
+                old.children.clear();
+                old.children.extend_from_slice(children);
+            }
         }
         if let Some(hidden) = hidden {
             old.state.hidden = hidden;
@@ -1286,6 +1354,9 @@ impl SemanticsTree {
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         retained.changed_at = self.diagnostics.revisions;
         retained.exported_at = retained.changed_at;
+        if children_changed || visibility_changed {
+            retained.content_at = retained.changed_at;
+        }
         self.block_revisions[id.0.index() as usize / 64] = retained.changed_at;
         true
     }
@@ -1327,6 +1398,7 @@ impl SemanticsTree {
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         slot.changed_at = self.diagnostics.revisions;
         slot.exported_at = slot.changed_at;
+        slot.content_at = slot.changed_at;
         self.block_revisions[id.0.index() as usize / 64] = slot.changed_at;
         slot.node = Some(SemanticNode { id, ..node });
         true
@@ -1391,6 +1463,17 @@ impl SemanticsTree {
         &self,
         revision: u64,
     ) -> impl Iterator<Item = (SemanticNodeId, &SemanticNode)> {
+        self.exports_and_moves_since(revision)
+            .map(|(id, node, _)| (id, node))
+    }
+
+    /// [`Self::exported_since`], with whether nothing but the node's bounds
+    /// changed since `revision`. A projection that published the node then
+    /// need not compare or copy the rest of it.
+    pub fn exports_and_moves_since(
+        &self,
+        revision: u64,
+    ) -> impl Iterator<Item = (SemanticNodeId, &SemanticNode, bool)> {
         self.block_revisions
             .iter()
             .enumerate()
@@ -1400,7 +1483,10 @@ impl SemanticsTree {
                     .iter_slots(block * 64..(block * 64).saturating_add(64))
             })
             .filter(move |(_, retained)| retained.exported_at > revision)
-            .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
+            .filter_map(move |(id, retained)| {
+                let only_moved = retained.content_at <= revision;
+                Some((SemanticNodeId(id), retained.node.as_ref()?, only_moved))
+            })
     }
 
     /// IDs removed or parked since a previous [`SemanticsDiagnostics::nodes_removed`]

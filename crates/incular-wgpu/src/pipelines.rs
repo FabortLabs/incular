@@ -601,6 +601,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) table_pipeline: Option<crate::image_tables::TablePipeline>,
     pub(crate) image_pipeline: DeferredPipeline,
     pub(crate) filtered_image_pipeline: DeferredPipeline,
+    pub(crate) yuv_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
     pub(crate) solid_rounded_rect_pipeline: DeferredPipeline,
@@ -613,7 +614,9 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) erase_alpha_path_pipeline: DeferredPipeline,
     pub(crate) dst_atop_rgb_path_pipeline: DeferredPipeline,
     pub(crate) add_alpha_path_pipeline: DeferredPipeline,
-    pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 4],
+    pub(crate) src_out_rgb_path_pipeline: DeferredPipeline,
+    pub(crate) src_out_alpha_path_pipeline: DeferredPipeline,
+    pub(crate) covered_path_blend_pipelines: [DeferredPipeline; COVERED_PATH_BLEND_MODES.len()],
     pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
     pub(crate) straight_alpha_present_pipeline: DeferredPipeline,
@@ -678,6 +681,7 @@ impl SharedPipelineResources {
             &self.snapped_clear_text_pipeline,
             &self.image_pipeline,
             &self.filtered_image_pipeline,
+            &self.yuv_image_pipeline,
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
             &self.solid_rounded_rect_pipeline,
@@ -690,6 +694,8 @@ impl SharedPipelineResources {
             &self.erase_alpha_path_pipeline,
             &self.dst_atop_rgb_path_pipeline,
             &self.add_alpha_path_pipeline,
+            &self.src_out_rgb_path_pipeline,
+            &self.src_out_alpha_path_pipeline,
             &self.convex_path_pipeline,
             &self.composite_pipeline,
             &self.straight_alpha_present_pipeline,
@@ -727,12 +733,14 @@ impl From<ClipStencilDirection> for wgpu::StencilOperation {
     }
 }
 
-// Plus is used internally to add the covered source after a Src mask pass.
-pub(crate) const COVERED_PATH_BLEND_MODES: [BlendMode; 4] = [
+// Plus also adds the covered source after a Src mask pass.
+pub(crate) const COVERED_PATH_BLEND_MODES: [BlendMode; 6] = [
     BlendMode::DstOver,
     BlendMode::SrcAtop,
     BlendMode::Xor,
     BlendMode::Plus,
+    BlendMode::Screen,
+    BlendMode::Modulate,
 ];
 
 /// Identifies exactly one production render pipeline class. This enum is the
@@ -748,6 +756,8 @@ pub(crate) enum PipelineClass {
     SnappedClearText,
     Image,
     FilteredImage,
+    /// Images from the planes of a YUV frame, with or without a filter.
+    YuvImage,
     RoundedRect,
     /// Rounded-rectangle instances without corner radii: the same streams
     /// and bindings through a fragment stage with no rounded distance field.
@@ -764,6 +774,8 @@ pub(crate) enum PipelineClass {
     EraseAlphaPath,
     DstAtopRgbPath,
     AddAlphaPath,
+    SrcOutRgbPath,
+    SrcOutAlphaPath,
     CoveredPathBlend(BlendMode),
     /// Analytic device-pixel coverage of a small solid convex polygon.
     ConvexPath,
@@ -1006,6 +1018,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
         PipelineContract {
+            class: PipelineClass::YuvImage,
+            label: "incular YUV image pipeline",
+            shader_module_label: "incular YUV image pipeline",
+            shader: YUV_IMAGE_SHADER,
+            resources: ResourceSet::YuvImages,
+            streams: VertexStreams::ImageInstances,
+            blend: ColorBlend::PremultipliedAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
             class: PipelineClass::RoundedRect,
             label: "incular analytic rounded rectangle pipeline",
             shader_module_label: "incular analytic rounded rectangle pipeline",
@@ -1142,6 +1165,32 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             resources: ResourceSet::ColorMatrixUniforms,
             streams: VertexStreams::PathInstances,
             blend: ColorBlend::FixedPorterDuff(BlendMode::Plus),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALPHA,
+        },
+        PipelineContract {
+            class: PipelineClass::SrcOutRgbPath,
+            label: "incular source-out RGB path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            // Xor's RGB factors are OneMinusDstAlpha, OneMinusSrcAlpha.
+            // Shader alpha here represents coverage, not source opacity.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::Xor),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::RED
+                | wgpu::ColorWrites::GREEN
+                | wgpu::ColorWrites::BLUE,
+        },
+        PipelineContract {
+            class: PipelineClass::SrcOutAlphaPath,
+            label: "incular source-out alpha-only path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::Xor),
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALPHA,
         },
@@ -1303,6 +1352,7 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
 pub(crate) struct SharedBindGroupLayouts<'a> {
     pub(crate) atlas: &'a wgpu::BindGroupLayout,
     pub(crate) images: &'a wgpu::BindGroupLayout,
+    pub(crate) yuv_images: &'a wgpu::BindGroupLayout,
     pub(crate) gradients: &'a wgpu::BindGroupLayout,
     pub(crate) composite: &'a wgpu::BindGroupLayout,
     pub(crate) blur: &'a wgpu::BindGroupLayout,
@@ -1319,6 +1369,7 @@ pub(crate) struct SharedBindGroupLayouts<'a> {
 pub(crate) struct SharedBindGroupLayoutsOwned {
     pub(crate) atlas: wgpu::BindGroupLayout,
     pub(crate) images: wgpu::BindGroupLayout,
+    pub(crate) yuv_images: wgpu::BindGroupLayout,
     pub(crate) gradients: wgpu::BindGroupLayout,
     pub(crate) composite: wgpu::BindGroupLayout,
     pub(crate) blur: wgpu::BindGroupLayout,
@@ -1347,6 +1398,7 @@ impl SharedBindGroupLayoutsOwned {
                 layout(ResourceSet::GlyphAtlas),
             ),
             images: create("incular image layout", layout(ResourceSet::Images)),
+            yuv_images: create("incular YUV image layout", layout(ResourceSet::YuvImages)),
             gradients: create(
                 "incular gradient lookup layout",
                 layout(ResourceSet::Gradients),
@@ -1378,6 +1430,7 @@ impl SharedBindGroupLayoutsOwned {
         SharedBindGroupLayouts {
             atlas: &self.atlas,
             images: &self.images,
+            yuv_images: &self.yuv_images,
             gradients: &self.gradients,
             composite: &self.composite,
             blur: &self.blur,
@@ -1459,7 +1512,17 @@ pub(crate) fn porter_duff_factors(mode: BlendMode) -> (wgpu::BlendComponent, wgp
             wgpu::BlendFactor::OneMinusSrcAlpha,
         ),
         BlendMode::Plus => factors(wgpu::BlendFactor::One, wgpu::BlendFactor::One),
-        _ => unreachable!("fixed blend pipelines only support Porter-Duff modes"),
+        // These two multiply channel by channel. Direct3D 11 takes no color
+        // factor for alpha, where it would mean the same as the alpha one.
+        BlendMode::Screen => (
+            component(wgpu::BlendFactor::One, wgpu::BlendFactor::OneMinusSrc),
+            component(wgpu::BlendFactor::One, wgpu::BlendFactor::OneMinusSrcAlpha),
+        ),
+        BlendMode::Modulate => (
+            component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::Src),
+            component(wgpu::BlendFactor::Zero, wgpu::BlendFactor::SrcAlpha),
+        ),
+        _ => unreachable!("mode without fixed blend factors"),
     }
 }
 
@@ -1511,6 +1574,7 @@ pub(crate) fn create_contract_pipeline(
         ResourceSet::None => None,
         ResourceSet::GlyphAtlas => Some(layouts.atlas),
         ResourceSet::Images => Some(layouts.images),
+        ResourceSet::YuvImages => Some(layouts.yuv_images),
         ResourceSet::Gradients => Some(layouts.gradients),
         ResourceSet::Composite => Some(layouts.composite),
         ResourceSet::BlurUniforms => Some(layouts.blur),
@@ -1533,6 +1597,7 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::SnappedClearText
                 | PipelineClass::Image
                 | PipelineClass::FilteredImage
+                | PipelineClass::YuvImage
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
                 | PipelineClass::SolidRoundedRect
@@ -1544,6 +1609,8 @@ pub(crate) fn create_contract_pipeline(
                 | PipelineClass::EraseAlphaPath
                 | PipelineClass::DstAtopRgbPath
                 | PipelineClass::AddAlphaPath
+                | PipelineClass::SrcOutRgbPath
+                | PipelineClass::SrcOutAlphaPath
                 | PipelineClass::CoveredPathBlend(_)
                 | PipelineClass::ConvexPath
                 | PipelineClass::VertexMesh
@@ -1623,6 +1690,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let SharedBindGroupLayoutsOwned {
         atlas: atlas_bind_group_layout,
         images: image_bind_group_layout,
+        yuv_images: _,
         gradients: gradient_bind_group_layout,
         composite: composite_bind_group_layout,
         blur: blur_bind_group_layout,
@@ -1775,6 +1843,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     let snapped_clear_text_pipeline = take_pipeline(PipelineClass::SnappedClearText);
     let image_pipeline = take_pipeline(PipelineClass::Image);
     let filtered_image_pipeline = take_pipeline(PipelineClass::FilteredImage);
+    let yuv_image_pipeline = take_pipeline(PipelineClass::YuvImage);
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
     let solid_rounded_rect_pipeline = take_pipeline(PipelineClass::SolidRoundedRect);
@@ -1787,6 +1856,8 @@ pub(crate) async fn create_shared_pipeline_resources(
     let erase_alpha_path_pipeline = take_pipeline(PipelineClass::EraseAlphaPath);
     let dst_atop_rgb_path_pipeline = take_pipeline(PipelineClass::DstAtopRgbPath);
     let add_alpha_path_pipeline = take_pipeline(PipelineClass::AddAlphaPath);
+    let src_out_rgb_path_pipeline = take_pipeline(PipelineClass::SrcOutRgbPath);
+    let src_out_alpha_path_pipeline = take_pipeline(PipelineClass::SrcOutAlphaPath);
     let covered_path_blend_pipelines =
         COVERED_PATH_BLEND_MODES.map(|mode| take_pipeline(PipelineClass::CoveredPathBlend(mode)));
     let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
@@ -1821,6 +1892,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         table_pipeline,
         image_pipeline,
         filtered_image_pipeline,
+        yuv_image_pipeline,
         rounded_rect_pipeline,
         square_rect_pipeline,
         solid_rounded_rect_pipeline,
@@ -1833,6 +1905,8 @@ pub(crate) async fn create_shared_pipeline_resources(
         erase_alpha_path_pipeline,
         dst_atop_rgb_path_pipeline,
         add_alpha_path_pipeline,
+        src_out_rgb_path_pipeline,
+        src_out_alpha_path_pipeline,
         covered_path_blend_pipelines,
         convex_path_pipeline,
         composite_pipeline,
@@ -2420,6 +2494,7 @@ pub(crate) fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLa
         BindingKind::UintTexture | BindingKind::SlotPage => texture(wgpu::TextureSampleType::Uint),
         BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         BindingKind::Uniform => uniform(false, 0),
+        BindingKind::SizedUniform(bytes) => uniform(false, bytes),
         BindingKind::ClipState => uniform(true, 16),
         BindingKind::EffectParams => uniform(true, size_of::<GpuBlurParams>() as u64),
         BindingKind::SlotTable => uniform(false, SLOT_TABLE_BYTES),

@@ -92,6 +92,8 @@ pub(crate) struct SourcePaintFilter {
 #[derive(Debug)]
 pub(crate) struct ImagePaintFilter {
     pub(crate) params: GpuImageColorParams,
+    /// Whether the image is a YUV frame, with bindings of its own.
+    pub(crate) yuv: bool,
     pub(crate) binding: wgpu::BindGroup,
 }
 /// What an image batch binds.
@@ -109,6 +111,14 @@ impl ImageBinding {
         match self {
             Self::Filtered(filter) => Some(&filter.params),
             Self::Cached | Self::External(_) => None,
+        }
+    }
+
+    pub(crate) fn is_yuv(&self) -> bool {
+        match self {
+            Self::Cached => false,
+            Self::External(texture) => texture.is_yuv(),
+            Self::Filtered(filter) => filter.yuv,
         }
     }
 }
@@ -2791,12 +2801,9 @@ impl GpuImageInstance {
 
     /// What the texels' alpha means to the single-image shaders. Mips and
     /// table indices use the same field, so this is for draws without either.
-    pub(crate) fn with_texture_alpha(mut self, alpha: crate::TextureAlpha) -> Self {
-        self.translation[3] = match alpha {
-            crate::TextureAlpha::Straight => 0.,
-            crate::TextureAlpha::Premultiplied => 1.,
-            crate::TextureAlpha::Opaque => 2.,
-        };
+    /// What the texture's shader needs to know of its texels.
+    pub(crate) fn with_texture_code(mut self, code: f32) -> Self {
+        self.translation[3] = code;
         self
     }
 
@@ -3127,6 +3134,12 @@ impl GlyphCoverage {
             first: glyph,
             more: Vec::new(),
         }
+    }
+
+    /// Whether no glyph reaches outside `area`, in device pixels.
+    pub(crate) fn within(&self, area: [f32; 4]) -> bool {
+        let [left, top, right, bottom] = self.union;
+        left >= area[0] && top >= area[1] && right <= area[2] && bottom <= area[3]
     }
 
     pub(crate) fn add(&mut self, glyph: [f32; 4]) {

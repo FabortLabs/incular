@@ -4,3 +4,13 @@ id = "dev.incular.harness.phone"
 
 [build]
 mobile-features = ["mobile"]
+
+# The harness uses none of these. They are here so that CI starts an app that
+# declares them.
+[permissions]
+camera = "Checks that a declared camera reaches the system."
+location = { access = "always", reason = "Checks that a declared location reaches the system." }
+notifications = {}
+
+[links]
+schemes = ["incular-phone-harness"]

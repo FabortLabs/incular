@@ -1652,6 +1652,9 @@ impl WgpuRenderer {
                     // Encoding discards a batch with an empty device scissor.
                     // Skip it before rasterizing glyphs or sizing instance buffers.
                     if scissor_rect(clip, self.target_width, self.target_height, scale).is_none() {
+                        if let Some(capture) = &mut self.picture_batches.capture {
+                            capture.culled = true;
+                        }
                         command_index += 1;
                         continue;
                     }
@@ -1670,6 +1673,9 @@ impl WgpuRenderer {
                         && glyph_run_outside_clip(run, transform, clip, target)
                     {
                         self.counters.glyph_runs_culled += 1;
+                        if let Some(capture) = &mut self.picture_batches.capture {
+                            capture.culled = true;
+                        }
                         self.glyph_prefetch
                             .note_culled(run, transform, clip, target);
                         command_index += 1;
@@ -1906,6 +1912,7 @@ impl WgpuRenderer {
                                 let binding =
                                     self.filtered_image_bind_group(image.id(), sampler, params)?;
                                 Some(ImageBinding::Filtered(Arc::new(ImagePaintFilter {
+                                    yuv: false,
                                     params,
                                     binding,
                                 })))
@@ -2340,6 +2347,7 @@ impl WgpuRenderer {
                             crate::compositor::commands_have_destination_blend(group.commands)
                                 || incular_rendering::expand_pictures(group.commands).any(|command| {
                                     matches!(command, PaintCommand::PushBlend { mode, .. } if *mode != BlendMode::SrcOver)
+                                        || matches!(command, PaintCommand::FilteredPath { blend, .. } if *blend != incular_painting::PathCoverageBlend::SourceOver)
                                         || matches!(command, PaintCommand::PushCanvasLayer { paint, .. } if paint.blend_mode != BlendMode::SrcOver)
                                 });
                         if needs_isolation {
@@ -3302,6 +3310,19 @@ impl WgpuRenderer {
             Offset::new(visible.x as f32 / scale, visible.y as f32 / scale),
             Size::new(visible.width as f32 / scale, visible.height as f32 / scale),
         );
+        let shapes = commands;
+        let positioned;
+        let (commands, translation) = if transform.is_translation() {
+            (commands, transform.translation_offset())
+        } else {
+            positioned = [
+                &[PaintCommand::PushTransform { transform }][..],
+                commands,
+                &[PaintCommand::PopTransform][..],
+            ]
+            .concat();
+            (positioned.as_slice(), Offset::ZERO)
+        };
         let rect = if needs_prior_clip {
             // Destination-changing transparent pixels and filter-generated
             // pixels must both cover the previous clip, not the bounds hint.
@@ -3317,25 +3338,19 @@ impl WgpuRenderer {
                 return Ok(None);
             };
             region
-        } else if transform.is_translation()
-            && incular_rendering::expand_pictures(commands).all(|command| {
-                matches!(
-                    command,
-                    PaintCommand::Rect { .. }
-                        | PaintCommand::CanvasRect { .. }
-                        | PaintCommand::HardEdgeRect { .. }
-                )
-            })
-        {
-            // Plain rectangles have known paint extents: avoid allocating
-            // a window-sized texture for a tiny source-over group.
+        } else if crate::compositor::commands_are_bounded_shapes(shapes) {
+            // Shapes have known paint extents: avoid allocating a
+            // window-sized texture for a tiny group, such as the layer that
+            // Canvas records around a shape drawn with an artistic mode.
             let Some(region) = crate::compositor::display_list_composition_bounds(commands, scale)
-                .and_then(|source| transform.try_transform_rect_bbox(source))
+                .and_then(|source| {
+                    Transform::translation(translation).try_transform_rect_bbox(source)
+                })
                 .and_then(|source| {
                     // A fractional placement can introduce a fringe even
                     // when the original canvas coordinates were integral.
                     let margin = if device_pixel_aligned(
-                        Rect::from_origin_size(transform.translation_offset(), Size::ZERO),
+                        Rect::from_origin_size(translation, Size::ZERO),
                         scale,
                     ) {
                         0.
@@ -3350,18 +3365,6 @@ impl WgpuRenderer {
             region
         } else {
             crop
-        };
-        let positioned;
-        let (commands, translation) = if transform.is_translation() {
-            (commands, transform.translation_offset())
-        } else {
-            positioned = [
-                &[PaintCommand::PushTransform { transform }][..],
-                commands,
-                &[PaintCommand::PopTransform][..],
-            ]
-            .concat();
-            (positioned.as_slice(), Offset::ZERO)
         };
         let group = LayerGroup {
             commands,

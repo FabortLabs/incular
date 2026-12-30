@@ -559,8 +559,8 @@ impl From<AdaptiveTextSelectionToolbar> for Widget {
             return SizedBox::shrink().into();
         }
         Builder::new(move |context| {
-            let platform =
-                Theme::of(context).map_or_else(TargetPlatform::host, |theme| theme.core().platform);
+            let platform = Theme::of(context)
+                .map_or_else(TargetPlatform::current, |theme| theme.core().platform);
             let children =
                 AdaptiveTextSelectionToolbar::adaptive_buttons(platform, &value.button_items);
             let anchor = value.anchors.primary_anchor;

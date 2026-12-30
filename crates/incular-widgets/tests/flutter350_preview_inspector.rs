@@ -62,7 +62,11 @@ fn inspect_the_preview_root_at_its_annotation_and_children_at_their_own_source()
             }),
         );
         assert_eq!(details(marked).unwrap().file, child_location.uri);
-        assert!(details(unmarked).is_none());
+        // Without a mark, a debug build still knows the line that wrote it.
+        assert_eq!(
+            details(unmarked).map(|source| source.file),
+            cfg!(debug_assertions).then(|| file!().to_owned())
+        );
     }
 
     let mut events = Vec::new();

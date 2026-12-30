@@ -74,6 +74,7 @@ impl VideoPlayer {
 }
 
 impl From<VideoPlayer> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(video: VideoPlayer) -> Self {
         Builder::new(move |_| {
             video
@@ -152,6 +153,7 @@ impl VideoProgressIndicator {
 const PROGRESS_HEIGHT: f32 = 4.;
 
 impl From<VideoProgressIndicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(indicator: VideoProgressIndicator) -> Self {
         let VideoProgressIndicator {
             controller,

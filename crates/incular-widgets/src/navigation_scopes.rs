@@ -15,6 +15,15 @@ thread_local! {
     static NEXT_PORTAL_SHOW: Cell<u64> = const { Cell::new(1) };
 }
 
+/// A place above every portal shown before now.
+pub(crate) fn next_portal_show() -> u64 {
+    NEXT_PORTAL_SHOW.with(|next| {
+        let order = next.get();
+        next.set(order.wrapping_add(1));
+        order
+    })
+}
+
 #[derive(Default)]
 struct OverlayPortalVisibility {
     pending_order: Cell<Option<u64>>,
@@ -92,11 +101,7 @@ impl OverlayPortalController {
     }
 
     pub fn show(&self) {
-        let order = NEXT_PORTAL_SHOW.with(|next| {
-            let order = next.get();
-            next.set(order.wrapping_add(1));
-            order
-        });
+        let order = next_portal_show();
         if let Some(state) = self.mounted() {
             state.order.set(Some(order));
             state.invalidate();
@@ -222,6 +227,7 @@ impl OverlayHost {
 }
 
 impl From<OverlayHost> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: OverlayHost) -> Self {
         crate::Builder::new(move |context| {
             let padding = context.media_query_padding();
@@ -511,6 +517,12 @@ impl OverlayPortal {
         self
     }
 
+    /// This portal, shown above the siblings with a lower `order`.
+    pub(crate) fn into_shown(self, order: u64) -> Widget {
+        debug_assert!(self.controller.is_none(), "a controller orders its portal");
+        Self::build(self.show(true), Some(order), None)
+    }
+
     /// This portal as a zero-sized stack child, or nothing while it shows
     /// nothing. For portals without an anchor child to keep mounted.
     pub(crate) fn zero_sized_while_shown(self) -> Option<Widget> {
@@ -542,6 +554,7 @@ fn anchor_wrapper(child: Widget) -> Widget {
 }
 
 impl From<OverlayPortal> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: OverlayPortal) -> Self {
         let Some(controller) = value.controller.take() else {
             return OverlayPortal::build(value, None, None);
