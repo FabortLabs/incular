@@ -2,11 +2,19 @@
 #[cfg(target_os = "windows")]
 mod application_shell;
 #[cfg(target_os = "windows")]
+mod clipboard;
+#[cfg(target_os = "windows")]
 mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
+#[doc(hidden)]
+pub mod link_command;
+#[cfg(target_os = "windows")]
+mod links;
 #[cfg(all(feature = "media", target_os = "windows"))]
 mod media;
+#[cfg(target_os = "windows")]
+mod notifications;
 #[cfg(target_os = "windows")]
 mod owned_windows;
 #[cfg(target_os = "windows")]
@@ -16,7 +24,13 @@ mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
+mod power;
+#[cfg(target_os = "windows")]
+mod resize;
+#[cfg(target_os = "windows")]
 mod system_listener;
+#[doc(hidden)]
+pub mod toast;
 
 pub use incular_desktop::RunError;
 
@@ -54,6 +68,7 @@ pub fn advanced_input_capabilities(
 #[cfg(target_os = "windows")]
 #[derive(Clone, Default)]
 struct WindowsDesktopPlatformServices {
+    resize: std::rc::Rc<resize::ResizeFlush>,
     application_shell: application_shell::WindowsApplicationShell,
     menus: std::rc::Rc<platform_menus::WindowsPlatformMenuDelegate>,
     environment: environment::WindowsEnvironmentState,
@@ -62,6 +77,18 @@ struct WindowsDesktopPlatformServices {
 
 #[cfg(target_os = "windows")]
 impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices {
+    fn flush_resize(&self, deadline: incular_core::time::Instant) {
+        self.resize.wait_until(deadline);
+    }
+
+    fn align_resizes(
+        &self,
+        window: &winit::window::Window,
+        gate: Option<&std::sync::Arc<incular_desktop::PresentGate>>,
+    ) {
+        resize::align(&self.resize, window, gate);
+    }
+
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }
@@ -96,8 +123,24 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
         media::install(dispatcher);
     }
 
+    fn install_clipboard(&self) {
+        clipboard::install();
+    }
+
     fn install_permissions(&self) {
         permissions::install();
+    }
+
+    fn install_links(&self, declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install(declared);
+    }
+
+    fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
+        notifications::install(app);
+    }
+
+    fn install_background(&self, id: Option<&str>) {
+        incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
@@ -487,23 +530,15 @@ impl incular_desktop::DesktopApplicationShellServices for WindowsDesktopPlatform
     fn start_application_shell_watch(
         &self,
         deliver: std::sync::Arc<dyn Fn(incular_runtime::NativeApplicationShellEvent) + Send + Sync>,
-        _complete: std::sync::Arc<
-            dyn Fn(incular_runtime::NativeApplicationShellCompletion) + Send + Sync,
-        >,
     ) {
         self.application_shell.start_watch(deliver);
-    }
-    fn set_application_shell_notification_identity(&self, identity: Option<String>) {
-        self.application_shell.set_notification_identity(identity);
     }
     fn apply_application_shell_request(
         &self,
         system: incular_platform::NativeWindowSystem,
         request: incular_runtime::NativeApplicationShellRequest,
         target_window: Option<&winit::window::Window>,
-    ) -> incular_runtime::NativeApplicationShellApplyResult {
-        self.application_shell
-            .apply(system, request, target_window)
-            .into()
+    ) -> Result<(), incular_platform::ApplicationShellError> {
+        self.application_shell.apply(system, request, target_window)
     }
 }

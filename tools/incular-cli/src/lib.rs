@@ -1,4 +1,4 @@
-//! `cargo incular`: create, build and run Incular apps on desktop, Android,
+//! `cargo incular`: create, build, run and test Incular apps on desktop, Android,
 //! iOS and the web.
 //!
 //! ```text
@@ -11,12 +11,14 @@
 //! cargo incular build ios           # an .app bundle for the simulator
 //! cargo incular run web             # serve it here and open the browser
 //! cargo incular build web           # a site for any static web server
+//! cargo incular test --update        # run the tests, saving changed pictures
 //! cargo incular package             # an installer for this system
 //! cargo incular info                # the app and config resolved here
 //! cargo incular assets              # the files and fonts that ship with it
 //! cargo incular devices             # phones, emulators, simulators, browser
+//! cargo incular release sign        # the feed that updates installed copies
 //! cargo incular add button          # copy components in from the registry
-//! cargo incular clean               # delete the generated native projects
+//! cargo incular clean               # delete generated projects and installers
 //! cargo incular doctor              # what each platform still needs
 //! ```
 //!
@@ -33,6 +35,7 @@
 
 pub mod android;
 pub mod assets;
+pub mod background;
 pub mod cli;
 pub mod config;
 pub mod desktop;
@@ -47,6 +50,8 @@ pub mod plist;
 pub mod process;
 pub mod project;
 pub mod registry;
+pub mod releases;
+pub mod test;
 pub mod updates;
 pub mod web;
 
@@ -90,11 +95,17 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
         Command::HotRun(args) => hot_run(&args),
+        Command::Test(args) => test::run(&args),
         Command::Package(args) => package::run(&args),
+        Command::Release(args) => releases::run(&args),
         Command::Add(args) => Ok(registry::add(
             &Project::find(&args.which.selection())?,
             &args,
         )?),
+        Command::Api => {
+            print!("{}", new::API_MD);
+            Ok(())
+        }
         Command::Search(args) => Ok(registry::search(&args)?),
         Command::Icons(args) => Ok(registry::icons(&args)?),
         Command::View(args) => Ok(registry::view(&args)?),
@@ -228,7 +239,6 @@ fn hot_run(args: &HotRunArgs) -> Result<()> {
                 bail!("--port and --no-open are for `hot-run web`");
             }
             let project = Project::find(&selection)?;
-            // The app reads them where they are; a mistake shows here first.
             assets::collect(&project)?;
             desktop::hot_run(&project, features, &args.args)
         }
@@ -286,6 +296,7 @@ fn info(args: &InfoArgs) -> Result<()> {
         ("Hot reload", hot_reload),
         ("Permissions", list_or_none(&config.permissions.names())),
         ("Links", list_or_none(&links)),
+        ("Background", list_or_none(&config.background.names())),
         (
             "Android",
             format!(

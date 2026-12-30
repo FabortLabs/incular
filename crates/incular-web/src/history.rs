@@ -96,6 +96,15 @@ impl RouteInformationProvider for BrowserRouteInformationProvider {
         self.routes.value()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn names_route(&self) -> bool {
+        // `#/` is a route, no fragment is none. The path always has a `/`.
+        match self.strategy {
+            UrlStrategy::Hash => !page::address(self.strategy).is_empty(),
+            UrlStrategy::Path => page::address(self.strategy) != "/",
+        }
+    }
+
     fn set_platform_route_information(&self, information: RouteInformation) {
         self.routes.set_platform_route_information(information);
     }
@@ -175,6 +184,11 @@ mod page {
             .and_then(|history| history.state().ok())
             .and_then(|state| state_to_json(&state));
         RouteInformation::with_state(location(&window, strategy), state)
+    }
+
+    /// The part of the page's address that holds the route, as it stands.
+    pub(super) fn address(strategy: UrlStrategy) -> String {
+        web_sys::window().map_or_else(String::new, |window| location(&window, strategy))
     }
 
     fn location(window: &web_sys::Window, strategy: UrlStrategy) -> String {

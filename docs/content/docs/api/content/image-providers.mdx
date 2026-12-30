@@ -1,6 +1,6 @@
 ---
 title: Image Providers & Cache
-description: Asset, file, and memory providers plus the decoded LRU cache.
+description: Asset, file, memory and network providers plus the decoded LRU cache.
 icon: Database
 ---
 
@@ -11,6 +11,7 @@ Cheap `Clone` descriptions; decoding happens on `load`.
 | [`AssetImage`](/docs/api/content/image-providers) | A [file of the app](/docs/api/content/app-files) | The app's asset bundle |
 | [`FileImage`](/docs/api/content/image-providers) | Filesystem path | `ImageHandle::from_file` |
 | [`MemoryImage`](/docs/api/content/image-providers) | Encoded bytes | `ImageHandle::from_bytes` |
+| [`NetworkImage`](#network-images) | Web address | In the background |
 
 ```rust
 use incular::prelude::*;
@@ -56,6 +57,62 @@ its variant for the screen's pixel ratio. In a program without an
 For one-off custom decoding, use `FileImage::resolve_with_decoder` with an
 `EncodedImageDecoder`. The resulting stream skips the shared provider cache.
 It reports an empty file without calling the decoder.
+
+## Network images
+
+`NetworkImage::new(address)`, which
+[`Image::network`](/docs/api/content/image#pictures-from-the-web) shows, loads
+through the shared `NetworkImageLoader`. Addresses often come from other
+people, so its defaults limit what a picture can cost. Change them in `main`:
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    NetworkImageLoader::with_options(NetworkImageOptions {
+        disk_bytes: 512 * 1024 * 1024,
+        max_downloads: 4,
+        ..Default::default()
+    })
+    .make_shared();
+    let app = Application::new(|_cx| {
+        Image::network("https://avatars.githubusercontent.com/u/9919").into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+| Option | Default | Limits |
+| --- | --- | --- |
+| `max_download_bytes` | 32 MiB | One file |
+| `max_decoded_bytes` | 128 MiB | One picture, at 4 bytes a pixel; larger ones are refused before decoding |
+| `memory` | 1000 pictures, 100 MiB | Decoded pictures that nothing shows |
+| `disk_bytes` | 128 MiB | Files kept between launches; `0` keeps none |
+| `disk_directory` | The app's cache directory | Where they are |
+| `max_downloads` | 6 | Downloads at the same time, at most half of them from one server |
+| `max_redirects` | 5 | Redirects for one picture |
+| `timeout` | 15 seconds | Each wait for the server; a whole download may take ten times as long, unless it is very slow |
+
+The disk cache follows `Cache-Control`, `Expires` and `ETag`, also of the
+redirects on the way. An expired picture on disk is confirmed with the server.
+When that fails, the old one is shown, unless the server sent `no-cache` or
+`must-revalidate`. A picture in memory is shown again without asking:
+`loader.evict(&request)` forgets it in both places.
+
+Requests with different headers never share a picture. On native platforms a
+redirect to another origin does not get the request's headers; a browser holds
+back only `Authorization`. In a browser, its own HTTP cache stores the pictures,
+and only the first three options apply.
+
+Call `loader.clear_stored()` when a user signs out. It deletes every picture and
+cancels the downloads that send headers. Pictures that other widgets still wait
+for are shown but not stored.
+
+For an HTTP client of your own, implement `NetworkImageHttpClient` and give it
+to `NetworkImageLoader::new` with a function that runs jobs in the background.
+Show single pictures with `Image::provider(loader.image(address))`, or call
+`make_shared()` for all of them. This is for native apps.
 
 ## ImageCache
 

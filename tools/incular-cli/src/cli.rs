@@ -4,6 +4,7 @@ use crate::{
     config::Abi,
     package::Format,
     project::{Profile, Selection, Target},
+    releases::ReleaseArgs,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -60,12 +61,21 @@ pub enum Command {
     /// computer they are patched in, under `dx serve --hot-patch`; in the
     /// browser the page reloads.
     HotRun(HotRunArgs),
+    /// Run the package's tests with `cargo test`, and list the pictures that
+    /// no longer match.
+    Test(TestArgs),
     /// Make installers of the app: an MSIX on Windows, a DMG on macOS, an
     /// AppImage or a Flatpak on Linux.
     Package(PackageArgs),
+    /// Let installed copies of the app update themselves: make the key for it,
+    /// and sign the list of packages that they read.
+    Release(ReleaseArgs),
     /// Copy components from the registry into the app, where they are yours
     /// to change.
     Add(AddArgs),
+    /// Print the signatures most screens need, for a coding agent to read
+    /// instead of the documentation.
+    Api,
     /// List the components in the registry.
     Search(SearchArgs),
     /// List the registry's icon libraries, or the icons in them.
@@ -85,7 +95,9 @@ pub enum Command {
     /// List the Android devices and emulators, the iOS simulators and the
     /// browser an app can run in.
     Devices,
-    /// Delete what `cargo incular` generated for the app under target/incular.
+    /// Delete what this tool made for the app in target/incular: the Android,
+    /// iOS and web builds, the desktop app with its files, and finished
+    /// installers.
     Clean(CleanArgs),
     /// Check that the tools each platform's builds need are installed.
     Doctor,
@@ -354,6 +366,48 @@ pub struct PackageArgs {
     pub dist: bool,
 }
 
+#[derive(Debug, Args)]
+pub struct TestArgs {
+    /// Only tests with this in their name.
+    #[arg(value_name = "FILTER")]
+    pub filter: Option<String>,
+    /// Save the pictures that are missing or no longer match, instead of
+    /// failing.
+    #[arg(short, long)]
+    pub update: bool,
+    /// The package's directory [default: the nearest with an Incular.toml,
+    /// else the current package].
+    #[arg(long, value_name = "DIR", conflicts_with = "package")]
+    pub app: Option<PathBuf>,
+    /// A package of the current workspace, instead of --app.
+    #[arg(short, long, value_name = "NAME")]
+    pub package: Option<String>,
+    /// Cargo features.
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    pub features: Vec<String>,
+    /// Optimized build. Apps in it always follow the platform of this
+    /// computer, so pictures of another do not match.
+    #[arg(short, long)]
+    pub release: bool,
+    #[command(flatten)]
+    pub cargo: CargoArgs,
+    /// More arguments for the tests, after `--`.
+    #[arg(last = true, value_name = "ARGS")]
+    pub args: Vec<String>,
+}
+
+impl TestArgs {
+    #[must_use]
+    pub fn selection(&self) -> Selection {
+        Selection {
+            app: self.app.clone(),
+            package: self.package.clone(),
+            target: None,
+            cargo_flags: self.cargo.flags(),
+        }
+    }
+}
+
 /// Which registry.
 #[derive(Debug, Args)]
 pub struct RegistryArgs {
@@ -455,7 +509,7 @@ pub struct AssetsArgs {
 pub struct CleanArgs {
     #[command(flatten)]
     pub which: AppSelection,
-    /// Delete every app's generated projects (all of target/incular).
+    /// Delete every app's projects and installers (all of target/incular).
     #[arg(long, conflicts_with_all = ["app", "package", "bin", "example"])]
     pub all: bool,
 }

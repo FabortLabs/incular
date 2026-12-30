@@ -7,7 +7,8 @@
 //! [`AppConfig`] always holds values every platform accepts.
 
 use crate::{
-    links::Links, package::config::PackageConfig, permissions::Permissions, updates::Updates,
+    background::Background, links::Links, package::config::PackageConfig, permissions::Permissions,
+    updates::Updates,
 };
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
@@ -141,6 +142,7 @@ pub struct RawConfig {
     network: NetworkConfig,
     permissions: Permissions,
     links: Links,
+    background: Background,
     android: RawAndroid,
     ios: RawIos,
     web: RawWeb,
@@ -273,6 +275,7 @@ pub struct AppConfig {
     pub network: NetworkConfig,
     pub permissions: Permissions,
     pub links: Links,
+    pub background: Background,
     pub android: AndroidConfig,
     pub ios: IosConfig,
     pub web: WebConfig,
@@ -334,6 +337,7 @@ impl AppConfig {
             network,
             permissions,
             links,
+            background,
             android,
             ios,
             web,
@@ -373,6 +377,7 @@ impl AppConfig {
             network,
             permissions,
             links,
+            background,
             android: AndroidConfig {
                 min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
                 abis: android.abis.unwrap_or_else(|| Abi::DEFAULT.to_vec()),

@@ -47,6 +47,11 @@ pub use notices::{
 pub use root_bundle::{configured_root_asset_bundle, replace_root_asset_bundle, root_asset_bundle};
 pub use typed::TypedAsset;
 
+/// Inter Regular and Bold, under the SIL Open Font License 1.1. It covers
+/// Latin, Greek and Cyrillic.
+#[cfg(feature = "inter")]
+pub static INTER: &[u8] = include_bytes!("../fonts/Inter.ttc");
+
 /// Stable renderer-independent identity for a loaded font asset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontId(pub u64);

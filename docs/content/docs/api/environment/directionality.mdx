@@ -42,7 +42,7 @@ mount with `TreeError::MissingDirectionality`. A horizontal `Row`/`Flex` and a
   docs does.
 - `MaterialApp` and `WidgetsApp` provide one. `MaterialApp` takes it from the
   app locale, then the first platform locale, then `Ltr`.
-- `BuildContext::text_direction()` returns `Option<TextDirection>`
+- `AppContext::text_direction()` returns `Option<TextDirection>`
   (Flutter's `Directionality.maybeOf`).
 - `TextAlign::Start` and `End` resolve against the paragraph direction, and
   `Left` and `Right` are physical.

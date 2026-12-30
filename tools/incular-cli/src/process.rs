@@ -30,14 +30,41 @@ pub fn output(command: &mut Command) -> Result<Output> {
         .output()
         .with_context(|| format!("cannot start {}", describe(command)))?;
     if !output.status.success() {
+        // Windows' tools report errors on standard output.
+        let text = [&output.stdout, &output.stderr].map(|text| String::from_utf8_lossy(text));
+        let text: Vec<_> = text
+            .iter()
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty())
+            .collect();
         bail!(
             "{} failed with {}:\n{}",
             describe(command),
             output.status,
-            String::from_utf8_lossy(&output.stderr).trim_end()
+            text.join("\n")
         );
     }
     Ok(output)
+}
+
+/// [`run`] for a tool that reports on its work: our own standard output is
+/// for the paths of what was made.
+pub fn run_aside(command: &mut Command) -> Result<()> {
+    run(command.stdout(std::io::stderr()))
+}
+
+/// Adds `hint` to the error of a tool that isn't there. One that ran and
+/// failed says why itself.
+pub fn or_missing<T>(result: Result<T>, hint: &'static str) -> Result<T> {
+    let missing = |error: &anyhow::Error| {
+        error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    match result {
+        Err(error) if missing(&error) => Err(error.context(hint)),
+        other => other,
+    }
 }
 
 /// The command's captured standard output as text, or `None` when it can't

@@ -224,9 +224,9 @@ pub struct SurfaceTexture {
 impl Device {
     pub fn present(&self, frame: SurfaceTexture) -> Result<(), crate::RendererError> {
         // SAFETY: this frame owns its swapchain and the submitted back buffer.
-        unsafe { frame.chain.Present(1, DXGI_PRESENT(0)) }
-            .ok()
-            .map_err(super::native_error)
+        let presented = unsafe { frame.chain.Present(1, DXGI_PRESENT(0)) };
+        self.finish_submitted();
+        presented.ok().map_err(super::native_error)
     }
 }
 #[derive(Debug)]

@@ -310,6 +310,7 @@ impl SizeState {
 }
 
 impl From<AnimatedSize> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedSize) -> Self {
         let config = Rc::new(value);
         Widget::mount_scoped_layout_builder(

@@ -1,13 +1,15 @@
 //! The app bundle, signed for people outside the App Store, in a disk image.
 
-use super::{Format, INFO_FILE, Packager, file_name, info_json};
+use super::{Format, Packager, file_name, info_json, publish, staged};
 use crate::{
     config::AppConfig,
     desktop,
     permissions::{Permissions, PhotosAccess},
     plist, process,
 };
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
+use incular_package::PackageInfo;
+use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -20,6 +22,9 @@ const ICON: &str = "AppIcon";
 pub(super) fn dmg(packager: &Packager<'_>) -> Result<Vec<PathBuf>> {
     let config = packager.config;
     let macos = &config.package.macos;
+    let image = packager.output(Format::Dmg.extension())?;
+    let archive = packager.output("app.tar.gz")?;
+    let finished = packager.staging("finished")?;
     let stage = packager.staging("dmg")?;
     let bundle = format!("{}.app", file_name(&config.name));
     let app = stage.join(&bundle);
@@ -35,7 +40,7 @@ pub(super) fn dmg(packager: &Packager<'_>) -> Result<Vec<PathBuf>> {
     // Apple notarizes only apps with the hardened runtime.
     sign.args(["--options", "runtime", "--entitlements"])
         .arg(&entitlements);
-    process::run(sign.arg(&app))?;
+    process::run_aside(sign.arg(&app))?;
     std::fs::remove_file(&entitlements)?;
     if identity.is_none() {
         eprintln!(
@@ -49,39 +54,71 @@ pub(super) fn dmg(packager: &Packager<'_>) -> Result<Vec<PathBuf>> {
         );
     }
 
-    let image = packager.output(Format::Dmg.extension());
-    disk_image(&stage, &config.name, &image, identity.as_deref())?;
+    let staged_image = staged(&image, &finished);
+    disk_image(&stage, &config.name, &staged_image, identity.as_deref())?;
     if let Some(profile) = &macos.notary_profile {
         let profile = process::expand_variable(profile, "package.macos.notary-profile")?;
-        process::run(
-            Command::new("xcrun")
-                .args(["notarytool", "submit"])
-                .arg(&image)
-                .args(["--keychain-profile", &profile, "--wait"]),
-        )?;
+        let answer = Command::new("xcrun")
+            .args(["notarytool", "submit"])
+            .arg(&staged_image)
+            .args(["--keychain-profile", &profile, "--wait"])
+            .args(["--output-format", "json"])
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .context("cannot start xcrun")?;
+        // Its status is no answer: Apple's refusal may count as a success.
+        check_notarized(&answer.stdout, &profile)?;
         // The ticket covers the app too. With it inside, a Mac that is
         // offline opens the app as well.
-        let staple =
-            |path: &Path| process::run(Command::new("xcrun").args(["stapler", "staple"]).arg(path));
+        let staple = |path: &Path| {
+            process::run_aside(Command::new("xcrun").args(["stapler", "staple"]).arg(path))
+        };
         staple(&app)?;
-        staple(&image)?;
+        staple(&staged_image)?;
     }
-    let mut made = vec![image];
+    let staged_archive = staged(&archive, &finished);
     if config.updates.is_some() {
-        let archive = packager.output("app.tar.gz");
-        process::run(
+        process::run_aside(
             Command::new("tar")
                 // Leaves out the files that hold a Mac's extra attributes.
                 .env("COPYFILE_DISABLE", "1")
                 .arg("-czf")
-                .arg(&archive)
+                .arg(&staged_archive)
                 .arg("-C")
                 .arg(&stage)
                 .arg(&bundle),
         )?;
+    }
+    publish(&staged_image, &image)?;
+    let mut made = vec![image];
+    if config.updates.is_some() {
+        publish(&staged_archive, &archive)?;
         made.push(archive);
     }
     Ok(made)
+}
+
+/// Fails unless `answer`, the JSON of `notarytool submit`, says that Apple
+/// accepted the app, and says how to learn why not.
+pub fn check_notarized(answer: &[u8], profile: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Answer {
+        id: String,
+        status: String,
+    }
+    let Ok(Answer { id, status }) = serde_json::from_slice(answer) else {
+        bail!(
+            "Apple's notary service gave no answer: {}",
+            String::from_utf8_lossy(answer).trim()
+        );
+    };
+    if status != "Accepted" {
+        bail!(
+            "Apple refused to notarize the app ({status}). Why: xcrun notarytool log {id} \
+             --keychain-profile {profile}"
+        );
+    }
+    Ok(())
 }
 
 fn write_bundle(packager: &Packager<'_>, app: &Path) -> Result<()> {
@@ -98,7 +135,10 @@ fn write_bundle(packager: &Packager<'_>, app: &Path) -> Result<()> {
         &resources.join(ICON).with_extension("icns"),
         packager.icon.icns()?,
     )?;
-    process::write_if_changed(&resources.join(INFO_FILE), info_json(config, Format::Dmg))
+    process::write_if_changed(
+        &resources.join(PackageInfo::FILE_NAME),
+        info_json(config, Format::Dmg),
+    )
 }
 
 /// The packaged app's `Info.plist`.
@@ -186,7 +226,7 @@ fn disk_image(stage: &Path, name: &str, image: &Path, identity: Option<&str>) ->
     let link = stage.join("Applications");
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", &link)?;
-    process::run(
+    process::run_aside(
         Command::new("hdiutil")
             .args(["create", "-quiet", "-ov", "-format", "UDZO", "-fs", "HFS+"])
             .args(["-volname", name, "-srcfolder"])
@@ -195,7 +235,7 @@ fn disk_image(stage: &Path, name: &str, image: &Path, identity: Option<&str>) ->
     )?;
     let _ = std::fs::remove_file(link);
     if identity.is_some() {
-        process::run(codesign(identity).arg(image))?;
+        process::run_aside(codesign(identity).arg(image))?;
     }
     Ok(())
 }

@@ -1,18 +1,18 @@
 use incular_config::TransientRole;
+use incular_host::PresentGate;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
     PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
     SystemEnvironmentPreferences, WindowKind,
-    device::DeviceError,
+    device::{DeviceError, DeviceReply},
+    links::{self, Capabilities, DeclaredLinks},
+    notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
-use incular_runtime::{
-    NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellRequest, UiDispatcher,
-};
+use incular_runtime::{NativeApplicationShellRequest, UiDispatcher};
 use incular_widgets::{NoopPlatformMenuDelegate, PlatformMenuDelegate};
 use std::{rc::Rc, sync::Arc};
 use winit::{
@@ -28,6 +28,17 @@ use winit::{
 /// this trait only for information or native relationship semantics that would
 /// otherwise require leaking HWND/NSWindow/X11 details into `incular-desktop`.
 pub trait DesktopPlatformServices {
+    /// Let the window manager consume a newly presented resize frame.
+    /// Never block the event loop past the resize's original deadline.
+    fn flush_resize(&self, _deadline: incular_core::time::Instant) {}
+
+    /// Lets the size changes of a new window reach the screen together with
+    /// the frame drawn for them. A backend that is told of a size before it
+    /// applies reports it to Winit right away; the host draws it behind
+    /// `gate`, which the backend opens once the size applies. Without a gate
+    /// the frame is drawn after the change, as soon as it applies.
+    fn align_resizes(&self, _window: &Window, _gate: Option<&Arc<PresentGate>>) {}
+
     /// Refines advanced-input capabilities owned by an OS facade rather than
     /// Winit itself (for example Win32 pen metadata captured from WM_POINTER).
     fn refine_advanced_input_capabilities(
@@ -69,6 +80,16 @@ pub trait DesktopPlatformServices {
     /// opens. Players report from their threads through `dispatcher`.
     fn install_media_player(&self, _dispatcher: UiDispatcher) {}
 
+    /// Installs what answers `incular_platform::clipboard`, before the first
+    /// window opens. Unless overridden, it reports no changes.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn install_clipboard(&self) {
+        crate::install_device_clipboard(None);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn install_clipboard(&self) {}
+
     /// Installs what answers `incular_platform::permissions`, before the first
     /// window opens. Unless overridden, no permission is required.
     fn install_permissions(&self) {
@@ -79,6 +100,37 @@ pub trait DesktopPlatformServices {
             PermissionRequest::OpenSettings { reply, .. } => {
                 reply.send(Err(DeviceError::Unsupported));
             }
+        });
+    }
+
+    /// Installs the system's notifications, before the first window opens.
+    /// `app` is the app as `Incular.toml` declares it, on systems that need to
+    /// be told at run time.
+    fn install_notifications(&self, _app: Option<&DeclaredApp>) {
+        let capabilities = notifications::Capabilities::new(CapabilitySupport::Unsupported);
+        notifications::install_host(capabilities, NoNotifications);
+    }
+
+    /// Installs what answers `incular_platform::background`, before the first
+    /// window opens. Tasks are kept under `id`, the app's in `Incular.toml`, and
+    /// run while the application does. Without an id they are forgotten when it
+    /// ends.
+    fn install_background(&self, id: Option<&str>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::background::install(id, None);
+        // A page has no files. `incular-web` brings its own.
+        #[cfg(target_arch = "wasm32")]
+        let _ = id;
+    }
+
+    /// Installs what answers `incular_platform::links`, before the first window
+    /// opens. `declared` holds the schemes of the app on systems that need to
+    /// be told at run time.
+    fn install_links(&self, _declared: Option<&DeclaredLinks>) {
+        let capabilities =
+            Capabilities::new(CapabilitySupport::Unsupported, CapabilitySupport::Supported);
+        links::install_host(capabilities, |_, reply| {
+            reply.send(Err(DeviceError::Unsupported));
         });
     }
 
@@ -542,6 +594,19 @@ pub struct DefaultDesktopPlatformServices;
 
 impl DesktopPlatformServices for DefaultDesktopPlatformServices {}
 
+struct NoNotifications;
+
+impl NotificationHost for NoNotifications {
+    fn show(&self, _notification: Notification, reply: DeviceReply<()>) {
+        reply.send(Err(DeviceError::Unsupported));
+    }
+
+    fn cancel(&self, _id: Option<String>, reply: DeviceReply<()>) {
+        // Nothing shows.
+        reply.send(Ok(()));
+    }
+}
+
 /// Application-scoped native resources, independent of window/input services.
 /// Methods run on the desktop event-loop thread. Implementations own native
 /// resource teardown and deliver normalized callbacks through the supplied sinks.
@@ -549,8 +614,7 @@ pub trait DesktopApplicationShellServices {
     /// Publishes application-shell capabilities owned by the OS facade.
     ///
     /// The shared desktop runner only coordinates requests. Native tray/status
-    /// items, notifications, and taskbar/Dock resources stay in the platform
-    /// crate so their lifetime and thread-affinity rules do not leak into
+    /// items and taskbar/Dock resources stay in the platform crate so their lifetime and thread-affinity rules do not leak into
     /// `incular-desktop`.
     fn refine_application_shell_capabilities(
         &self,
@@ -560,10 +624,6 @@ pub trait DesktopApplicationShellServices {
         let unsupported = CapabilitySupport::Unsupported;
         let services = &mut capabilities.application_services;
         services.tray_or_status_item = unsupported;
-        services.notifications = unsupported;
-        services.notification_actions = unsupported;
-        services.notification_update = unsupported;
-        services.notification_dismiss = unsupported;
         services.taskbar_progress = unsupported;
         services.application_badge = unsupported;
         services.taskbar_overlay_icon = unsupported;
@@ -572,16 +632,7 @@ pub trait DesktopApplicationShellServices {
     /// Installs the normalized native-event delivery path for application-shell
     /// resources. OS callbacks must never call runtime-owned callbacks directly;
     /// they emit stable IDs here and the desktop event loop performs dispatch.
-    fn start_application_shell_watch(
-        &self,
-        _deliver: crate::ShellEventSink,
-        _complete: Arc<dyn Fn(NativeApplicationShellCompletion) + Send + Sync>,
-    ) {
-    }
-
-    /// Supplies any installed application identity required by the platform's
-    /// notification system (for example a Windows AppUserModelID).
-    fn set_application_shell_notification_identity(&self, _identity: Option<String>) {}
+    fn start_application_shell_watch(&self, _deliver: crate::ShellEventSink) {}
 
     /// Applies one application-shell request on the native event-loop thread.
     ///
@@ -593,10 +644,10 @@ pub trait DesktopApplicationShellServices {
         _system: NativeWindowSystem,
         request: NativeApplicationShellRequest,
         _target_window: Option<&Window>,
-    ) -> NativeApplicationShellApplyResult {
-        NativeApplicationShellApplyResult::Completed(Err(ApplicationShellError::Unsupported(
+    ) -> Result<(), ApplicationShellError> {
+        Err(ApplicationShellError::Unsupported(
             request.operation.required_feature(),
-        )))
+        ))
     }
 }
 

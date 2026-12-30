@@ -376,7 +376,7 @@ impl RawTooltipController {
     /// Shows the tooltip immediately and keeps it open until an explicit hide,
     /// toggle, dismissal, or a later trigger policy changes it.
     pub fn show(&self) {
-        let _ = self.show_at(Instant::now());
+        let _ = self.show_at(incular_core::time::now());
     }
 
     /// Deterministic form of [`Self::show`]. Returns whether visibility changed.
@@ -402,7 +402,7 @@ impl RawTooltipController {
     /// Shows the tooltip if hidden, mirroring Flutter's
     /// `RawTooltipState.ensureTooltipVisible` result.
     pub fn ensure_visible(&self) -> bool {
-        self.ensure_visible_at(Instant::now())
+        self.ensure_visible_at(incular_core::time::now())
     }
 
     pub fn ensure_visible_at(&self, now: Instant) -> bool {
@@ -414,7 +414,7 @@ impl RawTooltipController {
 
     /// Hides immediately and cancels any pending transition.
     pub fn hide(&self) {
-        let _ = self.hide_at(Instant::now());
+        let _ = self.hide_at(incular_core::time::now());
     }
 
     pub fn hide_at(&self, _now: Instant) -> bool {
@@ -427,7 +427,7 @@ impl RawTooltipController {
 
     /// Toggles between explicit persistent show and hide.
     pub fn toggle(&self) {
-        let _ = self.toggle_at(Instant::now());
+        let _ = self.toggle_at(incular_core::time::now());
     }
 
     pub fn toggle_at(&self, now: Instant) -> bool {
@@ -468,7 +468,7 @@ impl RawTooltipController {
     /// Shows from a touch or pen tap and schedules the touch visibility window
     /// after the gesture has been accepted.
     pub fn trigger_tap(&self) {
-        let _ = self.trigger_tap_at(Instant::now());
+        let _ = self.trigger_tap_at(incular_core::time::now());
     }
 
     pub fn trigger_tap_at(&self, now: Instant) -> bool {
@@ -478,7 +478,7 @@ impl RawTooltipController {
     /// Shows from a touch or pen long press and schedules the touch visibility
     /// window after the gesture has been accepted.
     pub fn trigger_long_press(&self) {
-        let _ = self.trigger_long_press_at(Instant::now());
+        let _ = self.trigger_long_press_at(incular_core::time::now());
     }
 
     pub fn trigger_long_press_at(&self, now: Instant) -> bool {
@@ -515,7 +515,7 @@ impl RawTooltipController {
 
     /// Records a mouse or trackpad device entering the target or overlay.
     pub fn mouse_enter(&self, device: u64) {
-        let _ = self.mouse_enter_at(device, Instant::now());
+        let _ = self.mouse_enter_at(device, incular_core::time::now());
     }
 
     pub fn mouse_enter_at(&self, device: u64, now: Instant) -> bool {
@@ -556,7 +556,7 @@ impl RawTooltipController {
 
     /// Records a mouse or trackpad device leaving the target or overlay.
     pub fn mouse_exit(&self, device: u64) {
-        let _ = self.mouse_exit_at(device, Instant::now());
+        let _ = self.mouse_exit_at(device, incular_core::time::now());
     }
 
     pub fn mouse_exit_at(&self, device: u64, now: Instant) -> bool {
@@ -587,7 +587,7 @@ impl RawTooltipController {
 
     /// Synchronizes the optional focus trigger with a focus node.
     pub fn focus_changed(&self, focused: bool) {
-        let _ = self.focus_changed_at(focused, Instant::now());
+        let _ = self.focus_changed_at(focused, incular_core::time::now());
     }
 
     pub fn focus_changed_at(&self, focused: bool, now: Instant) -> bool {
@@ -629,7 +629,7 @@ impl RawTooltipController {
     /// Dismisses in response to an unrecognized pointer down, matching
     /// Flutter's tap-to-dismiss policy for the owning window.
     pub fn dismiss_by_pointer(&self) {
-        let _ = self.dismiss_by_pointer_at(Instant::now());
+        let _ = self.dismiss_by_pointer_at(incular_core::time::now());
     }
 
     pub fn dismiss_by_pointer_at(&self, now: Instant) -> bool {
@@ -667,7 +667,7 @@ impl RawTooltipController {
 
     /// Cancels an in-progress tap/long-press trigger.
     pub fn cancel_trigger(&self) {
-        let _ = self.cancel_trigger_at(Instant::now());
+        let _ = self.cancel_trigger_at(incular_core::time::now());
     }
 
     pub fn cancel_trigger_at(&self, now: Instant) -> bool {
@@ -731,13 +731,13 @@ impl RawTooltipController {
 
     /// Convenience form for hosts whose frame clock is the system clock.
     pub fn poll(&self) -> bool {
-        self.tick(Instant::now())
+        self.tick(incular_core::time::now())
     }
 
     /// Hides all controllers that have presented a tooltip in this thread.
     /// Weak registry entries are pruned as part of the operation.
     pub fn dismiss_all() -> bool {
-        Self::dismiss_all_at(Instant::now())
+        Self::dismiss_all_at(incular_core::time::now())
     }
 
     pub fn dismiss_all_at(now: Instant) -> bool {
@@ -1247,7 +1247,7 @@ impl RawTooltip {
             layer_link: LayerLink::default(),
             explicit_layer_link: false,
             position_delegate: None,
-            last_pointer_time: Rc::new(Cell::new(Instant::now())),
+            last_pointer_time: Rc::new(Cell::new(incular_core::time::now())),
         }
     }
 
@@ -1662,7 +1662,7 @@ impl RawTooltip {
         if self.trigger_mode == TooltipTriggerMode::Focus {
             let _ = self
                 .controller
-                .focus_changed_at(self.focus_node.has_focus(), Instant::now());
+                .focus_changed_at(self.focus_node.has_focus(), incular_core::time::now());
         }
 
         let controller = self.controller.clone();
@@ -1788,7 +1788,7 @@ impl RawTooltip {
                 .focus_node(focus_node)
                 .enabled(self.enabled)
                 .on_focus_change(move |focused| {
-                    let _ = focus_controller.focus_changed_at(focused, Instant::now());
+                    let _ = focus_controller.focus_changed_at(focused, incular_core::time::now());
                 })
                 .into();
         }
@@ -1915,6 +1915,7 @@ impl crate::tree::RetainedState for TooltipMount {
 }
 
 impl From<RawTooltip> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawTooltip) -> Self {
         let value = Rc::new(value);
         let initial_controller = value.controller.clone();

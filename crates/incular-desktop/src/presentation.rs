@@ -6,8 +6,15 @@ use incular_rendering::DisplayList;
 use incular_runtime::Application;
 use incular_wgpu::RendererError;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Presentation {
+    Pending,
+    Settled,
+    Presented,
+}
+
 /// Presents `list`, inline or by queueing it on the compositor thread.
-/// Returns whether the frame settled now.
+/// Distinguish a real present from an unchanged or failed frame.
 pub(crate) fn present_window(
     application: &mut Application,
     state: &mut NativeWindowState,
@@ -15,7 +22,7 @@ pub(crate) fn present_window(
     started: incular_core::time::Instant,
     #[cfg(feature = "devtools")] frame: incular_runtime::FrameStats,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
-) -> bool {
+) -> Presentation {
     #[cfg(feature = "devtools")]
     state
         .surface
@@ -24,7 +31,7 @@ pub(crate) fn present_window(
     if matches!(outcome, PresentOutcome::Queued) {
         #[cfg(feature = "devtools")]
         state.pending_frames.push_back(frame);
-        return false;
+        return Presentation::Pending;
     }
     settle_window(
         application,
@@ -44,7 +51,7 @@ pub(crate) fn settle_compositor_frame(
     state: &mut NativeWindowState,
     completion: incular_host::Completion,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
-) {
+) -> Presentation {
     #[cfg(feature = "devtools")]
     let replay_failure = completion.is_replay_failure();
     let outcome = state.surface.settle(application, completion);
@@ -62,7 +69,7 @@ pub(crate) fn settle_compositor_frame(
         &frame,
         #[cfg(feature = "devtools")]
         devtools,
-    );
+    )
 }
 
 fn settle_window(
@@ -71,7 +78,7 @@ fn settle_window(
     outcome: PresentOutcome,
     #[cfg(feature = "devtools")] frame: &incular_runtime::FrameStats,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
-) -> bool {
+) -> Presentation {
     // The first frame that reaches the screen, or a renderer failure that
     // ends the wait, shows a window held hidden for it.
     if matches!(
@@ -90,12 +97,12 @@ fn settle_window(
             record_devtools_frame(application, state, &stats, gpu, &sources, frame, devtools);
             #[cfg(not(feature = "devtools"))]
             let _ = (stats, gpu, sources, state, application);
-            true
+            Presentation::Presented
         }
-        PresentOutcome::Queued => false,
-        PresentOutcome::Unchanged => true,
+        PresentOutcome::Queued => Presentation::Pending,
+        PresentOutcome::Unchanged => Presentation::Settled,
         // The event loop replaces the device when it comes to rest.
-        PresentOutcome::Skipped | PresentOutcome::DeviceLost => false,
+        PresentOutcome::Skipped | PresentOutcome::DeviceLost => Presentation::Pending,
         PresentOutcome::Failed(error) => {
             let message = match error {
                 RendererError::OutOfMemory => "renderer stopped: out of GPU memory".to_owned(),
@@ -110,7 +117,7 @@ fn settle_window(
             });
             // A terminal render error is settled too: readiness listeners
             // must not wait forever for an attempt that will not retry.
-            true
+            Presentation::Settled
         }
     }
 }

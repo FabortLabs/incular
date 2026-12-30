@@ -136,6 +136,8 @@ impl MediaPlayerPlatform for AvPlayers {
             told: RefCell::default(),
             looping: Cell::new(false),
             playing: Cell::new(false),
+            speed: Cell::new(1.),
+            ended: Cell::new(false),
         });
         state.watch();
         Ok(Box::new(Player(state)))
@@ -180,6 +182,9 @@ struct PlayerState {
     told: RefCell<Told>,
     looping: Cell<bool>,
     playing: Cell<bool>,
+    speed: Cell<f32>,
+    /// Played to the end, and not moved since.
+    ended: Cell<bool>,
 }
 
 /// Twice as often as most screens refresh, so a frame is not late by one.
@@ -307,9 +312,11 @@ impl PlayerState {
                 if !length.is_zero() && position + POSITION_INTERVAL >= length {
                     if self.looping.get() {
                         self.seek(Duration::ZERO);
-                        self.player.play();
+                        // `play` would go back to the normal speed.
+                        self.player.setRate(self.speed.get());
                     } else {
                         self.playing.set(false);
+                        self.ended.set(true);
                         events.push(MediaEvent::Completed);
                     }
                 } else {
@@ -414,6 +421,7 @@ impl PlayerState {
     }
 
     fn seek(&self, position: Duration) {
+        self.ended.set(false);
         // SAFETY: main thread only.
         unsafe {
             let time = CMTime::with_seconds(position.as_secs_f64(), 1000);
@@ -460,7 +468,8 @@ impl MediaPlayerBackend for Player {
     fn play(&self) {
         let ended = duration(unsafe { self.0.item.duration() });
         let position = duration(unsafe { self.0.player.currentTime() });
-        if !ended.is_zero() && position >= ended {
+        // The player may have stopped a little early.
+        if self.0.ended.get() || !ended.is_zero() && position >= ended {
             self.0.seek(Duration::ZERO);
         }
         unsafe { self.0.player.play() };
@@ -489,6 +498,7 @@ impl MediaPlayerBackend for Player {
 
     /// Setting a rate plays, and is only asked for while playing.
     fn set_playback_speed(&self, speed: f32) {
+        self.0.speed.set(speed);
         unsafe { self.0.player.setRate(speed) };
     }
 }

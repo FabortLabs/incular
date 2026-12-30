@@ -11,14 +11,16 @@ use crate::{
     assets,
     config::AppConfig,
     plist, process,
-    project::{HotReload, Profile, Project},
+    project::{HotReload, Profile, Project, Target},
 };
 use anyhow::{Context, Result, bail};
 use incular_assets::{AppFiles, AssetManifestFormat};
+use serde::Deserialize;
 use std::{
     fmt::Write as _,
+    io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 /// Builds the app and returns its executable, or its bundle on macOS when it
@@ -30,8 +32,7 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     if bundled {
         features.extend(project.permission_features());
     }
-    let packaged = profile == Profile::Dist;
-    let mut executable = compile(project, profile, &features, packaged)?;
+    let mut executable = compile(project, profile, &features, profile == Profile::Dist)?.executable;
     if bundled {
         let dir = project.generated_dir("macos");
         return bundle(
@@ -46,7 +47,9 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
         executable = directory(project, &files, &executable)?;
     }
     if cfg!(target_os = "linux") && !project.config.links.schemes.is_empty() {
-        let entry = desktop_entry(&project.config, &executable);
+        // Windows name the program unless a package tells them the id.
+        let window_class = executable.file_name().unwrap_or_default().to_string_lossy();
+        let entry = desktop_entry(&project.config, &executable, &window_class);
         let path = project
             .generated_dir("linux")
             .join(format!("{}.desktop", project.config.id));
@@ -60,25 +63,91 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     Ok(executable)
 }
 
-/// Compiles the app and returns its executable. A `packaged` one leaves out
-/// the code that finds the files of an app in development.
+/// What Cargo made of the app.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Compiled {
+    pub executable: PathBuf,
+    /// Every file that Cargo itself made, dependencies' too.
+    pub files: Vec<PathBuf>,
+}
+
+/// Compiles the app. Cargo says where the executable is: a target in its
+/// settings puts it in a directory of its own. A `packaged` one leaves out the
+/// code that finds the files of an app in development.
 fn compile(
     project: &Project,
     profile: Profile,
     features: &[String],
     packaged: bool,
-) -> Result<PathBuf> {
-    let mut command = project.cargo("build");
-    command.args(profile.cargo_args());
+) -> Result<Compiled> {
+    let mut command = cargo(project, "build");
+    command
+        .args(profile.cargo_args())
+        // Warnings and errors still go to the terminal.
+        .arg("--message-format=json-render-diagnostics")
+        .stdout(Stdio::piped());
     if packaged {
         command.env("INCULAR_PACKAGED", "1");
     }
     add_features(&mut command, features);
-    process::run(&mut command)?;
-    Ok(project
-        .target_dir
-        .join(profile.dir())
-        .join(project.target.output_path(std::env::consts::EXE_SUFFIX)))
+    let mut cargo = command.spawn().context("cannot start cargo")?;
+    let output = cargo.stdout.take().context("cargo has no output")?;
+    let lines = BufReader::new(output).lines().map_while(Result::ok);
+    let compiled = compiled(lines, &project.target);
+    let status = cargo.wait().context("cannot wait for cargo")?;
+    if !status.success() {
+        bail!("cargo build failed with {status}");
+    }
+    compiled.with_context(|| format!("cargo named no executable for {}", project.target.name()))
+}
+
+/// Finds `target` among Cargo's JSON messages, one to a line.
+pub fn compiled(messages: impl IntoIterator<Item = String>, target: &Target) -> Option<Compiled> {
+    #[derive(Deserialize)]
+    struct Message {
+        target: MessageTarget,
+        filenames: Vec<PathBuf>,
+        executable: Option<PathBuf>,
+    }
+    #[derive(Deserialize)]
+    struct MessageTarget {
+        name: String,
+        kind: Vec<String>,
+    }
+    let kind = match target {
+        Target::Bin(_) => "bin",
+        Target::Example(_) => "example",
+    };
+    let (mut executable, mut files) = (None, Vec::new());
+    for line in messages {
+        // Only artifacts have these fields.
+        let Ok(message) = serde_json::from_str::<Message>(&line) else {
+            continue;
+        };
+        let is_app =
+            message.target.name == target.name() && message.target.kind.iter().any(|k| k == kind);
+        if is_app && message.executable.is_some() {
+            executable = message.executable;
+        }
+        files.extend(message.filenames);
+    }
+    Some(Compiled {
+        executable: executable?,
+        files,
+    })
+}
+
+/// Compiles the app for an installer.
+pub(crate) fn compile_for_package(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+) -> Result<Compiled> {
+    let mut features = features.unwrap_or_default().to_vec();
+    if cfg!(target_os = "macos") {
+        features.extend(project.permission_features());
+    }
+    compile(project, profile, &features, true)
 }
 
 /// Puts `executable` and the app's files in one directory, which runs on any
@@ -90,19 +159,6 @@ fn directory(project: &Project, files: &AppFiles, executable: &Path) -> Result<P
     process::copy_if_changed(executable, &copy)?;
     assets::package(files, &directory, &[AssetManifestFormat::Binary])?;
     Ok(copy)
-}
-
-/// Compiles the app for an installer and returns its executable.
-pub(crate) fn compile_for_package(
-    project: &Project,
-    profile: Profile,
-    features: Option<&[String]>,
-) -> Result<PathBuf> {
-    let mut features = features.unwrap_or_default().to_vec();
-    if cfg!(target_os = "macos") {
-        features.extend(project.permission_features());
-    }
-    compile(project, profile, &features, true)
 }
 
 /// Whether this computer needs an `.app` to see what the app declares.
@@ -166,9 +222,10 @@ pub(crate) fn plist_entries(config: &AppConfig, executable: &str) -> plist::Entr
 }
 
 /// The desktop entry that puts the app in Linux's menus, and opens it for
-/// `[links] schemes`.
+/// `[links] schemes`. `window_class` is what its windows call themselves,
+/// which ties them to the entry.
 #[must_use]
-pub fn desktop_entry(config: &AppConfig, executable: &Path) -> String {
+pub fn desktop_entry(config: &AppConfig, executable: &Path, window_class: &str) -> String {
     // The format's own escapes apply on top of the quoting of `Exec`.
     let escape = |text: &str| text.replace('\\', r"\\");
     let mut exec = String::new();
@@ -189,10 +246,7 @@ pub fn desktop_entry(config: &AppConfig, executable: &Path) -> String {
         let _ = writeln!(entry, "{key}={value}");
     };
     add("Icon", &config.id);
-    if let Some(name) = executable.file_name() {
-        // How X11 windows name their program, which ties them to the entry.
-        add("StartupWMClass", &escape(&name.to_string_lossy()));
-    }
+    add("StartupWMClass", &escape(window_class));
     if let Some(description) = &config.package.description {
         add("Comment", &escape(description));
     }
@@ -229,7 +283,7 @@ pub fn run(
                 .current_dir(&project.dir),
         );
     }
-    let mut command = project.cargo("run");
+    let mut command = cargo(project, "run");
     command.args(profile.cargo_args());
     add_features(&mut command, features.unwrap_or_default());
     if !app_args.is_empty() {
@@ -257,6 +311,41 @@ pub fn hot_run(project: &Project, features: Option<&[String]>, app_args: &[Strin
         features.unwrap_or_default(),
         app_args,
     )?)
+}
+
+fn cargo(project: &Project, subcommand: &str) -> Command {
+    let mut command = project.cargo(subcommand);
+    declare(&mut command, &project.config);
+    command
+}
+
+/// Tells `incular` what desktops learn from the app itself. It reads this while
+/// it is compiled.
+fn declare(command: &mut Command, config: &AppConfig) {
+    // Background tasks are kept under it.
+    command.env("INCULAR_APP_ID", &config.id);
+    if let Some(app) = app_variable(config) {
+        command.env("INCULAR_APP", app);
+    }
+    // They hand a link over as an argument.
+    if let Some(links) = links_variable(config) {
+        command.env("INCULAR_LINKS", links);
+    }
+}
+
+/// The app's id and its name, which its notifications show, as
+/// `incular::notifications::DeclaredApp` reads them.
+#[must_use]
+pub fn app_variable(config: &AppConfig) -> Option<String> {
+    let declared = config.permissions.notifications.is_some();
+    declared.then(|| format!("{} {}", config.id, config.name))
+}
+
+/// The app's id and its schemes, as `incular::links::DeclaredLinks` reads them.
+#[must_use]
+pub fn links_variable(config: &AppConfig) -> Option<String> {
+    let schemes = &config.links.schemes;
+    (!schemes.is_empty()).then(|| format!("{} {}", config.id, schemes.join(" ")))
 }
 
 fn add_features(command: &mut Command, features: &[String]) {
@@ -312,6 +401,7 @@ pub fn serve_command(
         ])
         .args(project.target.cargo_args())
         .current_dir(&project.dir);
+    declare(&mut command, &project.config);
     add_features(&mut command, &features);
     if !app_args.is_empty() {
         command.arg("--args").arg(app_args.join(" "));

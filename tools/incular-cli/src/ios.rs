@@ -4,7 +4,7 @@
 
 use crate::{
     Attach, assets,
-    config::{AppConfig, NetworkConfig},
+    config::AppConfig,
     permissions::{Location, Precision},
     plist, process,
     project::{Profile, Project},
@@ -12,8 +12,6 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use incular_assets::AssetManifestFormat;
 use std::{
-    fmt::Write as _,
-    net::Ipv4Addr,
     path::{Path, PathBuf},
     process::{Command, Output},
     time::Duration,
@@ -159,6 +157,7 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
                 .to_owned(),
         ),
     ]);
+    generated.extend(config.background.ios_entries(&config.ios_bundle_id()));
     let approximate = |location: &Location| location.precision == Precision::Approximate;
     if config
         .permissions
@@ -169,8 +168,6 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
         generated.push(("NSLocationDefaultAccuracyReduced", "<true/>".to_owned()));
     }
     let info = &config.ios.info;
-    generated
-        .extend(transport_security(&config.network).map(|xml| ("NSAppTransportSecurity", xml)));
     let configured = info.iter().map(|(key, value)| {
         let mut xml = String::new();
         plist::write_value(&mut xml, value);
@@ -198,41 +195,6 @@ pub fn entitlements(config: &AppConfig) -> Option<String> {
             plist::strings(domains()),
         )])
     })
-}
-
-/// App Transport Security's exceptions for `[network]`, if it asks for any.
-fn transport_security(network: &NetworkConfig) -> Option<String> {
-    if network.cleartext {
-        return Some("<dict><key>NSAllowsArbitraryLoads</key><true/></dict>".to_owned());
-    }
-    if network.cleartext_domains.is_empty() {
-        return None;
-    }
-    // iOS matches exceptions by name only. Hosts on the local network, which
-    // are what an address usually is, have a switch of their own.
-    let (addresses, names): (Vec<_>, Vec<_>) = network
-        .cleartext_domains
-        .iter()
-        .partition(|domain| domain.parse::<Ipv4Addr>().is_ok());
-    let mut xml = String::from("<dict>");
-    if !addresses.is_empty() {
-        xml.push_str("<key>NSAllowsLocalNetworking</key><true/>");
-    }
-    if !names.is_empty() {
-        xml.push_str("<key>NSExceptionDomains</key><dict>");
-        for name in names {
-            // Writing to a `String` can't fail.
-            let _ = write!(
-                xml,
-                "<key>{}</key><dict><key>NSIncludesSubdomains</key><true/>\
-                 <key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>",
-                process::xml_escape(name)
-            );
-        }
-        xml.push_str("</dict>");
-    }
-    xml.push_str("</dict>");
-    Some(xml)
 }
 
 fn launch_installed_app(launch: &mut Command) -> Result<Output> {

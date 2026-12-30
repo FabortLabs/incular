@@ -154,6 +154,15 @@ def check_msix(file):
     file = Path(path).with_name("incular_assets") / FILE
     assert powershell(f"Test-Path '{file}'") == "True", f"{file} is missing"
     powershell(f"Stop-Process -Name {NAME}")
+    # A link starts the app, which finds it among its arguments.
+    link = "incular-package-check://today"
+    powershell(f"Start-Process '{link}'")
+    time.sleep(SETTLE_SECONDS)
+    started = powershell(
+        f"(Get-CimInstance Win32_Process -Filter \"Name='{NAME}.exe'\").CommandLine"
+    )
+    assert link in started, f"the app was started as {started}"
+    powershell(f"Stop-Process -Name {NAME}")
     powershell(f"Get-AppxPackage {package_name} | Remove-AppxPackage")
 
 

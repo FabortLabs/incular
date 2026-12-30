@@ -4,7 +4,7 @@ use fs4::{FileExt, TryLockError};
 use incular_core::time::Instant;
 use incular_platform::{
     ApplicationActivation, DocumentActivation, GlobalShortcutId, LaunchActivation,
-    SingleInstancePolicy, UrlActivation, application_data_local_directory,
+    SingleInstancePolicy, UrlActivation, application_data_local_directory, links::DeclaredLinks,
 };
 use interprocess::ConnectWaitMode;
 use interprocess::local_socket::{
@@ -55,6 +55,8 @@ pub enum SingleInstanceError {
 #[doc(hidden)]
 pub enum SingleInstanceRole {
     Primary(SingleInstancePrimary),
+    /// Another process is the primary one, and there was nothing to forward.
+    Secondary,
     SecondaryForwarded,
 }
 
@@ -113,10 +115,44 @@ pub fn acquire_single_instance(
     policy: &SingleInstancePolicy,
     activation: ApplicationActivation,
 ) -> Result<SingleInstanceRole, SingleInstanceError> {
-    let directory = application_data_local_directory(policy.application_id())
-        .ok_or(SingleInstanceError::DataDirectoryUnavailable)?
-        .join("instance");
-    acquire_single_instance_in(policy, activation, &directory)
+    acquire(policy, Some(&activation), &instance_directory(policy)?)
+}
+
+fn instance_directory(policy: &SingleInstancePolicy) -> Result<PathBuf, SingleInstanceError> {
+    application_data_local_directory(policy.application_id())
+        .map(|directory| directory.join("instance"))
+        .ok_or(SingleInstanceError::DataDirectoryUnavailable)
+}
+
+/// Has the first process of an app take its links: one that a link started
+/// passes the link on and ends. Others run beside it as usual.
+///
+/// When that fails, this process opens the link itself.
+pub(crate) fn acquire_for_links(
+    links: &DeclaredLinks,
+    activation: &ApplicationActivation,
+) -> SingleInstanceRole {
+    let role = SingleInstancePolicy::new(links.app_id())
+        .map_err(|error| SingleInstanceError::Protocol(error.to_string()))
+        .and_then(|policy| {
+            let directory = instance_directory(&policy)?;
+            acquire_for_links_in(&policy, activation, &directory)
+        });
+    role.unwrap_or_else(|error| {
+        incular_core::console_error!("Incular: links open a new process: {error}");
+        SingleInstanceRole::Secondary
+    })
+}
+
+/// Deterministic storage-root seam used by tests.
+#[doc(hidden)]
+pub fn acquire_for_links_in(
+    policy: &SingleInstancePolicy,
+    activation: &ApplicationActivation,
+    directory: &Path,
+) -> Result<SingleInstanceRole, SingleInstanceError> {
+    let forwarded = (!activation.urls().is_empty()).then_some(activation);
+    acquire(policy, forwarded, directory)
 }
 
 /// Deterministic storage-root seam used by cross-process integration tests.
@@ -124,6 +160,15 @@ pub fn acquire_single_instance(
 pub fn acquire_single_instance_in(
     policy: &SingleInstancePolicy,
     activation: ApplicationActivation,
+    directory: &Path,
+) -> Result<SingleInstanceRole, SingleInstanceError> {
+    acquire(policy, Some(&activation), directory)
+}
+
+/// Becomes the primary process, or forwards `activation` to it if there is one.
+fn acquire(
+    policy: &SingleInstancePolicy,
+    activation: Option<&ApplicationActivation>,
     directory: &Path,
 ) -> Result<SingleInstanceRole, SingleInstanceError> {
     prepare_instance_directory(directory)?;
@@ -145,6 +190,9 @@ pub fn acquire_single_instance_in(
             Err(TryLockError::Error(error)) => return Err(SingleInstanceError::Io(error)),
             Err(TryLockError::WouldBlock) => {}
         }
+        let Some(activation) = activation else {
+            return Ok(SingleInstanceRole::Secondary);
+        };
 
         let forward_error = match read_metadata(&metadata_path) {
             Ok(metadata)
@@ -156,7 +204,7 @@ pub fn acquire_single_instance_in(
                     application_id: policy.application_id().to_owned(),
                     token: metadata.token,
                     message_id,
-                    activation: WireActivation::from_activation(&activation),
+                    activation: WireActivation::from_activation(activation),
                 };
                 match forward(&metadata.endpoint, &envelope) {
                     Ok(()) => return Ok(SingleInstanceRole::SecondaryForwarded),

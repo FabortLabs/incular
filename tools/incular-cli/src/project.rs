@@ -171,35 +171,60 @@ struct PluginMetadata {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AndroidPlugin {
+    /// What every app with the crate gets.
+    #[serde(flatten)]
+    pub always: AndroidPluginPart,
+    /// What builds that use a Cargo feature of the crate get as well.
+    pub features: BTreeMap<String, AndroidPluginPart>,
+}
+
+/// The keys of `[package.metadata.incular.plugin.android]` and of its
+/// `features.<name>`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AndroidPluginPart {
     /// Directories of Kotlin and Java, relative to the crate.
     pub sources: Vec<PathBuf>,
     /// Maven artifacts those sources use, as `group:name:version`.
     pub dependencies: Vec<String>,
-    /// The same for builds that use a Cargo feature of the crate.
-    pub features: BTreeMap<String, AndroidPluginFeature>,
+    /// The permissions they need that nobody asks the user for, by full name.
+    pub permissions: Vec<String>,
+    /// The Android services among them.
+    pub services: Vec<AndroidService>,
 }
 
-/// `[package.metadata.incular.plugin.android.features.<name>]`.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct AndroidPluginFeature {
+/// A `<service>` of the manifest. Other apps cannot use it.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
+pub struct AndroidService {
+    /// The class, by full name.
+    pub name: String,
+    /// What it does while it shows a notification, such as `mediaProjection`.
+    pub foreground_service_type: Option<String>,
+}
+
+/// What all the crates in a build add to an Android project.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AndroidPlugins {
+    /// Directories of Kotlin and Java.
     pub sources: Vec<PathBuf>,
-    pub dependencies: Vec<String>,
+    pub dependencies: BTreeSet<String>,
+    pub permissions: BTreeSet<String>,
+    pub services: BTreeSet<AndroidService>,
 }
 
 impl AndroidPlugin {
-    /// The sources and Maven artifacts of a build with `enabled` Cargo
-    /// features.
+    /// The parts of a build with `enabled` Cargo features.
     pub fn parts<'a>(
         &'a self,
         enabled: &'a BTreeSet<&str>,
-    ) -> impl Iterator<Item = (&'a [PathBuf], &'a [String])> {
+    ) -> impl Iterator<Item = &'a AndroidPluginPart> {
         let features = self
             .features
             .iter()
             .filter(|(name, _)| enabled.contains(name.as_str()))
-            .map(|(_, part)| (part.sources.as_slice(), part.dependencies.as_slice()));
-        std::iter::once((self.sources.as_slice(), self.dependencies.as_slice())).chain(features)
+            .map(|(_, part)| part);
+        std::iter::once(&self.always).chain(features)
     }
 }
 
@@ -233,35 +258,7 @@ impl Project {
     /// is the package in the nearest directory with an `Incular.toml`, else
     /// the package Cargo would pick here, else the workspace's only package.
     pub fn find(selection: &Selection) -> Result<Self> {
-        let (start, manifest) = match (&selection.app, &selection.package) {
-            (Some(dir), _) => {
-                let manifest =
-                    std::path::absolute(dir.join("Cargo.toml")).context("bad --app directory")?;
-                if !manifest.is_file() {
-                    bail!("{} has no Cargo.toml", dir.display());
-                }
-                (dir.clone(), Manifest::Required(manifest))
-            }
-            (None, Some(_)) => (PathBuf::from("."), Manifest::None),
-            (None, None) => {
-                let cwd = std::env::current_dir().context("cannot read the current directory")?;
-                let with_config = cwd
-                    .ancestors()
-                    .find(|dir| dir.join(FILE_NAME).is_file() && dir.join("Cargo.toml").is_file());
-                let manifest = match with_config {
-                    Some(dir) => Manifest::Required(dir.join("Cargo.toml")),
-                    // A virtual workspace manifest is no package; then the
-                    // workspace's only package is the app.
-                    None => cwd
-                        .ancestors()
-                        .map(|dir| dir.join("Cargo.toml"))
-                        .find(|manifest| manifest.is_file())
-                        .map_or(Manifest::None, Manifest::Preferred),
-                };
-                (cwd, manifest)
-            }
-        };
-        let metadata = Metadata::load(&start, &selection.cargo_flags)?;
+        let (metadata, manifest) = Metadata::find(selection)?;
         let package = metadata.select(selection.package.as_deref(), &manifest)?;
         let dir = package
             .manifest_path
@@ -512,23 +509,25 @@ impl BuildGraph<'_> {
             .map(|(package, _)| package.version.as_str())
     }
 
-    /// The Kotlin directories and Maven artifacts that the crates in the build
-    /// add to an Android project.
+    /// What the crates in the build add to an Android project.
     #[must_use]
-    pub fn android_plugins(&self) -> (Vec<PathBuf>, BTreeSet<String>) {
-        let (mut sources, mut dependencies) = (Vec::new(), BTreeSet::new());
+    pub fn android_plugins(&self) -> AndroidPlugins {
+        let mut plugins = AndroidPlugins::default();
         for (package, features) in &self.packages {
             let (Some(metadata), Some(dir)) = (&package.metadata, package.manifest_path.parent())
             else {
                 continue;
             };
             let enabled = features.iter().map(String::as_str).collect();
-            for (dirs, artifacts) in metadata.incular.plugin.android.parts(&enabled) {
-                sources.extend(dirs.iter().map(|source| dir.join(source)));
-                dependencies.extend(artifacts.iter().cloned());
+            for part in metadata.incular.plugin.android.parts(&enabled) {
+                let sources = part.sources.iter().map(|source| dir.join(source));
+                plugins.sources.extend(sources);
+                plugins.dependencies.extend(part.dependencies.clone());
+                plugins.permissions.extend(part.permissions.clone());
+                plugins.services.extend(part.services.clone());
             }
         }
-        (sources, dependencies)
+        plugins
     }
 }
 
@@ -565,7 +564,84 @@ enum Manifest {
     Preferred(PathBuf),
 }
 
+/// A package with tests, which need not be an app: it may have no binary and
+/// no `Incular.toml`.
+#[derive(Debug)]
+pub struct TestPackage {
+    pub name: String,
+    /// The package's directory.
+    pub dir: PathBuf,
+    pub target_dir: PathBuf,
+    manifest: PathBuf,
+    cargo_flags: Vec<&'static str>,
+}
+
+impl TestPackage {
+    /// Finds the package the way [`Project::find`] finds an app.
+    pub fn find(selection: &Selection) -> Result<Self> {
+        let (metadata, manifest) = Metadata::find(selection)?;
+        let package = metadata.select(selection.package.as_deref(), &manifest)?;
+        Ok(Self {
+            name: package.name.clone(),
+            dir: package
+                .manifest_path
+                .parent()
+                .context("package manifest has no directory")?
+                .to_path_buf(),
+            target_dir: metadata.target_directory.clone(),
+            manifest: package.manifest_path.clone(),
+            cargo_flags: selection.cargo_flags.clone(),
+        })
+    }
+
+    /// `cargo test` for this package, run from its directory.
+    #[must_use]
+    pub fn cargo_test(&self) -> Command {
+        let mut command = Command::new(cargo_program());
+        command
+            .args(["test", "--manifest-path"])
+            .arg(&self.manifest)
+            .args(&self.cargo_flags)
+            .current_dir(&self.dir);
+        command
+    }
+}
+
 impl Metadata {
+    /// The workspace that the command line's directory is in, and the
+    /// manifest it names.
+    fn find(selection: &Selection) -> Result<(Self, Manifest)> {
+        let (start, manifest) = match (&selection.app, &selection.package) {
+            (Some(dir), _) => {
+                let manifest =
+                    std::path::absolute(dir.join("Cargo.toml")).context("bad --app directory")?;
+                if !manifest.is_file() {
+                    bail!("{} has no Cargo.toml", dir.display());
+                }
+                (dir.clone(), Manifest::Required(manifest))
+            }
+            (None, Some(_)) => (PathBuf::from("."), Manifest::None),
+            (None, None) => {
+                let cwd = std::env::current_dir().context("cannot read the current directory")?;
+                let with_config = cwd
+                    .ancestors()
+                    .find(|dir| dir.join(FILE_NAME).is_file() && dir.join("Cargo.toml").is_file());
+                let manifest = match with_config {
+                    Some(dir) => Manifest::Required(dir.join("Cargo.toml")),
+                    // A virtual workspace manifest is no package; then the
+                    // workspace's only package is the app.
+                    None => cwd
+                        .ancestors()
+                        .map(|dir| dir.join("Cargo.toml"))
+                        .find(|manifest| manifest.is_file())
+                        .map_or(Manifest::None, Manifest::Preferred),
+                };
+                (cwd, manifest)
+            }
+        };
+        Ok((Self::load(&start, &selection.cargo_flags)?, manifest))
+    }
+
     /// Resolves with every feature enabled: apps usually make the mobile
     /// shell a non-default feature, and its packages must still be found.
     fn load(dir: &Path, cargo_flags: &[&str]) -> Result<Self> {

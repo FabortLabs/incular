@@ -51,6 +51,46 @@ Widgets `Listener` metadata path. It receives the original `RawPointerEvent`
 into a primary tap. Menu open state and overlay presentation remain owned by the
 normal popup/menu model rather than by a second pointer recognizer.
 
+## Data grid
+
+`data_grid::DataGrid` shows tables of any size. It builds only the cells on
+screen, keeps its header and frozen columns in place, and has sorting,
+resizing, range selection, copying and editing. Describe each column by its
+title and the text it shows for a row:
+
+```rust
+DataGrid::new(
+    rows, // Rc<[Person]>
+    [
+        GridColumn::new("Name", |person: &Person| person.name.clone()).flex(1.0),
+        GridColumn::new("Age", |person: &Person| person.age)
+            .number()
+            .sort_by_key(|person| person.age),
+    ],
+)
+```
+
+A `DataGridController` holds the selection, sort order, widths and scroll
+position. Material's `DataTable` is a separate, Flutter-shaped widget that
+builds every row.
+
+## Dockable panes
+
+`dock::DockArea` shows tabs in resizable splits. The user drags tabs to
+rearrange them and tears them off into native windows, or into panels inside
+the page where the system has no such windows. A `DockController` owns the
+layout, which saves as one line of text. The crate depends on
+`incular-platform` for the options of those windows; it opens them through the
+`WindowRegistry` of `incular-widgets`.
+
+## Tree view
+
+`TreeController` holds keyed `TreeNode`s, the open branches and the selection;
+`TreeView` shows them with virtual rows, lazy branches, the usual tree keys and
+drag and drop, also between trees that share a `TreeDragGroup`. The controller
+never holds a borrow while it calls the application, so callbacks may edit the
+tree. Its sizes are the `TreeTheme` in `ControlTheme::tree`.
+
 ## W7 retained-control contract
 
 Custom/default visuals do not replace action, focus, editing, selection or

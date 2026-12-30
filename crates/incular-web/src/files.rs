@@ -1,255 +1,282 @@
-//! The app's files on the page's server.
-//!
-//! The page names their directory in a `<meta name="incular-assets">`
-//! element, relative to itself. The fonts and the files listed under
-//! `[assets] preload` load before the app starts, everything else when the
-//! app asks for it.
+//! Answers `incular_platform::files` with the browser's pickers and the
+//! private folders it keeps for each site.
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+mod folder;
+mod writer;
+
+use crate::permissions::{get, js_error, text};
+use incular_platform::{
+    CapabilitySupport,
+    device::{DeviceError, DeviceFuture, DeviceReply},
+    files::{
+        FileFilter, FileHandle, FilesCapabilities, FilesRequest, PickReply, Storage, install_host,
+    },
+};
+use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
+use std::{cell::RefCell, ops::Range};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{
+    Blob, Event, File, FileSystemDirectoryHandle, FileSystemFileHandle, HtmlAnchorElement,
+    HtmlInputElement, Url,
 };
 
-use incular_assets::{
-    AppFont, AssetBundle, AssetError, AssetLoadCallback, AssetManifestFormat, INDEX_KEY,
-    StartupFamily, StartupFiles, font_problem, resolve_url, set_app_asset_bundle,
-};
-use wasm_bindgen::{JsCast as _, JsValue};
-use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
+const SAVE_PICKER: &str = "showSaveFilePicker";
+const FOLDER_PICKER: &str = "showDirectoryPicker";
 
-/// Where the page keeps the app's files; `None` when it doesn't say.
-pub(crate) fn directory() -> Option<String> {
-    let document = crate::document()?;
-    let element = document
-        .query_selector("meta[name=\"incular-assets\"]")
-        .ok()??;
-    let mut directory = element.get_attribute("content")?;
-    if !directory.ends_with('/') {
-        directory.push('/');
-    }
-    let page = document.base_uri().ok()??;
-    Some(resolve_url(&page, &directory))
+/// How long the browser may take to start reading a download.
+const DOWNLOAD_START_MS: i32 = 60_000;
+
+pub(crate) fn install() {
+    let has_picker = |name| CapabilitySupport::from_supported(picker(name).is_some());
+    let mut capabilities = FilesCapabilities::all(CapabilitySupport::Supported);
+    capabilities.choose_save_location = has_picker(SAVE_PICKER);
+    capabilities.pick_folder = has_picker(FOLDER_PICKER);
+    capabilities.app_storage = CapabilitySupport::from_supported(folder::has_storage());
+    install_host(capabilities, answer);
 }
 
-/// How long the app waits for its fonts.
-const FONT_LIMIT: Duration = Duration::from_secs(3);
-
-/// Makes the files under `directory` the app's asset bundle and registers its
-/// fonts. A file that can't be loaded is reported in the console, and the app
-/// starts without it. It waits for the files it preloads however long they
-/// take, but for fonts no longer than [`FONT_LIMIT`]: text is laid out again
-/// when a late family arrives.
-pub(crate) async fn load(directory: String) {
-    let limit = future_to_promise(async {
-        incular_runtime::sleep(FONT_LIMIT).await;
-        Ok(JsValue::UNDEFINED)
-    });
-    let loader = Rc::new(Loader {
-        bundle: PageAssetBundle {
-            directory,
-            loaded: Arc::default(),
-        },
-        files: RefCell::default(),
-        started: Cell::new(false),
-    });
-    let (required, fonts) = loader.clone().request_all().await;
-    let all = |promises: js_sys::Array| js_sys::Promise::all(&promises);
-    // None of these fails.
-    let _ = JsFuture::from(all(required)).await;
-    let fonts = js_sys::Array::of2(&all(fonts), &limit);
-    let _ = JsFuture::from(js_sys::Promise::race(&fonts)).await;
-    loader.start();
-}
-
-struct Loader {
-    bundle: PageAssetBundle,
-    files: RefCell<StartupFiles>,
-    started: Cell<bool>,
-}
-
-impl Loader {
-    /// Starts to load every file the app starts with, and returns when each
-    /// has settled: those it can't start without, and its fonts.
-    async fn request_all(self: Rc<Self>) -> (js_sys::Array, js_sys::Array) {
-        let manifest = AssetManifestFormat::WebJson.asset_key();
-        let (required, fonts) = (js_sys::Array::new(), js_sys::Array::new());
-        required.push(&self.clone().settled(manifest.to_owned()));
-        let mut index = received(self.bundle.request(INDEX_KEY)).await;
-        if index.is_err() {
-            // Without it the app has no fonts, so one failure isn't enough.
-            index = received(self.bundle.request(INDEX_KEY)).await;
-        }
-        let files = index.and_then(|index| {
-            let files = StartupFiles::from_index(&index);
-            self.bundle.loaded().insert(INDEX_KEY.to_owned(), index);
-            files.map_err(|error| JsValue::from_str(&error))
-        });
-        match files {
-            Ok(files) => {
-                let keys = files.keys();
-                self.files.replace(files);
-                for key in keys {
-                    let group = if self.files.borrow().is_required(&key) {
-                        &required
-                    } else {
-                        &fonts
-                    };
-                    group.push(&self.clone().settled(key));
-                }
-            }
-            Err(error) => warn(&self.bundle.url(INDEX_KEY), &error),
-        }
-        (required, fonts)
-    }
-
-    /// Loads `key`, and is fulfilled once it arrived or failed.
-    fn settled(self: Rc<Self>, key: String) -> js_sys::Promise {
-        let request = self.bundle.request(&key);
-        future_to_promise(async move {
-            match received(request).await {
-                Ok(bytes) => {
-                    self.bundle.loaded().insert(key.clone(), bytes);
-                }
-                Err(error) => warn(&self.bundle.url(&key), &error),
-            }
-            let families = self.files.borrow_mut().settle(&key);
-            if self.started.get() && !families.is_empty() {
-                for family in families {
-                    self.register(&family);
-                }
-                crate::wake_host();
-            }
-            Ok(JsValue::UNDEFINED)
-        })
-    }
-
-    /// Registers the families that are ready, and gives the app its files.
-    fn start(&self) {
-        self.started.set(true);
-        // The first font a page registers is the one for text without a family.
-        let (own, others): (Vec<_>, Vec<_>) = self
-            .files
-            .borrow()
-            .settled_families()
-            .into_iter()
-            .partition(|family| family.name.eq_ignore_ascii_case(crate::DEFAULT_FONT_FAMILY));
-        // An app that brings that family gets its own files, now or when they
-        // arrive.
-        let registered = own.iter().filter(|family| self.register(family)).count();
-        if registered == 0 {
-            crate::register_default_font();
-        }
-        for family in &others {
-            self.register(family);
-        }
-        // The page is the only one who sets it.
-        let _ = set_app_asset_bundle(self.bundle.clone());
-    }
-
-    /// Registers the files of `family` that arrived, and returns whether there
-    /// was one.
-    fn register(&self, family: &StartupFamily) -> bool {
-        let mut registered = false;
-        for key in &family.keys {
-            let Some(bytes) = self.bundle.loaded().get(key).cloned() else {
-                continue;
+/// Pickers open in here, within the user's click, not in a task after it.
+fn answer(request: FilesRequest) {
+    let request = match request {
+        FilesRequest::Storage {
+            storage,
+            app_id,
+            request,
+        } => {
+            let kind = match storage {
+                Storage::Data => "data",
+                Storage::Cache => "cache",
             };
-            if let Some(problem) = font_problem(&bytes) {
-                // Some servers answer with a page for files they don't have.
-                let problem = format!("it {problem}");
-                warn(&self.bundle.url(key), &JsValue::from_str(&problem));
-                continue;
-            }
-            incular_text::register_app_font(AppFont {
-                family: family.name.clone(),
-                bytes: bytes.into(),
+            return folder::answer(folder::Root::Site([app_id, kind.to_owned()]), request);
+        }
+        request => request,
+    };
+    if !handles_user_action() {
+        return request.fail(DeviceError::NeedsUserGesture);
+    }
+    match request {
+        FilesRequest::Open { filter, reply } => open_input(&filter, reply),
+        FilesRequest::PickPhotos { reply } => open_input(&FileFilter::images(), reply),
+        FilesRequest::Save { file, reply } => save(file, reply),
+        FilesRequest::PickFolder { reply } => {
+            let options = Object::new();
+            let _ = Reflect::set(&options, &"mode".into(), &"readwrite".into());
+            let Some(picked) = open_picker(FOLDER_PICKER, &options) else {
+                return reply.send(Err(DeviceError::Unsupported));
+            };
+            spawn_local(async move {
+                let picked = finish_picker(picked).await;
+                reply
+                    .send(picked.map(|folder| {
+                        folder.map(|folder| folder::picked(folder.unchecked_into()))
+                    }));
             });
-            registered = true;
         }
-        registered
+        FilesRequest::Storage { .. } => unreachable!("answered above"),
     }
 }
 
-fn warn(url: &str, error: &JsValue) {
-    let message = format!("Incular could not load the app's file {url}:");
-    web_sys::console::error_2(&JsValue::from_str(&message), error);
+/// Without a recent click, browsers ignore the pickers in silence. One that
+/// does not tell gets the benefit of the doubt.
+fn handles_user_action() -> bool {
+    web_sys::window()
+        .and_then(|window| get(&window.navigator(), "userActivation"))
+        .and_then(|activation| get(&activation, "isActive"))
+        != Some(JsValue::FALSE)
 }
 
-type Loaded = HashMap<String, Arc<[u8]>>;
-
-#[derive(Clone)]
-struct PageAssetBundle {
-    /// An absolute URL that ends with `/`.
-    directory: String,
-    loaded: Arc<Mutex<Loaded>>,
+fn picker(name: &str) -> Option<Function> {
+    get(&web_sys::window()?.into(), name)?.dyn_into().ok()
 }
 
-impl PageAssetBundle {
-    fn loaded(&self) -> MutexGuard<'_, Loaded> {
-        self.loaded.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// `None` where the browser has no such picker.
+fn open_picker(name: &str, options: &Object) -> Option<Result<Promise, JsValue>> {
+    let opened = picker(name)?.call1(&JsValue::UNDEFINED, options);
+    Some(opened.map(JsCast::unchecked_into))
+}
 
-    fn url(&self, key: &str) -> String {
-        // The other characters a URL can't have are encoded while resolving.
-        let key = key.replace('%', "%25").replace('#', "%23");
-        resolve_url(&self.directory, &key)
-    }
-
-    /// Starts to load `key`; [`received`] waits for it.
-    fn request(&self, key: &str) -> js_sys::Promise {
-        let url = self.url(key);
-        future_to_promise(async move { fetch(&url).await.map(JsValue::from) })
+/// `None` when the user closed the picker.
+async fn finish_picker(picked: Result<Promise, JsValue>) -> Result<Option<JsValue>, DeviceError> {
+    let picked = match picked {
+        Ok(picked) => JsFuture::from(picked).await,
+        Err(error) => Err(error),
+    };
+    match picked {
+        Ok(handle) => Ok(Some(handle)),
+        Err(error) if is_named(&error, "AbortError") => Ok(None),
+        Err(error) => Err(js_error(&error)),
     }
 }
 
-impl AssetBundle for PageAssetBundle {
-    fn load(&self, key: &str) -> Result<Arc<[u8]>, AssetError> {
-        self.loaded()
-            .get(key)
-            .cloned()
-            .ok_or_else(|| AssetError::Io {
-                key: key.to_owned(),
-                message: "a web page can't wait for a file; load it with `load_async` or \
-                      `load_typed_async`, or list it in `preload` under [assets] in Incular.toml"
-                    .to_owned(),
-            })
-    }
+fn is_named(error: &JsValue, name: &str) -> bool {
+    text(error, "name").as_deref() == Some(name)
+}
 
-    fn load_async(&self, key: &str, done: AssetLoadCallback) {
-        let loaded = self.loaded().get(key).cloned();
-        if let Some(bytes) = loaded {
-            done(Ok(bytes));
-            return;
-        }
-        let request = self.request(key);
-        let key = key.to_owned();
-        spawn_local(async move {
-            done(received(request).await.map_err(|error| AssetError::Io {
-                key,
-                message: error.as_string().unwrap_or_else(|| format!("{error:?}")),
+struct OpenInput {
+    element: HtmlInputElement,
+    reply: PickReply,
+    _on_end: Closure<dyn FnMut(Event)>,
+}
+
+thread_local! {
+    static OPEN_INPUT: RefCell<Option<OpenInput>> = const { RefCell::new(None) };
+}
+
+fn open_input(filter: &FileFilter, reply: PickReply) {
+    // Older browsers do not tell when the user closes the picker. When the app
+    // opens the next one, the last has closed.
+    close_input(Vec::new());
+    match new_input(filter, reply.takes_many()) {
+        Ok(element) => {
+            let on_end = Closure::new(|_: Event| {
+                let files = OPEN_INPUT.with_borrow(|open| open.as_ref()?.element.files());
+                let files = files
+                    .iter()
+                    .flat_map(|files| (0..files.length()).filter_map(|index| files.get(index)));
+                close_input(files.map(file_handle).collect());
+            });
+            for event in ["change", "cancel"] {
+                let _ = element
+                    .add_event_listener_with_callback(event, on_end.as_ref().unchecked_ref());
+            }
+            OPEN_INPUT.set(Some(OpenInput {
+                element: element.clone(),
+                reply,
+                _on_end: on_end,
             }));
-            crate::wake_host();
+            element.click();
+        }
+        Err(error) => reply.send(Err(error)),
+    }
+}
+
+fn new_input(filter: &FileFilter, takes_many: bool) -> Result<HtmlInputElement, DeviceError> {
+    let document = crate::document().ok_or(DeviceError::Unavailable)?;
+    let element = document
+        .create_element("input")
+        .map_err(|error| js_error(&error))?
+        .unchecked_into::<HtmlInputElement>();
+    let extensions = filter.extensions().iter().map(|name| format!(".{name}"));
+    let types: Vec<_> = extensions
+        .chain(filter.mime_types().iter().cloned())
+        .collect();
+    element.set_type("file");
+    element.set_accept(&types.join(","));
+    element.set_multiple(takes_many);
+    element.set_hidden(true);
+    // Safari loses the answer of an element that is not in the page.
+    document
+        .body()
+        .ok_or(DeviceError::Unavailable)?
+        .append_child(&element)
+        .map_err(|error| js_error(&error))?;
+    Ok(element)
+}
+
+fn close_input(files: Vec<FileHandle>) {
+    if let Some(open) = OPEN_INPUT.take() {
+        open.element.remove();
+        open.reply.send(Ok(files));
+        // This may run inside the closure, which must outlive the call.
+        spawn_local(async move { drop(open._on_end) });
+    }
+}
+
+fn file_handle(file: File) -> FileHandle {
+    // The page never holds more of it than what is being read.
+    FileHandle::from_slices(file.name(), file.size() as u64, move |range| {
+        read_slice(&file, range)
+    })
+}
+
+fn read_slice(blob: &Blob, range: Range<u64>) -> DeviceFuture<Vec<u8>> {
+    let (reply, answer) = DeviceFuture::channel();
+    let slice = blob.slice_with_f64_and_f64(range.start as f64, range.end as f64);
+    spawn_local(async move {
+        let bytes = match slice {
+            Ok(slice) => JsFuture::from(slice.array_buffer()).await,
+            Err(error) => Err(error),
+        };
+        reply.send(
+            bytes
+                .map(|bytes| Uint8Array::new(&bytes).to_vec())
+                .map_err(|error| js_error(&error)),
+        );
+    });
+    answer
+}
+
+fn save(file: FileHandle, reply: DeviceReply<Option<FileHandle>>) {
+    let options = Object::new();
+    let _ = Reflect::set(&options, &"suggestedName".into(), &file.name().into());
+    let picked = open_picker(SAVE_PICKER, &options);
+    spawn_local(async move {
+        reply.send(match picked {
+            Some(picked) => save_picked(picked, &file).await,
+            None => download(&file).await.map(|()| Some(file)),
         });
-    }
+    });
 }
 
-async fn received(request: js_sys::Promise) -> Result<Arc<[u8]>, JsValue> {
-    let bytes: js_sys::Uint8Array = JsFuture::from(request).await?.dyn_into()?;
-    Ok(bytes.to_vec().into())
+async fn save_picked(
+    picked: Result<Promise, JsValue>,
+    file: &FileHandle,
+) -> Result<Option<FileHandle>, DeviceError> {
+    let target = match picked {
+        Ok(picked) => JsFuture::from(picked).await,
+        Err(error) => Err(error),
+    };
+    let target = match target {
+        Ok(target) => target.unchecked_into::<FileSystemFileHandle>(),
+        Err(error) if is_named(&error, "AbortError") => return Ok(None),
+        // A page inside another site's may download but not ask where to.
+        Err(error) if is_named(&error, "SecurityError") => {
+            return download(file).await.map(|()| Some(file.clone()));
+        }
+        Err(error) => return Err(js_error(&error)),
+    };
+    writer::write(&target, file).await?;
+    let saved = JsFuture::from(target.get_file())
+        .await
+        .map_err(|error| js_error(&error))?;
+    Ok(Some(file_handle(saved.unchecked_into())))
 }
 
-/// The body of a successful GET of `url`.
-pub(crate) async fn fetch(url: &str) -> Result<js_sys::Uint8Array, JsValue> {
-    let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
-    let response = JsFuture::from(window.fetch_with_str(url))
-        .await?
-        .dyn_into::<web_sys::Response>()?;
-    if !response.ok() {
-        return Err(JsValue::from_str(&format!("HTTP {}", response.status())));
-    }
-    let buffer = JsFuture::from(response.array_buffer()?).await?;
-    Ok(js_sys::Uint8Array::new(&buffer))
+async fn download(file: &FileHandle) -> Result<(), DeviceError> {
+    let blob = match file.bytes() {
+        Some(bytes) => new_blob(bytes),
+        None => new_blob(&file.read().await?),
+    };
+    let started = blob.and_then(|blob| {
+        let window = web_sys::window().ok_or(JsValue::NULL)?;
+        let address = Url::create_object_url_with_blob(&blob)?;
+        let link = window
+            .document()
+            .ok_or(JsValue::NULL)?
+            .create_element("a")?
+            .unchecked_into::<HtmlAnchorElement>();
+        link.set_href(&address);
+        link.set_download(file.name());
+        link.click();
+        // The browser reads the address after the click.
+        let forget = Closure::once_into_js(move || {
+            let _ = Url::revoke_object_url(&address);
+        });
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            forget.unchecked_ref(),
+            DOWNLOAD_START_MS,
+        )
+    });
+    started.map(drop).map_err(|error| js_error(&error))
 }
+
+fn new_blob(bytes: &[u8]) -> Result<Blob, JsValue> {
+    Blob::new_with_u8_array_sequence(&Array::of1(&Uint8Array::from(bytes)))
+}
+
+async fn wait_for<T: JsCast>(promise: Promise) -> Result<T, JsValue> {
+    JsFuture::from(promise).await.map(JsCast::unchecked_into)
+}
+
+type Directory = FileSystemDirectoryHandle;

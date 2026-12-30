@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
 use incular_core::time::{Duration, Instant};
@@ -392,7 +392,26 @@ impl Compositor {
     ///
     /// Re-raises a panic from the worker thread, which is a renderer bug.
     pub fn take_completion(&mut self) -> Option<Completion> {
+        self.receive(None)
+    }
+
+    /// Like [`Self::take_completion`], but allow a native resize handler to
+    /// wait for presentation until an absolute deadline. Completions for
+    /// other windows must still be settled in order. A timeout leaves the
+    /// frame in the pipeline for the ordinary event-loop wake.
+    ///
+    /// # Panics
+    ///
+    /// Re-raises a panic from the worker thread.
+    pub fn wait_for_completion(&mut self, deadline: Instant) -> Option<Completion> {
+        self.receive(Some(deadline))
+    }
+
+    fn receive(&mut self, deadline: Option<Instant>) -> Option<Completion> {
         loop {
+            if deadline.is_some_and(|end| Instant::now() >= end) {
+                return None;
+            }
             let mut next = self.completions.try_recv();
             if matches!(next, Err(TryRecvError::Empty))
                 && let Some(pending) = &self.pending
@@ -402,6 +421,16 @@ impl Compositor {
                 // suppressed its wake. Recheck after acquiring that send;
                 // a later publisher sees false and posts its own event.
                 next = self.completions.try_recv();
+            }
+            if matches!(next, Err(TryRecvError::Empty))
+                && let Some(end) = deadline
+            {
+                let remaining = end.checked_duration_since(Instant::now())?;
+                next = match self.completions.recv_timeout(remaining) {
+                    Ok(frame) => Ok(frame),
+                    Err(RecvTimeoutError::Timeout) => return None,
+                    Err(RecvTimeoutError::Disconnected) => Err(TryRecvError::Disconnected),
+                };
             }
             if let Ok(completion) = &next
                 && completion

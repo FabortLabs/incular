@@ -4,7 +4,7 @@
 //! event loop, input, renderer, accessibility and teardown paths here exactly
 //! as it does on native targets. This crate only binds windows to page
 //! canvases and reports page-level environment and lifecycle state. Native
-//! services a page cannot offer (file dialogs, global shortcuts, trays,
+//! services a page cannot offer (window-owned file dialogs, global shortcuts, trays,
 //! single-instance ownership, native popups) are reported unsupported by the
 //! shared host.
 //!
@@ -13,6 +13,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod announcements;
+#[cfg(target_arch = "wasm32")]
+mod background;
 #[cfg(target_arch = "wasm32")]
 mod base_path;
 #[cfg(target_arch = "wasm32")]
@@ -30,8 +32,14 @@ mod fonts;
 mod gpu_context;
 mod history;
 mod html_element_view;
+#[cfg(target_arch = "wasm32")]
+mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
+#[cfg(target_arch = "wasm32")]
+mod notifications;
+#[cfg(target_arch = "wasm32")]
+mod package_files;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
@@ -93,6 +101,9 @@ pub fn run_application(application: incular_runtime::Application) -> Result<(), 
 /// Runs an application whose first window draws into `canvas`. Later
 /// windows keep their logical size in canvases floating over the page.
 ///
+/// In a service worker, which has no page, nothing is drawn: the browser
+/// started the application for its background tasks.
+///
 /// A page with the app's files names their directory:
 /// `<meta name="incular-assets" content="incular_assets/">`. The application
 /// then starts once its fonts and preloaded files have arrived, after this
@@ -103,21 +114,35 @@ pub fn run_application_in(
 ) -> Result<(), RunError> {
     #[cfg(target_arch = "wasm32")]
     {
+        if background::is_in_worker() {
+            application.install_background_work();
+            incular_platform::device::install_ui_thread(|work| work());
+            permissions::install_in_worker();
+            notifications::install_in_worker();
+            background::install_in_worker();
+            return Ok(());
+        }
         let page_owned = matches!(canvas, CanvasTarget::Element(_));
         let started = resolve_canvas(canvas).and_then(|canvas| {
             let services = WebPlatformServices::new(canvas, page_owned);
+            // An app inside someone else's page leaves its address alone.
+            if !page_owned {
+                incular_widgets::internal::connect_host_history(|| {
+                    std::rc::Rc::new(BrowserRouteInformationProvider::new())
+                });
+            }
             let run = move || {
                 Ok(incular_desktop::run_application_with_services(
                     application,
                     services,
                 )?)
             };
-            let Some(directory) = files::directory() else {
+            let Some(directory) = package_files::directory() else {
                 register_default_font();
                 return run();
             };
             wasm_bindgen_futures::spawn_local(async move {
-                files::load(directory).await;
+                package_files::load(directory).await;
                 if let Err(error) = run() {
                     report_failed_start(&error);
                 }
@@ -250,7 +275,7 @@ const DEFAULT_FONT_FAMILY: &str = if cfg!(feature = "default-font") {
 #[cfg(target_arch = "wasm32")]
 fn register_default_font() {
     #[cfg(feature = "default-font")]
-    incular_text::register_default_font(DEFAULT_FONT_FAMILY, include_bytes!("../fonts/Inter.ttc"));
+    incular_text::register_default_font(DEFAULT_FONT_FAMILY, incular_assets::INTER);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -276,6 +301,7 @@ impl WebPlatformServices {
         segmentation::install();
         text_input::install();
         clipboard::install();
+        files::install();
         Self {
             primary_canvas: canvas.clone(),
             page_canvas: canvas.clone().filter(|_| page_owned),
@@ -475,8 +501,24 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         media::install(dispatcher);
     }
 
+    fn install_clipboard(&self) {
+        clipboard::install_device_clipboard();
+    }
+
     fn install_permissions(&self) {
         permissions::install();
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
+    }
+
+    fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
+        notifications::install();
+    }
+
+    fn install_background(&self, _id: Option<&str>) {
+        background::install();
     }
 
     fn apply_text_input_command(
