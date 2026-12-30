@@ -1046,6 +1046,36 @@ impl Text {
         self
     }
 }
+const MAX_RECENT_TEXT_STYLES: usize = 4;
+
+thread_local! {
+    /// The styles that texts brought with them last, the latest first.
+    static RECENT_TEXT_STYLES: std::cell::RefCell<[std::sync::Weak<TextStyle>; MAX_RECENT_TEXT_STYLES]> =
+        const { std::cell::RefCell::new([const { std::sync::Weak::new() }; MAX_RECENT_TEXT_STYLES]) };
+}
+
+/// One allocation for texts that state equal styles, such as the labels of a
+/// list whose rows each build their own. A text that already shares its style
+/// costs nothing here.
+fn shared_equal_style(style: Arc<TextStyle>) -> Arc<TextStyle> {
+    if Arc::strong_count(&style) > 1 {
+        return style;
+    }
+    RECENT_TEXT_STYLES.with_borrow_mut(|recent| {
+        let known = recent.iter().enumerate().find_map(|(at, known)| {
+            // Equality leaves out the label, which diagnostics show.
+            known
+                .upgrade()
+                .filter(|known| **known == *style && known.debug_label == style.debug_label)
+                .map(|known| (at, known))
+        });
+        let (at, style) = known.unwrap_or((MAX_RECENT_TEXT_STYLES - 1, style));
+        recent[..=at].rotate_right(1);
+        recent[0] = Arc::downgrade(&style);
+        style
+    })
+}
+
 impl From<Text> for Widget {
     fn from(value: Text) -> Self {
         use incular_semantics::{
@@ -1067,6 +1097,7 @@ impl From<Text> for Widget {
                 })
             })
         });
+        let style = shared_equal_style(style);
         let config = SpanParagraphConfig {
             paragraph: TextParagraphPolicy {
                 style_source: TextStyleSource::Inherited,

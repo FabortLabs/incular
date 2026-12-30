@@ -1328,6 +1328,8 @@ mod subtree_skipping;
 mod subtree_validation_cache;
 #[path = "tap_cancel_arena.rs"]
 mod tap_cancel_arena;
+#[path = "text_style_sharing.rs"]
+mod text_style_sharing;
 #[path = "text_color.rs"]
 mod text_color;
 #[path = "text_height_behavior.rs"]
