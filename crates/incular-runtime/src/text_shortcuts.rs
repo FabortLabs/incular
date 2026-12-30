@@ -43,6 +43,28 @@ impl TextShortcutPlatform {
         }
     }
 
+    /// The modifiers that make Backspace and Delete take a whole word, for
+    /// hosts that turn a system's "delete word" into a key press.
+    #[must_use]
+    pub const fn delete_word_modifiers(self) -> Modifiers {
+        if self.is_apple() {
+            Modifiers::ALT
+        } else {
+            Modifiers::CONTROL
+        }
+    }
+
+    /// The modifiers that make Backspace and Delete take everything up to
+    /// the edge of the line.
+    #[must_use]
+    pub const fn delete_line_modifiers(self) -> Modifiers {
+        if self.is_apple() {
+            Modifiers::META
+        } else {
+            Modifiers::ALT
+        }
+    }
+
     const fn is_apple(self) -> bool {
         matches!(self, Self::MacOs | Self::Ios)
     }
