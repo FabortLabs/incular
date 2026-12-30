@@ -31,5 +31,5 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
   (`incular_host::Compositor`), and verify threaded presentation on macOS
   (Metal) and Linux; only Windows was measured.
 
-No web backend or 1.0 API stability date is promised. Defects in documented
+The web backend is experimental, and no 1.0 API stability date is promised. Defects in documented
 behavior and security fixes take priority over additional widget vocabulary.

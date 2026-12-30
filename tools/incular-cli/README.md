@@ -36,12 +36,15 @@ cargo incular clean                 # remove the app's generated projects; --all
 cargo incular doctor                # what each platform still needs
 ```
 
+A new app has an `AGENTS.md`: the layout, commands, patterns and common mistakes,
+kept short because coding agents load it into every session.
+
 `new` and `init` take `--name`, `--id`, `--package-name` and `--incular-path`.
 `init` keeps the files already in the directory. With a `Cargo.toml` there, it
 writes only `Incular.toml` and lists the dependency and feature lines the
 manifest still needs; without one, it writes the manifest too, keeps an
-existing `src/main.rs`, and adds `/target` to an existing `.gitignore`. In a
-workspace, both say how to add the app to its members.
+existing `src/main.rs` and `AGENTS.md`, and adds `/target` to an existing
+`.gitignore`. In a workspace, both say how to add the app to its members.
 
 `run`, `hot-run` and `build` take:
 

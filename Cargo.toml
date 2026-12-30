@@ -199,7 +199,9 @@ icu_decimal = { version = "2.2.0", features = ["compiled_data"] }
 icu_datetime = { version = "2.2.0", features = ["compiled_data"] }
 icu_plurals = { version = "2.2.0", features = ["compiled_data"] }
 icu_properties = { version = "2.2.0", features = ["compiled_data"] }
-icu_segmenter = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
+# `incular-segmenter` names data markers from `icu_segmenter::provider`, which
+# ICU may rename in any minor release; 2.4 did. Raise the cap with that code.
+icu_segmenter = { version = ">=2.2.0, <2.4", default-features = false, features = ["compiled_data"] }
 keyboard-types = "0.8.3"
 sys-locale = "0.3.2"
 crash-handler = "0.8.1"
