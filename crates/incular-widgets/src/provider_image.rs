@@ -257,7 +257,8 @@ impl ProviderImage {
         self
     }
 
-    /// Flutter `excludeFromSemantics`. Defaults to `false`.
+    /// Flutter `excludeFromSemantics`. Defaults to `false`. What
+    /// [`Self::error_builder`] shows is never excluded.
     #[must_use]
     pub fn exclude_from_semantics(mut self, exclude: bool) -> Self {
         self.exclude_from_semantics = exclude;
@@ -312,8 +313,7 @@ impl ProviderImage {
             },
         }
     }
-    /// Adds the image's description for assistive technology. What replaces
-    /// a failed image needs it even more; Flutter leaves it out there.
+    /// Adds the image's description for assistive technology.
     fn describe(&self, image: Widget) -> Widget {
         if self.exclude_from_semantics {
             ExcludeSemantics::new(image).into()
@@ -324,6 +324,24 @@ impl ProviderImage {
                 .into()
         } else {
             image
+        }
+    }
+
+    /// What `builder` shows instead of a failed image. It needs the image's
+    /// description even more; Flutter leaves it out there. It is never
+    /// hidden from assistive technology, because it may hold a button that
+    /// tries again.
+    fn failed(
+        &self,
+        context: &BuildContext<'_>,
+        builder: &ImageErrorBuilder,
+        error: &ImageError,
+    ) -> Widget {
+        let shown = builder(context, error);
+        if self.exclude_from_semantics {
+            shown
+        } else {
+            self.describe(shown)
         }
     }
 
@@ -641,7 +659,7 @@ impl ProviderImageState {
         let error = self.error.borrow().clone();
         if let Some(error) = &error {
             if let Some(builder) = &config.error_builder {
-                return config.describe(builder(context, error));
+                return config.failed(context, builder, error);
             }
             #[cfg(debug_assertions)]
             return debug_image_failure(error, note_debug_report(&self.debug_reported, error));
@@ -858,7 +876,7 @@ impl PlaybackImageState {
         };
         if let Some(error) = &error {
             if let Some(builder) = &config.error_builder {
-                return builder(context, error);
+                return config.failed(context, builder, error);
             }
             #[cfg(debug_assertions)]
             {

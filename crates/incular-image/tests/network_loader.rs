@@ -859,3 +859,97 @@ fn an_eviction_also_holds_for_a_download_under_way() {
     load(&loader, request).unwrap();
     assert_eq!(server.seen().len(), 2);
 }
+
+/// A loader with one download at a time, whose server holds the first one.
+/// `/first.png` is under way when this returns, and `names` wait behind it.
+fn queue(
+    directory: &Path,
+    gate: &Gate,
+    names: &[&str],
+    header: Option<&str>,
+) -> (Server, NetworkImageLoader, Vec<ImageStream>) {
+    let server = Server::start({
+        let gate = gate.clone();
+        move |_| {
+            gate.pass();
+            Answer::picture("cache-control: max-age=3600\r\n")
+        }
+    });
+    let loader = NetworkImageLoader::with_options(NetworkImageOptions {
+        max_downloads: 1,
+        ..options(directory)
+    });
+    let resolve = |name: &str| {
+        let request = NetworkImageRequest::new(server.url(name));
+        let request = match header {
+            Some(token) => request.header("Authorization", token),
+            None => request,
+        };
+        loader.image(request).resolve(&ImageConfiguration::empty())
+    };
+    let mut streams = vec![resolve("/first.png")];
+    pump_until("the first request", || server.seen().len() == 1);
+    streams.extend(names.iter().map(|name| resolve(name)));
+    (server, loader, streams)
+}
+
+#[test]
+fn signing_out_also_holds_for_pictures_that_wait_for_their_turn() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let names = ["/shown.png", "/left.png"];
+    let (server, loader, mut streams) = queue(directory.path(), &gate, &names, None);
+    loader.clear_stored();
+    // Its widget closes with the signed-in part of the application.
+    let left = streams.pop().unwrap();
+    drop(left.retain_listener_group());
+    drop(left);
+    while has_ready_scheduled_task() {
+        let _ = run_one_scheduled_task();
+    }
+    gate.open();
+    for stream in &streams {
+        wait(stream).unwrap();
+    }
+    pump_until("nothing is stored", || files(directory.path()).is_empty());
+    // What is asked for from now on is stored again.
+    load(&loader, server.url("/shown.png")).unwrap();
+    assert_eq!(files(directory.path()).len(), 1);
+    let paths: Vec<_> = server.seen().into_iter().map(|seen| seen.path).collect();
+    assert_eq!(paths, ["/first.png", "/shown.png", "/shown.png"]);
+}
+
+#[test]
+fn signing_out_cancels_what_was_forgotten_before() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let names = ["/evicted.png", "/cleared.png"];
+    let (server, loader, streams) = queue(directory.path(), &gate, &names, Some("ann"));
+    loader.evict(
+        &NetworkImageRequest::new(server.url("/evicted.png")).header("Authorization", "ann"),
+    );
+    loader.clear();
+    assert_eq!(loader.pending_image_count(), 0);
+    loader.clear_stored();
+    gate.open();
+    for stream in &streams {
+        let error = wait(stream).unwrap_err();
+        assert!(error.to_string().contains("cancelled"), "{error}");
+    }
+    assert_eq!(server.seen().len(), 1);
+    pump_until("the part file goes", || files(directory.path()).is_empty());
+}
+
+#[test]
+fn an_eviction_leaves_the_other_waiting_pictures_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let names = ["/evicted.png", "/other.png"];
+    let (server, loader, streams) = queue(directory.path(), &gate, &names, None);
+    loader.evict(&NetworkImageRequest::new(server.url("/evicted.png")));
+    gate.open();
+    for stream in &streams {
+        wait(stream).unwrap();
+    }
+    pump_until("two are stored", || files(directory.path()).len() == 2);
+}

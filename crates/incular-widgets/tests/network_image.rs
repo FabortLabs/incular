@@ -6,10 +6,12 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use incular_animation::scheduler::{has_ready_scheduled_task, run_one_scheduled_task};
 use incular_config::Constraints;
 use incular_core::Size;
-use incular_image::ImageError;
+use incular_image::{ImageError, ImagePlayback};
+use incular_semantics::SemanticRole;
 use incular_widgets::{
-    Column, Image, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
-    NetworkImageRequest, NetworkImageResponse, SizedBox, Widget, internal::WidgetTree,
+    Column, FadeInImage, Image, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
+    NetworkImageRequest, NetworkImageResponse, ProviderImage, Semantics, SizedBox, Widget,
+    internal::WidgetTree,
 };
 
 const PNG: &[u8] = include_bytes!(
@@ -137,12 +139,74 @@ fn a_failed_picture_keeps_its_description() {
             .error_builder(|_, _| square(12.))
             .into()
     });
+    assert!(reads(&mut tree, SemanticRole::Image, "Ann, smiling"));
+}
+
+#[test]
+fn a_failed_animation_keeps_its_description() {
+    let playback = ImagePlayback::new(|| {});
+    playback.attach_error(ImageError::InvalidDimensions);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        ProviderImage::from_playback(playback)
+            .semantic_label("Ann, waving")
+            .error_builder(|_, _| square(12.))
+            .into(),
+    )
+    .unwrap();
+    tree.layout(room()).unwrap();
+    assert_eq!(tree.root_layout_size(), Some(Size::new(12., 12.)));
+    assert!(reads(&mut tree, SemanticRole::Image, "Ann, waving"));
+}
+
+#[test]
+fn a_screen_reader_reaches_a_button_that_tries_again() {
+    let retry = || {
+        Semantics::new(square(12.))
+            .label("Try again")
+            .button(true)
+            .on_tap(|| {})
+    };
+    let views: [fn(Semantics) -> Widget; 4] = [
+        |retry| {
+            FadeInImage::memory_network(PNG, GONE)
+                .image_error_builder(move |_, _| retry.clone())
+                .image_semantic_label("Ann, smiling")
+                .into()
+        },
+        |retry| {
+            FadeInImage::memory_network(PNG, GONE)
+                .image_error_builder(move |_, _| retry.clone())
+                .exclude_from_semantics(true)
+                .into()
+        },
+        |retry| {
+            Image::network(GONE)
+                .error_builder(move |_, _| retry.clone())
+                .semantic_label("Ann, smiling")
+                .into()
+        },
+        |retry| {
+            Image::network(GONE)
+                .error_builder(move |_, _| retry.clone())
+                .exclude_from_semantics(true)
+                .into()
+        },
+    ];
+    for (index, view) in views.into_iter().enumerate() {
+        let (_, mut tree) = loaded(|| view(retry()));
+        assert!(
+            reads(&mut tree, SemanticRole::Button, "Try again"),
+            "view {index}"
+        );
+    }
+}
+
+fn reads(tree: &mut WidgetTree, role: SemanticRole, label: &str) -> bool {
     tree.update_semantics();
-    let described = tree.semantics().iter().any(|(_, node)| {
-        node.role == incular_semantics::SemanticRole::Image
-            && node.label.as_deref() == Some("Ann, smiling")
-    });
-    assert!(described);
+    tree.semantics()
+        .iter()
+        .any(|(_, node)| node.role == role && node.label.as_deref() == Some(label))
 }
 
 #[test]

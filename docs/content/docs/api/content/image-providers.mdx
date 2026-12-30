@@ -105,7 +105,8 @@ back only `Authorization`. In a browser, its own HTTP cache stores the pictures,
 and only the first three options apply.
 
 Call `loader.clear_stored()` when a user signs out. It deletes every picture and
-cancels the downloads that send headers.
+cancels the downloads that send headers. Pictures that other widgets still wait
+for are shown but not stored.
 
 For an HTTP client of your own, implement `NetworkImageHttpClient` and give it
 to `NetworkImageLoader::new` with a function that runs jobs in the background.

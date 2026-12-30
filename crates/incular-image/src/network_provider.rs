@@ -184,6 +184,14 @@ struct Pending {
     _subscription: ImageFrameSubscription,
 }
 
+impl Pending {
+    /// Whether nothing waits for it. Whoever else still has its stream, such
+    /// as a precache, keeps it.
+    fn is_unwanted(&self) -> bool {
+        self.stream.live_listener_count() == 0 && self.stream.holders() <= self.own_holders
+    }
+}
+
 struct Ready {
     stream: ImageStream,
     bytes: usize,
@@ -192,6 +200,9 @@ struct Ready {
 struct State {
     next_generation: u64,
     pending: HashMap<Variant, Pending>,
+    /// Requests under way whose result will not be kept, by generation. They
+    /// can still be cancelled.
+    detached: HashMap<u64, (Variant, Pending)>,
     ready: LruCache<Variant, Ready>,
     retained_bytes: usize,
     live: HashMap<Variant, WeakImageStream>,
@@ -212,7 +223,9 @@ struct Loader {
 impl Drop for Loader {
     fn drop(&mut self) {
         if let Transport::BuiltIn(_) = &self.transport {
-            for pending in self.state.get_mut().pending.values() {
+            let state = self.state.get_mut();
+            let detached = state.detached.values().map(|(_, pending)| pending);
+            for pending in state.pending.values().chain(detached) {
                 pending.cancel.cancel();
             }
         }
@@ -313,6 +326,7 @@ impl NetworkImageLoader {
             state: RefCell::new(State {
                 next_generation: 0,
                 pending: HashMap::new(),
+                detached: HashMap::new(),
                 ready: LruCache::unbounded(),
                 retained_bytes: 0,
                 live: HashMap::new(),
@@ -403,8 +417,9 @@ impl NetworkImageLoader {
             let mut state = self.0.state.borrow_mut();
             state.retained_bytes = 0;
             state.live_sweep = 32;
+            let pending = std::mem::take(&mut state.pending);
+            state.detach(pending);
             (
-                std::mem::take(&mut state.pending),
                 std::mem::replace(&mut state.ready, LruCache::unbounded()),
                 std::mem::take(&mut state.live),
             )
@@ -422,6 +437,7 @@ impl NetworkImageLoader {
                 .pending
                 .extract_if(|key, _| key.request == *request)
                 .collect();
+            state.detach(pending);
             let keys: Vec<_> = state
                 .ready
                 .iter()
@@ -431,7 +447,7 @@ impl NetworkImageLoader {
             let ready: Vec<_> = keys.iter().filter_map(|key| state.ready.pop(key)).collect();
             state.retained_bytes -= ready.iter().map(|entry| entry.bytes).sum::<usize>();
             state.live.retain(|key, _| key.request != *request);
-            (pending, ready)
+            ready
         };
         drop(detached);
         #[cfg(not(target_arch = "wasm32"))]
@@ -444,22 +460,23 @@ impl NetworkImageLoader {
     /// when a user signs out.
     ///
     /// Requests with headers, which can hold the user's credentials, are
-    /// cancelled, and their images fail. Other downloads go on for the
-    /// widgets that wait for them, but are not stored. The files are deleted
+    /// cancelled, and their images fail. Other downloads, also those that
+    /// still wait for their turn, go on for the widgets that show them, but
+    /// are not stored. The files are deleted
     /// before this returns. A browser's own cache is not affected.
     pub fn clear_stored(&self) {
-        let private: Vec<_> = {
+        self.clear();
+        // Also what an earlier `clear` or `evict` detached.
+        let cancelled: Vec<_> = {
             let state = self.0.state.borrow();
             let private = |key: &Variant| key.request.headers().is_some_and(|all| !all.is_empty());
-            state
-                .pending
-                .iter()
-                .filter(|(key, _)| private(key))
+            let detached = state.detached.values();
+            detached
+                .filter(|(key, pending)| private(key) || pending.is_unwanted())
                 .map(|(_, pending)| pending.cancel.clone())
                 .collect()
         };
-        self.clear();
-        for cancel in private {
+        for cancel in cancelled {
             cancel.cancel();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -520,16 +537,14 @@ impl NetworkImageLoader {
     }
 
     /// Cancels a download once every widget that waited for it is gone.
-    /// Whoever else still has its stream, such as a precache, keeps it.
     fn cancel_unwanted(&self, key: &Variant, generation: u64) {
         let pending = {
             let mut state = self.0.state.borrow_mut();
-            let unwanted = state.pending.get(key).is_some_and(|pending| {
-                pending.generation == generation
-                    && pending.stream.live_listener_count() == 0
-                    && pending.stream.holders() <= pending.own_holders
-            });
-            unwanted.then(|| state.pending.remove(key)).flatten()
+            state
+                .under_way(key, generation)
+                .is_some_and(Pending::is_unwanted)
+                .then(|| state.end(key, generation))
+                .flatten()
         };
         if let Some(pending) = &pending {
             pending.cancel.cancel();
@@ -567,14 +582,6 @@ impl NetworkImageLoader {
                 Err(missing_transport())
             }
         }
-    }
-
-    fn is_pending(&self, key: &Variant, generation: u64) -> bool {
-        let state = self.0.state.borrow();
-        state
-            .pending
-            .get(key)
-            .is_some_and(|pending| pending.generation == generation)
     }
 
     fn lookup(&self, key: &Variant) -> Option<ImageStream> {
@@ -618,18 +625,12 @@ impl NetworkImageLoader {
             };
             let (pending, evicted) = {
                 let mut state = loader.state.borrow_mut();
-                if state
-                    .pending
-                    .get(&observed_key)
-                    .is_none_or(|pending| pending.generation != generation)
-                {
+                let kept = !state.detached.contains_key(&generation);
+                let Some(pending) = state.end(&observed_key, generation) else {
                     return;
-                }
-                let pending = state
-                    .pending
-                    .remove(&observed_key)
-                    .expect("observed generation exists");
-                let evicted = result.ok().map_or_else(Vec::new, |image| {
+                };
+                let image = result.ok().filter(|_| kept);
+                let evicted = image.map_or_else(Vec::new, |image| {
                     state.remember_live(&observed_key, &pending.stream);
                     state.admit(
                         loader.cache_limits,
@@ -652,7 +653,8 @@ impl NetworkImageLoader {
                 let Some(loader) = loader.upgrade().map(Self) else {
                     return;
                 };
-                if !loader.is_pending(&key, generation) {
+                let under_way = |state: &State| state.under_way(&key, generation).is_some();
+                if !under_way(&loader.0.state.borrow()) {
                     return;
                 }
                 // The widget still drops its own handle, or another one takes
@@ -683,6 +685,29 @@ impl NetworkImageLoader {
 }
 
 impl State {
+    /// A request that has not ended, whether or not its result is kept.
+    fn under_way(&self, key: &Variant, generation: u64) -> Option<&Pending> {
+        self.pending
+            .get(key)
+            .filter(|pending| pending.generation == generation)
+            .or_else(|| Some(&self.detached.get(&generation)?.1))
+    }
+
+    /// Takes out what [`Self::under_way`] finds. Drop it outside the borrow.
+    fn end(&mut self, key: &Variant, generation: u64) -> Option<Pending> {
+        if let Some((_, pending)) = self.detached.remove(&generation) {
+            return Some(pending);
+        }
+        self.under_way(key, generation)?;
+        self.pending.remove(key)
+    }
+
+    fn detach(&mut self, pending: impl IntoIterator<Item = (Variant, Pending)>) {
+        let entries = pending.into_iter();
+        self.detached
+            .extend(entries.map(|entry| (entry.1.generation, entry)));
+    }
+
     fn remember_live(&mut self, key: &Variant, stream: &ImageStream) {
         if self.live.len() >= self.live_sweep {
             self.live.retain(|_, stream| stream.is_live());

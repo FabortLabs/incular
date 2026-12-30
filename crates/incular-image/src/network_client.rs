@@ -64,20 +64,23 @@ impl BuiltIn {
     }
 
     /// Loads a picture from disk, or else from its server.
+    ///
+    /// Call it on the UI thread: a picture that is deleted from now on must
+    /// not be stored for this request, however long it waits for its turn.
     pub(crate) fn start(self: &Arc<Self>, worker: Worker) {
         let this = self.clone();
+        let generation = this.client.generation();
         let look = move || {
             let worker = match this.client.fresh(worker.request()) {
-                Some(stored) => worker.finish_with(stored, &this.client),
+                Some(stored) => worker.finish_with(stored, &this.client.since(generation)),
                 None => Some(worker),
             };
             if let Some(worker) = worker {
                 let share = share(worker.request());
-                let client = this.clone();
+                let on_network = this.clone();
+                let run = move || worker.run(&on_network.client.since(generation));
                 // A refused job tells its picture so when it is dropped.
-                let _ = this
-                    .network
-                    .submit(Some(share), Box::new(move || worker.run(&client.client)));
+                let _ = this.network.submit(Some(share), Box::new(run));
             }
         };
         let _ = self.disk.submit(None, Box::new(look));
@@ -145,6 +148,19 @@ impl HttpClient {
                 .map(|directory| Arc::new(DiskCache::new(directory, options.disk_bytes))),
             max_redirects: options.max_redirects,
             timeout: options.timeout,
+        }
+    }
+
+    /// What the disk cache has deleted so far.
+    fn generation(&self) -> u64 {
+        self.disk.as_ref().map_or(0, |disk| disk.generation())
+    }
+
+    /// This client for one request that was made at `generation`.
+    fn since(&self, generation: u64) -> Since<'_> {
+        Since {
+            client: self,
+            generation,
         }
     }
 
@@ -268,15 +284,23 @@ fn take(writing: &Mutex<Option<Writing>>) -> Option<Writing> {
     writing.take()
 }
 
-impl NetworkImageHttpClient for HttpClient {
+/// The client for one request that may have waited for its turn.
+struct Since<'a> {
+    client: &'a HttpClient,
+    generation: u64,
+}
+
+impl NetworkImageHttpClient for Since<'_> {
     fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
         let key = key(request);
-        let disk = self.disk.as_ref().map(|disk| (disk, disk.generation()));
-        let mut stored = disk.and_then(|(disk, _)| disk.read(&key));
+        let disk = self.client.disk.as_ref();
+        let mut stored = disk.and_then(|disk| disk.read(&key));
         if let Some(fresh) = stored.take_if(|stored| stored.notes.is_fresh(SystemTime::now())) {
             return Ok(from_disk(fresh));
         }
-        let reply = self.send(request, stored.as_ref().map(|stored| &stored.notes));
+        let reply = self
+            .client
+            .send(request, stored.as_ref().map(|stored| &stored.notes));
         // Better an old picture than none.
         let usable_stale = |stored: &mut Stored| !stored.notes.must_revalidate;
         let reply = match reply {
@@ -286,16 +310,13 @@ impl NetworkImageHttpClient for HttpClient {
         let status = reply.response.status().as_u16();
         match status {
             200 => {
-                let writing = || {
-                    let (disk, generation) = disk?;
-                    disk.write(&key, generation)
-                };
+                let writing = || disk?.write(&key, self.generation);
                 let stale = stored.take_if(usable_stale);
-                return Ok(self.receive(request, writing, reply, stale));
+                return Ok(self.client.receive(request, writing, reply, stale));
             }
             304 => {
                 if let Some(stored) = stored {
-                    if let Some((disk, _)) = disk {
+                    if let Some(disk) = disk {
                         match confirmed(&stored.notes, &reply) {
                             Some(notes) => disk.refresh(&key, &stored, &notes),
                             None => disk.remove(&key),
@@ -305,7 +326,7 @@ impl NetworkImageHttpClient for HttpClient {
                 }
             }
             404 | 410 => {
-                if let Some((disk, _)) = disk {
+                if let Some(disk) = disk {
                     disk.remove(&key);
                 }
             }
@@ -318,6 +339,19 @@ impl NetworkImageHttpClient for HttpClient {
         }
         // The body of an error is of no use, however long it is.
         Ok(NetworkImageResponse::new(status, None, std::iter::empty()))
+    }
+
+    /// The stored bytes were no picture. Other sizes may still store it.
+    fn evict(&self, request: &NetworkImageRequest) {
+        if let Some(disk) = &self.client.disk {
+            disk.remove(&key(request));
+        }
+    }
+}
+
+impl NetworkImageHttpClient for HttpClient {
+    fn get(&self, request: &NetworkImageRequest) -> Result<NetworkImageResponse, ImageError> {
+        self.since(self.generation()).get(request)
     }
 
     fn evict(&self, request: &NetworkImageRequest) {

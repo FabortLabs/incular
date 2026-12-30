@@ -5,6 +5,7 @@
 //! the picture arrives, and a damaged or half-written one is only a miss.
 
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -26,6 +27,8 @@ const FOOTER: usize = 32 + 4 + MAGIC.len();
 const TOUCH: Duration = Duration::from_secs(60 * 60);
 /// A download that is still unfinished after this long was abandoned.
 const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
+/// After this many single deletions, one entry stands for all of them.
+const MOST_EVICTED: usize = 1024;
 
 static NEXT_PART: AtomicU64 = AtomicU64::new(0);
 
@@ -140,6 +143,10 @@ pub struct Stored {
 pub struct DiskCache {
     directory: PathBuf,
     max_bytes: u64,
+    /// Counts what was deleted on request. A picture that was asked for
+    /// before is not stored any more: it may be what the application wanted
+    /// gone. Read without the lock, which a busy disk can hold for long.
+    generation: AtomicU64,
     state: Mutex<State>,
 }
 
@@ -147,9 +154,20 @@ pub struct DiskCache {
 struct State {
     /// The size of the directory, once it has been measured.
     used: Option<u64>,
-    /// Counts what was deleted on request. A download that began before is
-    /// not stored any more: it may be what the application wanted gone.
-    generation: u64,
+    /// The generation that deleted everything.
+    cleared: u64,
+    /// The generations that deleted one file each since then.
+    evicted: HashMap<PathBuf, u64>,
+}
+
+impl State {
+    fn may_store(&self, file: &Path, since: u64) -> bool {
+        since >= self.cleared
+            && self
+                .evicted
+                .get(file)
+                .is_none_or(|evicted| since >= *evicted)
+    }
 }
 
 impl DiskCache {
@@ -157,6 +175,7 @@ impl DiskCache {
         Self {
             directory,
             max_bytes,
+            generation: AtomicU64::new(0),
             state: Mutex::default(),
         }
     }
@@ -165,9 +184,14 @@ impl DiskCache {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Take this before a request, for [`Self::write`].
+    /// Take this when a picture is asked for, for [`Self::write`].
     pub fn generation(&self) -> u64 {
-        self.lock().generation
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// Call it with the lock.
+    fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::AcqRel) + 1
     }
 
     fn path(&self, key: &Key) -> PathBuf {
@@ -197,7 +221,7 @@ impl DiskCache {
         stored
     }
 
-    /// Starts to store the response to a request that began at `generation`.
+    /// Starts to store the response to a request from `generation`.
     /// `None` when the disk refuses.
     pub fn write(self: &Arc<Self>, key: &Key, generation: u64) -> Option<Writing> {
         create_private_directory(&self.directory).ok()?;
@@ -244,17 +268,24 @@ impl DiskCache {
         let _ = fs::remove_file(self.path(key));
     }
 
-    /// Deletes one response, and lets no download under way store it again.
+    /// Deletes one response, and lets no request until now store it again.
     pub fn evict(&self, key: &Key) {
         let mut state = self.lock();
-        state.generation += 1;
+        let generation = self.next_generation();
+        if state.evicted.len() == MOST_EVICTED {
+            // Storing too little is safe, and this stays small.
+            state.evicted.clear();
+            state.cleared = generation;
+        }
+        state.evicted.insert(self.path(key), generation);
         self.remove(key);
     }
 
-    /// Deletes every response, and lets no download under way store one.
+    /// Deletes every response, and lets no request until now store one.
     pub fn clear(&self) {
         let mut state = self.lock();
-        state.generation += 1;
+        state.cleared = self.next_generation();
+        state.evicted.clear();
         for entry in self.entries() {
             let _ = fs::remove_file(entry.path);
         }
@@ -398,8 +429,8 @@ impl Writing {
         self.written <= self.cache.max_bytes && self.file.write_all(bytes).is_ok()
     }
 
-    /// Puts the whole response in place, unless something was deleted since
-    /// its request began.
+    /// Puts the whole response in place, unless it was deleted since its
+    /// request.
     pub fn finish(self, notes: &Notes) {
         let Self {
             cache,
@@ -414,7 +445,7 @@ impl Writing {
         let complete = file.write_all(&tail).is_ok();
         drop(file);
         let mut state = cache.lock();
-        if complete && state.generation == generation && fs::rename(&part.0, target).is_ok() {
+        if complete && state.may_store(&target, generation) && fs::rename(&part.0, target).is_ok() {
             cache.grown(&mut state, written + tail.len() as u64);
         }
     }
