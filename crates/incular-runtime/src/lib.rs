@@ -8,6 +8,7 @@ mod application_types;
 mod auxiliary_view_host;
 mod context;
 mod debug_view_paint;
+mod device_work;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;
 mod environment;
@@ -222,8 +223,8 @@ pub use window_state::{ApplicationDiagnostics, WindowDiagnostics};
 // Compatibility imports for the existing implementation submodules. These
 // remain private to the facade while preserving their original super:: paths.
 pub(crate) use environment::{
-    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, ReactiveNode, ReactiveNodeId,
-    ReactiveQueue, ReactiveRootId, TrackedDependency,
+    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, OwnerElements, ReactiveNode,
+    ReactiveNodeId, ReactiveQueue, ReactiveRootId, TrackedDependency,
 };
 
 /// Process-wide scheduler/reactivity counters. Relaxed atomics on the UI

@@ -25,7 +25,7 @@ Clones share identity across windows on the same UI thread.
 `Signal::new(value)` takes an explicit initial value (no `Default`) — see the
 runnable program below.
 
-Create once — outside the build or via `cx.state` — then clone into builders
+Create once, outside the build, then clone into builders
 and callbacks. Never create a fresh signal inside a build on every run.
 
 ## Reading

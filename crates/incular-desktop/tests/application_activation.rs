@@ -1,4 +1,4 @@
-use incular_desktop::{SingleInstanceRole, acquire_single_instance_in};
+use incular_desktop::{SingleInstanceRole, acquire_for_links_in, acquire_single_instance_in};
 use incular_platform::{ApplicationActivation, LaunchActivation, SingleInstancePolicy};
 use std::{
     ffi::OsString,
@@ -8,6 +8,7 @@ use std::{
     },
 };
 use tempfile::tempdir;
+use url::Url;
 
 fn launch(argument: &str) -> ApplicationActivation {
     ApplicationActivation::Launch(LaunchActivation::new([OsString::from(argument)]))
@@ -22,7 +23,7 @@ fn secondary_instances_forward_once_in_connection_order_and_do_not_become_primar
         .expect("primary ownership")
     {
         SingleInstanceRole::Primary(primary) => primary,
-        SingleInstanceRole::SecondaryForwarded => panic!("first process unexpectedly forwarded"),
+        _ => panic!("first process is not the primary one"),
     };
     let wake_count = Arc::new(AtomicUsize::new(0));
     let wakes = wake_count.clone();
@@ -66,7 +67,7 @@ fn stale_metadata_does_not_prevent_crash_recovery_after_lock_release() {
         .expect("first primary")
     {
         SingleInstanceRole::Primary(primary) => primary,
-        SingleInstanceRole::SecondaryForwarded => panic!("first process unexpectedly forwarded"),
+        _ => panic!("first process is not the primary one"),
     };
     drop(primary);
 
@@ -80,4 +81,33 @@ fn stale_metadata_does_not_prevent_crash_recovery_after_lock_release() {
     let replacement = acquire_single_instance_in(&policy, launch("replacement"), directory.path())
         .expect("replacement primary");
     assert!(matches!(replacement, SingleInstanceRole::Primary(_)));
+}
+
+#[test]
+fn only_a_process_that_a_link_started_forwards_it() {
+    let directory = tempdir().expect("temporary instance directory");
+    let policy = SingleInstancePolicy::new("dev.winterhoax.incular.link-test").expect("policy");
+    let start = |activation: &ApplicationActivation| {
+        acquire_for_links_in(&policy, activation, directory.path()).expect("a role")
+    };
+    let SingleInstanceRole::Primary(primary) = start(&launch("first")) else {
+        panic!("first process is not the primary one");
+    };
+    assert!(matches!(
+        start(&launch("second window")),
+        SingleInstanceRole::Secondary
+    ));
+    assert!(primary.take_activations().is_empty());
+
+    let link = Url::parse("notes://today").expect("an address");
+    let opened = ApplicationActivation::Launch(
+        LaunchActivation::new([OsString::from("notes://today")]).with_urls([link.clone()]),
+    );
+    assert!(matches!(
+        start(&opened),
+        SingleInstanceRole::SecondaryForwarded
+    ));
+    let forwarded = primary.take_activations();
+    assert_eq!(forwarded.len(), 1);
+    assert_eq!(forwarded[0].urls(), [link]);
 }

@@ -1,9 +1,26 @@
 # Incular on Android and iOS
 
-Status: **proposed** (2026-11-21). Nothing here is implemented beyond the
-semantic adapters in `incular-android` and `incular-ios`. When a phase lands,
-move the parts it settles into [ARCHITECTURE.md](ARCHITECTURE.md),
-`specs/architecture.json` and the crate READMEs, and delete them from here.
+Status: **partly implemented, experimental** (2026-12-29). Apps build and run on
+Android 8.0+ and iOS 16+ with `cargo incular run android` and `run ios`. The
+sections below mix what exists with what is planned; this table says which is
+which, and the crate READMEs describe the code as it is.
+
+| Area | Works today | Still planned |
+| --- | --- | --- |
+| Hosting (§3, §4) | `incular-host`, `incular-mobile`, the Kotlin activity and the Rust UIKit shell: surfaces, frame pump, lifecycle, restoration after the system ends the app | Add-to-app: `IncularFragment`, the Swift package, engine caching |
+| Rendering (§5) | Vulkan with GLES fallback, Metal | Persistent pipeline cache |
+| Input and text (§6, §7) | Touch, stylus, mouse, hardware keys, IME, autofill, predictive back | Text deltas |
+| System UI (§8) | Safe areas, keyboard insets, system bars, orientation, haptics | Share sheet |
+| Accessibility (§9) | TalkBack and VoiceOver | |
+| Native code (§11, §16) | Kotlin sources and Maven artifacts of apps and plugin crates, platform views above the surface, external textures, video and audio (`media` feature) | Swift sources of plugins, first-party plugin crates, composited platform views |
+| Permissions (§12) | Raw `[android] permissions` and `[ios] info` entries | Portable `[permissions]` and the runtime request API |
+| `Incular.toml` (§14) | The keys §14.2 lists as read today | `[permissions]`, `[links]`, `[privacy]`, `[assets]`, `[strings]`, icons and splash screens |
+| Tooling (§15) | `new`, `init`, `run`, `build`, `devices`, `info`, `clean`, `doctor`; signed APKs and app bundles; ad hoc signed iOS bundles | Signing for iPhones, App Store packages, `logs`, `eject` |
+| Background work (§13.7) | | All of it |
+
+When a phase lands, move the parts it settles into
+[ARCHITECTURE.md](ARCHITECTURE.md), `specs/architecture.json` and the crate
+READMEs, delete them from here, and update the table.
 
 This spec covers how Incular runs on phones and tablets: hosting, rendering,
 input, text editing, accessibility, lifecycle, native interop, permissions,
@@ -52,7 +69,7 @@ Non-goals for this spec:
 | Permissions | Declared once as portable capabilities with a user-facing reason; the CLI generates manifest entries, `Info.plist` usage strings, entitlements and the privacy manifest; a runtime API requests them and refuses undeclared ones with a typed error. | §12 |
 | Native projects | Generated into `target/incular/<platform>/` on every build, never hand-edited. Overrides live in `platform/android/` and `platform/ios/` overlays that are merged in. | §14.3 |
 | Package managers | Gradle with Maven dependencies on Android; Swift Package Manager only on iOS (no CocoaPods). | §15 |
-| Build tool | `cargo incular` (`tools/incular-cli`): `new`, `doctor`, `run`, `build` today; `devices`, `logs` planned. | §15 |
+| Build tool | `cargo incular` (`tools/incular-cli`): `new`, `init`, `doctor`, `run`, `build`, `devices` today; `logs` planned. | §15 |
 | Minimum OS | Android 8.0 (API 26); iOS 16. | §15.4 |
 
 ## 3. Hosting model
@@ -509,23 +526,25 @@ native side:
 ### 11.1 Calling platform APIs from Rust
 
 Incular does not need Flutter's message channels: Rust can call the platform
-directly. The engine exposes, per platform, the handles a plugin needs:
+directly. Each shell has a `native` module with the handles a plugin needs:
 
 ```rust
-// incular-android
-pub struct AndroidContext { /* JavaVM, Activity/Context global refs, main-thread looper */ }
-impl AndroidContext {
-    pub fn with_env<R>(&self, f: impl FnOnce(&mut jni::JNIEnv, &JObject /* activity */) -> R) -> R;
-    pub fn activity_result_launcher(&self) -> ActivityResults; // startActivityForResult / permission results
-}
+// incular_android::native, with the `jni` crate it is built on
+pub fn with_env<T>(work: impl FnOnce(&mut Env) -> jni::errors::Result<T>) -> Result<T, DeviceError>;
+pub fn on_activity<T>(work: impl FnOnce(&mut Env, &JObject) -> ..) -> DeviceFuture<T>;
+pub fn start_activity_for_result(make_intent: ..) -> DeviceFuture<ActivityResult>;
+pub fn intents() -> DeviceEvents<Intent>;
 
-// incular-ios
-pub struct IosContext { /* MainThreadMarker, UIWindowScene, root UIViewController */ }
+// incular_ios::native
+pub fn view_controller(main_thread: MainThreadMarker) -> Option<Retained<UIViewController>>;
 ```
 
-These are backend-class APIs (ARCHITECTURE.md API classes) reached through
-`incular::android` / `incular::ios`, cfg-gated, and only valid on the main
-thread (`MainThreadMarker` on iOS makes that a type error).
+`with_env` works on any thread and attaches it. Activities and controllers
+belong to the main thread: `on_activity` goes there itself, and
+`MainThreadMarker` makes a mistake on iOS a type error. Code that needs no
+activity can go there with `incular_platform::device::on_ui_thread`, on every
+platform. Apps reach the modules as `incular::android::native` and
+`incular::ios::native`.
 
 ### 11.2 Plugin crates
 
@@ -574,10 +593,9 @@ iOS). Kotlin classes called from native code need ProGuard keep rules; the
 plugin ships them in `consumer-rules.pro`, and the CLI fails the build if a
 plugin with Android sources has none.
 
-Plugin crates that need asynchronous platform results (permission dialogs,
-pickers, activity results) use the existing `NativeRequestId` /
-`NativeOperationCompletion` pattern, so results are typed and stale results
-for a closed view are dropped.
+Plugin crates return a `DeviceFuture` for one platform result (a picker, an
+activity result) and `DeviceEvents` for many, both from
+`incular_platform::device`.
 
 > Status: `cargo incular` reads `sources` (a list of Kotlin and Java
 > directories) and `dependencies` of `plugin.android`, and the same under
@@ -645,6 +663,15 @@ in-app purchases come later and need extra store-side setup.
 
 ### 12.2 How Incular declares them
 
+> Status: the CLI does this for twelve names; its README lists them and their
+> options. A reason may stand alone (`camera = "Scan receipts."`), Bluetooth
+> has `finds-location` instead of `scan` and `connect`, and Play's restricted
+> permissions print a note for app bundles instead of needing `play-policy`.
+> Still open: `[strings]`, the privacy manifest, permissions that plugins
+> require, and the names of §12.4 left out (`reminders`, `push`,
+> `nearby-wifi`, `health`, `nfc`, `tracking`, `foreground-service`,
+> `background-tasks`, `exact-alarms`).
+
 One portable declaration in `Incular.toml`, keyed by capability rather than by
 platform constant:
 
@@ -700,42 +727,16 @@ Validation the CLI performs before building:
 
 ### 12.3 Runtime API
 
-A new `permissions` module in `incular-platform`, implemented by
-`incular-mobile` (desktop and web report `Unsupported` or `Granted` per
-capability, never fabricated success — hard rule "Unsupported platform
-behavior must be explicit"):
+Implemented for camera, microphone, location in use and notifications as
+`incular::permissions`, on desktop and the web too; see the
+[docs page](../docs/content/docs/api/platform/permissions.mdx).
+[DEVICE_APIS.md](DEVICE_APIS.md) §5 has the design. Still open:
 
-```rust
-pub enum Permission { Camera, Microphone, Location(LocationAccess), Photos(PhotoAccess),
-                      Contacts, Calendar(CalendarAccess), Notifications, Bluetooth, Motion,
-                      SpeechRecognition, LocalNetwork, Tracking, /* … */ }
-
-pub enum PermissionStatus {
-    NotDetermined,          // never asked (iOS) / never asked and no rationale (Android)
-    Granted,
-    Limited,                // iOS limited photos/contacts, Android partial media, approximate location
-    Denied { can_ask_again: bool },   // Android "don't ask again" → false; iOS denied → false
-    Restricted,             // parental controls / MDM (iOS)
-    Provisional,            // iOS provisional notifications
-}
-
-// Context-level API, async through the existing native-request machinery:
-ctx.permissions().status(Permission::Camera) -> PermissionStatus
-ctx.permissions().request(&[Permission::Camera]) -> NativeRequestId  // completes with a map of statuses
-ctx.permissions().should_show_rationale(Permission::Camera) -> bool  // Android; false on iOS
-ctx.permissions().open_settings()
-```
-
-- Requesting a permission that was not declared returns
-  `PermissionError::NotDeclared { permission, add: "camera = { reason = … }" }`
-  in every build instead of crashing (iOS) or silently failing (Android).
-  The check also reads the live manifest (`PackageManager` requested
-  permissions, `Bundle.main.object(forInfoDictionaryKey:)`) so overlays are
-  respected.
-- One request in flight per permission group; a second request joins the
-  first.
-- Results arrive after the activity resumes (Android) or the prompt closes
-  (iOS); the runtime receives them as a lifecycle-aware completion.
+- The other permissions of the table below, each added to `Permission` with its
+  first use.
+- `DeviceError::NotDeclared` names raw manifest entries until `[permissions]`
+  (§12.2) exists; it should then name the line for that table. The iOS build
+  should also turn on the `permission-*` Cargo features that the table implies.
 
 ### 12.4 Mapping table
 
@@ -823,6 +824,10 @@ schemes = ["myapp"]                                  # custom URL schemes
 domains = ["example.com", "*.example.com"]           # verified https links
 ```
 
+> Status: declared on Android, iOS, macOS (schemes) and Linux (schemes, a
+> desktop entry). `doctor --links`, the Windows registry and receiving links
+> are open.
+
 - Android: an `<intent-filter android:autoVerify="true">` with `VIEW`,
   `BROWSABLE`, `DEFAULT` per domain; custom schemes as separate filters. The
   site must host `/.well-known/assetlinks.json` with the signing certificate
@@ -905,9 +910,10 @@ my_app/
 
 `cargo incular` reads a first subset today: `[app]` `name`, `id`, `version`
 and `build`; `[build]` `bin` and `mobile-features`; `[network]` `cleartext`
-and `cleartext-domains`; `[android]` `min-sdk`, `abis`, `permissions`,
+and `cleartext-domains`; `[permissions]` (§12.2); `[links]` `schemes` and
+`domains`; `[android]` `min-sdk`, `abis`, `permissions`,
 `sources`, `dependencies` and `signing`; `[ios]` `deployment-target` and
-`info` (raw `Info.plist` entries until `[permissions]` exists). Of the
+`info` (raw `Info.plist` entries). Of the
 overlays, `platform/android` works with `AndroidManifest.xml`, `res` and
 `proguard-rules.pro`. Unknown keys are errors.
 The rest of this section is the plan.
@@ -969,10 +975,11 @@ accept owning upgrades.
 ## 15. Tooling: `cargo incular`
 
 The tool is a Cargo subcommand, `cargo incular` (crate `incular-cli`, binary `cargo-incular`), so
-it installs and runs like other Cargo tools. Implemented today: `new`,
-`doctor`, `build desktop|android|ios` and `run desktop|android|ios` (desktop
-debug runs go through `dx serve --hot-patch` when available). The table keeps
-the planned names; `create` shipped as `new`.
+it installs and runs like other Cargo tools. Implemented today: `new`, `init`,
+`doctor`, `devices`, `info`, `clean`, `build desktop|android|ios`,
+`run desktop|android|ios` and `hot-run` (desktop, through
+`dx serve --hot-patch`). The table keeps the planned names; `create` shipped as
+`new`, and `build android --bundle` makes the `aab`.
 
 ### 15.1 Commands
 
@@ -1076,12 +1083,12 @@ memory.
   device while it draws. The `Texture` widget paints it, and
   `TextureRegistration::mark_frame_available` repaints that picture only.
   The same code runs on Android and iOS; neither was tried on a device.
-- **Handles without a copy (done, except YUV).**
-  `GpuDevice::open_hardware_buffer` takes an `AHardwareBuffer` with the Vulkan
-  renderer, `open_io_surface` the `IOSurface` of a `CVPixelBuffer`. Only 8-bit
-  RGBA and BGRA can be drawn. The YUV formats that cameras and decoders prefer
-  need a conversion in the image shaders and, on Android, a Vulkan sampler
-  that knows the vendor's format.
+- **Handles without a copy (done).** `GpuDevice::open_hardware_buffer` takes
+  an `AHardwareBuffer` with the Vulkan renderer, `open_io_surface` the
+  `IOSurface` of a `CVPixelBuffer`, in RGB or YUV. The image shader converts
+  YUV while it draws. Android's formats known only to the driver first go
+  through a Vulkan pass that copies their samples into planes. Neither was
+  tried on a device.
 
 ### 16.3 Devtools and hot reload
 

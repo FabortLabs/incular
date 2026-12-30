@@ -56,6 +56,7 @@ incular-android = { path = "crates/incular-android", version = "0.1.6" }
 incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
+incular-biometrics = { path = "crates/incular-biometrics", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
 incular-image = { path = "crates/incular-image", version = "0.1.6", default-features = false }
 incular-segmenter = { path = "crates/incular-segmenter", version = "0.1.6", default-features = false }
@@ -94,6 +95,8 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11
 raw-window-handle = "0.6"
 libloading = "0.8"
 x11-dl = "2.21"
+# What `arboard` and Winit use; hears of clipboard changes.
+x11rb = { version = "0.13", features = ["xfixes"] }
 regex = "1"
 bytemuck = { version = "1.23", features = ["derive"] }
 pollster = "0.4"
@@ -152,7 +155,7 @@ arboard = { version = "3.6", features = ["wayland-data-control"] }
 # the XDG FileChooser portal directly through ashpd instead of requiring
 # external zenity/kdialog executables.
 native-dialog = { version = "0.9.7", features = ["async"] }
-ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "file_chooser", "raw_handle", "wayland", "settings"] }
+ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "file_chooser", "raw_handle", "wayland", "settings", "open_uri"] }
 url = "2.5"
 percent-encoding = "2.3"
 fontdue = "0.9"
@@ -201,7 +204,9 @@ icu_decimal = { version = "2.2.0", features = ["compiled_data"] }
 icu_datetime = { version = "2.2.0", features = ["compiled_data"] }
 icu_plurals = { version = "2.2.0", features = ["compiled_data"] }
 icu_properties = { version = "2.2.0", features = ["compiled_data"] }
-icu_segmenter = { version = "2.2.0", default-features = false, features = ["compiled_data"] }
+# `incular-segmenter` names data markers from `icu_segmenter::provider`, which
+# ICU may rename in any minor release; 2.4 did. Raise the cap with that code.
+icu_segmenter = { version = ">=2.2.0, <2.4", default-features = false, features = ["compiled_data"] }
 keyboard-types = "0.8.3"
 sys-locale = "0.3.2"
 crash-handler = "0.8.1"
@@ -209,21 +214,27 @@ minidump-writer = "0.13.0"
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Accessibility", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
 # WinRT's typed projection is used only for UISettings accessibility values
 # whose evented object model is not exposed by windows-sys.
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+windows-future = "0.3"
 windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFLocale", "CFString", "CFStringTokenizer"] }
 block2 = "0.6.2"
 objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSNotification", "NSOperation", "NSString", "block2"] }
-objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPasteboard", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
 objc2-quartz-core = "0.3.2"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocationManager", "CLLocationManagerDelegate"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2", "objc2-io-surface"] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef", "libc", "objc2"] }
+objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LABiometryType", "LAContext", "LAError", "block2"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
 # The version wgpu-hal uses, whose Vulkan objects are its types.
 ash = { version = "0.38", default-features = false }
 objc2-ui-kit = "0.3.2"
+objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
+objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 
 # Optimized build with symbols for external profilers (`perf`,samply).
 [profile.profiling]

@@ -29,5 +29,11 @@ mouse and the keyboard.
 
 The `media` feature plays videos and sounds with `AVPlayer`.
 
+The `permission-*` features answer `incular::permissions` with the code shared
+with iOS. macOS shows prompts only to an app bundle whose `Info.plist` has the
+text; settings open at the page of the permission.
+
+`links::open` goes through `NSWorkspace`.
+
 The adapter intentionally does not duplicate or source-include another
 platform crate's implementation.

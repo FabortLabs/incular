@@ -27,7 +27,7 @@ path = "src/lib.rs"
 # Initializes rustls-platform-verifier with the app context at startup, so
 # HTTPS clients that verify through it (reqwest's default `rustls` backend)
 # work without app code. `cargo incular build android` adds its Kotlin component.
-platform-verifier = ["dep:jni", "dep:rustls-platform-verifier"]
+platform-verifier = ["dep:rustls-platform-verifier"]
 # Plays videos and sounds with Media3's ExoPlayer, which
 # `cargo incular build android` then adds to the app.
 media = ["dep:incular-widgets", "ndk/api-level-26", "ndk/media"]
@@ -43,7 +43,7 @@ incular-widgets = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 incular-wgpu = { workspace = true }
-jni = { workspace = true, optional = true }
+jni = { workspace = true }
 jni-sys = { workspace = true }
 libc = { workspace = true }
 ndk = { workspace = true }

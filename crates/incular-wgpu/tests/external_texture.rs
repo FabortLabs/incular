@@ -15,8 +15,8 @@ use incular_rendering::{
     ExternalTextureFrame, FilterQuality, ImageSampling, LayerTree, PaintCommand,
 };
 use incular_wgpu::{
-    GpuDevice, GpuTexture, GpuTextureError, RendererError, TextureAlpha, WgpuRenderer,
-    external_texture,
+    GpuDevice, GpuTexture, GpuTextureError, RendererError, TextureAlpha, WgpuRenderer, YuvColor,
+    YuvLayout, YuvMatrix, YuvPlane, YuvRange, external_texture,
 };
 
 type Pixel = [u8; 4];
@@ -565,6 +565,460 @@ fn unusable_textures_are_refused_with_the_reason() {
     ));
 }
 
+const LAYOUTS: [YuvLayout; 8] = [
+    YuvLayout::Nv12,
+    YuvLayout::Nv21,
+    YuvLayout::P010,
+    YuvLayout::I420,
+    YuvLayout::I422,
+    YuvLayout::I444,
+    YuvLayout::Yuy2,
+    YuvLayout::Uyvy,
+];
+
+/// The planes a producer of `layout` hands out for a picture whose 8-bit
+/// samples `[y, u, v]` are given by position, with their strides. Rows end in
+/// padding that must not show.
+fn packed(
+    layout: YuvLayout,
+    (width, height): (u32, u32),
+    sample: impl Fn(u32, u32) -> [u8; 3],
+) -> Vec<(Vec<u8>, u32)> {
+    // For each plane: how many pixels a group of samples covers, and which
+    // sample of which pixel in the group each of its bytes is.
+    type Group = ((u32, u32), &'static [(u32, usize)]);
+    let groups: &[Group] = match layout {
+        YuvLayout::Nv12 | YuvLayout::P010 => &[((1, 1), &[(0, 0)]), ((2, 2), &[(0, 1), (0, 2)])],
+        YuvLayout::Nv21 => &[((1, 1), &[(0, 0)]), ((2, 2), &[(0, 2), (0, 1)])],
+        YuvLayout::I420 => &[
+            ((1, 1), &[(0, 0)]),
+            ((2, 2), &[(0, 1)]),
+            ((2, 2), &[(0, 2)]),
+        ],
+        YuvLayout::I422 => &[
+            ((1, 1), &[(0, 0)]),
+            ((2, 1), &[(0, 1)]),
+            ((2, 1), &[(0, 2)]),
+        ],
+        YuvLayout::I444 => &[
+            ((1, 1), &[(0, 0)]),
+            ((1, 1), &[(0, 1)]),
+            ((1, 1), &[(0, 2)]),
+        ],
+        YuvLayout::Yuy2 => &[((2, 1), &[(0, 0), (0, 1), (1, 0), (0, 2)])],
+        YuvLayout::Uyvy => &[((2, 1), &[(0, 1), (0, 0), (0, 2), (1, 0)])],
+        other => panic!("no such producer: {other:?}"),
+    };
+    groups
+        .iter()
+        .map(|&((across, down), bytes)| {
+            let mut data = Vec::new();
+            for y in (0..height).step_by(down as usize) {
+                for x in (0..width).step_by(across as usize) {
+                    for &(right, channel) in bytes {
+                        let value = sample((x + right).min(width - 1), y)[channel];
+                        if layout == YuvLayout::P010 {
+                            data.extend((u16::from(value) << 8).to_le_bytes());
+                        } else {
+                            data.push(value);
+                        }
+                    }
+                }
+                data.extend([0xaa; 6]);
+            }
+            let rows = height.div_ceil(down);
+            let stride = data.len() as u32 / rows;
+            // Producers may leave the last padding out.
+            data.truncate(data.len() - 6);
+            (data, stride)
+        })
+        .collect()
+}
+
+fn write_packed(texture: &GpuTexture, planes: &[(Vec<u8>, u32)]) {
+    let planes: Vec<_> = planes
+        .iter()
+        .map(|(data, stride)| YuvPlane {
+            data,
+            stride: *stride,
+        })
+        .collect();
+    texture.write_yuv(&planes).unwrap();
+}
+
+/// `None` if the device has no 16-bit textures for the layout.
+fn yuv_frame(
+    gpu: &GpuDevice,
+    layout: YuvLayout,
+    (width, height): (u32, u32),
+    sample: impl Fn(u32, u32) -> [u8; 3],
+) -> Option<GpuTexture> {
+    let texture = match gpu.create_yuv_texture(layout, PhysicalSize::new(width, height)) {
+        Err(GpuTextureError::UnsupportedFormat(_)) if layout == YuvLayout::P010 => {
+            eprintln!("Not tested: P010 on this device");
+            return None;
+        }
+        texture => texture.unwrap(),
+    };
+    write_packed(&texture, &packed(layout, (width, height), sample));
+    Some(texture)
+}
+
+/// Eight bits of YUV cannot hold every color exactly.
+fn assert_yuv(actual: &[Pixel], expected: &[Pixel], what: &str) {
+    assert_eq!(actual.len(), expected.len());
+    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(a, &b)| a.abs_diff(b) <= 3),
+            "{what}, pixel {index}: {actual:?}, not {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn yuv_colors_are_those_of_their_standard() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let gpu = renderer.shared_context().gpu().clone();
+    use YuvMatrix::*;
+    use YuvRange::*;
+    // Red, green and blue as each standard writes them.
+    let table = [
+        (
+            Bt601,
+            Limited,
+            [[81, 90, 240], [145, 54, 34], [41, 240, 110]],
+        ),
+        (Bt601, Full, [[76, 85, 255], [150, 44, 21], [29, 255, 107]]),
+        (
+            Bt709,
+            Limited,
+            [[63, 102, 240], [173, 42, 26], [32, 240, 118]],
+        ),
+        (Bt709, Full, [[54, 99, 255], [182, 30, 12], [18, 255, 116]]),
+        (
+            Bt2020,
+            Limited,
+            [[74, 97, 240], [164, 47, 25], [29, 240, 119]],
+        ),
+    ];
+    for layout in [YuvLayout::Nv12, YuvLayout::P010] {
+        for (matrix, range, [red, green, blue]) in table {
+            let (black, white) = match range {
+                Limited => (16, 235),
+                Full => (0, 255),
+            };
+            for (sample, expected) in [
+                (red, RED),
+                (green, GREEN),
+                (blue, BLUE),
+                ([white, 128, 128], WHITE),
+                ([black, 128, 128], [0, 0, 0, 255]),
+            ] {
+                let Some(texture) = yuv_frame(&gpu, layout, (2, 2), |_, _| sample) else {
+                    continue;
+                };
+                let color = YuvColor::new(matrix, range);
+                let texture = fixed(texture.with_yuv_color(color));
+                let shown = row(&mut renderer, &texture, 3, ImageSampling::Linear);
+                assert_yuv(&shown, &[expected; 3], &format!("{layout:?} {color:?}"));
+            }
+        }
+    }
+    // HD video needs no word about its colors.
+    let plain = yuv_frame(&gpu, YuvLayout::I420, (2, 2), |_, _| table[2].2[0]).unwrap();
+    let shown = row(&mut renderer, &fixed(plain), 1, ImageSampling::Linear);
+    assert_yuv(&shown, &[RED], "default");
+}
+
+#[test]
+fn every_yuv_layout_shows_each_sample_in_its_place() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let gpu = renderer.shared_context().gpu().clone();
+    // An odd size, whose last color samples cover half as many pixels.
+    let (width, height) = (5, 5);
+    let pixel = |x: u32, y: u32| match (x / 2, y / 2) {
+        (0, 0) => ([63, 102, 240], RED),
+        (1, 0) => ([173, 42, 26], GREEN),
+        (0, 1) => ([32, 240, 118], BLUE),
+        // Only the luma differs within a pair.
+        _ if x.is_multiple_of(2) => ([235, 128, 128], WHITE),
+        _ => ([16, 128, 128], [0, 0, 0, 255]),
+    };
+    let expected: Vec<Pixel> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| pixel(x, y).1))
+        .collect();
+    for layout in LAYOUTS {
+        let Some(texture) = yuv_frame(&gpu, layout, (width, height), |x, y| pixel(x, y).0) else {
+            continue;
+        };
+        assert_eq!(texture.yuv_layout(), Some(layout));
+        assert_eq!(texture.size(), PhysicalSize::new(width, height));
+        let show = |renderer: &mut WgpuRenderer, texture: GpuTexture, (width, height)| {
+            let list = list(
+                fixed(texture).latest(),
+                rect(0., 0., width as f32, height as f32),
+                ImageSampling::Nearest,
+            );
+            capture(renderer, list, (width, height), 1.).unwrap()
+        };
+        let shown = show(&mut renderer, texture.clone(), (width, height));
+        assert_yuv(&shown, &expected, &format!("{layout:?}"));
+        let cropped = texture.cropped(2, 1, 3, 2).unwrap();
+        let shown = show(&mut renderer, cropped, (3, 2));
+        let inside = [&expected[7..10], &expected[12..15]].concat();
+        assert_yuv(&shown, &inside, &format!("{layout:?} cropped"));
+    }
+}
+
+#[test]
+fn yuv_frames_are_filtered_clipped_and_composed_like_rgb_ones() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let gpu = renderer.shared_context().gpu().clone();
+    // Full-range grays are the same numbers in both.
+    let grays = [0, 200, 90, 255, 30, 140, 180, 60];
+    let yuv = yuv_frame(&gpu, YuvLayout::Nv12, (4, 2), |x, y| {
+        [grays[(y * 4 + x) as usize], 128, 128]
+    })
+    .unwrap()
+    .with_yuv_color(YuvColor::new(YuvMatrix::Bt601, YuvRange::Full));
+    let rgb = filled(&gpu, 4, &grays.map(|gray| [gray, gray, gray, 255]));
+    let filter = Arc::new(ColorFilter::blend(
+        incular_core::Color::rgba(0, 0, 255, 128),
+        BlendMode::SrcOver,
+    ));
+    let scene = |texture: &GpuTexture, sampling| {
+        let draw = PaintCommand::ExternalTexture {
+            frame: fixed(texture.clone()).latest(),
+            destination: rect(0., 0., 8., 5.),
+            sampling,
+        };
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushClip {
+            rect: rect(1., 1., 11., 7.),
+        });
+        list.push(PaintCommand::PushImageOpacity { alpha: 0.5 });
+        list.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(6., 0.)).then(Transform::rotation(0.5)),
+        });
+        list.push(draw.clone());
+        list.push(PaintCommand::PopTransform);
+        list.push(PaintCommand::PopEffect);
+        list.push(PaintCommand::PushImageColorFilter {
+            filter: Arc::clone(&filter),
+        });
+        list.push(draw);
+        list.push(PaintCommand::PopEffect);
+        list.push(PaintCommand::PopClip);
+        list
+    };
+    let cropped = |texture: &GpuTexture| texture.clone().cropped(1, 0, 2, 2).unwrap();
+    for sampling in [
+        ImageSampling::Nearest,
+        ImageSampling::Linear,
+        ImageSampling::MatrixCubic,
+    ] {
+        for (yuv, rgb) in [(yuv.clone(), rgb.clone()), (cropped(&yuv), cropped(&rgb))] {
+            let expected = capture(&mut renderer, scene(&rgb, sampling), (12, 9), 1.5).unwrap();
+            let actual = capture(&mut renderer, scene(&yuv, sampling), (12, 9), 1.5).unwrap();
+            assert!(expected.iter().any(|pixel| *pixel != CLEAR));
+            for (index, (&actual, expected)) in actual.iter().zip(expected).enumerate() {
+                // Half transparent, a step of the picture is two of these.
+                assert!(
+                    actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2),
+                    "{sampling:?}, {index}: {actual:?} {expected:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_yuv_texture_is_written_again_and_held() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let gpu = renderer.shared_context().gpu().clone();
+    for layout in LAYOUTS {
+        let Some(frame) = yuv_frame(&gpu, layout, (4, 2), |_, _| [63, 102, 240]) else {
+            continue;
+        };
+        let texture = fixed(frame.clone());
+        let what = format!("{layout:?}");
+        let shown = row(&mut renderer, &texture, 2, ImageSampling::Linear);
+        assert_yuv(&shown, &[RED; 2], &what);
+        let held = texture.latest().hold();
+        let show_held = |renderer: &mut WgpuRenderer| {
+            let list = list(held.clone(), rect(0., 0., 2., 1.), ImageSampling::Linear);
+            capture(renderer, list, (2, 1), 1.).unwrap()
+        };
+        assert_yuv(&show_held(&mut renderer), &[RED; 2], &what);
+        write_packed(&frame, &packed(layout, (4, 2), |_, _| [173, 42, 26]));
+        texture.advance();
+        let shown = row(&mut renderer, &texture, 2, ImageSampling::Linear);
+        assert_yuv(&shown, &[GREEN; 2], &what);
+        assert_yuv(&show_held(&mut renderer), &[RED; 2], &what);
+    }
+}
+
+#[test]
+fn a_yuv_texture_of_the_producer_shows_and_is_held() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let gpu = renderer.shared_context().gpu().clone();
+    // One texture for each plane.
+    let plane = |size, format, bytes: &[u8]| {
+        let texture = gpu.device().create_texture(&wgpu::TextureDescriptor {
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            ..descriptor(size, size, format)
+        });
+        let row = bytes.len() as u32 / size;
+        gpu.queue().write_texture(
+            texture.as_image_copy(),
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+            texture.size(),
+        );
+        texture
+    };
+    let luma = plane(2, wgpu::TextureFormat::R8Unorm, &[63; 4]);
+    let chroma = plane(1, wgpu::TextureFormat::Rg8Unorm, &[102, 240]);
+    let size = PhysicalSize::new(2, 2);
+    let planes = vec![luma.clone(), chroma.clone()];
+    let imported = gpu.import_yuv_planes(YuvLayout::Nv12, size, planes);
+    let shown = row(
+        &mut renderer,
+        &fixed(imported.unwrap()),
+        2,
+        ImageSampling::Linear,
+    );
+    assert_yuv(&shown, &[RED; 2], "planes");
+    let refused = |layout, size, planes| gpu.import_yuv_planes(layout, size, planes).unwrap_err();
+    assert_eq!(
+        refused(YuvLayout::Nv12, size, vec![luma.clone()]),
+        GpuTextureError::InvalidPlanes
+    );
+    assert_eq!(
+        refused(
+            YuvLayout::Nv12,
+            PhysicalSize::new(4, 4),
+            vec![luma.clone(), chroma.clone()]
+        ),
+        GpuTextureError::InvalidPlanes
+    );
+    assert!(matches!(
+        refused(YuvLayout::Nv12, size, vec![chroma, luma]),
+        GpuTextureError::UnsupportedFormat(_)
+    ));
+
+    // One texture with both.
+    let features = gpu.device().features();
+    if !features.contains(wgpu::Features::TEXTURE_FORMAT_NV12) {
+        eprintln!("Not tested: NV12 textures on this device");
+        return;
+    }
+    let native = gpu
+        .create_texture(&descriptor(4, 2, wgpu::TextureFormat::NV12))
+        .unwrap();
+    assert_eq!(native.yuv_layout(), Some(YuvLayout::Nv12));
+    let fill = |y: u8, [u, v]: [u8; 2]| {
+        for (aspect, bytes, width, height) in [
+            (wgpu::TextureAspect::Plane0, vec![y; 8], 4, 2),
+            (wgpu::TextureAspect::Plane1, vec![u, v, u, v], 2, 1),
+        ] {
+            gpu.queue().write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    aspect,
+                    ..native.texture().as_image_copy()
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    };
+    fill(63, [102, 240]);
+    let texture = fixed(native.clone());
+    let shown = row(&mut renderer, &texture, 2, ImageSampling::Linear);
+    assert_yuv(&shown, &[RED; 2], "NV12");
+    let held = texture.latest().hold();
+    let show_held = |renderer: &mut WgpuRenderer| {
+        let list = list(held.clone(), rect(0., 0., 2., 1.), ImageSampling::Linear);
+        capture(renderer, list, (2, 1), 1.).unwrap()
+    };
+    assert_yuv(&show_held(&mut renderer), &[RED; 2], "held NV12");
+    fill(173, [42, 26]);
+    texture.advance();
+    let shown = row(&mut renderer, &texture, 2, ImageSampling::Linear);
+    assert_yuv(&shown, &[GREEN; 2], "NV12");
+    assert_yuv(&show_held(&mut renderer), &[RED; 2], "held NV12");
+}
+
+#[test]
+fn unusable_yuv_frames_are_refused() {
+    let Some(renderer) = renderer() else {
+        return;
+    };
+    let gpu = renderer.shared_context().gpu().clone();
+    let size = PhysicalSize::new(4, 4);
+    for size in [PhysicalSize::new(0, 4), PhysicalSize::new(4, u32::MAX)] {
+        assert_eq!(
+            gpu.create_yuv_texture(YuvLayout::Nv12, size),
+            Err(GpuTextureError::UnsupportedShape)
+        );
+    }
+    let texture = gpu.create_yuv_texture(YuvLayout::Nv12, size).unwrap();
+    let bytes = [0; 64];
+    let plane = |length, stride| YuvPlane {
+        data: &bytes[..length],
+        stride,
+    };
+    // The last row may end early, no other.
+    assert_eq!(texture.write_yuv(&[plane(28, 8), plane(12, 8)]), Ok(()));
+    for planes in [
+        vec![plane(28, 8)],
+        vec![plane(28, 8), plane(12, 8), plane(12, 8)],
+        vec![plane(27, 8), plane(12, 8)],
+        vec![plane(28, 8), plane(11, 8)],
+        vec![plane(28, 3), plane(12, 8)],
+        vec![plane(28, 8), plane(12, 0)],
+        vec![plane(28, u32::MAX), plane(12, 8)],
+    ] {
+        assert_eq!(
+            texture.write_yuv(&planes),
+            Err(GpuTextureError::InvalidPlanes)
+        );
+    }
+    let rgb = filled(&gpu, 1, &[RED]);
+    assert_eq!(
+        rgb.write_yuv(&[plane(4, 4)]),
+        Err(GpuTextureError::InvalidPlanes)
+    );
+}
+
 #[test]
 fn new_frames_of_a_kept_texture_allocate_like_a_still_image() {
     let Some(mut renderer) = renderer() else {
@@ -572,8 +1026,8 @@ fn new_frames_of_a_kept_texture_allocate_like_a_still_image() {
     };
     renderer.resize(PhysicalSize::new(4, 4));
     let gpu = renderer.shared_context().gpu().clone();
-    let gpu_texture = filled(&gpu, 1, &[RED]);
-    let texture = fixed(gpu_texture);
+    let rgb = fixed(filled(&gpu, 1, &[RED]));
+    let yuv = fixed(yuv_frame(&gpu, YuvLayout::Nv12, (2, 2), |_, _| [63, 102, 240]).unwrap());
     let image = ImageHandle::from_rgba8(1, 1, RED.to_vec()).unwrap();
     let mut measure = |scene: &dyn Fn() -> DisplayList| {
         // Lists are recorded outside the count.
@@ -605,11 +1059,13 @@ fn new_frames_of_a_kept_texture_allocate_like_a_still_image() {
         );
         canvas.finish()
     });
-    let moving = measure(&|| {
-        texture.advance();
-        window_list(texture.latest())
-    });
-    assert!(moving <= still, "{moving} against {still}");
+    for texture in [rgb, yuv] {
+        let moving = measure(&|| {
+            texture.advance();
+            window_list(texture.latest())
+        });
+        assert!(moving <= still, "{moving} against {still}");
+    }
 }
 
 /// A texture another Direct3D 11 device draws, as a video decoder has it.
@@ -627,13 +1083,14 @@ mod shared_handles {
 
     struct Producer {
         context: ID3D11DeviceContext,
-        view: ID3D11RenderTargetView,
+        views: Vec<ID3D11RenderTargetView>,
         handle: OwnedHandle,
         query: ID3D11Query,
     }
 
     impl Producer {
-        fn new(format: DXGI_FORMAT) -> windows::core::Result<Self> {
+        /// Filled through views of `planes`, one for each plane of `format`.
+        fn new(format: DXGI_FORMAT, planes: &[DXGI_FORMAT]) -> windows::core::Result<Self> {
             let (mut device, mut context) = (None, None);
             // SAFETY: owned outputs, initialized descriptions, and objects of
             // the one device throughout. The handle is owned once.
@@ -670,8 +1127,17 @@ mod shared_handles {
                 let mut texture = None;
                 device.CreateTexture2D(&desc, None, Some(&mut texture))?;
                 let texture = texture.unwrap();
-                let mut view = None;
-                device.CreateRenderTargetView(&texture, None, Some(&mut view))?;
+                let mut views = Vec::new();
+                for &format in planes {
+                    let desc = D3D11_RENDER_TARGET_VIEW_DESC {
+                        Format: format,
+                        ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+                        ..Default::default()
+                    };
+                    let mut view = None;
+                    device.CreateRenderTargetView(&texture, Some(&desc), Some(&mut view))?;
+                    views.push(view.unwrap());
+                }
                 let handle = texture.cast::<IDXGIResource1>()?.CreateSharedHandle(
                     None,
                     (DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE).0,
@@ -687,7 +1153,7 @@ mod shared_handles {
                 )?;
                 Ok(Self {
                     context,
-                    view: view.unwrap(),
+                    views,
                     handle: OwnedHandle::from_raw_handle(handle.0),
                     query: query.unwrap(),
                 })
@@ -696,9 +1162,15 @@ mod shared_handles {
 
         /// Fills the texture and waits until the GPU is done.
         fn fill(&self, color: [f32; 4]) {
+            self.fill_planes(&[color]);
+        }
+
+        fn fill_planes(&self, values: &[[f32; 4]]) {
             // SAFETY: objects of one device, used on this thread only.
             unsafe {
-                self.context.ClearRenderTargetView(&self.view, &color);
+                for (view, value) in self.views.iter().zip(values) {
+                    self.context.ClearRenderTargetView(view, value);
+                }
                 self.context.End(&self.query);
                 self.context.Flush();
                 let mut done = windows::core::BOOL(0);
@@ -723,7 +1195,8 @@ mod shared_handles {
             return;
         };
         let gpu = renderer.shared_context().gpu().clone();
-        let producer = Producer::new(DXGI_FORMAT_B8G8R8A8_UNORM).expect("a D3D11 producer");
+        let producer = Producer::new(DXGI_FORMAT_B8G8R8A8_UNORM, &[DXGI_FORMAT_B8G8R8A8_UNORM])
+            .expect("a D3D11 producer");
         if gpu.device().adapter_info().backend != wgpu::Backend::Dx12 {
             assert_eq!(
                 gpu.open_shared_texture(producer.handle.as_handle()),
@@ -763,6 +1236,45 @@ mod shared_handles {
     }
 
     #[test]
+    fn a_shared_nv12_texture_shows_without_a_copy() {
+        let Some(mut renderer) = renderer() else {
+            return;
+        };
+        let gpu = renderer.shared_context().gpu().clone();
+        let features = gpu.device().features();
+        if gpu.device().adapter_info().backend != wgpu::Backend::Dx12
+            || !features.contains(wgpu::Features::TEXTURE_FORMAT_NV12)
+        {
+            eprintln!("Not tested: this device opens no shared NV12 textures");
+            return;
+        }
+        let planes = [DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM];
+        let producer = match Producer::new(DXGI_FORMAT_NV12, &planes) {
+            Ok(producer) => producer,
+            Err(error) => {
+                eprintln!("Not tested: Direct3D 11 shares no NV12 texture: {error}");
+                return;
+            }
+        };
+        let fill = |[y, u, v]: [u8; 3]| {
+            let [y, u, v] = [y, u, v].map(|sample| f32::from(sample) / 255.);
+            producer.fill_planes(&[[y, 0., 0., 0.], [u, v, 0., 0.]]);
+        };
+        fill([63, 102, 240]);
+        let opened = gpu
+            .open_shared_texture(producer.handle.as_handle())
+            .expect("the same GPU opens the handle");
+        assert_eq!(opened.yuv_layout(), Some(YuvLayout::Nv12));
+        let texture = fixed(opened);
+        let shown = row(&mut renderer, &texture, 3, ImageSampling::Linear);
+        assert_yuv(&shown, &[RED; 3], "shared");
+        fill([173, 42, 26]);
+        texture.advance();
+        let shown = row(&mut renderer, &texture, 3, ImageSampling::Linear);
+        assert_yuv(&shown, &[GREEN; 3], "shared");
+    }
+
+    #[test]
     fn unusable_shared_handles_are_refused() {
         let Some(renderer) = renderer() else {
             return;
@@ -771,7 +1283,7 @@ mod shared_handles {
         if gpu.device().adapter_info().backend != wgpu::Backend::Dx12 {
             return;
         }
-        let float = Producer::new(DXGI_FORMAT_R16G16B16A16_FLOAT).expect("a D3D11 producer");
+        let float = Producer::new(DXGI_FORMAT_R16G16B16A16_FLOAT, &[]).expect("a D3D11 producer");
         assert!(matches!(
             gpu.open_shared_texture(float.handle.as_handle()),
             Err(GpuTextureError::UnsupportedFormat(_))
@@ -788,10 +1300,11 @@ mod shared_handles {
 #[cfg(target_os = "macos")]
 mod io_surfaces {
     use super::*;
-    use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
+    use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
     use objc2_io_surface::{
         IOSurfaceLockOptions, IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight,
-        kIOSurfacePixelFormat, kIOSurfaceWidth,
+        kIOSurfacePixelFormat, kIOSurfacePlaneBytesPerElement, kIOSurfacePlaneHeight,
+        kIOSurfacePlaneInfo, kIOSurfacePlaneWidth, kIOSurfaceWidth,
     };
 
     fn surface(format: &[u8; 4]) -> CFRetained<IOSurfaceRef> {
@@ -809,6 +1322,118 @@ mod io_surfaces {
                 &values.each_ref().map(|value| &**value),
             );
             IOSurfaceRef::new(properties.as_opaque()).expect("an IOSurface")
+        }
+    }
+
+    /// Four by two pixels in planes of `[width, height, bytes per texel]`, as
+    /// a camera gives them.
+    fn planar_surface(format: &[u8; 4], planes: &[[i32; 3]]) -> CFRetained<IOSurfaceRef> {
+        // SAFETY: as in `surface`.
+        unsafe {
+            let planes: Vec<_> = planes
+                .iter()
+                .map(|plane| {
+                    let values = plane.map(CFNumber::new_i32);
+                    CFDictionary::<CFString, CFNumber>::from_slices(
+                        &[
+                            kIOSurfacePlaneWidth,
+                            kIOSurfacePlaneHeight,
+                            kIOSurfacePlaneBytesPerElement,
+                        ],
+                        &values.each_ref().map(|value| &**value),
+                    )
+                })
+                .collect();
+            let planes = CFArray::from_retained_objects(&planes);
+            let [width, height, format] =
+                [4, 2, i32::from_be_bytes(*format)].map(CFNumber::new_i32);
+            let properties = CFDictionary::<CFString, CFType>::from_slices(
+                &[
+                    kIOSurfaceWidth,
+                    kIOSurfaceHeight,
+                    kIOSurfacePixelFormat,
+                    kIOSurfacePlaneInfo,
+                ],
+                &[&**width, &**height, &**format, planes.as_opaque()],
+            );
+            IOSurfaceRef::new(properties.as_opaque()).expect("an IOSurface")
+        }
+    }
+
+    /// Repeats what `planes` gives for each plane in its rows.
+    fn fill_planes(surface: &IOSurfaceRef, planes: &[&[u8]]) {
+        // SAFETY: the surface is locked for writing, and the rows lie within
+        // the planes it describes.
+        unsafe {
+            let options = IOSurfaceLockOptions::empty();
+            assert_eq!(surface.lock(options, std::ptr::null_mut()), 0);
+            for (plane, samples) in planes.iter().enumerate() {
+                let start = surface.base_address_of_plane(plane).cast::<u8>().as_ptr();
+                let row = surface.width_of_plane(plane) * surface.bytes_per_element_of_plane(plane);
+                for y in 0..surface.height_of_plane(plane) {
+                    let start = start.add(y * surface.bytes_per_row_of_plane(plane));
+                    let bytes = std::slice::from_raw_parts_mut(start, row);
+                    for (byte, sample) in bytes.iter_mut().zip(samples.iter().cycle()) {
+                        *byte = *sample;
+                    }
+                }
+            }
+            assert_eq!(surface.unlock(options, std::ptr::null_mut()), 0);
+        }
+    }
+
+    #[test]
+    fn a_yuv_io_surface_shows_without_a_copy() {
+        let Some(mut renderer) = renderer() else {
+            return;
+        };
+        let gpu = renderer.shared_context().gpu().clone();
+        type Case<'a> = (&'a [u8; 4], &'a [[i32; 3]], [&'a [&'a [u8]]; 2]);
+        // Red and then green in BT.709, in the range each format has.
+        let cases: [Case<'_>; 4] = [
+            (
+                b"420v",
+                &[[4, 2, 1], [2, 1, 2]],
+                [&[&[63], &[102, 240]], &[&[173], &[42, 26]]],
+            ),
+            (
+                b"420f",
+                &[[4, 2, 1], [2, 1, 2]],
+                [&[&[54], &[99, 255]], &[&[182], &[30, 12]]],
+            ),
+            (
+                b"x420",
+                &[[4, 2, 2], [2, 1, 4]],
+                [
+                    &[&[0, 63], &[0, 102, 0, 240]],
+                    &[&[0, 173], &[0, 42, 0, 26]],
+                ],
+            ),
+            (
+                b"y420",
+                &[[4, 2, 1], [2, 1, 1], [2, 1, 1]],
+                [&[&[63], &[102], &[240]], &[&[173], &[42], &[26]]],
+            ),
+        ];
+        for (format, planes, [red, green]) in cases {
+            let surface = planar_surface(format, planes);
+            fill_planes(&surface, red);
+            let opened = match gpu.open_io_surface(&surface) {
+                Err(GpuTextureError::UnsupportedFormat(_)) if format == b"x420" => {
+                    eprintln!("Not tested: 10-bit surfaces on this device");
+                    continue;
+                }
+                opened => opened.expect("Metal opens it"),
+            };
+            assert_eq!(opened.size(), PhysicalSize::new(4, 2));
+            let texture = fixed(opened);
+            let what = format.escape_ascii().to_string();
+            let shown = row(&mut renderer, &texture, 3, ImageSampling::Linear);
+            assert_yuv(&shown, &[RED; 3], &what);
+            fill_planes(&surface, green);
+            texture.advance();
+            let shown = row(&mut renderer, &texture, 3, ImageSampling::Linear);
+            assert_yuv(&shown, &[GREEN; 3], &what);
         }
     }
 
@@ -857,7 +1482,7 @@ mod io_surfaces {
 #[cfg(target_os = "linux")]
 mod dma_bufs {
     use super::*;
-    use incular_wgpu::DmaBuf;
+    use incular_wgpu::{DmaBuf, DmaBufPlane};
     use std::{
         fs::File,
         io,
@@ -871,20 +1496,35 @@ mod dma_bufs {
     const HEIGHT: u32 = 16;
     const LINEAR: u64 = 0;
 
-    fn buffer(fd: OwnedFd, format: &[u8; 4]) -> DmaBuf {
+    /// Enough bytes per row for the alignment any driver asks for.
+    const STRIDE: u32 = 4 * WIDTH;
+
+    /// Planes of these heights below each other.
+    fn buffer(fd: OwnedFd, format: &[u8; 4], heights: &[u32]) -> DmaBuf {
+        let mut offset = 0;
+        let planes = heights
+            .iter()
+            .map(|height| {
+                let plane = DmaBufPlane {
+                    fd: fd.try_clone().unwrap(),
+                    stride: STRIDE,
+                    offset,
+                };
+                offset += STRIDE * height;
+                plane
+            })
+            .collect();
         DmaBuf {
-            fd,
             width: WIDTH,
             height: HEIGHT,
             format: u32::from_le_bytes(*format),
             modifier: LINEAR,
-            stride: 4 * WIDTH,
-            offset: 0,
+            planes,
         }
     }
 
     /// Ordinary memory exported as a dma-buf by the `udmabuf` driver.
-    fn exported(texel: Pixel) -> io::Result<OwnedFd> {
+    fn exported(mut bytes: Vec<u8>) -> io::Result<OwnedFd> {
         #[repr(C)]
         struct Create {
             memfd: u32,
@@ -913,9 +1553,10 @@ mod dma_bufs {
                 libc::MFD_ALLOW_SEALING,
             ))?;
             let memory = File::from_raw_fd(memory);
-            let texels = texel.repeat((WIDTH * HEIGHT) as usize);
-            memory.set_len(texels.len() as u64)?;
-            memory.write_all_at(&texels, 0)?;
+            // The driver takes whole pages.
+            bytes.resize(bytes.len().next_multiple_of(1 << 16), 0);
+            memory.set_len(bytes.len() as u64)?;
+            memory.write_all_at(&bytes, 0)?;
             check(libc::fcntl(
                 memory.as_raw_fd(),
                 libc::F_ADD_SEALS,
@@ -925,7 +1566,7 @@ mod dma_bufs {
                 memfd: memory.as_raw_fd() as u32,
                 flags: 0,
                 offset: 0,
-                size: texels.len() as u64,
+                size: bytes.len() as u64,
             };
             let fd = check(libc::ioctl(
                 driver.as_raw_fd(),
@@ -952,19 +1593,65 @@ mod dma_bufs {
             (b"AB24", [128, 0, 0, 128], [128, 0, 0, 128]),
             (b"XB24", [255, 0, 0, 0], RED),
         ] {
-            let memory = match exported(texel) {
+            let memory = match exported(texel.repeat((WIDTH * HEIGHT) as usize)) {
                 Ok(memory) => memory,
                 Err(error) => {
                     eprintln!("Not tested: no dma-buf to open: {error}");
                     return;
                 }
             };
-            let opened = gpu.open_dma_buf(buffer(memory, format)).expect("it opens");
+            let opened = gpu
+                .open_dma_buf(buffer(memory, format, &[HEIGHT]))
+                .expect("it opens");
             let texture = fixed(opened);
             assert_eq!(
                 row(&mut renderer, &texture, 3, ImageSampling::Linear),
                 [expected; 3]
             );
+        }
+    }
+
+    #[test]
+    fn yuv_dma_bufs_show_without_a_copy() {
+        let Some(mut renderer) = renderer() else {
+            return;
+        };
+        let gpu = renderer.shared_context().gpu().clone();
+        if !gpu.supports_dma_bufs() {
+            eprintln!("Not tested: this driver opens no dma-bufs");
+            return;
+        }
+        let half = HEIGHT / 2;
+        // Red in BT.709; for each plane its rows and what repeats in them.
+        type Rows<'a> = &'a [(u32, &'a [u8])];
+        let formats: [(&[u8; 4], Rows<'_>); 6] = [
+            (b"NV12", &[(HEIGHT, &[63]), (half, &[102, 240])]),
+            (b"NV21", &[(HEIGHT, &[63]), (half, &[240, 102])]),
+            (b"YU12", &[(HEIGHT, &[63]), (half, &[102]), (half, &[240])]),
+            (b"YV12", &[(HEIGHT, &[63]), (half, &[240]), (half, &[102])]),
+            (b"YUYV", &[(HEIGHT, &[63, 102, 63, 240])]),
+            (b"UYVY", &[(HEIGHT, &[102, 63, 240, 63])]),
+        ];
+        for (format, planes) in formats {
+            let bytes = planes
+                .iter()
+                .flat_map(|(height, samples)| {
+                    samples.repeat((STRIDE * height) as usize / samples.len())
+                })
+                .collect();
+            let memory = match exported(bytes) {
+                Ok(memory) => memory,
+                Err(error) => {
+                    eprintln!("Not tested: no dma-buf to open: {error}");
+                    return;
+                }
+            };
+            let heights: Vec<_> = planes.iter().map(|(height, _)| *height).collect();
+            let opened = gpu
+                .open_dma_buf(buffer(memory, format, &heights))
+                .expect("it opens");
+            let shown = row(&mut renderer, &fixed(opened), 3, ImageSampling::Linear);
+            assert_yuv(&shown, &[RED; 3], &format.escape_ascii().to_string());
         }
     }
 
@@ -975,15 +1662,29 @@ mod dma_bufs {
         };
         let gpu = renderer.shared_context().gpu().clone();
         let not_one = || OwnedFd::from(File::open("/dev/null").unwrap());
-        let refused = |format| gpu.open_dma_buf(buffer(not_one(), format)).unwrap_err();
+        let refused = |format, heights: &[u32]| {
+            gpu.open_dma_buf(buffer(not_one(), format, heights))
+                .unwrap_err()
+        };
         if gpu.supports_dma_bufs() {
             assert!(matches!(
-                refused(b"NV12"),
+                refused(b"RG16", &[HEIGHT]),
                 GpuTextureError::UnsupportedFormat(_)
             ));
-            assert!(matches!(refused(b"AR24"), GpuTextureError::Rejected(_)));
+            for (format, heights) in [(b"NV12", vec![HEIGHT]), (b"AR24", vec![HEIGHT; 2])] {
+                assert_eq!(refused(format, &heights), GpuTextureError::InvalidPlanes);
+            }
+            for (format, heights) in [(b"AR24", vec![HEIGHT]), (b"NV12", vec![HEIGHT; 2])] {
+                assert!(matches!(
+                    refused(format, &heights),
+                    GpuTextureError::Rejected(_)
+                ));
+            }
         } else {
-            assert_eq!(refused(b"AR24"), GpuTextureError::SharedHandlesUnsupported);
+            assert_eq!(
+                refused(b"AR24", &[HEIGHT]),
+                GpuTextureError::SharedHandlesUnsupported
+            );
         }
     }
 }

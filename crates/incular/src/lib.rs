@@ -33,6 +33,19 @@ pub use incular_text as text;
 pub use incular_widgets as widgets;
 pub use incular_widgets::widget_previews;
 
+#[cfg(any(
+    feature = "desktop-host",
+    feature = "web-host",
+    feature = "mobile-host"
+))]
+#[doc(inline)]
+pub use incular_platform::{clipboard, device, files, links, permissions};
+
+/// Checks the user by fingerprint or face.
+#[cfg(feature = "biometrics")]
+#[doc(inline)]
+pub use incular_biometrics as biometrics;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration
@@ -442,7 +455,7 @@ pub mod prelude {
         HeroShuttleContext, HeroTag, Icon, IconTheme, IgnoreBaseline, IgnorePointer, Image,
         ImageErrorBuilder, ImageFiltered, ImageFrameBuilder, ImageIcon, ImageLoadingBuilder,
         ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer,
-        InteractiveViewerViewport, InvalidChildVicinity, KeepAlive, KeepAliveHandle,
+        InteractiveViewerViewport, InvalidChildVicinity, Keep, KeepAlive, KeepAliveHandle,
         KeepAliveNotification, KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
         LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
         ListWheelScrollView, ListWheelViewport, Listener, ListenerCallbacks, Localizations,
@@ -609,15 +622,25 @@ pub use incular_macos as macos;
 #[cfg(all(feature = "desktop-host", target_os = "windows"))]
 pub use incular_windows as windows;
 
+/// `[links]` of the app's `Incular.toml`, which `cargo incular` sets for the
+/// build. Other systems read it from the app's manifest.
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "linux", target_os = "windows")
+))]
+const DECLARED_LINKS: Option<&str> = option_env!("INCULAR_LINKS");
+
 /// Runs an application on the native backend selected by the compilation target.
 #[cfg(all(feature = "desktop-host", target_os = "linux"))]
-pub fn run(application: incular_runtime::Application) -> Result<(), incular_linux::RunError> {
+pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_linux::RunError> {
+    application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
     incular_linux::run_application(application)
 }
 /// Runs the native Windows event loop on the calling main thread.
 /// Returns typed backend errors.
 #[cfg(all(feature = "desktop-host", target_os = "windows"))]
-pub fn run(application: incular_runtime::Application) -> Result<(), incular_windows::RunError> {
+pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_windows::RunError> {
+    application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
     incular_windows::run_application(application)
 }
 /// Runs the native macOS event loop on the calling main thread.

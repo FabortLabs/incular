@@ -126,7 +126,9 @@ fn options(groups: &[Option<Layout>]) -> hlsl::Options {
                 | BindingKind::UnfilterableTexture
                 | BindingKind::UintTexture
                 | BindingKind::SlotPage => &mut srv,
-                BindingKind::Uniform | BindingKind::SlotTable => &mut cbv,
+                BindingKind::Uniform | BindingKind::SizedUniform(_) | BindingKind::SlotTable => {
+                    &mut cbv
+                }
                 BindingKind::Sampler | BindingKind::ClipState | BindingKind::EffectParams => {
                     continue;
                 }

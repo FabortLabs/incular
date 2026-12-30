@@ -1,0 +1,153 @@
+---
+title: Links
+description: Open links in other apps, and follow the links that open yours, on every platform.
+icon: Link
+---
+
+`incular::links` opens addresses in other apps and tells which link opened
+yours, with the same calls on Android, iOS, Windows, macOS, Linux and the web.
+
+| Call | Answer |
+| --- | --- |
+| `open(address)` | Opens an address in the app the user has for it |
+| `incoming()` | The links that open the app, from the one that started it on |
+| `capabilities()` | Which of the two this system can do |
+
+[`[links]` in `Incular.toml`](/docs/api/platform/declarations#links) declares
+which links open the app.
+
+## Opening a link
+
+`https` opens the browser, `mailto` the mail app, and other schemes the app that
+declares them. Call `open` in the click handler: browsers allow it only then and
+answer `NeedsUserGesture` otherwise.
+
+```rust
+use incular::links;
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new("Read the guide")).on_tap(|| {
+                drop(links::open("https://example.com/guide"));
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Dropping the answer, as here, doesn't stop it. `Unavailable` means that no app
+opens the address; browsers and some Linux desktops can't tell and answer `Ok`.
+Addresses that name a file or hold a script, such as `file:` and `javascript:`,
+are `Unsupported`, because the system could run them.
+
+## Following links into the app
+
+An app with a [`Router`](/docs/api/application/router) needs no code for it. The
+outermost router goes to the link's route, and if a link started the app, that is
+the first route:
+
+| Link | Route |
+| --- | --- |
+| `https://example.com/today/1?edit=1` | `/today/1?edit=1` |
+| `notes://today/1?edit=1` | `/today/1?edit=1` |
+| `notes:///today` | `/today` |
+
+In a browser, give the router a
+[`BrowserRouteInformationProvider`](/docs/api/platform/web), which reads the
+page's address.
+
+The host of a web address is the site. In your own scheme the host starts the
+route. The whole link is the `uri()` of the router's
+[`RouteInformation`](/docs/api/navigation/route-information).
+
+`Application::set_link_routing(false)` keeps links from the router. So does
+[`bridge_activation_routes`](/docs/api/application/application), which maps links
+to routes with a function of yours.
+
+## Reading links yourself
+
+```rust
+use incular::prelude::*;
+use incular::{device, links};
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(TextDirection::Ltr, Text::new("Open a link")).into()
+    })
+    .expect("valid application");
+    // Goes on for as long as the app runs.
+    drop(device::spawn(async {
+        let mut links = links::incoming();
+        while let Some(link) = links.try_next().await? {
+            println!("{} {:?} {}", link.scheme(), link.host_str(), link.path());
+        }
+        Ok(())
+    }));
+    incular::run(app).expect("run application");
+}
+```
+
+Links that come while nobody listens wait, up to 16, for the first call of
+`incoming`. Everyone who listens gets the ones after. In a browser the only link
+is the address the page was opened with.
+
+## Don't trust a link
+
+Any web page and any app can open a link into yours, with any content. Check what
+it holds as you would any input from outside. Show what a link asks for and let
+the user decide before it changes, sends, pays or deletes anything, and don't take
+a sign-in from one that you didn't ask for. On Windows and Linux only the schemes
+under `[links]` are read, and only when the link is the app's one argument.
+
+If your app opens an address it got from outside, check the scheme first, because
+schemes other than `https` start other apps.
+
+## What each system does
+
+- **Android** opens an address only in apps that accept links from a browser.
+- **iOS and macOS** open the app that is already running. macOS gives links only
+  to an app bundle, which `cargo incular run` makes.
+- **Windows** gets the app's schemes when the app starts: it registers them for
+  the user, unless another app has them. Until its first start, and after the
+  program is moved until the next one, links don't open it. An installer can
+  write the same keys, and then the app leaves them alone.
+- **Linux** knows the schemes once the desktop entry from
+  `cargo incular build desktop` is installed. `open` asks the desktop portal, or
+  `xdg-open` where there is none.
+- **Browsers** open web addresses in a new tab.
+
+Windows and Linux start a new process for each link. It hands the link to the
+app that already runs, whose window comes to the front, and ends. Starting the
+app without a link still opens another copy, unless the app has a
+`SingleInstancePolicy`. For this, `cargo incular` tells the app its schemes while
+it builds it. With plain `cargo`, set `INCULAR_LINKS="<app id> <scheme> <scheme>"`
+for the build.
+
+## Testing
+
+```rust
+use incular::device::DeviceError;
+use incular::links::{self, LinkRequest};
+
+pub const SUPPORT: &str = "tel:+15550100";
+
+pub async fn call_support() -> bool {
+    links::open(SUPPORT).await.is_ok()
+}
+
+#[tokio::test]
+async fn a_tablet_cannot_call() {
+    let _tablet = links::fake(|request| {
+        if let LinkRequest::Open { reply, .. } = request {
+            reply.send(Err(DeviceError::Unavailable));
+        }
+    });
+    assert!(!call_support().await);
+}
+```

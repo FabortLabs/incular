@@ -15,7 +15,6 @@
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::HashMap,
     future::Future,
     panic::{AssertUnwindSafe, Location, catch_unwind},
     rc::{Rc, Weak},
@@ -23,11 +22,12 @@ use std::{
 
 use incular_core::ConsumerId;
 use incular_widgets::internal::ElementId;
+use smallvec::SmallVec;
 
 use super::tasks::{BoxFuture, MaybeSend};
 use super::{
-    BuildScope, Dependency, ReactiveNode, ReactiveNodeId, ReactiveQueue, ReactiveRootId, Signal,
-    TaskFailure, TaskHandle, TrackedDependency,
+    BuildScope, Dependency, OwnerElements, ReactiveNode, ReactiveNodeId, ReactiveQueue,
+    ReactiveRootId, Signal, TaskFailure, TaskHandle, TrackedDependency,
 };
 
 #[derive(Clone)]
@@ -285,15 +285,82 @@ fn with_tracking<R>(
     result
 }
 
+/// One value for each root that uses a node. Almost every node has a single
+/// root, which is kept in place.
+struct RootMap<V>(SmallVec<[(ReactiveRootId, V); 1]>);
+
+impl<V> Default for RootMap<V> {
+    fn default() -> Self {
+        Self(SmallVec::new())
+    }
+}
+
+impl<V> RootMap<V> {
+    fn get(&self, root: &ReactiveRootId) -> Option<&V> {
+        let entry = self.0.iter().find(|(known, _)| known == root);
+        entry.map(|(_, value)| value)
+    }
+
+    fn get_mut(&mut self, root: &ReactiveRootId) -> Option<&mut V> {
+        let entry = self.0.iter_mut().find(|(known, _)| known == root);
+        entry.map(|(_, value)| value)
+    }
+
+    fn get_or_default(&mut self, root: ReactiveRootId) -> &mut V
+    where
+        V: Default,
+    {
+        let index = self.0.iter().position(|(known, _)| *known == root);
+        let index = index.unwrap_or_else(|| {
+            self.0.push((root, V::default()));
+            self.0.len() - 1
+        });
+        &mut self.0[index].1
+    }
+
+    fn contains_key(&self, root: &ReactiveRootId) -> bool {
+        self.get(root).is_some()
+    }
+
+    fn insert(&mut self, root: ReactiveRootId, value: V) {
+        if let Some(known) = self.get_mut(&root) {
+            *known = value;
+        } else {
+            self.0.push((root, value));
+        }
+    }
+
+    fn remove(&mut self, root: &ReactiveRootId) -> Option<V> {
+        let index = self.0.iter().position(|(known, _)| known == root)?;
+        Some(self.0.remove(index).1)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &ReactiveRootId> {
+        self.0.iter().map(|(root, _)| root)
+    }
+
+    fn values(&self) -> impl Iterator<Item = &V> {
+        self.0.iter().map(|(_, value)| value)
+    }
+
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.0.iter_mut().map(|(_, value)| value)
+    }
+}
+
 /// What a memo or effect read last, in order. Every root that keeps the node
 /// has subscriptions of its own, so it stays current when another one closes.
 #[derive(Default)]
-struct Sources(RefCell<HashMap<ReactiveRootId, Vec<TrackedDependency>>>);
+struct Sources(RefCell<RootMap<Vec<TrackedDependency>>>);
 
 impl Sources {
     fn record(&self, root: ReactiveRootId, dependency: TrackedDependency) {
         let mut roots = self.0.borrow_mut();
-        let entries = roots.entry(root).or_default();
+        let entries = roots.get_or_default(root);
         if !entries
             .iter()
             .any(|known| known.source_id == dependency.source_id)
@@ -504,7 +571,7 @@ struct MemoInner<T> {
     /// The [`SOURCE_CHANGES`] at which the readers were last asked to check
     /// this memo.
     forwarded: Cell<u64>,
-    runtime: RefCell<HashMap<ReactiveRootId, ReactiveBinding>>,
+    runtime: RefCell<RootMap<ReactiveBinding>>,
     sources: Sources,
     self_ref: RefCell<Weak<MemoInner<T>>>,
     source: incular_core::reactivity::DependencySource,
@@ -574,7 +641,7 @@ where
             evaluating: Cell::new(false),
             verified: Cell::new(0),
             forwarded: Cell::new(0),
-            runtime: RefCell::new(HashMap::new()),
+            runtime: RefCell::default(),
             sources: Sources::default(),
             self_ref: RefCell::new(Weak::new()),
             source: incular_core::reactivity::DependencySource::default(),
@@ -919,7 +986,7 @@ struct EffectMount {
     /// of an application root: the effect lasts as long as the runtime.
     runtime: bool,
     /// Elements whose builders mounted the effect. It ends with the last one.
-    elements: Vec<ElementId>,
+    elements: OwnerElements,
 }
 
 struct EffectInner {
@@ -934,7 +1001,7 @@ struct EffectInner {
     runs: Cell<(u64, u32)>,
     /// Every root that mounted the effect. Each hears of its changes, and the
     /// first one to draw a frame runs it.
-    mounts: RefCell<HashMap<ReactiveRootId, EffectMount>>,
+    mounts: RefCell<RootMap<EffectMount>>,
     sources: Sources,
     self_ref: RefCell<Weak<EffectInner>>,
 }
@@ -979,7 +1046,7 @@ impl EffectInner {
                 EffectMount {
                     binding: binding.clone(),
                     runtime: false,
-                    elements: Vec::new(),
+                    elements: OwnerElements::new(),
                 },
             );
             from
@@ -1045,7 +1112,7 @@ impl EffectInner {
 }
 
 impl ReactiveNode for EffectInner {
-    fn owner_elements(&self, root: ReactiveRootId) -> Option<Vec<ElementId>> {
+    fn owner_elements(&self, root: ReactiveRootId) -> Option<OwnerElements> {
         let mounts = self.mounts.borrow();
         let mount = mounts.get(&root)?;
         (!mount.runtime && !mount.elements.is_empty()).then(|| mount.elements.clone())
@@ -1168,9 +1235,10 @@ impl Effect {
             }
             return false;
         };
-        if !self.inner.mount(&binding) {
+        let Some(queue) = binding.queue.upgrade() else {
             return false;
-        }
+        };
+        self.inner.mount(binding, &queue);
         // An effect mounted by another effect ends with that one's owners.
         let enclosing = TRACKING_STACK.with(|stack| {
             let stack = stack.borrow();
@@ -1179,10 +1247,10 @@ impl Effect {
         });
         if let Some(elements) = enclosing {
             for element in elements {
-                self.inner.add_owner(&binding, Some(element));
+                self.inner.add_owner(&queue, Some(element));
             }
         } else {
-            self.inner.add_owner(&binding, building_element());
+            self.inner.add_owner(&queue, building_element());
         }
         true
     }
