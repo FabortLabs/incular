@@ -315,6 +315,9 @@ class Chrome:
         for event in self.events:
             if event.get("method") == "Runtime.consoleAPICalled":
                 print("console", json.dumps(event["params"]["args"])[:400], flush=True)
+        for event in self.events:
+            if event.get("method") == "Runtime.consoleAPICalled" and "CAMERA" in json.dumps(event["params"]["args"]):
+                print("console", json.dumps(event["params"]["args"])[:400], flush=True)
         problems = [error for error in dict.fromkeys(smoke["errors"])
                     if not (lose_gpu and "lost the GPU device" in error)]
         problems += [f"exception: {event['params']['exceptionDetails'].get('text', '')} "
