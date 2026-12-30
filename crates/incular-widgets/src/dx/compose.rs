@@ -99,8 +99,9 @@ macro_rules! __widget_list_unit {
 ///
 /// Each `local` in the source is a widget type of its own, as each Dart widget
 /// class is, so another widget that comes or goes beside it leaves its state
-/// alone. Only widgets made by the same `local`, such as the rows of a list,
-/// need a key with [`Widget::with_key`] when their order changes.
+/// alone. Only widgets made by the same `local`, such as the rows of a list, or
+/// by two that name the same function for `init` and for `build`, need a key
+/// with [`Widget::with_key`] when their order changes.
 #[must_use]
 pub fn local<T, W>(
     init: impl Fn() -> T + 'static,
@@ -113,35 +114,33 @@ where
     mount_local(init, build)
 }
 
-/// Names `I`, the type of one `init` in the source, so two `local`s with the
-/// same type of state don't take over each other's.
-struct Local<T, I> {
+/// Names the types of `init` and `build`. Each closure has a type of its own,
+/// so two `local`s with the same type of state don't take over each other's.
+struct Local<T, I, B> {
     state: T,
-    site: PhantomData<fn() -> I>,
+    site: PhantomData<fn() -> (I, B)>,
 }
 
-impl<T: 'static, I: 'static> RetainedState for Local<T, I> {
+impl<T: 'static, I: 'static, B: 'static> RetainedState for Local<T, I, B> {
     const OWN_WIDGET_TYPE: bool = true;
     const REBUILD_ON_REACTIVATION: bool = true;
 
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
 }
 
-fn mount_local<T, W, I>(
-    init: I,
-    build: impl for<'a> Fn(&T, &BuildContext<'a>) -> W + 'static,
-) -> Widget
+fn mount_local<T, W, I, B>(init: I, build: B) -> Widget
 where
     T: 'static,
     W: Into<Widget>,
     I: Fn() -> T + 'static,
+    B: for<'a> Fn(&T, &BuildContext<'a>) -> W + 'static,
 {
     Widget::mount_scoped_builder(
         move |_| Local {
             state: init(),
-            site: PhantomData::<fn() -> I>,
+            site: PhantomData::<fn() -> (I, B)>,
         },
-        move |local: &Rc<Local<T, I>>, context| build(&local.state, context).into(),
+        move |local: &Rc<Local<T, I, B>>, context| build(&local.state, context).into(),
     )
 }
 

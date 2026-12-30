@@ -65,7 +65,7 @@ controller. State that several screens share still belongs in a
 Each `local` in the source is a widget type of its own, so a banner that comes
 or goes beside a form leaves the form's state alone. Give those that one `local`
 makes, such as the rows of a list, a key with `with_key` when their order can
-change.
+change. Two that name the same function for both `init` and `build` count as one.
 
 ## Signals in callbacks
 
