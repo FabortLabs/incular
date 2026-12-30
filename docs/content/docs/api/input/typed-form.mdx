@@ -1,0 +1,192 @@
+---
+title: TypedForm
+description: A form derived from a struct, with typed errors and asynchronous checks.
+icon: ListChecks
+---
+
+`#[derive(TypedForm)]` makes a form of a struct. Each field becomes a `Field`
+with a typed value, its checks, its error and the state that a control needs.
+Errors are your own type, not strings.
+
+```rust
+use incular::controls_prelude::{Button, field};
+use incular::prelude::*;
+use std::{fmt, num::ParseIntError};
+
+#[derive(Clone, Debug, PartialEq)]
+enum Problem {
+    Missing,
+    NotANumber,
+    Taken,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "This is needed",
+            Self::NotANumber => "Enter a whole number",
+            Self::Taken => "Someone else has this name",
+        })
+    }
+}
+
+// Lets text fields edit integers.
+impl From<ParseIntError> for Problem {
+    fn from(_: ParseIntError) -> Self {
+        Self::NotANumber
+    }
+}
+
+#[derive(TypedForm, Default)]
+#[form(error = Problem)]
+struct Profile {
+    #[form(check = filled, check_async = is_free)]
+    name: String,
+    age: Option<u8>,
+}
+
+fn filled(text: &str) -> Result<(), Problem> {
+    if text.is_empty() { Err(Problem::Missing) } else { Ok(()) }
+}
+
+// Ask a server here.
+async fn is_free(name: String) -> Result<(), Problem> {
+    if name == "ada" { Err(Problem::Taken) } else { Ok(()) }
+}
+
+fn main() {
+    let form = TypedForm::<Profile>::default();
+    let app = Application::new(move |_cx| {
+        let submit = {
+            let form = form.clone();
+            move || form.submit(|profile| println!("{} {:?}", profile.name, profile.age))
+        };
+        let children: [Widget; 3] = [
+            field::Root::text("Name", &form.name).into(),
+            field::Root::text("Age", &form.age).into(),
+            Button::new("Save").on_click(submit).into(),
+        ];
+        Directionality::new(TextDirection::Ltr, Column::new(children)).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## Attributes
+
+| Attribute | Meaning |
+| --- | --- |
+| `#[form(error = Type)]` on the struct | What checks report; `String` without it. Needs `Clone`, `Debug`, `PartialEq` and `Send` |
+| `#[form(check = function)]` on the struct | `fn(&Profile, &mut ProfileErrors)`, for what several fields decide together |
+| `#[form(check = function)]` on a field | A function or closure from `&T` to `Result<(), Error>`; repeat it for more checks |
+| `#[form(check_async = function)]` on a field | `async fn(T) -> Result<(), Error>` |
+
+The struct needs named fields and no generics. Every field needs `Clone` and
+`PartialEq`. The derive also writes `ProfileFields`, and `ProfileErrors` with an
+`Option<Error>` for each field and one named `form` for the form as a whole.
+
+## The form
+
+| Method | Effect |
+| --- | --- |
+| `TypedForm::new(state)`, `TypedForm::default()` | Create the form, once and outside builds |
+| `form.provide(child)`, `TypedForm::<T>::of(context)` | Share it with builders below, as a [`Store`](/docs/api/state/store) does |
+| `form.submit(done)` | Check everything, then call `done` with the struct |
+| `form.send(request, done)` | The same for a request that answers with errors for the fields |
+| `form.validate()` | Show every error, focus the first, return whether there was none |
+| `form.is_dirty()`, `form.reset()`, `form.mark_saved()` | Unsaved changes: ask, undo, accept |
+| `form.reset_to(state)` | Show other values, such as data that has just loaded. An earlier `send` no longer changes the form |
+| `form.is_valid()`, `form.is_checking()`, `form.is_submitting()` | State for a button or a spinner |
+| `form.errors()`, `form.set_errors(errors)`, `form.error()` | All errors, errors from elsewhere, the form's own |
+| `.show_errors(ShowErrors::…)` | `AfterEditing` (default), `WhileEditing` or `OnSubmit` |
+
+## A field
+
+| Method | Effect |
+| --- | --- |
+| `get()`, `with(read)`, `get_untracked()` | The value. The last one subscribes nothing |
+| `set(value)`, `update(change)`, `setter()` | Change it. `setter()` is a callback for `on_changed` |
+| `error()` | The typed error, once it should show |
+| `is_dirty()`, `is_checking()`, `is_checked()` | Its state |
+| `check(function)`, `check_async(function)` | Add checks that capture something, such as an API client |
+| `text()`, `focus_node()` | The controller and focus node, for a text field from elsewhere |
+
+`field::Root::text(label, &form.name)` is a labelled text field with its error.
+A screen reader says the label, the description and the error when the text
+field gets focus, and an error that comes later as it appears. For more control
+use its parts:
+
+```rust ignore
+field::Root::new()
+    .label("Password")
+    .child(TextField::bind(&form.password).obscure_text(true))
+    .bind_error(&form.password)
+```
+
+A control that does not edit text goes inside `bind`, which also lets the form
+focus it:
+
+```rust ignore
+field::Root::new()
+    .label("Accept the terms")
+    .child(Checkbox::new(form.terms.get()).on_changed(form.terms.setter()))
+    .bind(&form.terms)
+```
+
+To tidy up what is typed, set the field in `on_changed`. The caret stays where
+it is:
+
+```rust ignore
+let code = form.code.clone();
+TextField::bind(&form.code).on_changed(move |text| code.set(text.to_uppercase()))
+```
+
+In a function of your own, the type of a field is
+`incular::reactive::Field<String, Problem>`.
+
+A Material `TextField` takes `form.name.text()` as its controller,
+`focus_node(form.name.focus_node())` and the error as `error_text`.
+
+## How it behaves
+
+- **Errors wait for the user.** A field shows its error when focus leaves it
+  after an edit. From then on the error follows every edit. Submitting shows
+  all errors and moves focus to the first field that has one.
+- **Text that is not a value is an error.** While a number field holds "12a",
+  `get()` gives the last number and the form is not valid. A `None` in an
+  `Option` is an empty field. Numbers need an error type with
+  `From<ParseIntError>`, or `From<ParseFloatError>` for decimals. Decimals take
+  a point in every language. Implement `TextValue` to edit a type of your own,
+  such as an amount with a comma.
+- **Asynchronous checks do not race.** One starts when the other checks pass
+  and typing pauses. An edit cancels it, and a late answer is ignored. A
+  submission waits for it. The unchanged value is not checked, so a person
+  may keep their own name.
+- **Requests answer with errors.** `send` takes a request that returns
+  `Result<Output, ProfileErrors>`. Its errors show on their fields. When it
+  succeeds, the values that were sent count as saved.
+- **Fields that are not on the page are checked too.** They would block the form
+  where nobody sees it, and the log says so. A rule for a field that only shows
+  sometimes belongs in the `check` of the struct, which sees the other fields.
+- **An edit rebuilds little.** Only builders that read the changed field run
+  again.
+
+The fields of a form are values. For rows of fields or a form within a form,
+give each part a `TypedForm` of its own.
+
+A form needs no widgets, so test it as plain Rust. Only `check_async` and `send`
+need a running [`Application`](/docs/api/application/application):
+
+```rust ignore
+let form = TypedForm::<Profile>::default();
+form.age.text().set_text("12a");
+assert_eq!(form.errors().age, Some(Problem::NotANumber));
+```
+
+To ask before leaving with unsaved changes, wrap the page in
+[`Form`](/docs/api/input/form) and give it `can_pop(!form.is_dirty())`.
+
+Related: [`Form`](/docs/api/input/form) for controllers and string errors as in
+Flutter, [`Store`](/docs/api/state/store),
+[`Input Formatters`](/docs/api/input/formatters).

@@ -10,6 +10,7 @@ pub use crate::checkbox_group;
 pub use crate::composite::{CompositeController, CompositeItem, CompositeOrientation, Slot};
 pub use crate::containers::{Card, Divider};
 pub use crate::context_menu;
+pub use crate::data_grid::{self, DataGrid, DataGridController, GridColumn};
 pub use crate::dock::{self, DockArea, DockController, DockLayout, DockNode, DropZone, Pane};
 pub use crate::drawer;
 pub use crate::icons::ControlIcon;

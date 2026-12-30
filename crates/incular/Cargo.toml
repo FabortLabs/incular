@@ -41,7 +41,7 @@ hot-reload = [
 ]
 default = ["desktop", "controls", "material"]
 # Only the adapter for the compilation target contributes its backend.
-desktop = ["desktop-minimal", "image-formats", "chinese-japanese-dictionary", "linux-tray", "linux-notifications", "linux-adwaita-decorations"]
+desktop = ["desktop-minimal", "image-formats", "network-images", "chinese-japanese-dictionary", "linux-tray", "linux-adwaita-decorations"]
 # `desktop` without the JPEG, WebP and GIF decoders, the Chinese and Japanese
 # word dictionary and the optional Linux extras below: same backends and
 # windows, smaller binaries.
@@ -49,8 +49,6 @@ desktop-minimal = ["desktop-host", "incular-windows?/native-gpu", "incular-macos
 # Linux tray icons (StatusNotifierItem). Without it the capability reports
 # unsupported. Ignored on other platforms.
 linux-tray = ["desktop-host", "incular-linux?/tray"]
-# Linux desktop notifications (freedesktop.org). Ignored elsewhere.
-linux-notifications = ["desktop-host", "incular-linux?/notifications"]
 # Titled Adwaita-style frames on Wayland compositors without server-side
 # decorations (GNOME). Without it, Winit's plain frame. Ignored elsewhere.
 linux-adwaita-decorations = ["desktop-host", "incular-linux?/adwaita-decorations"]
@@ -61,6 +59,11 @@ image-formats = ["jpeg", "webp", "gif"]
 jpeg = ["incular-image/jpeg"]
 webp = ["incular-image/webp"]
 gif = ["incular-image/gif"]
+# `Image::network`: downloads over HTTPS with a disk cache, or `fetch` in
+# browsers. `desktop`, `web` and `mobile` turn it on. Without it, such images
+# fail to load unless the application brings its own HTTP client. An
+# application that shows none does not link the client.
+network-images = ["incular-image/network", "platform-verifier"]
 bundled-dictionaries = ["incular-text/bundled-dictionaries"]
 # Chinese and Japanese word boundaries (double-click selection, word-wise
 # caret moves) from ICU's dictionary, 1.46 MB. `desktop` and `mobile` turn it
@@ -83,14 +86,14 @@ gl = ["desktop-host", "incular-wgpu/gl"]
 # The browser host over the shared Winit host, with both browser GPU
 # backends. WebGPU is preferred where available; WebGL2 is the fallback.
 # Build for `wasm32-unknown-unknown` with default features disabled.
-web = ["web-host", "webgpu", "webgl", "image-formats"]
+web = ["web-host", "webgpu", "webgl", "image-formats", "network-images"]
 web-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incular-web"]
 webgpu = ["web-host", "incular-wgpu/webgpu"]
 webgl = ["web-host", "incular-wgpu/webgl"]
 # The Android and iOS embedders. Build for an Android or iOS target with
 # default features disabled; each GPU backend is ignored where it cannot run
 # (Vulkan with a GLES fallback on Android, Metal on iOS).
-mobile = ["mobile-host", "image-formats", "chinese-japanese-dictionary", "incular-wgpu/vulkan", "incular-wgpu/gl", "incular-wgpu/metal"]
+mobile = ["mobile-host", "image-formats", "network-images", "chinese-japanese-dictionary", "incular-wgpu/vulkan", "incular-wgpu/gl", "incular-wgpu/metal"]
 mobile-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incular-android", "dep:incular-ios"]
 # HTTPS that verifies through rustls-platform-verifier (reqwest's default
 # `rustls` backend) works on Android: the shell initializes the verifier with
@@ -100,22 +103,56 @@ platform-verifier = ["incular-android?/platform-verifier"]
 # ExoPlayer on Android, which adds to the APK, AVPlayer on iOS and macOS,
 # MediaPlayer on Windows, GStreamer on Linux and `<video>` on the web.
 media = ["incular-android?/media", "incular-ios?/media", "incular-linux?/media", "incular-macos?/media", "incular-web?/media", "incular-windows?/media"]
+# Checks the user by fingerprint or face (`incular::biometrics`). Android wants
+# `USE_BIOMETRIC` in the manifest for it, and iOS a reason in `Info.plist`.
+biometrics = ["dep:incular-platform", "dep:incular-biometrics"]
+# Shows video frames that an app makes itself (`incular::video`).
+video = ["dep:incular-video"]
+# The device's cameras (`incular::camera`), whose frames `video` shows. Android
+# wants the permission in the manifest for it, and iOS and macOS a reason in
+# `Info.plist`; `[permissions]` in Incular.toml writes both.
+camera = ["video", "permission-camera", "dep:incular-camera"]
+# The system's video and audio encoders and decoders (`incular::codec`), whose
+# frames `video` shows.
+codec = ["video", "dep:incular-codec"]
+# Captures the screen and takes screenshots (`incular::screen_capture`), as
+# frames that `video` shows.
+screen-capture = ["video", "dep:incular-screen-capture"]
+# Lets the desktop app update itself from a signed feed (`incular::updates`).
+updater = ["dep:incular-updater"]
+# Writes widgets to PDF files (`incular::pdf`), on every platform.
+pdf = ["dep:incular-pdf", "incular-printing?/pdf"]
+# Prints PDFs through the system's print window (`incular::printing`).
+printing = ["dep:incular-platform", "dep:incular-printing"]
+# Keeps small secrets in the system's own store (`incular::secrets`).
+secrets = ["dep:incular-platform", "dep:incular-secrets"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
+permission-bluetooth = ["incular-ios?/permission-bluetooth", "incular-macos?/permission-bluetooth"]
 permission-camera = ["incular-ios?/permission-camera", "incular-macos?/permission-camera"]
 permission-location = ["incular-ios?/permission-location", "incular-macos?/permission-location"]
 permission-microphone = ["incular-ios?/permission-microphone", "incular-macos?/permission-microphone"]
 permission-notifications = ["incular-ios?/permission-notifications", "incular-macos?/permission-notifications"]
+# Bluetooth Low Energy devices (`incular::bluetooth`). iOS, macOS and Android
+# want `bluetooth` in `[permissions]` of `Incular.toml` for it.
+bluetooth = ["dep:incular-platform", "dep:incular-bluetooth", "permission-bluetooth"]
 controls = ["dep:incular-controls"]
 material = ["controls", "dep:incular-material"]
+# `incular::testing`'s headless `TestApp` and picture tests, for
+# [dev-dependencies]. A desktop feature supplies the renderer.
+testing = ["dep:incular-testing"]
 
 [dependencies]
 incular-accessibility = { workspace = true }
 incular-semantics = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-biometrics = { workspace = true, optional = true }
+incular-bluetooth = { workspace = true, optional = true }
 incular-image = { workspace = true }
+incular-updater = { workspace = true, optional = true }
+incular-secrets = { workspace = true, optional = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true, optional = true }
@@ -126,9 +163,16 @@ incular-macros = { workspace = true }
 incular-navigation = { workspace = true }
 incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
+incular-camera = { workspace = true, optional = true }
+incular-codec = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
+incular-pdf = { workspace = true, optional = true }
+incular-printing = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
+incular-screen-capture = { workspace = true, optional = true }
+incular-testing = { workspace = true, optional = true }
 incular-text = { workspace = true }
+incular-video = { workspace = true, optional = true }
 incular-wgpu = { workspace = true, optional = true }
 incular-widgets = { workspace = true }
 incular-web = { workspace = true, optional = true }

@@ -39,9 +39,10 @@ pub struct Wrap {
 impl Wrap {
     /// Creates a new Wrap layout.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             ..Self::default()
         }
     }
@@ -231,6 +232,7 @@ impl Wrap {
 }
 
 impl From<Wrap> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Wrap) -> Self {
         Widget::from_kind(WidgetKind::Wrap {
             axis: value.direction,

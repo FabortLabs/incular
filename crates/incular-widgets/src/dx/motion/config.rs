@@ -101,6 +101,7 @@ impl MotionConfig {
 }
 
 impl From<MotionConfig> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(config: MotionConfig) -> Self {
         Widget::environment_scope(
             MotionConfigScope {

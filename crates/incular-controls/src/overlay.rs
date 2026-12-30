@@ -76,6 +76,7 @@ impl OverlayPortal {
     }
 }
 impl From<OverlayPortal> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: OverlayPortal) -> Self {
         RawOverlayPortal::new(value.child)
             .overlay_child(
@@ -176,6 +177,7 @@ impl AnchoredPositioner {
     }
 }
 impl From<AnchoredPositioner> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnchoredPositioner) -> Self {
         let mut override_ = TransientPlacementOverride::new(value.placement());
         if let Some(anchor) = value.anchor {
@@ -198,6 +200,7 @@ impl PopupLayer {
     }
 }
 impl From<PopupLayer> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PopupLayer) -> Self {
         value.child
     }
@@ -223,6 +226,7 @@ impl DismissLayer {
     }
 }
 impl From<DismissLayer> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DismissLayer) -> Self {
         value.child
     }
@@ -248,6 +252,7 @@ impl FocusTrap {
     }
 }
 impl From<FocusTrap> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FocusTrap) -> Self {
         if value.enabled {
             incular_widgets::FocusScope::new(value.child).into()

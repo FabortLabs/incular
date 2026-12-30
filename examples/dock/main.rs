@@ -10,7 +10,7 @@ use std::{fmt, str::FromStr};
 use incular::controls::dock::{DockArea, DockController, DockLayout, DockNode, FloatMode, Pane};
 use incular::controls::prelude::*;
 use incular::prelude::{
-    Application, Brightness, BuildContext, Builder, Center, Column, Container, CrossAxisAlignment,
+    AppContext, Application, Brightness, Builder, Center, Column, Container, CrossAxisAlignment,
     DefaultTextStyle, Directionality, EdgeInsets, Expanded, GestureDetector, ListView, Padding,
     Row, SafeArea, Signal, SingleChildScrollView, Size, SizedBox, Text, TextDirection, Widget,
     WindowOptions, Wrap,
@@ -163,7 +163,7 @@ fn main() {
 }
 
 /// The system brightness, unless `INCULAR_EXAMPLE_THEME` overrides it.
-fn system_is_dark(cx: &BuildContext) -> bool {
+fn system_is_dark(cx: &AppContext) -> bool {
     match std::env::var("INCULAR_EXAMPLE_THEME").as_deref() {
         Ok(theme) => theme == "dark",
         Err(_) => cx.brightness() == Brightness::Dark,

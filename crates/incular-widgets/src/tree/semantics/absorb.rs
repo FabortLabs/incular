@@ -769,6 +769,7 @@ fn absorb(parent: &mut SemanticBuild, part: SemanticBuild) {
     to.current_value_length = to.current_value_length.or(from.current_value_length);
     to.item_index = to.item_index.or(from.item_index);
     to.set_size = to.set_size.or(from.set_size);
+    to.table = to.table.take().or(from.table);
     to.value_bounds_text = to.value_bounds_text.take().or(from.value_bounds_text);
     to.traversal_links = to.traversal_links.take().or(from.traversal_links);
     if to.sort_key.is_none() && to.custom_sort_key.is_none() {

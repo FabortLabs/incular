@@ -48,6 +48,7 @@ pub struct SingleChildScrollView {
 impl SingleChildScrollView {
     /// Creates a scrollable single-child viewport.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -235,6 +236,7 @@ pub(super) fn scroll_view_controller(
 }
 
 impl From<SingleChildScrollView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: SingleChildScrollView) -> Self {
         let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
         let controller =
@@ -253,7 +255,9 @@ impl From<SingleChildScrollView> for Widget {
             *primary_selection = primary;
             *owns_scroll_position = true;
         }
-        keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
+        let viewport = inherit_physics(viewport, inherit)
+            .written_as("SingleChildScrollView", crate::CreationSite::here());
+        keep_scroll_offset(viewport, &controller, key)
     }
 }
 fn single_child_scroll_view_widget(value: SingleChildScrollView) -> Widget {
@@ -624,9 +628,10 @@ impl ListView {
 
     /// Creates a ListView from an explicit collection of child widgets.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             strategy: None,
             item_extent: None,
             item_extent_builder: None,
@@ -730,6 +735,7 @@ impl ListView {
 
     /// Creates a lazily virtualized ListView with alternating separator items.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn separated<W, S>(
         item_count: usize,
         item_builder: impl Fn(usize) -> W + 'static,
@@ -1073,6 +1079,7 @@ impl ListView {
 }
 
 impl From<ListView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: ListView) -> Self {
         value.assert_valid_semantic_child_count();
         let always_scrollable = value.physics.is_none()
@@ -1101,7 +1108,9 @@ impl From<ListView> for Widget {
             config.preserve_scroll_position_on_rebuild = key.is_none();
             config.start_fresh_scroll_position = true;
         }
-        keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
+        let viewport =
+            inherit_physics(viewport, inherit).written_as("ListView", crate::CreationSite::here());
+        keep_scroll_offset(viewport, &controller, key)
     }
 }
 fn list_view_widget(value: ListView) -> Widget {
@@ -1518,12 +1527,13 @@ impl GridView {
     /// Creates a grid from a Flutter-style sliver grid delegate and static
     /// children.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         grid_delegate: SliverGridDelegate,
         children: impl IntoIterator<Item = impl Into<Widget>>,
     ) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             strategy: None,
             find_child_index: None,
             grid_delegate,
@@ -1573,6 +1583,7 @@ impl GridView {
     /// Creates a grid whose column count is derived from the available
     /// cross-axis extent.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn extent(
         max_cross_axis_extent: f32,
         children: impl IntoIterator<Item = impl Into<Widget>>,
@@ -1585,6 +1596,7 @@ impl GridView {
 
     /// Creates a fixed cross-axis count grid from static children.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn count(
         cross_axis_count: usize,
         children: impl IntoIterator<Item = impl Into<Widget>>,
@@ -1599,15 +1611,38 @@ impl GridView {
     /// independently of the aspect ratio, including on `count` and `extent`.
     #[must_use]
     pub fn main_axis_extent(mut self, extent: f32) -> Self {
-        let delegate = match self.strategy.as_mut() {
+        self.active_delegate().set_main_axis_extent(extent);
+        self
+    }
+
+    /// Sets the same gap between rows and between columns.
+    #[must_use]
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        let delegate = self.active_delegate();
+        *delegate = delegate
+            .clone()
+            .main_axis_spacing(spacing)
+            .cross_axis_spacing(spacing);
+        self
+    }
+
+    /// Sets the width of a cell divided by its height, 1 by default.
+    #[must_use]
+    pub fn child_aspect_ratio(mut self, ratio: f32) -> Self {
+        let delegate = self.active_delegate();
+        *delegate = delegate.clone().child_aspect_ratio(ratio);
+        self
+    }
+
+    /// The delegate that lays the cells out, whichever constructor made it.
+    fn active_delegate(&mut self) -> &mut SliverGridDelegate {
+        match self.strategy.as_mut() {
             Some(
                 GridViewStrategy::Count { delegate, .. }
                 | GridViewStrategy::Builder { delegate, .. },
             ) => delegate,
             None => &mut self.grid_delegate,
-        };
-        delegate.set_main_axis_extent(extent);
-        self
+        }
     }
 
     /// Creates a lazily virtualized grid with a row-major builder and a
@@ -1871,6 +1906,7 @@ impl GridView {
 }
 
 impl From<GridView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: GridView) -> Self {
         let explicit_controller = value.controller.is_some();
         let always_scrollable = value.physics.is_none()
@@ -1937,7 +1973,8 @@ impl From<GridView> for Widget {
                             .with_sliver_default_scrollability(always_scrollable)
                             .with_sliver_restoration_id(restoration_id),
                         inherit,
-                    ),
+                    )
+                    .written_as("GridView", crate::CreationSite::default()),
                     &controller,
                     key.clone(),
                 );
@@ -1948,6 +1985,7 @@ impl From<GridView> for Widget {
                 }
             },
         )
+        .written_as("GridView", crate::CreationSite::here())
     }
 }
 
@@ -2562,9 +2600,10 @@ impl Default for PageView {
 impl PageView {
     /// Creates a PageView from static children pages.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             strategy: None,
             layout_observer: None,
             controller: None,
@@ -2919,6 +2958,7 @@ impl crate::tree::RetainedState for MountedPageView {
 }
 
 impl From<PageView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PageView) -> Self {
         debug_assert!(
             value
@@ -2939,7 +2979,8 @@ impl From<PageView> for Widget {
                 storage: RefCell::new(None),
             },
             move |state, context| build_mounted_page_view(value.clone(), state, context),
-        );
+        )
+        .written_as("PageView", crate::CreationSite::here());
         if let Some(key) = key {
             widget.with_key(key)
         } else {
@@ -3104,4 +3145,5 @@ fn page_view_widget(value: PageView, controller: ScrollController) -> Widget {
     .with_sliver_child_layout_observer(value.layout_observer)
     .with_exact_sliver_cache_window()
     .with_ambient_sliver_axis()
+    .written_as("PageView", crate::CreationSite::default())
 }

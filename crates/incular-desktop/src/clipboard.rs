@@ -3,7 +3,30 @@ use incular_platform::{
     DataTransfer, TransferData, TransferFormat, TransferFormatCapabilities, TransferImage,
     TransferItem, TransferReadRequest, TransferRepresentation,
 };
+use incular_platform::{
+    clipboard::{BlockingClipboard, Capabilities, install_blocking_host},
+    device::DeviceError,
+};
 use std::{borrow::Cow, sync::Arc};
+
+/// What `arboard` can carry, in both directions.
+const FORMATS: TransferFormatCapabilities = TransferFormatCapabilities {
+    plain_text: CapabilitySupport::Supported,
+    html: CapabilitySupport::Supported,
+    files: CapabilitySupport::Supported,
+    rgba8_image: CapabilitySupport::Supported,
+    ..TransferFormatCapabilities::all(CapabilitySupport::Unsupported)
+};
+
+/// Lets `incular_platform::clipboard` use the desktop's clipboard. `watch`
+/// starts to report changes; see [`BlockingClipboard::watch`].
+pub fn install_device_clipboard(watch: Option<fn() -> Result<(), DeviceError>>) {
+    install_blocking_host(BlockingClipboard {
+        capabilities: Capabilities::new(FORMATS),
+        open: || Box::new(DesktopClipboard::new()),
+        watch,
+    });
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeClipboardWriteKind {
@@ -88,17 +111,9 @@ impl DesktopClipboard {
                 lazy_write: CapabilitySupport::Unsupported,
             };
         }
-        let standard = TransferFormatCapabilities {
-            plain_text: CapabilitySupport::Supported,
-            html: CapabilitySupport::Supported,
-            uri_list: CapabilitySupport::Unsupported,
-            files: CapabilitySupport::Supported,
-            rgba8_image: CapabilitySupport::Supported,
-            custom: CapabilitySupport::Unsupported,
-        };
         ClipboardCapabilities {
-            read: standard,
-            write: standard,
+            read: FORMATS,
+            write: FORMATS,
             lazy_write: CapabilitySupport::Unsupported,
         }
     }
@@ -125,7 +140,7 @@ impl DesktopClipboard {
         let mut representations = Vec::new();
         let mut first_error = None;
         for format in supported_requested {
-            let result = match format {
+            let result = match &format {
                 TransferFormat::PlainText => clipboard
                     .get()
                     .text()
@@ -153,6 +168,10 @@ impl DesktopClipboard {
             match result {
                 Ok(representation) => representations.push(representation),
                 Err(arboard::Error::ContentNotAvailable) => {}
+                // What `arboard` answers on Windows when there is no HTML. A
+                // clipboard that another program holds has its own error.
+                Err(arboard::Error::Unknown { .. })
+                    if cfg!(windows) && format == TransferFormat::Html => {}
                 Err(error) => {
                     first_error.get_or_insert_with(|| ClipboardError::Backend(error.to_string()));
                 }
@@ -220,6 +239,18 @@ impl DesktopClipboard {
                 else {
                     unreachable!("file transfer format validates its payload")
                 };
+                // `arboard` would leave them out without a word.
+                if let Some(missing) = paths.iter().find(|path| !path.exists()) {
+                    return Err(ClipboardError::Backend(format!(
+                        "{} does not exist",
+                        missing.display()
+                    )));
+                }
+                // On Windows `arboard` adds files to what is there.
+                #[cfg(windows)]
+                clipboard
+                    .clear()
+                    .map_err(|error| ClipboardError::Backend(error.to_string()))?;
                 clipboard
                     .set()
                     .file_list(paths.as_ref())
@@ -253,6 +284,10 @@ impl Clipboard for DesktopClipboard {
 
     fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError> {
         let native = self.native.as_mut().map_err(|error| error.clone())?;
-        Self::write_native(native, &transfer)
+        let report = Self::write_native(native, &transfer)?;
+        // macOS only tells what other apps changed while this one was inactive.
+        #[cfg(target_os = "macos")]
+        incular_platform::clipboard::report_change();
+        Ok(report)
     }
 }

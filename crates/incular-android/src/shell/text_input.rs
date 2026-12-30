@@ -1,4 +1,4 @@
-//! The soft keyboard, hardware keys, the back button and the clipboard.
+//! The soft keyboard, hardware keys and the back button.
 //!
 //! Text input follows Flutter's Android embedding (`TextInputPlugin`,
 //! `InputConnectionAdaptor`): the engine owns the field's value, and Kotlin
@@ -13,10 +13,8 @@ use super::java::{self, Arg};
 use incular_core::{Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey};
 use incular_mobile::text_offsets::{utf8_offset, utf16_offset};
 use incular_platform::{
-    CapabilitySupport, Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport,
-    DataTransfer, KeyboardInputSource, KeyboardInsertedContent, PlatformEvent, TextInputAction,
+    KeyboardInputSource, KeyboardInsertedContent, PlatformEvent, TextInputAction,
     TextInputClientId, TextInputCommand, TextInputConfiguration, TextInputState, TextInputType,
-    TransferData, TransferFormat, TransferFormatCapabilities, TransferReadRequest,
     autofill::AutofillFieldId, flutter_android_autofill_hint,
 };
 use jni_sys::{JNIEnv, jboolean, jbyteArray, jclass, jint, jlong, jstring};
@@ -585,62 +583,5 @@ fn key_code_to_code(key_code: jint) -> Option<(Code, Option<NamedKey>)> {
         124 => named(Code::Insert, NamedKey::Insert),
         160 => named(Code::NumpadEnter, NamedKey::Enter),
         _ => None,
-    }
-}
-
-/// The system clipboard (`ClipboardManager`), plain text only, as Flutter's
-/// `Clipboard` on Android.
-pub(super) struct AndroidClipboard;
-
-impl Clipboard for AndroidClipboard {
-    fn capabilities(&self) -> ClipboardCapabilities {
-        let formats = TransferFormatCapabilities {
-            plain_text: CapabilitySupport::Supported,
-            ..TransferFormatCapabilities::all(CapabilitySupport::Unsupported)
-        };
-        ClipboardCapabilities {
-            read: formats,
-            write: formats,
-            lazy_write: CapabilitySupport::Unsupported,
-        }
-    }
-
-    fn read(&mut self, request: TransferReadRequest) -> Result<DataTransfer, ClipboardError> {
-        let text = java::call_string(c"clipboardText", c"()Ljava/lang/String;", &[])
-            .ok_or(ClipboardError::Unavailable)?;
-        let filtered = DataTransfer::plain_text(text).filtered(&request);
-        if filtered.is_empty() {
-            Err(ClipboardError::Unavailable)
-        } else {
-            Ok(filtered)
-        }
-    }
-
-    fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError> {
-        let Some(TransferData::Text(text)) = transfer.materialize(&TransferFormat::PlainText)?
-        else {
-            return Err(transfer.formats().into_iter().next().map_or(
-                ClipboardError::Unavailable,
-                ClipboardError::UnsupportedFormat,
-            ));
-        };
-        java::call_void(
-            c"setClipboardText",
-            c"(Ljava/lang/String;)V",
-            &[Arg::Str(&text)],
-        );
-        let mut report = ClipboardWriteReport::all_written(vec![TransferFormat::PlainText]);
-        report.skipped = transfer
-            .formats()
-            .into_iter()
-            .filter(|format| *format != TransferFormat::PlainText)
-            .collect();
-        Ok(report)
-    }
-
-    /// `ClipboardManager.hasPrimaryClip`, which Android does not report to
-    /// the user as a read.
-    fn has_text(&mut self) -> bool {
-        java::call_bool(c"clipboardHasText", c"()Z", &[])
     }
 }
