@@ -108,9 +108,13 @@ def stays_up(command):
 
 
 def powershell(script):
-    # Windows PowerShell: the newer one lacks parts of the Appx module.
+    # Windows PowerShell: the newer one lacks parts of the Appx module. Its own
+    # modules load only without the path that the newer one, which starts the
+    # CI's steps, leaves behind.
+    environment = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     script = f"$ErrorActionPreference = 'Stop'; {script}"
-    return output("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+    return output("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                  "-Command", script, env=environment)  # fmt: skip
 
 
 def windows_certificate():
