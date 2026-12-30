@@ -2306,7 +2306,7 @@ impl GlyphRunResolver<'_> {
         // (re-)register this key. Re-registration is idempotent, so the
         // stale-refresh path below neither leaks nor duplicates identities.
         resources.retire_glyph_resources();
-        let raster = raster?;
+        let mut raster = raster?;
         if !served_from_cache {
             resources
                 .registry
@@ -2318,7 +2318,7 @@ impl GlyphRunResolver<'_> {
                 ));
         }
         let fresh = raster.bitmap.is_some();
-        if let Some(bitmap) = &raster.bitmap {
+        if let Some(bitmap) = raster.bitmap.take() {
             let texture = self.context.glyph_texture_locked(
                 resources,
                 raster.entry.page,
@@ -2349,7 +2349,8 @@ impl GlyphRunResolver<'_> {
     /// Prepares the mask of `glyph` at `phase` for a later frame without
     /// drawing it (see [`crate::GlyphAtlas::prefetch_request`]), staging a
     /// fresh mask's upload. A fresh placement pins its page in `protected`,
-    /// so a later prefetch in the same pass cannot retire it.
+    /// so a later prefetch in the same pass cannot retire it. The bitmap goes
+    /// to the upload, not to the caller.
     pub(crate) fn prefetch(
         &mut self,
         glyph: u16,
@@ -2360,12 +2361,12 @@ impl GlyphRunResolver<'_> {
         if !resources.can_prefetch_glyphs() {
             return crate::GlyphPrefetch::Refused;
         }
-        let outcome =
+        let mut outcome =
             resources
                 .glyph_atlas
                 .prefetch_request(self.run, self.request, glyph, phase, protected);
         resources.retire_glyph_resources();
-        let crate::GlyphPrefetch::Rasterized(raster) = &outcome else {
+        let crate::GlyphPrefetch::Rasterized(raster) = &mut outcome else {
             return outcome;
         };
         resources
@@ -2376,7 +2377,7 @@ impl GlyphRunResolver<'_> {
                 glyph,
                 phase,
             ));
-        if let Some(bitmap) = &raster.bitmap {
+        if let Some(bitmap) = raster.bitmap.take() {
             let texture = self.context.glyph_texture_locked(
                 resources,
                 raster.entry.page,
