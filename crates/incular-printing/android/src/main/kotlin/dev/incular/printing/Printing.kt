@@ -15,6 +15,7 @@ import android.print.PrintDocumentInfo
 import android.print.PrintJob
 import android.print.PrintJobInfo
 import android.print.PrintManager
+import java.io.IOException
 import kotlin.concurrent.thread
 
 /** The Android half of `incular-printing`; its Rust half calls this on the main thread. */
@@ -72,8 +73,19 @@ object Printing {
             signal: CancellationSignal?,
             callback: WriteResultCallback,
         ) {
+            // Android closes the file when the screen goes away, so the thread has its own.
+            val copy = try {
+                file.dup()
+            } catch (_: IOException) {
+                callback.onWriteFailed(null)
+                return
+            }
             thread(name = "incular-print") {
-                val isWritten = nativeWrite(id, file.fd)
+                val isWritten = try {
+                    copy.use { nativeWrite(id, it.fd) }
+                } catch (_: IOException) {
+                    false
+                }
                 main.post {
                     when {
                         signal?.isCanceled == true -> callback.onWriteCancelled()

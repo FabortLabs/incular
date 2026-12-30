@@ -2993,6 +2993,7 @@ dependencies = [
 name = "incular-pdf"
 version = "0.1.6"
 dependencies = [
+ "incular-animation",
  "incular-assets",
  "incular-config",
  "incular-core",

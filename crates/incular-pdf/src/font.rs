@@ -10,6 +10,7 @@ use incular_assets::{FontHandle, FontId, FontLocation};
 use krilla::text::{Font, Tag as PdfTag};
 use skrifa::{
     FontRef, MetadataProvider,
+    instance::{LocationRef, Size as FontSize},
     raw::{
         TableProvider,
         tables::gsub::{SingleSubst, SubstitutionSubtables},
@@ -24,7 +25,11 @@ const SUBSTITUTION_PASSES: usize = 3;
 /// The font a run's glyphs are written with.
 #[derive(Clone)]
 pub(crate) struct PdfFont {
-    pub font: Font,
+    /// `None` when the font may not be embedded, or the writer cannot do it.
+    pub font: Option<Font>,
+    /// How far lines reach above and below their baseline, for text of size 1.
+    pub ascent: f32,
+    pub descent: f32,
     characters: Arc<HashMap<u16, String>>,
 }
 
@@ -45,7 +50,7 @@ pub(crate) struct Fonts {
 }
 
 impl Fonts {
-    /// `None` when the writer cannot embed the font.
+    /// `None` when the font is damaged.
     pub(crate) fn get(&mut self, handle: &FontHandle) -> Option<PdfFont> {
         let key = (handle.id(), handle.location().clone());
         if let Some(known) = self.instances.get(&key) {
@@ -59,18 +64,40 @@ impl Fonts {
     fn load(&mut self, handle: &FontHandle) -> Option<PdfFont> {
         let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(handle.bytes().clone());
         let face = FontRef::from_index(handle.bytes(), handle.face_index()).ok()?;
-        let font = Font::new_variable(
+        let metrics = face.metrics(FontSize::new(1.), LocationRef::default());
+        let mut font = PdfFont {
+            font: None,
+            ascent: metrics.ascent,
+            descent: -metrics.descent,
+            characters: Arc::default(),
+        };
+        if !may_embed(&face) {
+            return Some(font);
+        }
+        font.font = Font::new_variable(
             bytes.into(),
             handle.face_index(),
             &axis_values(&face, handle.location().coordinates()),
-        )?;
-        let characters = self
+        );
+        font.characters = self
             .characters
             .entry(handle.id())
             .or_insert_with(|| Arc::new(characters(&face)))
             .clone();
-        Some(PdfFont { font, characters })
+        Some(font)
     }
+}
+
+/// What the maker of the font allows. Of several marks the mildest counts, as
+/// older fonts carry more than one.
+fn may_embed(face: &FontRef) -> bool {
+    const RESTRICTED: u16 = 0x2;
+    const PREVIEW_AND_PRINT: u16 = 0x4;
+    const EDITABLE: u16 = 0x8;
+    const BITMAPS_ONLY: u16 = 0x200;
+    let marks = face.os2().map_or(0, |table| table.fs_type());
+    let usage = marks & (RESTRICTED | PREVIEW_AND_PRINT | EDITABLE);
+    usage != RESTRICTED && marks & BITMAPS_ONLY == 0
 }
 
 /// The axis values, in the font's own units, that normalize to `coordinates`.
@@ -145,6 +172,8 @@ const fn is_variant(character: char) -> bool {
             | '\u{1d00}'..='\u{1dbf}'
             | '\u{2000}'..='\u{200f}'
             | '\u{202f}'
+            // Radicals, which share glyphs with ideographs.
+            | '\u{2e80}'..='\u{2fdf}'
             | '\u{205f}'
             | '\u{e000}'..='\u{f8ff}'
             | '\u{fb00}'..='\u{fdff}'

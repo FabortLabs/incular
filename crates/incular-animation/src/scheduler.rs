@@ -361,6 +361,56 @@ fn frames_enabled() -> bool {
     })
 }
 
+/// Gives the thread an empty scheduler until this is dropped, for frames that
+/// are not the app's, such as those that lay out a document. The callbacks and
+/// tickers of the app then wait for the app's own frame.
+#[doc(hidden)]
+#[must_use = "the scheduler of the app comes back when this is dropped"]
+pub struct SeparateFrames {
+    app: Scheduler,
+    _ui_thread: PhantomData<Rc<()>>,
+}
+
+impl SeparateFrames {
+    pub fn enter() -> Self {
+        SCHEDULER.with(|scheduler| {
+            let mut scheduler = scheduler.borrow_mut();
+            // Ids stay unique, since tickers of the app can be stopped here.
+            let separate = Scheduler {
+                next_callback: scheduler.next_callback,
+                ..Scheduler::default()
+            };
+            Self {
+                app: std::mem::replace(&mut *scheduler, separate),
+                _ui_thread: PhantomData,
+            }
+        })
+    }
+}
+
+impl Drop for SeparateFrames {
+    fn drop(&mut self) {
+        let app = std::mem::take(&mut self.app);
+        let Ok(mut separate) =
+            SCHEDULER.try_with(|scheduler| std::mem::replace(&mut *scheduler.borrow_mut(), app))
+        else {
+            return;
+        };
+        let callbacks = std::mem::take(&mut separate.frame_callbacks);
+        let _ = SCHEDULER.try_with(|scheduler| {
+            let mut scheduler = scheduler.borrow_mut();
+            scheduler.next_callback = separate.next_callback;
+            // A ticker of the app may have started meanwhile.
+            for (id, callback) in callbacks {
+                if matches!(&callback, Transient::Ticker(ticker) if ticker.strong_count() > 0) {
+                    scheduler.frame_callbacks.push_back((id, callback));
+                    scheduler.queued_ticker_count += 1;
+                }
+            }
+        });
+    }
+}
+
 /// A retained runtime's participation in the thread-wide animation scheduler.
 /// A suspended owner stops driving it without suppressing a different live
 /// window on the same UI thread. Dropping an owner removes its vote.

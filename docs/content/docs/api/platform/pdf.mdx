@@ -29,14 +29,16 @@ The [`Pdf`](https://docs.rs/incular-pdf) has the file's `bytes()`. Give them to
 | `page(format, widget)` | One page. The widget gets the size that the margins leave. |
 | `flow(format, blocks)` | As many pages as the blocks need, one below the other. A block that does not fit moves to the next page; one taller than a page is cut and goes on. |
 | `scene(format, display_list)` | One page of [canvas](/docs/api/painting/canvas) commands |
-| `header(build)`, `footer(build)` | A widget at the top or bottom of every page, given its number and the total |
+| `header(build)`, `footer(build)` | A widget at the top or bottom of every page, given its number and the total. Its height may differ from page to page. |
 | `wrap(build)` | Something around every widget, such as a theme |
 | `author(name)`, `language(tag)` | What the file says about itself |
 
 `PageFormat` has `A3`, `A4`, `A5`, `LETTER` and `LEGAL`, or
 `millimeters(width, height)` and `inches(width, height)`, with `.landscape()`
 and `.margin(insets)`. Sizes are in logical pixels, 96 to the inch: text of 16
-pixels is 12 points high.
+pixels is 12 points high. For a receipt printer's roll, give `flow` a page of
+endless height, `PageFormat::millimeters(80.0, f32::INFINITY)`: it ends after the
+last block.
 
 ## What widgets see
 
@@ -73,7 +75,8 @@ with 300 dots to the inch:
 - gamma color filters, shader masks other than `DstIn`, and perspective
 
 Text inside such a part can't be selected. Text drawn with a gradient is written
-as shapes. Color emoji are left out of a part that becomes a picture, and so is
+as shapes, and so is a font whose maker forbids embedding it. A backdrop filter
+reaches no further than its block of a `flow`. Color emoji are left out of a part that becomes a picture, and so is
 [video](/docs/api/content/video) everywhere, because its frames are on the GPU.
 
 Links can't be clicked in the file yet, and it has no structure for screen

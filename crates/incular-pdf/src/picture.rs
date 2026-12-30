@@ -20,7 +20,7 @@ use incular_rendering::{
     premultiplied_working_rgba,
 };
 use incular_text::glyph_outline;
-use std::rc::Rc;
+use std::{borrow::Cow, rc::Rc};
 use tiny_skia::{FilterQuality, Mask, Paint, Pattern, Pixmap, PixmapPaint, Shader, SpreadMode};
 
 type Clip = Option<Rc<Mask>>;
@@ -55,15 +55,20 @@ impl Slots<'_> {
     }
 }
 
-/// Draws `commands` into `size` pixels, over `paper` or over nothing.
-/// `transform` leads from their coordinates to the pixels.
-pub(crate) fn draw(
-    commands: &Commands,
-    transform: Transform,
-    size: (u32, u32),
-    paper: Option<Color>,
-    slots: Slots,
-) -> Option<Pixmap> {
+/// Commands of a picture, over those of the one before.
+pub(crate) struct Drawing<'a> {
+    pub commands: Cow<'a, Commands<'a>>,
+    /// Leads from their coordinates to the pixels.
+    pub transform: Transform,
+    /// What can be seen of them, in pixels. `None` for all.
+    pub seen: Option<Rect>,
+    /// How far a filter of what is below them reaches, in pixels.
+    pub reach: Option<Rect>,
+    pub slots: Slots<'a>,
+}
+
+/// Draws `drawings` into `size` pixels, over `paper` or over nothing.
+pub(crate) fn draw(drawings: &[Drawing], size: (u32, u32), paper: Option<Color>) -> Option<Pixmap> {
     let mut pixels = Pixmap::new(size.0, size.1)?;
     if let Some(Color {
         red,
@@ -74,13 +79,17 @@ pub(crate) fn draw(
     {
         pixels.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
     }
-    let mut artist = Artist {
-        slots,
-        image_filter: None,
-        image_opacity: 1.,
-        clears_mark: false,
-    };
-    artist.run(&mut pixels, commands, transform, &None);
+    for drawing in drawings {
+        let mut artist = Artist {
+            slots: drawing.slots,
+            reach: drawing.reach,
+            image_filter: None,
+            image_opacity: 1.,
+            clears_mark: false,
+        };
+        let clip = within(&pixels, &None, drawing.seen);
+        artist.run(&mut pixels, &drawing.commands, drawing.transform, &clip);
+    }
     if let Some(paper) = paper {
         // Where a command erased, the paper shows again.
         let all = rect_path(extent(&pixels));
@@ -102,6 +111,7 @@ pub(crate) fn draw(
 
 struct Artist<'a> {
     slots: Slots<'a>,
+    reach: Option<Rect>,
     image_filter: Option<ColorFilter>,
     image_opacity: f32,
     /// Glyphs that erase are drawn instead, to find where their shadow falls.
@@ -236,6 +246,17 @@ fn image_pixels(image: &ImageHandle, filter: Option<ColorFilter>, opacity: f32) 
         *pixel = [r * a, g * a, b * a, a].map(|channel| (channel * 255.).round() as u8);
     }
     Some(pixels)
+}
+
+/// `clip` narrowed to a box of pixels.
+fn within(target: &Pixmap, clip: &Clip, seen: Option<Rect>) -> Clip {
+    seen.map_or_else(
+        || clip.clone(),
+        |seen| {
+            let path = rect_path(seen);
+            narrow(target, clip, &path, FillRule::NonZero, Transform::IDENTITY)
+        },
+    )
 }
 
 impl Artist<'_> {
@@ -521,7 +542,8 @@ impl Artist<'_> {
                     } else {
                         *blend_mode
                     };
-                    compose(target, &backdrop, 1., mode, clip);
+                    let clip = within(target, clip, self.reach);
+                    compose(target, &backdrop, 1., mode, &clip);
                 }
                 self.run(target, content, transform, clip);
             }

@@ -4,7 +4,10 @@ use incular_core::{Color, Size};
 use incular_pdf::{Document, PageFormat, PageNumber, PdfError};
 use incular_runtime::Runtime;
 use incular_widgets::{Builder, Container, SizedBox, Text, Widget};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 fn block(height: f32) -> Widget {
     SizedBox::new().height(height).into()
@@ -109,6 +112,18 @@ fn impossible_documents_are_errors() {
         Document::new("Tiny").page(no_room, block(1.)).build(),
         Err(PdfError::PageTooSmall)
     ));
+    for (width, height) in [(f32::INFINITY, 90.), (f32::NAN, 90.), (200., f32::NAN)] {
+        let endless = PageFormat::inches(width, height);
+        assert!(matches!(
+            Document::new("Endless").flow(endless, [block(1.)]).build(),
+            Err(PdfError::PageFormat)
+        ));
+    }
+    let roll = PageFormat::millimeters(80., f32::INFINITY);
+    assert!(matches!(
+        Document::new("Roll").page(roll, block(1.)).build(),
+        Err(PdfError::PageFormat)
+    ));
     let band = Document::new("Band")
         .header(|_| block(5000.))
         .page(PageFormat::A4, block(1.));
@@ -131,4 +146,88 @@ fn a_document_can_be_built_inside_a_running_app() {
         .expect("the app draws after the export");
     let made = made.borrow();
     assert!(unpacked(made.as_ref().expect("the document was built")).contains("/ToUnicode"));
+}
+
+#[test]
+fn an_endless_roll_ends_after_its_last_block() {
+    let format = PageFormat::inches(1., f32::INFINITY).margin(EdgeInsets::all(10.));
+    let receipt = Document::new("Receipt")
+        .header(|_| block(20.))
+        .flow(format, (0..50).map(|_| block(30.)))
+        .build()
+        .expect("the document is valid");
+    assert_eq!(receipt.page_count(), 1);
+    // 1540 pixels are 1155 points.
+    assert!(unpacked(&receipt).contains("/MediaBox[0 0 72 1155]"));
+}
+
+#[test]
+fn bands_of_different_heights_keep_their_room() {
+    let format = PageFormat::new(Size::new(200., 100.)).margin(EdgeInsets::ZERO);
+    let count = |header: fn(PageNumber) -> f32, blocks: usize| {
+        Document::new("Letter")
+            .header(move |page| block(header(page)))
+            .flow(format, (0..blocks).map(|_| block(20.)))
+            .build()
+            .expect("the document is valid")
+            .page_count()
+    };
+    // One block beside the letterhead, then five on each page.
+    let letterhead: fn(PageNumber) -> f32 = |page| if page.number == 1 { 80. } else { 0. };
+    assert_eq!(count(letterhead, 6), 2);
+    assert_eq!(count(letterhead, 7), 3);
+    // The sum fits beside no more than one block of the last page.
+    let sum: fn(PageNumber) -> f32 = |page| if page.number == page.total { 80. } else { 0. };
+    assert_eq!(count(sum, 6), 2);
+    // Five fill a page without the sum, which then has one of its own.
+    assert_eq!(count(sum, 5), 2);
+}
+
+#[test]
+fn a_block_over_several_pages_is_written_once() {
+    use_inter();
+    let lines: Vec<String> = (0..60).map(|line| format!("line {line}")).collect();
+    let pdf = Document::new("Long")
+        .flow(PageFormat::A5.landscape(), [Text::new(lines.join("\n"))])
+        .build()
+        .expect("the document is valid");
+    let pages = pdf.page_count();
+    assert!(pages >= 2, "{pages}");
+    // A page may end within a line, which is then on both.
+    let written = unpacked(&pdf).matches("]TJ").count();
+    assert!((60..60 + pages).contains(&written), "{written} lines");
+}
+
+/// The app's own callbacks wait for the app's frame, and its animations do
+/// not make the document take longer.
+#[test]
+fn a_document_runs_no_frame_of_the_app() {
+    use incular_animation::{Ticker, scheduler};
+    let called = Rc::new(Cell::new(0));
+    let count = called.clone();
+    scheduler::add_post_frame_callback(move |_| count.set(count.get() + 1));
+    let ticks = Rc::new(Cell::new(0));
+    let count = ticks.clone();
+    let ticker = Ticker::new(move |_| count.set(count.get() + 1));
+    let _running = ticker.start();
+    let builds = Rc::new(Cell::new(0));
+    let count = builds.clone();
+    let late = Rc::new(RefCell::new(None));
+    let started = late.clone();
+    widget(Builder::new(move |_| {
+        count.set(count.get() + 1);
+        // An animation of the app may start in here and has to go on.
+        started.borrow_mut().get_or_insert_with(|| {
+            let ticker = Ticker::new(|_| {});
+            drop(ticker.start());
+            ticker
+        });
+        block(10.)
+    }));
+    assert_eq!((called.get(), ticks.get(), builds.get()), (0, 0, 1));
+    assert_eq!(scheduler::transient_callback_count(), 2);
+    let now = incular_core::time::Instant::now();
+    scheduler::begin_frame(now);
+    scheduler::end_frame(now);
+    assert_eq!((called.get(), ticks.get()), (1, 1));
 }

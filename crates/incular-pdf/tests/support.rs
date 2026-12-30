@@ -66,3 +66,25 @@ pub fn use_inter() {
     );
     incular_text::register_application_font(std::fs::read(path).expect("the font is there"));
 }
+
+/// The size and pixels of the first picture, as three bytes each.
+pub fn picture(pdf: &Pdf) -> Option<(usize, Vec<[u8; 3]>)> {
+    let mut rest = &pdf.bytes()[..];
+    loop {
+        let start = find(rest, b"stream\n")?;
+        let (head, stream) = rest.split_at(start + b"stream\n".len());
+        let end = find(stream, b"endstream")?;
+        rest = &stream[end + b"endstream".len()..];
+        let head = String::from_utf8_lossy(head);
+        let head = head.rsplit(" obj").next()?;
+        if !head.contains("/Subtype/Image") || !head.contains("/DeviceRGB") {
+            continue;
+        }
+        let width = head.split("/Width ").nth(1)?.split('/').next()?;
+        let mut pixels = Vec::new();
+        ZlibDecoder::new(&stream[..end])
+            .read_to_end(&mut pixels)
+            .ok()?;
+        return Some((width.parse().ok()?, pixels.as_chunks().0.to_vec()));
+    }
+}

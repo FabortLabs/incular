@@ -5,7 +5,7 @@
 use crate::{PrintCapabilities, PrintJob, PrintOutcome, PrintRequest, outcome::platform};
 use incular_platform::{
     CapabilitySupport::{Supported, Unsupported},
-    device::DeviceError,
+    device::{DeviceError, DeviceReply},
 };
 use js_sys::{Array, Reflect, Uint8Array};
 use std::cell::{Cell, RefCell};
@@ -38,12 +38,18 @@ struct Shown {
     id: u64,
     url: String,
     frame: Option<HtmlIFrameElement>,
+    /// Waits for the frame to load.
+    reply: Option<DeviceReply<PrintOutcome>>,
 }
 
 impl Drop for Shown {
     fn drop(&mut self) {
         if let Some(frame) = &self.frame {
             frame.remove();
+        }
+        // Its frame will not load any more.
+        if let Some(reply) = self.reply.take() {
+            reply.send(Err(DeviceError::Busy));
         }
         // Never fails for a string.
         let _ = Url::revoke_object_url(&self.url);
@@ -66,10 +72,18 @@ pub(crate) fn answer(request: PrintRequest) {
     if !can_print_frames(&window) {
         return reply.send(open_tab(&window, id, &url));
     }
+    SHOWN.with_borrow_mut(|shown| {
+        if let Some(shown) = shown {
+            shown.reply = Some(reply);
+        }
+    });
     let loaded = Closure::once_into_js({
         let window = window.clone();
         let url = url.clone();
         move || {
+            let Some(reply) = take_reply(id) else {
+                return;
+            };
             // Firefox does not let a page print its PDF viewer. A tab may
             // still open for a few seconds after the click.
             let is_printed = print_frame(id);
@@ -120,6 +134,7 @@ fn keep(window: &Window, id: u64, url: String) {
         id,
         url,
         frame: None,
+        reply: None,
     };
     drop(SHOWN.replace(Some(shown)));
     let free = Closure::once_into_js(move || free(id));
@@ -132,6 +147,13 @@ fn keep(window: &Window, id: u64, url: String) {
 fn free(id: u64) {
     let shown = SHOWN.with_borrow_mut(|shown| shown.take_if(|shown| shown.id == id));
     drop(shown);
+}
+
+fn take_reply(id: u64) -> Option<DeviceReply<PrintOutcome>> {
+    SHOWN.with_borrow_mut(|shown| {
+        let shown = shown.as_mut().filter(|shown| shown.id == id)?;
+        shown.reply.take()
+    })
 }
 
 fn add_frame(window: &Window, id: u64, url: &str, loaded: &JsValue) -> Result<(), JsValue> {

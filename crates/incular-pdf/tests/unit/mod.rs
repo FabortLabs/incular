@@ -1,7 +1,9 @@
 //! What the CPU rasterizer draws, pixel by pixel.
 
-use crate::picture::{Slots, draw};
+use crate::font::Fonts;
+use crate::picture::{Drawing, Slots, draw};
 use crate::scope::expand;
+use incular_assets::{FontHandle, FontId};
 use incular_core::{Color, Offset, Rect, Size, Transform, time::Instant};
 use incular_rendering::{
     BlendMode, Canvas, CanvasLayerPaint, DisplayList, DropShadowEffect, GaussianBlur, LayerId,
@@ -21,14 +23,14 @@ fn pixels(list: &DisplayList, paper: Option<Color>) -> impl Fn(u32, u32) -> [u8;
         table: list.slot_table(),
         now: Instant::now(),
     };
-    let pixmap = draw(
-        &expand(list),
-        Transform::IDENTITY,
-        (SIZE, SIZE),
-        paper,
+    let drawing = Drawing {
+        commands: expand(list).into(),
+        transform: Transform::IDENTITY,
+        seen: None,
+        reach: None,
         slots,
-    )
-    .expect("the size is valid");
+    };
+    let pixmap = draw(&[drawing], (SIZE, SIZE), paper).expect("the size is valid");
     move |x, y| {
         let pixel = pixmap.pixel(x, y).expect("inside the picture");
         [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
@@ -152,4 +154,34 @@ fn a_mesh_mixes_the_colors_of_its_corners() {
     assert_eq!(alpha, 255);
     assert!(red.abs_diff(128) < 12 && blue.abs_diff(128) < 12);
     assert_eq!(at(39, 39), [0; 4]);
+}
+
+/// Inter with other marks for what its maker allows.
+fn inter(marks: u16) -> FontHandle {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../incular-web/fonts/Inter-Regular.ttf"
+    );
+    let mut bytes = std::fs::read(path).expect("the font is there");
+    let entry = bytes
+        .windows(4)
+        .position(|tag| tag == b"OS/2")
+        .expect("the font has the table");
+    let offset = bytes[entry + 8..entry + 12]
+        .iter()
+        .fold(0, |offset, byte| offset << 8 | usize::from(*byte));
+    bytes[offset + 8..offset + 10].copy_from_slice(&marks.to_be_bytes());
+    FontHandle::new(FontId(u64::from(marks) + 1), bytes)
+}
+
+#[test]
+fn a_font_is_embedded_only_if_its_maker_allows_it() {
+    let is_embedded = |marks| {
+        let font = Fonts::default().get(&inter(marks)).expect("a valid font");
+        assert!(font.ascent > 0.5 && font.descent > 0.1);
+        font.font.is_some()
+    };
+    assert!(is_embedded(0) && is_embedded(0x4) && is_embedded(0x8));
+    assert!(is_embedded(0x2 | 0x8), "the milder mark counts");
+    assert!(!is_embedded(0x2) && !is_embedded(0x200));
 }

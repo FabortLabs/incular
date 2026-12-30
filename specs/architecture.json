@@ -653,6 +653,7 @@
       "owner": "PDF export of widgets and scenes, with a CPU rasterizer for what a PDF cannot express.",
       "support": "Every platform; it calls none.",
       "allowed_dependencies": [
+        "incular-animation",
         "incular-assets",
         "incular-config",
         "incular-core",

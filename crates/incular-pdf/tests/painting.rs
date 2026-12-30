@@ -1,11 +1,15 @@
-use super::support::{canvas, has_images, unpacked, use_inter, widget};
+use super::support::{canvas, has_images, picture, unpacked, use_inter, widget};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_image::ImageHandle;
+use incular_pdf::{Document, PageFormat, Pdf};
 use incular_rendering::{
-    BlendMode, Brush, CanvasImagePaint, CanvasLayerPaint, ColorFilter, GradientStops, ImageFilter,
-    LinearGradient, Paint, RRect, SweepGradient, TileMode,
+    BlendMode, Brush, Canvas, CanvasImagePaint, CanvasLayerPaint, ColorFilter, GaussianBlur,
+    GradientStops, ImageFilter, LinearGradient, Paint, RRect, SweepGradient, TileMode,
 };
-use incular_widgets::{ColorFiltered, Container, ImageFiltered, Opacity, Text, Transform};
+use incular_widgets::{
+    BackdropFilter, Center, ColorFiltered, Container, CustomPaint, ImageFiltered, Opacity,
+    SizedBox, Text, Transform, Widget,
+};
 use std::sync::Arc;
 
 const RED: Color = Color::rgba(200, 30, 30, 255);
@@ -58,7 +62,8 @@ fn text_keeps_its_characters() {
 #[test]
 fn text_stays_text_when_it_is_turned_faded_or_recolored() {
     use_inter();
-    let text = || Text::new("Text");
+    // In the middle, so that turning keeps it on the page.
+    let text = || Center::new(Text::new("Text"));
     for pdf in [
         widget(Transform::rotation(0.3, text())),
         widget(Opacity::new(0.5, text())),
@@ -188,4 +193,67 @@ fn unbalanced_and_empty_drawings_are_harmless() {
         canvas.restore();
     });
     assert_eq!(pdf.page_count(), 1);
+}
+
+const GREEN: [u8; 3] = [0, 255, 0];
+
+/// A green block of 50 pixels, and `last` below it.
+fn after_green(last: impl Into<Widget>) -> Pdf {
+    let green = Container::new()
+        .color(Color::rgba(0, 255, 0, 255))
+        .child(SizedBox::new().height(50.));
+    Document::new("Page")
+        .flow(PageFormat::A5, [green.into(), last.into()])
+        .build()
+        .expect("the page is valid")
+}
+
+/// A layer whose blend mode only a picture can show. The picture has all that
+/// the page had before.
+#[test]
+fn an_erasing_block_keeps_the_blocks_before_it() {
+    let mut canvas = Canvas::default();
+    canvas.save_layer(
+        None,
+        CanvasLayerPaint {
+            blend_mode: BlendMode::DstOut,
+            ..CanvasLayerPaint::default()
+        },
+    );
+    canvas.rect(rect(0., -10., 1000., 20.), RED);
+    canvas.restore();
+    let hole = CustomPaint::new(Size::new(100., 50.), canvas.finish());
+    let (width, pixels) = picture(&after_green(hole)).expect("the page has a picture");
+    let at = |y: f32| pixels[(y * 300. / 96.) as usize * width + width / 2];
+    assert_eq!(at(20.), GREEN);
+    assert_eq!(at(45.), [255; 3], "the hole shows the paper");
+    assert_eq!(at(80.), [255; 3]);
+}
+
+#[test]
+fn a_backdrop_filter_reaches_no_further_than_its_block() {
+    let filter = BackdropFilter::new(GaussianBlur::uniform(3.), SizedBox::new().height(40.));
+    let (width, pixels) = picture(&after_green(filter)).expect("the page has a picture");
+    let height = pixels.len() / width;
+    assert!((120..=130).contains(&height), "{height}");
+}
+
+/// The layer becomes a picture for its filter, and still blends.
+#[test]
+fn a_filtered_layer_keeps_its_blend_mode() {
+    let pdf = canvas(|canvas| {
+        canvas.rect(rect(0., 0., 50., 50.), RED);
+        canvas.save_layer(
+            None,
+            CanvasLayerPaint {
+                blend_mode: BlendMode::Multiply,
+                color_filter: Some(ColorFilter::linear_to_srgb_gamma()),
+                ..CanvasLayerPaint::default()
+            },
+        );
+        canvas.rect(rect(25., 25., 50., 50.), RED);
+        canvas.restore();
+    });
+    assert!(has_images(&pdf));
+    assert!(unpacked(&pdf).contains("/BM/Multiply"));
 }

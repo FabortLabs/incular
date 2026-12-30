@@ -10,7 +10,7 @@ use crate::{
         border_path, excluding, inflated, is_empty, oval_path, pdf_path, pdf_transform, rect_path,
         rrect_brush, rrect_path,
     },
-    picture::{self, Slots, fit},
+    picture::{self, Drawing, Slots, fit},
     scope::{
         Commands, end_of, expand, filters_by_color, inside, needs_backdrop, pdf_blend,
         reads_backdrop,
@@ -19,9 +19,11 @@ use crate::{
 use incular_core::{Color, Offset, Rect, Size, Transform, time};
 use incular_image::{ImageHandle, ImageId};
 use incular_rendering::{
-    BlendMode, Brush, ColorFilter, DisplayList, FillRule, GlyphRun, GradientStops, ImageSampling,
-    LineCap, LineJoin, PaintCommand, Path, SlotKind, Stroke, TileMode, Vertices, blur_margin,
+    BlendMode, Brush, CanvasLayerPaint, ColorFilter, DisplayList, FillRule, GlyphPosition,
+    GlyphRun, GradientStops, ImageSampling, LineCap, LineJoin, PaintCommand, Path, SlotKind,
+    Stroke, TileMode, Vertices, blur_margin,
 };
+use incular_text::glyph_outline;
 use krilla::{
     geom::{Point, Size as PdfSize},
     image::Image,
@@ -48,31 +50,42 @@ pub(crate) struct Resources {
     images: HashMap<(ImageId, u32), Image>,
 }
 
-/// Writes `list` to `surface`, moved by `offset`. `page` is what can be seen
-/// of it, in the coordinates of the surface.
-pub(crate) fn draw(
-    surface: &mut Surface,
-    resources: &mut Resources,
-    list: &DisplayList,
-    offset: Offset,
-    page: Rect,
-) {
-    let slots = Slots {
-        table: list.slot_table(),
-        now: time::Instant::now(),
-    };
+/// One drawing on a page: where it goes and what can be seen of it.
+pub(crate) struct Part {
+    pub list: DisplayList,
+    pub at: Offset,
+    pub size: Size,
+    pub seen: Rect,
+}
+
+impl Part {
+    /// Its box on the page. A filter of what lies below it reaches no
+    /// further, or a block would blur the whole page.
+    fn block(&self) -> Rect {
+        Rect::from_origin_size(self.at, self.size)
+    }
+}
+
+/// Writes `part` to `surface`, which has the parts `below` already.
+pub(crate) fn draw(surface: &mut Surface, resources: &mut Resources, part: &Part, below: &[Part]) {
+    let now = time::Instant::now();
     let mut writer = Writer {
         surface,
         resources,
-        slots,
-        page,
+        slots: Slots {
+            table: part.list.slot_table(),
+            now,
+        },
+        page: part.seen,
+        block: part.block(),
+        below,
         clips: Vec::new(),
         placed: None,
         filters: Vec::new(),
         image_filter: None,
         image_opacity: 1.,
     };
-    writer.run(&expand(list), Transform::translation(offset), true);
+    writer.run(&expand(&part.list), Transform::translation(part.at), true);
     writer.settle();
 }
 
@@ -81,6 +94,9 @@ struct Writer<'a, 's> {
     resources: &'a mut Resources,
     slots: Slots<'a>,
     page: Rect,
+    block: Rect,
+    /// What the page has already, for pictures that include it.
+    below: &'a [Part],
     /// The box around what each open clip leaves of the page.
     clips: Vec<Rect>,
     /// The transform that the surface has now. Draws that follow each other
@@ -93,8 +109,8 @@ struct Writer<'a, 's> {
 }
 
 impl Writer<'_, '_> {
-    /// Draws a group. `on_paper` says that nothing but the white page lies
-    /// below it.
+    /// Draws a group. `on_paper` says that nothing but the page and its
+    /// earlier parts lies below it.
     fn run(&mut self, commands: &Commands, root: Transform, on_paper: bool) {
         use PaintCommand as C;
         // The surface cannot give back what is below a command. On paper a
@@ -243,7 +259,20 @@ impl Writer<'_, '_> {
                 }
                 match paint.color_filter {
                     Some(filter) if !(is_affine(filter) && filters_by_color(content)) => {
-                        self.picture(group, transform, self.page, None);
+                        let plain = C::PushCanvasLayer {
+                            bounds: None,
+                            paint: Arc::new(CanvasLayerPaint {
+                                blend_mode: BlendMode::SrcOver,
+                                ..**paint
+                            }),
+                        };
+                        let mut layer = group.to_vec();
+                        layer[0] = &plain;
+                        if paint.blend_mode != BlendMode::Dst {
+                            self.blended(pdf_blend(paint.blend_mode), |writer| {
+                                writer.picture(&layer, transform, writer.page, None);
+                            });
+                        }
                     }
                     filter => {
                         self.filters.extend(filter);
@@ -587,7 +616,21 @@ impl Writer<'_, '_> {
         self.pop();
     }
 
+    /// Whether something in `bounds` can be seen. A block that goes on over
+    /// several pages is written to each, and only its part belongs there.
+    fn shows(&self, bounds: Rect, transform: Transform) -> bool {
+        transform
+            .transform_rect_bbox(bounds)
+            .intersection(self.visible())
+            .is_some_and(|seen| !is_empty(seen))
+    }
+
     fn fill(&mut self, path: &Path, transform: Transform, brush: &Brush, rule: FillRule) {
+        // A pixel more, for shapes as thin as a line.
+        let bounds = inflated(path.bounds().unwrap_or_default(), Offset::new(1., 1.));
+        if !self.shows(bounds, transform) {
+            return;
+        }
         let brush = recolored(brush, &self.filters);
         let Some((paint, opacity)) = paint(&brush) else {
             self.clip(path, rule, transform);
@@ -624,6 +667,9 @@ impl Writer<'_, '_> {
     }
 
     fn stroke(&mut self, path: &Path, transform: Transform, brush: &Brush, stroke: Stroke) {
+        if !self.shows(stroked(path, Some(stroke)), transform) {
+            return;
+        }
         let brush = recolored(brush, &self.filters);
         let Some((paint, opacity)) = paint(&brush) else {
             let command = PaintCommand::StrokePath {
@@ -667,26 +713,46 @@ impl Writer<'_, '_> {
         if run.glyphs.is_empty() || run.font_size < 0.01 {
             return;
         }
+        let Some(font) = self.resources.fonts.get(&run.font) else {
+            return;
+        };
+        // A bit less than the line, which mostly ends where the next begins.
+        let (ascent, descent) = (0.9 * font.ascent, 0.9 * font.descent);
+        let seen = run.glyphs.iter().filter(|glyph| {
+            let left = glyph.offset.x - run.font_size / 2.;
+            let top = -glyph.offset.y - ascent * run.font_size;
+            let size = Size::new(
+                glyph.advance.abs() + run.font_size,
+                ((ascent + descent) * run.font_size).max(0.),
+            );
+            let bounds = Rect::from_origin_size(run.origin + Offset::new(left, top), size);
+            self.shows(bounds, transform)
+        });
+        let glyphs: Vec<GlyphPosition> = seen.cloned().collect();
+        let Some(embedded) = font.font.clone() else {
+            let run = GlyphRun {
+                glyphs: glyphs.into(),
+                ..run.clone()
+            };
+            if let Some(path) = glyph_outline(&run, 0..run.glyphs.len()) {
+                self.fill(&path, transform, &Brush::Solid(color), FillRule::NonZero);
+            }
+            return;
+        };
+        if glyphs.is_empty() {
+            return;
+        }
         let color = self
             .filters
             .iter()
             .rev()
             .fold(color, |color, filter| filter_color(*filter, color));
-        let Some(font) = self.resources.fonts.get(&run.font) else {
-            let command = PaintCommand::GlyphRun {
-                run: Arc::new(run.clone()),
-                color,
-            };
-            self.picture(&[&command], transform, self.page, None);
-            return;
-        };
         if !self.place(transform) {
             return;
         }
         let mut text = String::new();
         let mut pen = 0.;
-        let glyphs: Vec<KrillaGlyph> = run
-            .glyphs
+        let glyphs: Vec<KrillaGlyph> = glyphs
             .iter()
             .map(|glyph| {
                 let start = text.len();
@@ -713,7 +779,7 @@ impl Writer<'_, '_> {
         self.surface.draw_glyphs(
             Point::from_xy(run.origin.x, run.origin.y),
             &glyphs,
-            font.font,
+            embedded,
             &text,
             run.font_size,
             false,
@@ -729,7 +795,7 @@ impl Writer<'_, '_> {
         alpha: f32,
         transform: Transform,
     ) {
-        if is_empty(source) || is_empty(destination) || alpha <= 0. {
+        if is_empty(source) || alpha <= 0. || !self.shows(destination, transform) {
             return;
         }
         let decoded = image.decoded();
@@ -807,10 +873,29 @@ impl Writer<'_, '_> {
         );
         let to_pixels =
             Transform::scale(scale).then(Transform::translation(Offset::ZERO - area.origin));
-        let slots = self.slots;
-        let Some(mut pixels) =
-            picture::draw(commands, to_pixels.then(transform), size, paper, slots)
-        else {
+        let mut drawings = Vec::new();
+        let mut reach = None;
+        if paper.is_some() {
+            reach = Some(to_pixels.transform_rect_bbox(self.block));
+            drawings.extend(self.below.iter().map(|part| Drawing {
+                commands: expand(&part.list).into(),
+                transform: to_pixels.then(Transform::translation(part.at)),
+                seen: Some(to_pixels.transform_rect_bbox(part.seen)),
+                reach: Some(to_pixels.transform_rect_bbox(part.block())),
+                slots: Slots {
+                    table: part.list.slot_table(),
+                    now: self.slots.now,
+                },
+            }));
+        }
+        drawings.push(Drawing {
+            commands: commands.into(),
+            transform: to_pixels.then(transform),
+            seen: None,
+            reach,
+            slots: self.slots,
+        });
+        let Some(mut pixels) = picture::draw(&drawings, size, paper) else {
             return;
         };
         for filter in self.filters.iter().rev() {
@@ -868,7 +953,20 @@ impl Writer<'_, '_> {
                 spread(vertices.bounds(), 0., 0.)
             }
             C::TintedAtlasSprite { destination, .. } => spread(*destination, 0., 0.),
-            // A backdrop is filtered wherever the clip lets it be seen.
+            C::PushCanvasLayer {
+                bounds: Some(bounds),
+                ..
+            } => spread(*bounds, 0., 0.),
+            C::ClearGlyphRun { run } => {
+                let path = glyph_outline(run, 0..run.glyphs.len());
+                spread(
+                    path.and_then(|path| path.bounds()).unwrap_or_default(),
+                    0.,
+                    0.,
+                )
+            }
+            C::PushBackdropFilter { .. } => return self.block,
+            // These can change all that the clip lets be seen.
             _ => return self.page,
         };
         transform.transform_rect_bbox(bounds)
