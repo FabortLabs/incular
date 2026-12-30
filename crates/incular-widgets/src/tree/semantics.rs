@@ -6146,6 +6146,7 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
         selection,
         item_index,
         set_size,
+        table,
         busy,
         invalid,
         numeric_value,

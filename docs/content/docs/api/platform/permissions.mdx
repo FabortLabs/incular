@@ -1,0 +1,126 @@
+---
+title: Permissions
+description: Ask for the camera, microphone, location, notifications and Bluetooth on every platform.
+icon: ShieldCheck
+---
+
+`incular::permissions` asks the user with the same three calls on Android, iOS,
+Windows, macOS, Linux and the web. They need no context, work on any thread and
+return a future.
+
+| Call | Answer |
+| --- | --- |
+| `status(permission)` | What the user decided so far; never shows a prompt |
+| `request(permission)` | Shows the system's prompt if there is one to show, then the decision |
+| `open_settings(permission)` | Opens the system settings where the user can change it |
+
+The permissions are `Camera`, `Microphone`, `Location` (while the app is in
+use), `Notifications`, `Bluetooth`, `Clipboard` and `ScreenCapture`. Only some browsers have
+one for reading the [clipboard](/docs/api/platform/clipboard), and only macOS has
+one for [capturing](/docs/api/platform/screen-capture) a display that the app
+names; elsewhere they are `NotRequired`. Scanning and connecting with
+[`incular::bluetooth`](/docs/api/platform/bluetooth) ask by themselves.
+
+## Asking
+
+`request` starts when it is called, so call it in the click handler: browsers
+show some prompts only then. An [`Action`](/docs/api/state/action) does that.
+
+```rust
+use incular::permissions::{self, Permission, PermissionStatus};
+use incular::prelude::*;
+use incular::reactive::{Action, ActionState};
+
+fn main() {
+    let camera = Action::new(permissions::request);
+    let app = Application::new(move |_context| {
+        let label = match camera.state() {
+            ActionState::Idle => "Use the camera".to_string(),
+            ActionState::Loading => "Waiting for your answer".to_string(),
+            ActionState::Ready(status) if status.is_allowed() => "Camera ready".to_string(),
+            ActionState::Ready(PermissionStatus::Denied {
+                can_ask_again: false,
+            }) => "Allow the camera in the settings".to_string(),
+            ActionState::Ready(_) => "Try again".to_string(),
+            ActionState::Error(_) => "No camera here".to_string(),
+        };
+        let ask = camera.clone();
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new(label)).on_tap(move || {
+                // Fails only when the window is closing.
+                let _ = ask.dispatch(Permission::Camera);
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## The answer
+
+A refusal is a `PermissionStatus`, not an error. `is_allowed()` is true for
+`Granted`, `Limited` and `NotRequired`.
+
+| Status | Meaning |
+| --- | --- |
+| `NotDetermined` | The user has not decided yet |
+| `Granted` | Allowed |
+| `Limited` | Allowed in part: the approximate location, or quiet notifications |
+| `Denied { can_ask_again }` | Refused; when `can_ask_again` is false, only the settings can change it |
+| `Restricted` | Parental controls or an administrator decide |
+| `NotRequired` | This system has no prompt an app can open; go on and use the feature |
+
+`DeviceError` says why there is no answer. `NotDeclared` names the line to add
+to the app's configuration. `NeedsUserGesture` means that a browser wants the
+call in a click handler. `Unsupported` and `Unavailable` mean that the system or
+the device cannot do it.
+
+## Declaring what the app uses
+
+Android and Apple's systems want to know in advance. A request without its
+declaration answers `NotDeclared`; without that check, iOS would end the app.
+
+| Permission | Android, `permissions` under `[android]` | iOS and macOS, `Info.plist` | Cargo feature for iOS and macOS |
+| --- | --- | --- | --- |
+| `Camera` | `android.permission.CAMERA` | `NSCameraUsageDescription` | `permission-camera` |
+| `Microphone` | `android.permission.RECORD_AUDIO` | `NSMicrophoneUsageDescription` | `permission-microphone` |
+| `Location` | `android.permission.ACCESS_COARSE_LOCATION`, and `ACCESS_FINE_LOCATION` for the precise one | `NSLocationWhenInUseUsageDescription`, on macOS `NSLocationUsageDescription` | `permission-location` |
+| `Notifications` | `android.permission.POST_NOTIFICATIONS` | nothing | `permission-notifications` |
+| `ScreenCapture` | nothing | nothing | none |
+| `Bluetooth` | `bluetooth` under [`[permissions]`](/docs/api/platform/declarations) | the same line | `permission-bluetooth`, also turned on by `bluetooth` |
+
+For an app that scans receipts on a phone, `Incular.toml` has:
+
+```toml
+[android]
+permissions = ["android.permission.CAMERA"]
+
+[ios]
+info = { NSCameraUsageDescription = "Scans receipts" }
+```
+
+and `Cargo.toml` turns on `incular/permission-camera`. Apple rejects apps that
+contain the code for a permission without its text, which is why each is a
+feature. The features do nothing on other systems.
+
+## What each system does
+
+- **Android** cannot tell a prompt that was closed from one that was never shown,
+  so both are `NotDetermined`. Nor does it tell that the user has it ask again, in
+  the settings, so there `can_ask_again: false` is a guess, and another request
+  does no harm. Before Android 13 notifications need no prompt.
+- **iOS and macOS** show each prompt once. After that only the settings help.
+  macOS does not say whether the user refused `ScreenCapture`: `status` is
+  `Granted` or `NotDetermined`. Its prompt leads to the settings, so the first
+  `request` answers `Denied`, and what the user changes there holds from the
+  app's next start on.
+- **Windows** lets desktop apps use the camera, the microphone and the location
+  unless its privacy settings say otherwise. Notifications and `ScreenCapture`
+  are `NotRequired`.
+- **Linux** answers `NotRequired` to everything and has no settings page to open.
+- **Browsers** tell whether a site may ask. `ScreenCapture` is
+  `NotRequired`, because the browser asks each time, and `open_settings` is
+  `Unsupported`, since a page cannot open the browser's settings.

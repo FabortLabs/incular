@@ -188,6 +188,7 @@ fn options(groups: &[Option<Layout>], stage: naga::ShaderStage, entry: &str) -> 
                     ..Default::default()
                 },
                 BindingKind::Uniform
+                | BindingKind::SizedUniform(_)
                 | BindingKind::ClipState
                 | BindingKind::EffectParams
                 | BindingKind::SlotTable => msl::BindTarget {

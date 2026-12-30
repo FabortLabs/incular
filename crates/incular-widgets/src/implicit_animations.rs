@@ -637,6 +637,7 @@ impl ImplicitlyAnimated for AnimatedContainer {
 }
 
 impl From<AnimatedContainer> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedContainer) -> Self {
         implicitly_animated(value)
     }
@@ -739,6 +740,7 @@ impl ImplicitlyAnimated for AnimatedPadding {
 }
 
 impl From<AnimatedPadding> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedPadding) -> Self {
         implicitly_animated(value)
     }
@@ -874,6 +876,7 @@ impl ImplicitlyAnimated for AnimatedAlign {
 }
 
 impl From<AnimatedAlign> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedAlign) -> Self {
         implicitly_animated(value)
     }
@@ -971,6 +974,7 @@ impl ImplicitlyAnimated for AnimatedFractionallySizedBox {
 }
 
 impl From<AnimatedFractionallySizedBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedFractionallySizedBox) -> Self {
         implicitly_animated(value)
     }
@@ -1178,6 +1182,7 @@ impl ImplicitlyAnimated for AnimatedPositioned {
 }
 
 impl From<AnimatedPositioned> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedPositioned) -> Self {
         value.edges.debug_assert_valid();
         implicitly_animated(value)
@@ -1261,6 +1266,7 @@ impl ImplicitlyAnimated for AnimatedPositionedDirectional {
 }
 
 impl From<AnimatedPositionedDirectional> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedPositionedDirectional) -> Self {
         static REQUIREMENT: DirectionRequirement = DirectionRequirement {
             widget: "AnimatedPositionedDirectional",
@@ -1322,6 +1328,7 @@ impl ImplicitlyAnimated for AnimatedScale {
 }
 
 impl From<AnimatedScale> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedScale) -> Self {
         implicitly_animated(value)
     }
@@ -1379,6 +1386,7 @@ impl ImplicitlyAnimated for AnimatedRotation {
 }
 
 impl From<AnimatedRotation> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedRotation) -> Self {
         implicitly_animated(value)
     }
@@ -1424,6 +1432,7 @@ impl ImplicitlyAnimated for AnimatedSlide {
 }
 
 impl From<AnimatedSlide> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedSlide) -> Self {
         implicitly_animated(value)
     }
@@ -1482,6 +1491,7 @@ impl ImplicitlyAnimated for AnimatedOpacity {
 }
 
 impl From<AnimatedOpacity> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedOpacity) -> Self {
         implicitly_animated(value)
     }
@@ -1574,6 +1584,7 @@ impl ImplicitlyAnimated for AnimatedDefaultTextStyle {
 }
 
 impl From<AnimatedDefaultTextStyle> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedDefaultTextStyle) -> Self {
         implicitly_animated(value)
     }
@@ -1701,6 +1712,7 @@ impl ImplicitlyAnimated for AnimatedPhysicalModel {
 }
 
 impl From<AnimatedPhysicalModel> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedPhysicalModel) -> Self {
         implicitly_animated(value)
     }
@@ -1785,6 +1797,7 @@ impl<T: Lerp + Clone + PartialEq + 'static> ImplicitlyAnimated for TweenAnimatio
 }
 
 impl<T: Lerp + Clone + PartialEq + 'static> From<TweenAnimationBuilder<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TweenAnimationBuilder<T>) -> Self {
         implicitly_animated(value)
     }

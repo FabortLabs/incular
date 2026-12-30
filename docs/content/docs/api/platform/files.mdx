@@ -1,0 +1,192 @@
+---
+title: Files
+description: Pick, save and store files on every platform.
+icon: Files
+---
+
+`incular::files` opens the system's pickers and keeps the app's own files, with
+the same calls on Android, iOS, Windows, macOS, Linux and the web. It needs no
+permission: the user's choice in a picker is the consent. Like the other
+[device APIs](/docs/api/platform/device-apis), the functions need no context,
+work on any thread and return a future.
+
+| Call | Answer |
+| --- | --- |
+| `open(filter)`, `open_many(filter)` | The files the user picked |
+| `pick_photo()`, `pick_photos()` | Pictures, on a phone from the photo library |
+| `save(name, data)` | Writes `data` where the user says |
+| `pick_folder()` | A folder to read and write |
+| `app_data(app_id)` | The app's own folder for what must last |
+| `cache(app_id)` | The app's own folder for what it can make again |
+| `capabilities()` | What works here, such as `pick_folder` |
+
+If the user closes the picker, the answer is `None`, or no files.
+
+## Picking a file
+
+The picker opens with the call, so make it in the click handler: browsers allow
+it only there. An [`Action`](/docs/api/state/action) does that.
+
+```rust
+use incular::device::DeviceError;
+use incular::files;
+use incular::prelude::*;
+use incular::reactive::{Action, ActionState};
+
+fn main() {
+    let import = Action::<(), Option<String>, DeviceError>::new(|()| {
+        // Opens here, not in the async block, which runs after the click.
+        let picked = files::open(["txt", "md"]);
+        async move {
+            match picked.await? {
+                Some(file) => file.read_text().await.map(Some),
+                None => Ok(None),
+            }
+        }
+    });
+    let app = Application::new(move |_context| {
+        let label = match import.state() {
+            ActionState::Ready(Some(text)) => text,
+            ActionState::Error(_) => "Could not read it".to_string(),
+            _ => "Open a text".to_string(),
+        };
+        let open = import.clone();
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new(label)).on_tap(move || {
+                // Fails only when the window is closing.
+                let _ = open.dispatch(());
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+A filter is an array of extensions and MIME types, such as
+`["pdf", "image/*"]`, or `FileFilter::any()`. The user can get around it on most
+systems, so check what the file contains.
+
+A `FileHandle` has the `name()`, the `size()` if the system knows it, and a
+`path()` where there is one. `read()` and `read_text()` load all of the file. For
+files that may be large, `read_stream()` reads one part at a time:
+
+```rust
+use incular::device::DeviceError;
+use incular::files::FileHandle;
+
+pub async fn checksum(file: &FileHandle) -> Result<u32, DeviceError> {
+    let mut sum = 0_u32;
+    let mut parts = file.read_stream();
+    while let Some(part) = parts.try_next().await? {
+        for byte in part {
+            sum = sum.rotate_left(5) ^ u32::from(byte);
+        }
+    }
+    Ok(sum)
+}
+```
+
+A handle is good while the app runs. To keep the file, copy it into the app's
+folder with `write_file`, which never holds all of it in memory.
+
+## The app's own files
+
+`app_data` and `cache` return a `FolderHandle`, as does `pick_folder`. The ID keeps
+apps apart that share a user's data folder or a web address; use a fixed one, such
+as the `id` in `Incular.toml`.
+
+```rust
+use incular::device::DeviceError;
+use incular::files;
+
+const APP: &str = "com.example.notes";
+
+pub async fn append(line: &str) -> Result<(), DeviceError> {
+    let folder = files::app_data(APP);
+    let mut notes = folder.read("notes/today.txt").await?.unwrap_or_default();
+    notes.extend_from_slice(line.as_bytes());
+    folder.write("notes/today.txt", notes).await
+}
+```
+
+| Method | |
+| --- | --- |
+| `read(path)` | The content, or `None` if there is no such file |
+| `open(path)` | A `FileHandle`, or `None` |
+| `write(path, data)`, `write_file(path, &file)` | Replaces the file and makes its folders |
+| `list(path)` | Names, kinds and sizes; `""` is the folder itself |
+| `remove(path)` | Removes a file, or a folder with what is in it |
+| `path()` | Where it is on the disk, for a library that wants a path |
+
+- Paths use `/` on every system and cannot lead out of the folder, except through
+  a symbolic link that is in it. A write replaces a link to a file.
+- Windows has names that it does not keep, such as `CON` or one that ends in a dot
+  or a space. The calls refuse them there.
+- A write is all or nothing: after a crash the old file is still there.
+- Calls for the same file take effect in the order they are made, so an app may
+  save again without waiting. Wait for the last save before the app ends, and for
+  a write before you `list` its folder.
+- The calls answer once the application runs, so do not block on them before
+  `incular::run`.
+
+## What each system does
+
+| | Pickers | `path()` | App folders |
+| --- | --- | --- | --- |
+| Android | Storage Access Framework, photo picker | app folders only | the app's private storage |
+| iOS | document and photo pickers | yes | the app's container |
+| Windows, macOS, Linux | the system's dialogs, on Linux through the desktop portal | yes | the user's folders for app data and caches |
+| Web | file input; save and folder pickers in Chromium | no | the site's private file system |
+
+- **Android** cannot replace a document in one step, so in a folder the user
+  picked a crash can leave half of a file. Shared storage has no names with `"`,
+  `*`, `:`, `<`, `>`, `?`, `\` or `|`, and takes `A` and `a` for the same one; a
+  write that would have to change the name fails.
+- **iOS** hands out photos as JPEG rather than HEIC.
+- **Browsers** without a save picker download the file, and the app does not learn
+  whether the user kept it (`capabilities().choose_save_location`). Firefox and
+  Safari cannot pick folders. A browser may clear a site's files when space runs
+  out. App folders need HTTPS or `localhost`.
+  A new file is empty until its first write ends, and a handle from a folder
+  cannot be read any more once the file is written again, so `open` it again. In
+  Safari 16, a page that ends just as it replaces a file can lose it.
+- **Windows, macOS and Linux**: `save` keeps an earlier file until the new one is
+  complete, unless the system lets the app write only that one file.
+
+## Testing
+
+`files::fake` answers in place of the system, and `FolderHandle::in_memory()`
+stands in for a folder.
+
+```rust
+use incular::device::DeviceError;
+use incular::files::{self, FileHandle, FilesRequest, FolderHandle};
+
+pub async fn import() -> Result<bool, DeviceError> {
+    let Some(file) = files::open(["csv"]).await? else {
+        return Ok(false);
+    };
+    let folder = files::app_data("com.example.notes");
+    folder.write_file("imported.csv", &file).await?;
+    Ok(true)
+}
+
+#[tokio::test]
+async fn an_import_is_kept() {
+    let storage = FolderHandle::in_memory();
+    let folder = storage.clone();
+    let _files = files::fake(move |request| match request {
+        FilesRequest::Open { reply, .. } => {
+            reply.send(Ok(vec![FileHandle::from_bytes("a.csv", "1,2")]));
+        }
+        FilesRequest::Storage { request, .. } => folder.handle(request),
+        other => other.cancel(),
+    });
+    assert_eq!(import().await, Ok(true));
+    let kept = storage.read("imported.csv").await;
+    assert_eq!(kept, Ok(Some(b"1,2".to_vec())));
+}
+```

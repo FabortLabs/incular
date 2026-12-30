@@ -22,6 +22,7 @@ cargo incular run                   # desktop, like cargo run; `-- args` go to t
 cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
+cargo incular test                  # `cargo test`, then the pictures that no longer match; --update saves them
 cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
 cargo incular devices               # connected Android devices and booted iOS simulators
@@ -32,7 +33,8 @@ cargo incular view button           # a component's example and source
 cargo incular add button dialog     # copy components into src/ui
 cargo incular diff                  # how your components differ from the registry's
 cargo incular update                # update the components you haven't changed
-cargo incular clean                 # remove the app's generated projects; --all for every app's
+cargo incular package               # an installer: MSIX, DMG, AppImage or Flatpak
+cargo incular clean                 # remove the app's generated projects and installers; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
 
@@ -98,18 +100,33 @@ mobile-features = ["mobile"]   # features of Android and iOS builds, which drop 
 [android]
 min-sdk = 26
 abis = ["arm64-v8a", "x86_64"] # what `build android` packages; also armeabi-v7a
-permissions = []               # beyond INTERNET, e.g. "android.permission.CAMERA"
+permissions = []               # those [permissions] has no name for, e.g. "android.permission.NFC"
 sources = []                   # directories of your own Kotlin or Java, e.g. "android"
 dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
 # signing = { keystore = "$MY_KEYSTORE", alias = "upload" }  # the release key; see Android below
 
 [ios]
 deployment-target = "16.0"
-info = {}                      # Info.plist entries, e.g. { NSCameraUsageDescription = "…" }
+info = {}                      # Info.plist entries, e.g. { UIFileSharingEnabled = true }
+
+[permissions]                  # none by default; see below
+[links]
+schemes = []                   # e.g. "notes", for notes://today
+domains = []                   # e.g. "example.com" or "*.example.com"
+
+[background]                   # see below
+tasks = false
+finish = false
 
 [network]
 cleartext = false              # plain HTTP to any host
 cleartext-domains = []         # plain HTTP to these hosts and their subdomains
+
+[package]                      # installers; see "Installers" below
+icon = "icon.png"              # default: a plain tile
+description = "Keeps notes."   # default: the package's description
+publisher = "Example Ltd"      # default: the app's name
+category = "Utility"
 
 [registry]
 url = "https://raw.githubusercontent.com/FabortLabs/incular-registry/dist" # or a directory
@@ -124,13 +141,101 @@ The generated projects live under `target/incular/<binary>/{android,ios}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
 
+### Permissions
+
+Declare what the app asks the user for, with the reason the prompt shows:
+
+```toml
+[permissions]
+camera = "Scan receipts."
+location = { access = "always", precision = "approximate", reason = "Show shops nearby." }
+notifications = {}
+```
+
+| Name | Options besides `reason` |
+| --- | --- |
+| `camera`, `microphone`, `motion`, `speech-recognition`, `biometrics` | |
+| `location` | `access = "when-in-use"` (default) or `"always"`; `precision = "precise"` (default) or `"approximate"` |
+| `photos` | `access = "add-only"` or `"read"`, required. The system's photo picker needs no permission. |
+| `contacts` | `access = "read"` (default) or `"full"`; Apple has only one |
+| `calendar` | `access = "write-only"` or `"full"`, required |
+| `bluetooth` | `finds-location = true` when scans tell where the user is, as with beacons |
+| `local-network` | `services = ["_http._tcp"]`, the Bonjour services the app looks for |
+| `notifications` | no reason: `{}` |
+
+- **Android** gets the `<uses-permission>`s, limited to the versions that need
+  each, and `<uses-feature android:required="false">` so that Google Play still
+  offers the app to devices without the hardware.
+- **iOS and macOS** get the usage descriptions, and the Cargo features
+  `incular/permission-<name>` that hold Apple's code for them, when the app's
+  version of `incular` has them. Speech recognition from the microphone needs
+  `microphone` too.
+- **Windows, Linux and browsers** have nothing to declare, except that a
+  Flatpak's sandbox opens the camera, Bluetooth and the fingerprint reader only
+  for apps that declare them.
+
+`[android] permissions` and `[ios] info` are for what has no name here; an
+entry in `[ios] info` replaces the generated one.
+
+### Links
+
+```toml
+[links]
+schemes = ["notes"]            # notes://today
+domains = ["example.com"]      # https://example.com/today
+```
+
+- **Android and iOS** open the app for both. A domain works once its site
+  names the app: Android reads
+  [`/.well-known/assetlinks.json`](https://developer.android.com/training/app-links/verify-android-applinks),
+  iOS
+  [`/.well-known/apple-app-site-association`](https://developer.apple.com/documentation/xcode/supporting-associated-domains).
+  iOS also wants a provisioning profile with Associated Domains; the
+  entitlements for it are in `target/incular/<binary>/ios/App.entitlements`
+  after `build ios --device`. The simulator opens schemes only.
+- **macOS** opens schemes.
+- **Linux** opens schemes once the desktop entry that `build desktop` writes to
+  `target/incular/<binary>/linux` is installed. It starts the executable of
+  that build. A Flatpak from `cargo incular package` brings its own.
+- **Windows** opens schemes once the app has started for the first time: it
+  registers them for the user, unless another app has them. An MSIX from
+  `cargo incular package` brings them along.
+
+The tool sets `INCULAR_LINKS` to the app's ID and schemes while it builds for
+Windows and Linux, so that the app knows which of its arguments is a link.
+[`incular::links`](../../docs/content/docs/api/platform/links.mdx) reads links
+and opens others.
+
+With `notifications` under `[permissions]`, it also sets `INCULAR_APP` to the
+app's ID and name, which
+[notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
+Every desktop build gets the ID as `INCULAR_APP_ID`.
+
+### Background work
+
+```toml
+[background]
+tasks = true                   # scheduled tasks start the app after it has ended
+finish = true                  # what the user began goes on after they leave
+```
+
+These declare what
+[`incular::background`](../../docs/content/docs/api/platform/background.mdx) uses
+on phones. The user is asked for neither, but Android shows the progress of
+`finish` only to those who allow `notifications`.
+
+- **Android** gets the services and their permissions. Google Play asks in its
+  console what an app with `finish` does in its foreground service.
+- **iOS** gets the background modes and the identifiers of the tasks.
+- **Desktops and browsers** have nothing to declare.
+
 ### Plain HTTP
 
-Android and iOS refuse `http://` addresses to their own HTTP clients, media
-players and web views. `[network]` allows them, for every host or for the ones
+Android, iOS and macOS app bundles refuse `http://` addresses to the system's own
+HTTP clients, media players and web views. `[network]` allows them, for every host or for the ones
 you name; it writes `usesCleartextTraffic` or a network security configuration
-on Android, and `NSAppTransportSecurity` on iOS. iOS takes no exceptions for
-addresses like `192.168.1.10`, so naming one there allows the whole local
+on Android, and `NSAppTransportSecurity` on iOS and macOS. Those take no
+exceptions for addresses like `192.168.1.10`, so naming one there allows the whole local
 network. Sockets opened from Rust, as `reqwest` does, are never restricted.
 
 ## Components
@@ -175,7 +280,13 @@ licence asks for.
 ## Desktop and hot reload
 
 `cargo incular run` runs the app with `cargo run`, so it behaves the same
-with or without the tool. `cargo incular hot-run` serves it with
+with or without the tool. The exception is macOS, which reads permissions and
+links from an app bundle: an app that declares any is built and run as
+`target/incular/<binary>/macos/<binary>.app`, and `build desktop` prints that
+path. macOS takes an app that starts from a terminal for a part of it: prompts
+for the camera and the microphone then name the terminal, whose answer counts.
+Open the `.app` from the Finder to see what your users see. `hot-run` never makes
+the bundle. `cargo incular hot-run` serves it with
 `dx serve --hot-patch` instead. That needs the
 [Dioxus CLI](https://dioxuslabs.com/) (`cargo install dioxus-cli --locked`)
 and an app that can hot reload: it depends on Incular with the `hot-reload`
@@ -227,6 +338,17 @@ feature, or has a feature that turns it on (`hot-reload =
   [package.metadata.incular.plugin.android.features.camera]
   sources = ["android/src/camera/kotlin"]
   ```
+
+  What that Kotlin needs in the manifest goes there too, also under a feature:
+
+  ```toml
+  [package.metadata.incular.plugin.android]
+  permissions = ["android.permission.FOREGROUND_SERVICE"]
+  services = [{ name = "com.example.Sync", foreground-service-type = "dataSync" }]
+  ```
+
+  Every app with the crate gets these. Leave permissions that Android asks the
+  user for to the app's `[permissions]`.
 - The app's binary is linked as a shared object. `incular-android`'s
   `JNI_OnLoad` registers the shell's native methods, and the activity calls
   the binary's C `main` once it starts, so apps keep an ordinary `fn main`.
@@ -240,11 +362,62 @@ feature, or has a feature that turns it on (`hot-reload =
   `Info.plist` (UIScene manifest pointing at `IncularSceneDelegate`, then
   `[ios] info`), and signs it ad hoc.
 
+## Installers
+
+`cargo incular package` builds the app with `--release` (or `--dist`) and
+prints the path of what it made in `target/incular/<binary>/package`. It takes
+`--features` and the options that pick the app.
+
+- **`msix`** on Windows, with `makeappx`, `makepri` and `signtool` of the
+  Windows SDK. The packaged executable opens no console, and the Visual C++
+  libraries it loads come with it.
+- **`dmg`** on macOS, with `codesign`, `hdiutil` and `notarytool`. With
+  `[updates]` there is also an `.app.tar.gz` of the same app.
+- **`appimage`** and **`flatpak`** on Linux, with `mksquashfs` and `flatpak`.
+  The start of an AppImage is a pinned release of
+  [type2-runtime](https://github.com/AppImage/type2-runtime), downloaded once
+  and checked against its digest.
+
+Only the executable goes in: embed the files that the app reads with
+`include_bytes!`. A failed signature or notarization leaves no installer
+behind.
+
+```toml
+[package.windows]
+publisher = "CN=Example Ltd"   # the certificate's subject
+identity = "Example.Notes"     # default: the app id, each `_` as `-`
+signing = { certificate = "app.pfx" } # or { thumbprint = "…" } or { command = ["tool", "{file}"] }
+
+[package.macos]
+identity = "Developer ID Application: Example Ltd (AB12CD34EF)"
+notary-profile = "example"     # made with `xcrun notarytool store-credentials`
+minimum-version = "11.0"
+entitlements = {}
+
+[package.linux]
+flatpak-runtime = "25.08"
+flatpak-permissions = []       # `flatpak build-finish` options
+
+[updates]                      # where installed apps look for new versions
+url = "https://example.com/updates.json"
+public-keys = ["…"]            # Ed25519, in base64
+```
+
+Values that start with `$` name an environment variable. The certificate
+file's password comes only from `INCULAR_WINDOWS_CERTIFICATE_PASSWORD`.
+Without signing the package is made all the same, with a note on what that
+means.
+
+Every package holds `incular-package.json`: the app's id, version and build,
+the format, and `[updates]`. It is beside the executable, and in
+`Contents/Resources` on macOS. [The docs](../../docs/content/docs/api/platform/packaging.mdx)
+have more on certificates and stores.
+
 ## Contract
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
+| Ownership | Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
-| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; no framework crates. |
-| Support | Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |
+| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; no framework crates. |
+| Support | Desktop runs and installers, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |

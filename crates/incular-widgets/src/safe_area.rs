@@ -206,6 +206,7 @@ impl SafeAreaPolicy {
 }
 
 impl From<SafeArea> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SafeArea) -> Self {
         let policy = value.policy();
         let child = MediaQuery::remove_padding(value.child, policy.edges());
@@ -299,6 +300,7 @@ impl RemovePadding {
 }
 
 impl From<RemovePadding> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RemovePadding) -> Self {
         MediaQuery::remove_padding(
             value.child,

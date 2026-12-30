@@ -85,6 +85,8 @@ struct Scheduler {
     post_frame_active: bool,
     next_callback: u64,
     frame_requested: bool,
+    /// How often [`schedule_frame`] was called.
+    frame_requests: u64,
     forced_frame_requested: bool,
     warm_up_pending: bool,
     microtask_checkpoint_passed: bool,
@@ -120,6 +122,7 @@ impl Default for Scheduler {
             post_frame_active: false,
             next_callback: 0,
             frame_requested: false,
+            frame_requests: 0,
             forced_frame_requested: false,
             warm_up_pending: false,
             microtask_checkpoint_passed: false,
@@ -632,7 +635,19 @@ pub fn add_persistent_frame_callback(callback: impl Fn(Instant) + 'static) {
 /// Does nothing while the thread exits: values kept in thread-locals may
 /// still report a change when they are dropped, after the scheduler is gone.
 pub fn schedule_frame() {
-    let _ = SCHEDULER.try_with(|scheduler| scheduler.borrow_mut().frame_requested = true);
+    let _ = SCHEDULER.try_with(|scheduler| {
+        let mut scheduler = scheduler.borrow_mut();
+        scheduler.frame_requested = true;
+        scheduler.frame_requests += 1;
+    });
+}
+
+/// How often [`schedule_frame`] was called on this thread. Tests find out by it
+/// whether something changed that no signal tells.
+#[doc(hidden)]
+#[must_use]
+pub fn frame_request_count() -> u64 {
+    SCHEDULER.with(|scheduler| scheduler.borrow().frame_requests)
 }
 
 /// Flutter `SchedulerBinding.scheduleForcedFrame`: requests a frame even

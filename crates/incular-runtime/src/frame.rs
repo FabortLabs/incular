@@ -13,6 +13,7 @@ use crate::environment::{
 use crate::focus_keys::{FocusKeyHandlers, FocusKeySubscription};
 use crate::profiling;
 use crate::profiling::FrameTimings;
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{
@@ -784,6 +785,9 @@ impl Runtime {
         ));
         tree.install_window_scope(None);
         tree.install_visual_update_notifier(scheduler.borrow().visual_update_notifier());
+        reactive
+            .borrow_mut()
+            .install_wake(scheduler.borrow().visual_update_notifier());
         let application_locale = incular_platform::ApplicationLocale::default();
         tree.install_application_locale(application_locale.clone());
         tree.install_first_frame_deferral(incular_widgets::internal::FirstFrameDeferral::new({
@@ -802,6 +806,11 @@ impl Runtime {
             || tasks::TaskScheduler::spawner(&scheduler),
             |window| tasks::TaskScheduler::spawner_for(&scheduler, window),
         );
+        tree.install_build_host(Rc::new(crate::reactive::BuildHost::new(
+            &reactive,
+            image_spawner.clone(),
+            window_scope.clone(),
+        )));
         let image_scope = window_scope.clone();
         tree.install_image_playback_loader(incular_widgets::internal::ImagePlaybackLoader::new(
             move |bytes, resize| {
@@ -813,9 +822,7 @@ impl Runtime {
             let scheduler = Rc::downgrade(&scheduler);
             incular_image::FileImageWorker::new(move |read| {
                 if let Some(scheduler) = scheduler.upgrade() {
-                    // Starting the executor is lazy; runtimes that load
-                    // no file images need not create worker threads.
-                    drop(scheduler.borrow().tokio_handle().spawn_blocking(read));
+                    scheduler.borrow().read_image(read);
                 }
             })
         };
@@ -1741,7 +1748,7 @@ impl Runtime {
     /// work whose completion must be tied to a mounted declarative owner.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner().spawn_in(&self.window_scope, future)
@@ -1753,7 +1760,7 @@ impl Runtime {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         self.spawner()
@@ -1848,7 +1855,7 @@ impl Runtime {
         }
     }
     pub fn process_runtime_work(&mut self) {
-        self.process_runtime_work_at(Instant::now());
+        self.process_runtime_work_at(incular_core::time::now());
     }
     #[must_use]
     pub fn runtime_diagnostics(&self) -> RuntimeDiagnostics {
@@ -3236,13 +3243,36 @@ impl Runtime {
         let queue = self.reactive.clone();
         let root = queue.borrow().root;
         let queue_weak = Rc::downgrade(&queue);
-        for dependency in initial_dependencies.signals {
-            let tracked =
-                crate::reactive::subscribe_element(dependency, root, id, queue_weak.clone());
+        let signals = initial_dependencies.signals;
+        for dependency in &signals {
+            let tracked = crate::reactive::subscribe_element(
+                dependency.clone(),
+                root,
+                id,
+                queue_weak.clone(),
+            );
             queue.borrow_mut().record(id, tracked);
         }
         for scope in initial_dependencies.focus_scopes {
             install_focus_scope_watch(&queue, id, &scope);
+        }
+        // A memo only the first build held ends here. It hands what it read
+        // to the root, as it would at the end of a later build.
+        let _build_scope = BuildScopeGuard::enter(self.builder_scope(id));
+        drop(signals);
+    }
+    fn builder_scope(&self, id: ElementId) -> BuildScope {
+        BuildScope {
+            root: self.reactive.borrow().root,
+            element: Some(id),
+            queue: Rc::downgrade(&self.reactive),
+            initial_dependencies: None,
+            spawner: self.spawner(),
+            owner_scope: self
+                .owner_scopes
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| self.window_scope.clone()),
         }
     }
     /// Queues a new configuration for a mounted element of the same type.
@@ -3261,6 +3291,13 @@ impl Runtime {
         self.frame_requested = true;
         Ok(())
     }
+    /// Whether state changed that the last frame does not show yet. Unlike
+    /// [`Self::frame_requested`] this leaves out animations that only go on.
+    #[must_use]
+    pub fn has_unshown_changes(&self) -> bool {
+        self.reactive.borrow().has_work() || self.tree.has_dirty_dependencies()
+    }
+
     #[must_use]
     pub fn frame_requested(&self) -> bool {
         if self.warm_up_frame.is_some() {
@@ -3289,13 +3326,15 @@ impl Runtime {
             || self.tree.has_pending_application_fonts()
             || self.tree.has_pending_system_fonts()
             || self.tree.has_pending_scroll_animations()
-            || self.tree.has_running_slot_animations(Instant::now())
+            || self
+                .tree
+                .has_running_slot_animations(incular_core::time::now())
             || self.tree.has_pending_sliver_updates()
             || self.tree.has_unpainted_editable_scroll()
             || self.tree.has_pending_preview_error_cards()
             || self
                 .next_frame_deadline()
-                .is_some_and(|deadline| deadline <= Instant::now())
+                .is_some_and(|deadline| deadline <= incular_core::time::now())
             || incular_animation::scheduler::has_scheduled_frame()
             || self.route_frame_outlets.iter().any(|entry| {
                 entry.upgrade().is_some_and(|outlet| {
@@ -3682,7 +3721,7 @@ impl Runtime {
     }
 
     fn input_now(&self) -> Instant {
-        self.input_clock.unwrap_or_else(Instant::now)
+        self.input_clock.unwrap_or_else(incular_core::time::now)
     }
 
     pub(crate) fn handle_input_with_trigger(
@@ -3808,7 +3847,7 @@ impl Runtime {
             PointerDeviceKind::Mouse,
             position,
             delta,
-            Instant::now(),
+            incular_core::time::now(),
         );
         self.frame_requested |= self.tree.scroll_signal_with_keyboard(
             event,
@@ -7832,7 +7871,7 @@ impl Runtime {
         &mut self,
         constraints: Constraints,
     ) -> Result<(DisplayList, FrameStats), TreeError> {
-        self.run_frame_at(constraints, Instant::now())
+        self.run_frame_at(constraints, incular_core::time::now())
     }
     /// Reserves one warm-up begin/draw pair on this UI thread. Duplicate
     /// requests and requests during an active frame are ignored.
@@ -8039,11 +8078,10 @@ impl Runtime {
         let editor_toolbar_hidden_before_layout = self.sync_editable_toolbar_viewport();
         if self.reactive.borrow().has_work() {
             build_guard.get_or_insert_with(enter_build);
+            crate::reactive::begin_flush();
             loop {
                 while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
-                    if let Some(node) = node.upgrade() {
-                        node.run(root);
-                    }
+                    node.run(root, &|consumer| self.tree.is_consumer_dirty(consumer));
                 }
                 while let Some(id) = { self.reactive.borrow_mut().take() } {
                     if self.tree.element_exists(id) && self.builders.contains_key(&id) {
@@ -8348,18 +8386,7 @@ impl Runtime {
         self.reactive.borrow_mut().refresh(id);
         let widget = {
             let _span = self.tree.debug_build_span(id);
-            let _build_scope = BuildScopeGuard::enter(BuildScope {
-                root: self.reactive.borrow().root,
-                element: Some(id),
-                queue: Rc::downgrade(&self.reactive),
-                initial_dependencies: None,
-                spawner: self.spawner(),
-                owner_scope: self
-                    .owner_scopes
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_else(|| self.window_scope.clone()),
-            });
+            let _build_scope = BuildScopeGuard::enter(self.builder_scope(id));
             self.builders.get_mut(&id).expect("registered builder")()
         };
         let mut widget = widget;

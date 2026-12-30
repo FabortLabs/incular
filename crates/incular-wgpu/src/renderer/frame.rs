@@ -1202,6 +1202,12 @@ impl WgpuRenderer {
                 .expect("direct stencil pass")
                 .coverage = Some(mask);
         }
+        if let Some(gate) = &self.present_gate {
+            gate.pass(|| {
+                #[cfg(incular_d3d11)]
+                self.queue.start();
+            });
+        }
         let present_started = incular_core::time::Instant::now();
         match frame {
             #[cfg(incular_d3d11)]

@@ -1,10 +1,14 @@
 //! `Incular.toml` parsing, defaults and validation.
 
-use incular_cli::config::{Abi, AppConfig, Defaults, PlistValue, RawConfig};
+use incular_cli::{
+    config::{Abi, AppConfig, Defaults, PlistValue, RawConfig},
+    permissions::{LocationAccess, Precision},
+};
 
 const DEFAULTS: Defaults<'static> = Defaults {
     target: "my-app",
     version: "0.3.0",
+    description: None,
     has_mobile_feature: true,
 };
 
@@ -190,4 +194,73 @@ fn the_component_directory_is_a_rust_module() {
     assert!(message.contains("registry.dir"), "{message}");
     let message = error("[app]\nid = \"a.b\"\n[registry]\ntoken = \"x\"\n");
     assert!(message.contains("token"), "{message}");
+}
+
+#[test]
+fn permissions_are_a_reason_or_a_table() {
+    let config = resolve(
+        r#"
+        [app]
+        id = "a.b"
+        [permissions]
+        camera = "Scan codes."
+        microphone = { reason = "Record notes." }
+        location = { access = "always", precision = "approximate", reason = "Nearby shops." }
+        notifications = {}
+        "#,
+    )
+    .unwrap();
+    let permissions = config.permissions;
+    assert_eq!(
+        permissions.names(),
+        ["camera", "microphone", "location", "notifications"]
+    );
+    assert_eq!(permissions.camera.unwrap().reason, "Scan codes.");
+    assert_eq!(permissions.microphone.unwrap().reason, "Record notes.");
+    let location = permissions.location.unwrap();
+    assert_eq!(location.access, LocationAccess::Always);
+    assert_eq!(location.precision, Precision::Approximate);
+}
+
+#[test]
+fn wrong_permissions_and_links_name_the_key() {
+    let cases = [
+        ("[permissions]\ncamra = \"x\"", "unknown field `camra`"),
+        ("[permissions]\ncamera = {}", "missing field `reason`"),
+        (
+            "[permissions]\ncamera = true",
+            "the reason to show the user",
+        ),
+        ("[permissions]\ncamera = \" \"", "NSCameraUsageDescription"),
+        (
+            "[permissions]\ncamera = { reason = \"x\", acess = \"y\" }",
+            "unknown field `acess`",
+        ),
+        (
+            "[permissions]\nlocation = { reason = \"x\", access = \"never\" }",
+            "unknown variant `never`",
+        ),
+        (
+            "[permissions]\nphotos = { reason = \"x\" }",
+            "missing field `access`",
+        ),
+        (
+            "[permissions]\nlocal-network = { reason = \"x\", services = [\"http\"] }",
+            "permissions.local-network.services",
+        ),
+        ("[background]\ntask = true", "task"),
+        ("[links]\nschemes = [\"notes://\"]", "links.schemes"),
+        ("[links]\nschemes = [\"Notes\"]", "links.schemes"),
+        ("[links]\nschemes = [\"1a\"]", "links.schemes"),
+        ("[links]\nschemes = [\"https\"]", "links.domains"),
+        ("[links]\nschemes = [\"a\", \"a\"]", "listed twice"),
+        ("[links]\ndomains = [\"https://a.com\"]", "links.domains"),
+        ("[links]\ndomains = [\"a.com/path\"]", "links.domains"),
+        ("[links]\ndomains = [\"a.*.com\"]", "links.domains"),
+        ("[links]\ndomains = [\"localhost\"]", "links.domains"),
+    ];
+    for (section, expected) in cases {
+        let message = error(&format!("[app]\nid = \"a.b\"\n{section}\n"));
+        assert!(message.contains(expected), "{section:?} gave {message:?}");
+    }
 }

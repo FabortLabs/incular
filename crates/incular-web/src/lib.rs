@@ -4,7 +4,7 @@
 //! event loop, input, renderer, accessibility and teardown paths here exactly
 //! as it does on native targets. This crate only binds windows to page
 //! canvases and reports page-level environment and lifecycle state. Native
-//! services a page cannot offer (file dialogs, global shortcuts, trays,
+//! services a page cannot offer (window-owned file dialogs, global shortcuts, trays,
 //! single-instance ownership, native popups) are reported unsupported by the
 //! shared host.
 //!
@@ -14,6 +14,8 @@
 #[cfg(target_arch = "wasm32")]
 mod announcements;
 #[cfg(target_arch = "wasm32")]
+mod background;
+#[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom_view_placement;
@@ -21,15 +23,23 @@ mod dom_view_placement;
 mod dom_views;
 #[cfg(target_arch = "wasm32")]
 mod environment;
+#[cfg(target_arch = "wasm32")]
+mod files;
 mod fonts;
 #[cfg(target_arch = "wasm32")]
 mod gpu_context;
 mod history;
 mod html_element_view;
+#[cfg(target_arch = "wasm32")]
+mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
+mod notifications;
+#[cfg(target_arch = "wasm32")]
 mod page_events;
+#[cfg(target_arch = "wasm32")]
+mod permissions;
 #[cfg(target_arch = "wasm32")]
 mod segmentation;
 #[cfg(target_arch = "wasm32")]
@@ -81,14 +91,31 @@ pub fn run_application(application: incular_runtime::Application) -> Result<(), 
 
 /// Runs an application whose first window draws into `canvas`. Later
 /// windows keep their logical size in canvases floating over the page.
+///
+/// In a service worker, which has no page, nothing is drawn: the browser
+/// started the application for its background tasks.
 pub fn run_application_in(
     application: incular_runtime::Application,
     canvas: CanvasTarget,
 ) -> Result<(), RunError> {
     #[cfg(target_arch = "wasm32")]
     {
+        if background::is_in_worker() {
+            application.install_background_work();
+            incular_platform::device::install_ui_thread(|work| work());
+            permissions::install_in_worker();
+            notifications::install_in_worker();
+            background::install_in_worker();
+            return Ok(());
+        }
         let page_owned = matches!(canvas, CanvasTarget::Element(_));
         let services = WebPlatformServices::new(resolve_canvas(canvas)?, page_owned);
+        // An app inside someone else's page leaves its address alone.
+        if !page_owned {
+            incular_widgets::internal::connect_host_history(|| {
+                std::rc::Rc::new(BrowserRouteInformationProvider::new())
+            });
+        }
         incular_desktop::run_application_with_services(application, services)?;
         Ok(())
     }
@@ -188,7 +215,7 @@ fn resolve_canvas(target: CanvasTarget) -> Result<Option<web_sys::HtmlCanvasElem
 /// is re-laid out with them.
 #[cfg(all(target_arch = "wasm32", feature = "default-font"))]
 fn register_default_font() {
-    incular_text::register_application_font(include_bytes!("../fonts/Inter.ttc"));
+    incular_text::register_application_font(incular_assets::INTER);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -216,6 +243,7 @@ impl WebPlatformServices {
         segmentation::install();
         text_input::install();
         clipboard::install();
+        files::install();
         Self {
             primary_canvas: canvas.clone(),
             page_canvas: canvas.clone().filter(|_| page_owned),
@@ -411,6 +439,26 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         media::install(dispatcher);
+    }
+
+    fn install_clipboard(&self) {
+        clipboard::install_device_clipboard();
+    }
+
+    fn install_permissions(&self) {
+        permissions::install();
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
+    }
+
+    fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
+        notifications::install();
+    }
+
+    fn install_background(&self, _id: Option<&str>) {
+        background::install();
     }
 
     fn apply_text_input_command(

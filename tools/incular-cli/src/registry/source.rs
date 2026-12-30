@@ -6,19 +6,18 @@ use super::{
     icons::{self, Icon},
     lock,
 };
+use crate::process;
 use semver::VersionReq;
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt, fs, io,
     path::{Path, PathBuf},
-    time::Duration,
 };
 use ureq::Agent;
 
 /// The registry format this version reads.
 const SCHEMA: u32 = 1;
-const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where a registry is.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -216,22 +215,11 @@ pub struct Registry {
 impl Registry {
     #[must_use]
     pub fn new(location: Location) -> Self {
+        // Not even through a redirect.
         let encrypted = matches!(&location, Location::Url(url) if url.starts_with("https://"));
-        let config = Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            // Not even through a redirect.
-            .https_only(encrypted)
-            .user_agent(concat!("cargo-incular/", env!("CARGO_PKG_VERSION")))
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    // The certificates this computer trusts, a company's too.
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .build();
         Self {
             location,
-            agent: config.into(),
+            agent: process::http_agent(encrypted),
         }
     }
 

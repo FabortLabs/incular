@@ -54,7 +54,11 @@ fn collect_rust_files(directory: &Path, repository: &Path, violations: &mut Vec<
         let mut lines = source.lines().enumerate();
         while let Some((line_number, line)) = lines.next() {
             let trimmed = line.trim_start();
-            let test_cfg = trimmed.starts_with("#[cfg(") && trimmed.contains("test");
+            // The facade's `testing` feature is an API for applications.
+            let test_cfg = trimmed.starts_with("#[cfg(")
+                && trimmed
+                    .replace("feature = \"testing\"", "")
+                    .contains("test");
             if test_cfg && external_module(&path, trimmed, lines.clone().map(|(_, line)| line)) {
                 continue;
             }

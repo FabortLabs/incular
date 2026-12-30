@@ -77,6 +77,7 @@ impl Container {
 
     /// Creates a new Container wrapping a child widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn with_child(child: impl Into<Widget>) -> Self {
         Self {
             child: Some(child.into()),
@@ -92,6 +93,7 @@ impl Container {
 
     /// Sets the child widget.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -205,6 +207,7 @@ impl Container {
 }
 
 impl From<Container> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Container) -> Self {
         Container::build_widget(value).with_container_diagnostic_identity()
     }

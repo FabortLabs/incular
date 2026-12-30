@@ -348,6 +348,7 @@ impl Image {
     image_option_setters!();
 }
 impl From<Image> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Image) -> Self {
         Widget::image(Some(value.image), value.options)
     }
@@ -389,6 +390,7 @@ impl PathView {
     }
 }
 impl From<PathView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PathView) -> Self {
         Widget::shape(value.path, value.fill, value.stroke, value.size)
     }
@@ -495,6 +497,7 @@ impl Icon {
     }
 }
 impl From<Icon> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Icon) -> Self {
         crate::Builder::new(move |context| {
             let theme = context.depend_on::<crate::IconTheme>();
@@ -757,6 +760,7 @@ impl DecoratedBox {
     }
 }
 impl From<DecoratedBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DecoratedBox) -> Self {
         if let Some(decoration) = &value.decoration
             && decoration.needs_full_painter()
@@ -1047,6 +1051,7 @@ impl Text {
     }
 }
 impl From<Text> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Text) -> Self {
         use incular_semantics::{
             SemanticRole, SemanticState, SemanticTextAttributes, StringAttribute,
@@ -1134,6 +1139,7 @@ impl From<Text> for Widget {
 /// retained widget tree. Each styled span keeps its own size, weight, family,
 /// line height and color; paragraph policy is the one `RichText` states.
 impl From<RichText> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RichText) -> Self {
         RichParagraph::new(value).into()
     }
@@ -1239,6 +1245,7 @@ impl RichParagraph {
 }
 
 impl From<RichParagraph> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RichParagraph) -> Self {
         let text = value.text;
         let config = SpanParagraphConfig {
@@ -2879,6 +2886,7 @@ impl super::RetainedState for EditableControllerMount {
 }
 
 impl From<EditableText> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: EditableText) -> Self {
         // Numeric policy is already normalized by the setters above.
         // Keep the explicitly configured type. The live window resolves
@@ -3153,6 +3161,7 @@ impl Opacity {
     }
 }
 impl From<Opacity> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Opacity) -> Self {
         let widget = match value.controller {
             Some(controller) => Widget::controlled_opacity(controller, value.child),
@@ -3190,6 +3199,7 @@ impl FadeTransition {
     }
 }
 impl From<FadeTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FadeTransition) -> Self {
         Widget::controlled_opacity(value.controller, value.child)
             .always_include_semantics(value.always_include_semantics)
@@ -3213,6 +3223,7 @@ impl SlideTransition {
     }
 }
 impl From<SlideTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SlideTransition) -> Self {
         Widget::translate(value.controller, value.child)
     }
@@ -3444,6 +3455,7 @@ impl Transform {
     }
 }
 impl From<Transform> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Transform) -> Self {
         let alignment = match value.alignment {
             Some(crate::AlignmentGeometry::Physical(pivot)) => Some(pivot),
@@ -3494,6 +3506,7 @@ impl ScaleTransition {
     }
 }
 impl From<ScaleTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ScaleTransition) -> Self {
         Widget::controlled_scale(value.controller, value.child)
             .with_transform_filter_quality(value.filter_quality)
@@ -3550,6 +3563,7 @@ impl RotationTransition {
     }
 }
 impl From<RotationTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RotationTransition) -> Self {
         // Resolve alignment against the retained child size at compositor
         // update time; a turns change therefore does not relayout or repaint
@@ -3593,6 +3607,7 @@ impl Transition {
     }
 }
 impl From<Transition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Transition) -> Self {
         let child = match value.translation {
             Some(controller) => Widget::translate(controller, value.child),
@@ -3656,6 +3671,7 @@ impl Blur {
     }
 }
 impl From<Blur> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Blur) -> Self {
         match value.controller {
             Some(controller) => Widget::controlled_blur(controller, value.child),
@@ -3737,6 +3753,7 @@ impl DropShadow {
     }
 }
 impl From<DropShadow> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DropShadow) -> Self {
         match value.controller {
             Some(controller) => Widget::controlled_drop_shadow(controller, value.child),
@@ -3800,6 +3817,7 @@ impl ColorFiltered {
     }
 }
 impl From<ColorFiltered> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ColorFiltered) -> Self {
         let filter = value
             .controller
@@ -3831,6 +3849,7 @@ impl Blend {
     }
 }
 impl From<Blend> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Blend) -> Self {
         Widget::blend(value.mode, value.child)
     }
@@ -3889,6 +3908,7 @@ impl Effects {
     }
 }
 impl From<Effects> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Effects) -> Self {
         value.build()
     }
