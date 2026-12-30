@@ -33,6 +33,8 @@ FIND = """
 })()
 """
 
+WEBGL = 'Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined });'
+
 SHOWN = """
 registration.getNotifications().then(all => all.map(({ title, body, tag, actions }) =>
   ({ title, body, tag, actions: actions.map(({ action }) => action) })))
@@ -48,25 +50,41 @@ TEA = [{"title": "Tea is ready", "body": "It has steeped for 4 minutes.", "tag":
         "actions": ["longer"]}]
 
 
-def wait(what, look):
+def wait(what, look, page=None):
     deadline = time.time() + 20
     while time.time() < deadline:
         result = look()
         if result:
             return result
         time.sleep(0.2)
+    if page:
+        page.describe()
     sys.exit(f"timed out: {what}")
 
 
 class Page:
     def __init__(self, chrome, url):
         self.chrome = chrome
-        self.target = chrome.call("Target.createTarget", {"url": url})["targetId"]
+        self.target = chrome.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.session = attach(chrome, self.target)
+        chrome.call("Runtime.enable", session=self.session)
+        chrome.call("Page.enable", session=self.session)
+        # Like web-smoke.py on CI: the runners' software WebGPU fails.
+        chrome.call("Page.addScriptToEvaluateOnNewDocument", {"source": WEBGL}, session=self.session)
+        chrome.call("Page.navigate", {"url": url}, session=self.session)
 
     def find(self, text):
         return wait(f"the page does not show {text!r}",
-                    lambda: evaluate(self.chrome, self.session, FIND % json.dumps(text)))
+                    lambda: evaluate(self.chrome, self.session, FIND % json.dumps(text)), self)
+
+    def describe(self):
+        print("The page says:", evaluate(self.chrome, self.session, "document.body.innerText"))
+        for event in self.chrome.events:
+            params = event.get("params", {})
+            if event.get("method") == "Runtime.consoleAPICalled":
+                print("Console:", *[part.get("value", part.get("description")) for part in params["args"]])
+            elif event.get("method") == "Runtime.exceptionThrown":
+                print("Exception:", json.dumps(params["exceptionDetails"])[:1000])
 
     def click(self, text):
         place = {**self.find(text), "button": "left", "clickCount": 1}
@@ -100,12 +118,13 @@ def worker(chrome):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("page", help="directory that web-smoke.py built the example to")
+    parser.add_argument("--headed", action="store_true", help="show the browser window")
     parser.add_argument("--browser", help="path to Chrome, Chromium or Edge")
     args = parser.parse_args()
 
     server, port = web_smoke.serve(Path(args.page))
     url = f"http://127.0.0.1:{port}/index.html"
-    with web_smoke.Chrome(args.browser or web_smoke.find_browser(), headed=False, software=True) as chrome:
+    with web_smoke.Chrome(args.browser or web_smoke.find_browser(), headed=args.headed, software=True) as chrome:
         chrome.call("Browser.grantPermissions",
                     {"origin": f"http://127.0.0.1:{port}", "permissions": ["notifications"]})
         page = Page(chrome, url)
@@ -114,7 +133,7 @@ def main():
         page.click("Show")
         background = worker(chrome)
         shown = lambda: evaluate(chrome, background, SHOWN)
-        wait("the notification does not show", shown)
+        wait("the notification does not show", shown, page)
         if shown() != TEA:
             sys.exit(f"shown: {shown()}")
         evaluate(chrome, background, CLICK % '"longer"')

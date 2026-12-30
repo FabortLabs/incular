@@ -112,8 +112,18 @@ define_class!(
             });
             // The links that started the app, or that UIKit connects a scene
             // for. No other callback brings them.
-            links::follow(&options.URLContexts());
-            for activity in options.userActivities() {
+            // UIKit returns nil when there are none, though it declares neither
+            // as nullable, and the methods of `objc2` panic then.
+            // SAFETY: takes no arguments and returns a set or nil.
+            let urls: Option<Retained<NSSet<UIOpenURLContext>>> =
+                unsafe { msg_send![options, URLContexts] };
+            // SAFETY: as above.
+            let activities: Option<Retained<NSSet<NSUserActivity>>> =
+                unsafe { msg_send![options, userActivities] };
+            if let Some(urls) = urls {
+                links::follow(&urls);
+            }
+            for activity in activities.into_iter().flatten() {
                 links::follow_activity(&activity);
             }
             let window = UIWindow::initWithWindowScene(mtm.alloc(), scene);
