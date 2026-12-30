@@ -15,6 +15,9 @@ use std::{
 /// The Incular release this tool belongs to, which new apps depend on.
 const INCULAR_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The last published version whose facade has no `testing` feature.
+const WITHOUT_TESTING: &str = "0.1.6";
+
 /// What to create.
 #[derive(Clone, Debug)]
 pub struct NewApp {
@@ -100,6 +103,17 @@ impl NewApp {
             source = format!("path = {}", toml_string(&process::portable(&facade)));
             patches = checkout_patches(checkout)?;
         }
+        let tests = format!(
+            "[dev-dependencies]\nincular = {{ {source}, default-features = false, features = \
+             [\"testing\"] }}"
+        );
+        let tests = if self.incular_path.is_none() && INCULAR_VERSION == WITHOUT_TESTING {
+            // Cargo refuses a feature that the published crate does not have.
+            let tests = tests.replace('\n', "\n# ");
+            format!(" They need a release after {WITHOUT_TESTING}.\n# {tests}")
+        } else {
+            format!("\n{tests}")
+        };
         let package = &self.package;
         Ok(format!(
             r#"[package]
@@ -110,9 +124,7 @@ edition = "2024"
 [dependencies]
 incular = {{ {source}, {features} }}
 
-# `TestApp` and picture tests.
-[dev-dependencies]
-incular = {{ {source}, default-features = false, features = ["testing"] }}
+# `TestApp` and picture tests.{tests}
 
 [features]
 default = ["desktop"]

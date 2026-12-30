@@ -1296,6 +1296,15 @@ pub fn take_missing_characters() -> Vec<char> {
     MISSING_CHARACTERS.with_borrow_mut(|missing| std::mem::take(&mut missing.pending))
 }
 
+/// Lets this thread's layouts report every missing character anew, for a test
+/// that runs several applications after each other.
+pub fn forget_missing_characters() {
+    MISSING_CHARACTERS.with_borrow_mut(|missing| {
+        missing.reported.clear();
+        missing.pending.clear();
+    });
+}
+
 fn note_missing_characters(text: &str) {
     let listener = MISSING_CHARACTERS.with_borrow_mut(|missing| {
         let before = missing.pending.len();

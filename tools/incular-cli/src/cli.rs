@@ -312,7 +312,8 @@ pub struct TestArgs {
     /// Cargo features.
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     pub features: Vec<String>,
-    /// Optimized build.
+    /// Optimized build. Apps in it always follow the platform of this
+    /// computer, so pictures of another do not match.
     #[arg(short, long)]
     pub release: bool,
     #[command(flatten)]

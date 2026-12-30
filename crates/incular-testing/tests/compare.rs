@@ -51,7 +51,7 @@ fn a_shade_people_can_see_does_not_match() {
 #[test]
 fn an_edge_may_cover_a_little_more_of_its_pixels_but_not_move() {
     let tolerance = Tolerance::default();
-    assert!(tolerance.compare(&boxed(20, 0.5), &boxed(20, 0.75)).matches);
+    assert!(tolerance.compare(&boxed(20, 0.5), &boxed(20, 0.57)).matches);
     let moved = tolerance.compare(&boxed(20, 1.), &boxed(21, 1.));
     assert_eq!(moved.changed_pixels, 20);
     assert_eq!(
@@ -68,6 +68,18 @@ fn a_thin_line_that_vanished_does_not_match() {
     let line = paint(|_, y| if y == 20 { [160; 3] } else { [255; 3] });
     let blank = paint(|_, _| [255; 3]);
     assert!(!Tolerance::default().compare(&line, &blank).matches);
+}
+
+#[test]
+fn a_thin_line_of_another_color_does_not_match() {
+    let border = |color: [u8; 3]| paint(move |_, y| if y == 20 { color } else { [255; 3] });
+    let tolerance = Tolerance::default();
+    for (before, after) in [
+        ([24, 26, 31], [90, 90, 90]),
+        ([43, 98, 227], [110, 60, 200]),
+    ] {
+        assert!(!tolerance.compare(&border(before), &border(after)).matches);
+    }
 }
 
 #[test]

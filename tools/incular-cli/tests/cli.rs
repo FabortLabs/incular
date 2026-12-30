@@ -430,11 +430,17 @@ fn test_lists_the_pictures_to_look_at() {
         path("new.png"),
     );
     let mut pictures = Pictures::parse(&log);
-    pictures.find_unused().unwrap();
+    std::fs::create_dir(directory.path().join("gone")).unwrap();
+    std::fs::write(directory.path().join("gone/card.png"), []).unwrap();
+    pictures.find_unused(directory.path()).unwrap();
     assert_eq!(
         pictures.summary(directory.path()),
-        "\nchanged  card.png\n         see card.diff.png\nadded    new.png\nunused   old.png\n\
+        "\nchanged  card.png\n         see card.diff.png\nadded    new.png\nunused   gone/card.png\nunused   old.png\n\
          1 of 3 pictures matched; 1 saved\nAccept the changes with `cargo incular test --update`\n"
     );
-    assert_eq!(Pictures::parse("").summary(directory.path()), "");
+    // Also when the last test with a picture is gone.
+    let mut none = Pictures::parse("");
+    assert_eq!(none.summary(directory.path()), "");
+    none.find_unused(&directory.path().join("gone")).unwrap();
+    assert!(none.summary(directory.path()).contains("unused   gone"));
 }

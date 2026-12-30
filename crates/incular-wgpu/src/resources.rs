@@ -1493,7 +1493,7 @@ impl SharedGpuContext {
     }
 
     /// A GPU context for offscreen recording without a native display surface,
-    /// on the system's software renderer if it is preferred and there is one.
+    /// on the system's software renderer if it is preferred.
     #[cfg(not(incular_d3d11))]
     pub(crate) async fn new_headless(prefer_software: bool) -> Result<Self, RendererError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
@@ -1507,8 +1507,9 @@ impl SharedGpuContext {
             ..Default::default()
         };
         let mut adapter = instance.request_adapter(&options).await;
-        if prefer_software && adapter.is_err() {
-            // Apple's systems have no software renderer.
+        // Apple's systems have no software renderer. Elsewhere its absence is
+        // an error, because the GPU would draw something else unnoticed.
+        if cfg!(target_vendor = "apple") && prefer_software && adapter.is_err() {
             adapter = instance
                 .request_adapter(&wgpu::RequestAdapterOptions {
                     force_fallback_adapter: false,

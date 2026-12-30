@@ -1,14 +1,25 @@
 use incular_config::{Brightness, TargetPlatform};
 use incular_controls::PrimaryButton;
 use incular_core::{
-    Code, Color,
-    time::{self, Duration},
+    Code, Color, Offset, PointerDeviceKind,
+    time::{self, Duration, Instant},
 };
+use incular_material::CircularProgressIndicator;
 use incular_runtime::{BuildContext, Signal};
 use incular_testing::{PictureCheck, TestApp};
 use incular_text::TextEditingController;
-use incular_widgets::{AnimatedOpacity, ColoredBox, Column, EditableText, SizedBox, Text, Widget};
-use std::{cell::Cell, panic::AssertUnwindSafe, rc::Rc};
+use incular_widgets::{
+    AnimatedOpacity, ColoredBox, Column, EditableText, Image, Listener, SizedBox, Text, Widget,
+};
+use std::{
+    cell::Cell,
+    panic::AssertUnwindSafe,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 fn message(run: impl FnOnce()) -> String {
     let panic = std::panic::catch_unwind(AssertUnwindSafe(run)).expect_err("this must panic");
@@ -73,9 +84,7 @@ fn time_passes_only_when_the_test_says_so() {
     let alpha = |app: &mut TestApp| app.picture().pixels().pixels()[3];
     assert_eq!(alpha(&mut app), 0);
     shown.set(true);
-    let start = time::now();
     app.advance(Duration::from_millis(200));
-    assert!(time::now().duration_since(start) >= Duration::from_millis(200));
     let halfway = alpha(&mut app);
     assert!((20..235).contains(&halfway), "{halfway}");
     std::thread::sleep(Duration::from_millis(30));
@@ -106,9 +115,7 @@ fn the_app_sees_the_settings_of_the_test() {
     .dark();
     app.settle();
     assert_eq!(seen.get(), (Brightness::Dark, TargetPlatform::Android));
-    let before = TargetPlatform::debug_default_override();
-    drop(app);
-    assert_eq!(before, Some(TargetPlatform::Android));
+    // Only the app does.
     assert_eq!(TargetPlatform::debug_default_override(), None);
 }
 
@@ -165,4 +172,160 @@ fn shown_file(message: &str) -> std::path::PathBuf {
     let (_, rest) = message.split_once("look at: ").expect("a file to look at");
     let end = rest.find(".png").expect("a picture") + ".png".len();
     rest[..end].into()
+}
+
+/// As tall as a signal says.
+fn bar(height: &Signal<f32>) -> impl FnMut(&mut BuildContext) -> Widget + 'static {
+    let height = height.clone();
+    move |_| SizedBox::new().width(10.).height(height.get()).into()
+}
+
+fn picture_size(app: &mut TestApp) -> (u32, u32) {
+    let picture = app.picture();
+    (picture.pixels().width(), picture.pixels().height())
+}
+
+#[test]
+fn an_app_without_a_size_grows_with_its_content() {
+    let height = Signal::new(0.);
+    let mut app = TestApp::new(bar(&height));
+    let empty = message(|| drop(app.picture()));
+    assert!(empty.contains(".size("), "{empty}");
+    height.set(20.);
+    assert_eq!(picture_size(&mut app), (10, 20));
+    // Also while the test holds the time.
+    app.advance(Duration::from_millis(100));
+    height.set(30.);
+    assert_eq!(picture_size(&mut app), (10, 30));
+}
+
+#[test]
+fn an_image_file_loads_before_the_app_is_measured() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("image.png");
+    let image = include_bytes!("pictures/halfway.png");
+    std::fs::write(&path, image).unwrap();
+    // The size in the file's header.
+    let side = |at: usize| u32::from_be_bytes(image[at..at + 4].try_into().unwrap());
+    let mut app = TestApp::new(move |_| Image::file(&path).into());
+    assert_eq!(picture_size(&mut app), (side(16), side(20)));
+}
+
+#[test]
+fn a_task_that_never_ends_does_not_hold_the_test() {
+    let ticks = Arc::new(AtomicU32::new(0));
+    let state = ticks.clone();
+    let mut app = TestApp::new(move |cx: &mut BuildContext| {
+        let (ui, ticks) = (cx.dispatcher(), state.clone());
+        cx.spawn(async move {
+            loop {
+                incular_runtime::sleep(Duration::from_millis(100)).await;
+                let ticks = ticks.clone();
+                _ = ui.dispatch(move |_| _ = ticks.fetch_add(1, Ordering::Relaxed));
+            }
+        });
+        Text::new("Clock").into()
+    });
+    let started = Instant::now();
+    app.settle();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(ticks.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn a_spinner_waits_for_the_work_and_stays_at_its_angle() {
+    let loaded = Signal::new(false);
+    let state = loaded.clone();
+    let mut app = TestApp::new(move |cx: &mut BuildContext| {
+        if state.get() {
+            return Text::new("Loaded").into();
+        }
+        let state = state.clone();
+        cx.spawn_blocking(
+            || std::thread::sleep(Duration::from_millis(700)),
+            move |_, _| _ = state.set(true),
+        );
+        CircularProgressIndicator::new().into()
+    })
+    .size(80., 80.);
+    assert!(app.shows("Loaded"));
+
+    let mut app = TestApp::new(|_| CircularProgressIndicator::new().into()).size(60., 60.);
+    let first = app.picture();
+    assert!(!app.shows("Anything"));
+    assert_eq!(app.picture().pixels(), first.pixels());
+}
+
+#[test]
+fn apps_do_not_change_each_other() {
+    let page = |seen: &Rc<Cell<Option<TargetPlatform>>>| {
+        let seen = seen.clone();
+        move |_: &mut BuildContext| {
+            seen.set(Some(TargetPlatform::current()));
+            Text::new("漢").into()
+        }
+    };
+    let (first, second) = (Rc::default(), Rc::default());
+    let mut phone = TestApp::new(page(&first)).platform(TargetPlatform::Android);
+    let mut mac = TestApp::new(page(&second)).platform(TargetPlatform::MacOs);
+    let before = time::now();
+    phone.advance(Duration::from_secs(60));
+    assert!(time::now().duration_since(before) < Duration::from_secs(60));
+    // Each misses the font on its own, though neither was dropped.
+    assert!(message(|| drop(phone.picture())).contains('漢'));
+    drop(phone);
+    assert!(message(|| drop(mac.picture())).contains('漢'));
+    assert_eq!(first.get(), Some(TargetPlatform::Android));
+    assert_eq!(second.get(), Some(TargetPlatform::MacOs));
+}
+
+#[test]
+fn a_character_that_left_the_screen_is_forgiven() {
+    let text = Signal::new("漢");
+    let state = text.clone();
+    let mut app = TestApp::new(move |_| Text::new(state.get()).into());
+    app.settle();
+    text.set("Han");
+    app.picture();
+}
+
+#[test]
+fn a_tap_on_a_phone_is_a_finger() {
+    for (platform, kind) in [
+        (TargetPlatform::Android, PointerDeviceKind::Touch),
+        (TargetPlatform::Linux, PointerDeviceKind::Mouse),
+    ] {
+        let seen = Rc::new(Cell::new(None));
+        let report = seen.clone();
+        let mut app = TestApp::new(move |_| {
+            let report = report.clone();
+            Listener::new(ColoredBox::new(Color::WHITE, SizedBox::new()))
+                .on_pointer_down(move |event| report.set(Some(event.kind)))
+                .into()
+        })
+        .size(40., 40.)
+        .platform(platform);
+        app.tap_at(Offset::new(20., 20.));
+        assert_eq!(seen.get(), Some(kind));
+    }
+}
+
+#[test]
+fn a_damaged_picture_is_an_error_that_shows_the_new_one() {
+    if std::env::var_os("INCULAR_UPDATE_PICTURES").is_some_and(|value| value != "0") {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let check = PictureCheck::new("box").directory(directory.path());
+    let app = || TestApp::new(|_| SizedBox::new().width(4.).height(4.).into());
+    std::fs::write(directory.path().join("box.png"), b"<<<<<<< HEAD").unwrap();
+    let damaged = message(|| check.check(app()));
+    assert!(damaged.contains("--update"), "{damaged}");
+    assert!(shown_file(&damaged).is_file());
+    std::fs::write(
+        directory.path().join("box.png"),
+        b"version https://git-lfs.github.com/spec/v1",
+    )
+    .unwrap();
+    assert!(message(|| check.check(app())).contains("git lfs pull"));
 }

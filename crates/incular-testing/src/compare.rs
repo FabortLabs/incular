@@ -37,7 +37,8 @@ impl Default for Tolerance {
     fn default() -> Self {
         Self {
             color: 0.02,
-            edge: 0.35,
+            // More would hide a new color of small text, which is all edge.
+            edge: 0.1,
             pixels: 0.,
         }
     }

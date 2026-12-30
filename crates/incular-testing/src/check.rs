@@ -9,6 +9,7 @@ use incular_core::Rect;
 use std::{
     fmt::Write as _,
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -73,7 +74,7 @@ impl PictureCheck {
         );
         Self {
             name: name.to_owned(),
-            directory: PathBuf::from("tests/pictures"),
+            directory: PathBuf::from(files::PICTURES),
             tolerance: Tolerance::default(),
         }
     }
@@ -102,14 +103,33 @@ impl PictureCheck {
         let actual = subject.picture();
         let file = format!("{}.png", self.name);
         let saved = files::package_dir().join(&self.directory).join(&file);
-        let new = files::output_dir().join(format!("{}.new.png", self.name));
-        let diff = files::output_dir().join(format!("{}.diff.png", self.name));
+        let output = files::output_dir(&self.directory);
+        let new = output.join(format!("{}.new.png", self.name));
+        let diff = output.join(format!("{}.diff.png", self.name));
         // What an earlier run left there no longer holds.
         for path in [&new, &diff] {
             let _ = fs::remove_file(path);
         }
-        let expected = files::read(&saved)
-            .unwrap_or_else(|error| panic!("cannot read {}: {error}", files::shown(&saved)));
+        let updates = files::updates_pictures();
+        let expected = match files::read(&saved) {
+            Ok(expected) => expected,
+            // A new picture replaces a damaged one.
+            Err(error) if updates && error.kind() == ErrorKind::InvalidData => {
+                save(&saved, &actual);
+                files::report(Outcome::Updated, &saved, None);
+                return;
+            }
+            Err(error) => {
+                save(&new, &actual);
+                files::report(Outcome::Failed, &saved, Some(&new));
+                panic!(
+                    "cannot read {}: {error}\n  look at: {}\n  accept:  cargo incular test \
+                     --update",
+                    files::shown(&saved),
+                    new.display()
+                );
+            }
+        };
         let found = expected
             .as_ref()
             .map(|expected| self.tolerance.compare(expected, &actual.pixels));
@@ -117,7 +137,7 @@ impl PictureCheck {
             files::report(Outcome::Matched, &saved, None);
             return;
         }
-        if files::updates_pictures() {
+        if updates {
             save(&saved, &actual);
             let outcome = match expected {
                 Some(_) => Outcome::Updated,

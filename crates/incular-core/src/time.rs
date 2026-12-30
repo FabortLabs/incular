@@ -38,8 +38,13 @@ impl ManualClock {
     /// Stops this thread's clock at the time it shows.
     #[must_use = "the clock runs again when this is dropped"]
     pub fn start() -> Self {
-        let previous = MANUAL_TIME.get();
-        MANUAL_TIME.set(Some(now()));
+        Self::at(now())
+    }
+
+    /// Stops this thread's clock at `time`.
+    #[must_use = "the clock runs again when this is dropped"]
+    pub fn at(time: Instant) -> Self {
+        let previous = MANUAL_TIME.replace(Some(time));
         Self {
             previous,
             _thread: PhantomData,

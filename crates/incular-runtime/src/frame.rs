@@ -3259,6 +3259,13 @@ impl Runtime {
         self.frame_requested = true;
         Ok(())
     }
+    /// Whether state changed that the last frame does not show yet. Unlike
+    /// [`Self::frame_requested`] this leaves out animations that only go on.
+    #[must_use]
+    pub fn has_unshown_changes(&self) -> bool {
+        self.reactive.borrow().has_work() || self.tree.has_dirty_dependencies()
+    }
+
     #[must_use]
     pub fn frame_requested(&self) -> bool {
         if self.warm_up_frame.is_some() {

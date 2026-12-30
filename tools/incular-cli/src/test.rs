@@ -43,7 +43,7 @@ pub fn run(args: &TestArgs) -> Result<()> {
     let mut pictures = Pictures::parse(&lines);
     // Only a complete run has compared every picture.
     if status.success() && args.filter.is_none() && args.args.is_empty() {
-        pictures.find_unused()?;
+        pictures.find_unused(&package.dir.join("tests/pictures"))?;
     }
     let base = std::env::current_dir().unwrap_or_default();
     print!("{}", pictures.summary(&base));
@@ -98,25 +98,23 @@ impl Pictures {
         pictures
     }
 
-    /// Finds pictures beside the checked ones that no test compared.
-    pub fn find_unused(&mut self) -> Result<()> {
+    /// Finds pictures that no test compared: all below `usual`, where a package
+    /// keeps them, and those beside a checked one.
+    pub fn find_unused(&mut self, usual: &Path) -> Result<()> {
+        let mut found = BTreeSet::new();
+        if usual.is_dir() {
+            pictures_in(usual, true, &mut found)?;
+        }
         let directories: BTreeSet<&Path> = self
             .checked
             .keys()
             .filter_map(|path| path.parent())
             .collect();
         for directory in directories {
-            let entries = std::fs::read_dir(directory)
-                .with_context(|| format!("cannot read {}", directory.display()))?;
-            for entry in entries {
-                let path = entry?.path();
-                if path.extension().is_some_and(|extension| extension == "png")
-                    && !self.checked.contains_key(&path)
-                {
-                    self.unused.insert(path);
-                }
-            }
+            pictures_in(directory, false, &mut found)?;
         }
+        found.retain(|path| !self.checked.contains_key(path));
+        self.unused = found;
         Ok(())
     }
 
@@ -126,7 +124,7 @@ impl Pictures {
     pub fn summary(&self, base: &Path) -> String {
         use fmt::Write as _;
 
-        if self.checked.is_empty() {
+        if self.checked.is_empty() && self.unused.is_empty() {
             return String::new();
         }
         let shown = |path: &Path| {
@@ -173,4 +171,21 @@ impl Pictures {
         }
         text
     }
+}
+
+fn pictures_in(directory: &Path, recursive: bool, found: &mut BTreeSet<PathBuf>) -> Result<()> {
+    let entries = std::fs::read_dir(directory)
+        .with_context(|| format!("cannot read {}", directory.display()))?;
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if recursive {
+                pictures_in(&path, true, found)?;
+            }
+        } else if path.extension().is_some_and(|extension| extension == "png") {
+            found.insert(path);
+        }
+    }
+    Ok(())
 }

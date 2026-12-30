@@ -4,8 +4,11 @@ use incular_runtime::Screenshot;
 use std::{
     fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
+
+/// Where a package keeps its pictures.
+pub(crate) const PICTURES: &str = "tests/pictures";
 
 /// Set by `cargo incular test --update`, or by hand to any value but `0`.
 const UPDATE: &str = "INCULAR_UPDATE_PICTURES";
@@ -22,8 +25,9 @@ pub(crate) fn package_dir() -> PathBuf {
 }
 
 /// Where the pictures of failed checks go: `incular/pictures/<package>` in
-/// the target directory, which the test's own executable is in.
-pub(crate) fn output_dir() -> PathBuf {
+/// the target directory, which the test's own executable is in, and the names
+/// of `pictures` in it, unless those are the usual ones.
+pub(crate) fn output_dir(pictures: &Path) -> PathBuf {
     let package = package_dir();
     let target = std::env::current_exe()
         .ok()
@@ -35,7 +39,14 @@ pub(crate) fn output_dir() -> PathBuf {
         })
         .unwrap_or_else(|| package.join("target"));
     let name = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| "tests".into());
-    target.join("incular").join("pictures").join(name)
+    let mut output = target.join("incular").join("pictures").join(name);
+    if pictures != Path::new(PICTURES) {
+        output.extend(pictures.components().filter_map(|part| match part {
+            Component::Normal(part) => Some(part),
+            _ => None,
+        }));
+    }
+    output
 }
 
 /// `path` as a person at the top of the package would write it.
@@ -58,14 +69,21 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<Screenshot>> {
 
 fn decode(bytes: &[u8]) -> io::Result<Screenshot> {
     let invalid = |error: String| io::Error::new(io::ErrorKind::InvalidData, error);
+    if bytes.starts_with(b"version https://git-lfs") {
+        // Not the picture's fault, so `--update` must not replace it.
+        return Err(io::Error::other(
+            "Git LFS has not fetched it; run `git lfs pull`",
+        ));
+    }
+    let broken = |error: png::DecodingError| invalid(error.to_string());
     let mut decoder = png::Decoder::new(io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info()?;
+    let mut reader = decoder.read_info().map_err(broken)?;
     let size = reader
         .output_buffer_size()
         .ok_or_else(|| invalid("the picture is too large".into()))?;
     let mut pixels = vec![0; size];
-    let frame = reader.next_frame(&mut pixels)?;
+    let frame = reader.next_frame(&mut pixels).map_err(broken)?;
     pixels.truncate(frame.buffer_size());
     let rgba8 = match frame.color_type {
         png::ColorType::Rgba => pixels,
