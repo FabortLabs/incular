@@ -36,7 +36,10 @@ pub mod desktop;
 pub mod devices;
 pub mod doctor;
 pub mod ios;
+pub mod links;
 pub mod new;
+pub mod permissions;
+pub mod plist;
 pub mod process;
 pub mod project;
 pub mod registry;
@@ -122,15 +125,7 @@ fn build(args: &BuildArgs) -> Result<()> {
     let profile = args.app.profile();
     let features = args.app.features.as_deref();
     let built = match args.platform {
-        Platform::Desktop => {
-            let files = assets::collect(&project)?;
-            let executable = desktop::build(&project, profile, features)?;
-            if files.is_empty() {
-                executable
-            } else {
-                desktop::bundle(&project, &files, &executable)?
-            }
-        }
+        Platform::Desktop => desktop::build(&project, profile, features)?,
         Platform::Android => {
             let abis = if args.abi.is_empty() {
                 &project.config.android.abis
@@ -227,6 +222,11 @@ fn info(args: &InfoArgs) -> Result<()> {
         }
     };
     let abis: Vec<&str> = config.android.abis.iter().map(|abi| abi.name()).collect();
+    let schemes = config.links.schemes.iter();
+    let links: Vec<String> = schemes
+        .map(|scheme| format!("{scheme}:"))
+        .chain(config.links.domains.iter().cloned())
+        .collect();
     let rows = [
         (
             "Package",
@@ -246,6 +246,8 @@ fn info(args: &InfoArgs) -> Result<()> {
         ("Mobile features", config.mobile_features.join(", ")),
         ("Files", assets::summary(&assets::collect(&project)?)),
         ("Hot reload", hot_reload),
+        ("Permissions", list_or_none(&config.permissions.names())),
+        ("Links", list_or_none(&links)),
         (
             "Android",
             format!(
@@ -264,6 +266,15 @@ fn info(args: &InfoArgs) -> Result<()> {
         println!("{label:>15}  {value}");
     }
     Ok(())
+}
+
+/// `items` with commas, or `none`.
+fn list_or_none<T: std::borrow::Borrow<str>>(items: &[T]) -> String {
+    if items.is_empty() {
+        "none".to_owned()
+    } else {
+        items.join(", ")
+    }
 }
 
 fn clean(args: &CleanArgs) -> Result<()> {

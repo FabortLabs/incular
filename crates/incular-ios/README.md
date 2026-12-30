@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver, Full Keyboard Access and embedded native views run on iOS 16+. Permissions follow the mobile spec phases. |
+| Support | Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver, Full Keyboard Access and embedded native views run on iOS 16+. Runtime permissions work for camera, microphone, location and notifications. |
 
 iOS platform integration for Incular.
 
@@ -41,5 +41,8 @@ iOS platform integration for Incular.
   touches back until Incular's gestures have decided.
 - The `media` feature plays videos and sounds with `AVPlayer`
   (`incular_host::install_media_player`, shared with macOS).
+- The `permission-*` features answer `incular::permissions`
+  (`incular_host::install_permissions`, shared with macOS). A permission without
+  its feature or its text in `Info.plist` answers `NotDeclared`.
 
 See `system-design/MOBILE.md` for the full design.

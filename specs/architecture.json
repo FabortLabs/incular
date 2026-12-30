@@ -325,7 +325,7 @@
       "name": "incular-android",
       "default_api_class": "backend",
       "owner": "Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.",
-      "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Permissions follow the mobile spec phases.",
+      "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Runtime permissions work for camera, microphone, location and notifications.",
       "allowed_dependencies": [
         "incular-accessibility",
         "incular-assets",
@@ -487,7 +487,7 @@
       "name": "incular-ios",
       "default_api_class": "backend",
       "owner": "iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter.",
-      "support": "Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver, Full Keyboard Access and embedded native views run on iOS 16+. Permissions follow the mobile spec phases.",
+      "support": "Partial; surfaces, touch, safe areas, lifecycle, text input, system settings and bars, VoiceOver, Full Keyboard Access and embedded native views run on iOS 16+. Runtime permissions work for camera, microphone, location and notifications.",
       "allowed_dependencies": [
         "incular-accessibility",
         "incular-config",

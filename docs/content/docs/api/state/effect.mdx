@@ -10,7 +10,7 @@ run for the reactive phase.
 | Method | Effect |
 | --- | --- |
 | `new(callback)` | Create with side-effect closure |
-| `mount()` | Bind to current builder; idempotent |
+| `mount()` | Bind to current builder, root or nested; idempotent |
 | `is_mounted()` | Mount state query |
 | `dispose()` | Unmount and release |
 
@@ -45,6 +45,9 @@ fn main() {
     incular::run(app).expect("run application");
 }
 ```
+
+Mount an effect in the root builder or in any builder nested below it. It ends
+when the last builder that mounted it leaves the tree.
 
 Use effects for logging, persistence triggers, and subscriptions — never for
 rendering. Writes to [`Signal`](/docs/api/state/signal)s from inside the
