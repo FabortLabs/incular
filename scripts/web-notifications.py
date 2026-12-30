@@ -40,6 +40,11 @@ registration.getNotifications().then(all => all.map(({ title, body, tag, actions
   ({ title, body, tag, actions: actions.map(({ action }) => action) })))
 """
 
+WAITING = """
+caches.keys().then(names => Promise.all(names.map(async name =>
+  [name, (await (await caches.open(name)).keys()).length]))).then(JSON.stringify)
+"""
+
 CLICK = """
 registration.getNotifications({ tag: "tea" }).then(([notification]) => {
   dispatchEvent(new NotificationEvent("notificationclick", { notification, action: %s }));
@@ -79,6 +84,7 @@ class Page:
 
     def describe(self):
         print("The page says:", evaluate(self.chrome, self.session, "document.body.innerText"))
+        print("Responses that wait:", evaluate(self.chrome, self.session, WAITING))
         for event in self.chrome.events:
             params = event.get("params", {})
             if event.get("method") == "Runtime.consoleAPICalled":

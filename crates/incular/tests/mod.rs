@@ -192,8 +192,12 @@ mod material_menu;
 mod material_stress;
 #[path = "material_surface.rs"]
 mod material_surface;
+#[path = "preferences.rs"]
+mod preferences;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "query.rs"]
+mod query;
 #[path = "reconciliation_allocations.rs"]
 mod reconciliation_allocations;
 #[path = "semantics_geometry_frames.rs"]
@@ -202,6 +206,8 @@ mod semantics_geometry_frames;
 mod semantics_incremental_consistency;
 #[path = "shared_routes.rs"]
 mod shared_routes;
+#[path = "store.rs"]
+mod store;
 #[path = "test_placement.rs"]
 mod test_placement;
 #[path = "text_field_allocations.rs"]

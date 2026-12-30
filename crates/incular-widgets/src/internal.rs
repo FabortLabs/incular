@@ -148,7 +148,8 @@ pub use crate::tree::{
     RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics, SlideTransition,
     SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot, TextFieldSpec,
     TextInputActionHint, TextInputTypeHint, Transform, Transition, TranslationController,
-    TreeError, Widget, WidgetTree, image_fit_rects, image_repeat_destinations, render_kind,
+    TreeError, Widget, WidgetTree, building_element, image_fit_rects, image_repeat_destinations,
+    render_kind,
 };
 pub use crate::tree::{
     DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,

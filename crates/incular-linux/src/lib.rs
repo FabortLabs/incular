@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 mod application_shell;
 #[cfg(target_os = "linux")]
+mod clipboard;
+#[cfg(target_os = "linux")]
 mod environment;
 #[cfg(target_os = "linux")]
 mod links;
@@ -54,6 +56,10 @@ impl Default for LinuxDesktopPlatformServices {
 impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
+    }
+
+    fn install_clipboard(&self) {
+        clipboard::install();
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {

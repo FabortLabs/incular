@@ -34,8 +34,10 @@ mod focus_keys;
 mod frame;
 mod global_shortcuts;
 mod image_playback;
+mod preferences;
 mod profile_overlay;
 mod profiling;
+mod query;
 mod raw_keyboard;
 mod reactive;
 mod render_debug;
@@ -53,8 +55,10 @@ mod semantics_inspection;
 mod semantics_publication;
 mod service_extensions;
 mod simulation;
+mod store;
 mod system_assets;
 mod ui_cache;
+pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
 pub use ui_cache::UiCacheUsage;
 mod tasks;
@@ -149,12 +153,14 @@ pub use incular_widgets::MouseCursor;
 pub use incular_widgets::RawKeyboardListenerError;
 pub use incular_widgets::internal::PointerHitTest;
 pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
+pub use preferences::{Preferences, PreferencesError};
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,
     FrameTimings, FrameWork, GpuResourceSummary, GpuSample, PerformanceHub, PerformanceProfiler,
     PerformanceSnapshot, ProfilerMode, RenderFrameMetrics, SchedulerCounters, TextCacheSnapshot,
     WidgetWorkSnapshot, WindowPerformance,
 };
+pub use query::{Query, QueryCache, QueryError, QueryHandle, QueryPages, QueryState};
 pub use raw_keyboard::{LegacyRawKeyboardError, LegacyRawKeyboardState, RawKeyboardSubscription};
 pub use reactive::{
     Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, MemoCycleError,
@@ -190,8 +196,8 @@ pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
 pub use tasks::{
-    AsyncState, AsyncValue, RuntimeDiagnostics, RuntimeSpawner, RuntimeWake, Task, TaskFailure,
-    TaskHandle, TaskScope, UiDispatcher,
+    AsyncState, AsyncValue, MaybeSend, MaybeSync, RuntimeDiagnostics, RuntimeSpawner, RuntimeWake,
+    Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher,
 };
 pub use text_shortcuts::TextShortcutPlatform;
 pub use timing_callbacks::{
@@ -216,8 +222,8 @@ pub use window_state::{ApplicationDiagnostics, WindowDiagnostics};
 // Compatibility imports for the existing implementation submodules. These
 // remain private to the facade while preserving their original super:: paths.
 pub(crate) use environment::{
-    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, ReactiveNode, ReactiveNodeId,
-    ReactiveQueue, ReactiveRootId, TrackedDependency,
+    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, OwnerElements, ReactiveNode,
+    ReactiveNodeId, ReactiveQueue, ReactiveRootId, TrackedDependency,
 };
 
 /// Process-wide scheduler/reactivity counters. Relaxed atomics on the UI

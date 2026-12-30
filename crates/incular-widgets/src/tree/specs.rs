@@ -984,6 +984,15 @@ impl PartialEq for DecorationHitGeometry {
     }
 }
 
+/// Lets a builder keep its child when a new descriptor replaces it.
+#[derive(Clone, PartialEq)]
+pub(crate) enum RebuildWhen {
+    /// Rebuilds for another key; the next build uses the newest closure.
+    KeyChanges(Key),
+    /// Rebuilds for other inputs; until then the whole descriptor stays.
+    InputsChange(crate::keep::Kept),
+}
+
 #[derive(Clone)]
 pub(crate) enum WidgetKind {
     Box {
@@ -1345,7 +1354,7 @@ pub(crate) enum WidgetKind {
     },
     LayoutBuilder {
         preview_layout: PreviewLayoutPolicy,
-        rebuild_key: Option<Box<Key>>,
+        rebuild_when: Option<Box<RebuildWhen>>,
         builder: Rc<LayoutBuilderCallback>,
         environment: Option<InheritedScopeValue>,
         environment_boundary: bool,

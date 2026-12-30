@@ -11,6 +11,8 @@
     "clipboard",
     "device-apis",
     "permissions",
+    "biometrics",
+    "files",
     "links",
     "notifications",
     "text-input",

@@ -1,0 +1,278 @@
+//! The data of queries, shared by everything below its provider.
+
+use std::{
+    any::{Any, TypeId},
+    cell::RefCell,
+    collections::HashMap,
+    fmt,
+    rc::{Rc, Weak},
+};
+
+use incular_core::{ConsumerId, time::SystemTime};
+use incular_widgets::{BuildContext, Widget};
+use serde::Serialize;
+
+use super::{
+    Query, QueryHandle,
+    entry::{AnyEntry, Entry},
+    key_starts_with, key_text,
+};
+use crate::tasks::{RuntimeSpawner, TaskScope};
+
+/// The loaded data of every [`Query`], one value per key.
+///
+/// Create one for the app and put it above everything with
+/// [`QueryCache::provide`]. Builders reach it through [`Query::watch`], and
+/// callbacks through [`QueryCache::of`] or a clone.
+///
+/// Clones are cheap and share the data. Loads in progress end with the last
+/// clone, handle and provider. The cache stays on the UI thread.
+#[derive(Clone)]
+pub struct QueryCache(Rc<CacheInner>);
+
+/// Work that needs the task executor of the application.
+type Job = Box<dyn FnOnce(&RuntimeSpawner, &TaskScope)>;
+
+type EntriesByKey = HashMap<String, Rc<dyn AnyEntry>>;
+
+#[derive(Default)]
+pub(super) struct CacheInner {
+    /// By the type of the entry, then by key.
+    entries: RefCell<HashMap<TypeId, EntriesByKey>>,
+    /// Known once a builder used the cache.
+    executor: RefCell<Option<(RuntimeSpawner, TaskScope)>>,
+    waiting: RefCell<Vec<Job>>,
+}
+
+thread_local! {
+    static CACHES: RefCell<Vec<Weak<CacheInner>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Loads stale data on screen again, now that the user is back.
+pub(crate) fn resume_all() {
+    let caches = CACHES.with(|caches| {
+        let mut caches = caches.borrow_mut();
+        caches.retain(|cache| cache.strong_count() > 0);
+        caches.clone()
+    });
+    for cache in caches.iter().filter_map(Weak::upgrade) {
+        cache.sweep();
+        for entry in cache.all() {
+            entry.resume();
+        }
+    }
+}
+
+impl QueryCache {
+    pub(super) fn inner(&self) -> &CacheInner {
+        &self.0
+    }
+
+    /// Creates an empty cache. Do this once, outside the builders that use it.
+    #[must_use]
+    pub fn new() -> Self {
+        let cache = Rc::new(CacheInner::default());
+        CACHES.with(|caches| caches.borrow_mut().push(Rc::downgrade(&cache)));
+        Self(cache)
+    }
+
+    /// Makes the cache available to every builder in `child`. Another window
+    /// needs its own call, with a clone.
+    #[must_use]
+    pub fn provide(&self, child: impl Into<Widget>) -> Widget {
+        incular_widgets::internal::shared_environment_scope(self.0.clone(), child.into())
+    }
+
+    /// The nearest cache above this builder. This subscribes to no data.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no ancestor provides one. Use [`QueryCache::maybe_of`] where
+    /// it is optional.
+    #[must_use]
+    #[track_caller]
+    pub fn of(context: &BuildContext<'_>) -> Self {
+        Self::maybe_of(context).unwrap_or_else(|| {
+            panic!(
+                "no QueryCache above this builder: wrap an ancestor in \
+                 `cache.provide(child)`, outside the navigator if several routes use it"
+            )
+        })
+    }
+
+    /// [`QueryCache::of`], or `None` if no ancestor provides a cache.
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<Self> {
+        let cache = Self(context.depend_on_shared::<CacheInner>()?);
+        cache.0.bind();
+        Some(cache)
+    }
+
+    /// The data of `query`, to load, read or change it from a callback. This
+    /// loads nothing by itself.
+    #[must_use]
+    pub fn entry<T: PartialEq + 'static, E: Send + 'static>(
+        &self,
+        query: &Query<T, E>,
+    ) -> QueryHandle<T, E> {
+        let entry = self.0.find::<T, E>(&query.key).unwrap_or_else(|| {
+            self.0.sweep();
+            let entry = Rc::new(Entry::new(query.clone(), Rc::downgrade(&self.0)));
+            self.0
+                .entries
+                .borrow_mut()
+                .entry(TypeId::of::<Entry<T, E>>())
+                .or_default()
+                .insert(query.key.clone(), entry.clone());
+            entry
+        });
+        QueryHandle::new(entry, self.clone())
+    }
+
+    /// Marks data as out of date, for example after changing it on the
+    /// server. What builders watch loads again now, the rest when it is next
+    /// watched. A load in progress starts over.
+    ///
+    /// `key` also stands for every longer key that starts with it: `"todos"`
+    /// includes `("todos", 1)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the key cannot be written as JSON, as [`Query::new`] does.
+    #[track_caller]
+    pub fn invalidate(&self, key: impl Serialize) {
+        let prefix = key_text(&key);
+        for entry in self.0.all() {
+            if key_starts_with(entry.key(), &prefix) {
+                entry.invalidate();
+            }
+        }
+    }
+
+    /// Forgets all data, for example when the user signs out. What builders
+    /// watch loads again from nothing.
+    pub fn clear(&self) {
+        for entry in self.0.all() {
+            entry.reset();
+        }
+        self.0.remove(|entry| !entry.is_watched());
+    }
+}
+
+impl CacheInner {
+    fn all(&self) -> Vec<Rc<dyn AnyEntry>> {
+        let entries = self.entries.borrow();
+        entries
+            .values()
+            .flat_map(HashMap::values)
+            .cloned()
+            .collect()
+    }
+
+    fn find<T: PartialEq + 'static, E: Send + 'static>(
+        &self,
+        key: &str,
+    ) -> Option<Rc<Entry<T, E>>> {
+        let entries = self.entries.borrow();
+        let entry = entries.get(&TypeId::of::<Entry<T, E>>())?.get(key)?;
+        downcast(entry.clone())
+    }
+
+    /// The data that `consumer` watched so far from the same function as
+    /// `entry`.
+    pub(super) fn watched_before<T: PartialEq + 'static, E: Send + 'static>(
+        &self,
+        entry: &Entry<T, E>,
+        consumer: ConsumerId,
+    ) -> Option<Rc<T>> {
+        let entries = self.entries.borrow();
+        entries
+            .get(&TypeId::of::<Entry<T, E>>())?
+            .values()
+            .filter_map(|other| downcast::<Entry<T, E>>(other.clone()))
+            .find(|other| {
+                !std::ptr::eq(&raw const **other, entry)
+                    && other.is_like(entry)
+                    && other.is_watched_by(consumer)
+            })?
+            .visible()
+    }
+
+    /// Drops what nobody used for as long as its query keeps it.
+    fn sweep(&self) {
+        let now = SystemTime::now();
+        self.remove(|entry| entry.is_expired(now));
+    }
+
+    /// Entries that a handle refers to stay, so there is one for each key.
+    fn remove(&self, unwanted: impl Fn(&dyn AnyEntry) -> bool) {
+        let mut removed = Vec::new();
+        for entries in self.entries.borrow_mut().values_mut() {
+            entries.retain(|_, entry| {
+                let keep = !unwanted(&**entry) || Rc::strong_count(entry) > 1;
+                if !keep {
+                    removed.push(entry.clone());
+                }
+                keep
+            });
+        }
+        // Dropping data can run code that uses this cache.
+        drop(removed);
+    }
+
+    /// Runs `job` now, or as soon as a builder of a running application uses
+    /// the cache.
+    pub(super) fn run(&self, job: impl FnOnce(&RuntimeSpawner, &TaskScope) + 'static) {
+        let executor = self.executor.borrow().clone();
+        match executor.filter(|(spawner, _)| spawner.is_running()) {
+            Some((spawner, scope)) => job(&spawner, &scope),
+            None => self.waiting.borrow_mut().push(Box::new(job)),
+        }
+    }
+
+    fn bind(&self) {
+        let bound = self
+            .executor
+            .borrow()
+            .as_ref()
+            .map(|(spawner, _)| spawner.is_running());
+        if bound == Some(true) {
+            return;
+        }
+        let Some(spawner) = crate::reactive::current_spawner() else {
+            return;
+        };
+        let scope = spawner.scope();
+        let previous = self
+            .executor
+            .replace(Some((spawner.clone(), scope.clone())));
+        drop(previous);
+        if bound.is_some() {
+            // The application that ran these loads is gone.
+            for entry in self.all() {
+                entry.abandon();
+            }
+        }
+        for job in self.waiting.take() {
+            job(&spawner, &scope);
+        }
+    }
+}
+
+fn downcast<T: 'static>(entry: Rc<dyn AnyEntry>) -> Option<Rc<T>> {
+    let entry: Rc<dyn Any> = entry;
+    entry.downcast().ok()
+}
+
+impl Default for QueryCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for QueryCache {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count: usize = self.0.entries.borrow().values().map(HashMap::len).sum();
+        write!(formatter, "QueryCache({count} entries)")
+    }
+}

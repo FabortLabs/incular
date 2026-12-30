@@ -39,12 +39,12 @@ async function respond(data, action) {
 
 // Finds an open page of the app. Its address does not tell: other pages of the
 // site may have a similar one, and the app's changes with its routes. So the
-// worker asks them all. A page that sleeps does not answer in time; the browser
-// lets a click open another one only for a moment.
+// worker asks them all. A page that sleeps does not answer in time, and the
+// browser lets a click open another one only for about two seconds.
 async function openPage(box) {
   const pages = await clients.matchAll({ type: "window", includeUncontrolled: true });
   return new Promise((resolve) => {
-    setTimeout(resolve, 400);
+    setTimeout(resolve, 1200);
     for (const page of pages) {
       const { port1, port2 } = new MessageChannel();
       port1.onmessage = () => resolve(page);
@@ -84,6 +84,10 @@ export function listen(callback) {
   });
   // Without this, messages to a page that still loads wait.
   workers()?.startMessages();
+  // It was too busy or asleep to answer the worker in time.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) collect();
+  });
   collect();
 }
 

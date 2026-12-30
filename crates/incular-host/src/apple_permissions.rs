@@ -42,6 +42,11 @@ pub fn install_permissions(open_settings: fn(Permission, DeviceReply<()>)) {
 /// Replies with the status, after the prompt if `ask` is set and the user has
 /// not answered it before.
 fn answer(permission: Permission, reply: Reply, ask: bool) {
+    // iOS asks at the first use itself, and macOS never.
+    if matches!(permission, Permission::Biometrics | Permission::Clipboard) {
+        reply.send(Ok(PermissionStatus::NotRequired));
+        return;
+    }
     if let Err(error) = check_declared(permission) {
         reply.send(Err(error));
         return;
@@ -387,8 +392,7 @@ mod notifications {
         UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings,
         UNUserNotificationCenter,
     };
-    use std::cell::Cell;
-    use std::ptr::NonNull;
+    use std::{cell::Cell, ptr::NonNull};
 
     /// Replies from a thread of the notification center.
     pub(super) fn status(reply: Reply) {
