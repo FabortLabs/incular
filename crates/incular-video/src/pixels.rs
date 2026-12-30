@@ -186,14 +186,23 @@ pub(crate) struct ReadPlanes {
     pub(crate) planes: Box<dyn FramePlanes>,
     /// What the system says of the colors.
     pub(crate) color: Option<YuvColor>,
+    /// Where it may differ from the frame's: a browser reads what the video
+    /// shows now, and a phone that was turned meanwhile has swapped the sides.
+    pub(crate) size: Option<PhysicalSize>,
 }
 
 impl FramePixels {
     pub(crate) fn new(read: ReadPlanes, frame: &VideoFrame) -> Self {
-        Self {
-            color: frame.color().or(read.color).unwrap_or_default(),
-            ..Self::of(Memory::Mapped(read.planes), read.layout, frame)
+        let mut pixels = Self::of(Memory::Mapped(read.planes), read.layout, frame);
+        pixels.color = frame.color().or(read.color).unwrap_or_default();
+        if let Some(size) = read.size
+            && size != pixels.stored
+        {
+            // The part to show was of another picture.
+            pixels.stored = size;
+            pixels.crop = (0, 0, size);
         }
+        pixels
     }
 
     pub(crate) fn shared(layout: PixelLayout, picture: Arc<Picture>, frame: &VideoFrame) -> Self {

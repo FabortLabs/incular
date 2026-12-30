@@ -2,7 +2,7 @@
 
 use crate::{
     Camera, CameraInfo, CameraRequest, fake,
-    handle::{Command, Opened},
+    handle::{Command, Control, Opened},
     output::Output,
 };
 use incular_platform::device::{DeviceError, FakeHost};
@@ -63,6 +63,15 @@ impl Drop for Open {
         // After a failure the app may have opened it anew.
         if matches!(&state.output, Some(output) if output.is_same(&self.output)) {
             *state = State::default();
+        }
+    }
+}
+
+impl Control for Open {
+    fn run(&self, command: Command) {
+        if let Command::Torch(on, reply) = command {
+            lock(&self.state).is_torch_on = on;
+            reply.send(Ok(()));
         }
     }
 }
@@ -136,12 +145,7 @@ fn open(state: &Shared, info: CameraInfo) -> Result<Camera, DeviceError> {
         has_torch: true,
         takes_photos: false,
         zoom: None,
-        control: Box::new(move |command| {
-            if let Command::Torch(on, reply) = command {
-                lock(&open.state).is_torch_on = on;
-                reply.send(Ok(()));
-            }
-        }),
+        control: Box::new(open),
     };
     Ok(Camera::new(opened, output))
 }

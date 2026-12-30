@@ -7,7 +7,7 @@ mod v4l2;
 
 use crate::{
     Camera, CameraCapabilities, CameraInfo, CameraOptions, CameraRequest,
-    handle::Opened,
+    handle::{Command, Control, Opened},
     mode::{Mode, closest},
     output::Output,
     pool::Pool,
@@ -141,7 +141,13 @@ fn modes(device: &Device, options: &CameraOptions) -> Vec<Mode<([u8; 4], Pixels)
         let Some(format) = FORMATS.into_iter().find(|(known, _)| *known == code) else {
             continue;
         };
-        for size in device.sizes(code, wanted) {
+        let mut sizes = device.sizes(code, wanted);
+        if sizes.is_empty() {
+            // Video grabbers do not list them. `set_format` tells what became
+            // of the wish.
+            sizes.push(wanted);
+        }
+        for size in sizes {
             #[expect(clippy::cast_precision_loss, reason = "a small number")]
             let any = options.frame_rate as f32;
             modes.push(Mode {
@@ -201,11 +207,7 @@ fn open(options: &CameraOptions) -> Result<Camera, DeviceError> {
         has_torch: false,
         takes_photos: false,
         zoom: None,
-        control: Box::new(move |command| {
-            // Only owns it: nothing was offered.
-            let _ = &stop;
-            drop(command);
-        }),
+        control: Box::new(stop),
     };
     Ok(Camera::new(opened, output))
 }
@@ -238,6 +240,11 @@ impl Drop for Stop {
     fn drop(&mut self) {
         self.0.is_stopped.store(true, Ordering::Relaxed);
     }
+}
+
+impl Control for Stop {
+    /// Nothing was offered.
+    fn run(&self, _command: Command) {}
 }
 
 /// A buffer that the driver does not write to until this is dropped.
@@ -362,7 +369,11 @@ fn color(format: PixelFormat) -> YuvColor {
         (v4l2::YCBCR_BT2020, _) | (0, v4l2::COLORSPACE_BT2020) => YuvMatrix::Bt2020,
         _ => YuvMatrix::Bt601,
     };
-    let range = if format.quantization == v4l2::QUANTIZATION_FULL {
+    let is_full = match format.quantization {
+        v4l2::QUANTIZATION_DEFAULT => format.colorspace == v4l2::COLORSPACE_JPEG,
+        quantization => quantization == v4l2::QUANTIZATION_FULL,
+    };
+    let range = if is_full {
         YuvRange::Full
     } else {
         YuvRange::Limited

@@ -18,6 +18,14 @@ pub(crate) enum Command {
     Zoom(f32, DeviceReply<()>),
 }
 
+/// What an open camera of the system does. Dropping it turns the camera off.
+///
+/// A trait and not a closure: one that only uses a number of the guard would
+/// not own the guard, and turn the camera off at once.
+pub(crate) trait Control: Send + Sync {
+    fn run(&self, command: Command);
+}
+
 /// An open camera, as its system hands it over.
 pub(crate) struct Opened {
     pub(crate) info: CameraInfo,
@@ -27,8 +35,7 @@ pub(crate) struct Opened {
     pub(crate) takes_photos: bool,
     /// The range of [`Command::Zoom`]. Without it the frames are cut.
     pub(crate) zoom: Option<RangeInclusive<f32>>,
-    /// Takes the commands. Dropping it turns the camera off.
-    pub(crate) control: Box<dyn Fn(Command) + Send + Sync>,
+    pub(crate) control: Box<dyn Control>,
 }
 
 /// An open camera. Clones are the same one, which turns off when the last is
@@ -85,8 +92,8 @@ impl Camera {
         self.0.output.frames()
     }
 
-    /// Takes a photo. It is not mirrored. Answers [`DeviceError::Stopped`] if
-    /// the camera is dropped first.
+    /// Takes a photo. It is not mirrored. If the camera is dropped first, this
+    /// answers [`DeviceError::Stopped`], unless the photo is already on its way.
     pub fn photo(&self) -> DeviceFuture<Photo> {
         if self.0.opened.takes_photos {
             return self.ask(Command::Photo);
@@ -142,7 +149,7 @@ impl Camera {
 
     fn ask<T>(&self, command: impl FnOnce(DeviceReply<T>) -> Command) -> DeviceFuture<T> {
         let (reply, answer) = DeviceFuture::channel();
-        (self.0.opened.control)(command(reply));
+        self.0.opened.control.run(command(reply));
         answer
     }
 }
