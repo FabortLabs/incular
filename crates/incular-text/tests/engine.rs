@@ -410,6 +410,25 @@ fn registered_fonts_advance_generation_and_invalidate_layouts() {
 }
 
 #[test]
+fn a_joiner_the_font_lacks_does_not_change_the_font_of_the_letter_before_it() {
+    const FONT: &str = "Joinerless";
+    let mut engine = TextEngine::new();
+    engine.register_font_bytes_as(FONT, incular_tests::fonts::inter());
+    let style = TextStyle::new().font_family(FONT);
+    let mut widths = |text: &str| {
+        let layout = engine.layout(text, &style, None, TextAlign::Left);
+        let spans = &layout.lines[0].clusters;
+        spans
+            .iter()
+            .map(|span| (span.left, span.right))
+            .collect::<Vec<_>>()
+    };
+    let plain = widths("ab");
+    assert_eq!(widths("a\u{200d}b"), plain, "zero-width joiner");
+    assert_eq!(widths("a\u{200c}b"), plain, "zero-width non-joiner");
+}
+
+#[test]
 fn characters_without_a_glyph_are_reported_once() {
     use std::{cell::Cell, rc::Rc};
 
@@ -417,12 +436,18 @@ fn characters_without_a_glyph_are_reported_once() {
     let listener_calls = calls.clone();
     set_missing_characters_listener(move || listener_calls.set(listener_calls.get() + 1));
     let mut engine = TextEngine::new();
-    // U+0378 is unassigned, so no font has a glyph for it.
-    let _ = engine.layout("a\u{378} b", &TextStyle::default(), None, TextAlign::Start);
-    assert_eq!(take_missing_characters(), ['\u{378}']);
+    // Plane 5 is unassigned, so no font has a glyph for it. Fonts such as
+    // Unifont draw the unassigned characters of the lower planes.
+    let _ = engine.layout(
+        "a\u{50005} b",
+        &TextStyle::default(),
+        None,
+        TextAlign::Start,
+    );
+    assert_eq!(take_missing_characters(), ['\u{50005}']);
     assert_eq!(calls.get(), 1);
     let _ = engine.layout(
-        "\u{378}\u{378}",
+        "\u{50005}\u{50005}",
         &TextStyle::default(),
         None,
         TextAlign::Start,

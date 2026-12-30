@@ -1294,7 +1294,9 @@ fn selected_middle_cells_survive_scrolling_out_of_a_two_axis_viewport() {
         let text =
             Widget::from(Text::new(format!("Item {index}")).style(TextStyle::new().font_size(20.)))
                 .with_key(index as u64);
-        Some(Align::new(Alignment::TOP_LEFT, text).into())
+        // Lower rows are narrower, so an order by width reverses them.
+        let sized = SizedBox::new().width(300. - index as f32).child(text);
+        Some(Align::new(Alignment::TOP_LEFT, sized).into())
     });
     let mut grid = TwoDimensionalViewport::new(
         delegate,
