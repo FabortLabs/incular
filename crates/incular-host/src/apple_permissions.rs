@@ -42,8 +42,8 @@ pub fn install_permissions(open_settings: fn(Permission, DeviceReply<()>)) {
 /// Replies with the status, after the prompt if `ask` is set and the user has
 /// not answered it before.
 fn answer(permission: Permission, reply: Reply, ask: bool) {
-    // iOS asks at the read itself, and macOS never.
-    if permission == Permission::Clipboard {
+    // iOS asks at the first use itself, and macOS never.
+    if matches!(permission, Permission::Biometrics | Permission::Clipboard) {
         reply.send(Ok(PermissionStatus::NotRequired));
         return;
     }
