@@ -444,8 +444,15 @@ fn physical_code(key: winit::keyboard::PhysicalKey) -> Code {
         winit::keyboard::PhysicalKey::Unidentified(_) => Code::Unidentified,
     }
 }
+/// The letter that a shortcut calls the key of `event`.
+pub(crate) fn shortcut_letter(event: &winit::event::KeyEvent) -> Option<char> {
+    incular_core::shortcut_letter(
+        &logical_key(&event.logical_key),
+        physical_code(event.physical_key),
+    )
+}
 /// Browser virtual keyboards and some input methods report no physical key.
-/// Shortcuts match physical codes, so a letter or digit stands in for the
+/// Some shortcuts match physical codes, so a letter or digit stands in for the
 /// key that would type it on a US layout.
 fn character_code(key: &winit::keyboard::Key) -> Code {
     let winit::keyboard::Key::Character(text) = key else {
