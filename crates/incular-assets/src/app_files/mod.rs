@@ -11,6 +11,7 @@ mod packaged;
 mod pattern;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 mod source;
+mod startup;
 
 use std::sync::{Arc, OnceLock};
 
@@ -21,6 +22,7 @@ use crate::{AssetBundle, CachingAssetBundle, FontBytes};
 pub use packaged::open_packaged;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub use source::{AppFiles, AppFilesError, AssetsConfig, FontFiles, FontsConfig};
+pub use startup::{StartupFamily, StartupFiles};
 
 /// The directory of a package that holds the app's files, each under its key.
 pub const PACKAGE_DIRECTORY: &str = "incular_assets";
@@ -46,20 +48,12 @@ struct IndexedFamily {
 /// # Errors
 /// The parser's message when `bytes` is not an index.
 pub fn startup_keys(bytes: &[u8]) -> Result<Vec<String>, String> {
-    let index: Index = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    let mut keys = index.preload;
-    keys.extend(index.fonts.into_iter().flat_map(|family| family.files));
-    keys.sort_unstable();
-    keys.dedup();
-    Ok(keys)
+    StartupFiles::from_index(bytes).map(|files| files.keys())
 }
 
 /// The font families in a package's index in the order of `Incular.toml`, each
 /// with the keys of its files.
-///
-/// # Errors
-/// The parser's message when `bytes` is not an index.
-pub fn font_families(bytes: &[u8]) -> Result<Vec<(String, Vec<String>)>, String> {
+fn font_families(bytes: &[u8]) -> Result<Vec<(String, Vec<String>)>, String> {
     let index: Index = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let families = index.fonts.into_iter();
     Ok(families
