@@ -1372,7 +1372,26 @@ impl SharedGpuContext {
                 result => return result,
             }
         }
-        Self::new_with_backends(target, transparency_mode, None).await
+        let backends = crate::backend_turns::current();
+        Self::new_with_backends(target, transparency_mode, backends).await
+    }
+
+    /// Has later contexts use the next backend of a system that has several
+    /// to choose from, which only Android does: OpenGL ES after Vulkan. A
+    /// host calls this once no renderer comes of the present backend, or its
+    /// device keeps getting lost.
+    ///
+    /// Returns whether there is a next one. After `false`, contexts start
+    /// with the best backend again, and the host waits before it tries.
+    /// `WGPU_BACKEND` and `WGPU_ADAPTER_NAME` keep their choice.
+    #[must_use]
+    pub fn give_up_backend() -> bool {
+        #[cfg(incular_d3d11)]
+        {
+            false
+        }
+        #[cfg(not(incular_d3d11))]
+        crate::backend_turns::give_up()
     }
 
     #[cfg(not(incular_d3d11))]
