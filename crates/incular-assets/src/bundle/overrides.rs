@@ -4,7 +4,7 @@ use super::{
     Arc, AssetBundle, AssetError, AssetManifest, AssetManifestFormat, AssetManifestLoadCallback,
     HashMap, ParsedAsset, ParsedAssetLoader,
 };
-use crate::AssetLoadCallback;
+use crate::{AssetLoadCallback, FontBytes};
 
 /// Routes logical keys to alternate paths in a shared bundle. Unmapped
 /// keys pass through. Aliases share their target's cache and transport errors
@@ -49,6 +49,10 @@ impl AssetBundle for PathOverrideBundle {
 
     fn load_async(&self, key: &str, done: AssetLoadCallback) {
         self.inner.load_async(self.resolve(key), done);
+    }
+
+    fn load_font(&self, key: &str) -> Result<FontBytes, AssetError> {
+        self.inner.load_font(self.resolve(key))
     }
 
     fn load_parsed_asset(

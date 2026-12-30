@@ -169,7 +169,13 @@ fn native_dialog_builder(
         let extensions = filter
             .extensions_list()
             .iter()
-            .map(|extension| extension.as_str())
+            .flat_map(|extension| {
+                let extension = extension.as_str();
+                // The macOS dialog compares case, and cameras write `.JPG`. A
+                // save appends the first one.
+                let capitals = cfg!(target_os = "macos").then(|| extension.to_ascii_uppercase());
+                std::iter::once(extension.to_owned()).chain(capitals)
+            })
             .collect::<Vec<_>>();
         builder = builder.add_filter(filter_label(filter), &extensions);
     }

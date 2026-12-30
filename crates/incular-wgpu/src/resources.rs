@@ -1308,7 +1308,7 @@ impl SharedGpuContext {
     ) -> Result<Self, RendererError> {
         #[cfg(incular_d3d11)]
         {
-            let (instance, adapter, device, queue) = crate::d3d11::open_device()?;
+            let (instance, adapter, device, queue) = crate::d3d11::open_device(false)?;
             let surface = target
                 .create_surface(&instance)
                 .map_err(RendererError::Surface)?;
@@ -1372,7 +1372,26 @@ impl SharedGpuContext {
                 result => return result,
             }
         }
-        Self::new_with_backends(target, transparency_mode, None).await
+        let backends = crate::backend_turns::current();
+        Self::new_with_backends(target, transparency_mode, backends).await
+    }
+
+    /// Has later contexts use the next backend of a system that has several
+    /// to choose from, which only Android does: OpenGL ES after Vulkan. A
+    /// host calls this once no renderer comes of the present backend, or its
+    /// device keeps getting lost.
+    ///
+    /// Returns whether there is a next one. After `false`, contexts start
+    /// with the best backend again, and the host waits before it tries.
+    /// `WGPU_BACKEND` and `WGPU_ADAPTER_NAME` keep their choice.
+    #[must_use]
+    pub fn give_up_backend() -> bool {
+        #[cfg(incular_d3d11)]
+        {
+            false
+        }
+        #[cfg(not(incular_d3d11))]
+        crate::backend_turns::give_up()
     }
 
     #[cfg(not(incular_d3d11))]
@@ -1487,29 +1506,46 @@ impl SharedGpuContext {
     }
 
     #[cfg(incular_d3d11)]
-    pub(crate) async fn new_headless() -> Result<Self, RendererError> {
-        let (instance, adapter, device, queue) = crate::d3d11::open_device()?;
+    pub(crate) async fn new_headless(prefer_software: bool) -> Result<Self, RendererError> {
+        let (instance, adapter, device, queue) = crate::d3d11::open_device(prefer_software)?;
         Ok(Self::from_device(instance, adapter, device, queue))
     }
 
-    /// A GPU context for offscreen recording without a native display surface.
+    /// A GPU context for offscreen recording without a native display surface,
+    /// on the system's software renderer if it is preferred.
     #[cfg(not(incular_d3d11))]
-    pub(crate) async fn new_headless() -> Result<Self, RendererError> {
+    pub(crate) async fn new_headless(prefer_software: bool) -> Result<Self, RendererError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
         crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
         let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
         let instance = wgpu::Instance::new(descriptor);
-        let power_preference = wgpu::PowerPreference::from_env().unwrap_or_default();
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference,
-                ..Default::default()
-            })
-            .await
-            .map_err(RendererError::Adapter)?;
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::from_env().unwrap_or_default(),
+            force_fallback_adapter: prefer_software,
+            ..Default::default()
+        };
+        let mut adapter = instance.request_adapter(&options).await;
+        // Apple's systems have no software renderer. Elsewhere its absence is
+        // an error, because the GPU would draw something else unnoticed.
+        if cfg!(target_vendor = "apple") && prefer_software && adapter.is_err() {
+            adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    force_fallback_adapter: false,
+                    ..options
+                })
+                .await;
+        }
+        let adapter = adapter.map_err(RendererError::Adapter)?;
         let (device, queue) = Self::request_device(&adapter, indirect).await?;
         Ok(Self::from_device(instance, adapter, device, queue))
+    }
+
+    /// Fits glyphs as `hinting` says. For a new context, whose atlas is empty.
+    pub(crate) fn set_glyph_hinting(&self, hinting: crate::GlyphHinting) {
+        let mut resources = self.inner.resources.lock().expect("shared resource lock");
+        let atlas = std::mem::take(&mut resources.glyph_atlas);
+        resources.glyph_atlas = atlas.with_hinting(hinting);
     }
 
     #[cfg(not(incular_d3d11))]
@@ -1540,7 +1576,16 @@ impl SharedGpuContext {
         {
             required_features |= wgpu::Features::TIMESTAMP_QUERY;
         }
-        // Costs nothing until an application imports a texture.
+        // Cost nothing until an application imports a texture: frames of
+        // cameras and decoders in one two-plane texture, and their 10-bit
+        // samples.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            required_features |= adapter_features
+                & (wgpu::Features::TEXTURE_FORMAT_NV12
+                    | wgpu::Features::TEXTURE_FORMAT_P010
+                    | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM);
+        }
         #[cfg(target_os = "linux")]
         {
             required_features |= adapter_features & wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;

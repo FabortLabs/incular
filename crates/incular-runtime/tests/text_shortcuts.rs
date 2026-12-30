@@ -242,6 +242,63 @@ fn mac_option_backspace_deletes_a_word_and_command_backspace_the_line() {
 }
 
 #[test]
+fn a_host_deletes_words_and_lines_with_the_platforms_modifiers() {
+    for platform in [
+        TextShortcutPlatform::Android,
+        TextShortcutPlatform::Ios,
+        TextShortcutPlatform::Linux,
+        TextShortcutPlatform::MacOs,
+        TextShortcutPlatform::Windows,
+    ] {
+        for browser in [false, true] {
+            for (code, modifiers, caret, left) in [
+                (
+                    Code::Backspace,
+                    platform.delete_word_modifiers(),
+                    15,
+                    "hello brave ",
+                ),
+                (
+                    Code::Backspace,
+                    platform.delete_line_modifiers(),
+                    11,
+                    " new",
+                ),
+                (
+                    Code::Delete,
+                    platform.delete_word_modifiers(),
+                    0,
+                    " brave new",
+                ),
+                (Code::Delete, platform.delete_line_modifiers(), 5, "hello"),
+            ] {
+                let (mut runtime, controller) = mount(
+                    platform,
+                    "hello brave new",
+                    TextSelection::collapsed(caret),
+                    false,
+                );
+                runtime.set_browser_text_input(browser);
+                // Hosts name the key as well as its position.
+                let key = match code {
+                    Code::Backspace => NamedKey::Backspace,
+                    _ => NamedKey::Delete,
+                };
+                let _ = runtime.handle_input(InputEvent::Key(KeyboardEvent {
+                    modifiers,
+                    ..KeyboardEvent::key_down(KeyboardKey::Named(key), code)
+                }));
+                assert_eq!(
+                    controller.text(),
+                    left,
+                    "{platform:?}, browser {browser}, {code:?} with {modifiers:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn mac_shift_option_arrow_collapses_at_reversal() {
     // ExtendSelectionToNextWordBoundaryOrCaretLocationIntent: extending
     // backward past the base collapses to the base instead of flipping.

@@ -107,6 +107,7 @@ impl SnapshotWidget {
 }
 
 impl From<SnapshotWidget> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SnapshotWidget) -> Self {
         if value.controller.is_none() && value.painter.is_none() {
             return crate::layout::RepaintBoundary::new(value.child).into();
@@ -239,6 +240,7 @@ impl CustomClipper for SuperellipseClipper {
 }
 
 impl From<ClipRSuperellipse> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ClipRSuperellipse) -> Self {
         let radius = value
             .border_radius
@@ -450,6 +452,7 @@ impl PhysicalModel {
 }
 
 impl From<PhysicalModel> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PhysicalModel) -> Self {
         let Some(child) = value.child else {
             return childless_physical_surface();
@@ -941,6 +944,7 @@ impl From<PhysicalShape> for Widget {
     /// filled path paint behind the child, which is clipped to the path only
     /// when `clip_behavior` is set. The fill is a layer sized to the child, as
     /// the decoration painter sizes its layers.
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PhysicalShape) -> Self {
         let PhysicalShape {
             clipper,
@@ -1246,6 +1250,7 @@ impl CustomPainter for GridPaperPainter {
 }
 
 impl From<GridPaper> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: GridPaper) -> Self {
         let paint = CustomPaint::new(Size::ZERO, DisplayList::default()).foreground_painter(
             GridPaperPainter {

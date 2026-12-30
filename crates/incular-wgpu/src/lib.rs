@@ -55,6 +55,8 @@ mod prelude {
 
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
+#[cfg(not(incular_d3d11))]
+mod backend_turns;
 mod batch_vecs;
 mod batching;
 mod bind_layouts;
@@ -89,6 +91,7 @@ mod pipelines;
 mod precompiled_shaders;
 #[cfg(not(target_arch = "wasm32"))]
 mod preparation;
+mod present_gate;
 mod render_passes;
 mod render_plan;
 mod renderer;
@@ -106,9 +109,10 @@ pub use diagnostics::{
     SurfaceAcquisitionStatus, unsupported_effect,
 };
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
-pub use external_texture::DmaBuf;
+pub use external_texture::{DmaBuf, DmaBufPlane};
 pub use external_texture::{
-    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, TextureAlpha, external_texture,
+    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, RgbLayout, TextureAlpha, YuvColor,
+    YuvLayout, YuvMatrix, YuvPlane, YuvRange, external_texture,
 };
 pub use geometry::{PathMesh, tessellate_hairline, tessellate_path};
 pub use glyph_rasterizer::GlyphHinting;
@@ -118,6 +122,7 @@ pub use glyphs::{
     GlyphRasterRequest, GlyphSizeClass, RasterizedGlyph, RendererGlyphPages, coverage_histogram,
 };
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
+pub use present_gate::PresentGate;
 pub use renderer::{LayerGpuImage, PrefetchBudget, WgpuRenderer};
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 pub use renderer::{ShaderWarmUp, ShaderWarmUpError};

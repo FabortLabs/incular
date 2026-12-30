@@ -28,7 +28,9 @@ dx serve --hot-patch --windows --features hot-reload
 With [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli),
 `cargo incular hot-run` does the same for whichever desktop you are on and
 turns the feature on for you. `cargo incular run` runs the app like
-`cargo run`, without hot reload.
+`cargo run`, without hot reload. In the browser, `cargo incular hot-run web`
+builds again and reloads the [page](/docs/api/platform/web) on every save; it
+needs no `dx`, and the app starts over.
 
 The feature does nothing in release builds or when the app is started any other
 way, such as `cargo run`.
@@ -62,12 +64,12 @@ cargo incular hot-run -p incular-hot-reload-example
   patch build.
 - Keep root builders in a stable position. Adding or removing closures *above*
   a root builder in the same function can change which closure a patch maps to;
-  moving the UI into a named `fn(&mut BuildContext) -> Widget` avoids this.
+  moving the UI into a named `fn(&mut AppContext) -> Widget` avoids this.
 
 ```rust
 use incular::prelude::*;
 
-fn app(_cx: &mut BuildContext) -> Widget {
+fn app(_cx: &mut AppContext) -> Widget {
     Text::new("Edit me while the app runs").into()
 }
 

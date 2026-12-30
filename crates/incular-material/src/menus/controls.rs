@@ -424,7 +424,7 @@ impl MenuItemButton {
             let theme = crate::Theme::of(context);
             let platform = theme
                 .as_ref()
-                .map_or_else(incular_config::TargetPlatform::host, |theme| {
+                .map_or_else(incular_config::TargetPlatform::current, |theme| {
                     theme.core().platform
                 });
             let density = theme

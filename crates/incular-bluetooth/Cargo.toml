@@ -1,0 +1,70 @@
+[package]
+name = "incular-bluetooth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Bluetooth Low Energy for Incular apps on every platform"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-bluetooth"
+keywords = ["bluetooth", "ble", "gatt", "incular"]
+categories = ["hardware-support"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "android/src/main/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]
+
+[dependencies]
+bitflags = { workspace = true }
+incular-platform = { workspace = true }
+smallvec = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["macros"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+# Its macros need the crate itself, not only `incular_android::native::jni`.
+jni = { workspace = true }
+ndk-context = { workspace = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+objc2 = { workspace = true }
+objc2-core-bluetooth = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSString", "NSUUID", "NSValue"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = { workspace = true }
+serde = { workspace = true }
+zbus = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = ["Devices_Bluetooth_Advertisement", "Devices_Bluetooth_GenericAttributeProfile", "Foundation_Collections", "Storage_Streams"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["EventTarget", "Navigator", "Window"] }
+
+[dev-dependencies]
+pollster = { workspace = true }
+
+# The Kotlin half, which `cargo incular` compiles into Android apps.
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]
