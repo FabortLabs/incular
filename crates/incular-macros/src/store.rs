@@ -1,33 +1,12 @@
 use proc_macro2::{Group, Ident, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
-use syn::{Data, DeriveInput, Error, Fields, Result, spanned::Spanned};
+use syn::{DeriveInput, Result, spanned::Spanned};
+
+use crate::fields::named_fields;
 
 pub(crate) fn expand(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
-    let fields = match &input.data {
-        Data::Struct(data) => match &data.fields {
-            Fields::Named(fields) if !fields.named.is_empty() => &fields.named,
-            _ => {
-                return Err(Error::new_spanned(
-                    name,
-                    "`Store` needs named fields, such as `struct Cart { items: Vec<Item> }`: \
-                     each becomes a signal",
-                ));
-            }
-        },
-        Data::Enum(_) | Data::Union(_) => {
-            return Err(Error::new_spanned(
-                name,
-                "`Store` needs a struct; put this type in a field of one, or in a `Signal`",
-            ));
-        }
-    };
-    if !input.generics.params.is_empty() {
-        return Err(Error::new_spanned(
-            &input.generics,
-            "`Store` does not support generic structs; use concrete field types",
-        ));
-    }
+    let fields = named_fields(input, "Store", "`struct Cart { items: Vec<Item> }`")?;
 
     let vis = &input.vis;
     let signals = format_ident!("{name}Signals");

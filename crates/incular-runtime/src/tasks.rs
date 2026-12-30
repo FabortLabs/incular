@@ -636,6 +636,8 @@ pub struct RuntimeDiagnostics {
     pub app_scoped_tasks_spawned: u64,
     pub owner_scoped_tasks_spawned: u64,
     pub active_tracked_tasks: usize,
+    /// Blocking jobs and image file reads that have not reported back.
+    pub active_blocking_jobs: usize,
     pub tasks_completed: u64,
     pub tasks_cancelled: u64,
     pub task_join_failures: u64,
@@ -670,6 +672,8 @@ pub(crate) struct TaskScheduler {
     application_scope: TaskScope,
     next_task: u64,
     diagnostics: RuntimeDiagnostics,
+    #[cfg(not(target_arch = "wasm32"))]
+    image_reads: Arc<AtomicUsize>,
 }
 
 impl TaskScheduler {
@@ -694,7 +698,29 @@ impl TaskScheduler {
             application_scope: TaskScope::new(),
             next_task: 1,
             diagnostics: RuntimeDiagnostics::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            image_reads: Arc::default(),
         }))
+    }
+
+    /// Reads and decodes an image file off the UI thread. Starting the
+    /// executor is lazy; runtimes that load no file images need not create
+    /// worker threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn read_image(&self, read: Box<dyn FnOnce() + Send>) {
+        struct Reading(Arc<AtomicUsize>);
+        impl Drop for Reading {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+
+        self.image_reads.fetch_add(1, Ordering::Relaxed);
+        let reading = Reading(self.image_reads.clone());
+        drop(self.tokio_handle().spawn_blocking(move || {
+            let _reading = reading;
+            read();
+        }));
     }
 
     pub(crate) fn spawner(scheduler: &Rc<std::cell::RefCell<Self>>) -> RuntimeSpawner {
@@ -1052,6 +1078,12 @@ impl TaskScheduler {
     pub(crate) fn diagnostics(&self) -> RuntimeDiagnostics {
         let mut diagnostics = self.diagnostics;
         diagnostics.active_tracked_tasks = self.pending.len();
+        diagnostics.active_blocking_jobs =
+            self.pending.values().filter(|task| task.blocking).count();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            diagnostics.active_blocking_jobs += self.image_reads.load(Ordering::Relaxed);
+        }
         diagnostics.ui_messages_enqueued = self.bridge.messages_enqueued.load(Ordering::Relaxed);
         diagnostics.ui_message_queue_peak = self.bridge.queue_peak.load(Ordering::Relaxed);
         diagnostics.winit_runtime_wakes = self.bridge.wakes.load(Ordering::Relaxed);

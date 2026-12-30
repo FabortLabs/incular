@@ -106,6 +106,7 @@ impl Keep {
 }
 
 impl From<Keep> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Keep) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),

@@ -198,6 +198,7 @@ impl GlyphIconAxes {
 }
 
 impl From<GlyphIcon> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: GlyphIcon) -> Self {
         let requires_directionality = value.text_direction.is_none();
         let builder = Builder::new(move |context| {

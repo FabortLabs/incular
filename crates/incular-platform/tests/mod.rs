@@ -10,6 +10,8 @@ mod application_activation;
 mod application_shell;
 #[path = "back_gesture.rs"]
 mod back_gesture;
+#[path = "background.rs"]
+mod background;
 #[path = "clipboard.rs"]
 mod clipboard;
 #[path = "data_root.rs"]
@@ -110,6 +112,8 @@ mod flutter350_undo_channel;
 mod flutter350_window_positioner;
 #[path = "links.rs"]
 mod links;
+#[path = "notifications.rs"]
+mod notifications;
 #[path = "permissions.rs"]
 mod permissions;
 #[path = "platform.rs"]

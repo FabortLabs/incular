@@ -439,6 +439,12 @@ impl TrackingGuard {
         Self::push(Collector::Ignore)
     }
 
+    /// Whether the innermost guard is one from [`Self::untracked`].
+    #[must_use]
+    pub fn is_untracked() -> bool {
+        TRACKING.with(|stack| matches!(stack.borrow().last(), Some(Collector::Ignore)))
+    }
+
     /// Records reads as dependencies of `consumer` in `tracker`.
     pub(crate) fn enter_context(tracker: Rc<TrackerInner>, consumer: Consumer) -> Self {
         Self::push(Collector::Context(tracker, consumer))

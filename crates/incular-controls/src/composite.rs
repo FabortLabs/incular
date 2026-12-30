@@ -49,6 +49,7 @@ impl Slot {
 }
 
 impl From<Slot> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Slot) -> Self {
         value.into_child()
     }

@@ -1,0 +1,12 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Camera"
+id = "dev.incular.examples.camera"
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]
+
+[permissions]
+camera = "Shows you what the camera sees."

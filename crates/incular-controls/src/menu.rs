@@ -34,6 +34,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         value
             .child
@@ -62,6 +63,7 @@ impl Item {
     }
 }
 impl From<Item> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Item) -> Self {
         value.child
     }
@@ -87,6 +89,7 @@ impl Separator {
 }
 
 impl From<Separator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Separator) -> Self {
         value
             .child
@@ -108,6 +111,7 @@ impl Group {
 }
 
 impl From<Group> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Group) -> Self {
         value.child
     }

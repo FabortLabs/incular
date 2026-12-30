@@ -5,7 +5,7 @@ use incular_cli::{
     config::{AppConfig, Defaults, RawConfig},
     desktop,
     ios::{self, Destination},
-    project::{AndroidPlugin, Profile},
+    project::{AndroidPlugin, AndroidService, Profile},
 };
 use std::{
     collections::BTreeSet,
@@ -16,6 +16,7 @@ fn config(text: &str) -> AppConfig {
     let defaults = Defaults {
         target: "demo",
         version: "1.0.0",
+        description: None,
         has_mobile_feature: true,
     };
     AppConfig::resolve(RawConfig::parse(text).unwrap(), defaults, true).unwrap()
@@ -39,6 +40,8 @@ fn gradle<'a>(config: &'a AppConfig, names: &'a BTreeSet<String>) -> GradleProje
         sources: &[],
         packages: names,
         dependencies: names,
+        permissions: names,
+        services: const { &BTreeSet::new() },
         sdk: Path::new("/sdk"),
         verifier: None,
         signing: None,
@@ -343,7 +346,7 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         let enabled = enabled.iter().copied().collect();
         plugin
             .parts(&enabled)
-            .flat_map(|(sources, _)| sources.to_vec())
+            .flat_map(|part| part.sources.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(sources(&["default"]), [Path::new("kotlin")]);
@@ -351,6 +354,41 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         sources(&["default", "media"]),
         [Path::new("kotlin"), Path::new("media")]
     );
+}
+
+#[test]
+fn a_plugin_brings_its_permissions_and_services() {
+    const NAME: &str = "android.permission.FOREGROUND_SERVICE";
+    let plugin: AndroidPlugin = toml::from_str(&format!(
+        "permissions = ['{NAME}']\n\
+         services = [{{ name = 'a.Capture', foreground-service-type = 'mediaProjection' }}]\n\
+         [features.sync]\nservices = [{{ name = 'a.Sync' }}]\n"
+    ))
+    .unwrap();
+    let enabled = BTreeSet::from(["sync"]);
+    let parts = || plugin.parts(&enabled);
+    let permissions: BTreeSet<String> = parts().flat_map(|part| part.permissions.clone()).collect();
+    let services: BTreeSet<AndroidService> =
+        parts().flat_map(|part| part.services.clone()).collect();
+    // The app may name the same permission.
+    let config = config(&format!("{APP}[android]\npermissions = ['{NAME}']\n"));
+    let files = GradleProject {
+        permissions: &permissions,
+        services: &services,
+        ..gradle(&config, &BTreeSet::new())
+    }
+    .files();
+    let manifest = file(&files, MANIFEST);
+    assert_eq!(permission(manifest, "FOREGROUND_SERVICE"), "");
+    let attributes = |name: &str| {
+        let start = format!("<service\n            android:name=\"{name}\"");
+        let rest = manifest.split_once(&start).expect("the service is there").1;
+        rest.split_once("/>").unwrap().0.to_owned()
+    };
+    let capture = attributes("a.Capture");
+    assert!(capture.contains("android:foregroundServiceType=\"mediaProjection\""));
+    assert!(capture.contains("android:exported=\"false\""));
+    assert!(!attributes("a.Sync").contains("foregroundServiceType"));
 }
 
 fn manifest(sections: &str) -> String {
@@ -382,7 +420,9 @@ fn an_app_that_declares_nothing_asks_for_nothing() {
     assert!(!plist.contains("UsageDescription"), "{plist}");
     assert!(!plist.contains("CFBundleURLTypes"), "{plist}");
     assert_eq!(ios::entitlements(&config), None);
-    assert_eq!(desktop::desktop_entry(&config, Path::new("/a")), None);
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("MimeType"));
+    assert_eq!(desktop::app_variable(&config), None);
+    assert!(!manifest.contains("<receiver"), "{manifest}");
 }
 
 #[test]
@@ -402,6 +442,19 @@ fn permissions_reach_the_android_manifest() {
         "<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />"
     ));
     assert!(!manifest.contains("Scan codes."), "{manifest}");
+}
+
+#[test]
+fn notifications_reach_android_and_desktops() {
+    let declared = "[permissions]\nnotifications = {}\n";
+    let manifest = manifest(declared);
+    // They outlive a restart of the device.
+    assert_eq!(permission(&manifest, "RECEIVE_BOOT_COMPLETED"), "");
+    assert!(manifest.contains("android:name=\"dev.incular.NotificationReceiver\""));
+    assert!(manifest.contains("android.intent.action.BOOT_COMPLETED"));
+    let config = config(&format!("{APP}{declared}"));
+    let app = desktop::app_variable(&config).expect("the app is declared");
+    assert_eq!(app, format!("{} {}", config.id, config.name));
 }
 
 #[test]
@@ -470,6 +523,38 @@ fn permissions_reach_both_apple_plists() {
     assert!(macos.contains("<string>Find friends.</string>"));
 }
 
+#[test]
+fn background_work_reaches_phones() {
+    let nothing = manifest("");
+    assert!(!nothing.contains("<service"), "{nothing}");
+    let tasks = manifest("[background]\ntasks = true\n");
+    assert!(tasks.contains("dev.incular.BackgroundTaskService"));
+    assert!(tasks.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
+    assert!(!tasks.contains("FOREGROUND_SERVICE"));
+    let finish = manifest("[background]\nfinish = true\n");
+    assert!(finish.contains("dev.incular.BackgroundWorkService"));
+    assert!(finish.contains("android:foregroundServiceType=\"dataSync\""));
+    assert!(finish.contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC"));
+    assert!(!finish.contains("RECEIVE_BOOT_COMPLETED"));
+
+    let plist = |background: &str| {
+        let config = config(&format!("{APP}[background]\n{background}\n"));
+        ios::info_plist(&config, "demo", Destination::Device)
+    };
+    let id = config(APP).ios_bundle_id();
+    let both = plist("tasks = true\nfinish = true");
+    assert!(both.contains(
+        "<key>UIBackgroundModes</key><array><string>fetch</string>\
+         <string>processing</string></array>"
+    ));
+    assert!(both.contains(&format!(
+        "<key>BGTaskSchedulerPermittedIdentifiers</key><array>\
+         <string>{id}.incular.refresh</string><string>{id}.incular.process</string>\
+         <string>{id}.incular.charge</string><string>{id}.incular.finish.*</string></array>"
+    )));
+    assert!(!plist("finish = true").contains("UIBackgroundModes"));
+}
+
 const LINKS: &str = "[links]\nschemes = [\"notes\", \"notes-beta\"]\n\
                      domains = [\"example.com\", \"*.example.com\"]\n";
 
@@ -507,7 +592,7 @@ fn links_reach_apple_and_linux() {
         desktop::links_variable(&config).as_deref(),
         Some("com.example.app notes notes-beta")
     );
-    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a")).unwrap();
+    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a"), "$a");
     assert!(
         entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),
         "{entry}"

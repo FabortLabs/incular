@@ -56,5 +56,13 @@ iOS platform integration for Incular.
 - Links arrive at the scene, when it connects and later: own schemes as URL
   contexts, web addresses as user activities. `links::open` answers
   `Unavailable` when no app takes the address.
+- `incular::notifications` goes through the notification center
+  (`incular_host::install_notifications`, shared with macOS), with the
+  `permission-notifications` feature.
+- `incular::background` runs tasks while the app does and asks
+  `BGTaskScheduler` to start the app for them later. `finish` uses a
+  `BGContinuedProcessingTask` from iOS 26 on and the half minute of
+  `beginBackgroundTask` before. Both need what `[background]` in `Incular.toml`
+  puts into the `Info.plist`; without it, tasks still run while the app does.
 
 See `system-design/MOBILE.md` for the full design.

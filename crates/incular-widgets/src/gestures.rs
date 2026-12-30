@@ -640,6 +640,7 @@ impl GestureDetector {
 }
 
 impl From<GestureDetector> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: GestureDetector) -> Self {
         let behavior = value.behavior.unwrap_or(if value.child.is_some() {
             HitTestBehavior::DeferToChild

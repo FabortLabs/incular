@@ -16,5 +16,7 @@ mod link_command;
 mod platform_menu;
 #[path = "system_environment.rs"]
 mod system_environment;
+#[path = "toast.rs"]
+mod toast;
 #[path = "transient_surface.rs"]
 mod transient_surface;
