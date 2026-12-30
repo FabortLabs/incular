@@ -7,7 +7,7 @@ use crate::{
 };
 use block2::RcBlock;
 use incular_platform::{
-    CapabilitySupport::Supported,
+    CapabilitySupport::{Supported, Unsupported},
     device::{DeviceError, post_to_ui_thread},
 };
 use objc2::{rc::Retained, runtime::Bool};
@@ -18,7 +18,12 @@ use std::cell::{Cell, RefCell};
 pub(crate) const CAPABILITIES: BiometricCapabilities = BiometricCapabilities {
     verify: Supported,
     biometrics_only: Supported,
-    shows_reason: Supported,
+    // Touch ID does, but Face ID scans at once, without a word.
+    shows_reason: if cfg!(target_os = "ios") {
+        Unsupported
+    } else {
+        Supported
+    },
 };
 
 thread_local! {

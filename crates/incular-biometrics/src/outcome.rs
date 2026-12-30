@@ -6,6 +6,7 @@
 
 use crate::BiometricError;
 use incular_platform::device::DeviceError;
+use std::fmt::Write as _;
 
 /// The user or an administrator does not let the app use the sensor.
 pub(crate) const REFUSED: BiometricError = BiometricError::Device(DeviceError::PermissionDenied {
@@ -129,4 +130,66 @@ pub(crate) fn is_user_verified(data: &[u8]) -> bool {
 
 fn platform(code: i64, message: String) -> BiometricError {
     DeviceError::Platform { code, message }.into()
+}
+
+/// What a page keeps of its passkey: `<user>:<credential>` in hexadecimal, with
+/// `?` in front once a check with it failed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StoredPasskey {
+    /// Whose passkey it is. A new one for the same user takes its place.
+    pub(crate) user: Vec<u8>,
+    /// `None` until the browser made one.
+    pub(crate) credential: Option<Vec<u8>>,
+    pub(crate) is_doubted: bool,
+}
+
+impl StoredPasskey {
+    /// `None` for anything [`Self::to_text`] does not write.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let (is_doubted, text) = match text.strip_prefix('?') {
+            Some(text) => (true, text),
+            None => (false, text),
+        };
+        let (user, credential) = text.split_once(':')?;
+        Some(Self {
+            user: from_hex(user)?,
+            credential: from_hex(credential),
+            is_doubted,
+        })
+    }
+
+    pub(crate) fn to_text(&self) -> String {
+        let mut text = String::from(if self.is_doubted { "?" } else { "" });
+        push_hex(&mut text, &self.user);
+        text.push(':');
+        push_hex(&mut text, self.credential.as_deref().unwrap_or_default());
+        text
+    }
+
+    /// The check with it failed. Browsers do not tell a passkey that the user
+    /// deleted from a closed prompt. After two failures in a row the next check
+    /// makes a new one.
+    pub(crate) fn doubt(&mut self) {
+        if self.is_doubted {
+            self.credential = None;
+        }
+        self.is_doubted = !self.is_doubted;
+    }
+}
+
+fn push_hex(text: &mut String, bytes: &[u8]) {
+    for byte in bytes {
+        // Writing to a `String` can't fail.
+        let _ = write!(text, "{byte:02x}");
+    }
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() || !text.is_ascii() || !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|start| u8::from_str_radix(&text[start..start + 2], 16).ok())
+        .collect()
 }

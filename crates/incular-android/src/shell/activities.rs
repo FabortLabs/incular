@@ -18,9 +18,9 @@ thread_local! {
     static REQUESTS: RefCell<ActivityRequests<ActivityResult>> = RefCell::default();
 }
 
-static INTENTS: DeviceEventHub<Intent> = DeviceEventHub::keeping_first();
+static INTENTS: DeviceEventHub<Intent> = DeviceEventHub::keeping_last(INTENT_QUEUE);
 
-/// Intents wait for a slow reader; a person opens them one by one.
+/// Intents wait for a slow or late reader; a person opens them one by one.
 const INTENT_QUEUE: usize = 16;
 
 pub(crate) fn open(

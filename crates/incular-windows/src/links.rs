@@ -6,7 +6,7 @@ use crate::link_command::{Handler, link_command, should_register};
 use incular_platform::{
     CapabilitySupport,
     device::{DeviceError, spawn_blocking},
-    links::{Capabilities, DeclaredLinks, Url, install_host},
+    links::{Capabilities, DeclaredLinks, install_host},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_SUCCESS, WIN32_ERROR},
@@ -29,7 +29,9 @@ pub(super) fn install(declared: Option<&DeclaredLinks>) {
     install_host(Capabilities::new(supported, supported), |url, reply| {
         // Starting another program may take a while.
         drop(spawn_blocking(move || {
-            reply.send(open(&url));
+            // Windows puts the address in quotes on a command line, and one of
+            // its own would end them.
+            reply.send(open(&url.as_str().replace('"', "%22")));
             Ok(())
         }));
     });
@@ -41,10 +43,10 @@ pub(super) fn install(declared: Option<&DeclaredLinks>) {
     }
 }
 
-fn open(url: &Url) -> Result<(), DeviceError> {
-    // Windows puts the address in quotes on a command line, and one of its own
-    // would end them.
-    let address = wide(&url.as_str().replace('"', "%22"));
+/// Opens an address without quotes. Not on the UI thread, which would wait for
+/// the program to start.
+pub(super) fn open(address: &str) -> Result<(), DeviceError> {
+    let address = wide(address);
     // SAFETY: `address` is a NUL-terminated UTF-16 string that outlives the
     // call; the other strings may be null. The shell may use COM objects to
     // open it, which this thread has to be ready for, and every success of

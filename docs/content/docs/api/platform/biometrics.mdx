@@ -63,6 +63,7 @@ offers it, so a wet finger locks nobody out. To accept only a finger or face:
 ```rust
 use incular::biometrics::{self, BiometricError, VerifyOptions};
 
+/// For the "Pay" button of a page that shows the amount.
 pub async fn confirm_payment() -> Result<(), BiometricError> {
     let options = VerifyOptions::new("Pay 20 euros").biometrics_only();
     biometrics::verify_with(options).await?;
@@ -93,6 +94,9 @@ pub async fn confirm_payment() -> Result<(), BiometricError> {
 - **Linux** has no prompt, and **browsers** do not show your reason. Where
   `capabilities().shows_reason` is not supported, show it yourself while you wait,
   with a way to cancel.
+- **Face ID** on iPhones scans at once and shows no reason either, so a glance is
+  a yes. Show what the user agrees to, such as the amount, and call `verify` when
+  they tap the button.
 - **Browsers** ask only for a passkey, so the first check makes one for the site,
   with a prompt that says so. Nothing leaves the page. It needs HTTPS or
   `localhost`, and no login of the site uses this passkey, but the user can see it

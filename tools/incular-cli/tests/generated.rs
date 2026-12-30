@@ -257,6 +257,7 @@ fn plain_http_is_off_until_asked_for() {
     assert!(
         !ios::info_plist(&config, "demo", Destination::Device).contains("NSAppTransportSecurity")
     );
+    assert!(!desktop::info_plist(&config, "demo").contains("NSAppTransportSecurity"));
 }
 
 #[test]
@@ -266,9 +267,10 @@ fn plain_http_to_any_host() {
     let manifest = file(&files, MANIFEST);
     assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
     let plist = ios::info_plist(&config, "demo", Destination::Device);
-    assert!(plist.contains(
-        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>"
-    ));
+    let security =
+        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>";
+    assert!(plist.contains(security));
+    assert!(desktop::info_plist(&config, "demo").contains(security));
 }
 
 #[test]
