@@ -1,7 +1,7 @@
 //! Media Foundation. A thread for each open camera reads its frames into
 //! memory of ours, since the driver has too few buffers to lend any.
 
-mod media_foundation;
+pub(crate) mod media_foundation;
 
 use crate::{
     Camera, CameraCapabilities, CameraInfo, CameraOptions, CameraRequest, Facing,

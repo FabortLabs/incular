@@ -50,6 +50,7 @@ objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSDicti
 
 [target.'cfg(target_os = "ios")'.dependencies]
 incular-ios = { workspace = true }
+objc2 = { workspace = true, features = ["exception"] }
 objc2-ui-kit = { workspace = true, features = ["UIOrientation", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

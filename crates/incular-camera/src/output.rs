@@ -135,6 +135,12 @@ impl Output {
         self.finish(End::Closed);
     }
 
+    /// Whether the app has let go of the camera.
+    #[cfg(target_os = "ios")]
+    pub(crate) fn is_closed(&self) -> bool {
+        matches!(self.lock().end, End::Closed)
+    }
+
     fn finish(&self, how: End) {
         let (listeners, waiting, error) = {
             let mut state = self.lock();

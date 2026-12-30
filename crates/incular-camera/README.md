@@ -35,7 +35,10 @@ async fn selfie() -> Result<Vec<u8>, DeviceError> {
 - The camera's handle ends it: dropping the last `Camera` turns it off, and
   gives the driver its buffers back even if a view still shows its texture.
 - While a phone's app is in the background, the system has the camera. It comes
-  back by itself.
+  back by itself. Many iPads also take it while another app is beside this one:
+  the picture stands still then, and `open` answers `Busy`.
+- Windows N needs its Media Feature Pack. Without it the app runs, and opening
+  a camera answers `Unsupported`.
 - Linux cameras that need libcamera, as some newer laptops do, and sandboxes
   without access to `/dev/video*` have no V4L2 device and are not found.
 - Recording a video is not part of it yet.

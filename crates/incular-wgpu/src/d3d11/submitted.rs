@@ -1,5 +1,6 @@
 //! Tells when the GPU has finished what was submitted to it. Direct3D 11 has
-//! no callback for that, so whoever asks also looks after the earlier ones.
+//! no callback for that, so whoever asks also looks after the earlier ones, and
+//! so does each frame that is presented.
 
 use std::collections::VecDeque;
 
@@ -40,25 +41,31 @@ impl Device {
                 Some(&mut query),
             )
         };
-        let finished = {
-            let mut submitted = self
-                .0
-                .submitted
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match query {
-                Some(query) if created.is_ok() => {
-                    // SAFETY: the query belongs to this device, whose context
-                    // is protected against use on several threads at once.
-                    unsafe { self.0.immediate.End(&query) };
-                    submitted.0.push_back((query, done));
-                }
-                // Only a lost device makes no queries: it reads nothing more.
-                _ => {
-                    drop(submitted);
-                    return done();
-                }
+        match query {
+            Some(query) if created.is_ok() => {
+                let mut submitted = self.submitted();
+                // SAFETY: the query belongs to this device, whose context is
+                // protected against use on several threads at once.
+                unsafe { self.0.immediate.End(&query) };
+                submitted.0.push_back((query, done));
             }
+            // Only a lost device makes no queries: it reads nothing more.
+            _ => return done(),
+        }
+        self.finish_submitted();
+    }
+
+    fn submitted(&self) -> std::sync::MutexGuard<'_, Submitted> {
+        self.0
+            .submitted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Tells those whose work the GPU has finished meanwhile.
+    pub(super) fn finish_submitted(&self) {
+        let finished = {
+            let mut submitted = self.submitted();
             let mut finished = Vec::new();
             while let Some((query, _)) = submitted.0.front()
                 && self.is_finished(query)
