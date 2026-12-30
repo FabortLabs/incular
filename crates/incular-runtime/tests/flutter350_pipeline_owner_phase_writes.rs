@@ -296,6 +296,9 @@ fn a_semantics_builder_cannot_dirty_another_views_label_during_collection() {
             .is_none()
     );
 
+    // The next frame of any window passes the change on.
+    assert!(!app.frame_requested(main) && app.frame_requested(child));
+    app.run_window_frame_at(child, bounds, stamp).unwrap();
     assert!(app.frame_requested(main));
     app.run_window_frame_at(main, bounds, stamp).unwrap();
     assert_eq!(builds.get(), 2);
