@@ -423,6 +423,7 @@ impl CustomPainter for TexturePainter {
 }
 
 impl From<Texture> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(config: Texture) -> Self {
         Widget::mount_scoped_builder(
             |_| TextureMount::default(),

@@ -3,8 +3,9 @@
 use incular_cli::{
     android::{self, GradleProject, PackageKind, Signing},
     config::{AppConfig, Defaults, RawConfig},
+    desktop,
     ios::{self, Destination},
-    project::{AndroidPlugin, Profile},
+    project::{AndroidPlugin, AndroidService, Profile},
 };
 use std::{
     collections::BTreeSet,
@@ -15,6 +16,7 @@ fn config(text: &str) -> AppConfig {
     let defaults = Defaults {
         target: "demo",
         version: "1.0.0",
+        description: None,
         has_mobile_feature: true,
     };
     AppConfig::resolve(RawConfig::parse(text).unwrap(), defaults, true).unwrap()
@@ -38,6 +40,8 @@ fn gradle<'a>(config: &'a AppConfig, names: &'a BTreeSet<String>) -> GradleProje
         sources: &[],
         packages: names,
         dependencies: names,
+        permissions: names,
+        services: const { &BTreeSet::new() },
         sdk: Path::new("/sdk"),
         verifier: None,
         signing: None,
@@ -98,6 +102,9 @@ fn gradle_project_uses_the_config() {
     );
     assert_eq!(manifest.matches("android.permission.INTERNET").count(), 1);
     assert!(manifest.contains("android.permission.CAMERA"), "{manifest}");
+    // The clipboard's Kotlin side looks its provider up under this name.
+    let authority = "android:authorities=\"${applicationId}.incular.clipboard\"";
+    assert!(manifest.contains(authority), "{manifest}");
 
     assert!(file(&files, "local.properties").contains("sdk.dir=/sdk\\:root"));
 }
@@ -253,6 +260,7 @@ fn plain_http_is_off_until_asked_for() {
     assert!(
         !ios::info_plist(&config, "demo", Destination::Device).contains("NSAppTransportSecurity")
     );
+    assert!(!desktop::info_plist(&config, "demo").contains("NSAppTransportSecurity"));
 }
 
 #[test]
@@ -262,9 +270,10 @@ fn plain_http_to_any_host() {
     let manifest = file(&files, MANIFEST);
     assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
     let plist = ios::info_plist(&config, "demo", Destination::Device);
-    assert!(plist.contains(
-        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>"
-    ));
+    let security =
+        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>";
+    assert!(plist.contains(security));
+    assert!(desktop::info_plist(&config, "demo").contains(security));
 }
 
 #[test]
@@ -337,7 +346,7 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         let enabled = enabled.iter().copied().collect();
         plugin
             .parts(&enabled)
-            .flat_map(|(sources, _)| sources.to_vec())
+            .flat_map(|part| part.sources.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(sources(&["default"]), [Path::new("kotlin")]);
@@ -345,4 +354,278 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         sources(&["default", "media"]),
         [Path::new("kotlin"), Path::new("media")]
     );
+}
+
+#[test]
+fn a_plugin_brings_its_permissions_and_services() {
+    const NAME: &str = "android.permission.FOREGROUND_SERVICE";
+    let plugin: AndroidPlugin = toml::from_str(&format!(
+        "permissions = ['{NAME}']\n\
+         services = [{{ name = 'a.Capture', foreground-service-type = 'mediaProjection' }}]\n\
+         [features.sync]\nservices = [{{ name = 'a.Sync' }}]\n"
+    ))
+    .unwrap();
+    let enabled = BTreeSet::from(["sync"]);
+    let parts = || plugin.parts(&enabled);
+    let permissions: BTreeSet<String> = parts().flat_map(|part| part.permissions.clone()).collect();
+    let services: BTreeSet<AndroidService> =
+        parts().flat_map(|part| part.services.clone()).collect();
+    // The app may name the same permission.
+    let config = config(&format!("{APP}[android]\npermissions = ['{NAME}']\n"));
+    let files = GradleProject {
+        permissions: &permissions,
+        services: &services,
+        ..gradle(&config, &BTreeSet::new())
+    }
+    .files();
+    let manifest = file(&files, MANIFEST);
+    assert_eq!(permission(manifest, "FOREGROUND_SERVICE"), "");
+    let attributes = |name: &str| {
+        let start = format!("<service\n            android:name=\"{name}\"");
+        let rest = manifest.split_once(&start).expect("the service is there").1;
+        rest.split_once("/>").unwrap().0.to_owned()
+    };
+    let capture = attributes("a.Capture");
+    assert!(capture.contains("android:foregroundServiceType=\"mediaProjection\""));
+    assert!(capture.contains("android:exported=\"false\""));
+    assert!(!attributes("a.Sync").contains("foregroundServiceType"));
+}
+
+fn manifest(sections: &str) -> String {
+    let config = config(&format!("{APP}{sections}"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    file(&files, MANIFEST).to_owned()
+}
+
+/// The attributes of a permission in the manifest, which must be there once.
+fn permission<'a>(manifest: &'a str, name: &str) -> &'a str {
+    let start = format!("<uses-permission android:name=\"android.permission.{name}\"");
+    let mut found = manifest.split(&start).skip(1);
+    let rest = found
+        .next()
+        .unwrap_or_else(|| panic!("no {name} in {manifest}"));
+    assert!(found.next().is_none(), "{name} is twice in {manifest}");
+    rest.split("/>").next().unwrap_or_default().trim()
+}
+
+#[test]
+fn an_app_that_declares_nothing_asks_for_nothing() {
+    let manifest = manifest("");
+    assert_eq!(manifest.matches("<uses-permission").count(), 1);
+    assert_eq!(permission(&manifest, "INTERNET"), "");
+    assert!(!manifest.contains("uses-feature"), "{manifest}");
+    assert!(!manifest.contains("BROWSABLE"), "{manifest}");
+    let config = config(APP);
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(!plist.contains("UsageDescription"), "{plist}");
+    assert!(!plist.contains("CFBundleURLTypes"), "{plist}");
+    assert_eq!(ios::entitlements(&config), None);
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("MimeType"));
+    assert_eq!(desktop::app_variable(&config), None);
+    assert!(!manifest.contains("<receiver"), "{manifest}");
+}
+
+#[test]
+fn permissions_reach_the_android_manifest() {
+    let manifest = manifest(
+        "[permissions]\ncamera = \"Scan codes.\"\nnotifications = {}\n\
+         photos = { access = \"add-only\", reason = \"Save.\" }\n",
+    );
+    assert_eq!(permission(&manifest, "CAMERA"), "");
+    assert_eq!(permission(&manifest, "POST_NOTIFICATIONS"), "");
+    assert_eq!(
+        permission(&manifest, "WRITE_EXTERNAL_STORAGE"),
+        "android:maxSdkVersion=\"28\""
+    );
+    // Without this Google Play hides the app from devices with no camera.
+    assert!(manifest.contains(
+        "<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />"
+    ));
+    assert!(!manifest.contains("Scan codes."), "{manifest}");
+}
+
+#[test]
+fn notifications_reach_android_and_desktops() {
+    let declared = "[permissions]\nnotifications = {}\n";
+    let manifest = manifest(declared);
+    // They outlive a restart of the device.
+    assert_eq!(permission(&manifest, "RECEIVE_BOOT_COMPLETED"), "");
+    assert!(manifest.contains("android:name=\"dev.incular.NotificationReceiver\""));
+    assert!(manifest.contains("android.intent.action.BOOT_COMPLETED"));
+    let config = config(&format!("{APP}{declared}"));
+    let app = desktop::app_variable(&config).expect("the app is declared");
+    assert_eq!(app, format!("{} {}", config.id, config.name));
+}
+
+#[test]
+fn bluetooth_wants_location_only_where_android_does() {
+    let old = "android:maxSdkVersion=\"30\"";
+    let bluetooth = "[permissions]\nbluetooth = \"Connect.\"\n";
+    let manifest_of = |more: &str| manifest(&format!("{bluetooth}{more}"));
+
+    let alone = manifest_of("");
+    assert_eq!(
+        permission(&alone, "BLUETOOTH_SCAN"),
+        "android:usesPermissionFlags=\"neverForLocation\""
+    );
+    assert_eq!(permission(&alone, "BLUETOOTH_CONNECT"), "");
+    assert_eq!(permission(&alone, "BLUETOOTH"), old);
+    assert_eq!(permission(&alone, "ACCESS_FINE_LOCATION"), old);
+
+    // The app's own use of a permission is not capped by Bluetooth's.
+    let approximate =
+        manifest_of("location = { precision = \"approximate\", reason = \"Shops.\" }\n");
+    assert_eq!(permission(&approximate, "ACCESS_COARSE_LOCATION"), "");
+    assert_eq!(permission(&approximate, "ACCESS_FINE_LOCATION"), old);
+    let listed =
+        manifest_of("[android]\npermissions = [\"android.permission.ACCESS_FINE_LOCATION\"]\n");
+    assert_eq!(permission(&listed, "ACCESS_FINE_LOCATION"), "");
+
+    let beacons = manifest(
+        "[permissions]\nbluetooth = { finds-location = true, reason = \"Find beacons.\" }\n",
+    );
+    assert_eq!(permission(&beacons, "BLUETOOTH_SCAN"), "");
+    assert_eq!(permission(&beacons, "ACCESS_FINE_LOCATION"), "");
+}
+
+#[test]
+fn permissions_reach_both_apple_plists() {
+    let config = config(&format!(
+        "{APP}[permissions]\ncamera = \"Scan <codes>.\"\ncontacts = \"Find friends.\"\n\
+         location = {{ access = \"always\", precision = \"approximate\", reason = \"Shops.\" }}\n\
+         calendar = {{ access = \"write-only\", reason = \"Add events.\" }}\n\
+         local-network = {{ services = [\"_http._tcp\"], reason = \"Find TVs.\" }}\n\
+         [ios.info]\nNSContactsUsageDescription = \"Mine.\"\n"
+    ));
+    let ios = ios::info_plist(&config, "demo", Destination::Device);
+    let macos = desktop::info_plist(&config, "demo");
+    for plist in [&ios, &macos] {
+        for entry in [
+            "<key>NSCameraUsageDescription</key><string>Scan &lt;codes&gt;.</string>",
+            "<key>NSLocationWhenInUseUsageDescription</key><string>Shops.</string>",
+            "<key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>Shops.</string>",
+            "<key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>Add events.</string>",
+            "<key>NSCalendarsUsageDescription</key><string>Add events.</string>",
+            "<key>NSBonjourServices</key><array><string>_http._tcp</string></array>",
+        ] {
+            assert!(plist.contains(entry), "no {entry} in {plist}");
+        }
+        assert_eq!(
+            plist
+                .matches("<key>NSContactsUsageDescription</key>")
+                .count(),
+            1
+        );
+    }
+    assert!(ios.contains("<key>NSLocationDefaultAccuracyReduced</key><true/>"));
+    // `[ios] info` wins, and is for iOS alone.
+    assert!(ios.contains("<string>Mine.</string>"));
+    assert!(macos.contains("<string>Find friends.</string>"));
+}
+
+#[test]
+fn background_work_reaches_phones() {
+    let nothing = manifest("");
+    assert!(!nothing.contains("<service"), "{nothing}");
+    let tasks = manifest("[background]\ntasks = true\n");
+    assert!(tasks.contains("dev.incular.BackgroundTaskService"));
+    assert!(tasks.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
+    assert!(!tasks.contains("FOREGROUND_SERVICE"));
+    let finish = manifest("[background]\nfinish = true\n");
+    assert!(finish.contains("dev.incular.BackgroundWorkService"));
+    assert!(finish.contains("android:foregroundServiceType=\"dataSync\""));
+    assert!(finish.contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC"));
+    assert!(!finish.contains("RECEIVE_BOOT_COMPLETED"));
+
+    let plist = |background: &str| {
+        let config = config(&format!("{APP}[background]\n{background}\n"));
+        ios::info_plist(&config, "demo", Destination::Device)
+    };
+    let id = config(APP).ios_bundle_id();
+    let both = plist("tasks = true\nfinish = true");
+    assert!(both.contains(
+        "<key>UIBackgroundModes</key><array><string>fetch</string>\
+         <string>processing</string></array>"
+    ));
+    assert!(both.contains(&format!(
+        "<key>BGTaskSchedulerPermittedIdentifiers</key><array>\
+         <string>{id}.incular.refresh</string><string>{id}.incular.process</string>\
+         <string>{id}.incular.charge</string><string>{id}.incular.finish.*</string></array>"
+    )));
+    assert!(!plist("finish = true").contains("UIBackgroundModes"));
+}
+
+const LINKS: &str = "[links]\nschemes = [\"notes\", \"notes-beta\"]\n\
+                     domains = [\"example.com\", \"*.example.com\"]\n";
+
+#[test]
+fn links_become_android_intent_filters() {
+    let manifest = manifest(LINKS);
+    let filters: Vec<&str> = manifest
+        .split("<intent-filter")
+        .filter(|filter| filter.contains("android.intent.category.BROWSABLE"))
+        .collect();
+    let [schemes, domains] = filters.as_slice() else {
+        panic!("two filters in {manifest}");
+    };
+    assert!(schemes.contains("<data android:scheme=\"notes\" />"));
+    assert!(schemes.contains("<data android:scheme=\"notes-beta\" />"));
+    assert!(!schemes.contains("autoVerify") && !schemes.contains("android:host"));
+    assert!(domains.starts_with(" android:autoVerify=\"true\">"));
+    assert!(domains.contains("<data android:scheme=\"https\" />"));
+    assert!(domains.contains("<data android:host=\"*.example.com\" />"));
+}
+
+#[test]
+fn links_reach_apple_and_linux() {
+    let config = config(&format!("{APP}{LINKS}"));
+    let schemes = "<key>CFBundleURLSchemes</key><array><string>notes</string>\
+                   <string>notes-beta</string></array>";
+    assert!(ios::info_plist(&config, "demo", Destination::Simulator).contains(schemes));
+    assert!(desktop::info_plist(&config, "demo").contains(schemes));
+    let entitlements = ios::entitlements(&config).expect("the domains need one");
+    assert!(entitlements.contains(
+        "<key>com.apple.developer.associated-domains</key><array>\
+         <string>applinks:example.com</string><string>applinks:*.example.com</string></array>"
+    ));
+    assert_eq!(
+        desktop::links_variable(&config).as_deref(),
+        Some("com.example.app notes notes-beta")
+    );
+    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a"), "$a");
+    assert!(
+        entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),
+        "{entry}"
+    );
+    assert!(entry.contains("\nMimeType=x-scheme-handler/notes;x-scheme-handler/notes-beta;\n"));
+}
+
+/// macOS's own tools accept the bundle, and the system starts it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_app_bundle_is_signed_and_runs() {
+    use std::process::Command;
+    let ok = |command: &mut Command| assert!(command.status().unwrap().success(), "{command:?}");
+    let config = config(&format!(
+        "{APP}{LINKS}[permissions]\ncamera = \"Scan codes.\"\n"
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let executable = std::env::current_exe().unwrap();
+    // Twice: the second build replaces a signed bundle.
+    for _ in 0..2 {
+        let app = desktop::bundle(&config, "demo", &executable, dir.path()).unwrap();
+        ok(Command::new("plutil")
+            .arg("-lint")
+            .arg(app.join("Contents/Info.plist")));
+        ok(Command::new("codesign").arg("--verify").arg(&app));
+        ok(Command::new(app.join("Contents/MacOS/demo")).arg("--list"));
+    }
+    for (name, plist) in [
+        ("ios", ios::info_plist(&config, "demo", Destination::Device)),
+        ("entitlements", ios::entitlements(&config).unwrap()),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, plist).unwrap();
+        ok(Command::new("plutil").arg("-lint").arg(path));
+    }
 }

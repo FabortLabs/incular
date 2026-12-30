@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+{{app}}
+  <title>{{name}}</title>
+  <style>
+    html { color-scheme: light dark; }
+    body { margin: 0; background: Canvas; color: CanvasText; font: 16px system-ui, sans-serif; }
+    main { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; }
+    main > * { display: none; }
+    [data-incular="loading"] .loading, [data-incular="failed"] .failed, [data-incular="unsupported"] .unsupported { display: block; }
+    [data-incular="ready"] main { display: none; }
+    .loading { width: 32px; height: 32px; border: 3px solid color-mix(in srgb, CanvasText 20%, transparent); border-top-color: CanvasText; border-radius: 50%; animation: turn 1s linear infinite; }
+    @keyframes turn { to { transform: rotate(1turn); } }
+    @media (prefers-reduced-motion: reduce) { .loading { animation-duration: 8s; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="loading" role="status" aria-label="Loading"></div>
+    <p class="failed" role="alert">{{name}} could not start. Reload the page to try again.</p>
+    <p class="unsupported" role="alert">{{name}} needs a browser with WebGL2 or WebGPU.</p>
+  </main>
+</body>
+</html>

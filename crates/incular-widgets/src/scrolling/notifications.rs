@@ -21,6 +21,7 @@ pub struct NotificationListener {
 
 impl NotificationListener {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             callback: None,
@@ -54,6 +55,7 @@ impl NotificationListener {
 }
 
 impl From<NotificationListener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: NotificationListener) -> Self {
         use crate::LayoutChangedNotification;
 
@@ -108,6 +110,7 @@ pub struct ScrollNotificationObserver {
 
 impl ScrollNotificationObserver {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
@@ -131,6 +134,7 @@ impl ScrollNotificationObserver {
 }
 
 impl From<ScrollNotificationObserver> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ScrollNotificationObserver) -> Self {
         Widget::retained_builder(
             |_| RetainedScrollObserver::default(),

@@ -134,6 +134,7 @@ impl Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut value: Root) -> Self {
         value.normalize();
         let editor = TextEditingController::with_text(format_number(value.value));
@@ -174,6 +175,7 @@ impl Group {
     }
 }
 impl From<Group> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Group) -> Self {
         value.child
     }
@@ -191,6 +193,7 @@ impl Input {
     }
 }
 impl From<Input> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Input) -> Self {
         let child = value.child;
         Widget::from(incular_widgets::Builder::new(move |context| {
@@ -233,6 +236,7 @@ impl Increment {
     }
 }
 impl From<Increment> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Increment) -> Self {
         action_part(value.child, 1.0)
     }
@@ -250,6 +254,7 @@ impl Decrement {
     }
 }
 impl From<Decrement> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Decrement) -> Self {
         action_part(value.child, -1.0)
     }

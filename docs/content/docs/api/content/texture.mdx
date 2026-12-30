@@ -93,7 +93,8 @@ player.set_external_texture(external_texture(
 player.mark_frame_available();
 ```
 
-The `external_texture` example is a complete version with a shader.
+The `external_texture` example is a complete version with a shader, and also
+shows YUV frames.
 
 - **When it is asked.** For a frame that was announced since the last call,
   when the size in device pixels changed, and for a new device. It runs on the
@@ -130,25 +131,66 @@ A texture that cannot be drawn gives a `GpuTextureError`. If a source returns
 a texture of another live device, the frame fails with
 `RendererError::ExternalTexture`, and the next frame is tried as usual.
 
+### YUV frames
+
+Cameras and video decoders store brightness for every pixel and color for every
+two or four: YUV. Hand such a frame over as it is. It is less than half the
+size of RGBA, and the renderer converts it while it draws, without a pass or a
+copy of its own.
+
+Frames in CPU memory work with every renderer, on every system and in browsers:
+
+```rust ignore
+use incular::wgpu::{YuvColor, YuvLayout, YuvMatrix, YuvPlane, YuvRange};
+
+// Once, for frames of one size:
+let texture = gpu
+    .create_yuv_texture(YuvLayout::Nv12, PhysicalSize::new(1920, 1080))?
+    .with_yuv_color(YuvColor::new(YuvMatrix::Bt601, YuvRange::Full));
+// For every frame:
+texture.write_yuv(&[
+    YuvPlane { data: luma, stride: luma_stride },
+    YuvPlane { data: chroma, stride: chroma_stride },
+])?;
+```
+
+- **Layouts:** `Nv12`, `Nv21`, `P010` (10 bits), `I420`, `I422`, `I444`, `Yuy2`
+  and `Uyvy`. `P010` needs a device with 16-bit textures, which browsers and
+  some phones lack; creating the texture tells.
+- **Colors:** `with_yuv_color` says which standard the samples follow. The
+  default, BT.709 with limited range, is what HD video uses. Webcams and JPEG
+  mostly use BT.601. HDR video is not mapped to the screen's brightness and
+  looks pale.
+- **On the GPU already:** `create_texture` and `import_texture` also take `NV12`
+  and `P010` textures, and `import_yuv_planes` takes one texture per plane.
+  `import_d3d11_texture` takes the `NV12` and `P010` textures of Windows
+  decoders, except layers of a texture array.
+- **In browsers,** `GpuDevice::copy_browser_frame` takes a video element, a
+  WebCodecs `VideoFrame`, a canvas or an image, and the browser converts it. It
+  gives an error while a video or an image has no picture yet.
+
 ### Textures from outside `wgpu`
 
 `GpuDevice::open_shared_texture` opens the NT handle of a Direct3D 11 or 12
 texture without copying, which is how Windows decoders and capture APIs share
-frames. It works with the Direct3D 12 and Direct3D 11 renderers. Finish the
+frames, in RGB or as `NV12` and `P010`. It works with the Direct3D 12 and Direct3D 11 renderers. Finish the
 producer's GPU work before you announce the frame.
 
 The other systems have a call each:
 
 | System | Call | Takes |
 | --- | --- | --- |
-| macOS, iOS | `open_io_surface` | the `IOSurface` of a `CVPixelBuffer` in `BGRA` |
-| Android | `open_hardware_buffer` | an `AHardwareBuffer` in `R8G8B8A8_UNORM`, for example from an `ImageReader` |
-| Linux | `open_dma_buf` | a dma-buf with one plane, as GBM, PipeWire and VA-API export |
+| macOS, iOS | `open_io_surface` | the `IOSurface` of a `CVPixelBuffer` in `BGRA`, `420v`, `420f` or their 10-bit forms |
+| Android | `open_hardware_buffer` | an `AHardwareBuffer`, for example from an `ImageReader`, in `R8G8B8A8_UNORM` or the YUV format of the camera or decoder |
+| Linux | `open_dma_buf` | a dma-buf with its planes, as GBM, PipeWire, V4L2 and VA-API export, in 8-bit RGB or YUV |
 
 Android and Linux need the Vulkan renderer and a driver with the extensions;
-`supports_hardware_buffers` and `supports_dma_bufs` tell. YUV frames cannot be
-drawn, so ask the camera or decoder for RGB. For anything else, wrap the
-texture with `wgpu::Device::create_texture_from_hal` and pass it to
+`supports_hardware_buffers` and `supports_dma_bufs` tell. A dma-buf also needs a
+memory layout (its modifier) that the driver can read, which one from another
+vendor's GPU often has not; `open_dma_buf` gives an error then. Write the planes
+with `write_yuv` where they do not work. An Android YUV buffer has a layout that
+only the driver knows, so a small pass on the GPU copies its samples into
+planes when it is opened. For anything else, wrap the texture with `wgpu::Device::create_texture_from_hal` and pass it to
 `GpuDevice::import_texture`.
 
 ### Which renderer

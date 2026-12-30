@@ -578,6 +578,7 @@ fn registrar(registry: ShortcutRegistry, child: Widget, include_semantics: bool)
 }
 
 impl From<ShortcutRegistrar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ShortcutRegistrar) -> Self {
         match value.registry {
             Some(registry) => registrar(registry, value.child, value.include_semantics),

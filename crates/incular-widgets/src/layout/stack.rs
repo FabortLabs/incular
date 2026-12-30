@@ -32,15 +32,17 @@ pub struct Stack {
 impl Stack {
     /// Creates a new Stack overlay.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             ..Self::default()
         }
     }
 
     /// Creates a Stack with explicit alignment.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn aligned(
         alignment: Alignment,
         children: impl IntoIterator<Item = impl Into<Widget>>,
@@ -122,12 +124,14 @@ pub struct Positioned {
 impl Positioned {
     /// Creates a new unconstrained positioned child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self::builder().child(child).build()
     }
 
     /// Creates a positioned child with the rect's left/top and size.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_rect(rect: Rect, child: impl Into<Widget>) -> Self {
         Self::new(child)
             .left(rect.origin.x)
@@ -138,6 +142,7 @@ impl Positioned {
 
     /// Creates a positioned child with all four insets from the rect.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn from_relative_rect(rect: RelativeRect, child: impl Into<Widget>) -> Self {
         Self::new(child)
             .left(rect.left)
@@ -155,6 +160,7 @@ impl Positioned {
 
     /// Creates a positioned child filled to all four edges.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn fill(child: impl Into<Widget>) -> Self {
         Self::builder()
             .left(0.0)
@@ -267,9 +273,10 @@ pub struct IndexedStack {
 impl IndexedStack {
     /// Creates a new IndexedStack.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
             ..Self::default()
         }
     }
