@@ -31,10 +31,9 @@ is a recommendation: impact first, then how well it fits what exists.
    offscreen with bundled fonts, a software adapter and a clock the test moves.
    `assert_matches_image` has a perceptual tolerance and a diff picture, and
    `cargo incular test --update` saves what changed.
-5. **Skip unchanged subtrees.** Flutter relies on `const`; Incular has no
-   counterpart, which `INCULAR-GAPS.md` records. Add `Keep::new(inputs, build)`,
-   which keeps the subtree while its inputs compare equal, and a lint in
-   DevTools that names builders rebuilding with equal output.
+5. **Point out needless rebuilds.** `Keep` skips a subtree whose inputs are
+   unchanged, but nothing says where one is missing. Add a lint in DevTools that
+   names builders rebuilding with equal output.
 
 ## Desktop, where Flutter is weakest
 
@@ -76,5 +75,6 @@ is a recommendation: impact first, then how well it fits what exists.
 
 Keep these when working on the list above: chained animation (`animate`),
 responsive values and utility styling, one language for the app and the engine,
-frames that skip unchanged work down to the GPU, native windows of every kind,
-single-instance launch, tray icons and global shortcuts without plugins.
+`Keep` for unchanged subtrees, frames that skip unchanged work down to the GPU,
+native windows of every kind, single-instance launch, tray icons and global
+shortcuts without plugins.

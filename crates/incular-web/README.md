@@ -139,6 +139,9 @@ on the browser target.
 - The `media` feature plays videos and sounds in `<video>` elements. The renderer
   reads the frames; a video whose site forbids that shows as an element above the
   canvas.
+- `incular::permissions` reads the Permissions API and asks through the feature
+  itself: `getUserMedia` (whose tracks stop at once), the Geolocation API and
+  `Notification.requestPermission`.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers

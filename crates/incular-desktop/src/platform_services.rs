@@ -4,6 +4,8 @@ use incular_platform::{
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
     PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
     SystemEnvironmentPreferences, WindowKind,
+    device::DeviceError,
+    permissions::{PermissionRequest, PermissionStatus, install_host},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
@@ -66,6 +68,19 @@ pub trait DesktopPlatformServices {
     /// Installs the system's video player, once, before the first window
     /// opens. Players report from their threads through `dispatcher`.
     fn install_media_player(&self, _dispatcher: UiDispatcher) {}
+
+    /// Installs what answers `incular_platform::permissions`, before the first
+    /// window opens. Unless overridden, no permission is required.
+    fn install_permissions(&self) {
+        install_host(|request| match request {
+            PermissionRequest::Status { reply, .. } | PermissionRequest::Prompt { reply, .. } => {
+                reply.send(Ok(PermissionStatus::NotRequired));
+            }
+            PermissionRequest::OpenSettings { reply, .. } => {
+                reply.send(Err(DeviceError::Unsupported));
+            }
+        });
+    }
 
     /// Adjusts attributes for an application window before it is created,
     /// for example to bind a browser canvas. Transient popups use

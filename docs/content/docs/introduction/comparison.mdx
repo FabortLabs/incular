@@ -17,6 +17,7 @@ will feel familiar), but Incular is **not a binding and shares no code**:
 | Web | Supported | Experimental: WebGPU, with WebGL2 as fallback ([Web](/docs/api/platform/web)) |
 | Android and iOS | Supported | Experimental, through [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli) |
 | State | `StatefulWidget`/Riverpod/Bloc | Reactive [`Signal`](/docs/api/state/signal), [`Store`](/docs/api/state/store), [`Memo`](/docs/api/state/memo), and [`Effect`](/docs/api/state/effect) |
+| Skip unchanged UI | `const` widgets | [`Keep`](/docs/api/state/keep), for values known only at run time too |
 | Interop | Platform channels | Direct Rust crates, Tokio tasks |
 
 If you know Flutter layout (constraints down, sizes up), that knowledge

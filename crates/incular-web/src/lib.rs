@@ -31,6 +31,8 @@ mod media;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
+mod permissions;
+#[cfg(target_arch = "wasm32")]
 mod segmentation;
 #[cfg(target_arch = "wasm32")]
 mod semantics;
@@ -411,6 +413,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         media::install(dispatcher);
+    }
+
+    fn install_permissions(&self) {
+        permissions::install();
     }
 
     fn apply_text_input_command(

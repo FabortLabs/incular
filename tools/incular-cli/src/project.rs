@@ -114,6 +114,8 @@ pub struct Project {
     pub hot_reload: HotReload,
     main_source: PathBuf,
     dependencies: Vec<String>,
+    /// What the package calls its `incular` dependency, when it has one.
+    incular_name: Option<String>,
     /// The `Incular.toml` the config came from, when there is one.
     pub config_file: Option<PathBuf>,
     cargo_flags: Vec<&'static str>,
@@ -216,6 +218,13 @@ struct Dependency {
     kind: Option<String>,
 }
 
+impl Dependency {
+    /// The name the package's features and code use.
+    fn local_name(&self) -> &str {
+        self.rename.as_deref().unwrap_or(&self.name)
+    }
+}
+
 impl Project {
     /// Finds the app the command line selects. Without `--app` or `-p`, that
     /// is the package in the nearest directory with an `Incular.toml`, else
@@ -249,6 +258,9 @@ impl Project {
         )
         .with_context(|| format!("in {}", dir.join(FILE_NAME).display()))?;
         let hot_reload = package.hot_reload();
+        let incular_name = package
+            .incular_dependency()
+            .map(|dependency| dependency.local_name().to_owned());
         let main_source = package.source_of(&target)?.to_path_buf();
         let dependencies = package
             .dependencies
@@ -266,10 +278,37 @@ impl Project {
             hot_reload,
             main_source,
             dependencies,
+            incular_name,
             config_file,
             cargo_flags: selection.cargo_flags.clone(),
             metadata,
         })
+    }
+
+    /// The Cargo features of `incular` that hold Apple's code for the declared
+    /// permissions, such as `incular/permission-camera`. Apple refuses apps
+    /// with that code but no reason in `Info.plist`, so only `[permissions]`
+    /// turns them on. A name that this version of `incular` has no feature for
+    /// is left out.
+    #[must_use]
+    pub fn permission_features(&self) -> Vec<String> {
+        let known = |feature: &str| {
+            self.metadata
+                .packages
+                .iter()
+                .any(|package| package.name == "incular" && package.features.contains_key(feature))
+        };
+        let Some(incular) = &self.incular_name else {
+            return Vec::new();
+        };
+        self.config
+            .permissions
+            .names()
+            .into_iter()
+            .map(|name| format!("permission-{name}"))
+            .filter(|feature| known(feature))
+            .map(|feature| format!("{incular}/{feature}"))
+            .collect()
     }
 
     /// Where `cargo incular` generates every app's native projects:
@@ -658,7 +697,7 @@ impl Package {
         {
             return HotReload::Always;
         }
-        let local = incular.rename.as_deref().unwrap_or("incular");
+        let local = incular.local_name();
         let enables = |entry: &String| {
             entry.split_once('/').is_some_and(|(dependency, feature)| {
                 dependency.trim_end_matches('?') == local && feature == "hot-reload"
