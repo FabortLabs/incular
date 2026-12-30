@@ -288,14 +288,10 @@ impl WgpuRenderer {
                 DrawBatch::Rectangles {
                     clip, instances, ..
                 } if *clip != ClipState::Empty => {
-                    for instance in instances {
-                        streams[0].extend_from_slice(bytemuck::bytes_of(&logical_instance(
-                            *instance,
-                            width as f32,
-                            height as f32,
-                            scale,
-                        )));
-                    }
+                    let instances = instances.iter().map(|instance| {
+                        logical_instance(*instance, width as f32, height as f32, scale)
+                    });
+                    super::instance_stream::pack(&mut streams[0], instances);
                 }
                 DrawBatch::Glyphs {
                     clip,
@@ -304,12 +300,8 @@ impl WgpuRenderer {
                     ..
                 } if *clip != ClipState::Empty => {
                     if *snapped {
-                        streams[1].reserve(glyph_bytes(instances.len(), true));
-                        for glyph in instances {
-                            streams[1].extend_from_slice(bytemuck::bytes_of(
-                                &GpuSnappedGlyph::from(glyph),
-                            ));
-                        }
+                        let glyphs = instances.iter().map(GpuSnappedGlyph::from);
+                        super::instance_stream::pack(&mut streams[1], glyphs);
                     } else {
                         streams[1].extend_from_slice(bytemuck::cast_slice(instances));
                     }
@@ -328,11 +320,8 @@ impl WgpuRenderer {
                     if gradient.is_some() {
                         streams[3].extend_from_slice(bytemuck::cast_slice(instances));
                     } else {
-                        for instance in instances {
-                            streams[3].extend_from_slice(bytemuck::bytes_of(
-                                &GpuSolidRRectInstance::from(instance),
-                            ));
-                        }
+                        let instances = instances.iter().map(GpuSolidRRectInstance::from);
+                        super::instance_stream::pack(&mut streams[3], instances);
                     }
                 }
                 DrawBatch::StencilRRect { clip, instance, .. } if *clip != ClipState::Empty => {
