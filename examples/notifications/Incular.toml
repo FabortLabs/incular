@@ -1,0 +1,12 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Notifications"
+id = "dev.incular.examples.notifications"
+
+[permissions]
+notifications = {}
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]

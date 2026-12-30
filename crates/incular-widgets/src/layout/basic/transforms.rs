@@ -20,6 +20,7 @@ pub struct RotatedBox {
 
 impl RotatedBox {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(quarter_turns: i32, child: impl Into<Widget>) -> Self {
         Self {
             quarter_turns,
@@ -38,6 +39,7 @@ impl RotatedBox {
 }
 
 impl From<RotatedBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RotatedBox) -> Self {
         let radians = value.quarter_turns.rem_euclid(4) as f32 * std::f32::consts::FRAC_PI_2;
         let rotated = value
@@ -62,6 +64,7 @@ pub struct FractionalTranslation {
 
 impl FractionalTranslation {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(translation: incular_core::Offset, child: impl Into<Widget>) -> Self {
         Self {
             translation,
@@ -78,6 +81,7 @@ impl FractionalTranslation {
 }
 
 impl From<FractionalTranslation> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FractionalTranslation) -> Self {
         Widget::fractional_translation(value.translation, value.transform_hit_tests, value.child)
     }

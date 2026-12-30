@@ -47,7 +47,7 @@ scope is optional. A host viewport value alone is not a MediaQuery ancestor.
 | `window_focused` / `window_occluded` | `bool` | Window state |
 
 Methods: `normalized()`, `primary_locale()`, `resolve_locale(&supported)`.
-Prefer [`BuildContext`](/docs/api/application/application) readers (`cx.viewport()`, `cx.scale_factor()`,
+Prefer [`AppContext`](/docs/api/application/application) readers (`cx.viewport()`, `cx.scale_factor()`,
 `cx.safe_insets()`, …) inside builds — they subscribe finely; [`MediaQuery`](/docs/api/environment/media-query)
 overrides the whole snapshot for a subtree (tests, previews).
 

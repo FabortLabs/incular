@@ -226,13 +226,9 @@ Web Bluetooth, so there it is *no*.
 
 ### Camera
 
-`take_photo() -> Option<Photo>` for the common case. `camera::open()` gives a
-`Camera` with `texture()` for the preview, `photo()`, `record(..)` and
-`frames()` for analysis at a small size of its own.
-
-CameraX or Camera2, AVFoundation, Media Foundation, PipeWire through the portal
-with V4L2 as fallback, `getUserMedia`. The preview must stay on the GPU; that
-needs YUV textures (piece 3 in §8).
+Built: see [`incular-camera`](../crates/incular-camera/README.md). Still
+missing are `record(..)`, which needs the codecs, frames at a small size of
+their own for analysis, and Linux cameras that only PipeWire knows.
 
 ### Screen capture
 

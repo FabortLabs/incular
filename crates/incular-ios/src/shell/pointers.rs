@@ -277,7 +277,7 @@ impl Pointers {
         let location = recognizer.locationInView(Some(view));
         self.mouse.set(location);
         let turned = recognizer.translationInView(Some(view));
-        let next = if recognizer.state() == UIGestureRecognizerState::Ended {
+        let next = if is_over(recognizer.state()) {
             NSPoint::ZERO
         } else {
             turned

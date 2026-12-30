@@ -10,6 +10,8 @@ pub use crate::checkbox_group;
 pub use crate::composite::{CompositeController, CompositeItem, CompositeOrientation, Slot};
 pub use crate::containers::{Card, Divider};
 pub use crate::context_menu;
+pub use crate::data_grid::{self, DataGrid, DataGridController, GridColumn};
+pub use crate::dock::{self, DockArea, DockController, DockLayout, DockNode, DropZone, Pane};
 pub use crate::drawer;
 pub use crate::icons::ControlIcon;
 pub use crate::menubar;
@@ -29,14 +31,18 @@ pub use crate::text_input::{DocumentEditor, Input, TextArea, TextField};
 pub use crate::theme::{
     AlertDialogTheme, AutocompleteTheme, AvatarTheme, ButtonTheme, CheckboxGroupTheme,
     CheckboxTheme, ContextMenuTheme, ControlColors, ControlDensity, ControlMetrics, ControlMotion,
-    ControlTheme, ControlTypography, DrawerTheme, ElevationTokens, GroupTheme, InputTheme,
-    MenuTheme, MenubarTheme, MeterTheme, MotionTokens, NavigationMenuTheme, PaletteTokens,
-    PopupTheme, ProgressTheme, RadioTheme, RadiusTokens, ScrollAreaTheme, ScrollbarTheme,
-    SliderTheme, SpacingTokens, SwitchTheme, TabsTheme, ToastTheme, ToggleGroupTheme, TooltipTheme,
-    current_control_theme,
+    ControlTheme, ControlTypography, DockTheme, DrawerTheme, ElevationTokens, GroupTheme,
+    InputTheme, MenuTheme, MenubarTheme, MeterTheme, MotionTokens, NavigationMenuTheme,
+    PaletteTokens, PopupTheme, ProgressTheme, RadioTheme, RadiusTokens, ScrollAreaTheme,
+    ScrollbarTheme, SliderTheme, SpacingTokens, SwitchTheme, TabsTheme, ToastTheme,
+    ToggleGroupTheme, TooltipTheme, TreeTheme, current_control_theme,
 };
 pub use crate::toast::{Provider as ToastProvider, Root as Toast};
 pub use crate::toggle_group;
+pub use crate::tree_view::{
+    TreeController, TreeDrag, TreeDragGroup, TreeError, TreeMove, TreeNode, TreePlace, TreeRow,
+    TreeSelection, TreeView,
+};
 pub use crate::{
     chart, checkbox, collapsible, combobox, composite, dialog, field, fieldset, form, menu,
     number_field, otp_field, overlay, popover, popup, select, separator, slider, switch, tabs,

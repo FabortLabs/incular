@@ -1940,8 +1940,7 @@ impl WidgetTree {
         for vicinity in keep_alive {
             // Cached cells outside the materialized rectangle retain their
             // elements but don't participate in this layout or paint pass.
-            if (!layout.row_range.contains(&vicinity.y_index)
-                || !layout.column_range.contains(&vicinity.x_index))
+            if !layout.materializes(vicinity)
                 && let Some(child) = viewport.cached_child(vicinity)
             {
                 desired.push((AdvancedChildKey::TwoDimensional(vicinity), child.clone()));
@@ -3811,7 +3810,7 @@ impl WidgetTree {
         };
         let report = crate::widget_previews::PreviewLayoutError {
             unconstrained: matches!(
-                error,
+                error.cause(),
                 TreeError::UnboundedPreviewLayout { .. } | TreeError::UnboundedFlex { .. }
             ),
             original: error.to_string(),
@@ -3846,6 +3845,7 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(), TreeError> {
         with_recursive_tree_stack(|| self.layout_render_inner(id, constraints))
+            .map_err(|error| self.explain_layout_error(id, constraints, error))
     }
 
     pub(super) fn layout_render_inner(

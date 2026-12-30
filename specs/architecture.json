@@ -6,6 +6,10 @@
       "api_class": "backend"
     },
     {
+      "path": "incular_runtime::Application::with_window_runtime",
+      "api_class": "backend"
+    },
+    {
       "path": "incular_core::BuildContext",
       "api_class": "bridge"
     },
@@ -283,6 +287,10 @@
         "incular-android",
         "incular-animation",
         "incular-assets",
+        "incular-biometrics",
+        "incular-bluetooth",
+        "incular-camera",
+        "incular-codec",
         "incular-config",
         "incular-controls",
         "incular-core",
@@ -295,12 +303,19 @@
         "incular-macros",
         "incular-material",
         "incular-navigation",
+        "incular-pdf",
         "incular-platform",
+        "incular-printing",
         "incular-rendering",
         "incular-runtime",
+        "incular-screen-capture",
         "incular-scroll",
+        "incular-secrets",
         "incular-semantics",
+        "incular-testing",
         "incular-text",
+        "incular-updater",
+        "incular-video",
         "incular-web",
         "incular-wgpu",
         "incular-widgets",
@@ -328,6 +343,7 @@
       "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Runtime permissions work for camera, microphone, location and notifications.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-config",
         "incular-core",
         "incular-mobile",
@@ -362,12 +378,63 @@
       "evidence": "crates/incular-assets/README.md"
     },
     {
+      "name": "incular-biometrics",
+      "default_api_class": "application",
+      "owner": "Fingerprint and face checks by the system, with fakes for tests.",
+      "support": "Android 8.0+ (biometrics alone from 9), iOS, macOS, Windows Hello and Linux with fprintd. The web through passkeys, over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-biometrics",
+      "evidence": "crates/incular-biometrics/README.md"
+    },
+    {
+      "name": "incular-bluetooth",
+      "default_api_class": "application",
+      "owner": "Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows 10 1709+ and Linux with BlueZ. The web in browsers based on Chromium, over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-bluetooth",
+      "evidence": "crates/incular-bluetooth/README.md"
+    },
+    {
+      "name": "incular-camera",
+      "default_api_class": "application",
+      "owner": "The device's cameras: preview, photos and frames.",
+      "support": "Android 8+, iOS 16+, macOS, Windows, Linux (V4L2) and browsers (`getUserMedia`). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-ios",
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-camera",
+      "evidence": "crates/incular-camera/README.md"
+    },
+    {
+      "name": "incular-codec",
+      "default_api_class": "application",
+      "owner": "The system's video and audio encoders and decoders, as streams.",
+      "support": "Android 8+, iOS 16+, macOS, Windows, Linux (GStreamer, loaded when used) and browsers (WebCodecs). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-codec",
+      "evidence": "crates/incular-codec/README.md"
+    },
+    {
       "name": "incular-config",
       "default_api_class": "application",
       "owner": "Shared constraints, alignment, insets, localization and application policies.",
       "support": "Available; writable invariant fields migrate in G.",
       "allowed_dependencies": [
-        "incular-core"
+        "incular-core",
+        "incular-messages"
       ],
       "path": "crates/incular-config",
       "evidence": "crates/incular-config/README.md"
@@ -380,6 +447,7 @@
       "allowed_dependencies": [
         "incular-config",
         "incular-core",
+        "incular-platform",
         "incular-rendering",
         "incular-scroll",
         "incular-semantics",
@@ -471,13 +539,14 @@
     {
       "name": "incular-image",
       "default_api_class": "application",
-      "owner": "Raster image identities, decoding and CPU image caches.",
+      "owner": "Raster image identities, decoding, network loading and image caches.",
       "support": "Available; CPU cache budgets, eviction, and release are implemented. Shared GPU eviction stays in W2.",
       "allowed_dependencies": [
         "incular-animation",
         "incular-assets",
         "incular-config",
-        "incular-core"
+        "incular-core",
+        "incular-platform"
       ],
       "path": "crates/incular-image",
       "evidence": "crates/incular-image/README.md"
@@ -549,9 +618,11 @@
     {
       "name": "incular-macros",
       "default_api_class": "application",
-      "owner": "Derive macros that expand to the facade's public API.",
-      "support": "Available; applications use the derives through `incular`.",
-      "allowed_dependencies": [],
+      "owner": "Derives, `asset!` and `translations!`, which check an app's files, for the facade.",
+      "support": "Available; applications use the macros through `incular`.",
+      "allowed_dependencies": [
+        "incular-messages"
+      ],
       "path": "crates/incular-macros",
       "evidence": "crates/incular-macros/README.md"
     },
@@ -590,6 +661,15 @@
       "evidence": "crates/incular-material-icons/README.md"
     },
     {
+      "name": "incular-messages",
+      "default_api_class": "backend",
+      "owner": "Parser and checks for translated message patterns.",
+      "support": "Available on every target; no dependencies.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-messages",
+      "evidence": "crates/incular-messages/README.md"
+    },
+    {
       "name": "incular-mobile",
       "default_api_class": "backend",
       "owner": "Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.",
@@ -621,6 +701,15 @@
       "evidence": "crates/incular-navigation/README.md"
     },
     {
+      "name": "incular-package",
+      "default_api_class": "backend",
+      "owner": "What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.",
+      "support": "Windows, macOS and Linux.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-package",
+      "evidence": "crates/incular-package/README.md"
+    },
+    {
       "name": "incular-platform",
       "default_api_class": "backend",
       "owner": "Portable native IDs, events, capabilities, commands, metrics and errors.",
@@ -631,6 +720,39 @@
       ],
       "path": "crates/incular-platform",
       "evidence": "crates/incular-platform/README.md"
+    },
+    {
+      "name": "incular-pdf",
+      "default_api_class": "application",
+      "owner": "PDF export of widgets and scenes, with a CPU rasterizer for what a PDF cannot express.",
+      "support": "Every platform; it calls none.",
+      "allowed_dependencies": [
+        "incular-animation",
+        "incular-assets",
+        "incular-config",
+        "incular-core",
+        "incular-image",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-text",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-pdf",
+      "evidence": "crates/incular-pdf/README.md"
+    },
+    {
+      "name": "incular-printing",
+      "default_api_class": "application",
+      "owner": "Printing finished PDFs through the system's own print window, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows and Linux with a desktop portal. The web without an outcome.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-ios",
+        "incular-pdf",
+        "incular-platform"
+      ],
+      "path": "crates/incular-printing",
+      "evidence": "crates/incular-printing/README.md"
     },
     {
       "name": "incular-rendering",
@@ -672,6 +794,21 @@
       "evidence": "crates/incular-runtime/README.md"
     },
     {
+      "name": "incular-screen-capture",
+      "default_api_class": "application",
+      "owner": "Captures the screen, as frames or a screenshot.",
+      "support": "Android 8+, iOS 16+ (the app itself), macOS 12.3+, Windows 10 1903+, Linux (the ScreenCast portal with PipeWire, or X11) and browsers with `getDisplayMedia`. Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-image",
+        "incular-ios",
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-screen-capture",
+      "evidence": "crates/incular-screen-capture/README.md"
+    },
+    {
       "name": "incular-scroll",
       "default_api_class": "application",
       "owner": "Scroll controllers, physics, metrics, extent indexing and geometry.",
@@ -683,6 +820,18 @@
       ],
       "path": "crates/incular-scroll",
       "evidence": "crates/incular-scroll/README.md"
+    },
+    {
+      "name": "incular-secrets",
+      "default_api_class": "application",
+      "owner": "Small secrets in the store that each system has for them, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows, and Linux with a Secret Service. The web without protection by the system, over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-secrets",
+      "evidence": "crates/incular-secrets/README.md"
     },
     {
       "name": "incular-segmenter",
@@ -705,6 +854,25 @@
       "evidence": "crates/incular-semantics/README.md"
     },
     {
+      "name": "incular-testing",
+      "default_api_class": "application",
+      "owner": "Headless application tests and picture tests that agree on every system.",
+      "support": "Tests run on Windows, macOS and Linux and can show the app as any platform does; elsewhere pictures compare in memory, and browsers cannot read frames back.",
+      "allowed_dependencies": [
+        "incular-assets",
+        "incular-config",
+        "incular-core",
+        "incular-platform",
+        "incular-runtime",
+        "incular-semantics",
+        "incular-text",
+        "incular-wgpu",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-testing",
+      "evidence": "crates/incular-testing/README.md"
+    },
+    {
       "name": "incular-text",
       "default_api_class": "application",
       "owner": "Font selection, shaping, metrics, text layout and editing values.",
@@ -721,12 +889,25 @@
       "evidence": "crates/incular-text/README.md"
     },
     {
+      "name": "incular-updater",
+      "default_api_class": "application",
+      "owner": "Self-update of installed desktop apps, with a way back when a version fails.",
+      "support": "AppImages on Linux, app bundles on macOS and MSIX packages on Windows 10 1809+. Flatpak, stores and browsers update their apps themselves.",
+      "allowed_dependencies": [
+        "incular-package",
+        "incular-platform"
+      ],
+      "path": "crates/incular-updater",
+      "evidence": "crates/incular-updater/README.md"
+    },
+    {
       "name": "incular-web",
       "default_api_class": "backend",
       "owner": "Browser entry and page services over the shared desktop host.",
       "support": "Experimental wasm32 canvas host; WebGPU validated in Chromium, WebGL2 is the fallback backend.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-core",
         "incular-desktop",
         "incular-platform",
@@ -737,6 +918,23 @@
       ],
       "path": "crates/incular-web",
       "evidence": "crates/incular-web/README.md"
+    },
+    {
+      "name": "incular-video",
+      "default_api_class": "application",
+      "owner": "Video frames of cameras, screens and decoders, and the widget that shows them.",
+      "support": "Every system. The frames a system hands over on the GPU open without a copy where the renderer can; others are copied once.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-image",
+        "incular-platform",
+        "incular-rendering",
+        "incular-wgpu",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-video",
+      "evidence": "crates/incular-video/README.md"
     },
     {
       "name": "incular-wgpu",
@@ -868,9 +1066,12 @@
       "path": "tools/incular-cli",
       "evidence": "tools/incular-cli/README.md",
       "default_api_class": "application",
-      "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
-      "support": "Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
-      "allowed_dependencies": []
+      "owner": "Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them.",
+      "support": "Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported.",
+      "allowed_dependencies": [
+        "incular-assets",
+        "incular-package"
+      ]
     },
     {
       "name": "incular-tests",

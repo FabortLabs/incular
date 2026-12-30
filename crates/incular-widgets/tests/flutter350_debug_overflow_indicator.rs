@@ -143,11 +143,12 @@ fn constraint_overflow_paints_both_edges_but_reports_only_once() {
 /// `FlutterError.reportError`, which prints it.
 #[test]
 fn overflows_are_reported_as_framework_errors_once() {
-    for (flex, summary) in [
-        (true, "A RenderFlex overflowed by 100 pixels on the bottom."),
+    for (flex, widget, amount) in [
+        (true, "Column", "overflowed by 100 pixels on the bottom."),
         (
             false,
-            "A RenderConstraintsTransformBox overflowed by 50 pixels on the top and 50 pixels on the bottom.",
+            "UnconstrainedBox",
+            "overflowed by 50 pixels on the top and 50 pixels on the bottom.",
         ),
     ] {
         let reports = Rc::new(RefCell::new(Vec::new()));
@@ -171,9 +172,14 @@ fn overflows_are_reported_as_framework_errors_once() {
         );
         let reports = reports.borrow();
         assert_eq!(reports.len(), 1, "{reports:?}");
-        assert_eq!(reports[0].0, summary);
+        let summary = &reports[0].0;
+        assert!(
+            summary.starts_with(&format!("{widget} at {}:", file!())),
+            "{summary}"
+        );
+        assert!(summary.ends_with(amount), "{summary}");
         assert!(reports[0].1.contains("during layout"), "{}", reports[0].1);
-        assert_eq!(reports[0].1.contains("Axis.vertical"), flex);
+        assert!(reports[0].1.contains("fix: "), "{}", reports[0].1);
     }
 }
 

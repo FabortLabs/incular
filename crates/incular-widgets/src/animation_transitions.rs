@@ -289,6 +289,7 @@ impl AlignTransition {
 }
 
 impl From<AlignTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AlignTransition) -> Self {
         let parent = value.alignment.parent().clone();
         animated_widget_for(parent, move |_| {
@@ -377,6 +378,7 @@ impl SizeTransition {
 }
 
 impl From<SizeTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SizeTransition) -> Self {
         let parent = value.size_factor.clone();
         animated_widget_for(parent, move |context| {
@@ -427,6 +429,7 @@ impl PositionedTransition {
 }
 
 impl From<PositionedTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PositionedTransition) -> Self {
         let parent = value.rect.parent().clone();
         animated_widget_for(parent, move |_| {
@@ -486,6 +489,7 @@ impl RelativePositionedTransition {
 }
 
 impl From<RelativePositionedTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RelativePositionedTransition) -> Self {
         let parent = value.rect.parent().clone();
         animated_widget_for(parent, move |_| {
@@ -660,6 +664,7 @@ impl From<TweenAnimation<ShapeDecoration>> for TweenAnimation<Decoration> {
 }
 
 impl From<DecoratedBoxTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DecoratedBoxTransition) -> Self {
         let parent = value.decoration.parent().clone();
         animated_widget_for(parent, move |_| {
@@ -691,6 +696,7 @@ impl DefaultTextStyleTransition {
 }
 
 impl From<DefaultTextStyleTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DefaultTextStyleTransition) -> Self {
         let parent = value.style.parent().clone();
         animated_widget_for(parent, move |_| {
@@ -782,6 +788,7 @@ impl MatrixTransition {
 }
 
 impl From<MatrixTransition> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: MatrixTransition) -> Self {
         let parent = value.animation.clone();
         animated_widget_for(parent, move |_| {
@@ -891,6 +898,7 @@ impl DualState {
 }
 
 impl From<DualTransitionBuilder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DualTransitionBuilder) -> Self {
         let config = Rc::new(value);
         Widget::retained_builder(
