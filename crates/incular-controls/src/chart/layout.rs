@@ -157,6 +157,8 @@ pub(super) struct Plot {
     /// Whether there are more bars than pixels for them.
     pub(super) dense_bars: bool,
     max_bar_width: f32,
+    /// The directions of the labels of both axes.
+    pub(super) directions: [TextDirection; 2],
     /// The height of a label.
     pub(super) line: f32,
 }
@@ -214,8 +216,8 @@ impl Source<'_> {
         layers
     }
 
-    fn label(&self, text: String, widest: f32) -> Label {
-        Label::new(text, &self.style.label, self.scaler, self.direction, widest)
+    fn label(&self, text: String, widest: f32, direction: TextDirection) -> Label {
+        Label::new(text, &self.style.label, self.scaler, direction, widest)
     }
 }
 
@@ -412,6 +414,9 @@ fn fixed(mut extent: Extent, axis: &ChartAxis) -> Extent {
 impl Plot {
     pub(super) fn new(source: &Source<'_>, size: Size) -> Self {
         let [x_axis, y_axis] = source.axes;
+        let directions = source
+            .axes
+            .map(|axis| axis.label_direction(source.direction));
         let layers = source.layers();
         let has = |kind| layers.iter().any(|layer| layer.kind == kind);
         let band = layers
@@ -452,10 +457,13 @@ impl Plot {
         let title = |axis: &ChartAxis| {
             axis.title
                 .as_ref()
-                .map(|title| source.label(title.to_string(), size.width))
+                .map(|title| source.label(title.to_string(), size.width, source.direction))
         };
         let (x_title, y_title) = (title(x_axis), title(y_axis));
-        let line = source.label("0".into(), size.width).size.height;
+        let line = source
+            .label("0".into(), size.width, TextDirection::Ltr)
+            .size
+            .height;
         let top = y_title
             .as_ref()
             .map_or(line / 2.0, |title| title.size.height + line / 2.0 + GAP);
@@ -485,7 +493,7 @@ impl Plot {
         let widest = (size.width / 2.0 - GAP).min(LONGEST_LABEL);
         let y_labels: Vec<Label> = y_ticks
             .iter()
-            .map(|value| source.label(y_axis.tick_label(*value, y_step), widest))
+            .map(|value| source.label(y_axis.tick_label(*value, y_step), widest, directions[1]))
             .collect();
         let widest = y_labels
             .iter()
@@ -552,6 +560,7 @@ impl Plot {
             band,
             dense_bars,
             max_bar_width: source.style.max_bar_width,
+            directions,
             line,
         }
     }
@@ -593,6 +602,7 @@ impl Plot {
     /// Labels the horizontal axis as densely as the labels fit.
     fn place_x_labels(source: &Source<'_>, x: Scale, top: f32, end: f32, labels: &mut Vec<Placed>) {
         let axis = source.axes[0];
+        let direction = axis.label_direction(source.direction);
         let width = x.end - x.start;
         let mut count = ((width / TICK_WIDTH) as usize).clamp(1, 12);
         if axis.category_count().is_some() {
@@ -606,7 +616,11 @@ impl Plot {
             let mut placed: Vec<Placed> = Vec::with_capacity(ticks.len());
             let mut fits = true;
             for value in ticks {
-                let label = source.label(axis.tick_label(value, step), width.min(LONGEST_LABEL));
+                let label = source.label(
+                    axis.tick_label(value, step),
+                    width.min(LONGEST_LABEL),
+                    direction,
+                );
                 let left = (x.at(value) - label.size.width / 2.0)
                     .min(end - label.size.width)
                     .max(0.0);

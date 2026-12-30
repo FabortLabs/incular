@@ -1,4 +1,5 @@
 use super::data::Extent;
+use incular_config::TextDirection;
 use std::{fmt, rc::Rc};
 
 const MINUTE: f64 = 60.0;
@@ -145,6 +146,16 @@ impl ChartAxis {
         match &self.values {
             Values::Categories(names) => Some(names.len()),
             _ => None,
+        }
+    }
+
+    /// The direction of its labels. Numbers and times keep their sign in front in
+    /// every language; names and what the application writes follow the text
+    /// around the chart.
+    pub(super) fn label_direction(&self, ambient: TextDirection) -> TextDirection {
+        match self.values {
+            Values::Numbers | Values::Time { .. } if self.format.is_none() => TextDirection::Ltr,
+            _ => ambient,
         }
     }
 

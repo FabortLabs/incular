@@ -6,7 +6,7 @@ use super::{
     legend::key,
     reading::{Reading, ReadingPoint},
 };
-use incular_config::{Constraints, EdgeInsets};
+use incular_config::{Constraints, EdgeInsets, TextDirection};
 use incular_widgets::{
     BorderRadius, BorderSide, BoxBorder, BoxDecoration, Column, ConstrainedBox, Container,
     CrossAxisAlignment, Flexible, IgnorePointer, MainAxisSize, Positioned, Row, SizedBox, Text,
@@ -25,6 +25,7 @@ pub(super) fn readout(plot: &Plot, reading: &Reading, style: &ChartStyle) -> Wid
     let start = (reading.active + 1).saturating_sub(most);
     let mut lines: Vec<Widget> = vec![
         Text::new(reading.label.clone())
+            .text_direction(plot.directions[0])
             .style(style.label.clone())
             .max_lines(Some(1))
             .overflow(TextOverflow::Ellipsis)
@@ -33,7 +34,7 @@ pub(super) fn readout(plot: &Plot, reading: &Reading, style: &ChartStyle) -> Wid
     let shown = reading.points.iter().enumerate().skip(start).take(most);
     lines.extend(shown.map(|(index, point)| {
         let other = reading.marked && index != reading.active;
-        line(point, other, style)
+        line(point, other, plot.directions[1], style)
     }));
     let content = Container::new()
         .padding(EdgeInsets::symmetric(10.0, 7.0))
@@ -78,12 +79,13 @@ pub(super) fn readout(plot: &Plot, reading: &Reading, style: &ChartStyle) -> Wid
 }
 
 /// `other` than the point the user has chosen.
-fn line(point: &ReadingPoint, other: bool, style: &ChartStyle) -> Widget {
+fn line(point: &ReadingPoint, other: bool, direction: TextDirection, style: &ChartStyle) -> Widget {
     let value = if other { &style.label } else { &style.value };
     Row::new([
         key(point.kind, point.series, point.color, false),
         SizedBox::new().width(6.0).into(),
         Text::new(point.label.clone())
+            .text_direction(direction)
             .style(value.clone())
             .max_lines(Some(1))
             .into(),

@@ -821,3 +821,28 @@ fn a_long_gap_leaves_the_axis_alone() {
     let bottom = line.iter().map(|at| at.y).fold(0.0, f32::max);
     assert!(bottom - top > 150.0, "{top} {bottom}");
 }
+
+#[test]
+fn negative_numbers_keep_their_sign_in_front_in_right_to_left_text() {
+    let mut glyphs = [TextDirection::Ltr, TextDirection::Rtl].map(|direction| {
+        let chart = Chart::new([Series::line("Profit", [-5, -10])]).animation(Duration::ZERO);
+        let mut rig = Rig::mount(Directionality::new(direction, chart).into());
+        rig.hover(Offset::new(60.0, 100.0));
+        let runs = rig
+            .painted()
+            .into_iter()
+            .filter_map(|command| match command {
+                PaintCommand::GlyphRun { run, .. } => {
+                    Some(run.glyphs.iter().map(|glyph| glyph.id).collect::<Vec<_>>())
+                }
+                _ => None,
+            });
+        // Only what belongs to numbers: a name has more glyphs.
+        let mut runs: Vec<_> = runs.filter(|run| run.len() <= 3).collect();
+        runs.sort();
+        runs
+    });
+    let right_to_left = glyphs[1].split_off(0);
+    assert!(glyphs[0].len() > 4);
+    assert_eq!(glyphs[0], right_to_left);
+}
