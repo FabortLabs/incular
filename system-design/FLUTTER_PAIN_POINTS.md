@@ -53,9 +53,6 @@ is a recommendation: impact first, then how well it fits what exists.
     dirty tracking and focus on the first error.
 12. **Typed routes.** `go_router` needs code generation for typed parameters. A
     derive on an enum can parse and print paths and check them at compile time.
-13. **Layout errors that explain themselves.** "RenderFlex overflowed" and
-    "unbounded height" are the classic Flutter questions. Name the widget and
-    its source line, show the constraints it received and suggest the fix.
 14. **Translations checked at compile time.** Missing keys and wrong arguments
     should not compile, and one language should load at a time.
 15. **Embedded native views.** Web views and maps are Flutter's slowest and most
@@ -71,4 +68,5 @@ is a recommendation: impact first, then how well it fits what exists.
 Keep these when working on the list above: chained animation (`animate`),
 responsive values and utility styling, one language for the app and the engine,
 frames that skip unchanged work down to the GPU, native windows of every kind,
-single-instance launch, tray icons and global shortcuts without plugins.
+single-instance launch, tray icons and global shortcuts without plugins, layout
+errors that name the widget, its source line, its limits and the fix.

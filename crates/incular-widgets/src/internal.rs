@@ -546,6 +546,7 @@ pub fn action_policy(widget: &Widget) -> Option<ActionPolicy> {
 }
 
 impl From<ActionSurface> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ActionSurface) -> Self {
         Widget::action_surface(value)
     }

@@ -17,6 +17,7 @@ pub struct KeyedSubtree {
 
 impl KeyedSubtree {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(key: impl Into<crate::tree::Key>, child: impl Into<Widget>) -> Self {
         Self {
             key: key.into(),
@@ -43,6 +44,7 @@ impl KeyedSubtree {
 }
 
 impl From<KeyedSubtree> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: KeyedSubtree) -> Self {
         let mut child = value.child;
         if child.key().is_none() {
@@ -66,6 +68,7 @@ pub struct TableCell {
 
 impl TableCell {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             vertical_alignment: None,
@@ -85,6 +88,7 @@ impl TableCell {
 }
 
 impl From<TableCell> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TableCell) -> Self {
         use crate::tree::{ChildLayoutMode, WidgetKind};
 
@@ -145,6 +149,7 @@ impl Default for OverflowBar {
 
 impl OverflowBar {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             spacing: 0.0,
@@ -153,7 +158,7 @@ impl OverflowBar {
             alignment: None,
             overflow_direction: VerticalDirection::Down,
             text_direction: None,
-            children: children.into_iter().map(Into::into).collect(),
+            children: crate::util::widgets(children),
         }
     }
 
@@ -196,6 +201,7 @@ impl OverflowBar {
 }
 
 impl From<OverflowBar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: OverflowBar) -> Self {
         Widget::from_kind(crate::tree::WidgetKind::OverflowBar {
             spacing: value.spacing,
@@ -243,18 +249,21 @@ impl NavigationToolbar {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn leading(mut self, widget: impl Into<Widget>) -> Self {
         self.leading = Some(widget.into());
         self
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn middle(mut self, widget: impl Into<Widget>) -> Self {
         self.middle = Some(widget.into());
         self
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn trailing(mut self, widget: impl Into<Widget>) -> Self {
         self.trailing = Some(widget.into());
         self
@@ -268,6 +277,7 @@ impl NavigationToolbar {
 }
 
 impl From<NavigationToolbar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: NavigationToolbar) -> Self {
         crate::Builder::new(move |context| {
             let delegate = ToolbarLayout {

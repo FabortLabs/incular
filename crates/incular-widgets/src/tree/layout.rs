@@ -3786,7 +3786,7 @@ impl WidgetTree {
         };
         let report = crate::widget_previews::PreviewLayoutError {
             unconstrained: matches!(
-                error,
+                error.cause(),
                 TreeError::UnboundedPreviewLayout { .. } | TreeError::UnboundedFlex { .. }
             ),
             original: error.to_string(),
@@ -3821,6 +3821,7 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(), TreeError> {
         with_recursive_tree_stack(|| self.layout_render_inner(id, constraints))
+            .map_err(|error| self.explain_layout_error(id, constraints, error))
     }
 
     pub(super) fn layout_render_inner(

@@ -154,7 +154,7 @@ fn child_cannot_be_laid_out_twice() {
 fn check_missing_layout(count: usize, expected: usize) {
     let mut tree = layout_with_invalid_slots(count, Mode::Regular);
     assert!(matches!(
-        tree.layout(Constraints::tight(VIEW)),
+        tree.layout(Constraints::tight(VIEW)).map_err(TreeError::into_cause),
         Err(TreeError::InvalidWidgetConfiguration { widget: "CustomMultiChildLayout", reason })
             if reason.starts_with(&format!("delegate did not lay out {expected} child slot(s)"))
     ));
@@ -418,7 +418,7 @@ fn a_child_without_any_layout_id_is_rejected() {
     tree.mount(Center::new(CustomMultiChildLayout::new(pref, [child])).into())
         .unwrap();
     assert!(matches!(
-        tree.layout(Constraints::tight(VIEW)),
+        tree.layout(Constraints::tight(VIEW)).map_err(TreeError::into_cause),
         Err(TreeError::InvalidWidgetConfiguration { widget: "CustomMultiChildLayout", reason })
             if reason == "child at position 0 has no LayoutId"
     ));

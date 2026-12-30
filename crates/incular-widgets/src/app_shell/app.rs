@@ -2021,6 +2021,7 @@ impl crate::tree::RetainedState for LiveAppView {
 }
 
 impl From<WidgetsApp> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: WidgetsApp) -> Self {
         value.into_widget()
     }

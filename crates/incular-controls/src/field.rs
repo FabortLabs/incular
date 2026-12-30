@@ -126,6 +126,7 @@ impl Root {
     }
 }
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let inherited_disabled = context
@@ -158,6 +159,7 @@ impl Label {
     }
 }
 impl From<Label> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Label) -> Self {
         value.child
     }
@@ -185,6 +187,7 @@ impl Control {
     }
 }
 impl From<Control> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Control) -> Self {
         value.child
     }
@@ -202,6 +205,7 @@ impl Description {
     }
 }
 impl From<Description> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Description) -> Self {
         value.child
     }
@@ -225,6 +229,7 @@ impl Error {
     }
 }
 impl From<Error> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Error) -> Self {
         value.child
     }

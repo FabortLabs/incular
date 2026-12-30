@@ -1876,7 +1876,7 @@ impl DesktopHost {
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
-                let message = format!("{error:?}");
+                let message = error.to_string();
                 self.application.fail_simulation_frame(id, message.clone());
                 // The frame is tried again and fails the same way until the
                 // application changes, so say so once.

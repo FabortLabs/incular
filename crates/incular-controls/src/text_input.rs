@@ -279,6 +279,7 @@ impl TextField {
 }
 
 impl From<TextField> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TextField) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -415,6 +416,7 @@ impl TextArea {
 }
 
 impl From<TextArea> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TextArea) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
@@ -559,6 +561,7 @@ impl DocumentEditor {
 }
 
 impl From<DocumentEditor> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DocumentEditor) -> Self {
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
