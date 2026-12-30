@@ -1,0 +1,22 @@
+name: Picture trial
+on:
+  push:
+    branches: ['claude/picture-tests-trial']
+permissions:
+  contents: read
+jobs:
+  pictures:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo run -p incular-cli --locked -- incular test -p incular-testing --locked
+      - name: Show differences
+        if: failure()
+        shell: bash
+        run: for f in $(find target/incular/pictures -name '*.diff.png'); do echo "BEGIN $f"; base64 < "$f"; echo END; done
