@@ -1,9 +1,11 @@
 //! Style sheets, and the declarations that apply to one element.
 
+use std::collections::HashMap;
+
 use crate::{
-    style::{Paint, plain},
-    values::{Viewport, origin, share, transform, url},
-    work::Work,
+    style::{Paint, plain, rule},
+    values::{Axis, Viewport, length, lengths, origin, share, transform, url},
+    work::{self, Work},
     xml::{ElementId, Tree},
 };
 
@@ -93,6 +95,14 @@ impl Property {
                 Self::ClipPath | Self::Mask => value == "none" || url(value).is_some(),
                 Self::Transform => transform(value).is_some(),
                 Self::TransformOrigin => origin(value, Viewport::UNIT, 0.).is_some(),
+                Self::FillRule | Self::ClipRule => rule(value).is_some(),
+                Self::StrokeWidth | Self::StrokeDashoffset => {
+                    length(value, Axis::Diagonal, Viewport::UNIT, 0.).is_some()
+                }
+                Self::StrokeDasharray => {
+                    value == "none" || lengths(value, Viewport::UNIT, 0.).is_some()
+                }
+                Self::StrokeMiterlimit => value.parse::<f32>().is_ok(),
                 _ => true,
             }
     }
@@ -101,11 +111,8 @@ impl Property {
 /// Rank of a `style` attribute among selectors.
 const INLINE: u32 = 1 << 30;
 const IMPORTANT: u32 = 1 << 31;
-/// More rules than this are ignored, since each is tried on each element.
+/// More rules than this are ignored.
 const MAX_RULES: usize = 4096;
-
-/// Work of reading the value of one declaration and ranking it.
-const DECLARATION_WORK: usize = 32;
 
 /// The winning declaration of each property for one element.
 pub(crate) struct Declarations<'t> {
@@ -128,7 +135,7 @@ impl<'t> Declarations<'t> {
         };
         // Everything about the element is read anew each time but the
         // outline of a path.
-        if !work.take(tree.weight(id)) {
+        if !work.take(work::ELEMENT + tree.weight(id)) {
             return result;
         }
         let mut inline = None;
@@ -139,13 +146,14 @@ impl<'t> Declarations<'t> {
                 result.set(property, value, 0);
             }
         }
-        for rule in &sheet.rules {
+        for at in sheet.candidates(tree, id, work) {
+            let rule = &sheet.rules[at];
             if work.is_used_up() {
                 break;
             }
             if rule.selector.matches(tree, id, work) {
                 for &(property, value, rank) in &sheet.declarations[rule.declarations.clone()] {
-                    if !work.take(DECLARATION_WORK + value.len()) {
+                    if !work.take(work::DECLARATION + 3 * value.len()) {
                         break;
                     }
                     result.set(property, value, rank | rule.selector.rank);
@@ -193,9 +201,20 @@ fn declarations(block: &str) -> impl Iterator<Item = (Property, &str, u32)> {
 #[derive(Default)]
 pub(crate) struct StyleSheet<'t> {
     rules: Vec<Rule<'t>>,
+    /// The rules by a name that their last part asks for, so that only the
+    /// ones that may match are tried.
+    by_name: HashMap<Name<'t>, Vec<usize>>,
     declarations: Vec<(Property, &'t str, u32)>,
     /// Whether some rules use CSS that isn't read.
     pub(crate) incomplete: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Name<'t> {
+    Id(&'t str),
+    Class(&'t str),
+    Tag(&'t str),
+    Any,
 }
 
 struct Rule<'t> {
@@ -229,14 +248,48 @@ impl<'t> StyleSheet<'t> {
             }
             for selector in prelude.split(',') {
                 match Selector::parse(selector) {
-                    Some(selector) if self.rules.len() < MAX_RULES => self.rules.push(Rule {
-                        selector,
-                        declarations: range.clone(),
-                    }),
+                    Some(selector) if self.rules.len() < MAX_RULES => {
+                        let rules = self.by_name.entry(selector.subject()).or_default();
+                        rules.push(self.rules.len());
+                        self.rules.push(Rule {
+                            selector,
+                            declarations: range.clone(),
+                        });
+                    }
                     _ => self.incomplete = true,
                 }
             }
         }
+    }
+}
+
+impl StyleSheet<'_> {
+    /// The rules that may match an element, in their order.
+    fn candidates(&self, tree: &Tree<'_>, id: ElementId, work: &Work) -> Vec<usize> {
+        let mut found = Vec::new();
+        if self.rules.is_empty() {
+            return found;
+        }
+        let mut add = |name| {
+            if let Some(rules) = self.by_name.get(&name)
+                && work.take(rules.len())
+            {
+                found.extend_from_slice(rules);
+            }
+        };
+        add(Name::Any);
+        add(Name::Tag(tree.element(id).name));
+        if let Some(name) = tree.attribute(id, "id") {
+            add(Name::Id(name));
+        }
+        let classes = tree.attribute(id, "class").unwrap_or_default();
+        for class in classes.split_ascii_whitespace() {
+            add(Name::Class(class));
+        }
+        found.sort_unstable();
+        // An element can have a class twice.
+        found.dedup();
+        found
     }
 }
 
@@ -283,6 +336,17 @@ struct Compound<'t> {
 }
 
 impl<'t> Selector<'t> {
+    /// What to look the selector up by.
+    fn subject(&self) -> Name<'t> {
+        let Some(subject) = self.parts.last() else {
+            return Name::Any;
+        };
+        let id = subject.id.map(Name::Id);
+        id.or_else(|| subject.classes.first().copied().map(Name::Class))
+            .or_else(|| subject.tag.map(Name::Tag))
+            .unwrap_or(Name::Any)
+    }
+
     fn parse(text: &'t str) -> Option<Self> {
         let mut parts = Vec::new();
         let mut child = false;
@@ -392,7 +456,8 @@ impl<'t> Selector<'t> {
 
 impl Compound<'_> {
     fn matches(&self, tree: &Tree<'_>, id: ElementId, work: &Work) -> bool {
-        if !work.take(1) || self.tag.is_some_and(|tag| tree.element(id).name != tag) {
+        let wanted = self.tag.map_or(0, str::len) + self.id.map_or(0, str::len);
+        if !work.take(1 + wanted) || self.tag.is_some_and(|tag| tree.element(id).name != tag) {
             return false;
         }
         if self.id.is_none() && self.classes.is_empty() {

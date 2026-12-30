@@ -163,7 +163,7 @@ fn a_mirrored_picture_stays_where_its_alignment_puts_it() {
             .alignment(alignment)
             .match_text_direction(true)
     };
-    let mut rtl = |alignment, x| {
+    let rtl = |alignment, x| {
         assert_only_shape(
             &mut mount_in(TextDirection::Rtl, svg(alignment)),
             [x, 40., 20., 20.],

@@ -51,6 +51,9 @@ declares are not expanded. Files are limited to 16 MiB, 100,000 elements and
 128 levels.
 
 A small file can still ask for a lot, through `<use>`, dashes, clips, style
-sheets and gradients. So each picture has a budget of elements, outline
-segments, layers and work, whatever asks for them. A picture that uses one up
-is drawn up to there, and `skipped()` lists `SvgFeature::TooComplex`.
+sheets and gradients. So each picture has one budget, for reading and for
+drawing, that everything in it is paid from: text, elements, shapes, segments,
+places where outlines cross and layers. It is enough for about 60,000 plain
+shapes, or 15,000 detailed ones with a fill and a line. Layers are left
+out before shapes are. A picture that uses the budget up is drawn up to there,
+and `skipped()` lists `SvgFeature::TooComplex`.

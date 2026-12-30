@@ -9,13 +9,14 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 use incular_core::{Color, Offset, Size, Transform};
 use incular_rendering::{
     BlendMode, Brush, Canvas, CanvasLayerPaint, ClipOp, ColorFilter, DisplayList, FillRule,
-    GradientStop, GradientStops, LineJoin, PaintCommand, Path, PathOperation, Stroke,
+    GradientStop, GradientStops, LineCap, LineJoin, PaintCommand, Path, PathOperation, Stroke,
     expand_pictures,
 };
-use kurbo::{Affine, PathEl, Rect, Shape as _, Vec2};
+use kurbo::{Affine, PathEl, Point, Rect, Shape as _, Vec2};
 
 use crate::{
     SkippedFeature, SvgColors, SvgFeature,
+    crossings::crossings,
     css::{Declarations, Property, StyleSheet},
     gradients::{Gradients, Shading, Source, Stop, shading},
     shapes::Shapes,
@@ -24,33 +25,23 @@ use crate::{
         Axis, Viewport, fit_view_box, is_drawable, length, origin, share, transform, uniform_scale,
         url, view_box,
     },
-    work::Work,
+    work::{self, Work},
     xml::{ElementId, MAX_DEPTH, Tree},
 };
 
-/// Elements drawn at most, counting each use of a repeated one. A few
-/// nested `<use>` elements could otherwise ask for billions.
-const MAX_DRAWN: u32 = 200_000;
-/// Outlines with more segments than this are joined without working out
-/// where they cross.
-const MAX_COMBINED_SEGMENTS: usize = 4_096;
-/// Segments of all the outlines a picture hands to the renderer. Each takes
-/// about 60 bytes, and `<use>` and dashes can ask for any number.
-const MAX_SEGMENTS: usize = 1_500_000;
-/// Work of measuring one segment and finding where a dash ends on it.
-const DASH_WORK: usize = 256;
+/// Outlines with more segments than this, or that cross more often, aren't
+/// worked out into one.
+const MAX_COMBINED_SEGMENTS: usize = 512;
+const MAX_COMBINED_CROSSINGS: usize = 64;
+/// Outlines shorter than this don't cross themselves often enough to matter.
+const FEW_SEGMENTS: usize = 8;
 /// Stops read of one gradient, and gradients that can refer to each other in
 /// a row.
 const MAX_STOPS: usize = 1_024;
 const MAX_CHAIN: usize = 32;
-/// Work of copying one stop, which memory is needed for too.
-const STOP_WORK: usize = 32;
-/// Segments a whole picture may spend on working out where outlines cross.
-const MAX_COMBINED_IN_ALL: usize = 200_000;
-/// What starting to combine two outlines costs, in segments.
-const COMBINING: usize = 32;
-/// Offscreen layers a picture may ask the renderer for.
-const MAX_LAYERS: u32 = 1_024;
+/// Layers inside each other, which take memory for the whole picture at the
+/// same time.
+const MAX_LAYER_DEPTH: u8 = 16;
 /// Shapes that are cut to a clip one by one rather than together.
 const MAX_CUT_SHAPES: usize = 32;
 
@@ -118,11 +109,7 @@ pub(crate) fn draw(tree: &Tree<'_>, scale: f64, colors: SvgColors) -> Drawing {
         shapes: Shapes::default(),
         gradients: Gradients::default(),
         skipped: Vec::new(),
-        remaining: MAX_DRAWN,
-        work: Work::default(),
-        segments: MAX_SEGMENTS,
-        layers: MAX_LAYERS,
-        combining: MAX_COMBINED_IN_ALL,
+        work: Rc::default(),
         entered: Vec::new(),
         current: colors.current,
         tint: colors.tint,
@@ -141,6 +128,10 @@ pub(crate) fn draw(tree: &Tree<'_>, scale: f64, colors: SvgColors) -> Drawing {
         painter.skip(SvgFeature::StyleRule, id);
     }
     let commands = painter.root(scale);
+    // Wherever it ran out.
+    if painter.work.is_used_up() {
+        painter.skip(SvgFeature::TooComplex, Tree::ROOT);
+    }
     painter.skipped.sort_by_key(|skipped| skipped.line);
     Drawing {
         commands,
@@ -167,6 +158,8 @@ struct Extent {
     shapes: Option<Rect>,
     /// Everything with color, in the picture's coordinates.
     ink: Option<Rect>,
+    /// How many layers are inside each other.
+    layers: u8,
 }
 
 fn join(first: Option<Rect>, second: Option<Rect>) -> Option<Rect> {
@@ -181,6 +174,7 @@ impl Extent {
         Self {
             shapes: join(self.shapes, other.shapes),
             ink: join(self.ink, other.ink),
+            layers: self.layers.max(other.layers),
         }
     }
 }
@@ -219,11 +213,7 @@ struct Painter<'t, 'a> {
     shapes: Shapes,
     gradients: Gradients,
     skipped: Vec<SkippedFeature>,
-    remaining: u32,
-    work: Work,
-    segments: usize,
-    layers: u32,
-    combining: usize,
+    work: Rc<Work>,
     /// The referenced elements being drawn, to stop circular references.
     entered: Vec<ElementId>,
     current: Color,
@@ -265,6 +255,7 @@ impl<'t> Painter<'t, '_> {
         };
         let mut content = Canvas::default();
         let mut ink = None;
+        let mut depth = 0;
         if let Some((mut scope, effects, _)) = self.enter(Tree::ROOT, &scope) {
             let view = self.view(Tree::ROOT, width, height);
             if let Some((view, viewport)) = view {
@@ -274,6 +265,7 @@ impl<'t> Painter<'t, '_> {
                     painter.children(Tree::ROOT, &scope, canvas)
                 });
                 ink = extent.ink;
+                depth = extent.layers;
             }
         }
         let content = content.finish();
@@ -295,13 +287,14 @@ impl<'t> Painter<'t, '_> {
             canvas.save_opacity_layer(self.layer_bounds(ink), opacity);
             canvas.draw_picture(&content);
         } else {
-            self.with_opacity(&mut canvas, &content, opacity, ink);
+            self.with_opacity(&mut canvas, &content, opacity, ink, &mut depth);
         }
         canvas.restore_to_count(1);
         canvas.finish()
     }
 
-    /// Draws `content` with `opacity` as one thing.
+    /// Draws `content` with `opacity` as one thing. `depth` is how many
+    /// layers are inside each other in it, and then in what is drawn.
     #[inline(never)]
     fn with_opacity(
         &mut self,
@@ -309,9 +302,10 @@ impl<'t> Painter<'t, '_> {
         content: &DisplayList,
         opacity: f32,
         ink: Rect,
+        depth: &mut u8,
     ) {
         if opacity >= 1. {
-            canvas.draw_picture(content);
+            self.replay(canvas, content);
             return;
         }
         // One shape overlaps nothing, so its color takes the opacity and
@@ -327,7 +321,7 @@ impl<'t> Painter<'t, '_> {
             }
             _ => 0,
         };
-        if !self.takes_work(stops * STOP_WORK, Tree::ROOT) {
+        if !self.work.take_to_finish(stops * work::STOP) {
             return;
         }
         match content.commands() {
@@ -346,11 +340,11 @@ impl<'t> Painter<'t, '_> {
                 },
             ] => canvas.stroke_path(path.clone(), faded(brush, opacity), *stroke),
             _ => {
-                let layered = self.takes_layers(1);
+                let layered = self.takes_layers(1, 1, depth);
                 if layered {
                     canvas.save_opacity_layer(self.layer_bounds(ink), opacity);
                 }
-                canvas.draw_picture(content);
+                self.replay(canvas, content);
                 if layered {
                     canvas.restore();
                 }
@@ -358,24 +352,68 @@ impl<'t> Painter<'t, '_> {
         }
     }
 
-    /// Whether there is time left for `units` of [`Work`].
-    fn takes_work(&mut self, units: usize, id: ElementId) -> bool {
-        let taken = self.work.take(units);
-        if !taken {
-            self.skip(SvgFeature::TooComplex, id);
+    /// Copies `content` into the drawing around it.
+    fn replay(&self, canvas: &mut Canvas, content: &DisplayList) {
+        if self.work.take_to_finish(content.len() * work::COMMAND) {
+            canvas.draw_picture(content);
         }
-        taken
     }
 
-    /// Whether the picture may still have an outline this long.
-    fn takes_segments(&mut self, outline: &Path, id: ElementId) -> bool {
-        let count = outline.bez_path().elements().len();
-        let left = self.segments.checked_sub(count);
-        self.segments = left.unwrap_or(0);
-        if left.is_none() {
-            self.skip(SvgFeature::TooComplex, id);
+    /// The children of an element, up to where the picture asks for too much.
+    fn children_of(&self, id: ElementId) -> impl Iterator<Item = ElementId> + use<'t> {
+        let work = self.work.clone();
+        self.tree
+            .children(id)
+            .take_while(move |_| work.take(work::CHILD))
+    }
+
+    /// Whether the picture may still have this outline, which it shows
+    /// `scale` times larger, with a round line `width` wide along it or 0.
+    ///
+    /// The renderer splits curves into lines, the more the longer they are.
+    /// How large the picture will be shown isn't known here, so this counts
+    /// for one about a window wide.
+    fn takes_outline(&self, outline: &Path, scale: f64, width: f64) -> bool {
+        let points = scale / self.margin * 32.;
+        let pieces = |length: f64| (length * points).sqrt() * work::CURVE;
+        let mut last = Point::ZERO;
+        let mut cost = work::SHAPE;
+        for element in outline.bez_path().elements() {
+            cost += work::SEGMENT + pieces(width);
+            cost += match *element {
+                PathEl::MoveTo(to) | PathEl::LineTo(to) => {
+                    last = to;
+                    0.
+                }
+                PathEl::QuadTo(control, to) => {
+                    let length = last.distance(control) + control.distance(to);
+                    last = to;
+                    pieces(length)
+                }
+                PathEl::CurveTo(first, second, to) => {
+                    let sides = first.distance(second) + second.distance(to);
+                    let length = last.distance(first) + sides;
+                    last = to;
+                    pieces(length)
+                }
+                PathEl::ClosePath => 0.,
+            };
         }
-        left.is_some()
+        self.work.take(cost as usize)
+    }
+
+    /// Whether the picture may still fill the outline of `id`.
+    fn takes_fill(&mut self, id: ElementId, outline: &Path) -> bool {
+        if outline.bez_path().elements().len() < FEW_SEGMENTS {
+            return true;
+        }
+        let known = self.shapes.crossings.get(&id).copied();
+        let count = known.or_else(|| crossings([outline.bez_path()], usize::MAX, &self.work));
+        // The number doesn't depend on the place or size of an outline, and
+        // `<use>` asks for the same one often. An outline that depends on
+        // where it is used has few crossings at most.
+        self.shapes.crossings.extend(count.map(|count| (id, count)));
+        count.is_some_and(|count| self.work.take(count * work::CROSSING))
     }
 
     fn declared(&mut self, id: ElementId) -> Declarations<'t> {
@@ -386,20 +424,23 @@ impl<'t> Painter<'t, '_> {
         declared
     }
 
-    /// Whether the picture may still have `count` layers.
-    fn takes_layers(&mut self, count: usize) -> bool {
-        let left = u32::try_from(count)
-            .ok()
-            .and_then(|count| self.layers.checked_sub(count));
-        if let Some(left) = left {
-            self.layers = left;
+    /// Whether the picture may still have `count` layers around `depth`
+    /// others, `deep` of them inside each other. Without them it is drawn
+    /// as if there were no effect.
+    fn takes_layers(&mut self, count: usize, deep: u8, depth: &mut u8) -> bool {
+        if depth.saturating_add(deep) <= MAX_LAYER_DEPTH
+            && self
+                .work
+                .take_above(work::KEPT_BY_LAYERS, count * work::LAYER)
+        {
+            *depth += deep;
             return true;
         }
         self.skip(SvgFeature::TooComplex, Tree::ROOT);
         false
     }
 
-    /// Draws `content`, which covers `ink`, inside every one of `outlines`.
+    /// Draws `content`, which covers `ink`, inside every one of `clips`.
     ///
     /// The renderer's own path clips have stepped edges on some shapes, so
     /// the shapes are cut themselves where that is little work, and
@@ -408,47 +449,51 @@ impl<'t> Painter<'t, '_> {
     fn clipped(
         &mut self,
         canvas: &mut Canvas,
-        mut outlines: Vec<Path>,
+        mut clips: Vec<Clip>,
         content: &DisplayList,
         ink: Rect,
+        depth: &mut u8,
     ) {
         let slack = self.margin * 1e-2;
-        outlines.retain(|outline| {
-            rectangle(outline).is_none_or(|area| !area.inflate(slack, slack).contains_rect(ink))
+        clips.retain(|clip| {
+            clip.rectangle()
+                .is_none_or(|area| !area.inflate(slack, slack).contains_rect(ink))
         });
-        if outlines.is_empty() {
-            canvas.draw_picture(content);
+        if clips.is_empty() {
+            self.replay(canvas, content);
             return;
         }
-        let areas: Option<Vec<_>> = outlines
+        let areas: Option<Vec<_>> = clips
             .iter()
-            .map(|outline| rectangle(outline).and_then(to_rect))
+            .map(|clip| clip.rectangle().and_then(to_rect))
             .collect();
         if let Some(areas) = areas {
             for area in &areas {
                 canvas.save_clip_rect(*area, ClipOp::Intersect, true);
             }
-            canvas.draw_picture(content);
+            self.replay(canvas, content);
             for _ in areas {
                 canvas.restore();
             }
             return;
         }
-        if let Some(shapes) = self.cut(content, &outlines) {
+        if let Some(shapes) = self.cut(content, &clips) {
             for (shape, brush) in shapes {
-                if self.takes_segments(&shape, Tree::ROOT) {
+                if self.takes_outline(&shape, 1., 0.) {
                     canvas.fill_path(shape, brush, FillRule::NonZero);
                 }
             }
             return;
         }
-        if !self.takes_layers(outlines.len() + 1) {
-            canvas.draw_picture(content);
+        if !self.takes_layers(clips.len() + 1, 1, depth) {
+            self.replay(canvas, content);
             return;
         }
+        // The ones that keep what a clip covers are inside too.
+        *depth = (*depth).max(2);
         canvas.save_layer(self.layer_bounds(ink), CanvasLayerPaint::default());
-        canvas.draw_picture(content);
-        for outline in outlines {
+        self.replay(canvas, content);
+        for clip in clips {
             canvas.save_layer(
                 None,
                 CanvasLayerPaint {
@@ -456,16 +501,19 @@ impl<'t> Painter<'t, '_> {
                     ..CanvasLayerPaint::default()
                 },
             );
-            let rule = outline.fill_rule();
-            canvas.fill_path(Arc::new(outline), Color::WHITE, rule);
+            for outline in clip.parts {
+                let rule = outline.fill_rule();
+                canvas.fill_path(Arc::new(outline), Color::WHITE, rule);
+            }
             canvas.restore();
         }
         canvas.restore();
     }
 
-    /// The parts of `content` inside every one of `outlines`, if it holds
+    /// The parts of `content` inside every one of `clips`, if it holds
     /// nothing but a few plain shapes.
-    fn cut(&mut self, content: &DisplayList, outlines: &[Path]) -> Option<Vec<(Arc<Path>, Brush)>> {
+    fn cut(&mut self, content: &DisplayList, clips: &[Clip]) -> Option<Vec<(Arc<Path>, Brush)>> {
+        let outlines: Vec<_> = clips.iter().map(Clip::single).collect::<Option<_>>()?;
         let mut shapes = Vec::new();
         for command in expand_pictures(content.commands()) {
             let (shape, brush) = match command {
@@ -480,7 +528,8 @@ impl<'t> Painter<'t, '_> {
                     stroke,
                 } => {
                     let segments = path.bez_path().elements().len();
-                    if segments > MAX_COMBINED_SEGMENTS || !self.work.take(segments * DASH_WORK) {
+                    if segments > MAX_COMBINED_SEGMENTS || !self.work.take(segments * work::MEASURE)
+                    {
                         return None;
                     }
                     (path.stroked(*stroke), brush)
@@ -494,7 +543,7 @@ impl<'t> Painter<'t, '_> {
         }
         let mut cut = Vec::with_capacity(shapes.len());
         for (mut shape, brush) in shapes {
-            for outline in outlines {
+            for outline in &outlines {
                 shape = self.combined(PathOperation::Intersect, &shape, outline)?;
             }
             if shape.tight_bounds().is_some() {
@@ -506,12 +555,16 @@ impl<'t> Painter<'t, '_> {
 
     /// `None` if working it out would take too long.
     fn combined(&mut self, operation: PathOperation, first: &Path, second: &Path) -> Option<Path> {
-        let segments = first.bez_path().elements().len() + second.bez_path().elements().len();
+        let paths = [first.bez_path(), second.bez_path()];
+        let segments: usize = paths.iter().map(|path| path.elements().len()).sum();
         if segments > MAX_COMBINED_SEGMENTS {
             return None;
         }
-        self.combining = self.combining.checked_sub(COMBINING + segments)?;
-        Path::combine(operation, first, second).ok()
+        let count = crossings(paths, MAX_COMBINED_CROSSINGS, &self.work)?;
+        let cost = (1 + count) * work::COMBINED_CROSSING + segments * work::MEASURE;
+        self.work
+            .take_above(work::KEPT_BY_COMBINING, cost)
+            .then(|| Path::combine(operation, first, second).ok())?
     }
 
     fn layer_bounds(&self, ink: Rect) -> Option<incular_core::Rect> {
@@ -528,11 +581,10 @@ impl<'t> Painter<'t, '_> {
         id: ElementId,
         parent: &Scope<'t>,
     ) -> Option<(Scope<'t>, Effects<'t>, Affine)> {
-        if self.remaining == 0 || self.work.is_used_up() || parent.depth >= MAX_DEPTH {
+        if self.work.is_used_up() || parent.depth >= MAX_DEPTH {
             self.skip(SvgFeature::TooComplex, id);
             return None;
         }
-        self.remaining -= 1;
         let declared = self.declared(id);
         if declared.get(Property::Display) == Some("none") {
             return None;
@@ -604,10 +656,10 @@ impl<'t> Painter<'t, '_> {
     }
 
     fn children(&mut self, id: ElementId, scope: &Scope<'t>, canvas: &mut Canvas) -> Extent {
-        let tree = self.tree;
-        tree.children(id).fold(Extent::default(), |extent, child| {
-            extent.join(self.element(child, scope, canvas))
-        })
+        self.children_of(id)
+            .fold(Extent::default(), |extent, child| {
+                extent.join(self.element(child, scope, canvas))
+            })
     }
 
     /// Draws one element. The extent is in the parent's coordinates.
@@ -644,7 +696,7 @@ impl<'t> Painter<'t, '_> {
             "svg" => self.nested(id, None, scope, canvas),
             "switch" => {
                 let tree = self.tree;
-                let chosen = tree.children(id).find(|&child| {
+                let chosen = self.children_of(id).find(|&child| {
                     tree.element(child).name != "foreignObject"
                         && tree.attribute(child, "requiredExtensions").is_none()
                         && tree.attribute(child, "systemLanguage").is_none()
@@ -763,11 +815,24 @@ impl<'t> Painter<'t, '_> {
         };
         let mut content = Canvas::default();
         let mut extent = self.children(id, &inner, &mut content);
-        let content = content.finish();
-        let overflow = self.declared(id).get(Property::Overflow);
-        let area = Rect::from_origin_size(origin.to_point(), (width, height));
-        let visible = matches!(overflow, Some("visible" | "auto"));
         extent.shapes = extent.shapes.map(|shapes| view.transform_rect_bbox(shapes));
+        let area = Rect::from_origin_size(origin.to_point(), (width, height));
+        self.within(id, area, scope, canvas, &content.finish(), extent)
+    }
+
+    /// Draws the `content` of an inner `<svg>` or a `<symbol>` in its `area`.
+    #[inline(never)]
+    fn within(
+        &mut self,
+        id: ElementId,
+        area: Rect,
+        scope: &Scope<'t>,
+        canvas: &mut Canvas,
+        content: &DisplayList,
+        mut extent: Extent,
+    ) -> Extent {
+        let overflow = self.declared(id).get(Property::Overflow);
+        let visible = matches!(overflow, Some("visible" | "auto"));
         let Some(ink) = extent.ink else {
             return extent;
         };
@@ -776,14 +841,15 @@ impl<'t> Painter<'t, '_> {
         let fits = bounds.inflate(slack, slack).contains_rect(ink)
             && uniform_scale(scope.to_output).is_some();
         if visible || fits {
-            canvas.draw_picture(&content);
+            self.replay(canvas, content);
             return extent;
         }
         if let Some(area) = to_rect(area) {
             let mut outline = Path::builder();
             outline.add_rect(area);
             let outline = outline.build().transformed(to_transform(scope.to_output));
-            self.clipped(canvas, vec![outline], &content, ink);
+            let clip = Clip::from(outline);
+            self.clipped(canvas, vec![clip], content, ink, &mut extent.layers);
         }
         extent.ink = Some(ink.intersect(bounds));
         extent
@@ -802,8 +868,21 @@ impl<'t> Painter<'t, '_> {
             return content(self, canvas);
         }
         let mut own = Canvas::default();
-        let mut extent = content(self, &mut own);
-        let own = own.finish();
+        let extent = content(self, &mut own);
+        self.affected(effects, scope, canvas, &own.finish(), extent)
+    }
+
+    /// Draws `own`, which covers `extent`, with `effects`.
+    // Kept out of the recursive functions, like `enter`.
+    #[inline(never)]
+    fn affected(
+        &mut self,
+        effects: &Effects<'t>,
+        scope: &Scope<'t>,
+        canvas: &mut Canvas,
+        own: &DisplayList,
+        mut extent: Extent,
+    ) -> Extent {
         let Some(mut ink) = extent.ink else {
             return extent;
         };
@@ -818,7 +897,7 @@ impl<'t> Painter<'t, '_> {
         let mut clips = Vec::new();
         if let Some(clip) = clip {
             self.clip_outlines(clip, extent.shapes, scope, &mut clips);
-            if clips.iter().any(|outline| outline.tight_bounds().is_none()) {
+            if clips.iter().any(|clip| clip.bounds().is_none()) {
                 return Extent {
                     ink: None,
                     ..extent
@@ -827,24 +906,26 @@ impl<'t> Painter<'t, '_> {
         }
         let blend = effects.blend;
         self.blends |= blend != BlendMode::SrcOver;
+        let mut inside = Canvas::default();
+        let clipped;
         let own = if clips.is_empty() {
             own
         } else {
-            let mut inside = Canvas::default();
-            let bounds: Vec<_> = clips.iter().filter_map(Path::tight_bounds).collect();
-            self.clipped(&mut inside, clips, &own, ink);
+            let bounds: Vec<_> = clips.iter().filter_map(Clip::bounds).collect();
+            self.clipped(&mut inside, clips, own, ink, &mut extent.layers);
             for bounds in bounds {
-                ink = ink.intersect(from_rect(bounds));
+                ink = ink.intersect(bounds);
             }
             extent.ink = Some(ink);
-            inside.finish()
+            clipped = inside.finish();
+            &clipped
         };
         if mask.is_none() && blend == BlendMode::SrcOver && !effects.isolated {
-            self.with_opacity(canvas, &own, effects.opacity, ink);
+            self.with_opacity(canvas, own, effects.opacity, ink, &mut extent.layers);
             return extent;
         }
-        if !self.takes_layers(2) {
-            canvas.draw_picture(&own);
+        if !self.takes_layers(2, 1, &mut extent.layers) {
+            self.replay(canvas, own);
             return extent;
         }
         canvas.save_layer(
@@ -855,9 +936,10 @@ impl<'t> Painter<'t, '_> {
                 ..CanvasLayerPaint::default()
             },
         );
-        canvas.draw_picture(&own);
+        self.replay(canvas, own);
         if let Some(mask) = mask {
-            self.mask(mask, extent.shapes, scope, canvas);
+            let inside = self.mask(mask, extent.shapes, scope, canvas);
+            extent.layers = extent.layers.max(inside.saturating_add(2));
         }
         canvas.restore();
         extent
@@ -897,51 +979,39 @@ impl<'t> Painter<'t, '_> {
         id: ElementId,
         shapes: Option<Rect>,
         user: &Scope<'t>,
-        outlines: &mut Vec<Path>,
+        clips: &mut Vec<Clip>,
     ) {
         let around = self.scope_around(id, user);
         let Some((mut scope, effects, own)) = self.enter(id, &around) else {
-            outlines.push(Path::default());
+            clips.push(Clip::default());
             return;
         };
         if self.tree.attribute(id, "clipPathUnits") == Some("objectBoundingBox") {
             let Some(unit) = unit_square_to(shapes) else {
-                outlines.push(Path::default());
+                clips.push(Clip::default());
                 return;
             };
             scope.to_output = user.to_output * unit * own;
             scope.viewport = Viewport::UNIT;
         }
         self.entered.push(id);
-        let tree = self.tree;
-        let mut result: Option<Path> = None;
-        // The ones after the first that takes too long to combine.
-        let mut rest = Vec::new();
-        for child in tree.children(id) {
+        let mut parts: Vec<Path> = Vec::new();
+        for child in self.children_of(id) {
             let Some(outline) = self.clip_child(child, &scope) else {
                 continue;
             };
-            let together = match &result {
-                None => Some(outline.clone()),
-                Some(_) if !rest.is_empty() => None,
-                Some(result) => self.combined(PathOperation::Union, result, &outline),
+            // One outline can cut shapes. Several, once that takes too
+            // long, are drawn over each other into a layer.
+            let together = match &parts[..] {
+                [first] => self.combined(PathOperation::Union, first, &outline),
+                _ => None,
             };
             match together {
-                Some(together) => result = Some(together),
-                None => rest.push(outline),
+                Some(together) => parts = vec![together],
+                None => parts.push(outline),
             }
         }
-        let result = result.unwrap_or_default();
-        outlines.push(if rest.is_empty() {
-            result
-        } else {
-            let mut together = Path::builder();
-            together.append(&result);
-            for outline in &rest {
-                together.append(outline);
-            }
-            together.build()
-        });
+        clips.push(Clip { parts });
         if let Some(clip) = effects
             .clip
             .and_then(|name| self.reference(name, "clipPath"))
@@ -951,7 +1021,7 @@ impl<'t> Painter<'t, '_> {
                 depth: scope.depth,
                 ..user.clone()
             };
-            self.clip_outlines(clip, shapes, &user, outlines);
+            self.clip_outlines(clip, shapes, &user, clips);
         }
         self.entered.pop();
     }
@@ -983,7 +1053,8 @@ impl<'t> Painter<'t, '_> {
                 if !scope.style.visible {
                     return None;
                 }
-                if !self.takes_segments(&outline, id) {
+                let scale = largest_scale(scope.to_output);
+                if !self.takes_outline(&outline, scale, 0.) || !self.takes_fill(id, &outline) {
                     return None;
                 }
                 let shapes = outline.tight_bounds().map(from_rect);
@@ -1002,14 +1073,27 @@ impl<'t> Painter<'t, '_> {
         let mut clips = Vec::new();
         self.clip_outlines(clip, shapes, &scope, &mut clips);
         Some(clips.iter().fold(outline, |outline, clip| {
-            self.combined(PathOperation::Intersect, &outline, clip)
-                .unwrap_or(outline)
+            let cut = clip
+                .single()
+                .and_then(|clip| self.combined(PathOperation::Intersect, &outline, clip));
+            cut.unwrap_or_else(|| {
+                self.skip(SvgFeature::TooComplex, id);
+                outline
+            })
         }))
     }
 
-    /// Keeps of the layer drawn last what `<mask>` lets through.
+    /// Keeps of the layer drawn last what `<mask>` lets through. Returns how
+    /// many layers are inside each other in it.
     #[inline(never)]
-    fn mask(&mut self, id: ElementId, shapes: Option<Rect>, user: &Scope<'t>, canvas: &mut Canvas) {
+    fn mask(
+        &mut self,
+        id: ElementId,
+        shapes: Option<Rect>,
+        user: &Scope<'t>,
+        canvas: &mut Canvas,
+    ) -> u8 {
+        let mut depth = 0;
         let around = self.scope_around(id, user);
         let by_alpha = self.declared(id).get(Property::MaskType) == Some("alpha");
         // Brightness times opacity, which drawing on black works out: the
@@ -1062,11 +1146,13 @@ impl<'t> Painter<'t, '_> {
             if !by_alpha {
                 canvas.fill_path(Arc::new(region.clone()), Color::BLACK, FillRule::NonZero);
             }
+            depth = extent.layers;
             if let Some(ink) = extent.ink {
-                self.clipped(canvas, vec![region], &content, ink);
+                self.clipped(canvas, vec![region.into()], &content, ink, &mut depth);
             }
         }
         canvas.restore();
+        depth
     }
 
     /// The area a mask covers, in the coordinates of its user.
@@ -1117,6 +1203,7 @@ impl<'t> Painter<'t, '_> {
         let mut extent = Extent {
             shapes: Some(shapes),
             ink: None,
+            layers: 0,
         };
         let style = &scope.style;
         if !style.visible {
@@ -1158,7 +1245,8 @@ impl<'t> Painter<'t, '_> {
     ) -> Option<Rect> {
         let style = &scope.style;
         let shading = self.shading(id, style.fill, style.fill_opacity, shapes, scope)?;
-        if !self.takes_segments(outline, id) {
+        let scale = largest_scale(scope.to_output);
+        if !self.takes_outline(outline, scale, 0.) || !self.takes_fill(id, outline) {
             return None;
         }
         fill_with(
@@ -1187,8 +1275,9 @@ impl<'t> Painter<'t, '_> {
         else {
             return false;
         };
-        let segments = outline.bez_path().elements().len();
-        if style.dashes.is_some() && !self.takes_work(segments * DASH_WORK, id) {
+        let measured = outline.bez_path().elements().len();
+        let measured = style.dashes.as_ref().map(|dashes| measured + dashes.len());
+        if !self.work.take(measured.unwrap_or(0) * work::MEASURE) {
             return false;
         }
         let dashed = style.dashes.as_ref().map(|dashes| {
@@ -1198,12 +1287,15 @@ impl<'t> Painter<'t, '_> {
         });
         if let Some(dashed) = &dashed {
             let segments = dashed.bez_path().elements().len();
-            if !self.takes_work(segments * DASH_WORK, id) {
+            if !self.work.take(segments * work::MEASURE) {
                 return false;
             }
         }
         let outline = dashed.as_ref().unwrap_or(outline);
-        if !self.takes_segments(outline, id) {
+        let is_round = style.cap == LineCap::Round || style.join == LineJoin::Round;
+        let width = if is_round { style.stroke_width } else { 0. };
+        let scale = largest_scale(scope.to_output);
+        if !self.takes_outline(outline, scale, width) {
             return false;
         }
         let to_output = to_transform(scope.to_output);
@@ -1223,11 +1315,14 @@ impl<'t> Painter<'t, '_> {
             // its outline can say.
             _ => {
                 let segments = outline.bez_path().elements().len();
-                if !self.takes_work(segments * DASH_WORK, id) {
+                if !self.work.take(segments * work::MEASURE) {
                     return false;
                 }
                 let area = outline.stroked(stroke(style.stroke_width));
-                if !self.takes_segments(&area, id) {
+                let crossed = crossings([area.bez_path()], usize::MAX, &self.work);
+                if !self.takes_outline(&area, scale, 0.)
+                    || !crossed.is_some_and(|count| self.work.take(count * work::CROSSING))
+                {
                     return false;
                 }
                 let area = area.transformed(to_output);
@@ -1247,7 +1342,8 @@ impl<'t> Painter<'t, '_> {
             .map(|length| {
                 let path = outline.bez_path();
                 let extent = path.control_box();
-                let accuracy = extent.width().max(extent.height()) * 1e-5;
+                // Nothing is exact enough for a curve without a size.
+                let accuracy = (extent.width().max(extent.height()) * 1e-4).max(1e-9);
                 (path.perimeter(accuracy) / length) as f32
             })
             .filter(|unit| unit.is_finite())
@@ -1265,6 +1361,8 @@ impl<'t> Painter<'t, '_> {
     ) -> Option<Shading> {
         let plain = match paint {
             Paint::Plain(plain) => plain,
+            // The name can come from far up, and is looked up each time.
+            Paint::Server(name, _) if !self.work.take(name.len()) => return None,
             Paint::Server(name, fallback) => match self.ids.get(name).copied() {
                 Some(server) => match self.tree.element(server).name {
                     "linearGradient" | "radialGradient" => {
@@ -1336,6 +1434,13 @@ impl<'t> Painter<'t, '_> {
             return source.clone();
         }
         let chain = self.gradient_chain(id);
+        let is_unread = |id: &ElementId| {
+            let own = self.tree.attribute(*id, "gradientTransform");
+            own.is_some_and(|text| transform(text).is_none())
+        };
+        if let Some(id) = chain.iter().copied().find(is_unread) {
+            self.skip(SvgFeature::Value, id);
+        }
         let source = Rc::new(Source {
             stops: self.stops(&chain, user),
             weight: chain.iter().map(|&id| self.tree.weight(id)).sum(),
@@ -1351,7 +1456,7 @@ impl<'t> Painter<'t, '_> {
         let is_stop = |child: &ElementId| tree.element(*child).name == "stop";
         let Some(&owner) = chain
             .iter()
-            .find(|&&id| tree.children(id).any(|child| is_stop(&child)))
+            .find(|&&id| self.children_of(id).any(|child| is_stop(&child)))
         else {
             return Vec::new();
         };
@@ -1360,7 +1465,7 @@ impl<'t> Painter<'t, '_> {
         around.style.apply(&declared, user.viewport);
         let mut before = 0.;
         let mut stops = Vec::new();
-        for child in tree.children(owner).filter(is_stop) {
+        for child in self.children_of(owner).filter(is_stop) {
             if stops.len() == MAX_STOPS {
                 self.skip(SvgFeature::TooComplex, child);
                 break;
@@ -1397,14 +1502,14 @@ impl<'t> Painter<'t, '_> {
         source: &Source,
         opacity: f32,
     ) -> Option<GradientStops> {
-        if source.stops.is_empty() || !self.takes_work(source.weight, id) {
+        if source.stops.is_empty() || !self.work.take(source.weight) {
             return None;
         }
         let key = (id, opacity.to_bits(), self.tint.is_some());
         if let Some(stops) = self.gradients.stops.get(&key) {
             return Some(stops.clone());
         }
-        if !self.takes_work(source.stops.len() * STOP_WORK, id) {
+        if !self.work.take(source.stops.len() * work::STOP) {
             return None;
         }
         let stops = source.stops.iter().map(|stop| GradientStop {
@@ -1414,6 +1519,47 @@ impl<'t> Painter<'t, '_> {
         let stops = GradientStops::new(stops.collect());
         self.gradients.stops.insert(key, stops.clone());
         Some(stops)
+    }
+}
+
+/// How much longer a transform makes a line at most.
+fn largest_scale(transform: Affine) -> f64 {
+    let [a, b, c, d, ..] = transform.as_coeffs();
+    (a * a + b * b + c * c + d * d).sqrt()
+}
+
+/// What a `<clipPath>` keeps: everything inside any part.
+#[derive(Default)]
+struct Clip {
+    parts: Vec<Path>,
+}
+
+impl From<Path> for Clip {
+    fn from(outline: Path) -> Self {
+        Self {
+            parts: vec![outline],
+        }
+    }
+}
+
+impl Clip {
+    fn single(&self) -> Option<&Path> {
+        match &self.parts[..] {
+            [outline] => Some(outline),
+            _ => None,
+        }
+    }
+
+    fn rectangle(&self) -> Option<Rect> {
+        rectangle(self.single()?)
+    }
+
+    /// `None` when it keeps nothing.
+    fn bounds(&self) -> Option<Rect> {
+        self.parts
+            .iter()
+            .filter_map(|outline| outline.tight_bounds().map(from_rect))
+            .reduce(|bounds, part| bounds.union(part))
     }
 }
 

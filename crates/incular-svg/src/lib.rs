@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod colors;
+mod crossings;
 mod css;
 mod draw;
 mod gradients;

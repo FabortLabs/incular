@@ -2,7 +2,7 @@
 
 use incular_core::{Color, Offset};
 use incular_rendering::{Brush, GradientStop, GradientStops, PaintCommand};
-use incular_svg::SvgColors;
+use incular_svg::{SvgColors, SvgFeature};
 
 use super::support::{BLUE, LIME, RED, brush_at, color_at, commands, picture};
 
@@ -130,4 +130,19 @@ fn a_skewed_circle_is_drawn_in_its_own_space() {
             PaintCommand::PopTransform
         ]
     ));
+}
+
+#[test]
+fn a_gradient_transform_that_is_not_read_is_reported() {
+    for (transform, is_read) in [("rotate(9)", true), ("spin(9)", false)] {
+        let picture = picture(&format!(
+            r##"<linearGradient id="g" gradientTransform="{transform}">
+            <stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>
+            <rect width="9" height="9" fill="url(#g)"/>"##
+        ));
+        let skipped = picture.skipped();
+        let is_reported = matches!(skipped, [value] if value.feature == SvgFeature::Value);
+        assert_eq!((is_reported, skipped.is_empty()), (!is_read, is_read));
+        assert_eq!(commands(&picture).len(), 1);
+    }
 }

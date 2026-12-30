@@ -2,10 +2,11 @@
 
 use std::time::{Duration, Instant};
 
+use incular_core::Color;
 use incular_rendering::PaintCommand;
 use incular_svg::{SvgColors, SvgError, SvgFeature, SvgPicture};
 
-use super::support::{commands, picture};
+use super::support::{color_at, commands, picture};
 
 fn skips(picture: &SvgPicture, feature: SvgFeature) -> bool {
     picture
@@ -168,15 +169,156 @@ fn stops_of_a_gradient_are_limited() {
     ));
 }
 
+/// Two lines through the middle for each point, which all cross.
+fn star(points: usize) -> String {
+    let mut data = String::from("M");
+    for at in 0..points {
+        let turn = at as f64 * std::f64::consts::PI * (1. - 1. / points as f64);
+        let (down, across) = turn.sin_cos();
+        data += &format!("{:.3} {:.3} ", 50. + 45. * across, 50. + 45. * down);
+    }
+    data + "z"
+}
+
 #[test]
-fn a_large_drawing_is_far_from_the_limits() {
-    // 20,000 shapes with a style sheet, as a detailed map has.
+fn lines_that_cross_too_often_are_not_drawn() {
+    let circle = r#"<clipPath id="c"><circle cx="50" cy="50" r="20"/></clipPath>"#;
+    let few = format!(r#"{circle}<path clip-path="url(#c)" d="{}"/>"#, star(9));
+    assert_eq!(color_at(&few, 50., 50.), Some(Color::BLACK));
+    assert_eq!(color_at(&few, 50., 80.), None);
+    // Cut in a layer, since the crossings would take long to work out.
+    let some = picture(&few.replace(&star(9), &star(201)));
+    assert_eq!(some.skipped(), []);
+    assert!(commands(&some).len() > 1);
+    for path in [
+        format!(r#"<path d="{}"/>"#, star(4_001)),
+        format!(r#"{circle}<path clip-path="url(#c)" d="{}"/>"#, star(4_001)),
+        format!(
+            r#"<path fill="none" stroke="red" transform="scale(1 2)" d="{}"/>"#,
+            star(2_001)
+        ),
+        format!(
+            r#"<clipPath id="s"><path d="{}"/><path d="M0 0h9v9"/></clipPath>
+            <rect width="99" height="99" clip-path="url(#s)"/>"#,
+            star(4_001)
+        ),
+    ] {
+        too_much(&path);
+    }
+}
+
+#[test]
+fn curves_without_a_size_are_measured_at_once() {
+    let flat = "c0 0 0 0 0 0".repeat(5_000);
+    let started = Instant::now();
+    picture(&format!(
+        r#"<path d="M0 0{flat}" pathLength="1" stroke="red" stroke-dasharray="1"/>"#
+    ));
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn what_a_parent_gives_is_paid_by_every_child() {
+    let shape = r#"<path id="l0" d="M0 0h9v9z"/>"#;
+    let dashes = format!(
+        r#"<g stroke="red" stroke-dasharray="{}">{}</g>"#,
+        "1 ".repeat(50_000),
+        repeated(shape, 5)
+    );
+    let name = format!(
+        r#"<g fill="url(#{})">{}</g>"#,
+        "a".repeat(200_000),
+        repeated(shape, 5)
+    );
+    for content in [dashes, name] {
+        too_much(&content);
+    }
+}
+
+#[test]
+fn elements_that_are_not_drawn_are_paid_too() {
+    for leaf in [
+        format!(r#"<g id="l0">{}</g>"#, "<desc/>".repeat(40_000)),
+        format!(
+            r#"<switch id="l0">{}</switch>"#,
+            "<foreignObject/>".repeat(40_000)
+        ),
+        format!(
+            r#"<clipPath id="c">{}</clipPath>
+            <rect id="l0" width="9" height="9" clip-path="url(#c)"/>"#,
+            "<title/>".repeat(40_000)
+        ),
+    ] {
+        too_much(&repeated(&leaf, 5));
+    }
+}
+
+#[test]
+fn fallbacks_inside_fallbacks_do_not_use_up_the_stack() {
+    let levels = 100_000;
+    let color = format!("{}red{}", "var(--a, ".repeat(levels), ")".repeat(levels));
+    let read = read_with_little_stack(format!(
+        r#"<rect x="9" y="9" width="50" height="50" fill="{color}" style="stroke: {color}"/>"#
+    ));
+    assert_eq!(read.skipped(), []);
+    assert_eq!(commands(&read).len(), 2);
+}
+
+#[test]
+fn what_was_drawn_before_the_limit_stays() {
+    let first = r#"<rect width="50" height="50" fill="red"/>"#;
+    let picture = too_much(&format!(
+        r#"<g opacity=".5"><g>{first}{first}</g><path d="{}"/></g>"#,
+        star(4_001)
+    ));
+    let shapes = commands(&picture)
+        .iter()
+        .filter(|command| matches!(command, PaintCommand::FillPath { .. }))
+        .count();
+    assert_eq!(shapes, 2);
+}
+
+#[test]
+fn layers_inside_each_other_are_limited() {
+    let group = r#"<g opacity=".5"><circle r="9"/>"#;
+    let picture = too_much(&(group.repeat(60) + &"</g>".repeat(60)));
+    let (mut open, mut deepest) = (0, 0);
+    for command in commands(&picture) {
+        match command {
+            PaintCommand::PushCanvasLayer { .. } => open += 1,
+            PaintCommand::PopEffect => open -= 1,
+            _ => {}
+        }
+        deepest = deepest.max(open);
+    }
+    assert_eq!(deepest, 16);
+}
+
+#[test]
+fn a_style_sheet_with_a_class_for_each_color_is_read_whole() {
+    let mut content = String::from("<style>");
+    for class in 0..4_000 {
+        content += &format!(".c{class}{{fill:#f00;stroke-width:2px}}");
+    }
+    content += "</style>";
+    for at in 0..8_000 {
+        let class = at % 4_000;
+        content += &format!(r#"<path class="c{class}" d="M0 0h9v9z"/>"#);
+    }
+    let picture = picture(&content);
+    assert_eq!(picture.skipped(), []);
+    assert_eq!(commands(&picture).len(), 8_000);
+}
+
+#[test]
+fn a_large_drawing_is_drawn_whole() {
+    // 12,000 filled and outlined shapes with a style sheet, as a detailed map has.
     let mut content = String::from("<style>");
     for class in 0..40 {
         content += &format!(".c{class}{{fill:#f00;stroke:#00f;stroke-width:.5px}}");
     }
     content += "</style><g transform=\"scale(.5)\">";
-    for at in 0..20_000 {
+    for at in 0..12_000 {
         let (class, x, y) = (at % 40, at % 200, at / 200);
         content += &format!(
             r#"<path class="c{class}" d="M{x} {y}c3 9 7 2 9 9s4 7-3 9-8 1-9-6 1-9 3-12l2 2 3-1z"/>"#
@@ -184,7 +326,7 @@ fn a_large_drawing_is_far_from_the_limits() {
     }
     let picture = picture(&(content + "</g>"));
     assert_eq!(picture.skipped(), []);
-    assert!(commands(&picture).len() >= 40_000);
+    assert!(commands(&picture).len() >= 24_000);
 }
 
 #[test]

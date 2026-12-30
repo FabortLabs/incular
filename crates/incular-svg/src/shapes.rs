@@ -16,6 +16,8 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct Shapes {
     paths: HashMap<ElementId, (Path, bool)>,
+    /// How often outlines cross themselves.
+    pub(crate) crossings: HashMap<ElementId, usize>,
 }
 
 impl Shapes {

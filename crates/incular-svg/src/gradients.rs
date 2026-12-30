@@ -64,10 +64,10 @@ pub(crate) fn shading(
         return solid(last);
     }
     let find = |name| chain.iter().find_map(|&id| tree.attribute(id, name));
-    let own = match find("gradientTransform") {
-        Some(text) => transform(text)?,
-        None => Affine::IDENTITY,
-    };
+    // One that isn't read is reported, and the shape still painted.
+    let own = find("gradientTransform")
+        .and_then(transform)
+        .unwrap_or(Affine::IDENTITY);
     let (space, viewport) = if find("gradientUnits") == Some("userSpaceOnUse") {
         (own, scope.viewport)
     } else {

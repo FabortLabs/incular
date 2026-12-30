@@ -80,8 +80,8 @@ that aren't read, such as a size in a `style`, and references to nothing.
 `SvgPicture::skipped` lists the same, for a test of the files you ship.
 
 Files need no trust: nothing outside the file is loaded, scripts are ignored,
-and the size of a file and the work it asks for are limited. A picture that
-asks for too much is drawn up to there.
+and a file has one budget for all the time and memory it asks for, enough for
+about 15,000 detailed shapes. A picture that asks for more is drawn up to there.
 
 ## Drawing it yourself
 

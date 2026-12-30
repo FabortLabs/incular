@@ -53,6 +53,7 @@ fn a_value_that_is_not_read_leaves_the_one_before() {
         r#"style="fill: red; fill: oklch(63% .26 29)""#,
         r#"fill="red" style="fill: rgb(from blue r g b)""#,
         r#"style="fill: red; fill: var(--brand)""#,
+        r#"fill="red" style="stroke: red; stroke-width: 0; stroke-width: calc(1px * 9)""#,
     ] {
         assert_eq!(styled(style), (Some(RED), true), "{style}");
     }

@@ -40,10 +40,12 @@ impl<'t> Paint<'t> {
 }
 
 pub(crate) fn plain(text: &str) -> Option<Plain> {
-    if let Some(fallback) = text.strip_prefix("var(") {
-        // Custom properties aren't read, and are reported where one is set.
-        let (_, fallback) = fallback.strip_suffix(')')?.split_once(',')?;
-        return plain(fallback.trim());
+    // Custom properties aren't read, and are reported where one is set. Their
+    // fallbacks can hold more of them, any number deep.
+    let mut text = text;
+    while let Some(inside) = text.strip_prefix("var(") {
+        let (_, fallback) = inside.strip_suffix(')')?.split_once(',')?;
+        text = fallback.trim();
     }
     if text == "none" {
         Some(Plain::None)
@@ -187,7 +189,7 @@ impl<'t> Style<'t> {
     }
 }
 
-fn rule(text: &str) -> Option<FillRule> {
+pub(crate) fn rule(text: &str) -> Option<FillRule> {
     match text {
         "nonzero" => Some(FillRule::NonZero),
         "evenodd" => Some(FillRule::EvenOdd),
