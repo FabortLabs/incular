@@ -20,6 +20,71 @@ mod ui;
 type Power = Action<Option<CameraOptions>, Option<Camera>, DeviceError>;
 type Shutter = Action<Camera, Photo, DeviceError>;
 
+type Demo = (Power, Shutter);
+thread_local! {
+    static DEMO: std::cell::RefCell<Option<Demo>> = const { std::cell::RefCell::new(None) };
+    static SHOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn demo_open(power: &Power, shutter: &Shutter) {
+    if DEMO.with_borrow(Option::is_some) {
+        return;
+    }
+    power.mount();
+    shutter.mount();
+    DEMO.set(Some((power.clone(), shutter.clone())));
+    incular::device::post_to_ui_thread(|| {
+        DEMO.with_borrow(|demo| {
+            let _ = demo
+                .as_ref()
+                .unwrap()
+                .0
+                .dispatch(Some(CameraOptions::new()));
+        });
+    });
+}
+
+fn demo_photo(camera: &Camera) {
+    if SHOT.replace(true) {
+        return;
+    }
+    let camera = camera.clone();
+    drop(incular::device::spawn(async move {
+        let mut frames = camera.frames();
+        for index in 0..20 {
+            let frame = frames.try_next().await?.ok_or(DeviceError::Stopped)?;
+            tracing_line(&format!(
+                "CAMERA frame {index}: {frame:?} size {:?}",
+                frame.size()
+            ));
+            if index == 5 {
+                let zoomed = camera.set_zoom(2.0).await;
+                tracing_line(&format!("CAMERA zoom {:?} {zoomed:?}", camera.zoom_range()));
+            }
+            if index == 10 {
+                let read = frame.read().await.map(|pixels| pixels.to_luma().len());
+                tracing_line(&format!("CAMERA read {read:?}"));
+            }
+        }
+        if camera.has_torch() {
+            let torch = camera.set_torch(true).await;
+            tracing_line(&format!("CAMERA torch {torch:?}"));
+        }
+        let shot = camera.clone();
+        incular::device::on_ui_thread(move || {
+            DEMO.with_borrow(|demo| {
+                let _ = demo.as_ref().unwrap().1.dispatch(shot);
+            });
+            Ok(())
+        })
+        .await
+    }));
+}
+
+fn tracing_line(line: &str) {
+    tracing::warn!("{line}");
+}
+
 fn main() {
     let power = Power::new(|options: Option<CameraOptions>| async move {
         match options {
@@ -33,6 +98,7 @@ fn main() {
     options.initial_logical_size = Size::new(800.0, 740.0);
     let app = Application::new_with_options(options, move |cx| {
         let ui = Ui::new(cx);
+        demo_open(&power, &shutter);
         ui.page(
             "Camera",
             "What the device sees, and photos of it.",
@@ -50,6 +116,7 @@ fn main() {
 fn preview(ui: &Ui, power: &Power, shutter: &Shutter) -> Widget {
     let (picture, controls): (Widget, Widget) = match power.state() {
         ActionState::Ready(Some(camera)) => {
+            demo_photo(&camera);
             let picture = camera.view().fit(BoxFit::Cover);
             (picture.into(), controls(ui, &camera, power, shutter))
         }

@@ -39,3 +39,4 @@ material = ["controls", "incular/material"]
 [dependencies]
 incular = { workspace = true, features = ["camera"] }
 
+tracing = { workspace = true }

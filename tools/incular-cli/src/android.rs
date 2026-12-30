@@ -899,7 +899,7 @@ pub fn run(
         command.args(["-s", &device.serial]);
         command
     };
-    let install = || process::output(adb().arg("install").arg("-r").arg(apk));
+    let install = || process::output(adb().arg("install").arg("-r").arg("-g").arg(apk));
     if let Err(error) = install() {
         // Android keeps an app to the key it was first signed with, and every
         // computer has a debug key of its own.

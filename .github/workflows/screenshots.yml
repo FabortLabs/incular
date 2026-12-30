@@ -89,13 +89,17 @@ jobs:
         with:
           save-if: ${{ env.SAVE_RUST_CACHE }}
           key: linux-debug-screenshots
+      - run: sudo apt-get install -y "linux-modules-extra-$(uname -r)"; sudo modprobe vivid; ls -l /dev/video*; sudo chmod a+rw /dev/video* || true
       - name: Run examples and take screenshots
         run: |
           displays=(:99 :100 :101 :102)
           for display in "${displays[@]}"; do
             Xvfb "$display" -screen 0 1280x800x24 &
           done
-          python3 scripts/screenshots.py linux --displays "${displays[@]}" ${EXAMPLES:+--examples "$EXAMPLES"}
+          python3 scripts/screenshots.py linux --displays "${displays[@]}" --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
+      - run: grep -rh CAMERA target/incular/screenshots || true
+        if: always()
+        shell: bash
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,7 +125,10 @@ jobs:
           key: windows-screenshots
       - name: Run examples and take screenshots
         shell: bash
-        run: python scripts/screenshots.py windows --release --jobs 4 ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python scripts/screenshots.py windows --release --jobs 4 --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
+      - run: grep -rh CAMERA target/incular/screenshots || true
+        if: always()
+        shell: bash
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -147,7 +154,10 @@ jobs:
           key: macos-screenshots
       - name: Run examples and take screenshots
         # A fully covered AppKit window can stop drawing its contents.
-        run: python3 scripts/screenshots.py macos --release ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/screenshots.py macos --release --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
+      - run: grep -rh CAMERA target/incular/screenshots || true
+        if: always()
+        shell: bash
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -193,7 +203,10 @@ jobs:
         # SwiftShader's WebGPU on the runner fails even small mapped buffer
         # allocations, so CI covers the WebGL2 path; run the WebGPU pass
         # locally on a real GPU before a release.
-        run: python3 scripts/web-smoke.py --software --backends webgl --jobs 3 --out target/incular/screenshots/web ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/web-smoke.py --software --backends webgl --settle 25 --jobs 3 --out target/incular/screenshots/web ${EXAMPLES:+--examples "$EXAMPLES"}
+      - run: grep -rh CAMERA target/incular/screenshots || true
+        if: always()
+        shell: bash
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -235,7 +248,7 @@ jobs:
       - name: Build APKs
         # Failures repeat in the run step, which reports every example.
         continue-on-error: true
-        run: python3 scripts/screenshots.py android --build-only --release --abi x86_64 ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/screenshots.py android --build-only --release --abi x86_64 --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -253,9 +266,9 @@ jobs:
           api-level: ${{ env.API_LEVEL }}
           target: google_apis
           arch: x86_64
-          emulator-options: -no-snapshot -no-window -gpu guest -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-snapshot -no-window -gpu guest -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           disable-animations: true
-          script: python3 scripts/screenshots.py android --release --abi x86_64 ${EXAMPLES:+--examples "$EXAMPLES"}
+          script: python3 scripts/screenshots.py android --release --abi x86_64 --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Report results
         # The emulator action swallows workflow commands; replay them here.
         if: always()
@@ -299,11 +312,14 @@ jobs:
         # The Build workflow no longer builds these bundles: this step and
         # the run step are where a simulator build failure shows.
         continue-on-error: true
-        run: python3 scripts/screenshots.py ios --build-only --release ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/screenshots.py ios --build-only --release --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Wait for the simulator
         run: xcrun simctl bootstatus "$SIMULATOR" -b
       - name: Run examples and take screenshots
-        run: python3 scripts/screenshots.py ios --release ${EXAMPLES:+--examples "$EXAMPLES"}
+        run: python3 scripts/screenshots.py ios --release --wait 25 ${EXAMPLES:+--examples "$EXAMPLES"}
+      - run: grep -rh CAMERA target/incular/screenshots || true
+        if: always()
+        shell: bash
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

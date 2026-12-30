@@ -312,6 +312,9 @@ class Chrome:
             }, session=session)["data"])
         finally:
             self.call("Target.closeTarget", {"targetId": target})
+        for event in self.events:
+            if event.get("method") == "Runtime.consoleAPICalled":
+                print("console", json.dumps(event["params"]["args"])[:400], flush=True)
         problems = [error for error in dict.fromkeys(smoke["errors"])
                     if not (lose_gpu and "lost the GPU device" in error)]
         problems += [f"exception: {event['params']['exceptionDetails'].get('text', '')} "
