@@ -193,10 +193,11 @@ feature, or has a feature that turns it on (`hot-reload =
   newest `cmake` package and its Ninja; install one with `sdkmanager`
   (`cmake;4.1.2`, say). The tool exports the NDK as `ANDROID_NDK_HOME` and
   `min-sdk` as `ANDROID_PLATFORM`; variables you set win.
-- When the app depends on `rustls-platform-verifier` (reqwest's default TLS
-  does), the generated Gradle project fetches its Kotlin component from the
-  crate's Maven repository, pinned to the lockfile version. Enable
-  `incular/platform-verifier` so the shell initializes it.
+- When the app depends on `rustls-platform-verifier` (the `network-images`
+  feature and reqwest's default TLS do), the generated Gradle project fetches
+  its Kotlin component from the crate's Maven repository, pinned to the
+  lockfile version. Enable `incular/platform-verifier`, which `mobile` turns
+  on, so the shell initializes it.
 - `--release` and `--dist` build Gradle's release type: not debuggable, with
   unused Kotlin and Java code dropped by R8 and the library's symbols
   stripped. Android checks every JNI call of a debuggable app and does not

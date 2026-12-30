@@ -13,8 +13,11 @@ mod file_worker;
 mod gif_animation;
 mod info;
 mod listener;
+#[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+mod network_client;
+#[cfg(all(feature = "network", target_arch = "wasm32"))]
+mod network_fetch;
 mod network_image;
-#[cfg(not(target_arch = "wasm32"))]
 mod network_provider;
 mod playback;
 mod resize;
@@ -49,8 +52,7 @@ pub use network_image::{
     MAX_NETWORK_IMAGE_ENCODED_BYTES, NetworkImageHttpClient, NetworkImageJob, NetworkImageRequest,
     NetworkImageResponse,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use network_provider::{NetworkImage, NetworkImageLoader};
+pub use network_provider::{NetworkImage, NetworkImageLoader, NetworkImageOptions};
 pub use playback::{
     DecodedImageFrame, ImageDecodeCompletion, ImageFrameCodec, ImageFrameDemand, ImagePlayback,
     ImagePlaybackIdleSubscription, ImagePlaybackKeepAlive, ImagePlaybackSubscription,
@@ -855,6 +857,11 @@ pub enum ImageError {
     EmptyNetworkImage { uri: String },
     #[error("network image response exceeds its {limit}-byte encoded body limit")]
     NetworkBodyTooLarge { limit: u64 },
+    /// The picture has more pixels than its loader's
+    /// [`max_decoded_bytes`](NetworkImageOptions::max_decoded_bytes) allows.
+    /// Nothing of it was decoded.
+    #[error("{uri} would take {bytes} bytes decoded, more than the {limit} its loader allows")]
+    NetworkImageTooLarge { uri: String, bytes: u64, limit: u64 },
     #[error("could not reserve {bytes} bytes for the network image response")]
     NetworkBodyAllocation { bytes: u64 },
     #[error("image decode error: {0}")]

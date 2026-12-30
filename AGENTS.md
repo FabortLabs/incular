@@ -91,7 +91,7 @@ plans and audits are input, not authority.
 - `incular-devtools-protocol`: Versioned diagnostics messages shared with tooling.
 - `incular-gestures`: Pointer recognition, gesture arbitration, keyboard and focus mechanisms.
 - `incular-host`: Shell-independent window presentation, retry pacing and GPU diagnostics shared by every host shell.
-- `incular-image`: Raster image identities, decoding and CPU image caches.
+- `incular-image`: Raster image identities, decoding, network loading and image caches.
 - `incular-ios`: iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter.
 - `incular-layout`: Layout algorithms over measured sizes; config values are exact re-exports.
 - `incular-linux`: Linux desktop entry and native services over the shared desktop host.

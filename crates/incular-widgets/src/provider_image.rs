@@ -61,6 +61,7 @@ pub struct ProviderImage {
     frame_builder: Option<ImageFrameBuilder>,
     loading_builder: Option<ImageLoadingBuilder>,
     error_builder: Option<ImageErrorBuilder>,
+    placeholder: Option<Widget>,
     gapless_playback: bool,
     semantic_label: Option<String>,
     exclude_from_semantics: bool,
@@ -158,6 +159,7 @@ impl ProviderImage {
             frame_builder: None,
             loading_builder: None,
             error_builder: None,
+            placeholder: None,
             gapless_playback: false,
             semantic_label: None,
             exclude_from_semantics: false,
@@ -190,6 +192,16 @@ impl ProviderImage {
     #[must_use]
     pub fn use_logical_cache_size(mut self, use_logical: bool) -> Self {
         self.cache_resize.use_logical_size = use_logical;
+        self
+    }
+
+    /// Shows `placeholder` in the image's box until there is an image. It
+    /// also stays after a failure, unless [`Self::error_builder`] or, in
+    /// debug builds, the error itself replaces it. For a fade between the
+    /// two, see [`FadeInImage`](crate::FadeInImage).
+    #[must_use]
+    pub fn placeholder(mut self, placeholder: impl Into<Widget>) -> Self {
+        self.placeholder = Some(placeholder.into());
         self
     }
 
@@ -261,7 +273,8 @@ impl ProviderImage {
         local_image_configuration(context, size)
     }
 
-    /// The image, or an empty box of the explicit size while there is none
+    /// The image, or the placeholder or an empty box of the explicit size
+    /// while there is none
     /// (Flutter's `RawImage` with a null image).
     fn raw(
         &self,
@@ -288,7 +301,15 @@ impl ProviderImage {
             }
             // Keep the same RawImage render object and semantic identity
             // when the provider changes from pending to decoded.
-            None => Widget::image(None, self.options.clone()),
+            None => match &self.placeholder {
+                None => Widget::image(None, self.options.clone()),
+                Some(placeholder) => crate::SizedBox::from_dimensions(
+                    self.options.width,
+                    self.options.height,
+                    Some(placeholder.clone()),
+                )
+                .into(),
+            },
         }
     }
     fn decorate(

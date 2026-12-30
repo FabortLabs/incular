@@ -4,7 +4,7 @@
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Raster image identities, decoding and CPU image caches. |
+| Ownership | Raster image identities, decoding, network loading and image caches. |
 | API class | application; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
 | Support | Available; CPU cache budgets, eviction, and release are implemented. Shared GPU eviction stays in W2. |
 
@@ -44,6 +44,23 @@ The UI's `BundleImageCache` deduplicates pending loads and keeps recently
 decoded bundle and hosted file images within independent count and byte limits.
 A runtime memory-pressure message drops those retained entries. It does not
 invalidate image handles already in use.
+
+## Network images
+
+`NetworkImage` loads through a `NetworkImageLoader`, which shares pending and
+decoded pictures. With the `network` feature the crate brings its own
+downloads: `ureq` with the system's certificates and a disk cache on native
+targets, and `fetch` in browsers. `NetworkImageOptions` has the limits.
+
+- **Threads:** a small pool downloads and decodes. Together, pictures that
+  decode at the same time take at most `MAX_DECODE_OUTPUT_BYTES`.
+- **Disk:** a file is named by the SHA-256 of the address and headers, and holds
+  the picture, its expiry and validators, and a checksum. A damaged file is a
+  miss. The files that were shown longest ago go first.
+- **Browsers:** the page's thread decodes, as for other images.
+
+Without the feature, `NetworkImageLoader::new` still takes an application's own
+client.
 
 ## Thumbnail decoding
 

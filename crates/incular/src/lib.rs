@@ -200,11 +200,11 @@ pub mod prelude {
         ImageStreamSubscription, MemoryImage, ResizeImage, ResizeImageKey, ResizeImagePolicy,
         WeakImagePlayback, decode_image_from_list,
     };
-    #[cfg(not(target_arch = "wasm32"))]
     pub use incular_image::{
-        NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
-        NetworkImageRequest, NetworkImageResponse,
+        NetworkImage, NetworkImageLoader, NetworkImageOptions, NetworkImageRequest,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use incular_image::{NetworkImageHttpClient, NetworkImageJob, NetworkImageResponse};
     /// `#[derive(Store)]`, next to the [`Store`](struct@Store) type.
     pub use incular_macros::Store;
     pub use incular_navigation::{

@@ -1,24 +1,156 @@
 //! Per-client shared pending and decoded network image variants.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 use std::{
     cell::RefCell,
     collections::HashMap,
     fmt,
     hash::{Hash, Hasher},
+    path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    time::Duration,
 };
 
 use lru::LruCache;
+use smart_default::SmartDefault;
 
+use crate::network_image::Limits;
 use crate::stream::WeakImageStream;
 use crate::{
     ImageCacheLimits, ImageConfiguration, ImageError, ImageFrameSubscription, ImageHandle,
-    ImageProvider, ImageResizeOptions, ImageStream, NetworkImageHttpClient, NetworkImageJob,
-    NetworkImageRequest,
+    ImageProvider, ImageResizeOptions, ImageStream, NetworkImageRequest,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{NetworkImageHttpClient, NetworkImageJob};
 
+#[cfg(not(target_arch = "wasm32"))]
 type SubmitJob = dyn Fn(NetworkImageJob) -> Result<(), ImageError>;
+
+thread_local! {
+    static SHARED: RefCell<Option<NetworkImageLoader>> = const { RefCell::new(None) };
+}
+
+/// Limits of the built-in downloads. Addresses often come from other people,
+/// so the defaults bound what one picture and what all of them can cost.
+///
+/// ```no_run
+/// use incular_image::{NetworkImageLoader, NetworkImageOptions};
+///
+/// // In `main`, before the application starts.
+/// NetworkImageLoader::with_options(NetworkImageOptions {
+///     disk_bytes: 512 * 1024 * 1024,
+///     ..Default::default()
+/// })
+/// .make_shared();
+/// ```
+///
+/// In a browser, `memory`, `max_download_bytes` and `max_decoded_bytes`
+/// apply. The browser decides the rest, with its own disk cache.
+#[derive(Clone, Debug, PartialEq, Eq, SmartDefault)]
+pub struct NetworkImageOptions {
+    /// How much decoded pictures may take while nothing shows them.
+    pub memory: ImageCacheLimits,
+    /// The largest file, 32 MiB by default. A longer download is cut off.
+    #[default(32 * 1024 * 1024)]
+    pub max_download_bytes: u64,
+    /// The most memory for one decoded picture, at 4 bytes for each pixel.
+    /// 128 MiB by default, or 33 megapixels. A larger picture is refused
+    /// from its header, even when it would then be shown small. The limits
+    /// of every decoder, [`MAX_DECODE_OUTPUT_BYTES`] among them, still hold.
+    ///
+    /// [`MAX_DECODE_OUTPUT_BYTES`]: crate::MAX_DECODE_OUTPUT_BYTES
+    #[default(128 * 1024 * 1024)]
+    pub max_decoded_bytes: u64,
+    /// How much downloaded pictures may take on disk between launches,
+    /// 128 MiB by default. Zero stores nothing.
+    #[default(128 * 1024 * 1024)]
+    pub disk_bytes: u64,
+    /// Where to store them. By default in the system's cache directory for
+    /// this application, by the name of its program on a computer.
+    pub disk_directory: Option<PathBuf>,
+    /// How many pictures download at the same time, 6 by default.
+    #[default(6)]
+    pub max_downloads: usize,
+    /// How many redirects one picture may take, 5 by default.
+    #[default(5)]
+    pub max_redirects: u32,
+    /// How long to wait for a connection, for an answer, and for more of a
+    /// picture, 30 seconds by default. A whole download may take ten times
+    /// as long.
+    #[default(Duration::from_secs(30))]
+    pub timeout: Duration,
+}
+
+impl NetworkImageOptions {
+    fn limits(&self) -> Limits {
+        Limits {
+            encoded_bytes: self.max_download_bytes,
+            decoded_bytes: self.max_decoded_bytes,
+        }
+    }
+}
+
+/// How a loader gets its bytes.
+enum Transport {
+    #[cfg(not(target_arch = "wasm32"))]
+    Blocking {
+        client: Arc<dyn NetworkImageHttpClient>,
+        submit: Box<SubmitJob>,
+    },
+    #[cfg(all(feature = "network", target_arch = "wasm32"))]
+    Fetch,
+    /// Built without the `network` feature.
+    #[cfg(not(feature = "network"))]
+    Missing,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Transport {
+    fn blocking(&self) -> Option<(&Arc<dyn NetworkImageHttpClient>, &SubmitJob)> {
+        match self {
+            Self::Blocking { client, submit } => Some((client, submit.as_ref())),
+            #[cfg(not(feature = "network"))]
+            Self::Missing => None,
+        }
+    }
+}
+
+#[cfg(all(feature = "network", not(target_arch = "wasm32")))]
+fn built_in(options: &NetworkImageOptions) -> Transport {
+    use crate::network_client::{HttpClient, Pool};
+
+    let pool = Pool::new(options.max_downloads);
+    Transport::Blocking {
+        client: Arc::new(HttpClient::new(options)),
+        submit: Box::new(move |job| {
+            pool.submit(job)
+                .map_err(|error| ImageError::Io(error.to_string()))
+        }),
+    }
+}
+
+#[cfg(all(feature = "network", target_arch = "wasm32"))]
+fn built_in(_: &NetworkImageOptions) -> Transport {
+    Transport::Fetch
+}
+
+#[cfg(not(feature = "network"))]
+fn built_in(_: &NetworkImageOptions) -> Transport {
+    Transport::Missing
+}
+
+/// Hands a prepared request to its transport.
+type Start = Box<dyn FnOnce()>;
+
+#[cfg(not(feature = "network"))]
+fn missing_transport() -> ImageError {
+    ImageError::Provider(
+        "This build cannot download images. Turn on the `network-images` feature of `incular`, \
+         or give NetworkImageLoader::new a client."
+            .into(),
+    )
+}
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Variant {
@@ -47,16 +179,17 @@ struct State {
 }
 
 struct Loader {
-    client: Arc<dyn NetworkImageHttpClient>,
-    submit: Box<SubmitJob>,
-    limits: ImageCacheLimits,
+    transport: Transport,
+    limits: Limits,
+    cache_limits: ImageCacheLimits,
     state: RefCell<State>,
     #[cfg(debug_assertions)]
     debug_override: RefCell<Option<NetworkImageLoader>>,
 }
 
-/// A UI-thread network image loader. The caller supplies a client and its
-/// background executor. Each loader isolates its cache (including pending
+/// A UI-thread network image loader. [`Self::shared`] serves
+/// [`NetworkImage::new`] and needs no set-up; [`Self::new`] takes the
+/// application's own HTTP client and executor. Each loader isolates its cache (including pending
 /// variants) from other clients, so credentials and equivalent-looking URLs
 /// are never accidentally shared across application transport contexts.
 #[derive(Clone)]
@@ -77,6 +210,39 @@ impl Drop for RestoreDebugLoader<'_> {
 }
 
 impl NetworkImageLoader {
+    /// The loader of this UI thread that [`NetworkImage::new`] uses: the
+    /// one given to [`Self::make_shared`], or the built-in one with default
+    /// [`NetworkImageOptions`]. It starts no thread and opens no connection
+    /// before the first picture.
+    #[must_use]
+    pub fn shared() -> Self {
+        SHARED.with(|shared| {
+            shared
+                .borrow_mut()
+                .get_or_insert_with(|| Self::with_options(NetworkImageOptions::default()))
+                .clone()
+        })
+    }
+
+    /// Makes this the [`Self::shared`] loader. Call it before the
+    /// application builds: pictures already on screen keep their loader
+    /// until they are built again.
+    pub fn make_shared(self) {
+        let previous = SHARED.replace(Some(self));
+        drop(previous);
+    }
+
+    /// The built-in loader with these limits, on every platform. Its
+    /// requests fail with an explanation in a build without the `network`
+    /// feature (`network-images` in `incular`).
+    #[must_use]
+    pub fn with_options(options: NetworkImageOptions) -> Self {
+        Self::with_transport(built_in(&options), options.limits(), options.memory)
+    }
+
+    /// A loader over the application's own client, whose jobs `submit` hands
+    /// to background threads.
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn new(
         client: Arc<dyn NetworkImageHttpClient>,
@@ -87,16 +253,29 @@ impl NetworkImageLoader {
 
     /// The limits apply to decoded cache admission, not to pending work or
     /// decoding. The supplied executor may impose its own work queue bounds.
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
     pub fn with_limits(
         client: Arc<dyn NetworkImageHttpClient>,
         submit: impl Fn(NetworkImageJob) -> Result<(), ImageError> + 'static,
         limits: ImageCacheLimits,
     ) -> Self {
-        Self(Rc::new(Loader {
+        let transport = Transport::Blocking {
             client,
             submit: Box::new(submit),
+        };
+        Self::with_transport(transport, Limits::default(), limits)
+    }
+
+    fn with_transport(
+        transport: Transport,
+        limits: Limits,
+        cache_limits: ImageCacheLimits,
+    ) -> Self {
+        Self(Rc::new(Loader {
+            transport,
             limits,
+            cache_limits,
             #[cfg(debug_assertions)]
             debug_override: RefCell::new(None),
             state: RefCell::new(State {
@@ -113,10 +292,10 @@ impl NetworkImageLoader {
     /// Creates a cheap provider descriptor. No request is made until load
     /// or resolution.
     #[must_use]
-    pub fn image(&self, request: NetworkImageRequest) -> NetworkImage {
+    pub fn image(&self, request: impl Into<NetworkImageRequest>) -> NetworkImage {
         NetworkImage {
             loader: self.clone(),
-            request,
+            request: request.into(),
         }
     }
 
@@ -201,6 +380,118 @@ impl NetworkImageLoader {
         drop(detached);
     }
 
+    /// Forgets one picture in every size, in memory and in the client's own
+    /// store, so that the next widget to show it downloads it again. What is
+    /// on screen stays. A browser's own cache is not affected.
+    pub fn evict(&self, request: &NetworkImageRequest) {
+        let detached = {
+            let mut state = self.0.state.borrow_mut();
+            let pending: Vec<_> = state
+                .pending
+                .extract_if(|key, _| key.request == *request)
+                .collect();
+            let keys: Vec<_> = state
+                .ready
+                .iter()
+                .filter(|(key, _)| key.request == *request)
+                .map(|(key, _)| key.clone())
+                .collect();
+            let ready: Vec<_> = keys.iter().filter_map(|key| state.ready.pop(key)).collect();
+            state.retained_bytes -= ready.iter().map(|entry| entry.bytes).sum::<usize>();
+            state.live.retain(|key, _| key.request != *request);
+            (pending, ready)
+        };
+        drop(detached);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((client, _)) = self.0.transport.blocking() {
+            client.evict(request);
+        }
+    }
+
+    /// [`Self::clear`], and in the background everything that the client
+    /// stored on disk. Use it when a user signs out. A browser's own cache
+    /// is not affected.
+    pub fn clear_stored(&self) {
+        self.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((client, submit)) = self.0.transport.blocking() {
+            let client = client.clone();
+            // Without a thread the files stay until they are the oldest.
+            let _ = submit(Box::new(move || client.clear()));
+        }
+    }
+
+    /// Releases the decoded pictures of the [`Self::shared`] loader that
+    /// nothing shows. Downloads go on. The runtime calls this when the
+    /// system runs out of memory.
+    pub fn release_shared_memory() {
+        let shared = SHARED.with(|shared| shared.borrow().clone());
+        let Some(shared) = shared else { return };
+        let ready = {
+            let mut state = shared.0.state.borrow_mut();
+            state.retained_bytes = 0;
+            std::mem::replace(&mut state.ready, LruCache::unbounded())
+        };
+        drop(ready);
+    }
+
+    /// The loading stream of a request, and what starts it. The caller first
+    /// registers the stream, because the work may end at any time.
+    fn prepare(&self, key: &Variant) -> Result<(ImageStream, Start), ImageError> {
+        match &self.0.transport {
+            #[cfg(not(target_arch = "wasm32"))]
+            Transport::Blocking { client, .. } => {
+                let (stream, job) =
+                    key.request
+                        .prepare_resolution(client.clone(), key.resize, self.0.limits);
+                let loader = self.clone();
+                let start = move || {
+                    if let Some((_, submit)) = loader.0.transport.blocking() {
+                        job.submit(submit);
+                    }
+                };
+                Ok((stream, Box::new(start)))
+            }
+            #[cfg(all(feature = "network", target_arch = "wasm32"))]
+            Transport::Fetch => {
+                // This only queues work for a later turn.
+                let stream =
+                    crate::network_fetch::start(key.request.clone(), key.resize, self.0.limits);
+                Ok((stream, Box::new(|| {})))
+            }
+            #[cfg(not(feature = "network"))]
+            Transport::Missing => Err(missing_transport()),
+        }
+    }
+
+    /// Loads on this thread, which must not be the UI thread.
+    fn load_now(
+        &self,
+        request: &NetworkImageRequest,
+        resize: Option<ImageResizeOptions>,
+    ) -> Result<ImageHandle, ImageError> {
+        match &self.0.transport {
+            #[cfg(not(target_arch = "wasm32"))]
+            Transport::Blocking { client, .. } => {
+                request.load_events(client.as_ref(), resize, self.0.limits, |_| Ok(()))
+            }
+            #[cfg(all(feature = "network", target_arch = "wasm32"))]
+            Transport::Fetch => {
+                let _ = (request, resize);
+                Err(ImageError::Provider(
+                    "a browser loads network images only in the background; resolve the provider \
+                     instead"
+                        .into(),
+                ))
+            }
+            #[cfg(not(feature = "network"))]
+            Transport::Missing => {
+                let _ = (request, resize);
+                Err(missing_transport())
+            }
+        }
+    }
+
     fn lookup(&self, key: &Variant) -> Option<ImageStream> {
         let mut state = self.0.state.borrow_mut();
         if let Some(pending) = state.pending.get(key) {
@@ -221,6 +512,10 @@ impl NetworkImageLoader {
         if let Some(cached) = self.lookup(&key) {
             return cached;
         }
+        let (stream, start) = match self.prepare(&key) {
+            Ok(prepared) => prepared,
+            Err(error) => return ImageStream::failed(error).with_debug_label(key.request.uri()),
+        };
         let generation = {
             let mut state = self.0.state.borrow_mut();
             state.live.remove(&key);
@@ -230,10 +525,6 @@ impl NetworkImageLoader {
                 .expect("network image generations exhausted");
             state.next_generation
         };
-        let (stream, job) = key
-            .request
-            .prepare_resolution(self.0.client.clone(), key.resize);
-
         let loader = Rc::downgrade(&self.0);
         let observed_key = key.clone();
         let subscription = stream.listen_frame(move |result, _| {
@@ -256,7 +547,7 @@ impl NetworkImageLoader {
                 let evicted = result.ok().map_or_else(Vec::new, |image| {
                     state.remember_live(&observed_key, &pending.stream);
                     state.admit(
-                        loader.limits,
+                        loader.cache_limits,
                         observed_key.clone(),
                         pending.stream.clone(),
                         image.decoded().byte_len(),
@@ -278,7 +569,7 @@ impl NetworkImageLoader {
             },
         );
         debug_assert!(previous.is_none(), "one pending generation per variant");
-        job.submit(|job| (self.0.submit)(job));
+        start();
         stream
     }
 }
@@ -317,9 +608,9 @@ impl State {
     }
 }
 
-/// A native application-transport image provider. Equal URL, scale and
-/// headers within a loader reuse its stream. Distinct loaders do not share
-/// cached responses; use a shared loader to deduplicate provider requests.
+/// An image provider for a web address. Equal URL, scale and headers within
+/// a loader reuse its stream. Distinct loaders do not share cached responses;
+/// use a shared loader to deduplicate provider requests.
 #[derive(Clone)]
 pub struct NetworkImage {
     loader: NetworkImageLoader,
@@ -327,6 +618,13 @@ pub struct NetworkImage {
 }
 
 impl NetworkImage {
+    /// The picture at an address, or of a whole [`NetworkImageRequest`],
+    /// through the [`NetworkImageLoader::shared`] loader.
+    #[must_use]
+    pub fn new(request: impl Into<NetworkImageRequest>) -> Self {
+        NetworkImageLoader::shared().image(request)
+    }
+
     #[must_use]
     pub fn request(&self) -> &NetworkImageRequest {
         &self.request
@@ -380,8 +678,7 @@ impl ImageProvider for NetworkImage {
     }
 
     fn load(&self) -> Result<ImageHandle, ImageError> {
-        self.request
-            .load(self.loader.active().0.client.as_ref(), |_| {})
+        self.loader.active().load_now(&self.request, None)
     }
 
     fn load_resized(
@@ -389,11 +686,9 @@ impl ImageProvider for NetworkImage {
         config: &ImageConfiguration,
         options: ImageResizeOptions,
     ) -> Result<ImageHandle, ImageError> {
-        self.request.load_events(
-            self.loader.active().0.client.as_ref(),
-            Some(options.physical(config)),
-            |_| Ok(()),
-        )
+        self.loader
+            .active()
+            .load_now(&self.request, Some(options.physical(config)))
     }
 
     fn hash_identity(&self, state: &mut impl Hasher) {

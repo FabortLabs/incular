@@ -162,7 +162,7 @@ incular-desktop = { workspace = true }
 incular-devtools-protocol = { workspace = true }
 incular-gestures = { workspace = true }
 incular-host = { workspace = true }
-incular-image = { workspace = true, features = ["jpeg", "webp", "gif"] }
+incular-image = { workspace = true, features = ["jpeg", "webp", "gif", "network"] }
 incular-ios = { workspace = true }
 incular-layout = { workspace = true }
 incular-linux = { workspace = true, features = ["media", "tray", "notifications"] }
