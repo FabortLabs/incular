@@ -826,16 +826,18 @@ fn a_table_reports_its_size_and_its_cells_their_place() {
         bridge,
     };
     page.sync();
+    let native = page.id(id);
     assert_eq!(
-        page.described(page.id(id)).collection,
+        page.described(native).collection,
         Some(Collection {
             rows: 1001,
             columns: 3
         })
     );
     for (cell, row, heading) in [(cells[0], 0, true), (cells[1], 700, false)] {
+        let native = page.id(cell);
         assert_eq!(
-            page.described(page.id(cell)).collection_item,
+            page.described(native).collection_item,
             Some(CollectionItem {
                 row,
                 column: 1,

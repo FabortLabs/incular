@@ -720,8 +720,8 @@ fn apply_node(
         &element,
         "aria-sort",
         table.sort.map(|sort| match sort {
-            incular_semantics::SemanticSortDirection::Ascending => "ascending",
-            incular_semantics::SemanticSortDirection::Descending => "descending",
+            incular_accessibility::SemanticSortDirection::Ascending => "ascending",
+            incular_accessibility::SemanticSortDirection::Descending => "descending",
         }),
     );
     set_or_remove(&element, "tabindex", interactive.then_some("-1"));
