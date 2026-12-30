@@ -1,0 +1,30 @@
+name: Codecs trial
+# Temporary: runs the codecs of Windows and macOS for real.
+on:
+  push:
+    branches: [claude/codecs-trial]
+permissions:
+  contents: read
+concurrency:
+  group: codecs-trial-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test -p incular-codec --test round_trip --no-fail-fast -- --nocapture --test-threads=1
+        env:
+          RUST_BACKTRACE: 1

@@ -2434,6 +2434,7 @@ name = "incular-codec"
 version = "0.1.6"
 dependencies = [
  "block2 0.6.2",
+ "futures-channel",
  "futures-core",
  "incular-platform",
  "incular-video",

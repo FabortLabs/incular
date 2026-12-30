@@ -35,7 +35,12 @@ libloading = { workspace = true }
 tracing = { workspace = true }
 windows = { workspace = true, features = ["Win32_Media_MediaFoundation", "Win32_System_Ole", "Win32_System_Variant"] }
 
+[[test]]
+name = "round_trip"
+path = "tests/round_trip.rs"
+
 [dev-dependencies]
+futures-channel = { workspace = true }
 pollster = { workspace = true }
 proptest = { workspace = true }
 
