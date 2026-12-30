@@ -499,6 +499,10 @@ pub struct DockTheme {
     pub min_pane_width: f32,
     #[default(48.)]
     pub min_pane_height: f32,
+    /// How wide the edges that resize a panel in the page are, centered on
+    /// its border. Phones and tablets use at least 24.
+    #[default(8.)]
+    pub panel_grip: f32,
     /// The corners of a panel that floats inside the page.
     #[default(8.)]
     pub panel_radius: f32,

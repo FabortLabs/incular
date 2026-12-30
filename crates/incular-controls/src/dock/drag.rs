@@ -4,7 +4,8 @@ use std::{hash::Hash, rc::Rc};
 
 use incular_core::{Offset, Rect, Size};
 use incular_widgets::{
-    Builder, Container, IgnorePointer, Opacity, Positioned, SizedBox, Stack, Widget,
+    Builder, Container, IgnorePointer, Listener, Opacity, Positioned, RawPointerEvent, SizedBox,
+    Stack, Widget,
 };
 
 use super::{area::Shell, controller::Core, geometry::GroupBox, layout::DropZone, strip};
@@ -13,18 +14,21 @@ use super::{area::Shell, controller::Core, geometry::GroupBox, layout::DropZone,
 /// that slips over the edge does not.
 const TEAR: f32 = 12.;
 
-/// Where a drag starts, in its window and in the area.
+/// Where a drag starts.
 #[derive(Clone, Copy)]
 pub(super) struct Start {
+    /// The pointer in its window.
     pub global: Offset,
-    pub at: Offset,
+    /// The corner of that window in the coordinates of the area.
+    pub window: Offset,
 }
 
 pub(super) struct Drag<K> {
     pub pane: K,
-    /// The tab may move or rebuild while the drag runs, so the place in the
-    /// area is the start plus how far the pointer went.
-    start: Start,
+    window: Offset,
+    /// The tab may go away while the drag runs, so the area and its windows
+    /// follow this pointer themselves.
+    pointer: Option<(u64, u64)>,
     /// The pointer in area coordinates.
     at: Offset,
     can_float: bool,
@@ -43,18 +47,59 @@ pub(super) fn begin<K: Clone + Eq + Hash + 'static>(
     state.tab_focus.request_focus();
     core.drag.replace(Some(Drag {
         pane: pane.clone(),
-        at: start.at,
-        start,
+        at: start.global + start.window,
+        window: start.window,
+        pointer: core.pressed.get(),
         can_float,
         target: None,
     }));
     follow(core, start.global);
 }
 
+/// Wraps the area or one of its windows to follow a drag that began inside,
+/// until the pointer lifts. The system may also take the pointer away, for
+/// example when another window comes to the front, and then nothing moves.
+pub(super) fn root<K: Clone + Eq + Hash + 'static>(
+    core: &Rc<Core<K>>,
+    child: impl Into<Widget>,
+) -> Widget {
+    let on = |act: fn(&Rc<Core<K>>, Offset)| {
+        let weak = Rc::downgrade(core);
+        move |event: RawPointerEvent| {
+            let Some(core) = weak.upgrade() else { return };
+            let pointer = Some((event.device, event.pointer));
+            let ours = core
+                .drag
+                .borrow()
+                .as_ref()
+                .is_some_and(|drag| drag.pointer == pointer);
+            if ours {
+                act(&core, event.position);
+            }
+        }
+    };
+    let weak = Rc::downgrade(core);
+    Listener::new(child)
+        .on_pointer_down(move |event| {
+            if let Some(core) = weak.upgrade()
+                && core.drag.borrow().is_none()
+            {
+                core.pressed.set(Some((event.device, event.pointer)));
+            }
+        })
+        .on_pointer_move(on(follow))
+        .on_pointer_up(on(|core, at| {
+            follow(core, at);
+            finish(core);
+        }))
+        .on_pointer_cancel(on(|core, _| cancel(core)))
+        .into()
+}
+
 /// Moves the drag to a position in the window it started in.
 pub(super) fn follow<K: Clone + Eq + Hash + 'static>(core: &Rc<Core<K>>, global: Offset) {
     if let Some(drag) = core.drag.borrow_mut().as_mut() {
-        let at = drag.start.at + (global - drag.start.global);
+        let at = global + drag.window;
         drag.at = at;
         drag.target = target(core, &drag.pane, at, drag.can_float);
     }

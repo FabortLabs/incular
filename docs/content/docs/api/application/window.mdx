@@ -64,7 +64,8 @@ A `WindowPlacement` puts a window beside its parent or an anchor in it.
 parent's coordinates, even outside the parent or on another display. A
 controller's `offset_from_parent()` tells where the window's frame is, and
 `client_offset_from_parent()` where its content is, which turns a pointer
-position in one window into the other's.
+position in one window into the other's. To save where a window was, read them
+in `WindowDelegate::on_closing`, which runs right before it goes.
 
 Open them from any widget with `WindowRegistry`. The controller it returns
 reads and changes the window from then on:

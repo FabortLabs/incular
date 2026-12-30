@@ -38,6 +38,7 @@ type Destroyed = Box<dyn FnOnce()>;
 #[derive(Default)]
 pub struct WindowDelegate {
     close_requested: Option<CloseRequested>,
+    closing: Option<Destroyed>,
     destroyed: Option<Destroyed>,
 }
 
@@ -56,6 +57,14 @@ impl WindowDelegate {
         self
     }
 
+    /// Runs right before the window goes, however it closes, while
+    /// [`WindowController`] still tells its size and place.
+    #[must_use]
+    pub fn on_closing(mut self, callback: impl FnOnce() + 'static) -> Self {
+        self.closing = Some(Box::new(callback));
+        self
+    }
+
     /// Runs once the window is gone, however it closed.
     #[must_use]
     pub fn on_destroyed(mut self, callback: impl FnOnce() + 'static) -> Self {
@@ -66,13 +75,18 @@ impl WindowDelegate {
     #[doc(hidden)]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.close_requested.is_none() && self.destroyed.is_none()
+        self.close_requested.is_none() && self.closing.is_none() && self.destroyed.is_none()
     }
 
     /// Whether the window may close.
     #[doc(hidden)]
     pub fn close_requested(&mut self) -> bool {
         self.close_requested.as_mut().is_none_or(|ask| ask())
+    }
+
+    #[doc(hidden)]
+    pub fn take_closing(&mut self) -> Option<Box<dyn FnOnce()>> {
+        self.closing.take()
     }
 
     #[doc(hidden)]

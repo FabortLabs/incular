@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     hash::Hash,
     rc::Rc,
 };
@@ -10,8 +10,12 @@ use std::{
 use incular_core::{
     Offset, Rect, Size,
     reactivity::{DependencySource, Subscription},
+    time::Instant,
 };
-use incular_widgets::FocusNode;
+use incular_widgets::{
+    FocusNode,
+    internal::{FrameDelegate, FrameGeometry, FrameTick},
+};
 
 use super::{
     area::Shell,
@@ -22,6 +26,42 @@ use super::{
     strip::StripState,
     windows::Floats,
 };
+
+/// How many closed or torn-off panes keep their place in the splits. An
+/// editor opens many files over a day.
+const MAX_PLACES: usize = 64;
+
+/// Learns where the area is in its window each time the page is laid out.
+#[derive(Default)]
+pub(super) struct Probe {
+    pub origin: Cell<Option<Offset>>,
+    /// The area has a place for the first time.
+    pub found: DependencySource,
+}
+
+impl FrameTick for Probe {
+    fn tick(&self, _: Instant) -> bool {
+        false
+    }
+
+    fn is_active(&self) -> bool {
+        false
+    }
+
+    fn wants_geometry(&self) -> bool {
+        true
+    }
+
+    fn geometry(&self, geometry: FrameGeometry) {
+        if self
+            .origin
+            .replace(Some(geometry.layout_rect.origin))
+            .is_none()
+        {
+            self.found.notify();
+        }
+    }
+}
 
 /// Owns the arrangement of a [`DockArea`](super::DockArea) and changes it.
 ///
@@ -67,18 +107,28 @@ pub(super) struct Core<K> {
     layout: RefCell<DockLayout<K>>,
     initial: RefCell<DockLayout<K>>,
     /// Where panes that left the split area were.
-    places: RefCell<HashMap<K, Place<K>>>,
+    places: RefCell<VecDeque<(K, Place<K>)>>,
     /// Which panes are open and how they are grouped.
     pub structure: DependencySource,
     /// Every change of the layout, sizes included.
     pub changed: DependencySource,
+    /// The same, but only once at the end of a drag.
+    settled: DependencySource,
 
     // The rest belongs to the area that shows the layout.
     panes: RefCell<HashMap<K, Rc<PaneState>>>,
     next_id: Cell<u64>,
     pub geometry: RefCell<Geometry<K>>,
-    /// The area's origin in its window, learned from pointer events.
-    pub origin: Cell<Offset>,
+    /// Tells where the area is in its window.
+    pub probe: Rc<Probe>,
+    pub probe_frame: FrameDelegate,
+    /// How many mounted areas show this. An area that moves to another part
+    /// of the page mounts there before it unmounts here.
+    mounts: Cell<usize>,
+    /// Tells this controller from any other one.
+    pub id: u64,
+    /// The last pointer that went down over the area or one of its windows.
+    pub pressed: Cell<Option<(u64, u64)>>,
     pub strips: RefCell<HashMap<Vec<usize>, Rc<StripState>>>,
     pub grips: RefCell<HashMap<GripKey, Rc<GripState>>>,
     pub drag: RefCell<Option<Drag<K>>>,
@@ -92,16 +142,27 @@ impl<K: Clone + Eq + Hash + 'static> DockController<K> {
     /// Starts with `layout`, which [`Self::reset`] also returns to.
     #[must_use]
     pub fn new(layout: DockLayout<K>) -> Self {
+        thread_local! {
+            static NEXT: Cell<u64> = const { Cell::new(0) };
+        }
+        let id = NEXT.get();
+        NEXT.set(id + 1);
+        let probe = Rc::new(Probe::default());
         Self(Rc::new(Core {
             initial: RefCell::new(layout.clone()),
             layout: RefCell::new(layout),
             places: RefCell::default(),
             structure: DependencySource::default(),
             changed: DependencySource::default(),
+            settled: DependencySource::default(),
             panes: RefCell::default(),
             next_id: Cell::new(0),
             geometry: RefCell::default(),
-            origin: Cell::new(Offset::ZERO),
+            probe_frame: FrameDelegate::new(probe.clone()),
+            probe,
+            mounts: Cell::default(),
+            id,
+            pressed: Cell::default(),
             strips: RefCell::default(),
             grips: RefCell::default(),
             drag: RefCell::new(None),
@@ -120,12 +181,14 @@ impl<K: Clone + Eq + Hash + 'static> DockController<K> {
     }
 
     /// Runs `callback` with the new layout after every change, for example to
-    /// save it, until the subscription drops. Moving or resizing a torn-off
-    /// window is not a change; [`Self::layout`] reads its place when asked.
+    /// save it, until the subscription drops. A drag that resizes counts once,
+    /// at its end. Moving or resizing a torn-off window is not a change;
+    /// [`Self::layout`] reads its place when asked, also after it closed, so
+    /// save once more when the application ends.
     #[must_use = "the callback stops when the subscription drops"]
     pub fn on_change(&self, callback: impl Fn(&DockLayout<K>) + 'static) -> Subscription {
         let core = Rc::downgrade(&self.0);
-        self.0.changed.subscribe((), move || {
+        self.0.settled.subscribe((), move || {
             if let Some(core) = core.upgrade() {
                 callback(&core.current());
             }
@@ -148,7 +211,7 @@ impl<K: Clone + Eq + Hash + 'static> DockController<K> {
     /// Whether the pane is docked or floating.
     #[must_use]
     pub fn is_open(&self, pane: &K) -> bool {
-        self.0.changed.track();
+        self.0.structure.track();
         self.0.layout.borrow().contains(pane)
     }
 
@@ -209,10 +272,40 @@ impl<K: Clone + Eq + Hash + 'static> Core<K> {
     /// The layout with each torn-off window at its present place.
     pub fn current(&self) -> DockLayout<K> {
         let mut layout = self.layout.borrow().clone();
-        for (pane, rect) in self.floats.window_rects(self.origin.get()) {
+        for (pane, rect) in self.floats.window_rects(self.probe.origin.get()) {
             layout.set_floating_rect(&pane, rect);
         }
         layout
+    }
+
+    /// Writes the places of the windows into the layout, before they go.
+    pub fn remember_windows(&self) {
+        let current = self.current();
+        self.layout.replace(current);
+    }
+
+    pub fn mounted(&self, present: bool) {
+        let mounts = self.mounts.get();
+        self.mounts.set(if present {
+            mounts + 1
+        } else {
+            mounts.saturating_sub(1)
+        });
+        if self.mounts.get() > 0 {
+            return;
+        }
+        self.remember_windows();
+        self.floats.close_all();
+        self.probe.origin.set(None);
+        self.pressed.set(None);
+        // The description holds what the application gave the area, which may
+        // hold this controller again.
+        let shell = self.shell.take();
+        let drag = self.drag.take();
+        self.strips.borrow_mut().clear();
+        self.grips.borrow_mut().clear();
+        self.geometry.take();
+        drop((shell, drag));
     }
 
     /// Changes which panes are open or how they are grouped.
@@ -227,8 +320,18 @@ impl<K: Clone + Eq + Hash + 'static> Core<K> {
                 .retain(|pane, _| layout.contains(pane));
             result
         };
+        let lost = self
+            .drag
+            .borrow()
+            .as_ref()
+            .is_some_and(|drag| !self.layout.borrow().contains(&drag.pane));
+        if lost {
+            self.drag.take();
+            self.drag_changed.notify();
+        }
         self.structure.notify();
         self.changed.notify();
+        self.settled.notify();
         result
     }
 
@@ -236,7 +339,12 @@ impl<K: Clone + Eq + Hash + 'static> Core<K> {
     fn take(&self, layout: &mut DockLayout<K>, pane: &K) -> bool {
         match layout.remove(pane) {
             Some(Some(place)) => {
-                self.places.borrow_mut().insert(pane.clone(), place);
+                let mut places = self.places.borrow_mut();
+                places.retain(|(known, _)| known != pane);
+                if places.len() == MAX_PLACES {
+                    places.pop_front();
+                }
+                places.push_back((pane.clone(), place));
                 true
             }
             Some(None) => true,
@@ -337,11 +445,20 @@ impl<K: Clone + Eq + Hash + 'static> Core<K> {
     }
 
     fn redock(&self, pane: &K) {
-        let place = self.places.borrow().get(pane).cloned();
+        let place = {
+            let places = self.places.borrow();
+            let mut known = places.iter().filter(|(known, _)| known == pane);
+            known.next().map(|(_, place)| place.clone())
+        };
         self.change(|layout| {
             layout.remove(pane);
             layout.restore(pane.clone(), place.as_ref());
         });
+    }
+
+    /// Says that the sizes a drag or a key changed are final.
+    pub fn settle(&self) {
+        self.settled.notify();
     }
 
     /// Sets the sizes in one split. Pane content does not rebuild for it.

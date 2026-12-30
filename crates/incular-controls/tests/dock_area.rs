@@ -6,7 +6,7 @@ use std::{
 };
 
 use incular_accessibility::SemanticActionRequest;
-use incular_config::Constraints;
+use incular_config::{Constraints, TargetPlatform};
 use incular_controls::dock::{
     DockArea, DockController, DockLayout, DockNode, DockSide, DropZone, FloatMode, Pane,
 };
@@ -17,11 +17,15 @@ use incular_core::{
 };
 use incular_platform::{
     CapabilitySupport, PhysicalSize, PlatformEvent, WindowEvent, WindowId, WindowKind,
-    WindowLifecycle, WindowMetrics, WindowObservedState, WindowOptions,
+    WindowLifecycle, WindowMetrics, WindowObservedState, WindowOptions, WindowPlacement,
 };
-use incular_runtime::Application;
+use incular_runtime::{Application, NativeWindowCommand, Signal};
 use incular_semantics::{Role, SemanticAction, SemanticNode};
-use incular_widgets::{Directionality, SizedBox, Text, TextDirection, Widget};
+use incular_widgets::internal::WidgetTree;
+use incular_widgets::{
+    Column, Directionality, Expanded, GestureDetector, SingleChildScrollView, SizedBox, Text,
+    TextDirection, Widget,
+};
 
 const AREA: Size = Size {
     width: 800.,
@@ -33,6 +37,8 @@ struct Desk {
     main: WindowId,
     dock: DockController<&'static str>,
     now: Instant,
+    /// What the app asked the system for each window it opened.
+    asked: Vec<WindowOptions>,
 }
 
 impl Desk {
@@ -41,19 +47,28 @@ impl Desk {
         mode: FloatMode,
         pane: impl Fn(&&'static str) -> Pane + Clone + 'static,
     ) -> Self {
-        let dock = DockController::new(layout);
-        let shown = dock.clone();
-        let app = Application::new_with_options(WindowOptions::new("Main"), move |_| {
-            let area = DockArea::new(shown.clone(), pane.clone()).float_mode(mode);
+        Self::page(layout, move |dock| {
+            let area = DockArea::new(dock.clone(), pane.clone()).float_mode(mode);
             Directionality::new(TextDirection::Ltr, Widget::from(area)).into()
         })
-        .unwrap();
+    }
+
+    /// An application whose page `build` makes around the area.
+    fn page(
+        layout: DockLayout<&'static str>,
+        build: impl Fn(&DockController<&'static str>) -> Widget + 'static,
+    ) -> Self {
+        let dock = DockController::new(layout);
+        let shown = dock.clone();
+        let app = Application::new_with_options(WindowOptions::new("Main"), move |_| build(&shown))
+            .unwrap();
         let main = app.primary_window();
         let mut desk = Self {
             app,
             main,
             dock,
             now: Instant::now(),
+            asked: Vec::new(),
         };
         desk.app
             .handle_window_event(WindowEvent::lifecycle(main, WindowLifecycle::Focused));
@@ -69,7 +84,11 @@ impl Desk {
                     .run_window_frame_at(window, Constraints::tight(AREA), self.now)
                     .unwrap();
             }
-            let _ = self.app.take_native_window_commands();
+            for command in self.app.take_native_window_commands() {
+                if let NativeWindowCommand::Create { options, .. } = command {
+                    self.asked.push(options);
+                }
+            }
         }
     }
 
@@ -90,7 +109,7 @@ impl Desk {
     }
 
     fn nodes(&self, window: WindowId) -> Vec<SemanticNode> {
-        let read = |tree: &incular_widgets::internal::WidgetTree| {
+        let read = |tree: &WidgetTree| {
             tree.semantics()
                 .iter()
                 .map(|(_, node)| node.clone())
@@ -614,8 +633,13 @@ fn a_pane_closed_during_its_drag_stays_closed() {
     desk.pointer(PointerPhase::Move, tab + Offset::new(0., 60.));
     desk.pointer(PointerPhase::Move, Offset::new(600., 540.));
     desk.dock.close(&"c");
+    desk.frame();
+    let count = |tree: &WidgetTree| tree.element_count();
+    let without = desk.app.window_tree(desk.main, count).unwrap();
     desk.pointer(PointerPhase::Up, Offset::new(600., 540.));
     assert!(!desk.dock.is_open(&"c"));
+    // The highlight went with the pane and not with the pointer.
+    assert_eq!(desk.app.window_tree(desk.main, count).unwrap(), without);
 }
 
 #[test]
@@ -641,4 +665,291 @@ fn a_torn_off_window_reopens_where_the_app_puts_it() {
     desk.dock.reset();
     desk.frame();
     assert!(desk.windows().is_empty());
+}
+
+/// The area under a toolbar, as most apps have it.
+fn under_a_toolbar(dock: &DockController<&'static str>, mode: FloatMode) -> Widget {
+    let area = DockArea::new(dock.clone(), plain).float_mode(mode);
+    let column = Column::new([
+        Widget::from(SizedBox::new().height(50.)),
+        Expanded::new(area).into(),
+    ]);
+    Directionality::new(TextDirection::Ltr, column).into()
+}
+
+/// Tells the app where the system put a window, as a real one does.
+fn placed(desk: &mut Desk, window: WindowId, at: Offset) {
+    desk.app.handle_window_event(WindowEvent::platform(
+        window,
+        PlatformEvent::Metrics(WindowMetrics::new(PhysicalSize::new(300, 200), 1.)),
+    ));
+    desk.app.handle_window_event(WindowEvent::state_changed(
+        window,
+        WindowObservedState {
+            offset_from_parent: Some(at),
+            client_offset_from_parent: Some(at),
+            ..WindowObservedState::default()
+        },
+    ));
+}
+
+#[test]
+fn a_saved_window_reopens_in_its_place_below_a_toolbar() {
+    let rect = Rect::from_origin_size(Offset::new(900., 40.), Size::new(300., 200.));
+    let saved = three().with_floating("d", rect);
+    // No pointer has been near the area.
+    let mut desk = Desk::page(saved, |dock| under_a_toolbar(dock, FloatMode::Windows));
+    let window = desk.windows()[0];
+    let asked = desk.asked.last().unwrap().placement.unwrap();
+    let below = rect.origin + Offset::new(0., 50.);
+    assert_eq!(asked, WindowPlacement::at_point(below));
+    placed(&mut desk, window, Offset::new(900., 90.));
+    assert_eq!(desk.dock.layout().floating()[0].rect, rect);
+}
+
+#[test]
+fn a_moved_window_keeps_its_place_when_the_area_or_the_app_goes() {
+    let shown = Signal::new(true);
+    let visible = shown.clone();
+    let mut desk = Desk::page(three(), move |dock| match visible.get() {
+        true => under_a_toolbar(dock, FloatMode::Windows),
+        false => SizedBox::shrink().into(),
+    });
+    desk.dock.float("b");
+    desk.frame();
+    let window = desk.windows()[0];
+    placed(&mut desk, window, Offset::new(700., 350.));
+    shown.set(false);
+    desk.frame();
+    assert!(desk.windows().is_empty());
+    let moved = Rect::from_origin_size(Offset::new(700., 300.), Size::new(300., 200.));
+    assert_eq!(desk.dock.layout().floating()[0].rect, moved);
+
+    // The same controller shows again, and then the application ends.
+    shown.set(true);
+    desk.frame();
+    let window = desk.windows()[0];
+    placed(&mut desk, window, Offset::new(20., 150.));
+    let main = desk.main;
+    assert!(desk.app.close_window(main));
+    let moved = Rect::from_origin_size(Offset::new(20., 100.), Size::new(300., 200.));
+    assert_eq!(desk.dock.layout().floating()[0].rect, moved);
+}
+
+#[test]
+fn a_drag_the_system_takes_away_changes_nothing() {
+    let mut desk = Desk::new(three(), FloatMode::Windows, plain);
+    let before = desk.text();
+    let tab = title(&desk.find(desk.main, Role::Tab, "c"));
+    let elements = |desk: &Desk| {
+        let count = |tree: &WidgetTree| tree.element_count();
+        desk.app.window_tree(desk.main, count).unwrap()
+    };
+    let still = elements(&desk);
+    for outside in [Offset::new(600., 540.), Offset::new(900., 200.)] {
+        desk.pointer(PointerPhase::Down, tab);
+        desk.pointer(PointerPhase::Move, tab + Offset::new(0., 60.));
+        desk.pointer(PointerPhase::Move, outside);
+        desk.pointer(PointerPhase::Cancel, outside);
+        assert_eq!(desk.text(), before);
+
+        desk.touch(PointerPhase::Down, tab);
+        for _ in 0..60 {
+            desk.frame();
+        }
+        desk.touch(PointerPhase::Move, tab + Offset::new(20., 200.));
+        desk.touch(PointerPhase::Move, outside);
+        assert!(elements(&desk) > still, "the tab at the finger");
+        desk.touch(PointerPhase::Cancel, outside);
+        assert_eq!(elements(&desk), still);
+        assert_eq!(desk.text(), before);
+    }
+    assert!(desk.windows().is_empty());
+}
+
+#[test]
+fn a_drag_goes_on_when_the_layout_changes_under_it() {
+    let mut desk = Desk::new(three(), FloatMode::InPage, plain);
+    let tab = title(&desk.find(desk.main, Role::Tab, "c"));
+    let below = Offset::new(400., 540.);
+    desk.pointer(PointerPhase::Down, tab);
+    desk.pointer(PointerPhase::Move, tab + Offset::new(0., 60.));
+    desk.dock.close(&"a");
+    desk.frame();
+    desk.pointer(PointerPhase::Move, below);
+    desk.pointer(PointerPhase::Up, below);
+    assert_eq!(desk.shape(), "column(tabs(*b),tabs(*c))");
+}
+
+#[test]
+fn each_controller_has_its_own_content_and_windows() {
+    let other = DockController::new(DockLayout::new(DockNode::tabs(["x"])));
+    let (second, second_dock) = (Signal::new(false), other.clone());
+    let choice = second.clone();
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let log = built.clone();
+    let mut desk = Desk::page(three(), move |dock| {
+        let dock = if choice.get() { &second_dock } else { dock };
+        let log = log.clone();
+        let area = DockArea::new(dock.clone(), move |name: &&'static str| {
+            let (log, name) = (log.clone(), *name);
+            let body = Widget::from(Text::new(name)).observe_retained_mount(move |present| {
+                if present {
+                    log.borrow_mut().push(name);
+                }
+            });
+            Pane::new(name, body)
+        });
+        Directionality::new(TextDirection::Ltr, Widget::from(area)).into()
+    });
+    desk.dock.float("b");
+    desk.frame();
+    assert_eq!(desk.windows().len(), 1);
+    second.set(true);
+    desk.frame();
+    assert!(desk.windows().is_empty());
+    assert!(built.borrow().contains(&"x"), "{built:?}");
+    other.float("x");
+    desk.frame();
+    assert_eq!(desk.windows().len(), 1);
+    second.set(false);
+    desk.frame();
+    let window = desk.windows();
+    assert_eq!(window.len(), 1);
+    desk.find(window[0], Role::TabPanel, "b");
+}
+
+#[test]
+fn an_area_that_is_gone_keeps_nothing_alive() {
+    let held = Rc::new(());
+    let weak = Rc::downgrade(&held);
+    let shown = Signal::new(true);
+    let visible = shown.clone();
+    let slot = Rc::new(RefCell::new(Some(held)));
+    let input = slot.clone();
+    let mut desk = Desk::page(three(), move |_| {
+        if !visible.get() {
+            return SizedBox::shrink().into();
+        }
+        // The controller lives only here, and its panes hold it.
+        let dock = DockController::new(three());
+        let (own, held) = (dock.clone(), input.borrow().clone());
+        let area = DockArea::new(dock, move |name: &&'static str| {
+            let (own, held) = (own.clone(), held.clone());
+            plain(name).on_close(move || held.is_some() && own.close(&"a"))
+        });
+        Directionality::new(TextDirection::Ltr, Widget::from(area)).into()
+    });
+    slot.take();
+    assert!(weak.upgrade().is_some());
+    shown.set(false);
+    desk.frame();
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn a_tab_docks_under_the_pointer_in_a_right_to_left_app() {
+    let mut desk = Desk::page(three(), |dock| {
+        let area = DockArea::new(dock.clone(), plain).float_mode(FloatMode::InPage);
+        Directionality::new(TextDirection::Rtl, Widget::from(area)).into()
+    });
+    let rect = Rect::from_origin_size(Offset::new(300., 100.), Size::new(400., 250.));
+    desk.dock.dock("c", DropZone::Float(rect)).unwrap();
+    desk.frame();
+    let tab = title(&desk.find(desk.main, Role::Tab, "c"));
+    desk.drag(tab, Offset::new(200., 540.));
+    assert_eq!(desk.shape(), "row(column(tabs(*a),tabs(*c)),tabs(*b))");
+}
+
+#[test]
+fn a_press_on_a_list_or_a_button_brings_its_panel_forward() {
+    let mut desk = Desk::new(three(), FloatMode::InPage, |name| {
+        let button = GestureDetector::new(SizedBox::new().width(300.).height(900.)).on_tap(|| {});
+        Pane::new(*name, SingleChildScrollView::new(button))
+    });
+    let at = |x: f32| {
+        let size = Size::new(300., 200.);
+        DropZone::Float(Rect::from_origin_size(Offset::new(x, 50.), size))
+    };
+    desk.dock.dock("a", at(20.)).unwrap();
+    desk.dock.dock("b", at(200.)).unwrap();
+    desk.frame();
+    desk.press(Offset::new(60., 150.));
+    let layout = desk.dock.layout();
+    assert_eq!(layout.floating().last().unwrap().pane, "a");
+}
+
+#[test]
+fn a_drag_that_resizes_is_one_change() {
+    let mut desk = Desk::new(three(), FloatMode::InPage, plain);
+    let saved = Rc::new(Cell::new(0));
+    let count = saved.clone();
+    let _saving = desk.dock.on_change(move |_| count.set(count.get() + 1));
+    let label = "Resize the panes left and right of here";
+    let middle = center(&desk.find(desk.main, Role::Slider, label));
+    let before = desk.text();
+    desk.drag(middle, middle + Offset::new(100., 0.));
+    assert_ne!(desk.text(), before);
+    assert_eq!(saved.get(), 1);
+
+    let rect = Rect::from_origin_size(Offset::new(300., 100.), Size::new(300., 250.));
+    desk.dock.dock("b", DropZone::Float(rect)).unwrap();
+    desk.frame();
+    saved.set(0);
+    let header = Offset::new(540., 116.);
+    desk.drag(header, header + Offset::new(-100., 80.));
+    assert_ne!(desk.dock.layout().floating()[0].rect, rect);
+    assert_eq!(saved.get(), 1);
+}
+
+#[test]
+fn a_panel_resizes_with_keys_and_a_finger() {
+    let mut desk = Desk::page(three(), |dock| {
+        let area = DockArea::new(dock.clone(), plain);
+        Widget::environment_scope(
+            TargetPlatform::Android,
+            Directionality::new(TextDirection::Ltr, area.float_mode(FloatMode::InPage)).into(),
+        )
+    });
+    let main = desk.main;
+    let rect = Rect::from_origin_size(Offset::new(300., 100.), Size::new(300., 250.));
+    desk.dock.dock("b", DropZone::Float(rect)).unwrap();
+    desk.frame();
+    let size = |desk: &Desk| desk.dock.layout().floating()[0].rect.size;
+    let tab = desk.find(main, Role::Tab, "b");
+    desk.act(main, &tab, SemanticAction::Focus);
+    desk.key(main, Code::ArrowRight, Modifiers::SHIFT);
+    desk.key(main, Code::ArrowUp, Modifiers::SHIFT);
+    let keyed = size(&desk);
+    assert!(keyed.width > 300. && keyed.height < 250., "{keyed:?}");
+
+    // A finger lands several pixels from the corner.
+    let from = corner(desk.dock.layout().floating()[0].rect) + Offset::new(9., 9.);
+    let to = from + Offset::new(60., 40.);
+    desk.touch(PointerPhase::Down, from);
+    desk.touch(PointerPhase::Move, from + Offset::new(30., 20.));
+    desk.touch(PointerPhase::Move, to);
+    desk.touch(PointerPhase::Up, to);
+    assert!(size(&desk).width > keyed.width + 30., "{:?}", size(&desk));
+}
+
+#[test]
+fn only_the_latest_closed_panes_keep_their_place() {
+    let names: Vec<&'static str> = (0..70)
+        .map(|index| &*Box::leak(format!("file {index}").into_boxed_str()))
+        .collect();
+    let mut layout = DockNode::row([DockNode::pane("a"), DockNode::pane("z")]);
+    layout = DockNode::row([layout, DockNode::tabs(names.clone())]);
+    let dock = DockController::new(DockLayout::new(layout));
+    for name in &names {
+        dock.close(name);
+    }
+    dock.open(names[69]);
+    assert!(dock.layout().to_string().contains("file 69"));
+    let shape =
+        |dock: &DockController<&'static str>| dock.layout().group(&names[0]).unwrap().0.len();
+    // The place of the first is forgotten, so it joins the first group.
+    dock.open(names[0]);
+    assert_eq!(shape(&dock), 2);
+    assert!(dock.layout().group(&"a").unwrap().0.contains(&names[0]));
 }

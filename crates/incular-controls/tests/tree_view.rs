@@ -779,7 +779,8 @@ fn nodes_put_into_a_branch_before_it_loads_stay() {
     assert_eq!(tree.row_keys(), ["lazy", "y", "b"]);
 
     let tree = lazy_tree(true);
-    tree.insert(node("new"), &TreePlace::Inside("lazy")).unwrap();
+    tree.insert(node("new"), &TreePlace::Inside("lazy"))
+        .unwrap();
     tree.expand(&"lazy");
     assert_eq!(tree.children(Some(&"lazy")), ["x", "y", "new"]);
 
@@ -1033,10 +1034,7 @@ fn a_range_starts_where_the_keyboard_was() {
     let mut ui = Harness::of(&tree);
     tree.focus(&"src");
     ui.frame();
-    ui.press_with(
-        KeyboardKey::Named(NamedKey::ArrowDown),
-        Modifiers::SHIFT,
-    );
+    ui.press_with(KeyboardKey::Named(NamedKey::ArrowDown), Modifiers::SHIFT);
     assert_eq!(tree.selected(), ["src", "main"]);
     tree.toggle_selected(&"readme");
     tree.toggle_selected(&"src");

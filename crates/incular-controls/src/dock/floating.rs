@@ -2,7 +2,7 @@
 
 use std::{hash::Hash, rc::Rc};
 
-use incular_config::CrossAxisAlignment;
+use incular_config::{CrossAxisAlignment, TextDirection};
 use incular_core::input::{Code, KeyboardEvent, Modifiers};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_semantics::Role;
@@ -21,8 +21,8 @@ use crate::theme::ControlTheme;
 
 /// How far an arrow key moves a panel.
 const KEY_STEP: f32 = 16.;
-/// The width of the edges that resize a panel.
-const GRIP: f32 = 8.;
+/// How wide the edges that resize a panel are for a finger.
+pub(super) const TOUCH_GRIP: f32 = 24.;
 const BORDER: f32 = 1.;
 
 /// A saved place, moved and shrunk to lie inside an area of this size.
@@ -70,8 +70,9 @@ pub(super) fn panel<K: Clone + Eq + Hash + 'static>(
     rect: Rect,
 ) -> Widget {
     let theme = &shell.theme;
-    let origin = move || Some(rect.origin + Offset::new(BORDER, BORDER));
-    let header = header(core, shell, key, false, origin);
+    let area = Rc::downgrade(core);
+    let window = move || Some(Offset::ZERO - area.upgrade()?.probe.origin.get()?);
+    let header = header(core, shell, key, false, window);
     let moving = drag_rect(core, key, rect, |start, delta, _| {
         Rect::from_origin_size(start.origin + delta, start.size)
     });
@@ -181,6 +182,7 @@ pub(super) fn header<K: Clone + Eq + Hash + 'static>(
         strip::icon_button(theme, Glyph::DockBack, format!("Dock {}", pane.title), dock),
         SizedBox::from_size(Size::new(4., 0.)).into(),
     ])
+    .text_direction(TextDirection::Ltr)
     .cross_axis_alignment(CrossAxisAlignment::Stretch)
     .into()
 }
@@ -199,15 +201,16 @@ fn header_key<K: Clone + Eq + Hash + 'static>(
         core.dock_back(pane);
         return KeyEventResult::Handled;
     }
-    if !event.modifiers.is_empty() {
+    let resize = event.modifiers == Modifiers::SHIFT;
+    if !resize && !event.modifiers.is_empty() {
         return KeyEventResult::Ignored;
     }
     let delta = match event.code {
-        Code::Escape if core.drag.borrow().is_some() => {
+        Code::Escape if !resize && core.drag.borrow().is_some() => {
             super::drag::cancel(core);
             return KeyEventResult::Handled;
         }
-        Code::Delete if closable => {
+        Code::Delete if !resize && closable => {
             core.request_close(pane);
             return KeyEventResult::Handled;
         }
@@ -230,8 +233,16 @@ fn header_key<K: Clone + Eq + Hash + 'static>(
     });
     let shell = core.shell.borrow().clone();
     if let (Some(rect), Some(shell)) = (rect, shell) {
-        let moved = Rect::from_origin_size(rect.origin + delta, rect.size);
-        core.move_float(pane, fit(moved, area, &shell.theme));
+        let shown = fit(rect, area, &shell.theme);
+        let changed = if resize {
+            let pull = (i8::from(delta.x != 0.), i8::from(delta.y != 0.));
+            resized(shown, delta, pull, smallest(&shell, pane), area)
+        } else {
+            let moved = Rect::from_origin_size(shown.origin + delta, shown.size);
+            fit(moved, area, &shell.theme)
+        };
+        core.move_float(pane, changed);
+        core.settle();
     }
     KeyEventResult::Handled
 }
@@ -243,11 +254,8 @@ pub(super) fn grips<K: Clone + Eq + Hash + 'static>(
     key: &K,
     rect: Rect,
 ) -> Widget {
-    let minimum = shell.minimum(key);
-    let minimum = Size::new(
-        minimum.width.max(120.),
-        minimum.height + shell.theme.dock.tab_height + 2. * BORDER,
-    );
+    let minimum = smallest(shell, key);
+    let size = shell.grip;
     // Which way each edge pulls: -1 for the left or top one, 1 for the right
     // or bottom one, 0 for neither.
     let grip = |x: i8, y: i8, cursor: MouseCursor| -> Widget {
@@ -256,9 +264,9 @@ pub(super) fn grips<K: Clone + Eq + Hash + 'static>(
         });
         let handle = resize(MouseRegion::new(SizedBox::expand()).cursor(cursor).into());
         let along = |pull: i8, origin: f32, extent: f32| match pull {
-            -1 => (origin - GRIP / 2., GRIP),
-            1 => (origin + extent - GRIP / 2., GRIP),
-            _ => (origin + GRIP, (extent - 2. * GRIP).max(0.)),
+            -1 => (origin - size / 2., size),
+            1 => (origin + extent - size / 2., size),
+            _ => (origin + size, (extent - 2. * size).max(0.)),
         };
         let (left, width) = along(x, rect.origin.x, rect.size.width);
         let (top, height) = along(y, rect.origin.y, rect.size.height);
@@ -276,6 +284,15 @@ pub(super) fn grips<K: Clone + Eq + Hash + 'static>(
         grip(1, 1, MouseCursor::ResizeUpLeftDownRight),
     ]))
     .into()
+}
+
+/// The smallest a panel can get.
+fn smallest<K: Clone + Eq + Hash + 'static>(shell: &Shell<K>, key: &K) -> Size {
+    let content = shell.minimum(key);
+    Size::new(
+        content.width.max(120.),
+        content.height + shell.theme.dock.tab_height + 2. * BORDER,
+    )
 }
 
 fn resized(start: Rect, delta: Offset, pull: (i8, i8), minimum: Size, area: Size) -> Rect {
@@ -319,6 +336,12 @@ fn drag_rect<K: Clone + Eq + Hash + 'static>(
     let (weak, key) = (Rc::downgrade(core), key.clone());
     move |child| {
         let (grabbed, grab) = (weak.clone(), key.clone());
+        let ended = weak.clone();
+        let settle = move || {
+            if let Some(core) = ended.upgrade() {
+                core.settle();
+            }
+        };
         GestureDetector::new(child)
             .behavior(HitTestBehavior::Opaque)
             .exclude_from_semantics(true)
@@ -328,6 +351,7 @@ fn drag_rect<K: Clone + Eq + Hash + 'static>(
                     core.pane_state(&grab).grabbed.set(start);
                 }
             })
+            .on_pan_end(move |_| settle())
             .on_pan_update(move |details| {
                 let Some(core) = weak.upgrade() else { return };
                 if let Some((start, from)) = core.pane_state(&key).grabbed.get() {

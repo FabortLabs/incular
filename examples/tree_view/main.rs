@@ -93,7 +93,8 @@ fn main() {
             asked.set(Some(*key));
         });
     let listing = OnceCell::new();
-    let shelf = TreeController::new([folder(100, "Shelf", [])]).selection_mode(TreeSelection::Multiple);
+    let shelf =
+        TreeController::new([folder(100, "Shelf", [])]).selection_mode(TreeSelection::Multiple);
     let group = TreeDragGroup::new();
     let last = Signal::new(String::from("Nothing yet"));
 

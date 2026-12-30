@@ -61,7 +61,7 @@ time.
 | `dock(pane, zone)` | Opens a pane at a [`DropZone`](/docs/api/design/dock) or moves it there |
 | `float(pane)` / `dock_back(&pane)` | Tears a pane off, and returns it to its old place |
 | `layout()` / `set_layout(layout)` / `reset()` | Reads, replaces, or restores the first layout. A widget that reads it rebuilds with it. |
-| `on_change(callback)` | Runs after each change until the subscription drops |
+| `on_change(callback)` | Runs after each change until the subscription drops. A drag that resizes counts once, at its end. |
 
 | `DropZone` | Place |
 | --- | --- |
@@ -115,6 +115,10 @@ A name comes from the pane's `Display`. Panes that the closure does not know
 are left out. Text that is no layout gives a `DockLayoutParseError` with its
 position.
 
+Save in `on_change`, and once more when the application ends: moving a
+torn-off window is not a change, but `layout()` always tells where the windows
+are, or were when they closed.
+
 ## Torn-off panes by system
 
 | System | A torn-off pane | Back by |
@@ -135,16 +139,18 @@ position.
 | Ctrl+Shift+Page Up, Ctrl+Shift+Page Down | A tab | Moves it within its group |
 | Ctrl+Shift+arrow | A tab | Moves it to the group on that side, or splits there |
 | Ctrl+Shift+Enter | A tab | Tears it off, or docks it again |
-| Arrows | A floating panel's tab | Moves the panel |
+| Arrows, Shift+arrows | A floating panel's tab | Moves or resizes the panel |
 | Arrows, Home, End, Enter | A divider | Moves it, as far as it goes, or evens out its two sides |
 | Escape | While dragging | Cancels |
 
 A double click on a divider also evens it out, and a middle click closes a
 tab. A finger scrolls the tabs, and drags one after a long press. Screen
 readers get a tab list, tabs, tab panels, and dividers as adjustable sliders.
+Tabs run left to right in right-to-left layouts too.
 
 `ControlTheme::dock` ([`DockTheme`](/docs/api/design/theme)) sets the tab
-height and padding, the divider and the minimum sizes.
+height and padding, the divider, the minimum sizes and `panel_grip`, the width
+of the edges that resize a panel. On Android and iOS that is at least 24 px.
 
 Related: [`WindowRegistry`](/docs/api/application/window). The `dock` example
 is a small editor built this way.

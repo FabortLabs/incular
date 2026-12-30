@@ -79,6 +79,7 @@ pub(super) fn build<K: Clone + Eq + Hash + 'static>(
                 .map(to);
             if let Some(extents) = extents {
                 core.resize_split(&split, &extents);
+                core.settle();
             }
         }
     };
@@ -144,9 +145,13 @@ pub(super) fn build<K: Clone + Eq + Hash + 'static>(
             }
         };
         let finish = {
-            let (state, setter) = (state.clone(), setter.clone());
+            let (state, setter, weak) = (state.clone(), setter.clone(), weak.clone());
             move || {
-                state.drag.take();
+                if state.drag.take().is_some()
+                    && let Some(core) = weak.upgrade()
+                {
+                    core.settle();
+                }
                 setter.set_state(|| {});
             }
         };

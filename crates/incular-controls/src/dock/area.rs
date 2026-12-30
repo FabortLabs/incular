@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, hash::Hash, rc::Rc};
 
-use incular_config::StackFit;
+use incular_config::{StackFit, TargetPlatform};
 use incular_core::input::{Code, KeyboardEvent, Modifiers};
 use incular_core::{Rect, Size};
 use incular_semantics::Role;
@@ -165,6 +165,8 @@ pub(super) struct Shell<K> {
     pub theme: Rc<ControlTheme>,
     pub float: FloatMode,
     pub direction: incular_config::TextDirection,
+    /// The width of the edges that resize a panel.
+    pub grip: f32,
     build: BuildPane<K>,
     wrap_window: Option<WrapWindow>,
     empty: Option<Widget>,
@@ -208,12 +210,16 @@ impl<K: Clone + Eq + Hash + 'static> From<DockArea<K>> for Widget {
     fn from(area: DockArea<K>) -> Self {
         let core = area.controller.0.clone();
         let mounted = Rc::downgrade(&core);
-        Widget::from(Builder::new(move |context| build(&core, &area, context)))
+        let id = core.id;
+        let shown = Widget::from(Builder::new(move |context| build(&core, &area, context)))
             .observe_retained_mount(move |present| {
-                if !present && let Some(core) = mounted.upgrade() {
-                    core.floats.close_all();
+                if let Some(core) = mounted.upgrade() {
+                    core.mounted(present);
                 }
             })
+            .with_key(id);
+        // Another controller is another area, with content of its own.
+        Builder::new(move |_| shown.clone()).into()
     }
 }
 
@@ -233,9 +239,15 @@ fn build<K: Clone + Eq + Hash + 'static>(
         })
         .collect();
     let shell = Rc::new(Shell {
-        theme,
         float: area.float,
         direction: incular_widgets::Directionality::maybe_of(context).unwrap_or_default(),
+        grip: match context.depend_on::<TargetPlatform>().unwrap_or_default() {
+            TargetPlatform::Android | TargetPlatform::Ios => {
+                theme.dock.panel_grip.max(floating::TOUCH_GRIP)
+            }
+            _ => theme.dock.panel_grip,
+        },
+        theme,
         build: area.pane.clone(),
         wrap_window: area.wrap_window.clone(),
         empty: area.empty.clone(),
@@ -245,8 +257,8 @@ fn build<K: Clone + Eq + Hash + 'static>(
     core.floats
         .sync(core, &shell, WindowRegistry::maybe_of(context), context);
 
-    let watched = Rc::downgrade(core);
-    let core = core.clone();
+    let frame = core.probe_frame.clone();
+    let (core, root) = (core.clone(), core.clone());
     let body = defaults(
         &shell.theme.clone(),
         LayoutBuilder::new(move |_, constraints| {
@@ -254,16 +266,7 @@ fn build<K: Clone + Eq + Hash + 'static>(
             arrange(&core, &shell, constraints.biggest())
         }),
     );
-    // Any pointer over the area tells where the area is in its window.
-    let locate = move |event: incular_widgets::RawPointerEvent| {
-        if let Some(core) = watched.upgrade() {
-            core.origin.set(event.position - event.local_position);
-        }
-    };
-    Listener::new(body)
-        .on_pointer_hover(locate.clone())
-        .on_pointer_down(locate)
-        .into()
+    Widget::frame_ticker(frame, drag::root(&root, body))
 }
 
 /// What text and icons look like in every pane, in the area and in windows.
@@ -340,7 +343,7 @@ fn arrange<K: Clone + Eq + Hash + 'static>(
         ));
     }
     for entry in floating {
-        if core.floats.is_window(&entry.pane) {
+        if !core.floats.is_in_page(&entry.pane) {
             continue;
         }
         let rect = floating::fit(entry.rect, size, &shell.theme);
@@ -415,7 +418,14 @@ fn content<K: Clone + Eq + Hash + 'static>(
         ExcludeFocus::new(keys).excluding(!showing),
     ))
     .offstage(!showing);
-    Widget::from(Positioned::from_rect(rect, hidden)).with_key(core.pane_state(key).id)
+    // A press anywhere in a panel brings it to the front, whatever takes it.
+    let (weak, name) = (Rc::downgrade(core), key.clone());
+    let pressed = Listener::new(hidden).on_pointer_down(move |_| {
+        if floating && let Some(core) = weak.upgrade() {
+            core.activate(&name);
+        }
+    });
+    Widget::from(Positioned::from_rect(rect, pressed)).with_key(core.pane_state(key).id)
 }
 
 /// Keys that work wherever the focus is inside a docked pane.

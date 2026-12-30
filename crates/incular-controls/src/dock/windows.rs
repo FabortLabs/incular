@@ -17,7 +17,7 @@ use incular_widgets::{
 use super::{
     area::{FloatMode, Shell, defaults},
     controller::Core,
-    floating,
+    drag, floating,
     layout::DockLayout,
 };
 use crate::ControlThemeScope;
@@ -34,6 +34,9 @@ enum Float {
     Window(WindowController, Rc<OpenedWindow>),
     /// The system has no window for it, so the area shows it.
     InPage,
+    /// It waits until the area knows its own place, from which the window's
+    /// place counts.
+    Waiting,
 }
 
 /// Tells one window of a pane from the next, since a closed one says that it
@@ -56,8 +59,16 @@ impl<K> Default for Floats<K> {
 }
 
 impl<K: Clone + Eq + Hash + 'static> Floats<K> {
-    pub fn is_window(&self, pane: &K) -> bool {
-        matches!(self.shown.borrow().get(pane), Some(Float::Window(..)))
+    pub fn is_in_page(&self, pane: &K) -> bool {
+        matches!(self.shown.borrow().get(pane), Some(Float::InPage))
+    }
+
+    /// Whether a pane still shows in this window and not in a later one.
+    fn is_opened(&self, pane: &K, opened: &Weak<OpenedWindow>) -> bool {
+        matches!(
+            self.shown.borrow().get(pane),
+            Some(Float::Window(_, now)) if Weak::as_ptr(opened) == Rc::as_ptr(now)
+        )
     }
 
     pub fn activate_window(&self, pane: &K) {
@@ -68,7 +79,8 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
 
     /// Where the windows are now, in the coordinates of an area at `area` in
     /// its window. One whose place the system does not tell is left out.
-    pub fn window_rects(&self, area: Offset) -> Vec<(K, Rect)> {
+    pub fn window_rects(&self, area: Option<Offset>) -> Vec<(K, Rect)> {
+        let Some(area) = area else { return Vec::new() };
         let shown = self.shown.borrow();
         shown
             .iter()
@@ -143,6 +155,10 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
         let place = registry
             .filter(|_| HAS_WINDOWS && shell.float == FloatMode::Windows)
             .zip(WindowController::maybe_of(context).map(|window| window.id()));
+        let origin = core.probe.origin.get();
+        if place.is_some() && origin.is_none() {
+            core.probe.found.track();
+        }
         for entry in floating {
             let title = shell.pane(&entry.pane).map(|pane| pane.title);
             if let Some(Float::Window(window, _)) = self.shown.borrow().get(&entry.pane) {
@@ -152,12 +168,16 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
                 }
                 continue;
             }
+            if place.is_some() && origin.is_none() {
+                self.shown.borrow_mut().insert(entry.pane, Float::Waiting);
+                continue;
+            }
             let window = place.as_ref().and_then(|(registry, parent)| {
                 let title = title.as_deref().unwrap_or_default();
                 let mut options =
                     WindowOptions::satellite(title, *parent, WindowPositioner::default())
                         .with_placement(WindowPlacement::at_point(
-                            entry.rect.origin + core.origin.get(),
+                            entry.rect.origin + origin.unwrap_or_default(),
                         ));
                 options.initial_logical_size = entry.rect.size;
                 options.background_color = shell.theme.colors.surface;
@@ -206,26 +226,29 @@ fn delegate<K: Clone + Eq + Hash + 'static>(
 ) -> WindowDelegate {
     let (weak, pane) = (Rc::downgrade(core), pane.clone());
     let opened = Rc::downgrade(opened);
-    WindowDelegate::new().on_destroyed(move || {
-        let Some(core) = weak.upgrade() else { return };
-        // The area forgets a window before it closes it, so this one was
-        // closed by its user or went with its parent. With the parent the
-        // area goes too, and the layout keeps the pane floating.
-        let known = {
-            let mut shown = core.floats.shown.borrow_mut();
-            let known = matches!(
-                shown.get(&pane),
-                Some(Float::Window(_, now)) if Weak::as_ptr(&opened) == Rc::as_ptr(now)
-            );
-            if known {
-                shown.remove(&pane);
-            }
-            known
-        };
-        if known && parent.is_open() {
-            core.dock_back(&pane);
+    let (closing, name, window) = (weak.clone(), pane.clone(), opened.clone());
+    let closing = move || {
+        if let Some(core) = closing.upgrade()
+            && core.floats.is_opened(&name, &window)
+        {
+            core.remember_windows();
         }
-    })
+    };
+    WindowDelegate::new()
+        .on_closing(closing)
+        .on_destroyed(move || {
+            let Some(core) = weak.upgrade() else { return };
+            // The area forgets a window before it closes it, so this one was
+            // closed by its user or went with its parent. With the parent the
+            // area goes too, and the layout keeps the pane floating.
+            let known = core.floats.is_opened(&pane, &opened);
+            if known {
+                core.floats.shown.borrow_mut().remove(&pane);
+            }
+            if known && parent.is_open() {
+                core.dock_back(&pane);
+            }
+        })
 }
 
 fn content<K: Clone + Eq + Hash + 'static>(core: &Rc<Core<K>>, pane: &K) -> Widget {
@@ -235,19 +258,17 @@ fn content<K: Clone + Eq + Hash + 'static>(core: &Rc<Core<K>>, pane: &K) -> Widg
             return incular_widgets::SizedBox::shrink().into();
         };
         core.floats.described.track();
-        let shell = core
-            .shell
-            .borrow()
-            .clone()
-            .expect("the area opened this window");
+        // The window closes once the area is gone.
+        let Some(shell) = core.shell.borrow().clone() else {
+            return incular_widgets::SizedBox::shrink().into();
+        };
         let theme = shell.theme.clone();
         let described = shell.describe(&pane);
         let this = WindowController::maybe_of(context);
         let area = Rc::downgrade(&core);
-        // The tab is in the window's corner.
         let origin = move || {
             let offset = this.as_ref()?.client_offset_from_parent()?;
-            Some(offset - area.upgrade()?.origin.get())
+            Some(offset - area.upgrade()?.probe.origin.get()?)
         };
         let header = Container::with_child(floating::header(&core, &shell, &pane, true, origin))
             .height(theme.dock.tab_height)
@@ -265,7 +286,8 @@ fn content<K: Clone + Eq + Hash + 'static>(core: &Rc<Core<K>>, pane: &K) -> Widg
             .cross_axis_alignment(incular_config::CrossAxisAlignment::Stretch);
         let styled = defaults(&theme, column);
         let themed = ControlThemeScope::new((*theme).clone(), styled);
-        Directionality::new(shell.direction, shell.wrap(themed.into())).into()
+        let content = Directionality::new(shell.direction, shell.wrap(themed.into()));
+        drag::root(&core, content)
     })
     .into()
 }

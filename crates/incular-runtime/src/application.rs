@@ -3588,6 +3588,19 @@ impl Application {
         self.fail_simulation_window(window_id);
         self.fail_native_requests_for_window(window_id, PlatformOperationError::stale_resource());
         self.fail_file_dialog_requests_for_window(window_id, FileDialogError::ParentClosed);
+        let slot = self
+            .registry
+            .borrow()
+            .shared(window_id)
+            .map(|shared| shared.delegate.clone());
+        if let Some(slot) = slot {
+            let mut delegate = slot.take();
+            let closing = delegate.take_closing();
+            slot.replace(delegate);
+            if let Some(closing) = closing {
+                closing();
+            }
+        }
         let record = self.registry.borrow_mut().close(window_id);
         let Some(mut record) = record else {
             self.registry.borrow_mut().stale_window_commands += 1;

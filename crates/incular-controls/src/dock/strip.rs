@@ -6,7 +6,9 @@ use std::{
     rc::Rc,
 };
 
-use incular_config::{Constraints, CrossAxisAlignment, EdgeInsets, MainAxisSize, StackFit};
+use incular_config::{
+    Constraints, CrossAxisAlignment, EdgeInsets, MainAxisSize, StackFit, TextDirection,
+};
 use incular_core::{Color, Offset, Size};
 use incular_rendering::Stroke;
 use incular_semantics::Role;
@@ -158,7 +160,7 @@ pub(super) fn build<K: Clone + Eq + Hash + 'static>(
     let state = core.strip(&group.path);
     let mut tabs = Vec::with_capacity(group.panes.len());
     for (index, key) in group.panes.iter().enumerate() {
-        tabs.push(tab(core, shell, group, &state, key, index));
+        tabs.push(tab(core, shell, group, key, index));
     }
     let (layout_state, active) = (state.clone(), group.active);
     let active_id = core.pane_state(group.active_pane()).id;
@@ -205,9 +207,13 @@ pub(super) fn build<K: Clone + Eq + Hash + 'static>(
             },
         ));
     }
-    let strip =
-        Container::with_child(Row::new(row).cross_axis_alignment(CrossAxisAlignment::Stretch))
-            .color(shell.theme.colors.surface_variant);
+    let strip = Container::with_child(
+        // Tabs run from left to right in every language, like the splits.
+        Row::new(row)
+            .text_direction(TextDirection::Ltr)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch),
+    )
+    .color(shell.theme.colors.surface_variant);
     Semantics::new(strip)
         .role(Role::TabList)
         .container(true)
@@ -219,7 +225,6 @@ fn tab<K: Clone + Eq + Hash + 'static>(
     core: &Rc<Core<K>>,
     shell: &Rc<Shell<K>>,
     group: &GroupBox<K>,
-    strip: &Rc<StripState>,
     key: &K,
     index: usize,
 ) -> Widget {
@@ -247,25 +252,15 @@ fn tab<K: Clone + Eq + Hash + 'static>(
         }
     };
 
-    // Where the tab is in the area, so that its own coordinates tell the
-    // area's.
-    let origin = {
-        let (strip, group) = (strip.clone(), group.strip.origin);
-        move || {
-            let start = index
-                .checked_sub(1)
-                .and_then(|before| strip.ends.borrow().get(before).copied())
-                .unwrap_or(0.);
-            Some(group + Offset::new(start - strip.scroll.get(), 0.))
-        }
-    };
+    let area = Rc::downgrade(core);
+    let window = move || Some(Offset::ZERO - area.upgrade()?.probe.origin.get()?);
     let look = focusable_face(&shell.theme, &pane, active, &state, close.clone());
     let handle = DragHandle {
         core: Rc::downgrade(core),
         key: key.clone(),
         can_float,
     };
-    let mut taps = GestureDetector::new(draggable(look, handle, origin))
+    let mut taps = GestureDetector::new(draggable(look, handle, window))
         .behavior(HitTestBehavior::Opaque)
         .exclude_from_semantics(true)
         .on_tap(select.clone());
@@ -305,70 +300,29 @@ pub(super) struct DragHandle<K> {
     pub can_float: bool,
 }
 
-/// Lets a tab be dragged. `origin` tells the tab's place in the area when the
-/// drag starts, or `None` if that is not known.
+/// Lets a tab start a drag, which the root of its window then follows.
+/// `window` tells where the corner of that window is in the area, or `None`
+/// if that is not known.
 pub(super) fn draggable<K: Clone + Eq + Hash + 'static>(
     child: impl Into<Widget>,
     handle: DragHandle<K>,
-    origin: impl Fn() -> Option<Offset> + 'static,
+    window: impl Fn() -> Option<Offset> + 'static,
 ) -> Widget {
-    let origin = Rc::new(origin);
-    let begin = {
-        let handle = handle.clone();
-        move |global: Offset, local: Offset| {
-            if let (Some(core), Some(origin)) = (handle.core.upgrade(), origin()) {
-                let from = drag::Start {
-                    global,
-                    at: origin + local,
-                };
-                drag::begin(&core, &handle.key, from, handle.can_float);
-            }
+    let begin = Rc::new(move |global: Offset| {
+        if let (Some(core), Some(window)) = (handle.core.upgrade(), window()) {
+            let from = drag::Start { global, window };
+            drag::begin(&core, &handle.key, from, handle.can_float);
         }
-    };
-    let follow = {
-        let handle = handle.clone();
-        move |global: Offset| {
-            if let Some(core) = handle.core.upgrade() {
-                drag::follow(&core, global);
-            }
-        }
-    };
-    let finish = {
-        let handle = handle.clone();
-        move || {
-            if let Some(core) = handle.core.upgrade() {
-                drag::finish(&core);
-            }
-        }
-    };
-    let cancel = move || {
-        if let Some(core) = handle.core.upgrade() {
-            drag::cancel(&core);
-        }
-    };
+    });
+    let press = begin.clone();
     let mouse = GestureDetector::new(child)
         .supported_devices(PRECISE)
         .exclude_from_semantics(true)
-        .on_pan_start({
-            let begin = begin.clone();
-            move |details| begin(details.global_position, details.local_position)
-        })
-        .on_pan_update({
-            let follow = follow.clone();
-            move |details| follow(details.global_position)
-        })
-        .on_pan_end({
-            let finish = finish.clone();
-            move |_| finish()
-        })
-        .on_pan_cancel(cancel.clone());
+        .on_pan_start(move |details| begin(details.global_position));
     GestureDetector::new(mouse)
         .supported_devices([PointerDeviceKind::Touch])
         .exclude_from_semantics(true)
-        .on_long_press_start(move |details| begin(details.global_position, details.local_position))
-        .on_long_press_move_update(move |details| follow(details.global_position))
-        .on_long_press_end(move |_| finish())
-        .on_long_press_cancel(cancel)
+        .on_long_press_start(move |details| press(details.global_position))
         .into()
 }
 
