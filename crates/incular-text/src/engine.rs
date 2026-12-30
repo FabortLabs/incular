@@ -1105,11 +1105,40 @@ struct ApplicationFont {
 // Fonts every engine on this thread registers, in registration order.
 thread_local! {
     static APPLICATION_FONTS: std::cell::RefCell<Vec<ApplicationFont>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+        std::cell::RefCell::new(fonts_of_the_app());
     static SYSTEM_FONT_REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     // The platform fonts of the revision kept beside them.
     static SYSTEM_FONTS: std::cell::RefCell<Option<(u64, SystemFonts)>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// The fonts in the app's `Incular.toml`, which every thread's engines start
+/// with. A page loads them after this list may have been used, so its host
+/// calls [`register_app_fonts`] instead.
+fn fonts_of_the_app() -> Vec<ApplicationFont> {
+    if cfg!(target_arch = "wasm32") {
+        Vec::new()
+    } else {
+        app_fonts()
+    }
+}
+
+/// Shares the bytes, which may be a file mapping.
+fn app_fonts() -> Vec<ApplicationFont> {
+    incular_assets::app_fonts()
+        .iter()
+        .map(|font| ApplicationFont {
+            blob: parley::fontique::Blob::new(Arc::new(font.bytes.clone())),
+            alias: Some(font.family.clone()),
+        })
+        .collect()
+}
+
+/// Registers the fonts in the app's `Incular.toml` on the current UI thread.
+/// Only a browser host calls this, once it has loaded them: elsewhere engines
+/// have them from the start.
+pub fn register_app_fonts() {
+    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().extend(app_fonts()));
 }
 
 /// The platform's fonts, or the thread that is looking for them.

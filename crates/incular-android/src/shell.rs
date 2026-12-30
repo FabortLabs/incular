@@ -44,6 +44,7 @@ use crate::{
 
 mod accessibility;
 mod feedback;
+mod files;
 mod java;
 #[cfg(feature = "media")]
 mod media;
@@ -437,6 +438,8 @@ extern "system" fn native_create(
         // SAFETY: JNI passes a valid env and a local `Context` reference;
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
+        // SAFETY: as above.
+        unsafe { files::install(env, context) };
     });
     let reattached = SHELL.with(|shell| {
         let mut shell = shell.borrow_mut();

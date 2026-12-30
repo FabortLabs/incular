@@ -156,6 +156,7 @@ ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "f
 url = "2.5"
 percent-encoding = "2.3"
 fontdue = "0.9"
+memmap2 = "0.9"
 ab_glyph_rasterizer = "0.1.10"
 skrifa = "0.44"
 palette = "0.7.6"
