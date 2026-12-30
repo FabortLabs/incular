@@ -3076,16 +3076,21 @@ dependencies = [
 name = "incular-screen-capture"
 version = "0.1.6"
 dependencies = [
+ "ashpd",
+ "futures-core",
  "image",
  "incular-image",
  "incular-platform",
  "incular-video",
  "js-sys",
+ "libc",
+ "libloading",
  "tokio",
  "tracing",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "x11rb",
 ]
 
 [[package]]
@@ -3262,6 +3267,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.52.0",
  "winit",
+ "x11rb",
 ]
 
 [[package]]
@@ -3337,6 +3343,7 @@ dependencies = [
  "incular-wgpu",
  "incular-widgets",
  "js-sys",
+ "libc",
  "ndk",
  "objc2-core-foundation",
  "objc2-core-video",

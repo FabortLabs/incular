@@ -10,7 +10,7 @@ use pollster::block_on;
 use std::{thread, time::Duration};
 
 /// Screenshots are read in the background, where there is no application here.
-fn run_background_work() {
+pub(super) fn run_background_work() {
     install_background(|work| {
         thread::spawn(|| match work {
             BackgroundWork::Future(future) => block_on(future),
