@@ -41,6 +41,11 @@ pub use incular_widgets::widget_previews;
 #[doc(inline)]
 pub use incular_platform::{device, permissions};
 
+/// The device's cameras: a preview, photos, and frames to look at.
+#[cfg(feature = "camera")]
+#[doc(inline)]
+pub use incular_camera as camera;
+
 /// Video frames, on the GPU or in memory, and the widget that shows them.
 #[cfg(feature = "video")]
 #[doc(inline)]

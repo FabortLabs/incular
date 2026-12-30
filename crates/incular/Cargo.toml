@@ -102,6 +102,10 @@ platform-verifier = ["incular-android?/platform-verifier"]
 media = ["incular-android?/media", "incular-ios?/media", "incular-linux?/media", "incular-macos?/media", "incular-web?/media", "incular-windows?/media"]
 # Shows video frames that an app makes itself (`incular::video`).
 video = ["dep:incular-video"]
+# The device's cameras (`incular::camera`), whose frames `video` shows. Android
+# wants the permission in the manifest for it, and iOS and macOS a reason in
+# `Info.plist`; `[permissions]` in Incular.toml writes both.
+camera = ["video", "permission-camera", "dep:incular-camera"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
@@ -127,6 +131,7 @@ incular-layout = { workspace = true }
 incular-navigation = { workspace = true }
 incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
+incular-camera = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
 incular-text = { workspace = true }

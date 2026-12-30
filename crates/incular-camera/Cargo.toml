@@ -1,0 +1,84 @@
+[package]
+name = "incular-camera"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Camera preview, photos and frames for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-camera"
+keywords = ["camera", "photo", "ui", "incular"]
+categories = ["gui", "multimedia::video"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "android/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+image = { workspace = true, features = ["jpeg"] }
+incular-platform = { workspace = true }
+incular-video = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+# Its macros need the crate itself, not only `incular_android::native::jni`.
+jni = { workspace = true }
+ndk = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+block2 = { workspace = true }
+dispatch2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-av-foundation = { workspace = true, features = [
+    "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCapturePhotoOutput",
+    "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoDataOutput", "AVGeometry",
+    "AVVideoSettings", "block2", "dispatch2", "objc2-core-foundation",
+] }
+objc2-core-media = { workspace = true, features = ["CMFormatDescription", "CMSampleBuffer", "objc2-core-video"] }
+objc2-core-video = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSValue"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+incular-ios = { workspace = true }
+objc2-ui-kit = { workspace = true, features = ["UIOrientation", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+tracing = { workspace = true }
+zune-jpeg = "0.5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tracing = { workspace = true }
+windows = { workspace = true, features = ["Devices_Enumeration", "Foundation_Collections", "Win32_Media_MediaFoundation"] }
+windows-future = "0.3"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+tracing = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Blob", "CanvasRenderingContext2d", "Document", "DomException", "Element", "EventTarget",
+    "HtmlCanvasElement", "HtmlVideoElement", "MediaDeviceInfo", "MediaDeviceKind", "MediaDevices",
+    "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaStreamTrackState",
+    "MediaTrackSettings", "Navigator", "Window",
+] }
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]
+
+# The Kotlin half, which `cargo incular` compiles into Android apps.
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]
