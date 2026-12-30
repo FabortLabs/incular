@@ -39,7 +39,7 @@ screen.show(VideoFrame::from_rgb(RgbLayout::Rgba, size, vec![255; 8])?);
 | Android: an `ImageReader`'s surface | `FrameReader::yuv`, `FrameReader::rgb` | None with Vulkan, else one | Yes |
 | iOS, macOS: a `CVPixelBuffer` | `from_pixel_buffer` | None, but one in a simulator | Yes |
 | Linux: a dma-buf | `from_dma_buf` | None | No |
-| Windows: a shared Direct3D texture | `from_shared_texture` | None | No |
+| Windows: a shared Direct3D texture | `from_shared_texture` | None with Direct3D on the same GPU, else two | Yes, copied by the GPU first |
 | Web: a video element or a WebCodecs `VideoFrame` | `from_video_element`, `from_browser_frame` | One, by the GPU | Yes, by way of a canvas |
 
 `from_planes` takes an object that owns the memory, such as a mapped buffer of a

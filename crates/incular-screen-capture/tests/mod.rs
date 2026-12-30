@@ -5,3 +5,6 @@
 
 #[path = "screen_capture.rs"]
 mod screen_capture;
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod windows;
