@@ -56,7 +56,7 @@ jobs:
       - &desktop-deps
         name: Linux native dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers
       - name: Install Rust
         run: rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt --component clippy
       - name: Select Rust
@@ -81,7 +81,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.rust == 'stable'
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
+          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material,audio,biometrics,bluetooth,camera,codec,screen-capture,updater,pdf,printing,secrets -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
       - name: Lint the iOS device target
         # The simulator bundles of every example are built (and run) by the
@@ -90,7 +90,7 @@ jobs:
         if: runner.os == 'macOS' && matrix.rust == 'stable'
         run: |
           rustup target add aarch64-apple-ios
-          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
+          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material,audio,biometrics,bluetooth,camera,codec,screen-capture,updater,pdf,printing,secrets -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
       - name: Test incular-cli
         # The tool's tests are plain functions over its config and generated
@@ -99,6 +99,18 @@ jobs:
         # every example through the tool.
         if: matrix.rust == 'stable'
         run: cargo test -p incular-cli --locked
+      - name: Compare pictures
+        # The same pictures on every system: WARP on Windows, lavapipe on
+        # Linux and the GPU on macOS.
+        if: matrix.rust == 'stable'
+        run: cargo run -p incular-cli --locked -- incular test -p incular-testing --locked
+      - name: Upload pictures that changed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-${{ runner.os }}
+          path: target/incular/pictures
+          if-no-files-found: ignore
       - name: Build documentation
         if: matrix.rust == 'stable'
         env:
@@ -115,6 +127,8 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_TERM_COLOR: never
       NEXTEST_TEST_THREADS: 4
+      # Without it a test that finds no GPU skips and counts as passed.
+      INCULAR_WGPU_REQUIRE_GPU: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,11 +138,15 @@ jobs:
         with:
           python-version: '3.12'
       - name: Linux native dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb
       # Exports ordinary memory as a dma-buf for the external texture tests,
       # which skip that part without it.
       - name: Let tests make dma-bufs
         run: sudo modprobe udmabuf && sudo chmod a+rw /dev/udmabuf || echo "no udmabuf driver"
+      # A webcam that the kernel makes up, for the camera's test, which skips
+      # without one.
+      - name: Let tests film
+        run: sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vivid && sudo chmod a+rw /dev/video* || echo "no camera driver"
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -153,6 +171,9 @@ jobs:
         env:
           TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/check_linux_tests.py
+      # Without a display, this test skips in the suite.
+      - name: Capture a real screen
+        run: xvfb-run -a -s "-screen 0 1280x720x24" cargo test-all --locked --features incular-tests/vulkan -E 'test(/^incular_screen_capture::x11/)'
 
   android:
     name: Android APKs (arm64-v8a)

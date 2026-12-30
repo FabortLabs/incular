@@ -90,7 +90,10 @@ fn native_filter(
 ) -> Result<FileFilter, FileDialogError> {
     let mut native = FileFilter::new(filter.label().unwrap_or_else(|| filter.id().as_str()));
     for extension in filter.extensions_list() {
-        native = native.glob(&format!("*.{}", extension.as_str()));
+        // Globs are case sensitive, and cameras write `.JPG`.
+        native = native
+            .glob(&format!("*.{}", extension.as_str()))
+            .glob(&format!("*.{}", extension.as_str().to_ascii_uppercase()));
     }
     for content_type in filter.content_types_list() {
         match content_type.kind() {

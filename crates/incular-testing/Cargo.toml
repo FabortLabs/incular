@@ -1,0 +1,62 @@
+[package]
+name = "incular-testing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Headless application tests and picture tests for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-testing"
+keywords = ["gui", "ui", "testing", "incular"]
+categories = ["gui", "development-tools::testing"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+# Pictures must match on every system, so CI runs this file by itself on
+# Windows and macOS too, where the workspace test binary does not run.
+[[test]]
+name = "pictures"
+path = "tests/pictures.rs"
+
+[dependencies]
+incular-assets = { workspace = true, features = ["inter"] }
+incular-config = { workspace = true }
+incular-core = { workspace = true }
+incular-platform = { workspace = true }
+incular-runtime = { workspace = true }
+incular-text = { workspace = true }
+incular-wgpu = { workspace = true }
+incular-widgets = { workspace = true }
+png = "0.18.1"
+pollster = { workspace = true }
+
+[dev-dependencies]
+incular-controls = { workspace = true }
+incular-material = { workspace = true }
+incular-rendering = { workspace = true }
+
+# The renderer that apps get from the facade's `desktop` on each system.
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+incular-wgpu = { workspace = true, features = ["d3d11"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+incular-wgpu = { workspace = true, features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+incular-wgpu = { workspace = true, features = ["vulkan"] }
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = []

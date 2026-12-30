@@ -4,6 +4,7 @@
 macro_rules! widget_from_kind {
     ($widget:ident => $kind:ident { $($field:ident),+ $(,)? }) => {
         impl From<$widget> for Widget {
+            #[cfg_attr(debug_assertions, track_caller)]
             fn from(value: $widget) -> Self {
                 Widget::from_kind(WidgetKind::$kind {
                     $($field: value.$field,)+

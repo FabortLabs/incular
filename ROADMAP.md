@@ -20,11 +20,12 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
 - Automate API compatibility comparisons once a published baseline exists.
 - Complete Android/iOS host lifecycle, input and rendering integration
   ([mobile spec](system-design/MOBILE.md), phases 0–4).
-- Draw YUV video and camera frames without a copy. External textures take only
-  8-bit RGBA and BGRA, so a producer has to convert; Android's video player
-  does it with a GL pass per frame, and GStreamer on Linux on the CPU.
+- Device APIs for all six systems, such as camera, Bluetooth, notifications and
+  links ([design and order](system-design/DEVICE_APIS.md)).
+- Play video through YUV textures, which external textures now draw: Android's
+  player still converts with a GL pass per frame, and GStreamer on Linux on the
+  CPU. Map HDR video to the brightness of the screen.
 - Video: captions, and HTTP headers for plain files on Windows.
-- Audio: recording, and samples made while they play.
 - `cargo incular`: sign and package iOS apps for devices and the App Store, and
   an app icon in `Incular.toml` (Android takes one from `platform/android`).
 - Present mobile and popup windows on the compositor thread too

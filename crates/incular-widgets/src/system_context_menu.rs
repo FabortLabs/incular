@@ -87,6 +87,7 @@ thread_local! {
 }
 
 impl From<SystemContextMenu> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(menu: SystemContextMenu) -> Self {
         Widget::mount_scoped_builder(
             |_| MountedSystemContextMenu {

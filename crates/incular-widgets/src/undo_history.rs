@@ -181,6 +181,7 @@ impl<T: Clone + PartialEq + 'static> UndoHistory<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> From<UndoHistory<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(widget: UndoHistory<T>) -> Self {
         let Some(tracked) = widget.tracked else {
             return widget

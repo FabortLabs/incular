@@ -440,6 +440,24 @@ impl DataTransfer {
         Self::single(TransferItem::single(TransferRepresentation::files(paths)))
     }
 
+    /// Formatted text, and what programs without formatting get instead.
+    #[must_use]
+    pub fn html(html: impl Into<String>, plain_text: impl Into<String>) -> Self {
+        Self::single(TransferItem {
+            representations: Arc::new([
+                TransferRepresentation::html(html),
+                TransferRepresentation::plain_text(plain_text),
+            ]),
+        })
+    }
+
+    #[must_use]
+    pub fn image(image: TransferImage) -> Self {
+        Self::single(TransferItem::single(TransferRepresentation::rgba8_image(
+            image,
+        )))
+    }
+
     #[must_use]
     pub fn items(&self) -> &[TransferItem] {
         &self.items
@@ -467,14 +485,47 @@ impl DataTransfer {
     }
 
     pub fn plain_text_value(&self) -> Result<Option<Arc<str>>, TransferDataError> {
-        match self.materialize(&TransferFormat::PlainText)? {
-            Some(TransferData::Text(text)) => Ok(Some(text)),
-            Some(data) => Err(TransferDataError::TypeMismatch {
-                format: TransferFormat::PlainText,
+        self.value(&TransferFormat::PlainText, |data| match data {
+            TransferData::Text(text) => Ok(text),
+            data => Err(data),
+        })
+    }
+
+    pub fn html_value(&self) -> Result<Option<Arc<str>>, TransferDataError> {
+        self.value(&TransferFormat::Html, |data| match data {
+            TransferData::Text(html) => Ok(html),
+            data => Err(data),
+        })
+    }
+
+    pub fn image_value(&self) -> Result<Option<TransferImage>, TransferDataError> {
+        self.value(&TransferFormat::Rgba8Image, |data| match data {
+            TransferData::Rgba8Image(image) => Ok(image),
+            data => Err(data),
+        })
+    }
+
+    pub fn files_value(&self) -> Result<Option<Arc<[PathBuf]>>, TransferDataError> {
+        self.value(&TransferFormat::Files, |data| match data {
+            TransferData::Files(paths) => Ok(paths),
+            data => Err(data),
+        })
+    }
+
+    fn value<T>(
+        &self,
+        format: &TransferFormat,
+        take: impl FnOnce(TransferData) -> Result<T, TransferData>,
+    ) -> Result<Option<T>, TransferDataError> {
+        let Some(data) = self.materialize(format)? else {
+            return Ok(None);
+        };
+        take(data)
+            .map(Some)
+            .map_err(|data| TransferDataError::TypeMismatch {
+                format: format.clone(),
                 data: transfer_data_name(&data),
-            }),
-            None => Ok(None),
-        }
+            })
     }
 
     #[must_use]

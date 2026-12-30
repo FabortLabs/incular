@@ -3,11 +3,20 @@
 #[cfg(target_os = "linux")]
 mod application_shell;
 #[cfg(target_os = "linux")]
+mod clipboard;
+#[cfg(target_os = "linux")]
 mod environment;
+#[cfg(target_os = "linux")]
+mod links;
 #[cfg(all(feature = "media", target_os = "linux"))]
 mod media;
 #[cfg(target_os = "linux")]
+mod notifications;
+#[cfg(target_os = "linux")]
 mod owned_windows;
+
+#[doc(hidden)]
+pub mod power;
 
 pub use incular_desktop::RunError;
 #[doc(hidden)]
@@ -52,6 +61,10 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
         self
     }
 
+    fn install_clipboard(&self) {
+        clipboard::install();
+    }
+
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
         self.environment.preferences()
     }
@@ -67,6 +80,18 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         media::install(dispatcher);
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
+    }
+
+    fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
+        notifications::install(app);
+    }
+
+    fn install_background(&self, id: Option<&str>) {
+        incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 
     fn take_system_environment_change(&self) -> bool {
@@ -236,15 +261,14 @@ impl incular_desktop::DesktopApplicationShellServices for LinuxDesktopPlatformSe
         system: incular_platform::NativeWindowSystem,
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
+        // The shell names the window system here, before it starts the watch.
+        self.environment.set_window_system(system);
         self.application_shell
             .refine_capabilities(system, capabilities);
     }
     fn start_application_shell_watch(
         &self,
         deliver: std::sync::Arc<dyn Fn(incular_runtime::NativeApplicationShellEvent) + Send + Sync>,
-        _complete: std::sync::Arc<
-            dyn Fn(incular_runtime::NativeApplicationShellCompletion) + Send + Sync,
-        >,
     ) {
         self.application_shell.start_watch(deliver);
     }
@@ -253,9 +277,7 @@ impl incular_desktop::DesktopApplicationShellServices for LinuxDesktopPlatformSe
         system: incular_platform::NativeWindowSystem,
         request: incular_runtime::NativeApplicationShellRequest,
         target_window: Option<&winit::window::Window>,
-    ) -> incular_runtime::NativeApplicationShellApplyResult {
-        self.application_shell
-            .apply(system, request, target_window)
-            .into()
+    ) -> Result<(), incular_platform::ApplicationShellError> {
+        self.application_shell.apply(system, request, target_window)
     }
 }

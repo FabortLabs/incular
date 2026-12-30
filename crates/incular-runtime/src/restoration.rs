@@ -31,6 +31,8 @@ mod enumeration;
 mod handoff;
 mod properties;
 mod relocation;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod tab;
 mod text;
 pub use date::{
     RestorableDateTime, RestorableDateTimeN, RestorationDateOutOfRange, RestorationDateTime,
@@ -84,6 +86,22 @@ pub trait RestorationStore: Send + Sync + 'static {
     fn load(&self) -> Result<Option<Vec<u8>>, RestorationStoreError>;
     fn save(&self, bytes: &[u8]) -> Result<(), RestorationStoreError>;
     fn remove(&self) -> Result<(), RestorationStoreError>;
+
+    /// Runs `work`, which loads and then saves, while no other process does
+    /// the same with this store, as far as the store can prevent that. The
+    /// default only runs it.
+    fn exclusively(
+        &self,
+        work: &mut dyn FnMut() -> Result<(), RestorationStoreError>,
+    ) -> Result<(), RestorationStoreError> {
+        work()
+    }
+
+    /// Keeps a copy of stored bytes that nobody could read, before `save`
+    /// replaces them. The default keeps none.
+    fn keep_damaged(&self, _bytes: &[u8]) -> Result<(), RestorationStoreError> {
+        Ok(())
+    }
 
     /// Returns a human-readable location when one exists. In-memory stores
     /// intentionally return `None`.
@@ -181,7 +199,8 @@ impl FileRestorationStore {
     /// system's standard project-directory conventions. `application_id` must
     /// be stable across launches and filesystem-safe: empty, path-separator,
     /// current/parent-directory, NUL, and control-character ids are rejected
-    /// rather than escaping the application data directory.
+    /// rather than escaping the application data directory. So are ids with
+    /// `:`, `*`, `?`, `"`, `<`, `>` or `|`, which Windows allows in no name.
     pub fn for_application(application_id: &str) -> Result<Self, RestorationStoreError> {
         validate_application_id(application_id)?;
         let base = incular_platform::application_data_local_directory(application_id).ok_or_else(
@@ -197,6 +216,39 @@ impl FileRestorationStore {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The path with `suffix` after the file name.
+    fn sibling(&self, suffix: &str) -> PathBuf {
+        let mut path = self.path.clone().into_os_string();
+        path.push(suffix);
+        path.into()
+    }
+
+    /// Locks a file beside the snapshot, as a save replaces the snapshot
+    /// itself. The lock ends with the returned file. `None` if the file
+    /// system has no locks, or if another process keeps it for too long: it
+    /// may be suspended, and that must not keep this one from saving.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn lock(&self) -> Option<File> {
+        const ATTEMPTS: u32 = 50;
+        const PAUSE: Duration = Duration::from_millis(10);
+
+        fs::create_dir_all(self.path.parent()?).ok()?;
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.sibling(".lock"))
+            .ok()?;
+        for _ in 0..ATTEMPTS {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                Err(fs::TryLockError::WouldBlock) => std::thread::sleep(PAUSE),
+                Err(fs::TryLockError::Error(_)) => return None,
+            }
+        }
+        None
     }
 }
 
@@ -245,6 +297,23 @@ impl RestorationStore for FileRestorationStore {
         Ok(())
     }
 
+    /// Holds a lock on a sibling file with `.lock` after its name. It waits
+    /// at most half a second for another process, and then goes on without.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn exclusively(
+        &self,
+        work: &mut dyn FnMut() -> Result<(), RestorationStoreError>,
+    ) -> Result<(), RestorationStoreError> {
+        let _lock = self.lock();
+        work()
+    }
+
+    /// Keeps the latest damaged content in a sibling file with `.damaged`
+    /// after its name.
+    fn keep_damaged(&self, bytes: &[u8]) -> Result<(), RestorationStoreError> {
+        Self::new(self.sibling(".damaged")).save(bytes)
+    }
+
     fn remove(&self) -> Result<(), RestorationStoreError> {
         match fs::remove_file(&self.path) {
             Ok(()) => Ok(()),
@@ -262,6 +331,9 @@ impl RestorationStore for FileRestorationStore {
 /// origin's `localStorage`, under a key derived from the application ID.
 /// `localStorage` replaces a value in one step, so a failed save (for
 /// example a full quota) leaves the previous snapshot in place.
+///
+/// All tabs of the origin share it. [`RestorationConfig::file_backed`] also
+/// keeps a snapshot for each tab.
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone, Debug)]
 pub struct BrowserRestorationStore {
@@ -293,7 +365,7 @@ impl BrowserRestorationStore {
 
 #[cfg(target_arch = "wasm32")]
 fn storage_error(error: wasm_bindgen::JsValue) -> RestorationStoreError {
-    RestorationStoreError::new(format!("localStorage: {error:?}"))
+    RestorationStoreError::new(format!("browser storage: {error:?}"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -313,6 +385,12 @@ impl RestorationStore for BrowserRestorationStore {
             .map_err(storage_error)
     }
 
+    /// Keeps the latest damaged value under the key with `.damaged` after it.
+    fn keep_damaged(&self, bytes: &[u8]) -> Result<(), RestorationStoreError> {
+        let key = format!("{}.damaged", self.key);
+        Self { key }.save(bytes)
+    }
+
     fn remove(&self) -> Result<(), RestorationStoreError> {
         Self::storage()?
             .remove_item(&self.key)
@@ -321,6 +399,35 @@ impl RestorationStore for BrowserRestorationStore {
 
     fn location(&self) -> Option<PathBuf> {
         Some(PathBuf::from(format!("localStorage:{}", self.key)))
+    }
+}
+
+/// Where [`Preferences`](crate::Preferences) of an application are kept: next
+/// to its restoration snapshot, or in `localStorage`.
+pub(crate) fn preferences_store(
+    application_id: &str,
+    name: Option<&str>,
+) -> Result<Arc<dyn RestorationStore>, RestorationStoreError> {
+    validate_application_id(application_id)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let directory = incular_platform::application_data_local_directory(application_id)
+            .ok_or_else(|| {
+                RestorationStoreError::new("this system names no application data directory")
+            })?;
+        let file = name.map_or_else(
+            || "preferences.json".to_owned(),
+            |name| format!("preferences-{name}.json"),
+        );
+        Ok(Arc::new(FileRestorationStore::new(directory.join(file))))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Application IDs contain no slash, so the keys cannot collide.
+        let name = name.map(|name| format!("/{name}")).unwrap_or_default();
+        Ok(Arc::new(BrowserRestorationStore {
+            key: format!("incular.preferences.{application_id}{name}"),
+        }))
     }
 }
 
@@ -378,7 +485,9 @@ impl RestorationConfig {
 
     /// Uses the platform's default persistent store: a
     /// [`FileRestorationStore`] in the application data directory natively,
-    /// and a `BrowserRestorationStore` in browsers, which have no files.
+    /// and web storage in browsers, which have no files. There each tab
+    /// restores its own state when it reloads (`sessionStorage`), and a new
+    /// tab starts with the latest state of any tab (`BrowserRestorationStore`).
     pub fn file_backed(
         application_id: impl Into<String>,
         application_schema_version: u32,
@@ -387,7 +496,16 @@ impl RestorationConfig {
         #[cfg(not(target_arch = "wasm32"))]
         let store = Arc::new(FileRestorationStore::for_application(&application_id)?);
         #[cfg(target_arch = "wasm32")]
-        let store = Arc::new(BrowserRestorationStore::for_application(&application_id)?);
+        let store = {
+            let latest = BrowserRestorationStore::for_application(&application_id)?;
+            let own = tab::SessionStorage {
+                key: latest.key.clone(),
+            };
+            Arc::new(tab::TabRestorationStore::new(
+                Arc::new(own),
+                Arc::new(latest),
+            ))
+        };
         Ok(Self::new(application_id, application_schema_version, store))
     }
 
@@ -1218,16 +1336,18 @@ impl Drop for ScopeLease {
     }
 }
 
-fn validate_application_id(application_id: &str) -> Result<(), RestorationStoreError> {
+pub(crate) fn validate_application_id(application_id: &str) -> Result<(), RestorationStoreError> {
     let rejected = application_id.trim().is_empty()
-        || application_id.contains(['/', '\\', '\0'])
+        // Windows allows none of `:*?"<>|` in a file name. They are rejected
+        // everywhere, so that the mistake shows on the developer's machine.
+        || application_id.contains(['/', '\\', '\0', ':', '*', '?', '"', '<', '>', '|'])
         || application_id.chars().any(char::is_control)
         || application_id
             .split(['/', '\\'])
             .any(|segment| segment == "." || segment == "..");
     if rejected {
         return Err(RestorationStoreError::new(
-            "restoration application id must be a stable filesystem-safe identifier",
+            "an application id or name must be a stable filesystem-safe identifier",
         ));
     }
     Ok(())
