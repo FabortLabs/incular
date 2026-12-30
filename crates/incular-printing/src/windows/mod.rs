@@ -6,11 +6,8 @@
 //! thread its message loop would hold up the app's frames.
 
 mod dialog;
-mod draw;
+pub(crate) mod draw;
 mod job;
-
-#[cfg(test)]
-pub(crate) use draw::Printer;
 
 use crate::{PrintCapabilities, PrintJob, PrintOutcome, PrintRequest, outcome::platform};
 use incular_platform::{

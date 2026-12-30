@@ -3,7 +3,7 @@
 
 use crate::{
     layout::Size,
-    system::{Apartment, Printer, open},
+    system::{Apartment, draw::Printer, open},
 };
 use std::{fmt::Write as _, slice};
 use windows::{
