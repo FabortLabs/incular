@@ -29,6 +29,7 @@ use crate::restoration::{self, RestorationConfig, RestorationDiagnostics};
 use crate::scheduler_counters;
 use crate::simulation::{self, Simulation};
 use crate::system_assets::SystemEventObservers;
+use crate::tasks::MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tasks::TokioHandle;
 use crate::tasks::{self, RuntimeWake, Task, TaskFailure, TaskHandle, UiDispatcher};
@@ -1790,7 +1791,7 @@ impl Application {
     /// individual window closes.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         tasks::TaskScheduler::spawner(&self.scheduler).spawn(future)
@@ -1822,7 +1823,7 @@ impl Application {
         complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
     ) -> TaskHandle
     where
-        F: std::future::Future<Output = T> + Send + 'static,
+        F: std::future::Future<Output = T> + MaybeSend + 'static,
         T: Send + 'static,
     {
         tasks::TaskScheduler::spawner(&self.scheduler).spawn_into(future, complete)
@@ -2231,7 +2232,9 @@ impl Application {
     pub fn handle_app_lifecycle(&mut self, state: AppLifecycleState) {
         // Someone using the application proves that the computer is awake.
         self.asleep &= state != AppLifecycleState::Resumed;
+        let mut resumed = false;
         for step in state.path_from(self.app_lifecycle.state()) {
+            resumed |= step == AppLifecycleState::Resumed;
             if !self.asleep
                 && let Some(lifecycle) = platform_lifecycle(step)
             {
@@ -2244,6 +2247,10 @@ impl Application {
             }
             self.app_lifecycle.transition_to(step);
             incular_widgets::internal::media_players_follow_app_lifecycle(step);
+        }
+        // Hosts can report a state again that has not changed.
+        if resumed {
+            crate::query::resume_all();
         }
     }
 

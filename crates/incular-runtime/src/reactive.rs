@@ -16,12 +16,12 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     future::Future,
-    pin::Pin,
     rc::{Rc, Weak},
 };
 
 use incular_widgets::internal::ElementId;
 
+use super::tasks::{BoxFuture, MaybeSend};
 use super::{
     BuildScope, Dependency, OwnerElements, ReactiveNode, ReactiveNodeId, ReactiveQueue,
     ReactiveRootId, Signal, TaskFailure, TaskHandle, TrackedDependency,
@@ -85,6 +85,17 @@ fn current_binding() -> Option<ReactiveBinding> {
             super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().map(binding_from_build_scope))
         })
         .or_else(nested_binding)
+}
+
+/// The spawner of the runtime whose builder or effect runs.
+pub(super) fn current_spawner() -> Option<super::tasks::RuntimeSpawner> {
+    current_binding()?.spawner
+}
+
+/// Whether a builder runs, registered or nested.
+pub(super) fn is_building() -> bool {
+    super::BUILD_SCOPE.with(|scope| scope.borrow().is_some())
+        || incular_core::active_build().is_some()
 }
 
 fn current_element() -> Option<ElementId> {
@@ -995,7 +1006,7 @@ impl<T, E> ActionState<T, E> {
     }
 }
 
-type ActionFuture<O, E> = Pin<Box<dyn Future<Output = Result<O, E>> + Send + 'static>>;
+type ActionFuture<O, E> = BoxFuture<Result<O, E>>;
 
 #[derive(Clone)]
 struct ActionBinding {
@@ -1038,7 +1049,7 @@ where
     pub fn new<F, Fut>(operation: F) -> Self
     where
         F: Fn(I) -> Fut + 'static,
-        Fut: Future<Output = Result<O, E>> + Send + 'static,
+        Fut: Future<Output = Result<O, E>> + MaybeSend + 'static,
     {
         let operation: Rc<dyn Fn(I) -> ActionFuture<O, E>> =
             Rc::new(move |input| Box::pin(operation(input)));

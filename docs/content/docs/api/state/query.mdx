@@ -1,0 +1,141 @@
+---
+title: Query
+description: Load server data once, share it, keep it fresh and change it.
+icon: CloudDownload
+---
+
+A `Query` says how to load something and which key it has. Watch it where the
+data is shown: it loads when first needed, every builder with the same key
+shares the result, and old data is refreshed in the background.
+
+```rust
+use std::time::Duration;
+
+use incular::prelude::*;
+use incular::widgets::Builder;
+
+// Any async client works here, such as `reqwest`.
+async fn fetch_user(id: u32) -> Result<String, String> {
+    incular::runtime::sleep(Duration::from_millis(500)).await;
+    Ok(format!("User {id}"))
+}
+
+fn user(id: u32) -> Query<String, String> {
+    Query::new(("user", id), move || fetch_user(id))
+}
+
+fn main() {
+    let cache = QueryCache::new();
+    let app = Application::new(move |_cx| {
+        cache.provide(Directionality::new(TextDirection::Ltr, name(7)))
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+
+fn name(id: u32) -> Widget {
+    Builder::new(move |context| match user(id).watch(context).state() {
+        QueryState::Loading => Text::new("Loading").into(),
+        QueryState::Ready(name) => Text::new(name.as_str()).into(),
+        QueryState::Failed(error) => Text::new(format!("Failed: {error}")).into(),
+    })
+    .into()
+}
+```
+
+It works the same on Android, iOS, Windows, Linux, macOS and the web. In a
+browser the future may await `fetch`; elsewhere it must be `Send` and runs on
+Tokio.
+
+## Keys
+
+Put everything the loader uses into the key: `"todos"`, `("todos", page)` or
+`("todos", &filter)` for a type with `#[derive(Serialize)]`. Avoid a `HashMap` in
+a key, because its order varies.
+
+## When data loads
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `.stale_after(age)` | 30 s | Older data loads again when a new builder watches it or the user returns to the app |
+| `.keep_for(time)` | 5 min | How long unused data stays, at least |
+| `.retries(count)` | 3 | How often a failed load is tried again |
+| `.retry_delay(delay)` | 1 s | The first wait; it doubles up to 30 s |
+| `.retry_if(check)` | every error | Retry only some errors |
+| `.keep_previous()` | off | Show the page before until the next one is there |
+
+Data stays on screen while it loads again and if that fails. If the new data is
+equal, nothing rebuilds. For one query that needs another, watch the second one
+inside `if let`: `watch` may be called in conditions and loops.
+
+## Read, refresh and change
+
+`query.watch(context)` returns a handle. In a callback, get one from
+`cache.entry(&query)`, which does not load by itself.
+
+| Handle | Effect |
+| --- | --- |
+| `state()`, `data()` | The state, or the data as an `Option<Rc<T>>` |
+| `error()` | Why the last load failed, also when older data is shown |
+| `is_fetching()`, `is_previous()` | A load is running; the data is from the key before |
+| `load()` | Load if missing or stale, such as on hover |
+| `refetch()` | Load now, for a refresh or retry button |
+| `set(data)`, `update(edit)` | Change the cached data only |
+| `optimistic(edit, save, done)` | Show a change now and save it |
+
+| Cache | Effect |
+| --- | --- |
+| `QueryCache::of(context)`, `maybe_of(context)` | The nearest cache |
+| `cache.invalidate("todos")` | Reload every key that starts with `"todos"` |
+| `cache.clear()` | Forget everything, such as on sign-out |
+
+## Save a change
+
+`optimistic` shows the change before the server answers. If saving fails, only
+that change disappears. Then the data loads again.
+
+```rust ignore
+fn add_todo(todos: &QueryHandle<Vec<String>, String>, name: String, problem: Signal<String>) {
+    let new = name.clone();
+    todos.optimistic(
+        move |todos| todos.push(new.clone()),
+        async move { save_todo(name).await },
+        move |result| {
+            if let Err(error) = result {
+                problem.set(error.to_string());
+            }
+        },
+    );
+}
+```
+
+## Load page by page
+
+`Query::paged` gives the loader `None` for the first page. Return the items and
+what the next page needs, or `None` at the end:
+
+```rust ignore
+fn feed() -> Query<QueryPages<String, u32>, String> {
+    Query::paged("feed", |page: Option<u32>| async move {
+        let page = page.unwrap_or(0);
+        let items = fetch_page(page).await?;
+        let next = (!items.is_empty()).then_some(page + 1);
+        Ok((items, next))
+    })
+}
+```
+
+Read `items.iter()`, `len()`, `get(index)` and `has_more()`, and call
+`handle.load_more()` when the end of the list comes into view. For numbered
+pages use the page in the key and `keep_previous()`.
+
+## Rules
+
+- Keep one cache for the app and provide it outside the navigator.
+- `T` needs `PartialEq` and `Send`, and `Clone` to change it. The error needs
+  `Send`, and `Display` to print it.
+- Loads end when the cache is dropped. A save goes on until the app closes.
+
+Related: [`Action`](/docs/api/state/action) for one operation without a cache,
+[`Store`](/docs/api/state/store) for state the app owns,
+[`Tasks`](/docs/api/state/tasks).

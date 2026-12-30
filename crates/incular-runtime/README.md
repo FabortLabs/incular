@@ -187,6 +187,24 @@ most 250 ms on a short-lived thread, and by the runtime on suspend and shutdown.
 In browsers it is written in the next microtask. Fields another process or
 version saved are kept.
 
+## Server data
+
+`Query<T, E>` describes how to load a value and the JSON key it is shared under;
+`QueryCache` holds the values and is provided like a store. `Query::watch`
+subscribes the running builder and starts a load on the application's Tokio
+runtime if the data is missing, invalidated, or stale and new to that builder.
+Loads belong to the cache, not to a window or builder. A value that compares
+equal to the one before notifies nobody.
+
+A handle can also change data. An optimistic change is kept as a function until
+its save ends, and the shown value is the server's with those functions applied,
+so a refused change can be taken back without touching the others. No full load
+starts meanwhile.
+
+`Application::handle_app_lifecycle` reloads stale watched data on `Resumed`.
+There are no timers: data that nobody uses is dropped when a new key is added or
+the application resumes, once `keep_for` has passed.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It

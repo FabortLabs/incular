@@ -196,6 +196,8 @@ mod material_surface;
 mod preferences;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "query.rs"]
+mod query;
 #[path = "reconciliation_allocations.rs"]
 mod reconciliation_allocations;
 #[path = "semantics_geometry_frames.rs"]
