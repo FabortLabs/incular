@@ -12,6 +12,8 @@ mod context_menu_pointer;
 mod controls_test;
 #[path = "document_editor.rs"]
 mod document_editor;
+#[path = "menu_items.rs"]
+mod menu_items;
 #[path = "migrated_tests.rs"]
 mod migrated_tests;
 #[path = "resize_rebuilds.rs"]

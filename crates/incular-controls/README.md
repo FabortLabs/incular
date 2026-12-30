@@ -45,6 +45,11 @@ parts live in the `checkbox`, `switch`, `radio`, `field`, `tabs`, `menu`,
 `dialog`, `popover`, `tooltip`, `select`, and `overlay` modules. The repository
 README and this crate README are the durable architecture overview.
 
+`menu::Item` runs its `on_press` on a click, Enter or Space, and `disabled(true)`
+takes it out of all three and out of the focus order. Put the items of an open
+menu in a `menu::Popup`, which carries the menu role; `menu::Group` carries the
+group role.
+
 `context_menu::Trigger` is a secondary-button trigger built directly on the
 Widgets `Listener` metadata path. It receives the original `RawPointerEvent`
 (including local position and button chord) and never converts a right click
