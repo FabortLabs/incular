@@ -54,6 +54,7 @@ broken_intra_doc_links = "deny"
 incular = { path = "crates/incular", version = "0.1.6", default-features = false }
 incular-android = { path = "crates/incular-android", version = "0.1.6" }
 incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.6" }
+incular-bluetooth = { path = "crates/incular-bluetooth", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
@@ -133,6 +134,8 @@ tauri-winrt-notification = "0.8.1"
 notify-rust = { version = "4.18.0", default-features = false, features = ["images_no_default_features", "z-with-tokio"] }
 ksni = { version = "0.3.6", features = ["blocking"] }
 objc2-user-notifications = { version = "0.3.2", features = ["UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
+# BlueZ, the Bluetooth service of Linux.
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 interprocess = "2.4.3"
 fs4 = "1.1.0"
 # Property testing for correctness-sensitive reconciliation (dev-only).
@@ -216,6 +219,7 @@ objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSN
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
 objc2-quartz-core = "0.3.2"
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = ["std", "CBAdvertisementData", "CBAttribute", "CBCentralManager", "CBCentralManagerConstants", "CBCharacteristic", "CBManager", "CBPeer", "CBPeripheral", "CBService", "CBUUID", "bitflags", "dispatch2"] }
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocationManager", "CLLocationManagerDelegate"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2", "objc2-io-surface"] }

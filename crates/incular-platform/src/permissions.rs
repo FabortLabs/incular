@@ -22,6 +22,8 @@ pub enum Permission {
     Location,
     /// Showing notifications.
     Notifications,
+    /// Finding and connecting to Bluetooth devices.
+    Bluetooth,
 }
 
 impl fmt::Display for Permission {
@@ -31,6 +33,7 @@ impl fmt::Display for Permission {
             Self::Microphone => "microphone",
             Self::Location => "location",
             Self::Notifications => "notifications",
+            Self::Bluetooth => "Bluetooth",
         })
     }
 }

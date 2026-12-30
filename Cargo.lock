@@ -2257,6 +2257,7 @@ dependencies = [
  "incular-android",
  "incular-animation",
  "incular-assets",
+ "incular-bluetooth",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -2362,6 +2363,32 @@ dependencies = [
  "incular",
  "incular-controls",
  "incular-widgets",
+]
+
+[[package]]
+name = "incular-bluetooth"
+version = "0.1.6"
+dependencies = [
+ "bitflags 2.13.1",
+ "futures-util",
+ "incular-android",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "ndk-context",
+ "objc2 0.6.5",
+ "objc2-core-bluetooth",
+ "objc2-foundation 0.3.2",
+ "pollster",
+ "serde",
+ "smallvec",
+ "thiserror 2.0.20",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows 0.62.2",
+ "zbus",
 ]
 
 [[package]]
@@ -2630,6 +2657,7 @@ dependencies = [
  "incular-widgets",
  "objc2 0.6.5",
  "objc2-av-foundation",
+ "objc2-core-bluetooth",
  "objc2-core-foundation",
  "objc2-core-location 0.3.2",
  "objc2-core-media",
@@ -3144,6 +3172,7 @@ dependencies = [
  "incular-android",
  "incular-animation",
  "incular-assets",
+ "incular-bluetooth",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -3203,6 +3232,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.52.0",
  "winit",
+ "zbus",
 ]
 
 [[package]]
@@ -4300,6 +4330,18 @@ checksum = "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c"
 dependencies = [
  "bitflags 2.13.1",
  "objc2 0.6.5",
+]
+
+[[package]]
+name = "objc2-core-bluetooth"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79b30b9eacc37434a61377866f68b27acef9fa5496f25cc9ca8b2549032e0394"
+dependencies = [
+ "bitflags 2.13.1",
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

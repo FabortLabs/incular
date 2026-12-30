@@ -83,6 +83,7 @@ plans and audits are input, not authority.
 - `incular-android`: Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
+- `incular-bluetooth`: Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.
 - `incular-config`: Shared constraints, alignment, insets, localization and application policies.
 - `incular-controls`: Themed Incular controls and visual slots over neutral widgets.
 - `incular-core`: Geometry, identity, input, interpolation and lower-level context values.

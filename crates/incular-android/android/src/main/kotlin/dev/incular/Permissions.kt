@@ -37,6 +37,12 @@ internal object Permissions {
         arrayOf(Manifest.permission.RECORD_AUDIO),
         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
         arrayOf("android.permission.POST_NOTIFICATIONS"),
+        // Before Android 12 a scan for devices counted as a way to find the user.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        },
     )
 
     /** The code whose prompt is open, and the activity that opened it until Android recreates it. */

@@ -35,6 +35,12 @@ async fn status(permission: Permission) -> StatusResult {
         Permission::Microphone => "microphone",
         Permission::Location => "geolocation",
         Permission::Notifications => return notification_status(),
+        // The dialog where the user picks a device is the permission.
+        Permission::Bluetooth => {
+            return get(&secure_navigator()?.into(), "bluetooth")
+                .map(|_| PermissionStatus::NotRequired)
+                .ok_or(DeviceError::Unsupported);
+        }
         _ => return Err(DeviceError::Unsupported),
     };
     let navigator = secure_navigator()?;

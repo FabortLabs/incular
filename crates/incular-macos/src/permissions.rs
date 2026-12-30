@@ -12,6 +12,7 @@ pub(super) fn open_settings(permission: Permission, reply: DeviceReply<()>) {
         Permission::Camera => "com.apple.preference.security?Privacy_Camera",
         Permission::Microphone => "com.apple.preference.security?Privacy_Microphone",
         Permission::Location => "com.apple.preference.security?Privacy_LocationServices",
+        Permission::Bluetooth => "com.apple.preference.security?Privacy_Bluetooth",
         Permission::Notifications => "com.apple.preference.notifications",
         _ => return reply.send(Err(DeviceError::Unsupported)),
     };

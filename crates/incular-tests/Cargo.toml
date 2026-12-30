@@ -49,6 +49,7 @@ ignored = [
     "incular-android",
     "incular-animation",
     "incular-assets",
+    "incular-bluetooth",
     "incular-config",
     "incular-controls",
     "incular-desktop",
@@ -106,6 +107,7 @@ ignored = [
     "windows",
     "windows-sys",
     "winit",
+    "zbus",
 ]
 
 [features]
@@ -156,6 +158,7 @@ incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-bluetooth = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true }
 incular-desktop = { workspace = true }
@@ -237,6 +240,8 @@ objc2-io-surface = { workspace = true, features = ["objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = { workspace = true }
+# Plays BlueZ for `incular-bluetooth`.
+zbus = { workspace = true }
 
 # `incular-desktop`'s clipboard test mounts its adapter source.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

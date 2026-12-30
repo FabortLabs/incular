@@ -27,6 +27,8 @@ mod incular_android;
 mod incular_animation;
 #[path = "../../incular-assets/tests/mod.rs"]
 mod incular_assets;
+#[path = "../../incular-bluetooth/tests/mod.rs"]
+mod incular_bluetooth;
 #[path = "../../incular-config/tests/mod.rs"]
 mod incular_config;
 #[path = "../../incular-controls/tests/mod.rs"]

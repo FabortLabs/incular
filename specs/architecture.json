@@ -283,6 +283,7 @@
         "incular-android",
         "incular-animation",
         "incular-assets",
+        "incular-bluetooth",
         "incular-config",
         "incular-controls",
         "incular-core",
@@ -359,6 +360,18 @@
       ],
       "path": "crates/incular-assets",
       "evidence": "crates/incular-assets/README.md"
+    },
+    {
+      "name": "incular-bluetooth",
+      "default_api_class": "application",
+      "owner": "Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows 10 1709+ and Linux with BlueZ. The web in browsers based on Chromium, over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-bluetooth",
+      "evidence": "crates/incular-bluetooth/README.md"
     },
     {
       "name": "incular-config",
