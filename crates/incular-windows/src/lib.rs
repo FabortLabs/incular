@@ -7,6 +7,10 @@ mod clipboard;
 mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
+#[doc(hidden)]
+pub mod link_command;
+#[cfg(target_os = "windows")]
+mod links;
 #[cfg(all(feature = "media", target_os = "windows"))]
 mod media;
 #[cfg(target_os = "windows")]
@@ -119,6 +123,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_permissions(&self) {
         permissions::install();
+    }
+
+    fn install_links(&self, declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install(declared);
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {

@@ -151,6 +151,8 @@ on the browser target.
   Safari before version 26 writes there only from a worker, which the crate then
   starts from a `blob:` address; a page with a content security policy has to
   allow it (`worker-src blob:`).
+- `incular::links` opens web addresses in a new tab without access to the page, and
+  reports the address the page was opened with.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers

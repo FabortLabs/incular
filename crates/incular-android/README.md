@@ -44,6 +44,9 @@ Android platform integration for Incular.
   picked folder Android finds documents by its own IDs, so a path takes one query
   for each name, and a write is not atomic. Access ends with the process or the
   next restart of the device.
+- A link arrives as the `VIEW` intent of the activity and goes to the router and
+  `incular::links`. `links::open` starts only activities that accept links from a
+  browser (`BROWSABLE`).
 - `native` is for crates that call Android: a JNI environment on any thread
   that finds the app's classes, the current activity, `start_activity_for_result`
   and the intents that open the app. An answer survives an activity that Android

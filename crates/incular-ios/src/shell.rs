@@ -18,6 +18,7 @@ mod feedback;
 mod files;
 mod keyboard;
 mod launch;
+mod links;
 mod permissions;
 mod platform_views;
 mod pointers;
@@ -401,6 +402,7 @@ fn start_engine(mtm: MainThreadMarker) {
     incular_host::install_permissions(permissions::open_settings);
     clipboard::install();
     files::install();
+    links::install();
     let mut engine = MobileEngine::new(application, Arc::new(wake));
     engine.set_clipboard(Box::new(clipboard::IosClipboard));
     engine.set_spell_checker(Some(Rc::new(spelling::IosSpellChecker::default())));

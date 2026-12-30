@@ -1,12 +1,15 @@
 package dev.incular
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
 import android.view.Surface
@@ -116,6 +119,21 @@ internal object IncularNative {
         activity?.let { Permissions.request(it, code) } ?: false
 
     @JvmStatic fun openAppSettings(): Boolean = activity?.let(Permissions::openSettings) ?: false
+
+    /** Opens [address] in another app; false when none takes it or no activity is there to ask. */
+    @JvmStatic fun openLink(address: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address))
+            // Only what apps offer to links from anywhere, as browsers do.
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        return try {
+            activity?.startActivity(intent) != null
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (error: SecurityException) {
+            Log.w("Incular", error)
+            false
+        }
+    }
 
     @JvmStatic external fun nativeSpellCheckerAvailable(available: Boolean)
 

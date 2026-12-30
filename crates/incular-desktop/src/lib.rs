@@ -50,12 +50,12 @@ pub use platform_services::{
     DesktopSemanticsEvent, bind_desktop_system_alert, transient_role,
 };
 #[doc(hidden)]
-#[cfg(not(target_arch = "wasm32"))]
-pub use single_instance::acquire_single_instance_in;
-#[doc(hidden)]
 pub use single_instance::{
     SingleInstanceError, SingleInstancePrimary, SingleInstanceRole, acquire_single_instance,
 };
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub use single_instance::{acquire_for_links_in, acquire_single_instance_in};
 
 use crate::winit_adapter::native_window_system;
 use accesskit_winit::{
@@ -344,6 +344,13 @@ pub fn run_application_with_services(
             .map_err(RunError::SingleInstance)?
         {
             SingleInstanceRole::Primary(primary) => Some(primary),
+            SingleInstanceRole::Secondary => None,
+            SingleInstanceRole::SecondaryForwarded => return Ok(()),
+        }
+    } else if let Some(links) = application.declared_links() {
+        match single_instance::acquire_for_links(links, &launch_activation) {
+            SingleInstanceRole::Primary(primary) => Some(primary),
+            SingleInstanceRole::Secondary => None,
             SingleInstanceRole::SecondaryForwarded => return Ok(()),
         }
     } else {
@@ -429,6 +436,7 @@ pub fn run_application_with_services(
     platform_services.install_media_player(application.dispatcher());
     platform_services.install_permissions();
     platform_services.install_clipboard();
+    platform_services.install_links(application.declared_links());
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
         let _ = activation_proxy.send_event(RuntimeWakeEvent::ApplicationActivation(activation));
@@ -605,6 +613,14 @@ struct DesktopHost {
     devtools_state: crate::devtools_runner::DevToolsState,
 }
 
+/// Focuses the window. Flutter's `activate` restores it first.
+fn bring_to_front(window: &Window) {
+    if window.is_minimized().unwrap_or(false) {
+        window.set_minimized(false);
+    }
+    window.focus_window();
+}
+
 impl DesktopHost {
     /// Wraps a new window renderer, presenting on the compositor thread
     /// when there is one.
@@ -771,8 +787,20 @@ impl DesktopHost {
         let Some(primary) = self.single_instance.as_ref() else {
             return;
         };
+        let mut opened_link = false;
         for activation in primary.take_activations() {
+            opened_link |= !activation.urls().is_empty();
             self.application.handle_application_activation(activation);
+        }
+        // The user clicked a link in another app and expects this one now.
+        if opened_link {
+            let primary = self.native_ids.get(&self.application.primary_window());
+            let window = primary
+                .and_then(|native_id| self.windows.get(native_id))
+                .or_else(|| self.windows.values().next());
+            if let Some(state) = window {
+                bring_to_front(&state.window);
+            }
         }
     }
 
@@ -1499,11 +1527,7 @@ impl DesktopHost {
                         relation = Some(RelationChange::Enabled(enabled));
                     }
                     WindowOperation::RequestFocus => {
-                        // Flutter's `activate` restores the window first.
-                        if state.window.is_minimized().unwrap_or(false) {
-                            state.window.set_minimized(false);
-                        }
-                        state.window.focus_window();
+                        bring_to_front(&state.window);
                     }
                     WindowOperation::RequestRedraw => state.window.request_redraw(),
                     // Desktops have neither rotations nor system bars.

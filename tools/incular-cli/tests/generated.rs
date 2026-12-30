@@ -501,6 +501,10 @@ fn links_reach_apple_and_linux() {
         "<key>com.apple.developer.associated-domains</key><array>\
          <string>applinks:example.com</string><string>applinks:*.example.com</string></array>"
     ));
+    assert_eq!(
+        desktop::links_variable(&config).as_deref(),
+        Some("com.example.app notes notes-beta")
+    );
     let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a")).unwrap();
     assert!(
         entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),

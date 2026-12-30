@@ -6,6 +6,8 @@ mod application_shell;
 mod clipboard;
 #[cfg(target_os = "linux")]
 mod environment;
+#[cfg(target_os = "linux")]
+mod links;
 #[cfg(all(feature = "media", target_os = "linux"))]
 mod media;
 #[cfg(target_os = "linux")]
@@ -73,6 +75,10 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
     #[cfg(feature = "media")]
     fn install_media_player(&self, dispatcher: incular_runtime::UiDispatcher) {
         media::install(dispatcher);
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
     }
 
     fn take_system_environment_change(&self) -> bool {

@@ -6,6 +6,7 @@ use incular_platform::{
     PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
     SystemEnvironmentPreferences, WindowKind,
     device::DeviceError,
+    links::{self, Capabilities, DeclaredLinks},
     permissions::{PermissionRequest, PermissionStatus, install_host},
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -101,6 +102,17 @@ pub trait DesktopPlatformServices {
             PermissionRequest::OpenSettings { reply, .. } => {
                 reply.send(Err(DeviceError::Unsupported));
             }
+        });
+    }
+
+    /// Installs what answers `incular_platform::links`, before the first window
+    /// opens. `declared` holds the schemes of the app on systems that need to
+    /// be told at run time.
+    fn install_links(&self, _declared: Option<&DeclaredLinks>) {
+        let capabilities =
+            Capabilities::new(CapabilitySupport::Unsupported, CapabilitySupport::Supported);
+        links::install_host(capabilities, |_, reply| {
+            reply.send(Err(DeviceError::Unsupported));
         });
     }
 

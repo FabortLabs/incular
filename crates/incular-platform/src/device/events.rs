@@ -227,28 +227,45 @@ pub struct DeviceEventHub<T>(Mutex<Hub<T>>);
 
 struct Hub<T> {
     listeners: Vec<Arc<DeviceEventSender<T>>>,
-    keeps_first: bool,
-    first: Option<T>,
+    keeps: Keeps,
+    /// What `keeps` says to keep, oldest first.
+    kept: VecDeque<T>,
+}
+
+#[derive(Clone, Copy)]
+enum Keeps {
+    Nothing,
+    First,
+    /// At most this many.
+    Unheard(usize),
 }
 
 impl<T: Clone> DeviceEventHub<T> {
     #[must_use]
     pub const fn new() -> Self {
-        Self::with(false)
+        Self::with(Keeps::Nothing)
     }
 
-    /// A hub whose first event also reaches those who listen later. The link
+    /// A hub whose first event also reaches those who listen later. The intent
     /// that starts the app comes before the app can listen.
     #[must_use]
     pub const fn keeping_first() -> Self {
-        Self::with(true)
+        Self::with(Keeps::First)
     }
 
-    const fn with(keeps_first: bool) -> Self {
+    /// A hub whose events wait while nobody listens, the newest `capacity` of
+    /// them. Whoever listens next gets them, and nobody after: a page that is
+    /// opened again must not follow an old link again.
+    #[must_use]
+    pub const fn keeping_unheard(capacity: usize) -> Self {
+        Self::with(Keeps::Unheard(capacity))
+    }
+
+    const fn with(keeps: Keeps) -> Self {
         Self(Mutex::new(Hub {
             listeners: Vec::new(),
-            keeps_first,
-            first: None,
+            keeps,
+            kept: VecDeque::new(),
         }))
     }
 
@@ -263,8 +280,11 @@ impl<T: Clone> DeviceEventHub<T> {
     /// brings one.
     pub fn add(&self, sender: DeviceEventSender<T>) {
         let mut hub = self.lock();
-        if let Some(first) = &hub.first {
-            sender.send(first.clone());
+        match hub.keeps {
+            Keeps::Unheard(_) => hub.kept.drain(..).for_each(|event| sender.send(event)),
+            Keeps::First | Keeps::Nothing => {
+                hub.kept.iter().for_each(|event| sender.send(event.clone()));
+            }
         }
         hub.listeners.retain(|listener| !listener.is_abandoned());
         hub.listeners.push(Arc::new(sender));
@@ -274,8 +294,17 @@ impl<T: Clone> DeviceEventHub<T> {
     pub fn send(&self, event: &T) {
         let listeners = {
             let mut hub = self.lock();
-            if hub.keeps_first && hub.first.is_none() {
-                hub.first = Some(event.clone());
+            hub.listeners.retain(|listener| !listener.is_abandoned());
+            let capacity = match hub.keeps {
+                Keeps::First if hub.kept.is_empty() => 1,
+                Keeps::Unheard(capacity) if hub.listeners.is_empty() => capacity,
+                _ => 0,
+            };
+            if capacity > 0 {
+                if hub.kept.len() == capacity {
+                    hub.kept.pop_front();
+                }
+                hub.kept.push_back(event.clone());
             }
             hub.listeners.clone()
         };

@@ -46,6 +46,12 @@ requests that wait, in their order, and a function that starts to report
 changes. `fake_memory` is a clipboard for tests. Text fields use the window's
 synchronous `Clipboard` instead.
 
+`links` opens addresses and reports the ones that open the app. Shells install
+what opens them (`links::install_host`). Incoming ones arrive through
+`Application::handle_application_activation`, which passes them to
+`links::deliver` and to the outermost mounted router; a host never does so
+itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
+
 ## Files
 
 `files` has the pickers and the app's own folders. A `FileHandle` is a path, an

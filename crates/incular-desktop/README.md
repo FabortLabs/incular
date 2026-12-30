@@ -121,3 +121,8 @@ platform-specific, such as the Windows crash handler today and future native
 menus, lifecycle quirks, or OS services. Winit/AccessKit/WGPU behavior is not
 re-abstracted behind another Incular trait when those libraries already provide
 the cross-platform contract.
+
+An app that declares link schemes runs once per link on Windows and Linux. The
+process that a link started hands it to the one that already runs
+(`acquire_for_links`) and ends; a process without a link opens its own window. A
+`SingleInstancePolicy` of the app takes the place of that.

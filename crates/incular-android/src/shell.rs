@@ -48,6 +48,7 @@ mod clipboard;
 mod feedback;
 mod files;
 mod java;
+mod links;
 #[cfg(feature = "media")]
 mod media;
 mod permissions;
@@ -509,6 +510,7 @@ extern "system" fn native_create(
     permissions::install();
     clipboard::install();
     files::install();
+    links::install();
     let mut engine = MobileEngine::new(application, wake);
     engine.begin_launch(ended_by_system != 0);
     engine.set_clipboard(Box::new(clipboard::AndroidClipboard));

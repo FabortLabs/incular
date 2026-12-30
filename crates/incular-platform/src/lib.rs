@@ -72,6 +72,7 @@ pub use flutter_text_input_style::{
 pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
 pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
 mod android_view_motion;
+pub mod links;
 pub mod message_codecs;
 mod operation;
 pub mod permissions;

@@ -53,5 +53,8 @@ iOS platform integration for Incular.
   Picked files are copies that go when the last `FileHandle` does; a picked folder
   is used in place, and its handles hold the access to it. Photos arrive as JPEG
   instead of HEIC.
+- Links arrive at the scene, when it connects and later: own schemes as URL
+  contexts, web addresses as user activities. `links::open` answers
+  `Unavailable` when no app takes the address.
 
 See `system-design/MOBILE.md` for the full design.
