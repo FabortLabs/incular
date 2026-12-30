@@ -1235,10 +1235,9 @@ impl Effect {
             }
             return false;
         };
-        let Some(queue) = binding.queue.upgrade() else {
+        if !self.inner.mount(&binding) {
             return false;
-        };
-        self.inner.mount(binding, &queue);
+        }
         // An effect mounted by another effect ends with that one's owners.
         let enclosing = TRACKING_STACK.with(|stack| {
             let stack = stack.borrow();
@@ -1247,10 +1246,10 @@ impl Effect {
         });
         if let Some(elements) = enclosing {
             for element in elements {
-                self.inner.add_owner(&queue, Some(element));
+                self.inner.add_owner(&binding, Some(element));
             }
         } else {
-            self.inner.add_owner(&queue, building_element());
+            self.inner.add_owner(&binding, building_element());
         }
         true
     }
