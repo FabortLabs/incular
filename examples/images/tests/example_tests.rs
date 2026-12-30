@@ -22,6 +22,7 @@ fn the_files_ship_with_the_app() {
     for (ratio, size) in [(1.0, 96), (2.0, 192), (3.0, 288)] {
         let configuration = ImageConfiguration::new().device_pixel_ratio(ratio);
         let image = balloon.load_with(&configuration).unwrap();
-        assert_eq!((image.width(), image.height()), (size, size));
+        let decoded = image.decoded();
+        assert_eq!((decoded.width(), decoded.height()), (size, size));
     }
 }
