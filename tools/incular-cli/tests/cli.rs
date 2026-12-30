@@ -193,6 +193,7 @@ fn new_app_files_are_valid() {
     let defaults = Defaults {
         target: "weather_app",
         version: "0.1.0",
+        description: None,
         has_mobile_feature: true,
     };
     let config = AppConfig::resolve(
@@ -225,6 +226,30 @@ fn agents_guide_names_real_commands() {
     for command in commands {
         assert!(parse(&command).is_ok(), "{command:?} does not parse");
     }
+}
+
+#[test]
+fn a_checkout_is_named_by_a_path_cargo_takes() {
+    let checkout = tempfile::tempdir().unwrap();
+    let template = TemplateArgs {
+        incular_path: Some(checkout.path().to_owned()),
+        ..TemplateArgs::default()
+    };
+    let app = NewApp::with_package("demo".to_owned(), &template).unwrap();
+    let (_, manifest) = &app.files().unwrap()[0];
+    let manifest: toml::Table = toml::from_str(manifest).unwrap();
+    let path = manifest["dependencies"]["incular"]["path"]
+        .as_str()
+        .unwrap();
+    assert!(std::path::Path::new(path).is_absolute(), "{path}");
+    // What `canonicalize` puts before every path on Windows.
+    assert!(!path.starts_with("//?/"), "{path}");
+
+    let missing = TemplateArgs {
+        incular_path: Some(checkout.path().join("missing")),
+        ..TemplateArgs::default()
+    };
+    NewApp::with_package("demo".to_owned(), &missing).unwrap_err();
 }
 
 #[test]
@@ -307,6 +332,7 @@ fn init_adds_only_the_config_to_an_existing_package() {
     let defaults = Defaults {
         target: "shop",
         version: "0.2.0",
+        description: None,
         has_mobile_feature: false,
     };
     let config = AppConfig::resolve(config, defaults, true).unwrap();

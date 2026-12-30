@@ -16,6 +16,7 @@ fn config(text: &str) -> AppConfig {
     let defaults = Defaults {
         target: "demo",
         version: "1.0.0",
+        description: None,
         has_mobile_feature: true,
     };
     AppConfig::resolve(RawConfig::parse(text).unwrap(), defaults, true).unwrap()
@@ -378,7 +379,7 @@ fn an_app_that_declares_nothing_asks_for_nothing() {
     assert!(!plist.contains("UsageDescription"), "{plist}");
     assert!(!plist.contains("CFBundleURLTypes"), "{plist}");
     assert_eq!(ios::entitlements(&config), None);
-    assert_eq!(desktop::desktop_entry(&config, Path::new("/a")), None);
+    assert!(!desktop::desktop_entry(&config, Path::new("/a")).contains("MimeType"));
 }
 
 #[test]
@@ -499,7 +500,7 @@ fn links_reach_apple_and_linux() {
         "<key>com.apple.developer.associated-domains</key><array>\
          <string>applinks:example.com</string><string>applinks:*.example.com</string></array>"
     ));
-    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a")).unwrap();
+    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a"));
     assert!(
         entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),
         "{entry}"

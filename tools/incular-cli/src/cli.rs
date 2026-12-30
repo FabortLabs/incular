@@ -2,6 +2,7 @@
 
 use crate::{
     config::Abi,
+    package::Format,
     project::{Profile, Selection, Target},
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -58,6 +59,9 @@ pub enum Command {
     /// Build and start the app on this computer and patch code edits into it
     /// while it runs, under `dx serve --hot-patch`.
     HotRun(HotRunArgs),
+    /// Make installers of the app: an MSIX on Windows, a DMG on macOS, an
+    /// AppImage or a Flatpak on Linux.
+    Package(PackageArgs),
     /// Copy components from the registry into the app, where they are yours
     /// to change.
     Add(AddArgs),
@@ -291,6 +295,23 @@ pub struct HotRunArgs {
     /// Arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct PackageArgs {
+    /// msix, dmg, appimage or flatpak [default: msix on Windows, dmg on
+    /// macOS, appimage on Linux]. Each needs its own system.
+    #[arg(value_name = "FORMAT")]
+    pub formats: Vec<Format>,
+    #[command(flatten)]
+    pub which: AppSelection,
+    /// Cargo features.
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    pub features: Option<Vec<String>>,
+    /// Smaller distribution build in place of a release build (requires a
+    /// [profile.dist] in the Cargo workspace; new apps have one).
+    #[arg(long)]
+    pub dist: bool,
 }
 
 /// Which registry.

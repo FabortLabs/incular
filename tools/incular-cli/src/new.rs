@@ -63,7 +63,11 @@ impl NewApp {
             .incular_path
             .as_deref()
             .map(|path| {
-                std::fs::canonicalize(path)
+                // Not `canonicalize`: Cargo takes none of the `\\?\` paths that
+                // it makes on Windows.
+                std::path::absolute(path)
+                    .ok()
+                    .filter(|path| path.is_dir())
                     .with_context(|| format!("cannot find Incular checkout {}", path.display()))
             })
             .transpose()?;
@@ -163,6 +167,12 @@ permissions = []
 deployment-target = "16.0"
 # Info.plist entries, like NSCameraUsageDescription = "Scans receipts".
 info = {{}}
+
+# `cargo incular package`: installers for Windows, macOS and Linux.
+[package]
+# A square PNG of 512 pixels or more.
+# icon = "icon.png"
+category = "Utility"
 "#
         )
     }

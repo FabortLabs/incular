@@ -33,6 +33,7 @@ cargo incular view button           # a component's example and source
 cargo incular add button dialog     # copy components into src/ui
 cargo incular diff                  # how your components differ from the registry's
 cargo incular update                # update the components you haven't changed
+cargo incular package               # an installer: MSIX, DMG, AppImage or Flatpak
 cargo incular clean                 # remove the app's generated projects; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
@@ -125,6 +126,12 @@ domains = []                   # e.g. "example.com" or "*.example.com"
 cleartext = false              # plain HTTP to any host
 cleartext-domains = []         # plain HTTP to these hosts and their subdomains
 
+[package]                      # installers; see "Installers" below
+icon = "icon.png"              # default: a plain tile
+description = "Keeps notes."   # default: the package's description
+publisher = "Example Ltd"      # default: the app's name
+category = "Utility"
+
 [registry]
 url = "https://raw.githubusercontent.com/FabortLabs/incular-registry/dist" # or a directory
 dir = "src/ui"                 # default: `ui` beside the file with `main`
@@ -207,9 +214,9 @@ domains = ["example.com"]      # https://example.com/today
 - **macOS** opens schemes.
 - **Linux** opens schemes once the desktop entry that `build desktop` writes to
   `target/incular/<binary>/linux` is installed. It starts the executable of
-  that build: change `Exec` when you package the app.
-- **Windows** keeps schemes in the registry, where the app or its installer
-  must add them; the tool doesn't yet.
+  that build. A Flatpak from `cargo incular package` brings its own.
+- **Windows** opens schemes once the app is installed from the MSIX that
+  `cargo incular package` makes.
 
 ### Plain HTTP
 
@@ -330,11 +337,58 @@ feature, or has a feature that turns it on (`hot-reload =
   `Info.plist` (UIScene manifest pointing at `IncularSceneDelegate`, then
   `[ios] info`), and signs it ad hoc.
 
+## Installers
+
+`cargo incular package` builds the app with `--release` (or `--dist`) and
+prints the path of what it made in `target/incular/<binary>/package`. It takes
+`--features` and the options that pick the app.
+
+- **`msix`** on Windows, with `makeappx`, `makepri` and `signtool` of the
+  Windows SDK. The packaged executable opens no console, and the Visual C++
+  libraries it loads come with it.
+- **`dmg`** on macOS, with `codesign`, `hdiutil` and `notarytool`. With
+  `[updates]` there is also an `.app.tar.gz` of the same app.
+- **`appimage`** and **`flatpak`** on Linux, with `mksquashfs` and `flatpak`.
+  The start of an AppImage is a pinned release of
+  [type2-runtime](https://github.com/AppImage/type2-runtime), downloaded once
+  and checked against its digest.
+
+```toml
+[package.windows]
+publisher = "CN=Example Ltd"   # the certificate's subject
+identity = "Example.Notes"     # default: the app id, each `_` as `-`
+signing = { certificate = "app.pfx" } # or { thumbprint = "…" } or { command = ["tool", "{file}"] }
+
+[package.macos]
+identity = "Developer ID Application: Example Ltd (AB12CD34EF)"
+notary-profile = "example"     # made with `xcrun notarytool store-credentials`
+minimum-version = "11.0"
+entitlements = {}
+
+[package.linux]
+flatpak-runtime = "25.08"
+flatpak-permissions = []       # `flatpak build-finish` options
+
+[updates]                      # where installed apps look for new versions
+url = "https://example.com/updates.json"
+public-keys = ["…"]            # Ed25519, in base64
+```
+
+Values that start with `$` name an environment variable. The certificate
+file's password comes only from `INCULAR_WINDOWS_CERTIFICATE_PASSWORD`.
+Without signing the package is made all the same, with a note on what that
+means.
+
+Every package holds `incular-package.json`: the app's id, version and build,
+the format, and `[updates]`. It is beside the executable, and in
+`Contents/Resources` on macOS. [The docs](../../docs/content/docs/api/platform/packaging.mdx)
+have more on certificates and stores.
+
 ## Contract
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
+| Ownership | Developer tool that creates, builds, runs, screenshots and packages Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
-| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; no framework crates. |
-| Support | Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |
+| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; no framework crates. |
+| Support | Desktop runs and installers, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |

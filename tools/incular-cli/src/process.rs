@@ -3,10 +3,15 @@
 
 use anyhow::{Context, Result, bail};
 use std::{
+    borrow::Cow,
     fs,
     path::Path,
     process::{Command, Output},
+    time::Duration,
 };
+
+/// The longest a download may take.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Runs `command` with inherited output and fails on a bad exit status.
 pub fn run(command: &mut Command) -> Result<()> {
@@ -151,4 +156,32 @@ pub fn kotlin_string(text: &str) -> String {
         }
     }
     escaped
+}
+
+/// `value`, or the environment variable it names as `$NAME`. `key` says where
+/// in `Incular.toml` it stands.
+pub(crate) fn expand_variable<'a>(value: &'a str, key: &str) -> Result<Cow<'a, str>> {
+    let Some(name) = value.strip_prefix('$') else {
+        return Ok(value.into());
+    };
+    std::env::var(name)
+        .map(Cow::Owned)
+        .with_context(|| format!("{key}: cannot read the environment variable {name}"))
+}
+
+/// Downloads over `https`, and with `encrypted` over nothing else, not even
+/// through a redirect.
+pub(crate) fn http_agent(encrypted: bool) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        .https_only(encrypted)
+        .user_agent(concat!("cargo-incular/", env!("CARGO_PKG_VERSION")))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                // The certificates this computer trusts, a company's too.
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .build()
+        .into()
 }
