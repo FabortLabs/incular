@@ -116,6 +116,9 @@ pub trait WindowHost: 'static {
 
     /// A window's top-left corner in its parent's client area.
     fn offset_from_parent(&self, window: WindowId) -> Option<Offset>;
+
+    /// The top-left corner of a window's client area in its parent's.
+    fn client_offset_from_parent(&self, window: WindowId) -> Option<Offset>;
 }
 
 /// Opens top-level windows from inside a widget tree.
@@ -242,6 +245,10 @@ impl WindowHost for NoWindows {
     fn offset_from_parent(&self, _window: WindowId) -> Option<Offset> {
         None
     }
+
+    fn client_offset_from_parent(&self, _window: WindowId) -> Option<Offset> {
+        None
+    }
 }
 
 impl PartialEq for WindowRegistry {
@@ -314,6 +321,13 @@ impl WindowController {
     #[must_use]
     pub fn offset_from_parent(&self) -> Option<Offset> {
         self.host.offset_from_parent(self.id)
+    }
+
+    /// The same for the window's client area, inside its decorations. Add it
+    /// to a position in this window to get the position in the parent.
+    #[must_use]
+    pub fn client_offset_from_parent(&self) -> Option<Offset> {
+        self.host.client_offset_from_parent(self.id)
     }
 
     /// Replaces the window's delegate.

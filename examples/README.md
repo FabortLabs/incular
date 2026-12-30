@@ -85,6 +85,8 @@ The newer visual integration galleries are:
 
 Additional visual subsystem exercises:
 
+- `dock`: a small editor whose panes dock. Drag tabs to reorder, split and
+  tear off into windows, and save and restore the layout as text.
 - `gesture_gallery`: retained tap/pan input with touchscreen multi-pointer
   scale feedback.
 - `interaction_complete`: nested horizontal/vertical gesture-arena claims,

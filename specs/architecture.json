@@ -379,6 +379,7 @@
       "allowed_dependencies": [
         "incular-config",
         "incular-core",
+        "incular-platform",
         "incular-rendering",
         "incular-scroll",
         "incular-semantics",

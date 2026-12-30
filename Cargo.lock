@@ -2417,12 +2417,14 @@ dependencies = [
  "bitflags 2.13.1",
  "incular-config",
  "incular-core",
+ "incular-platform",
  "incular-rendering",
  "incular-scroll",
  "incular-semantics",
  "incular-text",
  "incular-widgets",
  "smart-default",
+ "thiserror 2.0.20",
  "typed-builder",
 ]
 
@@ -2569,6 +2571,13 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "incular-dock-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]

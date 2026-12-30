@@ -51,6 +51,15 @@ Widgets `Listener` metadata path. It receives the original `RawPointerEvent`
 into a primary tap. Menu open state and overlay presentation remain owned by the
 normal popup/menu model rather than by a second pointer recognizer.
 
+## Dockable panes
+
+`dock::DockArea` shows tabs in resizable splits. The user drags tabs to
+rearrange them and tears them off into native windows, or into panels inside
+the page where the system has no such windows. A `DockController` owns the
+layout, which saves as one line of text. The crate depends on
+`incular-platform` for the options of those windows; it opens them through the
+`WindowRegistry` of `incular-widgets`.
+
 ## W7 retained-control contract
 
 Custom/default visuals do not replace action, focus, editing, selection or

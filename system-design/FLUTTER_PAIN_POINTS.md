@@ -2,8 +2,9 @@
 
 Incular follows Flutter's behavior. This page lists places where Flutter's
 users struggle and where Incular can do better instead of only the same. Each
-entry says what Incular has today, so nothing here is already done. The order
-is a recommendation: impact first, then how well it fits what exists.
+entry says what Incular has today, so nothing here is done unless its entry
+says so. The order is a recommendation: impact first, then how well it fits
+what exists.
 
 ## Do first
 
@@ -38,9 +39,10 @@ is a recommendation: impact first, then how well it fits what exists.
    navigation, copy as text and inline editing.
 7. **A tree view** with virtual rows, keyboard navigation and drag and drop.
    DevTools already contains a private one to start from.
-8. **Dockable panes and tabs that tear off** into windows. Satellite windows,
-   parents and cross-window placement now exist; Flutter cannot do this without
-   native code.
+8. **Dockable panes and tabs that tear off** into windows, done: `DockArea` in
+   `incular-controls`, with a layout that saves as text. Flutter cannot do this
+   without native code. Dragging a window's tab back does not work on Wayland,
+   which hides window positions.
 9. **Installers and updates.** Flutter stops at a folder of files on desktop.
    `cargo incular` builds and runs apps; add `package` for signed MSIX, DMG,
    AppImage and Flatpak files, then an updater with rollback.

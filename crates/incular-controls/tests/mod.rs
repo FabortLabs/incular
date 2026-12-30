@@ -10,6 +10,10 @@ mod checkbox_contract;
 mod context_menu_pointer;
 #[path = "controls_test.rs"]
 mod controls_test;
+#[path = "dock_area.rs"]
+mod dock_area;
+#[path = "dock_layout.rs"]
+mod dock_layout;
 #[path = "document_editor.rs"]
 mod document_editor;
 #[path = "migrated_tests.rs"]

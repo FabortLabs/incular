@@ -31,6 +31,8 @@ incular-text = { workspace = true }
 incular-semantics = { workspace = true }
 incular-scroll = { workspace = true }
 incular-widgets = { workspace = true }
+incular-platform = { workspace = true }
+thiserror = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true
