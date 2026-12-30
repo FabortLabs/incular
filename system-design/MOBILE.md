@@ -1,9 +1,26 @@
 # Incular on Android and iOS
 
-Status: **proposed** (2026-11-21). Nothing here is implemented beyond the
-semantic adapters in `incular-android` and `incular-ios`. When a phase lands,
-move the parts it settles into [ARCHITECTURE.md](ARCHITECTURE.md),
-`specs/architecture.json` and the crate READMEs, and delete them from here.
+Status: **partly implemented, experimental** (2026-12-29). Apps build and run on
+Android 8.0+ and iOS 16+ with `cargo incular run android` and `run ios`. The
+sections below mix what exists with what is planned; this table says which is
+which, and the crate READMEs describe the code as it is.
+
+| Area | Works today | Still planned |
+| --- | --- | --- |
+| Hosting (§3, §4) | `incular-host`, `incular-mobile`, the Kotlin activity and the Rust UIKit shell: surfaces, frame pump, lifecycle, restoration after the system ends the app | Add-to-app: `IncularFragment`, the Swift package, engine caching |
+| Rendering (§5) | Vulkan with GLES fallback, Metal | Persistent pipeline cache |
+| Input and text (§6, §7) | Touch, stylus, mouse, hardware keys, IME, autofill, predictive back | Text deltas |
+| System UI (§8) | Safe areas, keyboard insets, system bars, orientation, haptics | Share sheet |
+| Accessibility (§9) | TalkBack and VoiceOver | |
+| Native code (§11, §16) | Kotlin sources and Maven artifacts of apps and plugin crates, platform views above the surface, external textures, video and audio (`media` feature) | Swift sources of plugins, first-party plugin crates, composited platform views |
+| Permissions (§12) | Raw `[android] permissions` and `[ios] info` entries | Portable `[permissions]` and the runtime request API |
+| `Incular.toml` (§14) | The keys §14.2 lists as read today | `[permissions]`, `[links]`, `[privacy]`, `[assets]`, `[strings]`, icons and splash screens |
+| Tooling (§15) | `new`, `init`, `run`, `build`, `devices`, `info`, `clean`, `doctor`; signed APKs and app bundles; ad hoc signed iOS bundles | Signing for iPhones, App Store packages, `logs`, `eject` |
+| Background work (§13.7) | | All of it |
+
+When a phase lands, move the parts it settles into
+[ARCHITECTURE.md](ARCHITECTURE.md), `specs/architecture.json` and the crate
+READMEs, delete them from here, and update the table.
 
 This spec covers how Incular runs on phones and tablets: hosting, rendering,
 input, text editing, accessibility, lifecycle, native interop, permissions,
@@ -52,7 +69,7 @@ Non-goals for this spec:
 | Permissions | Declared once as portable capabilities with a user-facing reason; the CLI generates manifest entries, `Info.plist` usage strings, entitlements and the privacy manifest; a runtime API requests them and refuses undeclared ones with a typed error. | §12 |
 | Native projects | Generated into `target/incular/<platform>/` on every build, never hand-edited. Overrides live in `platform/android/` and `platform/ios/` overlays that are merged in. | §14.3 |
 | Package managers | Gradle with Maven dependencies on Android; Swift Package Manager only on iOS (no CocoaPods). | §15 |
-| Build tool | `cargo incular` (`tools/incular-cli`): `new`, `doctor`, `run`, `build` today; `devices`, `logs` planned. | §15 |
+| Build tool | `cargo incular` (`tools/incular-cli`): `new`, `init`, `doctor`, `run`, `build`, `devices` today; `logs` planned. | §15 |
 | Minimum OS | Android 8.0 (API 26); iOS 16. | §15.4 |
 
 ## 3. Hosting model
@@ -957,10 +974,11 @@ accept owning upgrades.
 ## 15. Tooling: `cargo incular`
 
 The tool is a Cargo subcommand, `cargo incular` (crate `incular-cli`, binary `cargo-incular`), so
-it installs and runs like other Cargo tools. Implemented today: `new`,
-`doctor`, `build desktop|android|ios` and `run desktop|android|ios` (desktop
-debug runs go through `dx serve --hot-patch` when available). The table keeps
-the planned names; `create` shipped as `new`.
+it installs and runs like other Cargo tools. Implemented today: `new`, `init`,
+`doctor`, `devices`, `info`, `clean`, `build desktop|android|ios`,
+`run desktop|android|ios` and `hot-run` (desktop, through
+`dx serve --hot-patch`). The table keeps the planned names; `create` shipped as
+`new`, and `build android --bundle` makes the `aab`.
 
 ### 15.1 Commands
 
