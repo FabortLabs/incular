@@ -134,7 +134,7 @@ impl BuildContext {
             current.as_ref().map(|build| {
                 (
                     build.element,
-                    build.queue.clone(),
+                    build.binding.queue.clone(),
                     build.initial_dependencies.clone(),
                 )
             })
