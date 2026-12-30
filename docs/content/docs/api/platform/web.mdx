@@ -30,6 +30,12 @@ soon as the host is installed; the application keeps running in browser
 callbacks. Ship the workspace's size-optimized `dist` profile rather than
 `release`.
 
+With `UrlStrategy::Path`, routes are paths such as `/settings`. Add
+`<base href="/">` to the page's head, before the script, so that `./counter.js`
+also loads on `/users/7`. For an app served from a directory, name that
+directory and end it with a slash: with `<base href="/app/">` the route
+`/settings` is at `/app/settings`.
+
 | Feature | Effect |
 | --- | --- |
 | `web` | `web-host` plus both GPU backends |

@@ -110,7 +110,11 @@ on the browser target.
   and the back and forward buttons deliver the entry they reach. Routes live in
   the URL fragment (`UrlStrategy::Hash`, any static host) or the path
   (`UrlStrategy::Path`, which needs the server to answer every route with the
-  page). Off the browser the provider is an in-memory one starting at `/`.
+  page). Paths start at the site root. If the application is served from a
+  directory, name it in the page's head with `<base href="/app/">`, ending in a
+  slash: the route `/settings` is then `/app/settings`. The same tag keeps
+  relative addresses, such as `./counter.js`, working on every route. Off the
+  browser the provider is an in-memory one starting at `/`.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
 - Browsers expose no system fonts. The on-by-default `default-font` feature
