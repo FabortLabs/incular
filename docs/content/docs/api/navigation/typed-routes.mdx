@@ -5,7 +5,8 @@ icon: Signpost
 ---
 
 `#[derive(Routes)]` reads paths into an enum and prints them from it. A path
-that doesn't agree with its fields, or that two routes share, doesn't compile.
+that doesn't agree with its fields, or that two routes of the enum share, doesn't
+compile.
 `AppRouter` shows the page of a route. There is no code to generate.
 
 ```rust
@@ -72,8 +73,13 @@ On every system, with no more code:
   route next to `/notes/{id}`.
 - `#[derive(RouteParam)]` lets an enum without fields stand in a path, in
   lowercase words: `SortBy::LastEdit` is `last-edit`.
-- Values are escaped and read back as they were, except an empty one at the end
-  of a path.
+- Values are escaped and read back as they were, with four exceptions in a path:
+  - An empty value at the end is lost.
+  - Browsers take `.` and `..` for steps, even escaped.
+  - A `String` in `{..path}` loses a `/` at its start, and does not tell an
+    escaped `/` from one between parts. It holds the path without the query.
+  - With `{..page}`, both enums read the same query and fragment, so give their
+    keys different names. A path that the outer enum also has opens its route.
 
 Anyone can write a path. Check a route's values before you use them, for example
 that a file path from `{..path}` stays inside its folder.
@@ -118,20 +124,27 @@ lets APIs that take a location take a route.
 
 | Method | Effect |
 | --- | --- |
-| `AppRouter::new(first, page)` | Starts at `first`, unless a link or saved state names a route |
+| `AppRouter::new(first, page)` | Starts at `first`, unless a link or saved state names a route. Create it once, outside the builders |
 | `AppRouter::of(context)` | The router above a page; `maybe_of` returns an `Option` |
 | `go(route)` | Shows a route over the ones its path starts with: `/` and `/notes` for `/notes/3` |
 | `push(route)` | Opens a route over the current page |
 | `replace(route)` | Shows a route in place of the current page |
-| `pop()` | Closes the current page, unless it is the only one |
+| `pop()` | Closes the current page, unless it is the only one. A browser gets a new entry for the page below |
 | `current()`, `stack()`, `can_pop()` | What is open. A builder that reads them follows them |
-| `redirect(f)` | Asks `f` before each route; `refresh()` asks again |
+| `redirect(f)` | Asks `f` before each route. It does not follow signals: call `refresh()` when its answers change |
 | `restoration_id(key)` | Saves the open pages in the surrounding [restoration](/docs/api/application/restoration) scope |
 | `provider(provider)` | Another source of addresses, such as paths instead of `#` in a browser |
 
 Clones are handles to the same router. Covered pages stay mounted with their
 state. `go` and `replace` keep a page whose path stays the same, so a change of
 the query only builds it again.
+
+The start goes by what names a route: first a link or the browser's address, then
+saved pages, then `first`. `#/` names the route `/`, an address without `#` names
+none. With real paths, `/` counts as none.
+
+One router has the browser's address: the first in the tree. Another `AppRouter`
+in one of its pages, for tabs, keeps its routes to itself.
 
 A link that no route fits is ignored, and reported in debug builds. End the enum
 with `#[route("/{..path}")]` to show a page for it.
@@ -171,7 +184,8 @@ fn main() {
 }
 ```
 
-The redirect holds for links, Back and history as well.
+The redirect holds for links, Back and history as well. The page a redirect leads
+to takes the history entry of the one it guards, so Back does not get stuck.
 
 Related: [`Router`](/docs/api/application/router),
 [`Navigator`](/docs/api/navigation/navigator),

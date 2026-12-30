@@ -2,11 +2,17 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
+use incular::widgets::{
+    RouteInformationListener, RouteInformationProvider, RouteInformationReportingType as Reporting,
+    RouteInformationSubscription, RouterError,
+};
 use incular::{prelude::*, widgets::internal::connect_host_history};
 use incular_config::Constraints;
+use incular_core::RestorationBackend;
 
 #[derive(Clone, Debug, PartialEq, Routes)]
 enum AppRoute {
@@ -154,6 +160,12 @@ fn links_lead_to_routes() {
         |uri: &str| AppRoute::from_information(&RouteInformation::from_uri(uri)).expect("a route");
     assert_eq!(from("https://example.com/notes/3"), note(3));
     assert_eq!(from("https://example.com"), AppRoute::Home);
+    // As the browser build shows them.
+    assert_eq!(from("https://example.com/#/notes/3"), note(3));
+    assert_eq!(
+        from("https://example.com/app.html#/notes?x=1"),
+        AppRoute::Notes
+    );
     assert_eq!(from("app://notes/3"), note(3));
     assert_eq!(from("app:///notes/3"), note(3));
     assert_eq!(from("app:notes"), AppRoute::Notes);
@@ -162,6 +174,13 @@ fn links_lead_to_routes() {
         from("app://find/a%2Fb%26?1=true"),
         AppRoute::Find("a/b&".into(), true)
     );
+}
+
+fn locations(provider: &MemoryRouteInformationProvider) -> Vec<(String, Reporting)> {
+    let reports = provider.reports().into_iter();
+    reports
+        .map(|(route, reporting)| (route.location().to_owned(), reporting))
+        .collect()
 }
 
 type Log = Rc<RefCell<Vec<String>>>;
@@ -231,6 +250,13 @@ impl App {
     fn location(&self) -> String {
         self.provider.value().location().to_owned()
     }
+
+    /// The reports since the last call.
+    fn reports(&self) -> Vec<(String, Reporting)> {
+        let reports = locations(&self.provider);
+        self.provider.clear_reports();
+        reports
+    }
 }
 
 #[test]
@@ -287,7 +313,7 @@ fn pages_stay_mounted_below_others() {
     app.frame();
     assert_eq!(app.paths(), ["/notes"]);
     let (_, reporting) = app.provider.reports().pop().expect("reports");
-    assert_eq!(reporting, RouteInformationReportingType::Neglect);
+    assert_eq!(reporting, Reporting::Neglect);
 }
 
 #[test]
@@ -426,14 +452,7 @@ fn the_first_router_follows_the_host() {
     });
     frame(&mut runtime);
     assert_eq!(router.current(), note(3));
-    let reports = |page: &MemoryRouteInformationProvider| -> Vec<_> {
-        let reports = page.reports().into_iter();
-        reports
-            .map(|(route, reporting)| (route.location().to_owned(), reporting))
-            .collect()
-    };
-    use RouteInformationReportingType as Reporting;
-    assert_eq!(reports(&page), [("/notes/3".into(), Reporting::Neglect)]);
+    assert_eq!(locations(&page), [("/notes/3".into(), Reporting::Neglect)]);
 
     let second = logging_router(&Log::default());
     let mut other = mount(&second);
@@ -443,8 +462,244 @@ fn the_first_router_follows_the_host() {
 
     router.push(AppRoute::Notes);
     frame(&mut runtime);
-    assert_eq!(reports(&page)[1], ("/notes".into(), Reporting::None));
+    assert_eq!(locations(&page)[1], ("/notes".into(), Reporting::Navigate));
     page.set_value("/notes/new");
     frame(&mut runtime);
     assert_eq!(router.current(), AppRoute::NewNote);
+}
+
+#[test]
+fn only_the_app_adds_history_entries() {
+    let signed_in = Rc::new(Cell::new(false));
+    let log = Log::default();
+    let sign_in = || AppRoute::Find("sign-in".into(), true);
+    let router = logging_router(&log).redirect({
+        let signed_in = signed_in.clone();
+        move |route| {
+            if matches!(route, AppRoute::Find(..)) == signed_in.get() {
+                Some(if signed_in.get() {
+                    AppRoute::Home
+                } else {
+                    sign_in()
+                })
+            } else {
+                // Leads to itself, which is no redirect.
+                Some(route.clone())
+            }
+        }
+    });
+    let mut app = App::with("/", router, log);
+    let sign_in = sign_in().to_path();
+    assert_eq!(app.reports(), [(sign_in.clone(), Reporting::Neglect)]);
+    signed_in.set(true);
+    app.router.go(note(3));
+    app.frame();
+    assert_eq!(app.paths(), ["/", "/notes", "/notes/3"]);
+    assert_eq!(app.reports(), [("/notes/3".into(), Reporting::None)]);
+
+    // The browser's Back, to entries that show another address.
+    for (entry, shown) in [
+        (sign_in.as_str(), "/"),
+        (sign_in.as_str(), "/"),
+        ("/notes/", "/notes"),
+        ("/notes/3?utm=x", "/notes/3"),
+    ] {
+        app.provider.set_value(entry);
+        app.frame();
+        assert_eq!(
+            app.reports(),
+            [(shown.into(), Reporting::Neglect)],
+            "{entry}"
+        );
+    }
+    // The app goes on before the entry is corrected.
+    app.provider.set_value(sign_in.as_str());
+    app.router.go(AppRoute::NewNote);
+    app.frame();
+    assert_eq!(app.reports(), [("/notes/new".into(), Reporting::None)]);
+}
+
+#[test]
+fn each_push_adds_an_entry() {
+    let mut app = App::new("/");
+    app.reports();
+    for _ in 0..2 {
+        app.router.push(note(3));
+        app.frame();
+        assert_eq!(app.reports(), [("/notes/3".into(), Reporting::Navigate)]);
+    }
+    assert_eq!(app.paths(), ["/", "/notes/3", "/notes/3"]);
+
+    app.router.push(AppRoute::NewNote);
+    app.router.replace(note(4));
+    app.frame();
+    assert_eq!(app.reports(), [("/notes/4".into(), Reporting::Navigate)]);
+    app.router.go(AppRoute::Home);
+    app.router.replace(AppRoute::Notes);
+    app.frame();
+    assert_eq!(app.reports(), [("/notes".into(), Reporting::None)]);
+    // Nothing moved, so the next one still replaces.
+    app.router.go(AppRoute::Notes);
+    app.router.go(AppRoute::Notes);
+    app.frame();
+    app.reports();
+    app.router.go(AppRoute::Notes);
+    app.router.replace(note(5));
+    app.frame();
+    assert_eq!(app.reports(), [("/notes/5".into(), Reporting::Neglect)]);
+}
+
+fn mount(widget: impl Into<Widget>) -> Runtime {
+    let mut runtime = Runtime::new(WidgetsApp::empty().home(widget).into()).expect("mounts");
+    frame(&mut runtime);
+    runtime
+}
+
+fn frame(runtime: &mut Runtime) {
+    runtime
+        .run_frame(Constraints::tight(Size::new(320., 240.)))
+        .expect("a frame");
+}
+
+#[derive(Default)]
+struct Saved(RefCell<HashMap<Vec<RestorationKey>, serde_json::Value>>);
+
+impl RestorationBackend for Saved {
+    fn read_value(&self, path: &[RestorationKey]) -> Option<serde_json::Value> {
+        self.0.borrow().get(path).cloned()
+    }
+
+    fn write_value(&self, path: &[RestorationKey], value: serde_json::Value) {
+        self.0.borrow_mut().insert(path.to_vec(), value);
+    }
+
+    fn remove_value(&self, path: &[RestorationKey]) {
+        self.0.borrow_mut().remove(path);
+    }
+}
+
+#[test]
+fn a_link_goes_before_saved_pages() {
+    let saved = Rc::new(Saved::default());
+    let id = || RestorationKey::new("pages").expect("a key");
+    // Returns what is open, after `then`.
+    let run = |first: AppRoute, start: &str, then: &dyn Fn(&AppRouter<AppRoute>)| {
+        let router = AppRouter::new(first, |_, _| SizedBox::expand().into())
+            .provider(MemoryRouteInformationProvider::new(start))
+            .restoration_id(id());
+        let mut runtime = mount(UnmanagedRestorationScope::with_scope(
+            RestorationScope::root(saved.clone()),
+            Widget::from(router.clone()),
+        ));
+        then(&router);
+        frame(&mut runtime);
+        router.current().to_path()
+    };
+    let stay = |_: &AppRouter<AppRoute>| {};
+    // The first route is saved, not the `/` that named none.
+    assert_eq!(run(AppRoute::Notes, "/", &stay), "/notes");
+    assert_eq!(run(AppRoute::NewNote, "/", &stay), "/notes");
+    assert_eq!(
+        run(AppRoute::Home, "/", &|router| router.push(note(3))),
+        "/notes/3"
+    );
+    assert_eq!(run(AppRoute::Home, "/", &stay), "/notes/3");
+    assert_eq!(run(AppRoute::Home, "/projects/x", &stay), "/projects/x");
+    // What the link opened is saved in turn.
+    assert_eq!(run(AppRoute::Home, "/", &stay), "/projects/x");
+}
+
+/// A browser's address, where `#/` names a route and no fragment does not.
+#[derive(Clone)]
+struct Page(MemoryRouteInformationProvider);
+
+impl RouteInformationProvider for Page {
+    fn value(&self) -> RouteInformation {
+        self.0.value()
+    }
+
+    fn names_route(&self) -> bool {
+        true
+    }
+
+    fn set_platform_route_information(&self, information: RouteInformation) {
+        self.0.set_platform_route_information(information);
+    }
+
+    fn subscribe(&self, listener: RouteInformationListener) -> RouteInformationSubscription {
+        self.0.subscribe(listener)
+    }
+
+    fn router_reports_new_route_information(
+        &self,
+        information: RouteInformation,
+        reporting: Reporting,
+    ) -> Result<(), RouterError> {
+        self.0
+            .router_reports_new_route_information(information, reporting)
+    }
+}
+
+#[test]
+fn a_reload_at_the_root_stays_there() {
+    let page = Page(MemoryRouteInformationProvider::root());
+    connect_host_history({
+        let page = page.clone();
+        move || Rc::new(page.clone())
+    });
+    let router = AppRouter::new(AppRoute::Notes, |_, _| SizedBox::expand().into());
+    let mut runtime = mount(router.clone());
+    assert_eq!(router.current(), AppRoute::Home);
+    // Mounted anew, it keeps what the app opened meanwhile.
+    router.go(note(3));
+    frame(&mut runtime);
+    drop(runtime);
+    router.go(AppRoute::NewNote);
+    let _runtime = mount(router.clone());
+    assert_eq!(router.current(), AppRoute::NewNote);
+}
+
+#[test]
+fn a_router_in_a_page_leaves_the_address_alone() {
+    let page = MemoryRouteInformationProvider::new("/notes/3");
+    connect_host_history({
+        let page = page.clone();
+        move || Rc::new(page.clone())
+    });
+    let paths = MemoryRouteInformationProvider::new("/projects/x");
+    for own_provider in [false, true] {
+        page.clear_reports();
+        // Made first, but it mounts inside the other one.
+        let inner = AppRouter::new(AppRoute::Home, |_, _| SizedBox::expand().into());
+        let outer = AppRouter::new(AppRoute::Home, {
+            let inner = inner.clone();
+            move |_, _| inner.clone().into()
+        });
+        let outer = if own_provider {
+            outer.provider(paths.clone())
+        } else {
+            outer
+        };
+        let mut runtime = mount(outer.clone());
+        inner.go(AppRoute::Notes);
+        frame(&mut runtime);
+        assert_eq!(inner.current(), AppRoute::Notes);
+        if own_provider {
+            assert_eq!(outer.current().to_path(), "/projects/x");
+            assert_eq!(page.report_count(), 0);
+        } else {
+            assert_eq!(outer.current(), note(3));
+            assert_eq!(locations(&page), [("/notes/3".into(), Reporting::Neglect)]);
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "no AppRouter<")]
+fn a_missing_router_says_what_to_do() {
+    let router = AppRouter::new(AppRoute::Home, |_, context| {
+        let _missing = AppRouter::<ProjectRoute>::of(context);
+        SizedBox::expand().into()
+    });
+    App::with("/", router, Log::default());
 }

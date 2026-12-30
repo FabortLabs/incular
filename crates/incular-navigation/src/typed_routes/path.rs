@@ -42,6 +42,14 @@ pub(super) fn of_uri(uri: &str) -> Cow<'_, str> {
         Some(host) if !matches!(url.scheme(), "http" | "https") => {
             format!("/{host}{}", &url[Position::BeforePath..])
         }
+        // As a browser shows it, unless the paths are the routes.
+        Some(_)
+            if url
+                .fragment()
+                .is_some_and(|fragment| fragment.starts_with('/')) =>
+        {
+            url[Position::BeforeFragment..].to_owned()
+        }
         _ => url[Position::BeforePath..].to_owned(),
     }
     .into()

@@ -268,6 +268,12 @@ pub trait RouteInformationProvider: 'static {
     /// Returns the current platform route.
     fn value(&self) -> RouteInformation;
 
+    /// Whether the platform chose [`Self::value`], as a link or an address
+    /// does. A plain start is at `/` because no route was named.
+    fn names_route(&self) -> bool {
+        self.value() != RouteInformation::default()
+    }
+
     /// Whether an incoming platform message should be claimed. Explicit
     /// platform-history providers opt in only while they have listeners.
     fn accepts_platform_updates(&self) -> bool {
