@@ -1,9 +1,10 @@
 """Check notifications in headless Chrome, with the `notifications` example.
 
 Shows one through the service worker, presses its button and taps it, with the
-page open and closed, and looks at what the page says then. A test cannot click
-a notification for real, so it sends the worker the event that a click would;
-Chrome then refuses to bring the page to the front, which is not checked.
+page open and closed, and looks at what the page says then. Then has two tabs
+call at once. A test cannot click a notification for real, so it sends the worker
+the event that a click would; Chrome then refuses to bring the page to the front,
+which is not checked.
 
     python scripts/web-smoke.py --examples notifications --out target/web-smoke
     python scripts/web-notifications.py target/web-smoke/notifications
@@ -43,10 +44,17 @@ COUNT = """
   const show = ServiceWorkerRegistration.prototype.showNotification;
   window.notificationsUp = 0;
   ServiceWorkerRegistration.prototype.showNotification = async function (...options) {
+    await window.hold;
     await show.apply(this, options);
     window.notificationsUp += 1;
   };
 }
+"""
+
+HOLD = "window.hold = new Promise(resolve => { window.release = resolve; }); null"
+
+LOCKS = """
+navigator.locks.query().then(({ held, pending }) => [held.length, pending.length])
 """
 
 SHOWN = """
@@ -184,6 +192,20 @@ def main():
         page = Page(chrome, url)
         page.find("You opened the notification.")
         print("A tap waits for a page that was closed.")
+
+        # Asking for the list while another tab shows one would lose it.
+        evaluate(chrome, page.session, HOLD)
+        page.click("Show")
+        wait("no tab shows", lambda: evaluate(chrome, page.session, LOCKS)[0], page)
+        other = Page(chrome, url)
+        other.click("Cancel")
+        wait("cancel does not wait for the other tab",
+             lambda: evaluate(chrome, page.session, LOCKS)[1], other)
+        evaluate(chrome, page.session, "release()")
+        wait("the held notification does not show",
+             lambda: evaluate(chrome, page.session, "notificationsUp") == 1, page)
+        wait("a notification of another tab stays", lambda: shown() == [], other)
+        print("A tab waits until another has shown its notification.")
     server.shutdown()
 
 
