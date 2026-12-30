@@ -3,12 +3,13 @@
 //! the booted simulator.
 
 use crate::{
-    Attach,
+    Attach, assets,
     config::{AppConfig, NetworkConfig, PlistValue},
     process,
     project::{Profile, Project},
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::AssetManifestFormat;
 use std::{
     fmt::Write as _,
     net::Ipv4Addr,
@@ -50,6 +51,7 @@ pub fn build(
     destination: Destination,
 ) -> Result<PathBuf> {
     let config = &project.config;
+    let files = assets::collect(project)?;
     let features = features.unwrap_or(&config.mobile_features);
     let triple = destination.triple();
     let mut command = project.cargo("build");
@@ -77,6 +79,7 @@ pub fn build(
         &app.join("Info.plist"),
         info_plist(config, name, destination),
     )?;
+    assets::package(&files, &app, &[AssetManifestFormat::Binary])?;
     process::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])

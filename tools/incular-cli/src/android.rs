@@ -4,12 +4,13 @@
 //! with `adb`, launches it and shows its log.
 
 use crate::{
-    Attach,
+    Attach, assets,
     config::{Abi, AndroidSigning, AppConfig, FILE_NAME, NetworkConfig},
     process,
     project::{Profile, Project},
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::AssetManifestFormat;
 use std::{
     borrow::Cow,
     collections::BTreeSet,
@@ -163,6 +164,7 @@ pub fn build(
     package: PackageKind,
 ) -> Result<PathBuf> {
     let config = &project.config.android;
+    let files = assets::collect(project)?;
     let signing = config
         .signing
         .as_ref()
@@ -177,6 +179,8 @@ pub fn build(
         process::copy_if_changed(&library, &jni_libs.join(abi.name()).join(LIBRARY))?;
     }
     remove_other_abis(&jni_libs, abis)?;
+    let packaged = gradle_project.join("app").join("assets");
+    assets::package(&files, &packaged, &[AssetManifestFormat::Binary])?;
     let graph = project.build_graph(abis[0].triple(), features)?;
     if graph.version("incular-android").is_none() {
         bail!(
@@ -645,6 +649,7 @@ android {{
     }}
     sourceSets.getByName("main") {{
         java.srcDirs({sources})
+        assets.srcDirs("assets")
         jniLibs.srcDirs("jniLibs")
     }}
 {source_sets}{signing_config}    buildTypes.getByName("release") {{
@@ -652,6 +657,12 @@ android {{
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "incular-rules.pro"{app_rules})
         signingConfig = signingConfigs.getByName("{signing_name}")
+    }}
+    androidResources {{
+        // The app maps its fonts from the package.
+        noCompress += listOf("ttf", "otf", "ttc", "otc")
+        // The default without the rule that drops directories named `_*`.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
     }}
     compileOptions {{
         sourceCompatibility = JavaVersion.VERSION_17

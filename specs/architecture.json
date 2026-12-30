@@ -328,6 +328,7 @@
       "support": "Partial; surfaces, touch, insets, lifecycle, text input, system settings and bars, TalkBack and embedded native views run on Android 8.0+ (API 26). Permissions follow the mobile spec phases.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-config",
         "incular-core",
         "incular-mobile",
@@ -727,6 +728,7 @@
       "support": "Experimental wasm32 canvas host; WebGPU validated in Chromium, WebGL2 is the fallback backend.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-core",
         "incular-desktop",
         "incular-platform",
@@ -870,7 +872,9 @@
       "default_api_class": "application",
       "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
       "support": "Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
-      "allowed_dependencies": []
+      "allowed_dependencies": [
+        "incular-assets"
+      ]
     },
     {
       "name": "incular-tests",

@@ -4,11 +4,15 @@
 //! `docs/content/docs/api/platform/hot-reload.mdx`.
 
 use crate::{
-    process,
+    assets, process,
     project::{HotReload, Profile, Project},
 };
-use anyhow::{Result, bail};
-use std::{path::PathBuf, process::Command};
+use anyhow::{Context, Result, bail};
+use incular_assets::{AppFiles, AssetManifestFormat};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// Builds the app and returns its executable.
 pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -> Result<PathBuf> {
@@ -20,6 +24,17 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
         .target_dir
         .join(profile.dir())
         .join(project.target.output_path(std::env::consts::EXE_SUFFIX)))
+}
+
+/// Puts `executable` and the app's files in one directory, which runs on any
+/// computer it is copied to, and returns the executable there.
+pub fn bundle(project: &Project, files: &AppFiles, executable: &Path) -> Result<PathBuf> {
+    let directory = project.generated_dir("desktop");
+    let name = executable.file_name().context("the app has no file name")?;
+    let copy = directory.join(name);
+    process::copy_if_changed(executable, &copy)?;
+    assets::package(files, &directory, &[AssetManifestFormat::Binary])?;
+    Ok(copy)
 }
 
 /// Runs the app with `cargo run` until it exits, passing it `app_args`.

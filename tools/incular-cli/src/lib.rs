@@ -10,6 +10,7 @@
 //! cargo incular run android         # build, install, launch, show the log
 //! cargo incular build ios           # an .app bundle for the simulator
 //! cargo incular info                # the app and config resolved here
+//! cargo incular assets              # the files and fonts that ship with it
 //! cargo incular devices             # phones, emulators and simulators
 //! cargo incular add button          # copy components in from the registry
 //! cargo incular clean               # delete the generated native projects
@@ -28,6 +29,7 @@
 //! §14 and §15 for the design.
 
 pub mod android;
+pub mod assets;
 pub mod cli;
 pub mod config;
 pub mod desktop;
@@ -93,6 +95,7 @@ pub fn run(cli: Cli) -> Result<()> {
             &args,
         )?),
         Command::Info(args) => info(&args),
+        Command::Assets(args) => assets::run(&args),
         Command::Devices => devices::list(),
         Command::Clean(args) => clean(&args),
         Command::Doctor => {
@@ -119,7 +122,15 @@ fn build(args: &BuildArgs) -> Result<()> {
     let profile = args.app.profile();
     let features = args.app.features.as_deref();
     let built = match args.platform {
-        Platform::Desktop => desktop::build(&project, profile, features)?,
+        Platform::Desktop => {
+            let files = assets::collect(&project)?;
+            let executable = desktop::build(&project, profile, features)?;
+            if files.is_empty() {
+                executable
+            } else {
+                desktop::bundle(&project, &files, &executable)?
+            }
+        }
         Platform::Android => {
             let abis = if args.abi.is_empty() {
                 &project.config.android.abis
@@ -162,7 +173,12 @@ fn run_app(args: &RunArgs) -> Result<()> {
     let profile = args.app.profile();
     let features = args.app.features.as_deref();
     match args.platform {
-        Platform::Desktop => desktop::run(&project, profile, features, &args.args),
+        Platform::Desktop => {
+            // The app reads its files in place, and reports a mistake in
+            // their list. Here one stops the run.
+            assets::collect(&project)?;
+            desktop::run(&project, profile, features, &args.args)
+        }
         Platform::Android => {
             let sdk = android::Sdk::find()?;
             // Find the device first: there is no point building without
@@ -188,6 +204,7 @@ fn run_app(args: &RunArgs) -> Result<()> {
 
 fn hot_run(args: &HotRunArgs) -> Result<()> {
     let project = Project::find(&args.which.selection())?;
+    assets::collect(&project)?;
     desktop::hot_run(&project, args.features.as_deref(), &args.args)
 }
 
@@ -227,6 +244,7 @@ fn info(args: &InfoArgs) -> Result<()> {
             format!("{} build {}", config.version, config.build),
         ),
         ("Mobile features", config.mobile_features.join(", ")),
+        ("Files", assets::summary(&assets::collect(&project)?)),
         ("Hot reload", hot_reload),
         (
             "Android",

@@ -21,6 +21,8 @@ mod dom_view_placement;
 mod dom_views;
 #[cfg(target_arch = "wasm32")]
 mod environment;
+#[cfg(target_arch = "wasm32")]
+mod files;
 mod fonts;
 #[cfg(target_arch = "wasm32")]
 mod gpu_context;
@@ -81,6 +83,11 @@ pub fn run_application(application: incular_runtime::Application) -> Result<(), 
 
 /// Runs an application whose first window draws into `canvas`. Later
 /// windows keep their logical size in canvases floating over the page.
+///
+/// A page with the app's files names their directory:
+/// `<meta name="incular-assets" content="incular_assets/">`. The application
+/// then starts once its fonts and preloaded files have arrived, after this
+/// function returned, so a failure to start is logged to the console instead.
 pub fn run_application_in(
     application: incular_runtime::Application,
     canvas: CanvasTarget,
@@ -89,7 +96,19 @@ pub fn run_application_in(
     {
         let page_owned = matches!(canvas, CanvasTarget::Element(_));
         let services = WebPlatformServices::new(resolve_canvas(canvas)?, page_owned);
-        incular_desktop::run_application_with_services(application, services)?;
+        let Some(directory) = files::directory() else {
+            incular_desktop::run_application_with_services(application, services)?;
+            return Ok(());
+        };
+        wasm_bindgen_futures::spawn_local(async move {
+            files::load(directory).await;
+            if let Err(error) =
+                incular_desktop::run_application_with_services(application, services)
+            {
+                let message = format!("Incular could not start: {error}");
+                web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&message));
+            }
+        });
         Ok(())
     }
     #[cfg(not(target_arch = "wasm32"))]
