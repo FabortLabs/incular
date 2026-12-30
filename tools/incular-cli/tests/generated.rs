@@ -383,6 +383,8 @@ fn an_app_that_declares_nothing_asks_for_nothing() {
     assert!(!plist.contains("CFBundleURLTypes"), "{plist}");
     assert_eq!(ios::entitlements(&config), None);
     assert_eq!(desktop::desktop_entry(&config, Path::new("/a")), None);
+    assert_eq!(desktop::app_variable(&config), None);
+    assert!(!manifest.contains("<receiver"), "{manifest}");
 }
 
 #[test]
@@ -402,6 +404,19 @@ fn permissions_reach_the_android_manifest() {
         "<uses-feature android:name=\"android.hardware.camera\" android:required=\"false\" />"
     ));
     assert!(!manifest.contains("Scan codes."), "{manifest}");
+}
+
+#[test]
+fn notifications_reach_android_and_desktops() {
+    let declared = "[permissions]\nnotifications = {}\n";
+    let manifest = manifest(declared);
+    // They outlive a restart of the device.
+    assert_eq!(permission(&manifest, "RECEIVE_BOOT_COMPLETED"), "");
+    assert!(manifest.contains("android:name=\"dev.incular.NotificationReceiver\""));
+    assert!(manifest.contains("android.intent.action.BOOT_COMPLETED"));
+    let config = config(&format!("{APP}{declared}"));
+    let app = desktop::app_variable(&config).expect("the app is declared");
+    assert_eq!(app, format!("{} {}", config.id, config.name));
 }
 
 #[test]

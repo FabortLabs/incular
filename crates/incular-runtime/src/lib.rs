@@ -57,9 +57,13 @@ mod service_extensions;
 mod simulation;
 mod store;
 mod system_assets;
+mod typed_form;
 mod ui_cache;
 pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
+#[doc(hidden)]
+pub use typed_form::{ErrorSource, FormControl, FormLink};
+pub use typed_form::{Field, ShowErrors, TextValue, TypedForm, TypedFormState};
 pub use ui_cache::UiCacheUsage;
 mod tasks;
 mod text_shortcuts;
@@ -90,9 +94,8 @@ pub use application_activations::{
 };
 pub use application_shell::{
     ApplicationShellRequestId, ApplicationShellService, MemoryApplicationShellAdapter,
-    NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellEvent, NativeApplicationShellOperation, NativeApplicationShellRequest,
-    NotificationHandle, TrayItemHandle,
+    NativeApplicationShellCompletion, NativeApplicationShellEvent, NativeApplicationShellOperation,
+    NativeApplicationShellRequest, TrayItemHandle,
 };
 pub use application_types::{
     ApplicationLifecycle, LastWindowPolicy, LifecycleTransition, RestorableWindowFactory,

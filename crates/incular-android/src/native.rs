@@ -73,10 +73,7 @@ pub fn with_env<T>(
 
 /// A thread that starts in native code would only find the system's classes.
 fn use_app_classes(env: &mut Env<'_>) -> jni::errors::Result<()> {
-    let context = ndk_context::android_context().context();
-    // SAFETY: the shell published a global reference to the application
-    // context there, which it never deletes. `JObject` does not either.
-    let context = unsafe { JObject::from_raw(env, context.cast()) };
+    let context = application_context(env);
     let loader = env
         .call_method(
             &context,
@@ -87,6 +84,14 @@ fn use_app_classes(env: &mut Env<'_>) -> jni::errors::Result<()> {
         .l()?;
     let loader = env.cast_local::<JClassLoader>(loader)?;
     JThread::current_thread(env)?.set_context_class_loader(env, &loader)
+}
+
+/// Only inside [`with_env`], which fails before there is one.
+pub(crate) fn application_context<'local>(env: &Env<'local>) -> JObject<'local> {
+    let context = ndk_context::android_context().context();
+    // SAFETY: the shell published a global reference to the application
+    // context there, which it never deletes. `JObject` does not either.
+    unsafe { JObject::from_raw(env, context.cast()) }
 }
 
 /// The activity on screen, or that was last. `None` when there is none, such

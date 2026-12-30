@@ -55,6 +55,7 @@ use incular_core::{
     RestorationKey,
 };
 use incular_platform::links::{self, DeclaredLinks};
+use incular_platform::notifications::DeclaredApp;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot,
     ExternalDragEvent, ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
@@ -210,6 +211,7 @@ pub struct Application {
     launch_activation: LaunchActivation,
     single_instance_policy: Option<SingleInstancePolicy>,
     declared_links: Option<DeclaredLinks>,
+    declared_app: Option<DeclaredApp>,
     link_routing: Cell<bool>,
     display_catalog: Arc<RwLock<DisplayCatalog>>,
     pub(crate) simulation_receiver: mpsc::Receiver<simulation::SimulationRequest>,
@@ -527,6 +529,7 @@ impl Application {
             launch_activation: LaunchActivation::current_process(),
             single_instance_policy: None,
             declared_links: None,
+            declared_app: None,
             link_routing: Cell::new(true),
             display_catalog,
             simulation_receiver,
@@ -842,6 +845,19 @@ impl Application {
     #[must_use]
     pub const fn declared_links(&self) -> Option<&DeclaredLinks> {
         self.declared_links.as_ref()
+    }
+
+    /// Tells the app's id and name, which notifications on Windows and Linux
+    /// need.
+    #[doc(hidden)]
+    pub fn declare_app(&mut self, app: Option<DeclaredApp>) {
+        self.declared_app = app;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared_app(&self) -> Option<&DeclaredApp> {
+        self.declared_app.as_ref()
     }
 
     /// Whether the outermost mounted `Router` follows the links that open the
