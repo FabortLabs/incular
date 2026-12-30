@@ -131,6 +131,7 @@ on the browser target.
 - Word selection and word-wise caret movement use the browser's
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
+- `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
   `localStorage` (`BrowserRestorationStore`).
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /

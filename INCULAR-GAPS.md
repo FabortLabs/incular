@@ -8,10 +8,3 @@ the workaround DevTools uses today.
 
 - **Prelude name clash.** `incular::prelude::Key` is the widget-key trait, so
   the keyboard key must be spelled `incular::core::KeyboardKey`.
-
-## Performance
-
-- **No subtree memoization primitive.** A root builder that rebuilds
-  rebuilds everything under it unless the caller returns the identical
-  `Widget` (only `ptr_eq` or leaf equality bails out of reconciliation).
-  Workaround: `shell::WidgetCache`, keyed by a hash of the region's inputs.

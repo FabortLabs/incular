@@ -7,3 +7,7 @@ id = "dev.incular.examples.navigation_showcase"
 [build]
 # Android and iOS builds: the embedders and the Material widgets.
 mobile-features = ["mobile", "material"]
+
+[links]
+# `incular-showcase://anything` opens the app.
+schemes = ["incular-showcase"]
