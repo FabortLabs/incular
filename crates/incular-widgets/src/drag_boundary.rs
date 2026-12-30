@@ -160,6 +160,7 @@ impl DragBoundary {
 }
 
 impl From<DragBoundary> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DragBoundary) -> Self {
         Widget::retained_builder(
             |_| DragBoundaryLink(LayerLink::new()),

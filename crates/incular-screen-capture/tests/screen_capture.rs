@@ -15,6 +15,10 @@ pub(super) fn run_background_work() {
         thread::spawn(|| match work {
             BackgroundWork::Future(future) => block_on(future),
             BackgroundWork::Blocking(work) => work(),
+            BackgroundWork::Sleep(duration, reply) => {
+                thread::sleep(duration);
+                reply.send(Ok(()));
+            }
         });
     });
 }

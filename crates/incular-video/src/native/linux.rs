@@ -132,6 +132,7 @@ impl NativePicture {
                 _held: self.0.clone(),
             }),
             color: None,
+            size: None,
         })
     }
 }

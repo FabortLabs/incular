@@ -70,6 +70,7 @@ wasm-bindgen-futures = { workspace = true }
 # Needs a browser: `scripts/web-video-frames.py` runs it.
 [[test]]
 name = "web"
+path = "tests/web.rs"
 harness = false
 
 [package.metadata.docs.rs]

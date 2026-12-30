@@ -58,6 +58,9 @@ pub enum Command {
     /// Build and start the app on this computer and patch code edits into it
     /// while it runs, under `dx serve --hot-patch`.
     HotRun(HotRunArgs),
+    /// Run the package's tests with `cargo test`, and list the pictures that
+    /// no longer match.
+    Test(TestArgs),
     /// Copy components from the registry into the app, where they are yours
     /// to change.
     Add(AddArgs),
@@ -288,6 +291,48 @@ pub struct HotRunArgs {
     /// Arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct TestArgs {
+    /// Only tests with this in their name.
+    #[arg(value_name = "FILTER")]
+    pub filter: Option<String>,
+    /// Save the pictures that are missing or no longer match, instead of
+    /// failing.
+    #[arg(short, long)]
+    pub update: bool,
+    /// The package's directory [default: the nearest with an Incular.toml,
+    /// else the current package].
+    #[arg(long, value_name = "DIR", conflicts_with = "package")]
+    pub app: Option<PathBuf>,
+    /// A package of the current workspace, instead of --app.
+    #[arg(short, long, value_name = "NAME")]
+    pub package: Option<String>,
+    /// Cargo features.
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    pub features: Vec<String>,
+    /// Optimized build. Apps in it always follow the platform of this
+    /// computer, so pictures of another do not match.
+    #[arg(short, long)]
+    pub release: bool,
+    #[command(flatten)]
+    pub cargo: CargoArgs,
+    /// More arguments for the tests, after `--`.
+    #[arg(last = true, value_name = "ARGS")]
+    pub args: Vec<String>,
+}
+
+impl TestArgs {
+    #[must_use]
+    pub fn selection(&self) -> Selection {
+        Selection {
+            app: self.app.clone(),
+            package: self.package.clone(),
+            target: None,
+            cargo_flags: self.cargo.flags(),
+        }
+    }
 }
 
 /// Which registry.

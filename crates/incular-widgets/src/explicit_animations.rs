@@ -164,6 +164,7 @@ impl AnimatedBuilder {
 }
 
 impl From<AnimatedBuilder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnimatedBuilder) -> Self {
         value.0.into()
     }
@@ -281,6 +282,7 @@ impl ListenableBuilder {
 }
 
 impl From<ListenableBuilder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ListenableBuilder) -> Self {
         let ListenableBuilder {
             listenable,
@@ -348,6 +350,7 @@ impl<T: 'static> ValueListenableBuilder<T> {
 }
 
 impl<T> From<ValueListenableBuilder<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ValueListenableBuilder<T>) -> Self {
         value.inner.into()
     }

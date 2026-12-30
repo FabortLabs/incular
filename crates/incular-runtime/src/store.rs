@@ -18,6 +18,10 @@ pub trait StoreState: Sized + 'static {
     /// Sets every field, and returns whether any changed.
     #[doc(hidden)]
     fn write(self, signals: &Self::Signals) -> bool;
+    /// `self` with each field that differs between `before` and `after`, from
+    /// `after`.
+    #[doc(hidden)]
+    fn with_changes(self, before: &Self, after: Self) -> Self;
 }
 
 /// Application state with a [`Signal`](crate::Signal) for each field of `T`.
@@ -30,6 +34,10 @@ pub trait StoreState: Sized + 'static {
 /// above a subtree with [`Store::provide`] and read it back with [`Store::of`].
 /// The state lives until the last clone and the last provider are gone. Like a
 /// signal, a store stays on the UI thread.
+///
+/// Two stores are equal if they share the state, whatever its values are. So a
+/// store can be a field of another, such as `rows: Vec<Store<Row>>`, where a
+/// change in one row rebuilds only the readers of that row.
 pub struct Store<T: StoreState>(Rc<T::Signals>);
 
 impl<T: StoreState> Store<T> {
@@ -91,6 +99,14 @@ impl<T: StoreState> Clone for Store<T> {
         Self(self.0.clone())
     }
 }
+
+impl<T: StoreState> PartialEq for Store<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T: StoreState> Eq for Store<T> {}
 
 impl<T: StoreState> Deref for Store<T> {
     type Target = T::Signals;

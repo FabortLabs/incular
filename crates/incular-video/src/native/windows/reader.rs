@@ -208,6 +208,7 @@ pub(super) fn read(shared: &Shared) -> Result<ReadPlanes, DeviceError> {
         layout,
         planes: Box::new(planes),
         color: None,
+        size: None,
     })
 }
 

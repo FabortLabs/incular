@@ -200,6 +200,12 @@ jobs:
       - name: Check reading video frames
         if: ${{ !cancelled() && (env.EXAMPLES == '' || contains(env.EXAMPLES, 'screen_capture')) }}
         run: python3 scripts/web-video-frames.py
+      - name: Check notifications
+        if: ${{ !cancelled() && (env.EXAMPLES == '' || contains(env.EXAMPLES, 'notifications')) }}
+        run: python3 scripts/web-notifications.py target/incular/screenshots/web/notifications
+      - name: Check background tasks
+        if: ${{ !cancelled() && (env.EXAMPLES == '' || contains(env.EXAMPLES, 'background')) }}
+        run: python3 scripts/web-background.py target/incular/screenshots/web/background
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -207,6 +213,9 @@ jobs:
           name: web-screenshots
           path: target/incular/screenshots/web/**/*.png
           if-no-files-found: warn
+      - name: Check routes and the address bar
+        if: ${{ !cancelled() && (env.EXAMPLES == '' || contains(env.EXAMPLES, 'routes')) }}
+        run: python3 scripts/web-routes.py target/incular/screenshots/web/routes
 
   android:
     name: Android emulator

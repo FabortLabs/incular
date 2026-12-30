@@ -78,6 +78,7 @@ fn button(
 }
 
 impl From<PreviewZoomControls> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(controls: PreviewZoomControls) -> Self {
         // Reuse the slider's value and focus node when the shared preview
         // transform changes, rather than replacing a focused control.
@@ -217,6 +218,7 @@ impl PreviewSearchControls {
 }
 
 impl From<PreviewSearchControls> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(controls: PreviewSearchControls) -> Self {
         use incular_widgets::{
             EditableText, ExcludeSemantics, Expanded, GestureDetector, HitTestBehavior, Semantics,
@@ -424,6 +426,7 @@ impl PreviewCardControls {
 }
 
 impl From<PreviewCardControls> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(controls: PreviewCardControls) -> Self {
         let brightness = controls.brightness;
         let toggle = Builder::new(move |_| {
@@ -530,6 +533,7 @@ impl PreviewToolbar {
 }
 
 impl From<PreviewToolbar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(toolbar: PreviewToolbar) -> Self {
         use incular_config::EdgeInsets;
         use incular_widgets::{LayoutBuilder, Padding, Semantics};

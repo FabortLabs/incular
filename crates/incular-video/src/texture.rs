@@ -225,21 +225,19 @@ impl GpuTextureSource for Source {
         if frames.opened.as_ref().is_some_and(|old| old.gpu() != gpu) {
             frames.close();
         }
-        let (mut old, mut was_read) = (None, false);
+        let (mut old, mut is_read) = (None, false);
         if let Some(newest) = frames.newest.take() {
             old = frames.drawn.replace(newest);
             frames.opened = None;
-            was_read = std::mem::take(&mut frames.reads_frame);
+            is_read = std::mem::take(&mut frames.reads_frame);
         }
         if frames.opened.is_none() {
             frames.open(gpu);
         }
         let opened = frames.opened.clone();
-        // Not under the lock: letting go of a frame may wait for its producer,
-        // which may wait to show the next one. The GPU device may do so at
-        // once, also with earlier frames.
+        // Not under the lock: both may call into a producer.
         drop(frames);
-        if was_read && let Some(old) = old {
+        if is_read {
             // Commands that read it were submitted before this, and its
             // producer writes over it once it is let go of.
             gpu.on_submitted_work_done(move || drop(old));

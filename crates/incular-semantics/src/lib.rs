@@ -631,6 +631,52 @@ pub struct SemanticValueBoundsText {
     pub max: Option<String>,
 }
 
+/// The size of a table, on the table, or a place in it, on a cell. A table
+/// that builds only the cells on screen has no other way to say how large it
+/// is. Counts and indexes start with the header, which is row 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SemanticTableInfo {
+    pub rows: Option<usize>,
+    pub columns: Option<usize>,
+    pub row: Option<usize>,
+    pub column: Option<usize>,
+    /// How the rows are ordered by the column of a header.
+    pub sort: Option<SemanticSortDirection>,
+}
+
+impl SemanticTableInfo {
+    /// What a table says of itself.
+    #[must_use]
+    pub const fn size(rows: usize, columns: usize) -> Self {
+        Self {
+            rows: Some(rows),
+            columns: Some(columns),
+            row: None,
+            column: None,
+            sort: None,
+        }
+    }
+
+    /// What a cell or a header says of itself.
+    #[must_use]
+    pub const fn cell(row: usize, column: usize) -> Self {
+        Self {
+            rows: None,
+            columns: None,
+            row: Some(row),
+            column: Some(column),
+            sort: None,
+        }
+    }
+}
+
+/// The order of the rows of a sorted table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemanticSortDirection {
+    Ascending,
+    Descending,
+}
+
 /// Named traversal changes assistive reading order without moving paint
 /// or hit-test ancestry. The browser projects these links as DOM ownership.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -687,6 +733,8 @@ pub struct SemanticState {
     /// node has not been attached to a tree yet.
     pub item_index: Option<usize>,
     pub set_size: Option<usize>,
+    /// The size of a table or a place in it.
+    pub table: Option<Box<SemanticTableInfo>>,
     /// Indicates that the node's value is still being produced.
     pub busy: bool,
     /// Legacy invalid flag, which still takes precedence over a valid result.
@@ -918,6 +966,7 @@ impl Default for SemanticState {
             selection: None,
             item_index: None,
             set_size: None,
+            table: None,
             busy: false,
             invalid: false,
             validation_result: SemanticValidationResult::None,

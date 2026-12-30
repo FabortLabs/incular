@@ -70,7 +70,7 @@ object Cameras {
     @JvmStatic
     fun open(context: Context, camera: Long, id: String, pictures: Surface, width: Int, height: Int, frameRate: Int) {
         val traits = manager(context).getCameraCharacteristics(id)
-        val opened = OpenCamera(context, camera, id, traits, pictures, photoSize(traits, Size(width, height)), frameRate)
+        val opened = OpenCamera(context, camera, id, traits, pictures, Size(width, height), frameRate)
         open[camera] = opened
         opened.start()
     }
@@ -78,6 +78,11 @@ object Cameras {
     @JvmStatic
     fun close(camera: Long) {
         open.remove(camera)?.stop()
+    }
+
+    /** One that stopped by itself. */
+    internal fun forget(camera: Long) {
+        open.remove(camera)
     }
 
     @JvmStatic
@@ -98,21 +103,21 @@ object Cameras {
     private fun sizes(traits: CameraCharacteristics, format: Int): List<Size> =
         traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]?.getOutputSizes(format)?.toList().orEmpty()
 
-    private fun area(size: Size) = size.width.toLong() * size.height
+    internal fun area(size: Size) = size.width.toLong() * size.height
 
     private fun haveSameShape(one: Size, other: Size) =
         abs(one.width.toFloat() / one.height - other.width.toFloat() / other.height) < 0.02f
 
     private fun pictureSize(traits: CameraCharacteristics, wanted: Size): Size {
-        // Android promises to combine photos with pictures up to this size.
+        // Beyond this only the size that was asked for: photos and other apps suffer from it.
         val possible = sizes(traits, ImageFormat.YUV_420_888).filter { area(it) <= 1920L * 1088 || it == wanted }
         val shaped = possible.filter { haveSameShape(it, wanted) }
         return shaped.ifEmpty { possible }.minByOrNull { abs(area(it) - area(wanted)) } ?: Size(640, 480)
     }
 
-    /** The largest that shows what the preview shows. */
-    private fun photoSize(traits: CameraCharacteristics, pictures: Size): Size {
-        val possible = sizes(traits, ImageFormat.JPEG)
+    /** The largest that shows what the preview shows, and is not larger than [most]. */
+    internal fun photoSize(traits: CameraCharacteristics, pictures: Size, most: Long = Long.MAX_VALUE): Size {
+        val possible = sizes(traits, ImageFormat.JPEG).filter { area(it) <= most }
         val shaped = possible.filter { haveSameShape(it, pictures) }
         return shaped.ifEmpty { possible }.maxByOrNull(::area) ?: pictures
     }

@@ -247,6 +247,7 @@ fn wrong_permissions_and_links_name_the_key() {
             "[permissions]\nlocal-network = { reason = \"x\", services = [\"http\"] }",
             "permissions.local-network.services",
         ),
+        ("[background]\ntask = true", "task"),
         ("[links]\nschemes = [\"notes://\"]", "links.schemes"),
         ("[links]\nschemes = [\"Notes\"]", "links.schemes"),
         ("[links]\nschemes = [\"1a\"]", "links.schemes"),

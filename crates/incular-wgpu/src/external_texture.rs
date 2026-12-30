@@ -21,7 +21,7 @@ use bytemuck::Zeroable as _;
 
 use crate::bind_layouts::ResourceSet;
 #[cfg(incular_d3d11)]
-use crate::d3d11 as wgpu;
+use crate::d3d11::{self as wgpu, rejected};
 use crate::pipelines::GpuColorMatrixParams;
 #[cfg(not(incular_d3d11))]
 use wgpu::util::DeviceExt as _;
@@ -61,6 +61,10 @@ pub struct GpuDevice(Arc<DeviceState>);
 
 #[derive(Debug)]
 struct DeviceState {
+    /// Reads the YUV formats of Android's hardware buffers. First, so that its
+    /// Vulkan objects go before the device they were made with.
+    #[cfg(all(target_os = "android", feature = "vulkan"))]
+    ycbcr: Mutex<ycbcr::Converter>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     loss: Arc<Loss>,
@@ -69,9 +73,6 @@ struct DeviceState {
     dx12: Option<windows::Win32::Graphics::Direct3D12::ID3D12Device>,
     bindings: OnceLock<TextureBindings>,
     yuv_bindings: OnceLock<YuvBindings>,
-    /// Reads the YUV formats of Android's hardware buffers.
-    #[cfg(all(target_os = "android", feature = "vulkan"))]
-    ycbcr: Mutex<ycbcr::Converter>,
     /// Everyone who was asked for a texture of this device.
     producers: Mutex<Vec<Weak<dyn DeviceTextures>>>,
 }
@@ -333,7 +334,7 @@ impl GpuDevice {
             return self.checked(|| {
                 let planes = [wgpu::TextureAspect::Plane0, wgpu::TextureAspect::Plane1]
                     .map(|aspect| Plane::whole(texture.clone(), aspect));
-                Ok(self.wrap(planes.into(), Some(layout), size))
+                self.wrap(planes.into(), Some(layout), size)
             });
         }
         if !matches!(
@@ -353,7 +354,7 @@ impl GpuDevice {
                 ..Default::default()
             });
             let size = PhysicalSize::new(texture.width(), texture.height());
-            Ok(self.wrap(vec![Plane { texture, view }], None, size))
+            self.wrap(vec![Plane { texture, view }], None, size)
         })
     }
 
@@ -398,7 +399,7 @@ impl GpuDevice {
                 .into_iter()
                 .map(|texture| Plane::whole(texture, wgpu::TextureAspect::All))
                 .collect();
-            Ok(self.wrap(planes, Some(layout), size))
+            self.wrap(planes, Some(layout), size)
         })
     }
 
@@ -410,7 +411,7 @@ impl GpuDevice {
     /// # Errors
     ///
     /// The size is zero or too large, the device has no 16-bit textures for
-    /// [`YuvLayout::P010`], or the device is lost.
+    /// [`YuvLayout::P010`] or not enough memory, or the device is lost.
     pub fn create_yuv_texture(
         &self,
         layout: YuvLayout,
@@ -428,9 +429,29 @@ impl GpuDevice {
             let planes = layout
                 .textures(size)
                 .map(|plane| self.memory_plane("incular YUV plane", plane.format, plane.size))
-                .collect();
-            Ok(self.wrap(planes, Some(layout), size))
+                .collect::<Result<_, _>>()?;
+            self.wrap(planes, Some(layout), size)
         })
+    }
+
+    /// Runs inside [`Self::checked`], which hears of what `wgpu` refuses.
+    fn create_plane(
+        &self,
+        descriptor: &wgpu::TextureDescriptor<'_>,
+    ) -> Result<Plane, GpuTextureError> {
+        let device = &self.0.device;
+        #[cfg(not(incular_d3d11))]
+        {
+            let texture = device.create_texture(descriptor);
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Ok(Plane { texture, view })
+        }
+        #[cfg(incular_d3d11)]
+        {
+            let texture = device.try_create_texture(descriptor).map_err(rejected)?;
+            let view = texture.try_create_view().map_err(rejected)?;
+            Ok(Plane { texture, view })
+        }
     }
 
     /// Whether planes of 16-bit samples can be read.
@@ -457,12 +478,16 @@ impl GpuDevice {
     ) -> Result<GpuTexture, GpuTextureError> {
         self.checked(|| {
             let (views, layout) = self.0.device.import(texture)?;
-            Ok(self.wrap_views(views, layout))
+            self.wrap_views(views, layout)
         })
     }
 
     #[cfg(incular_d3d11)]
-    fn wrap_views(&self, views: Vec<wgpu::TextureView>, layout: Option<YuvLayout>) -> GpuTexture {
+    fn wrap_views(
+        &self,
+        views: Vec<wgpu::TextureView>,
+        layout: Option<YuvLayout>,
+    ) -> Result<GpuTexture, GpuTextureError> {
         let (width, height) = views[0].texture().size();
         let planes = views
             .into_iter()
@@ -479,7 +504,8 @@ impl GpuDevice {
         planes: Vec<Plane>,
         layout: Option<YuvLayout>,
         size: PhysicalSize,
-    ) -> GpuTexture {
+    ) -> Result<GpuTexture, GpuTextureError> {
+        self.make_bindings(layout.is_some())?;
         let texture = GpuTexture {
             shared: Arc::new(TextureState {
                 gpu: self.clone(),
@@ -495,7 +521,7 @@ impl GpuDevice {
         };
         // Binding it now makes the device check it.
         texture.bind_group(ImageSampling::Linear);
-        texture
+        Ok(texture)
     }
 
     /// Runs `make` and turns what the device has against it into an error.
@@ -503,24 +529,34 @@ impl GpuDevice {
         &self,
         make: impl FnOnce() -> Result<T, GpuTextureError>,
     ) -> Result<T, GpuTextureError> {
+        if self.is_lost() {
+            return Err(GpuTextureError::DeviceLost);
+        }
         #[cfg(not(incular_d3d11))]
         let made = {
             // Browsers answer on a later task. Leaving the error uncaptured
             // there reports it in the console instead of losing it.
             let answers_now = self.0.device.adapter_info().backend != wgpu::Backend::BrowserWebGpu;
-            let scope = answers_now.then(|| {
-                self.0
-                    .device
-                    .push_error_scope(wgpu::ErrorFilter::Validation)
+            let scopes = answers_now.then(|| {
+                let scope = |filter| self.0.device.push_error_scope(filter);
+                (
+                    scope(wgpu::ErrorFilter::Validation),
+                    scope(wgpu::ErrorFilter::OutOfMemory),
+                )
             });
             let made = make();
-            let error = scope.and_then(|scope| {
+            let answer = |scope: wgpu::ErrorScopeGuard| {
                 let answer = std::pin::pin!(scope.pop());
                 let mut context = std::task::Context::from_waker(std::task::Waker::noop());
                 match std::future::Future::poll(answer, &mut context) {
                     std::task::Poll::Ready(error) => error,
                     std::task::Poll::Pending => None,
                 }
+            };
+            let error = scopes.and_then(|(validation, memory)| {
+                // The last scope opened has to end first.
+                let memory = answer(memory);
+                answer(validation).or(memory)
             });
             match error {
                 Some(error) => Err(GpuTextureError::Rejected(error.to_string())),
@@ -535,66 +571,82 @@ impl GpuDevice {
         made
     }
 
-    fn bindings(&self) -> &TextureBindings {
-        self.0.bindings.get_or_init(|| {
-            let device = &self.0.device;
-            let sampler = |filter| {
-                device.create_sampler(&wgpu::SamplerDescriptor {
-                    label: Some("incular external texture sampler"),
-                    address_mode_u: wgpu::AddressMode::ClampToEdge,
-                    address_mode_v: wgpu::AddressMode::ClampToEdge,
-                    mag_filter: filter,
-                    min_filter: filter,
-                    ..Default::default()
-                })
-            };
-            let layout = ResourceSet::Images.layout().expect("image bindings");
+    /// Makes what binds textures, and YUV frames if `is_yuv`, once for the device.
+    fn make_bindings(&self, is_yuv: bool) -> Result<(), GpuTextureError> {
+        let layout = |label, set: ResourceSet| {
+            let layout = set.layout().expect("image bindings");
             let entries: Vec<_> = layout
                 .iter()
                 .map(|&(binding, kind)| crate::pipelines::layout_entry(binding, kind))
                 .collect();
-            TextureBindings {
-                layout: device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("incular external texture layout"),
+            self.0
+                .device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some(label),
                     entries: &entries,
-                }),
-                linear: sampler(wgpu::FilterMode::Linear),
-                nearest: sampler(wgpu::FilterMode::Nearest),
-            }
-        })
+                })
+        };
+        // Another thread may set either first, which makes no difference.
+        if self.0.bindings.get().is_none() {
+            let _ = self.0.bindings.set(TextureBindings {
+                layout: layout("incular external texture layout", ResourceSet::Images),
+                linear: self.sampler(wgpu::FilterMode::Linear)?,
+                nearest: self.sampler(wgpu::FilterMode::Nearest)?,
+            });
+        }
+        if is_yuv && self.0.yuv_bindings.get().is_none() {
+            let mut unfiltered = GpuColorMatrixParams::zeroed();
+            unfiltered.stage[3] = 1;
+            let _ = self.0.yuv_bindings.set(YuvBindings {
+                layout: layout("incular YUV texture layout", ResourceSet::YuvImages),
+                conversions: self.uniform(bytemuck::cast_slice(&yuv::conversions()))?,
+                unfiltered: self.uniform(bytemuck::bytes_of(&unfiltered))?,
+            });
+        }
+        Ok(())
+    }
+
+    fn bindings(&self) -> &TextureBindings {
+        self.0.bindings.get().expect("made with the first texture")
     }
 
     fn yuv_bindings(&self) -> &YuvBindings {
-        self.0.yuv_bindings.get_or_init(|| {
-            let layout = ResourceSet::YuvImages.layout().expect("YUV image bindings");
-            let entries: Vec<_> = layout
-                .iter()
-                .map(|&(binding, kind)| crate::pipelines::layout_entry(binding, kind))
-                .collect();
-            let mut unfiltered = GpuColorMatrixParams::zeroed();
-            unfiltered.stage[3] = 1;
-            YuvBindings {
-                layout: self
-                    .0
-                    .device
-                    .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                        label: Some("incular YUV texture layout"),
-                        entries: &entries,
-                    }),
-                conversions: self.uniform(bytemuck::cast_slice(&yuv::conversions())),
-                unfiltered: self.uniform(bytemuck::bytes_of(&unfiltered)),
-            }
-        })
+        self.0
+            .yuv_bindings
+            .get()
+            .expect("made with the first YUV texture")
     }
 
-    fn uniform(&self, contents: &[u8]) -> wgpu::Buffer {
+    fn sampler(&self, filter: wgpu::FilterMode) -> Result<wgpu::Sampler, GpuTextureError> {
+        let descriptor = wgpu::SamplerDescriptor {
+            label: Some("incular external texture sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: filter,
+            min_filter: filter,
+            ..Default::default()
+        };
+        #[cfg(not(incular_d3d11))]
+        return Ok(self.0.device.create_sampler(&descriptor));
+        #[cfg(incular_d3d11)]
         self.0
+            .device
+            .try_create_sampler(&descriptor)
+            .map_err(rejected)
+    }
+
+    fn uniform(&self, contents: &[u8]) -> Result<wgpu::Buffer, GpuTextureError> {
+        #[cfg(not(incular_d3d11))]
+        return Ok(self
+            .0
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("incular YUV parameters"),
                 contents,
                 usage: wgpu::BufferUsages::UNIFORM,
-            })
+            }));
+        #[cfg(incular_d3d11)]
+        self.0.device.try_create_uniform(contents).map_err(rejected)
     }
 }
 
@@ -929,7 +981,11 @@ impl GpuTexture {
         sampler: &wgpu::Sampler,
         filter: &GpuColorMatrixParams,
     ) -> wgpu::BindGroup {
-        let filter = self.shared.gpu.uniform(bytemuck::bytes_of(filter));
+        let filter = self
+            .shared
+            .gpu
+            .uniform(bytemuck::bytes_of(filter))
+            .expect("allocate effect uniform");
         self.yuv_bind_group(sampler, &filter)
     }
 
@@ -1016,7 +1072,7 @@ impl GpuTexture {
                 copies.push(Plane::whole(copy, wgpu::TextureAspect::All));
             }
             gpu.queue().submit([encoder.finish()]);
-            Ok(gpu.wrap(copies, self.shared.layout, self.shared.size))
+            gpu.wrap(copies, self.shared.layout, self.shared.size)
         })?;
         Ok(Self {
             shared: copy.shared,
@@ -1028,22 +1084,27 @@ impl GpuTexture {
     fn copied(&self) -> Result<Self, GpuTextureError> {
         let gpu = &self.shared.gpu;
         let state = &*self.shared;
-        // One native texture with both planes, or a texture for each.
-        let copy = if state.planes.len() > 1 && state.planes[0].texture == state.planes[1].texture {
-            let (views, layout) = gpu.0.device.copy(&state.planes[0].texture)?;
-            gpu.wrap_views(views, layout)
-        } else {
+        let copy = gpu.checked(|| {
+            // One native texture with both planes, or a texture for each.
+            if let [first, second, ..] = &*state.planes
+                && first.texture.same_resource(&second.texture)
+            {
+                let (views, layout) = gpu.0.device.copy(&first.texture)?;
+                return gpu.wrap_views(views, layout);
+            }
             let planes = state
                 .planes
                 .iter()
                 .map(|plane| {
-                    let texture = gpu.0.device.copy_plane(&plane.texture)?;
-                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                    Ok(Plane { texture, view })
+                    let view = gpu.0.device.copy_plane(&plane.texture)?;
+                    Ok(Plane {
+                        texture: view.texture().clone(),
+                        view,
+                    })
                 })
                 .collect::<Result<_, GpuTextureError>>()?;
             gpu.wrap(planes, state.layout, state.size)
-        };
+        })?;
         Ok(Self {
             shared: copy.shared,
             ..self.clone()

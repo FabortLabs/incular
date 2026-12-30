@@ -22,6 +22,7 @@ cargo incular run                   # desktop, like cargo run; `-- args` go to t
 cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
+cargo incular test                  # `cargo test`, then the pictures that no longer match; --update saves them
 cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
 cargo incular devices               # connected Android devices and booted iOS simulators
@@ -112,6 +113,10 @@ info = {}                      # Info.plist entries, e.g. { UIFileSharingEnabled
 schemes = []                   # e.g. "notes", for notes://today
 domains = []                   # e.g. "example.com" or "*.example.com"
 
+[background]                   # see below
+tasks = false
+finish = false
+
 [network]
 cleartext = false              # plain HTTP to any host
 cleartext-domains = []         # plain HTTP to these hosts and their subdomains
@@ -183,16 +188,44 @@ domains = ["example.com"]      # https://example.com/today
 - **Linux** opens schemes once the desktop entry that `build desktop` writes to
   `target/incular/<binary>/linux` is installed. It starts the executable of
   that build: change `Exec` when you package the app.
-- **Windows** keeps schemes in the registry, where the app or its installer
-  must add them; the tool doesn't yet.
+- **Windows** opens schemes once the app has started for the first time: it
+  registers them for the user, unless another app has them.
+
+The tool sets `INCULAR_LINKS` to the app's ID and schemes while it builds for
+Windows and Linux, so that the app knows which of its arguments is a link.
+[`incular::links`](../../docs/content/docs/api/platform/links.mdx) reads links
+and opens others.
+
+With `notifications` under `[permissions]`, it also sets `INCULAR_APP` to the
+app's ID and name, which
+[notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
+Every desktop build gets the ID as `INCULAR_APP_ID`.
+
+### Background work
+
+```toml
+[background]
+tasks = true                   # scheduled tasks start the app after it has ended
+finish = true                  # what the user began goes on after they leave
+```
+
+These declare what
+[`incular::background`](../../docs/content/docs/api/platform/background.mdx) uses
+on phones. The user is asked for neither, but Android shows the progress of
+`finish` only to those who allow `notifications`.
+
+- **Android** gets the services and their permissions. Google Play asks in its
+  console what an app with `finish` does in its foreground service.
+- **iOS** gets the background modes and the identifiers of the tasks.
+- **Desktops and browsers** have nothing to declare.
 
 ### Plain HTTP
 
-Android and iOS refuse `http://` addresses to their own HTTP clients, media
-players and web views. `[network]` allows them, for every host or for the ones
+Android, iOS and macOS app bundles refuse `http://` addresses to the system's own
+HTTP clients, media players and web views. `[network]` allows them, for every host or for the ones
 you name; it writes `usesCleartextTraffic` or a network security configuration
-on Android, and `NSAppTransportSecurity` on iOS. iOS takes no exceptions for
-addresses like `192.168.1.10`, so naming one there allows the whole local
+on Android, and `NSAppTransportSecurity` on iOS and macOS. Those take no
+exceptions for addresses like `192.168.1.10`, so naming one there allows the whole local
 network. Sockets opened from Rust, as `reqwest` does, are never restricted.
 
 ## Components
@@ -240,7 +273,10 @@ licence asks for.
 with or without the tool. The exception is macOS, which reads permissions and
 links from an app bundle: an app that declares any is built and run as
 `target/incular/<binary>/macos/<binary>.app`, and `build desktop` prints that
-path. `hot-run` never makes the bundle. `cargo incular hot-run` serves it with
+path. macOS takes an app that starts from a terminal for a part of it: prompts
+for the camera and the microphone then name the terminal, whose answer counts.
+Open the `.app` from the Finder to see what your users see. `hot-run` never makes
+the bundle. `cargo incular hot-run` serves it with
 `dx serve --hot-patch` instead. That needs the
 [Dioxus CLI](https://dioxuslabs.com/) (`cargo install dioxus-cli --locked`)
 and an app that can hot reload: it depends on Incular with the `hot-reload`
@@ -320,7 +356,7 @@ feature, or has a feature that turns it on (`hot-reload =
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
+| Ownership | Developer tool that creates, builds, runs, tests and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
 | Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; no framework crates. |
 | Support | Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |

@@ -3,7 +3,7 @@
 
 use crate::{
     Camera, CameraCapabilities, CameraInfo, CameraOptions, CameraRequest, Facing, Photo,
-    handle::{Command, Opened},
+    handle::{Command, Control, Opened},
     output::Output,
 };
 use incular_platform::{
@@ -24,7 +24,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
     Blob, CanvasRenderingContext2d, Document, DomException, HtmlCanvasElement, HtmlVideoElement,
     MediaDeviceInfo, MediaDeviceKind, MediaDevices, MediaStream, MediaStreamConstraints,
-    MediaStreamTrack,
+    MediaStreamTrack, MediaStreamTrackState,
 };
 
 pub(crate) const CAPABILITIES: CameraCapabilities = CameraCapabilities {
@@ -197,10 +197,17 @@ async fn open(options: &CameraOptions) -> Result<Camera, DeviceError> {
     // Phones would play it in full screen otherwise.
     let _ = element.set_attribute("playsinline", "");
     element.set_src_object(Some(&stream.0));
+    // A camera that ends before its first frame would never play.
+    let ended = Promise::new(&mut |ended, _| {
+        let _ = track.add_event_listener_with_callback("ended", &ended);
+    });
     let plays = element.play().map_err(|error| platform_error(&error))?;
-    JsFuture::from(plays)
+    JsFuture::from(Promise::race(&Array::of2(&plays, &ended)))
         .await
         .map_err(|error| platform_error(&error))?;
+    if track.ready_state() == MediaStreamTrackState::Ended {
+        return Err(DeviceError::Unavailable);
+    }
 
     let text = |from: &JsValue, name: &str| {
         let value = Reflect::get(from, &name.into()).ok();
@@ -227,13 +234,12 @@ async fn open(options: &CameraOptions) -> Result<Camera, DeviceError> {
     playing.listen();
     let id = NEXT.replace(NEXT.get() + 1);
     OPEN.with_borrow_mut(|open| open.insert(id, playing));
-    let close = Close(id);
     let opened = Opened {
         info,
         has_torch,
         takes_photos: true,
         zoom: None,
-        control: Box::new(move |command| run(close.0, command)),
+        control: Box::new(Close(id)),
     };
     Ok(Camera::new(opened, output))
 }
@@ -248,20 +254,22 @@ impl Drop for Close {
     }
 }
 
-fn run(id: u64, command: Command) {
-    // The dropped reply answers otherwise.
-    let Some(playing) = OPEN.with_borrow(|open| open.get(&id).cloned()) else {
-        return;
-    };
-    match command {
-        Command::Photo(reply) => {
-            spawn_local(async move { reply.send(playing.take_photo().await) });
+impl Control for Close {
+    fn run(&self, command: Command) {
+        // The dropped reply answers otherwise.
+        let Some(playing) = OPEN.with_borrow(|open| open.get(&self.0).cloned()) else {
+            return;
+        };
+        match command {
+            Command::Photo(reply) => {
+                spawn_local(async move { reply.send(playing.take_photo().await) });
+            }
+            Command::Torch(on, reply) => {
+                spawn_local(async move { reply.send(set_torch(&playing.track, on).await) });
+            }
+            // Not offered.
+            Command::Zoom(..) => {}
         }
-        Command::Torch(on, reply) => {
-            spawn_local(async move { reply.send(set_torch(&playing.track, on).await) });
-        }
-        // Not offered.
-        Command::Zoom(..) => {}
     }
 }
 
@@ -313,16 +321,20 @@ impl Playing {
         self.await_frame();
     }
 
-    /// `web-sys` has no name for this yet.
+    /// `web-sys` has no name for this yet. Browsers from before 2024 may not
+    /// know it either: there the frames come as often as the page is drawn.
     fn await_frame(&self) {
         let request = Reflect::get(&self.element, &"requestVideoFrameCallback".into())
             .ok()
             .and_then(|request| request.dyn_into::<Function>().ok());
-        match (request, &*self.on_frame.borrow()) {
-            (Some(request), Some(on_frame)) => {
-                let _ = request.call1(&self.element, on_frame.as_ref());
-            }
-            _ => tracing::warn!("this browser does not tell of a camera's frames"),
+        let on_frame = self.on_frame.borrow();
+        let Some(on_frame) = &*on_frame else {
+            return;
+        };
+        if let Some(request) = request {
+            let _ = request.call1(&self.element, on_frame.as_ref());
+        } else if let Some(window) = web_sys::window() {
+            let _ = window.request_animation_frame(on_frame.as_ref().unchecked_ref());
         }
     }
 

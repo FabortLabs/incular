@@ -250,7 +250,8 @@ impl VideoFrame {
             }
             Picture::Native(native) => native.read().and_then(|read| {
                 // Whoever reads the pixels relies on it.
-                match read.layout.check(self.stored, &*read.planes) {
+                let size = read.size.unwrap_or(self.stored);
+                match read.layout.check(size, &*read.planes) {
                     Ok(()) => Ok(FramePixels::new(read, self)),
                     Err(error) => Err(DeviceError::Platform {
                         code: 0,

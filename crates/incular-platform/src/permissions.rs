@@ -25,6 +25,15 @@ pub enum Permission {
     /// Capturing a display that the app names, on macOS. The system's own
     /// dialog for choosing a screen needs no permission, on any system.
     ScreenCapture,
+    /// Reading the clipboard. Only some browsers have a permission for it.
+    /// Elsewhere it is [`NotRequired`](PermissionStatus::NotRequired), though
+    /// iOS asks the user at a read of what another app copied.
+    Clipboard,
+    /// Checking the user by fingerprint or face, which `incular::biometrics`
+    /// does. Its errors name this. No system lets an app ask in advance, so
+    /// the status is always [`PermissionStatus::NotRequired`] where there is
+    /// such a check; an iPhone asks at the first use of Face ID.
+    Biometrics,
 }
 
 impl fmt::Display for Permission {
@@ -35,6 +44,8 @@ impl fmt::Display for Permission {
             Self::Location => "location",
             Self::Notifications => "notifications",
             Self::ScreenCapture => "screen capture",
+            Self::Clipboard => "clipboard",
+            Self::Biometrics => "biometrics",
         })
     }
 }

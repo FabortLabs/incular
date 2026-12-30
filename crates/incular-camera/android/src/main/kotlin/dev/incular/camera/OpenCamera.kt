@@ -1,9 +1,11 @@
 package dev.incular.camera
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.camera2.CameraAccessException
@@ -36,14 +38,14 @@ internal class OpenCamera(
     private val id: String,
     private val traits: CameraCharacteristics,
     private val pictures: Surface,
-    photoSize: Size,
+    private val pictureSize: Size,
     frameRate: Int,
 ) : CameraDevice.StateCallback(), Application.ActivityLifecycleCallbacks, DisplayManager.DisplayListener {
     private val application = context.applicationContext as Application
-    private val manager = context.getSystemService(CameraManager::class.java)
-    private val displays = context.getSystemService(DisplayManager::class.java)
+    private val manager = application.getSystemService(CameraManager::class.java)
+    private val displays = application.getSystemService(DisplayManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private val photos = ImageReader.newInstance(photoSize.width, photoSize.height, ImageFormat.JPEG, 2)
+    private var photos = photoReader(Cameras.photoSize(traits, pictureSize))
     private val frameRate = bestFrameRate(frameRate)
 
     private var device: CameraDevice? = null
@@ -54,8 +56,8 @@ internal class OpenCamera(
     /** Whether the app has heard that the camera works. From then on, losing it is only a pause. */
     private var hasOpened = false
 
-    /** The app may use a camera while the user sees it. */
-    private var isVisible = true
+    /** The app may use a camera while the user sees one of these. */
+    private val visible = HashSet<Activity>()
     private var isTorchOn = false
     private var zoom = 1f
     private val awaitedPhotos = ArrayDeque<Long>()
@@ -64,12 +66,20 @@ internal class OpenCamera(
         override fun onCameraAvailable(cameraId: String) {
             if (cameraId == id && hasOpened) open()
         }
+
+        // The user went on in this one of two apps that share the screen. Nothing else tells.
+        override fun onCameraAccessPrioritiesChanged() {
+            if (hasOpened) open()
+        }
     }
 
-    fun start() {
-        application.registerActivityLifecycleCallbacks(this)
-        displays.registerDisplayListener(this, main)
-        manager.registerAvailabilityCallback(availability, main)
+    init {
+        // One that has started but is not drawn yet will still tell that it resumed.
+        if (context is Activity && context.window?.peekDecorView()?.isShown == true) visible.add(context)
+    }
+
+    private fun photoReader(size: Size): ImageReader {
+        val photos = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2)
         photos.setOnImageAvailableListener({ reader ->
             val jpeg = reader.acquireNextImage()?.use { image ->
                 val bytes = image.planes[0].buffer
@@ -77,6 +87,13 @@ internal class OpenCamera(
             }
             awaitedPhotos.poll()?.let { Cameras.nativePhoto(it, jpeg) }
         }, main)
+        return photos
+    }
+
+    fun start() {
+        application.registerActivityLifecycleCallbacks(this)
+        displays.registerDisplayListener(this, main)
+        manager.registerAvailabilityCallback(availability, main)
         reportRotation()
         open()
     }
@@ -94,6 +111,7 @@ internal class OpenCamera(
     private fun fail(reason: Int, message: String) {
         if (!isStopped) {
             stop()
+            Cameras.forget(camera)
             Cameras.nativeFailed(camera, reason, message)
         }
     }
@@ -101,7 +119,7 @@ internal class OpenCamera(
     // Rust asked for the permission before.
     @SuppressLint("MissingPermission")
     private fun open() {
-        if (isStopped || isOpening || device != null || !isVisible) return
+        if (isStopped || isOpening || device != null || visible.isEmpty()) return
         try {
             isOpening = true
             manager.openCamera(id, this, main)
@@ -119,9 +137,17 @@ internal class OpenCamera(
 
     private fun reasonOf(error: CameraAccessException) = when (error.reason) {
         CameraAccessException.CAMERA_IN_USE, CameraAccessException.MAX_CAMERAS_IN_USE -> Cameras.BUSY
-        CameraAccessException.CAMERA_DISABLED -> Cameras.REFUSED
+        CameraAccessException.CAMERA_DISABLED -> refusal()
         else -> Cameras.UNAVAILABLE
     }
+
+    /** Android also refuses an app that the user left a while ago, who can change nothing about it. */
+    private fun refusal() =
+        if (application.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            Cameras.UNAVAILABLE
+        } else {
+            Cameras.REFUSED
+        }
 
     /** Waits for the camera to come back, if the app has had it before and it is still plugged in. */
     private fun lost(reason: Int, message: String) {
@@ -143,11 +169,15 @@ internal class OpenCamera(
 
     override fun onOpened(opened: CameraDevice) {
         isOpening = false
-        if (isStopped || !isVisible) {
+        if (isStopped || visible.isEmpty()) {
             opened.close()
             return
         }
         device = opened
+        configure(opened)
+    }
+
+    private fun configure(opened: CameraDevice) {
         try {
             // Its successor needs Android 9.
             @Suppress("DEPRECATION")
@@ -163,7 +193,16 @@ internal class OpenCamera(
                 }
 
                 override fun onConfigureFailed(configured: CameraCaptureSession) {
-                    if (device === opened) fail(Cameras.UNAVAILABLE, "the camera refused the sizes")
+                    if (device !== opened) return
+                    // Not every phone makes large pictures and its largest photos at the same time.
+                    val smaller = Cameras.photoSize(traits, pictureSize, Cameras.area(pictureSize))
+                    if (smaller.width >= photos.width) {
+                        fail(Cameras.UNAVAILABLE, "the camera refused the sizes")
+                        return
+                    }
+                    photos.close()
+                    photos = photoReader(smaller)
+                    configure(opened)
                 }
             }, main)
         } catch (error: CameraAccessException) {
@@ -184,7 +223,7 @@ internal class OpenCamera(
         failed.close()
         val reason = when (code) {
             ERROR_CAMERA_IN_USE, ERROR_MAX_CAMERAS_IN_USE -> Cameras.BUSY
-            ERROR_CAMERA_DISABLED -> Cameras.REFUSED
+            ERROR_CAMERA_DISABLED -> refusal()
             else -> Cameras.UNAVAILABLE
         }
         lost(reason, "camera error $code")
@@ -262,6 +301,18 @@ internal class OpenCamera(
                     request: CaptureRequest,
                     failure: CaptureFailure,
                 ) {
+                    // An image without its data may still come, or be lost as below.
+                    if (!failure.wasImageCaptured()) lose()
+                }
+
+                override fun onCaptureBufferLost(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    target: Surface,
+                    frameNumber: Long,
+                ) = lose()
+
+                private fun lose() {
                     if (awaitedPhotos.remove(photo)) Cameras.nativePhoto(photo, null)
                 }
             }, main)
@@ -298,20 +349,21 @@ internal class OpenCamera(
     override fun onDisplayRemoved(displayId: Int) = Unit
 
     override fun onActivityStarted(activity: Activity) {
-        isVisible = true
+        visible.add(activity)
         open()
     }
 
+    // Before Android 10, of two apps that share the screen only the one in use may have the camera.
+    override fun onActivityResumed(activity: Activity) = onActivityStarted(activity)
+
+    // The app's next activity starts before the last one stops.
     override fun onActivityStopped(activity: Activity) {
-        // A recreated activity starts before the old one stops.
-        if (activity.isChangingConfigurations) return
-        isVisible = false
-        closeDevice()
+        visible.remove(activity)
+        // Its successor starts right after it.
+        if (visible.isEmpty() && !activity.isChangingConfigurations) closeDevice()
     }
 
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
-
-    override fun onActivityResumed(activity: Activity) = Unit
 
     override fun onActivityPaused(activity: Activity) = Unit
 

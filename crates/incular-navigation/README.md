@@ -16,6 +16,16 @@ retained transition layers. Widgets do not depend on navigation: applications
 can use regular widget trees without a route stack, while the public facade
 reexports the navigation API for the conventional application-facing surface.
 
+## Typed routes
+
+`#[derive(Routes)]` (in `incular-macros`) implements the `Routes` trait for an enum
+of paths, and `AppRouter` shows a page for each. It mounts them with
+`WidgetsAppController` below a `Router`, which brings links, history, restoration
+and Back. Routes below the shown one that are not its parents go into the
+`state` of its `RouteInformation`, so history and restoration bring them back.
+`HostRouteInformationProvider` in `incular-widgets` is the seam to the browser:
+`incular-web` connects the page's history to the first router that lives.
+
 ## Optional route restoration
 
 `Navigator` can persist an opt-in, declarative stack through a

@@ -30,6 +30,7 @@ pub struct WgpuRenderer {
     pub(super) profiler_frames: VecDeque<u64>,
     pub(super) latest_gpu_timing: Option<GpuFrameTimings>,
     pub(super) capture_requested: bool,
+    pub(super) present_gate: Option<Arc<crate::PresentGate>>,
     /// The scene (and scale) the surface currently shows, while its
     /// contents are known to be intact. A frame asking for the same scene
     /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
@@ -385,7 +386,20 @@ impl WgpuRenderer {
     /// Creates an offscreen-only renderer for retained layer images. It
     /// does not open a native window or configure a swapchain.
     pub async fn new_headless() -> Result<Self, RendererError> {
-        Self::new_headless_with_shared(SharedGpuContext::new_headless().await?).await
+        Self::new_headless_with_shared(SharedGpuContext::new_headless(false).await?).await
+    }
+
+    /// [`Self::new_headless`] on the renderer that draws with the CPU: WARP
+    /// on Windows and Mesa's lavapipe on Linux. Its pictures do not depend on
+    /// the machine's GPU. Where the system has none, as on macOS, this uses
+    /// the GPU.
+    ///
+    /// Every system's own text looks a little different, so `hinting` says
+    /// which one's to draw.
+    pub async fn new_headless_software(hinting: GlyphHinting) -> Result<Self, RendererError> {
+        let shared = SharedGpuContext::new_headless(true).await?;
+        shared.set_glyph_hinting(hinting);
+        Self::new_headless_with_shared(shared).await
     }
 
     /// Creates an offscreen renderer sharing a device and its caches with
@@ -497,6 +511,7 @@ impl WgpuRenderer {
             tiles: super::tile_raster::TileRaster::new(&device, &shared.inner.adapter),
             view_charge: shared.register_view(),
             renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
+            present_gate: None,
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
             shared,
             window_gpu: WindowGpuState {

@@ -30,11 +30,12 @@ wasm-bindgen --target web --out-dir dist \
 ```
 
 Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not
-`release`: the `counter` module is 6.0 MB (2.3 MB gzip) instead of 10.7 MB
-(3.2 MB gzip). Running `wasm-opt -Oz` over the generated module and serving
-it compressed shrink the download further. The default Inter Regular and Bold
-fonts share identical tables in one 776,900-byte TrueType collection
-(see `default-font` below).
+`release`, and serve the module compressed: the `counter` module is 11.1 MB,
+4.36 MB with gzip and 3.19 MB with Brotli. Compare compressed sizes before
+adding a `wasm-opt` step. With Binaryen 108 its `-Oz`, `-Os` and `-O3` made
+this module 6 to 7% smaller but its download 1 to 1.7% larger. The default
+Inter Regular and Bold fonts share identical tables in one 776,900-byte
+TrueType collection (see `default-font` below).
 
 Load the generated module from a page (`import init from "./counter.js";
 await init();`) served over HTTP. `incular::run` returns as soon as the host is
@@ -105,6 +106,14 @@ on the browser target.
   `HtmlElementView::new("registered-type")`. The factory gets the view ID
   and optional JSON creation parameters. Use a fresh, detached element
   per mounted view; a duplicate registration keeps the prior factory.
+- Background tasks (`incular::background`) run while a page is open. Chromium
+  also runs them after it was closed, once the network returns or, for an
+  installed app, now and then, if the page names a worker file of the app's:
+  `<meta name="incular-worker" content="incular-worker.js">`. Next to the
+  page, that file holds `import init from "./app.js"; self.incular = init;`
+  with the name of your generated module. The app's `main` then runs in a
+  service worker, without `window` or `document`, and `run` returns without
+  drawing.
 - Browser history: give a `Router` a `BrowserRouteInformationProvider`. The
   router starts at the route in the URL, its navigations add history entries,
   and the back and forward buttons deliver the entry they reach. Routes live in
@@ -113,6 +122,8 @@ on the browser target.
   page). Off the browser the provider is an in-memory one starting at `/`.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
+  `incular::clipboard` reads and writes the browser's directly, and reports
+  changes in Chromium.
 - Browsers expose no system fonts. The on-by-default `default-font` feature
   embeds Inter Regular and Bold (SIL OFL 1.1, about 777 KB) and registers them
   at launch; Inter covers Latin, Greek and Cyrillic. When text needs a
@@ -129,6 +140,7 @@ on the browser target.
 - Word selection and word-wise caret movement use the browser's
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
+- `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
   `localStorage` (`BrowserRestorationStore`).
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
@@ -142,13 +154,26 @@ on the browser target.
 - `incular::permissions` reads the Permissions API and asks through the feature
   itself: `getUserMedia` (whose tracks stop at once), the Geolocation API and
   `Notification.requestPermission`.
+- `incular::files` picks files with an `<input type=file>`, saves with the save
+  picker of Chromium browsers or as a download, and picks folders where the
+  browser has a picker for them. App storage is the origin private file system.
+  Safari before version 26 writes there only from a worker, which the crate then
+  starts from a `blob:` address; a page with a content security policy has to
+  allow it (`worker-src blob:`).
+- `incular::links` opens web addresses in a new tab without access to the page, and
+  reports the address the page was opened with.
+- `incular::notifications` shows them through a service worker, `notifications.js`,
+  which `wasm-bindgen` writes to `snippets/`. Only a worker can do so in Chrome for
+  Android, add buttons, and open a page that was closed. It keeps a response in the
+  page's cache storage, where a page that starts later finds it. Without the
+  worker the page shows them itself, without buttons.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers
 
 These capabilities are reported `Unsupported` rather than emulated:
-URI-list, file and custom clipboard formats, external drag and drop, native file dialogs, global shortcuts, trays,
-notifications and taskbar state, single-instance ownership (launch fails with
+URI-list, file and custom clipboard formats, external drag and drop, `FileDialogService` (use `incular::files`), global shortcuts, trays,
+scheduled notifications, taskbar state, single-instance ownership (launch fails with
 a typed error when a policy is set), native transient popups (they stay in the
 in-window overlay), window position, level, icon, decorations and display
 geometry. Recursion crash logs have no filesystem to persist to, frame
@@ -164,12 +189,15 @@ each one in headless Chrome or Edge, with WebGPU and again with WebGL2,
 failing on console errors, a missing context, no presented frame or a blank
 screenshot. `--examples`, `--backends`, `--profile` and `--software`
 (SwiftShader, for machines without a GPU) narrow or adapt the run. The
-`Screenshots` workflow runs the WebGL2 pass on every push. Firefox and Safari are not covered by it.
+`Screenshots` workflow runs the WebGL2 pass on every push.
+`scripts/web-notifications.py` then tries the `notifications` example's service worker,
+and `scripts/web-background.py` the `background` example's. Firefox and Safari are not covered by it.
 
 ## Updating bundled Inter
 
-Keep the original two faces and their SIL Open Font License in `fonts/`.
-After updating the faces, run `python3 crates/incular-web/fonts/pack-inter.py`
+Keep the original two faces and their SIL Open Font License in
+`crates/incular-assets/fonts/`.
+After updating the faces, run `python3 crates/incular-assets/fonts/pack-inter.py`
 from the workspace root, then repeat with `--check`. The packer shares
 identical tables without changing either face. Only the collection and
 license are included in the published crate.

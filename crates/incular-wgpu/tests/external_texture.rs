@@ -1680,6 +1680,13 @@ mod dma_bufs {
                     GpuTextureError::Rejected(_)
                 ));
             }
+            // `DRM_FORMAT_MOD_INVALID`, a layout no driver can know.
+            let unknown = gpu.open_dma_buf(DmaBuf {
+                modifier: 0x00ff_ffff_ffff_ffff,
+                ..buffer(not_one(), b"AR24", &[HEIGHT])
+            });
+            let error = unknown.unwrap_err().to_string();
+            assert!(error.contains("memory layout"), "{error}");
         } else {
             assert_eq!(
                 refused(b"AR24", &[HEIGHT]),

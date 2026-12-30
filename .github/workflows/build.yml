@@ -56,7 +56,7 @@ jobs:
       - &desktop-deps
         name: Linux native dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers
       - name: Install Rust
         run: rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt --component clippy
       - name: Select Rust
@@ -81,7 +81,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.rust == 'stable'
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material,camera,screen-capture -- -D warnings
+          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material,biometrics,camera,screen-capture -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
       - name: Lint the iOS device target
         # The simulator bundles of every example are built (and run) by the
@@ -90,7 +90,7 @@ jobs:
         if: runner.os == 'macOS' && matrix.rust == 'stable'
         run: |
           rustup target add aarch64-apple-ios
-          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material,camera,screen-capture -- -D warnings
+          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material,biometrics,camera,screen-capture -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
       - name: Test incular-cli
         # The tool's tests are plain functions over its config and generated
@@ -99,6 +99,18 @@ jobs:
         # every example through the tool.
         if: matrix.rust == 'stable'
         run: cargo test -p incular-cli --locked
+      - name: Compare pictures
+        # The same pictures on every system: WARP on Windows, lavapipe on
+        # Linux and the GPU on macOS.
+        if: matrix.rust == 'stable'
+        run: cargo run -p incular-cli --locked -- incular test -p incular-testing --locked
+      - name: Upload pictures that changed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-${{ runner.os }}
+          path: target/incular/pictures
+          if-no-files-found: ignore
       - name: Build documentation
         if: matrix.rust == 'stable'
         env:

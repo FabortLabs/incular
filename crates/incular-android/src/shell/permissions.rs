@@ -23,13 +23,14 @@ pub(super) fn install() {
 
 fn answer(request: PermissionRequest) {
     match request {
-        // Android's own dialog asks for each capture.
+        // The system asks when the sensor is used and for each capture, and
+        // announces reads of the clipboard.
         PermissionRequest::Status {
-            permission: Permission::ScreenCapture,
+            permission: Permission::Biometrics | Permission::Clipboard | Permission::ScreenCapture,
             reply,
         }
         | PermissionRequest::Prompt {
-            permission: Permission::ScreenCapture,
+            permission: Permission::Biometrics | Permission::Clipboard | Permission::ScreenCapture,
             reply,
         } => reply.send(Ok(PermissionStatus::NotRequired)),
         PermissionRequest::Status { permission, reply } => reply.send(status(permission)),

@@ -52,7 +52,7 @@ window.checks = (async () => {
 </script>"""
 EXPECTED = {
     "fresh": [64 * 48 * 4, 255, 0, 0, 255],
-    "shrunk": [64 * 48 * 4, 255, 0, 0, 255],
+    "shrunk": [64 * 20 * 4, 255, 0, 0, 255],
     "other": [64 * 48 * 4, 0, 0, 255, 255],
     # Neither black nor the blue that was read last.
     "closed": "the device or its system is not available now",

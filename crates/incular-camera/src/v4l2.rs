@@ -20,8 +20,10 @@ const FORMAT_EMULATED: u32 = 0x2;
 const BUFFER_ERROR: u32 = 0x40;
 const DISCRETE: u32 = 1;
 
+pub(crate) const QUANTIZATION_DEFAULT: u32 = 0;
 pub(crate) const QUANTIZATION_FULL: u32 = 1;
 pub(crate) const COLORSPACE_REC709: u32 = 3;
+pub(crate) const COLORSPACE_JPEG: u32 = 7;
 pub(crate) const COLORSPACE_BT2020: u32 = 10;
 pub(crate) const YCBCR_601: u32 = 1;
 pub(crate) const YCBCR_709: u32 = 2;
