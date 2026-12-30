@@ -41,7 +41,25 @@ impl Typed {
 }
 
 /// Handles a key and returns whether the tree took it.
+///
+/// Any key it takes also makes the focus ring show.
 pub(super) fn handle<K, T>(view: &View<K, T>, event: &KeyboardEvent, rtl: bool) -> bool
+where
+    K: Clone + Eq + Hash + 'static,
+    T: 'static,
+{
+    let inner = &view.tree.0;
+    let shown = inner.keyboard.replace(true);
+    let taken = take(view, event, rtl);
+    if !taken {
+        inner.keyboard.set(shown);
+    } else if !shown {
+        inner.changed_marked_rows();
+    }
+    taken
+}
+
+fn take<K, T>(view: &View<K, T>, event: &KeyboardEvent, rtl: bool) -> bool
 where
     K: Clone + Eq + Hash + 'static,
     T: 'static,
@@ -50,6 +68,10 @@ where
         return false;
     }
     let tree = &view.tree;
+    // Keys for a text field or a button in a row pass through here too.
+    if !tree.0.focus.has_primary_focus() {
+        return false;
+    }
     let held = event.modifiers;
     let command = held.intersects(Modifiers::CONTROL | Modifiers::META);
     let shift = held.contains(Modifiers::SHIFT);
@@ -74,9 +96,8 @@ where
             TreeSelection::Multiple if command => Pick::None,
             _ => Pick::Only,
         };
-        tree.0.keyboard.set(true);
-        view.pick(id, pick);
         tree.0.scroll_to(id, false);
+        view.pick(id, pick);
         true
     };
     // The arrows point the other way where rows are indented from the right.

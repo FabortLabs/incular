@@ -24,6 +24,7 @@ where
     /// asked for.
     pub fn pick(&self, id: u32, pick: Pick) {
         let inner = &self.tree.0;
+        let before = inner.model.borrow().active;
         inner.set_active(Some(id));
         let pick = match (inner.mode.get(), pick) {
             (TreeSelection::None, _) | (_, Pick::None) => return,
@@ -32,6 +33,10 @@ where
         };
         let ids = {
             let mut model = inner.model.borrow_mut();
+            if model.anchor.and_then(|anchor| model.row(anchor)).is_none() {
+                // The range starts where the keyboard was.
+                model.anchor = before;
+            }
             let anchor = model.anchor.and_then(|anchor| model.row(anchor));
             match (pick, anchor, model.row(id)) {
                 (Pick::Range, Some(from), Some(to)) => {
@@ -39,20 +44,7 @@ where
                 }
                 (Pick::Toggle, ..) => {
                     model.anchor = Some(id);
-                    let mut ids = if inner.mode.get() == TreeSelection::Multiple {
-                        model.selected.clone()
-                    } else {
-                        model
-                            .selected
-                            .iter()
-                            .copied()
-                            .filter(|&old| old == id)
-                            .collect()
-                    };
-                    if !ids.remove(&id) {
-                        ids.insert(id);
-                    }
-                    ids.into_iter().collect()
+                    model.toggled(id, inner.mode.get() == TreeSelection::Multiple)
                 }
                 _ => {
                     model.anchor = Some(id);
@@ -79,7 +71,11 @@ where
             return;
         }
         self.tree.0.set_selection(ids);
-        if let Some(callback) = &self.on_selection_changed {
+        self.report_selection();
+    }
+
+    pub fn report_selection(&self) {
+        if let Some(callback) = &self.on_selection_change {
             callback(&self.tree.selected());
         }
     }

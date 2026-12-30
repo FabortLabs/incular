@@ -2,12 +2,16 @@
 
 use std::{fmt, hash::Hash, rc::Rc, time::Duration};
 
-use incular_config::TargetPlatform;
+use incular_config::{StackFit, TargetPlatform};
+use incular_core::{Color, Offset, Rect, Size};
+use incular_rendering::{Border, Canvas, DisplayList, RRect};
 use incular_semantics::Role;
 use incular_widgets::{
-    BuildContext, Builder, CustomScrollView, Directionality, DragTarget, Focus, GestureDetector,
-    HitTestBehavior, KeyEventResult, Semantics, Sliver, SliverFixedExtentList, TextDirection,
-    Widget, internal::Key,
+    BuildContext, Builder, CustomPaint, CustomScrollView, Directionality, DragTarget, Focus,
+    FocusHighlightManager, FocusHighlightMode, GestureDetector, HitTestBehavior, IgnorePointer,
+    KeyEventResult, LayoutBuilder, Positioned, Semantics, SizedBox, Sliver, SliverFixedExtentList,
+    Stack, TextDirection, Widget,
+    internal::{CustomPainter, Key},
 };
 
 use super::{
@@ -18,6 +22,8 @@ use crate::theme::current_control_theme;
 
 /// The smallest row that a finger hits reliably.
 const TOUCH_ROW_HEIGHT: f32 = 44.;
+/// The part of the width that the indentation of deep rows may take.
+const MAX_INDENT: f32 = 0.5;
 
 /// Shows a [`TreeController`].
 ///
@@ -44,7 +50,7 @@ pub(super) struct View<K, T> {
     pub label: Rc<dyn Fn(&T) -> String>,
     pub row: Option<RowBuilder<K, T>>,
     pub on_activate: Callback<K>,
-    pub on_selection_changed: Callback<[K]>,
+    pub on_selection_change: Callback<[K]>,
     pub reorder: bool,
     pub can_drop: Callback<TreeMove<K>, bool>,
     pub on_move: Callback<TreeMove<K>>,
@@ -61,7 +67,7 @@ impl<K, T> Clone for View<K, T> {
             label: self.label.clone(),
             row: self.row.clone(),
             on_activate: self.on_activate.clone(),
-            on_selection_changed: self.on_selection_changed.clone(),
+            on_selection_change: self.on_selection_change.clone(),
             reorder: self.reorder,
             can_drop: self.can_drop.clone(),
             on_move: self.on_move.clone(),
@@ -104,7 +110,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeView<K, T> {
             label: Rc::new(label),
             row: None,
             on_activate: None,
-            on_selection_changed: None,
+            on_selection_change: None,
             reorder: false,
             can_drop: None,
             on_move: None,
@@ -137,8 +143,8 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeView<K, T> {
     /// Changes made through the controller do not call it. A widget that only
     /// shows the selection can read [`TreeController::selected`] instead.
     #[must_use]
-    pub fn on_selection_changed(mut self, callback: impl Fn(&[K]) + 'static) -> Self {
-        self.0.on_selection_changed = Some(Rc::new(callback));
+    pub fn on_selection_change(mut self, callback: impl Fn(&[K]) + 'static) -> Self {
+        self.0.on_selection_change = Some(Rc::new(callback));
         self
     }
 
@@ -202,7 +208,14 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeView<K, T> {
 impl<K: Clone + Eq + Hash + 'static, T: 'static> From<TreeView<K, T>> for Widget {
     fn from(value: TreeView<K, T>) -> Self {
         let view = Rc::new(value.0);
-        Builder::new(move |context| build(context, &view)).into()
+        LayoutBuilder::new(move |context, constraints| {
+            view.tree
+                .0
+                .max_indent
+                .set(constraints.max_width() * MAX_INDENT);
+            build(context, &view)
+        })
+        .into()
     }
 }
 
@@ -231,6 +244,7 @@ where
     inner.row_height.set(height);
     inner.indent.set(theme.tree.indent);
     inner.rtl.set(rtl);
+    inner.view.replace(Rc::downgrade(view));
 
     let rows = view.clone();
     let positions = view.tree.clone();
@@ -247,7 +261,7 @@ where
             };
             // A removal and this frame's list may still disagree.
             let Some((id, generation)) = found else {
-                return incular_widgets::SizedBox::shrink().into();
+                return SizedBox::shrink().into();
             };
             let view = rows.clone();
             Widget::from(Builder::new(move |context| {
@@ -272,14 +286,29 @@ where
         .controller(inner.scroll.clone())
         .into();
 
+    let (mark, accent) = (view.tree.clone(), theme.colors.accent);
+    child = Stack::new([
+        child,
+        Positioned::fill(IgnorePointer::new(Builder::new(move |_| {
+            let drag = &mark.0.drag;
+            drag.into_empty_changed.track();
+            let outline = Outline(drag.into_empty.get().then_some(accent));
+            CustomPaint::from_painter(Size::ZERO, outline)
+                .child(SizedBox::expand())
+                .into()
+        })))
+        .into(),
+    ])
+    .fit(StackFit::Expand)
+    .into();
+
     let pressed = view.clone();
     child = GestureDetector::new(child)
         .behavior(HitTestBehavior::Opaque)
         .exclude_from_semantics(true)
         .on_tap(move || {
             // A click below the last row.
-            pressed.tree.0.keyboard.set(false);
-            pressed.tree.0.focus.request_focus();
+            pressed.focus_by_pointer();
             if pressed.tree.0.mode.get() == TreeSelection::Multiple {
                 pressed.change_selection(Vec::new());
             }
@@ -318,14 +347,50 @@ where
         .into()
 }
 
+/// The outline of a tree without rows while a drop would go into it.
+#[derive(Clone, Copy, PartialEq)]
+struct Outline(Option<Color>);
+
+impl CustomPainter for Outline {
+    fn paint(&self, size: Size) -> DisplayList {
+        let mut canvas = Canvas::default();
+        if let Some(color) = self.0 {
+            let area = Rect::from_origin_size(Offset::ZERO, size);
+            canvas.border(RRect::uniform(area, 0.), Border::new(2., color));
+        }
+        canvas.finish()
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self != old
+    }
+}
+
 impl<K, T> View<K, T>
 where
     K: Clone + Eq + Hash + 'static,
     T: 'static,
 {
+    /// Takes the focus for a press, which needs no focus ring.
+    pub fn focus_by_pointer(&self) {
+        let inner = &self.tree.0;
+        if inner.keyboard.replace(false) {
+            inner.changed_marked_rows();
+        }
+        if !inner.focus.has_primary_focus() {
+            inner.by_pointer.set(!inner.focused.get());
+            inner.focus.request_focus();
+        }
+    }
+
     fn focus_changed(&self, focused: bool) {
         let inner = &self.tree.0;
         inner.focused.set(focused);
+        let by_pointer = inner.by_pointer.replace(false);
+        // Someone who tabs to the tree needs to see where they are.
+        inner.keyboard.set(
+            focused && !by_pointer && FocusHighlightManager.mode() != FocusHighlightMode::Touch,
+        );
         if focused && inner.model.borrow().active.is_none() {
             let first = {
                 let model = inner.model.borrow();

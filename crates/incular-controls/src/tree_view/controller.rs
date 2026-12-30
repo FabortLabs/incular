@@ -2,10 +2,11 @@
 
 use std::{
     cell::{Cell, RefCell},
+    cmp::Ordering,
     collections::HashMap,
     fmt,
     hash::Hash,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use incular_core::{Modifiers, reactivity::DependencySource, time::Instant};
@@ -17,6 +18,7 @@ use super::{
     drag::DragOver,
     keyboard::Typed,
     model::{Load, Model},
+    view::View,
 };
 
 type LoadChildren<K, T> = Rc<dyn Fn(&TreeController<K, T>, &K)>;
@@ -37,6 +39,8 @@ pub(super) struct Inner<K, T> {
     /// Which rows there are and in what order.
     pub structure: DependencySource,
     selection: DependencySource,
+    /// What the nodes hold.
+    values: DependencySource,
     /// One source for each row on screen, so that a change to one row
     /// rebuilds that row alone.
     rows: RefCell<HashMap<u32, DependencySource>>,
@@ -48,14 +52,31 @@ pub(super) struct Inner<K, T> {
     pub rtl: Cell<bool>,
     pub hovered: Cell<Option<u32>>,
     pub focused: Cell<bool>,
+    /// The part of the width that indentation may take.
+    pub max_indent: Cell<f32>,
+    /// The view that shows the tree now.
+    pub view: RefCell<Weak<View<K, T>>>,
     /// The modifiers and the device of the last press.
     pub press: Cell<(Modifiers, PointerDeviceKind)>,
     /// The last click, which another one turns into a double click.
     pub clicked: Cell<Option<(u32, Instant)>>,
-    /// Whether the last input was a key, which is when the focus ring shows.
+    /// Whether the focus ring shows: the focus came without the pointer, or
+    /// the last input was a key.
     pub keyboard: Cell<bool>,
+    /// The pointer is what asks for the focus now.
+    pub by_pointer: Cell<bool>,
+    /// Counts what may change the nodes that a drag takes along.
+    revision: Cell<u64>,
+    grabbed: RefCell<Option<Grabbed<K>>>,
     pub typed: RefCell<Typed>,
     pub drag: DragOver,
+}
+
+/// What a drag takes along, worked out once and not at every move.
+struct Grabbed<K> {
+    revision: u64,
+    id: u32,
+    keys: Rc<[K]>,
 }
 
 impl<K, T> Clone for TreeController<K, T> {
@@ -98,17 +119,23 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
             on_load: RefCell::default(),
             structure: DependencySource::default(),
             selection: DependencySource::default(),
+            values: DependencySource::default(),
             rows: RefCell::default(),
             scroll: ScrollController::new(),
             focus: FocusNode::new(),
             row_height: Cell::new(0.),
             indent: Cell::default(),
+            max_indent: Cell::new(f32::INFINITY),
+            view: RefCell::new(Weak::new()),
             rtl: Cell::default(),
             hovered: Cell::default(),
             focused: Cell::default(),
             press: Cell::new((Modifiers::empty(), PointerDeviceKind::Unknown)),
             clicked: Cell::default(),
             keyboard: Cell::default(),
+            by_pointer: Cell::default(),
+            revision: Cell::default(),
+            grabbed: RefCell::default(),
             typed: RefCell::default(),
             drag: DragOver::default(),
         })))
@@ -116,7 +143,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
 
     /// How many nodes can be selected. One by default.
     #[must_use]
-    pub fn selection(self, mode: TreeSelection) -> Self {
+    pub fn selection_mode(self, mode: TreeSelection) -> Self {
         self.0.mode.set(mode);
         self
     }
@@ -158,6 +185,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
     #[must_use]
     pub fn value(&self, key: &K) -> Option<Rc<T>> {
         self.0.structure.track();
+        self.0.values.track();
         let model = self.0.model.borrow();
         Some(model.slot(model.id(key)?).value.clone())
     }
@@ -171,6 +199,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
         );
         drop(old);
         self.0.changed_row(id);
+        self.0.values.notify();
         Ok(())
     }
 
@@ -294,7 +323,13 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
     }
 
     /// Gives a node these children in place of the ones it has. This is also
-    /// how the children of a [`TreeNode::lazy`] node arrive.
+    /// how the children of a [`TreeNode::lazy`] node arrive; nodes that were
+    /// put into it before then stay, after the loaded ones.
+    ///
+    /// A node whose key returns, wherever under this one, keeps its place on
+    /// screen, its selection and whether it is open. If it returns as a lazy
+    /// node, it also keeps the children it has loaded. So a new listing of a
+    /// folder can simply replace the old one.
     pub fn set_children(
         &self,
         key: &K,
@@ -303,7 +338,48 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
         let children = children.into_iter().collect();
         self.edit(|model| {
             let id = model.id(key).ok_or(TreeError::UnknownKey)?;
-            model.set_children(id, children)
+            model.set_children(Some(id), children)
+        })
+        .map(drop)
+    }
+
+    /// Replaces the outermost nodes, and with them the whole tree. Nodes
+    /// whose keys return keep their state, as in [`Self::set_children`].
+    pub fn set_nodes(
+        &self,
+        nodes: impl IntoIterator<Item = TreeNode<K, T>>,
+    ) -> Result<(), TreeError> {
+        let nodes = nodes.into_iter().collect();
+        self.edit(|model| model.set_children(None, nodes)).map(drop)
+    }
+
+    /// Sorts the children right under a node, or the outermost nodes for
+    /// `None`, by what they hold. Equal ones keep their order.
+    pub fn sort_children(
+        &self,
+        key: Option<&K>,
+        compare: impl Fn(&T, &T) -> Ordering,
+    ) -> Result<(), TreeError> {
+        let (parent, mut children) = {
+            let model = self.0.model.borrow();
+            let parent = match key {
+                Some(key) => Some(model.id(key).ok_or(TreeError::UnknownKey)?),
+                None => None,
+            };
+            let children: Vec<(u32, Rc<T>)> = model
+                .siblings(parent)
+                .iter()
+                .map(|&id| (id, model.slot(id).value.clone()))
+                .collect();
+            (parent, children)
+        };
+        children.sort_by(|(_, a), (_, b)| compare(a, b));
+        let order = children.into_iter().map(|(id, _)| id).collect();
+        self.edit(|model| {
+            if parent.is_none_or(|parent| model.get(parent).is_some()) {
+                model.arrange(parent, order);
+            }
+            Ok(())
         })
     }
 
@@ -340,7 +416,21 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
     pub fn remove(&self, key: &K) -> Result<TreeNode<K, T>, TreeError> {
         self.edit(|model| {
             let id = model.id(key).ok_or(TreeError::UnknownKey)?;
-            Ok(model.remove(id))
+            Ok(model.remove(&[id]).remove(0))
+        })
+    }
+
+    /// Takes several nodes out at once, such as the selected ones, and
+    /// returns them from top to bottom. A node under another one of `keys`
+    /// comes inside that one.
+    pub fn remove_all(&self, keys: &[K]) -> Result<Vec<TreeNode<K, T>>, TreeError> {
+        self.edit(|model| {
+            let ids = keys
+                .iter()
+                .map(|key| model.id(key).ok_or(TreeError::UnknownKey))
+                .collect::<Result<Vec<_>, _>>()?;
+            let ids = topmost(model, ids);
+            Ok(model.remove(&ids))
         })
     }
 
@@ -372,6 +462,7 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
             let same = model.selected.len() == selected && model.active == active;
             (result, !same)
         };
+        self.0.touch();
         self.0.structure.notify();
         if selection_changed {
             self.0.selection.notify();
@@ -422,6 +513,25 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
         self.0.set_selection(ids);
     }
 
+    /// Adds a node to the selection, or takes it out. With
+    /// [`TreeSelection::Multiple`] the others stay selected, so this is what a
+    /// checkbox in a row or a menu entry calls on a touch screen, which has no
+    /// Ctrl key.
+    pub fn toggle_selected(&self, key: &K) {
+        let Some(id) = self.id(key) else { return };
+        let mode = self.0.mode.get();
+        if mode == TreeSelection::None {
+            return;
+        }
+        let ids = {
+            let mut model = self.0.model.borrow_mut();
+            model.anchor = Some(id);
+            model.toggled(id, mode == TreeSelection::Multiple)
+        };
+        self.0.set_active(Some(id));
+        self.0.set_selection(ids);
+    }
+
     pub fn clear_selection(&self) {
         self.0.set_selection(Vec::new());
     }
@@ -442,14 +552,18 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
             let model = self.0.model.borrow();
             let mut next = model.parent(id);
             while let Some(parent) = next {
-                parents.push(parent);
+                parents.push((parent, model.slot(parent).generation));
                 next = model.parent(parent);
             }
         }
         let mut opened = false;
-        for &parent in parents.iter().rev() {
-            opened |= self.set_expanded(parent, true);
+        for &(parent, generation) in parents.iter().rev() {
+            // A loader that answers at once may have replaced the rest.
+            if self.is_live(parent, generation) {
+                opened |= self.set_expanded(parent, true);
+            }
         }
+        let id = self.id(key).ok_or(TreeError::UnknownKey)?;
         self.0.scroll_to(id, opened);
         Ok(())
     }
@@ -475,6 +589,31 @@ impl<K: Clone + Eq + Hash + 'static, T: 'static> TreeController<K, T> {
     #[must_use]
     pub fn focus_node(&self) -> &FocusNode {
         &self.0.focus
+    }
+
+    /// Whether an ID still stands for the node it was taken from. Ask again
+    /// after every call to the application, which may change the tree.
+    pub(super) fn is_live(&self, id: u32, generation: u32) -> bool {
+        let model = self.0.model.borrow();
+        model.get(id).is_some_and(|s| s.generation == generation)
+    }
+
+    /// The keys of [`Self::grabbed`].
+    pub(super) fn grabbed_keys(&self, id: u32) -> Rc<[K]> {
+        let revision = self.0.revision.get();
+        if let Some(known) = &*self.0.grabbed.borrow()
+            && (known.revision, known.id) == (revision, id)
+        {
+            return known.keys.clone();
+        }
+        let ids = self.grabbed(id);
+        let keys: Rc<[K]> = self.keys(&ids, &self.0.model.borrow()).into();
+        self.0.grabbed.replace(Some(Grabbed {
+            revision,
+            id,
+            keys: keys.clone(),
+        }));
+        keys
     }
 
     /// What moves when the user takes hold of a node: every selected node if
@@ -511,6 +650,18 @@ fn topmost<K: Clone + Eq + Hash, T>(model: &Model<K, T>, ids: Vec<u32>) -> Vec<u
 }
 
 impl<K: Clone + Eq + Hash, T> Inner<K, T> {
+    /// Forgets what was worked out from the nodes and the selection.
+    fn touch(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
+        self.grabbed.take();
+    }
+
+    /// How far in a row of this depth starts. Deep rows stop moving in, so
+    /// that a narrow tree still shows their text.
+    pub fn indent_of(&self, depth: u16) -> f32 {
+        (f32::from(depth) * self.indent.get()).min(self.max_indent.get())
+    }
+
     /// Rebuilds the current builder when this row changes.
     pub fn track_row(&self, id: u32) {
         let mut rows = self.rows.borrow_mut();
@@ -576,6 +727,7 @@ impl<K: Clone + Eq + Hash, T> Inner<K, T> {
             }
             std::mem::replace(&mut model.selected, new)
         };
+        self.touch();
         // Only rows on screen have a source, and they are few.
         let changed: Vec<DependencySource> = {
             let model = self.model.borrow();

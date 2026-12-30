@@ -1,6 +1,7 @@
 //! The nodes behind a tree view: an arena, plus the open rows in order.
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     hash::Hash,
     rc::Rc,
@@ -19,9 +20,23 @@ const NONE: u32 = u32::MAX;
 pub struct TreeNode<K, T> {
     pub(super) key: K,
     pub(super) value: Rc<T>,
-    pub(super) children: Vec<Self>,
+    children: Nested<K, T>,
     pub(super) expanded: bool,
     pub(super) lazy: bool,
+}
+
+/// The nodes under one node. They drop without recursion, so that a tree from
+/// a file can be deeper than the stack allows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Nested<K, T>(Vec<TreeNode<K, T>>);
+
+impl<K, T> Drop for Nested<K, T> {
+    fn drop(&mut self) {
+        let mut pending = std::mem::take(&mut self.0);
+        while let Some(mut node) = pending.pop() {
+            pending.append(&mut node.children.0);
+        }
+    }
 }
 
 impl<K, T> TreeNode<K, T> {
@@ -30,7 +45,7 @@ impl<K, T> TreeNode<K, T> {
         Self {
             key,
             value: Rc::new(value),
-            children: Vec::new(),
+            children: Nested(Vec::new()),
             expanded: false,
             lazy: false,
         }
@@ -50,7 +65,7 @@ impl<K, T> TreeNode<K, T> {
     /// Adds nodes under this one.
     #[must_use]
     pub fn children(mut self, children: impl IntoIterator<Item = Self>) -> Self {
-        self.children.extend(children);
+        self.children.0.extend(children);
         self.lazy = false;
         self
     }
@@ -75,7 +90,7 @@ impl<K, T> TreeNode<K, T> {
 
     #[must_use]
     pub fn child_nodes(&self) -> &[Self] {
-        &self.children
+        &self.children.0
     }
 }
 
@@ -121,9 +136,24 @@ pub(super) struct Slot<K, T> {
     pub depth: u16,
     pub expanded: bool,
     pub load: Load,
-    /// Tells a reused arena slot from the node it held before.
+    /// Tells a reused arena slot from the node it held before, in any tree.
     pub generation: u32,
 }
+
+fn next_generation() -> u32 {
+    thread_local! {
+        static NEXT: Cell<u32> = const { Cell::new(0) };
+    }
+    NEXT.with(|next| {
+        let generation = next.get();
+        next.set(generation.wrapping_add(1));
+        generation
+    })
+}
+
+/// The slots that a change emptied. They hold the application's values, so
+/// they must drop after the borrow of the model ends.
+pub(super) type Removed<K, T> = Vec<Slot<K, T>>;
 
 impl<K, T> Slot<K, T> {
     pub fn is_branch(&self) -> bool {
@@ -145,7 +175,6 @@ pub(super) struct Model<K, T> {
     pub active: Option<u32>,
     /// Where a range selection starts.
     pub anchor: Option<u32>,
-    generation: u32,
 }
 
 impl<K: Clone + Eq + Hash, T> Model<K, T> {
@@ -160,7 +189,6 @@ impl<K: Clone + Eq + Hash, T> Model<K, T> {
             selected: HashSet::new(),
             active: None,
             anchor: None,
-            generation: 0,
         };
         model.check_new_keys(&nodes)?;
         model.attach_all(nodes, None, 0);
@@ -202,6 +230,16 @@ impl<K: Clone + Eq + Hash, T> Model<K, T> {
     pub fn parent(&self, id: u32) -> Option<u32> {
         let parent = self.slot(id).parent;
         (parent != NONE).then_some(parent)
+    }
+
+    /// The selection with one node added or taken out.
+    pub fn toggled(&self, id: u32, multiple: bool) -> Vec<u32> {
+        let kept = |&old: &u32| old != id && multiple;
+        let mut ids: Vec<u32> = self.selected.iter().copied().filter(kept).collect();
+        if !self.selected.contains(&id) {
+            ids.push(id);
+        }
+        ids
     }
 
     /// The children of a node, or the outermost nodes.
@@ -280,7 +318,9 @@ impl<K: Clone + Eq + Hash, T> Model<K, T> {
     /// Opens or closes every loaded branch at once.
     pub fn set_all_expanded(&mut self, expanded: bool) {
         for slot in self.slots.iter_mut().flatten() {
-            slot.expanded = expanded && !slot.children.is_empty();
+            // A branch that is loading opens for good once it is loaded.
+            slot.expanded = expanded
+                && (!slot.children.is_empty() || (slot.expanded && slot.load == Load::Loading));
         }
         if !expanded {
             self.active = self.active.map(|mut id| {
@@ -385,90 +425,216 @@ impl<K: Clone + Eq + Hash, T> Model<K, T> {
         Ok(())
     }
 
-    /// Replaces the children of a node, which also ends its loading.
+    /// Replaces the children of a node, which also ends its loading, or the
+    /// outermost nodes. Nodes whose keys return keep their identity, and with
+    /// it their state.
     pub fn set_children(
         &mut self,
-        id: u32,
+        parent: Option<u32>,
         children: Vec<TreeNode<K, T>>,
-    ) -> Result<(), TreeError> {
-        // Keys may come back, so only what stays counts as taken.
-        let mut seen = HashSet::new();
-        self.check_keys(&children, &mut seen, &|existing| {
-            existing == id || !self.is_within(existing, id)
+    ) -> Result<Removed<K, T>, TreeError> {
+        let named = self.check_keys(&children, &|existing| {
+            parent.is_some_and(|id| existing == id || !self.is_within(existing, id))
         })?;
-        for child in std::mem::take(&mut self.slot_mut(id).children) {
-            self.detach_rows(child);
-            self.release(child);
+        let fallbacks = self.fallbacks();
+        // What was put into a branch before its children were known stays.
+        let loading = parent.is_some_and(|id| self.slot(id).load != Load::Ready);
+        let shows = parent.is_none_or(|id| self.slot(id).expanded && self.row(id).is_some());
+        if let Some(id) = parent.filter(|_| shows) {
+            self.hide_children(id);
         }
-        let slot = self.slot_mut(id);
-        slot.load = Load::Ready;
-        slot.expanded &= !children.is_empty();
-        self.attach_all(children, Some(id), 0);
-        Ok(())
-    }
 
-    fn check_new_keys(&self, nodes: &[TreeNode<K, T>]) -> Result<(), TreeError> {
-        self.check_keys(nodes, &mut HashSet::new(), &|_| true)
-    }
-
-    fn check_keys<'a>(
-        &self,
-        nodes: &'a [TreeNode<K, T>],
-        seen: &mut HashSet<&'a K>,
-        taken: &dyn Fn(u32) -> bool,
-    ) -> Result<(), TreeError> {
-        for node in nodes {
-            if self.id(&node.key).is_some_and(taken) || !seen.insert(&node.key) {
-                return Err(TreeError::DuplicateKey);
+        let before = self.siblings(parent).to_vec();
+        let mut old = Vec::new();
+        for &child in &before {
+            self.collect_all(child, &mut old);
+        }
+        let returning: HashSet<u32> = named.iter().filter_map(|key| self.id(key)).collect();
+        let mut placed = HashSet::new();
+        let depth = parent.map_or(0, |id| self.slot(id).depth.saturating_add(1));
+        let mut ids = self.place(children, parent, depth, &returning, &mut placed);
+        if loading {
+            for child in before {
+                if !returning.contains(&child) {
+                    self.keep_branch(child, &returning, &mut placed);
+                    ids.push(child);
+                }
             }
-            self.check_keys(&node.children, seen, taken)?;
         }
-        Ok(())
+        if let Some(id) = parent {
+            let slot = self.slot_mut(id);
+            slot.load = Load::Ready;
+            slot.expanded &= !ids.is_empty();
+        }
+        *self.siblings_mut(parent) = ids;
+        self.number_siblings(parent, 0);
+        old.retain(|id| !placed.contains(id));
+        let removed = old.into_iter().map(|id| self.free_slot(id)).collect();
+
+        match parent {
+            None => self.rebuild_rows(),
+            Some(id) if shows && self.slot(id).expanded => self.show_children(id),
+            Some(_) => {}
+        }
+        self.settle(&fallbacks);
+        Ok(removed)
     }
 
-    fn attach_all(&mut self, nodes: Vec<TreeNode<K, T>>, parent: Option<u32>, index: usize) {
-        let depth = parent.map_or(0, |parent| self.slot(parent).depth.saturating_add(1));
-        let ids: Vec<u32> = nodes
-            .into_iter()
-            .map(|node| self.allocate(node, parent, depth))
-            .collect();
-        self.link(&ids, parent, index);
+    /// Stores nodes and everything under them. Nodes whose keys the tree has
+    /// take over what is stored. Returns the outermost ones, not yet linked.
+    fn place(
+        &mut self,
+        nodes: Vec<TreeNode<K, T>>,
+        parent: Option<u32>,
+        depth: u16,
+        returning: &HashSet<u32>,
+        placed: &mut HashSet<u32>,
+    ) -> Vec<u32> {
+        let mut top = Vec::new();
+        let mut pending = vec![(nodes, parent, depth)];
+        let mut first = true;
+        while let Some((nodes, parent, depth)) = pending.pop() {
+            let mut ids = Vec::with_capacity(nodes.len());
+            for (index, mut node) in nodes.into_iter().enumerate() {
+                let children = std::mem::take(&mut node.children.0);
+                let lazy = node.lazy;
+                let id = self.store(node, parent, depth, index as u32, !children.is_empty());
+                placed.insert(id);
+                ids.push(id);
+                if lazy && children.is_empty() {
+                    // A node that is loaded already stays so. Its own nodes
+                    // stay too, except for those that are named elsewhere.
+                    self.keep_branch(id, returning, placed);
+                } else {
+                    pending.push((children, Some(id), depth.saturating_add(1)));
+                }
+            }
+            if first {
+                top = ids;
+                first = false;
+            } else if let Some(parent) = parent {
+                self.slot_mut(parent).children = ids;
+            }
+        }
+        top
     }
 
-    /// Stores a node and everything under it, without linking the node to
-    /// its siblings.
-    fn allocate(&mut self, node: TreeNode<K, T>, parent: Option<u32>, depth: u16) -> u32 {
+    /// Stores one node without its children.
+    fn store(
+        &mut self,
+        node: TreeNode<K, T>,
+        parent: Option<u32>,
+        depth: u16,
+        index: u32,
+        branch: bool,
+    ) -> u32 {
+        let parent = parent.unwrap_or(NONE);
+        if let Some(id) = self.id(&node.key) {
+            let slot = self.slot_mut(id);
+            slot.value = node.value;
+            (slot.parent, slot.depth, slot.index) = (parent, depth, index);
+            if !node.lazy {
+                slot.load = Load::Ready;
+                slot.expanded =
+                    branch && (slot.expanded || (slot.children.is_empty() && node.expanded));
+            } else if branch {
+                slot.load = Load::Unloaded;
+            }
+            return id;
+        }
         let id = self.free.pop().unwrap_or_else(|| {
             self.slots.push(None);
             self.row_of.push(NONE);
             u32::try_from(self.slots.len() - 1).expect("a tree holds fewer than 2^32 nodes")
         });
-        self.generation = self.generation.wrapping_add(1);
         self.ids.insert(node.key.clone(), id);
-        let children: Vec<u32> = node
-            .children
-            .into_iter()
-            .map(|child| self.allocate(child, Some(id), depth.saturating_add(1)))
-            .collect();
-        for (index, &child) in children.iter().enumerate() {
-            self.slot_mut(child).index = index as u32;
-        }
         self.slots[id as usize] = Some(Slot {
             key: node.key,
             value: node.value,
-            parent: parent.unwrap_or(NONE),
-            index: 0,
+            children: Vec::new(),
+            parent,
+            index,
             depth,
-            expanded: node.expanded && !children.is_empty(),
+            expanded: node.expanded && branch,
             load: if node.lazy {
                 Load::Unloaded
             } else {
                 Load::Ready
             },
-            generation: self.generation,
-            children,
+            generation: next_generation(),
         });
         id
+    }
+
+    /// Keeps a stored branch as it is, without the nodes that go elsewhere.
+    fn keep_branch(&mut self, id: u32, returning: &HashSet<u32>, placed: &mut HashSet<u32>) {
+        let depth = self
+            .parent(id)
+            .map_or(0, |parent| self.slot(parent).depth.saturating_add(1));
+        let mut pending = vec![(id, depth)];
+        while let Some((id, depth)) = pending.pop() {
+            placed.insert(id);
+            let slot = self.slot_mut(id);
+            slot.depth = depth;
+            slot.children.retain(|child| !returning.contains(child));
+            slot.expanded &= slot.is_branch();
+            let children = slot.children.clone();
+            self.number_siblings(Some(id), 0);
+            pending.extend(children.into_iter().map(|id| (id, depth.saturating_add(1))));
+        }
+    }
+
+    fn check_new_keys(&self, nodes: &[TreeNode<K, T>]) -> Result<(), TreeError> {
+        self.check_keys(nodes, &|_| true).map(|_| ())
+    }
+
+    /// Returns every key in `nodes` if none repeats or is `taken`.
+    fn check_keys(
+        &self,
+        nodes: &[TreeNode<K, T>],
+        taken: &dyn Fn(u32) -> bool,
+    ) -> Result<HashSet<K>, TreeError> {
+        let mut seen = HashSet::new();
+        let mut pending = vec![nodes];
+        while let Some(nodes) = pending.pop() {
+            for node in nodes {
+                if self.id(&node.key).is_some_and(taken) || !seen.insert(node.key.clone()) {
+                    return Err(TreeError::DuplicateKey);
+                }
+                pending.push(&node.children.0);
+            }
+        }
+        Ok(seen)
+    }
+
+    fn attach_all(&mut self, nodes: Vec<TreeNode<K, T>>, parent: Option<u32>, index: usize) {
+        let depth = parent.map_or(0, |parent| self.slot(parent).depth.saturating_add(1));
+        let ids = self.place(nodes, parent, depth, &HashSet::new(), &mut HashSet::new());
+        self.link(&ids, parent, index);
+    }
+
+    /// Appends a node and everything under it, parents first.
+    fn collect_all(&self, id: u32, out: &mut Vec<u32>) {
+        let mut pending = vec![id];
+        while let Some(id) = pending.pop() {
+            out.push(id);
+            pending.extend(self.slot(id).children.iter().rev());
+        }
+    }
+
+    /// Puts the children of a node, or the outermost nodes, in this order.
+    /// Does nothing if they are no longer the same nodes.
+    pub fn arrange(&mut self, parent: Option<u32>, order: Vec<u32>) {
+        let mut sorted = order.clone();
+        let mut present = self.siblings(parent).to_vec();
+        sorted.sort_unstable();
+        present.sort_unstable();
+        if sorted != present {
+            return;
+        }
+        *self.siblings_mut(parent) = order;
+        self.number_siblings(parent, 0);
+        self.rebuild_rows();
     }
 
     /// Puts stored nodes among the children of `parent` and shows them if
@@ -502,71 +668,96 @@ impl<K: Clone + Eq + Hash, T> Model<K, T> {
         }
     }
 
-    /// Takes a node and what is open under it out of the rows.
-    fn detach_rows(&mut self, id: u32) {
-        if let Some(row) = self.row(id) {
-            self.hide_rows(row, self.end_of_branch(row));
+    /// Takes nodes out of their parents, which are the topmost of their
+    /// branches. They stay in the arena, and the rows are out of date.
+    fn unlink_all(&mut self, ids: &[u32]) {
+        let gone: HashSet<u32> = ids.iter().copied().collect();
+        let parents: HashSet<Option<u32>> = ids.iter().map(|&id| self.parent(id)).collect();
+        for parent in parents {
+            self.siblings_mut(parent).retain(|id| !gone.contains(id));
+            self.number_siblings(parent, 0);
+            if let Some(parent) = parent {
+                let slot = self.slot_mut(parent);
+                slot.expanded &= slot.is_branch();
+            }
         }
     }
 
-    /// Takes a node out of its parent. It stays in the arena.
-    fn unlink(&mut self, id: u32) {
-        self.detach_rows(id);
-        let parent = self.parent(id);
-        let index = self.slot(id).index as usize;
-        self.siblings_mut(parent).remove(index);
-        self.number_siblings(parent, index);
-        if let Some(parent) = parent {
-            let slot = self.slot_mut(parent);
-            slot.expanded &= !slot.children.is_empty();
+    /// Takes nodes out with everything under them. None of them may be under
+    /// another one.
+    pub fn remove(&mut self, ids: &[u32]) -> Vec<TreeNode<K, T>> {
+        let fallbacks = self.fallbacks();
+        self.unlink_all(ids);
+        let removed = ids.iter().map(|&id| self.take_branch(id)).collect();
+        self.rebuild_rows();
+        self.settle(&fallbacks);
+        removed
+    }
+
+    /// Where the keyboard goes if its row goes away, best first: the next
+    /// siblings, the ones before, and the same around each parent.
+    fn fallbacks(&self) -> Vec<u32> {
+        let mut found = Vec::new();
+        let mut next = self.active;
+        while let Some(id) = next {
+            let parent = self.parent(id);
+            let siblings = self.siblings(parent);
+            let index = self.slot(id).index as usize;
+            found.extend(&siblings[index..]);
+            found.extend(siblings[..index].iter().rev());
+            next = parent;
+        }
+        found
+    }
+
+    /// Gives the keyboard to the first of these that is left.
+    fn settle(&mut self, fallbacks: &[u32]) {
+        if !fallbacks.is_empty() {
+            self.active = fallbacks
+                .iter()
+                .copied()
+                .find(|&id| self.get(id).is_some())
+                .or(self.rows.first().copied());
         }
     }
 
-    pub fn remove(&mut self, id: u32) -> TreeNode<K, T> {
-        if self.active.is_some_and(|active| self.is_within(active, id)) {
-            self.active = self.neighbor(id);
-        }
-        self.unlink(id);
-        self.release(id)
-    }
-
-    /// The node that takes over from one that goes away: the next sibling,
-    /// else the previous one, else the parent.
-    fn neighbor(&self, id: u32) -> Option<u32> {
-        let parent = self.parent(id);
-        let siblings = self.siblings(parent);
-        let index = self.slot(id).index as usize;
-        siblings
-            .get(index + 1)
-            .or_else(|| siblings.get(index.checked_sub(1)?))
-            .copied()
-            .or(parent)
-    }
-
-    /// Frees an unlinked node and everything under it.
-    fn release(&mut self, id: u32) -> TreeNode<K, T> {
+    /// Empties the slot of an unlinked node.
+    fn free_slot(&mut self, id: u32) -> Slot<K, T> {
         let slot = self.slots[id as usize]
             .take()
             .expect("a tree ID refers to a live node");
         self.ids.remove(&slot.key);
         self.selected.remove(&id);
-        for held in [&mut self.active, &mut self.anchor] {
-            if *held == Some(id) {
-                *held = None;
-            }
-        }
+        self.row_of[id as usize] = NONE;
+        self.anchor = self.anchor.filter(|&anchor| anchor != id);
         self.free.push(id);
-        TreeNode {
-            key: slot.key,
-            value: slot.value,
-            children: slot
+        slot
+    }
+
+    /// Frees an unlinked node and everything under it.
+    fn take_branch(&mut self, id: u32) -> TreeNode<K, T> {
+        let mut ids = Vec::new();
+        self.collect_all(id, &mut ids);
+        // Children come after their parents, so backwards each parent finds
+        // its children finished.
+        let mut finished: HashMap<u32, TreeNode<K, T>> = HashMap::new();
+        for id in ids.into_iter().rev() {
+            let slot = self.free_slot(id);
+            let children = slot
                 .children
-                .into_iter()
-                .map(|child| self.release(child))
-                .collect(),
-            expanded: slot.expanded,
-            lazy: slot.load != Load::Ready,
+                .iter()
+                .map(|child| finished.remove(child).expect("children finish first"))
+                .collect();
+            let node = TreeNode {
+                key: slot.key,
+                value: slot.value,
+                children: Nested(children),
+                expanded: slot.expanded,
+                lazy: slot.load != Load::Ready,
+            };
+            finished.insert(id, node);
         }
+        finished.remove(&id).expect("the node itself finishes last")
     }
 
     /// Whether all of `ids` can go to `place`.
@@ -606,20 +797,22 @@ impl<K: Clone + Eq + Hash, T> Model<K, T> {
             .iter()
             .filter(|id| moving.contains(id))
             .count();
-        for &id in ids {
-            // Emptying the target on the way must not close it.
-            let expanded = parent.is_some_and(|parent| self.slot(parent).expanded);
-            self.unlink(id);
-            if let Some(parent) = parent {
-                self.slot_mut(parent).expanded = expanded;
-            }
-        }
+        // Emptying the target on the way must not close it.
+        let expanded = parent.is_some_and(|parent| self.slot(parent).expanded);
+        self.unlink_all(ids);
         let depth = parent.map_or(0, |parent| self.slot(parent).depth.saturating_add(1));
         for &id in ids {
             self.slot_mut(id).parent = parent.unwrap_or(NONE);
             self.set_depth(id, depth);
         }
-        self.link(ids, parent, index);
+        self.siblings_mut(parent)
+            .splice(index..index, ids.iter().copied());
+        self.number_siblings(parent, index);
+        if let Some(parent) = parent {
+            let slot = self.slot_mut(parent);
+            slot.expanded = expanded && slot.is_branch();
+        }
+        self.rebuild_rows();
         Ok(())
     }
 
