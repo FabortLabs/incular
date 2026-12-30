@@ -98,8 +98,8 @@ impl Device {
     }
 
     fn install(&self, clock: Clock) {
-        let capabilities =
-            Capabilities::new(CapabilitySupport::Supported).charging(CapabilitySupport::Unsupported);
+        let capabilities = Capabilities::new(CapabilitySupport::Supported)
+            .charging(CapabilitySupport::Unsupported);
         background::install_host(capabilities, clock, self.clone());
     }
 
@@ -140,7 +140,11 @@ impl BackgroundHost for Device {
     }
 
     fn report(&self, name: &str, error: &str) {
-        self.0.reports.lock().unwrap().push(format!("{name}: {error}"));
+        self.0
+            .reports
+            .lock()
+            .unwrap()
+            .push(format!("{name}: {error}"));
     }
 }
 
@@ -161,7 +165,10 @@ fn wait_until(what: &str, is_so: impl Fn() -> bool) {
 }
 
 /// Registers a task that sends how many runs failed before each run.
-fn register(name: &str, result: impl Fn(u32) -> Result<(), String> + Send + Sync + 'static) -> mpsc::Receiver<u32> {
+fn register(
+    name: &str,
+    result: impl Fn(u32) -> Result<(), String> + Send + Sync + 'static,
+) -> mpsc::Receiver<u32> {
     let (sender, runs) = mpsc::channel();
     background::register(name, move |task| {
         let _ = sender.send(task.failures);
@@ -197,7 +204,11 @@ fn tasks_run_once_or_again_and_again() {
 fn a_task_that_fails_runs_again_and_counts() {
     let _turn = turn();
     let runs = register("shaky", |failures| {
-        if failures < 2 { Err("no luck".into()) } else { Ok(()) }
+        if failures < 2 {
+            Err("no luck".into())
+        } else {
+            Ok(())
+        }
     });
     let device = Device::new(FileStore::new(None));
     device.install(Clock::App);
@@ -249,7 +260,10 @@ fn what_makes_no_sense_is_an_error() {
         Schedule::new("always").every(Duration::ZERO),
     ] {
         let answer = block_on(background::schedule(schedule));
-        assert!(matches!(answer, Err(DeviceError::Platform { .. })), "{answer:?}");
+        assert!(
+            matches!(answer, Err(DeviceError::Platform { .. })),
+            "{answer:?}"
+        );
     }
     assert!(block_on(background::run_now("nobody registered this")).is_err());
 }
@@ -275,7 +289,9 @@ fn schedules_outlive_the_app() {
     std::fs::write(&file, kept.replace("gone", "dropped")).unwrap();
     let device = Device::new(store());
     device.install(Clock::System);
-    wait_until("the schedule is arranged again", || !device.arranged().is_empty());
+    wait_until("the schedule is arranged again", || {
+        !device.arranged().is_empty()
+    });
     let arranged = device.arranged();
     assert_eq!(arranged.len(), 1);
     assert_eq!(arranged[0].due, due);
@@ -300,7 +316,10 @@ fn the_system_starts_tasks_by_name() {
     let runs = register("job", |_| Ok(()));
     let device = Device::new(FileStore::new(None));
     device.install(Clock::System);
-    block_on(background::schedule(Schedule::new("job").every(Duration::from_hours(1)))).unwrap();
+    block_on(background::schedule(
+        Schedule::new("job").every(Duration::from_hours(1)),
+    ))
+    .unwrap();
     let before = device.arranged()[0].due;
     assert!(runs.recv_timeout(SOON).is_err());
     block_on(background::run_task("job")).unwrap();
@@ -390,12 +409,21 @@ fn work_reports_how_far_it_is() {
         work.progress(7.0);
         Ok(42)
     });
-    wait_until("the host hears of it", || !device.0.works.lock().unwrap().is_empty());
+    wait_until("the host hears of it", || {
+        !device.0.works.lock().unwrap().is_empty()
+    });
     let work = device.0.works.lock().unwrap()[0].clone();
-    assert_eq!((work.title(), work.percent(), work.ended()), ("Uploading", None, None));
+    assert_eq!(
+        (work.title(), work.percent(), work.ended()),
+        ("Uploading", None, None)
+    );
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
-    work.watch(move |work| log.lock().unwrap().push((work.percent(), work.line(), work.ended())));
+    work.watch(move |work| {
+        log.lock()
+            .unwrap()
+            .push((work.percent(), work.line(), work.ended()))
+    });
     go.send(Ok(()));
     assert_eq!(block_on(answer), Ok(42));
     let line = String::from("1 of 2");

@@ -38,5 +38,8 @@ text; settings open at the page of the permission.
 `incular::notifications` needs `permission-notifications` and an app bundle. It
 shares its code with iOS (`incular_host::install_notifications`).
 
+`incular::background` runs tasks while the app does, and keeps their schedules
+under the bundle's identifier; outside a bundle they last as long as the app.
+
 The adapter intentionally does not duplicate or source-include another
 platform crate's implementation.

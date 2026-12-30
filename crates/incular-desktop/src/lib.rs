@@ -1,6 +1,8 @@
 //! Shared desktop event-loop bridge for Incular.
 mod application_shell;
 mod auxiliary_positioning;
+#[cfg(not(target_arch = "wasm32"))]
+mod background;
 #[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
 mod display;
@@ -33,6 +35,8 @@ mod transients;
 pub use application_shell::NativeTrays;
 pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_event};
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
+#[cfg(not(target_arch = "wasm32"))]
+pub use background::install as install_background_host;
 pub use external_drag::ExternalFileDragState;
 pub use gpu_recovery::GpuContextChange;
 pub use owned_windows::{centered_origin, satellite_offset, satellite_origin};
@@ -424,6 +428,7 @@ pub fn run_application_with_services(
     platform_services.install_permissions();
     platform_services.install_links(application.declared_links());
     platform_services.install_notifications(application.declared_app());
+    platform_services.install_background(application.declared_app());
     let notification_proxy = proxy.clone();
     incular_platform::notifications::install_opener(move |link| {
         let opened = RuntimeWakeEvent::NotificationOpened(link.map(Box::new));
@@ -2832,6 +2837,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Focused(focused) => {
+                if focused {
+                    // The computer may have slept through the time of a task.
+                    incular_platform::background::check();
+                }
                 let environment_changed = self
                     .windows
                     .get_mut(&native_id)

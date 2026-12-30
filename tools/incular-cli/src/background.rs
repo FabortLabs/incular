@@ -34,7 +34,12 @@ impl Background {
             &[]
         };
         let finish: &[_] = if self.finish {
-            &["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC"]
+            &[
+                "FOREGROUND_SERVICE",
+                "FOREGROUND_SERVICE_DATA_SYNC",
+                // Or the work stands still while the screen is off.
+                "WAKE_LOCK",
+            ]
         } else {
             &[]
         };

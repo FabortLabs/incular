@@ -39,7 +39,7 @@ async function respond(data, action) {
 }
 
 // The directory of the app's scripts.
-const root = inWorker ? "" : new URL("../../../", import.meta.url).href;
+const root = new URL("../../../", import.meta.url).href;
 const box = `${root}incular-notifications`;
 // What shows without a worker, by its id.
 const shown = new Map();
@@ -56,7 +56,7 @@ const workers = () => {
 };
 
 // Whether notifications can have buttons, and open the page again.
-export const has_actions = () => !!workers() && (globalThis.Notification?.maxActions ?? 0) > 0;
+export const has_actions = () => (inWorker || !!workers()) && (globalThis.Notification?.maxActions ?? 0) > 0;
 export const can_launch = () => !!workers();
 
 // Hands every response to `callback`, also those from before.
@@ -88,6 +88,16 @@ async function registrations() {
   );
 }
 
+// The app's worker for background tasks, which may have shown some. See
+// `background.js`.
+async function tasks() {
+  const file = document.querySelector('meta[name="incular-worker"]')?.content;
+  if (!file) return [];
+  const { href } = new URL("./", new URL(file, document.baseURI));
+  const all = (await workers()?.getRegistrations().catch(() => [])) ?? [];
+  return all.filter(({ scope }) => scope === href);
+}
+
 async function start() {
   const file = new URL("notifications.js", import.meta.url);
   const registration = await workers().register(file, { type: "module" });
@@ -112,6 +122,8 @@ async function start() {
 
 // Where the app is, to find its page again and to open it.
 function addresses() {
+  // The worker's file is in the directory of the page.
+  if (inWorker) return { home: registration.scope, open: registration.scope };
   const { href } = location;
   const base = document.querySelector("base[href]") && document.baseURI;
   const open = base || href.split("#")[0];
@@ -123,8 +135,8 @@ function addresses() {
 // id, label and response of each button, one after the other.
 export async function show(id, title, body, silent, tap, actions) {
   const options = { body, tag: id, ...(silent ? { silent } : { renotify: true }) };
-  if (workers()) {
-    worker ??= start();
+  if (inWorker || workers()) {
+    worker ??= inWorker ? Promise.resolve(self.registration) : start();
     const registration = await worker.catch((error) => {
       worker = undefined;
       // Such as a browser that does not know modules in workers, or a server
@@ -133,7 +145,8 @@ export async function show(id, title, body, silent, tap, actions) {
       return undefined;
     });
     if (registration) {
-      for (const other of await registrations()) {
+      const others = inWorker ? [] : [...(await registrations()), ...(await tasks())];
+      for (const other of others) {
         if (other.scope !== registration.scope) await close(other, id);
       }
       const buttons = [];
@@ -178,5 +191,7 @@ export async function cancel(id) {
   for (const [name, notification] of shown) {
     if (id === undefined || name === id) notification.close();
   }
-  for (const registration of await registrations()) await close(registration, id);
+  // A worker cannot reach the others.
+  const all = inWorker ? [self.registration] : [...(await registrations()), ...(await tasks())];
+  for (const registration of all) await close(registration, id);
 }

@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
@@ -33,7 +35,10 @@ internal object IncularNative {
     /** Icon brightness values `setSystemUiOverlayStyle` takes: unset, light icons, dark icons. */
     internal const val ICON_UNSET = -1
     internal const val ICON_DARK = 1
+    private const val DEFAULT_LIBRARY = "incular_app"
     private var context: Context? = null
+    /** The app's `main` has run in this process. */
+    private var runs = false
     private val frameWakeHandler = Handler(Looper.getMainLooper())
     private val frameWake = Runnable { nativeWakeFrame() }
 
@@ -51,14 +56,44 @@ internal object IncularNative {
      */
     fun create(context: Context, filesDir: String, endedBySystem: Boolean): Boolean {
         this.context = context
-        return nativeCreate(context, filesDir, endedBySystem)
+        runs = nativeCreate(context, filesDir, true, endedBySystem)
+        return runs
+    }
+
+    /**
+     * Starts the app for a background task, unless it runs already. An activity may still come and
+     * show it. [context] is the application context.
+     */
+    fun startWithoutActivity(context: Context): Boolean {
+        if (runs) return true
+        val launcher = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component
+        System.loadLibrary(launcher?.let { libraryName(context, it) } ?: DEFAULT_LIBRARY)
+        this.context = context
+        runs = nativeCreate(context, context.filesDir.absolutePath, false, false)
+        return runs
+    }
+
+    /** The app's native library, as the manifest names it for [activity]. */
+    fun libraryName(context: Context, activity: ComponentName): String {
+        val info = context.packageManager.getActivityInfo(activity, PackageManager.GET_META_DATA)
+        return info.metaData?.getString("dev.incular.lib_name") ?: DEFAULT_LIBRARY
     }
 
     @JvmStatic private external fun nativeCreate(
         context: Context,
         filesDir: String,
+        hasActivity: Boolean,
         endedBySystem: Boolean,
     ): Boolean
+
+    /** Runs a background task; [BackgroundTasks.finished] tells of its end. */
+    @JvmStatic external fun nativeRunTask(name: String)
+
+    /** Android wants the time of the task [name] back. */
+    @JvmStatic external fun nativeStopTask(name: String)
+
+    /** The user or Android stops the work [id] of [BackgroundWorkService]. */
+    @JvmStatic external fun nativeStopWork(id: Long)
 
     @JvmStatic external fun nativeSurfaceCreated(surface: Surface, width: Int, height: Int, density: Float)
 

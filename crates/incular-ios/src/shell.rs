@@ -11,6 +11,7 @@
 //! [`Effect`]s, which are applied once it is free.
 
 mod accessibility;
+mod background;
 mod clipboard;
 mod controller;
 mod environment;
@@ -401,6 +402,7 @@ fn start_engine(mtm: MainThreadMarker) {
     incular_host::install_permissions(permissions::open_settings);
     links::install();
     incular_host::install_notifications();
+    background::install();
     incular_platform::notifications::install_opener(|link| {
         incular_platform::device::post_to_ui_thread(move || {
             with_shell(|shell| shell.engine.open_links(link));

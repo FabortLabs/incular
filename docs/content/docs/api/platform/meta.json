@@ -13,6 +13,7 @@
     "permissions",
     "links",
     "notifications",
+    "background",
     "text-input",
     "shortcuts-tray",
     "capabilities",

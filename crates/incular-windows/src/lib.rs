@@ -22,6 +22,8 @@ mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
+mod power;
+#[cfg(target_os = "windows")]
 mod system_listener;
 #[doc(hidden)]
 pub mod toast;
@@ -114,6 +116,11 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
         notifications::install(app);
+    }
+
+    fn install_background(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
+        let id = app.map(incular_platform::notifications::DeclaredApp::id);
+        incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {

@@ -89,6 +89,8 @@ struct Shared {
     state: Mutex<State>,
 }
 
+type Watcher = Arc<dyn Fn(&Work) + Send + Sync>;
+
 struct State {
     /// In percent, which is as fine as anyone shows it.
     percent: Option<u8>,
@@ -96,7 +98,7 @@ struct State {
     ended: Option<bool>,
     /// Dropping it stops the work.
     stop: Option<DeviceReply<()>>,
-    watcher: Option<Arc<dyn Fn(&Work) + Send + Sync>>,
+    watcher: Option<Watcher>,
 }
 
 impl Work {
@@ -172,7 +174,7 @@ impl Work {
     /// on the thread of the work, for hosts. It is dropped after the end, and
     /// called at once if that has come.
     pub fn watch(&self, watcher: impl Fn(&Self) + Send + Sync + 'static) {
-        let watcher = Arc::new(watcher);
+        let watcher: Watcher = Arc::new(watcher);
         let has_ended = {
             let mut state = self.lock();
             if state.ended.is_none() {

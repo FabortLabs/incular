@@ -89,6 +89,18 @@ pub trait DesktopPlatformServices {
         notifications::install_host(capabilities, NoNotifications);
     }
 
+    /// Installs what answers `incular_platform::background`, before the first
+    /// window opens. Tasks are kept under the id of `app`, as `Incular.toml`
+    /// declares it, and run while the application does. Without an id they are
+    /// forgotten when it ends.
+    fn install_background(&self, app: Option<&DeclaredApp>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::background::install(app.map(DeclaredApp::id), None);
+        // A page has no files. `incular-web` brings its own.
+        #[cfg(target_arch = "wasm32")]
+        let _ = app;
+    }
+
     /// Installs what answers `incular_platform::links`, before the first window
     /// opens. `declared` holds the schemes of the app on systems that need to
     /// be told at run time.

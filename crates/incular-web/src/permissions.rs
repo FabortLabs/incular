@@ -29,6 +29,26 @@ pub(crate) fn install() {
     });
 }
 
+/// For a service worker, which cannot ask. It may show notifications if the
+/// user allowed the page to.
+pub(crate) fn install_in_worker() {
+    install_host(|request| match request {
+        PermissionRequest::Status { permission, reply }
+        | PermissionRequest::Prompt { permission, reply } => {
+            reply.send(match permission {
+                Permission::Notifications => notification_status().map(|status| match status {
+                    PermissionStatus::NotDetermined => denied(true),
+                    status => status,
+                }),
+                _ => Err(DeviceError::Unavailable),
+            });
+        }
+        PermissionRequest::OpenSettings { reply, .. } => {
+            reply.send(Err(DeviceError::Unsupported));
+        }
+    });
+}
+
 async fn status(permission: Permission) -> StatusResult {
     let name = match permission {
         Permission::Camera => "camera",
@@ -164,8 +184,7 @@ async fn ask_for_position() -> Result<bool, DeviceError> {
 
 fn notification_status() -> StatusResult {
     // iPhones have notifications only for pages on the home screen.
-    let offered = web_sys::window()
-        .is_some_and(|window| Reflect::has(&window, &"Notification".into()).unwrap_or(false));
+    let offered = Reflect::has(&js_sys::global(), &"Notification".into()).unwrap_or(false);
     if !offered {
         return Err(DeviceError::Unsupported);
     }

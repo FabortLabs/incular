@@ -5,7 +5,7 @@ icon: ShieldCheck
 ---
 
 Android wants permissions in a manifest, Apple wants a reason for each in
-`Info.plist`, and links are declared differently everywhere. With
+`Info.plist`, and links and background work are declared differently everywhere. With
 [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli),
 write them once in `Incular.toml`, and every build generates the rest.
 
@@ -63,6 +63,18 @@ A link opens the app, whose router follows it. See
 [Links](/docs/api/platform/links) for that and for reading links yourself.
 What `notifications` declares is for [Notifications](/docs/api/platform/notifications).
 
-On macOS, both tables need an app bundle, so `cargo incular run` and `build`
+## Background work
+
+```toml
+[background]
+tasks = true
+finish = true
+```
+
+`tasks` lets phones start the app for its scheduled tasks, and `finish` keeps it
+going for work the user began. See
+[Background work](/docs/api/platform/background).
+
+On macOS, these tables need an app bundle, so `cargo incular run` and `build`
 make one for an app that uses them. `cargo run` and `cargo incular hot-run`
 don't.

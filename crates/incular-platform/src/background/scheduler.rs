@@ -94,7 +94,10 @@ pub fn stop_all() {
 /// Looks at once for tasks that can run now, such as after the network came
 /// back or the app came to the front. Otherwise that takes up to a minute.
 pub fn check() {
-    SYSTEM.send(Command::Check);
+    // Shells call this often, and an app without tasks needs no scheduler.
+    if !super::tasks().is_empty() {
+        SYSTEM.send(Command::Check);
+    }
 }
 
 pub(super) fn install(

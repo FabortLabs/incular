@@ -38,3 +38,6 @@ first one opens: building needs no headers, and an application starts without it
 
 `incular::notifications` talks to `org.freedesktop.Notifications` on the session
 bus. That service keeps none for later, and reports taps only while the app runs.
+
+`incular::background` runs tasks while the app is open. `/sys/class/power_supply`
+says whether the computer is on mains power.

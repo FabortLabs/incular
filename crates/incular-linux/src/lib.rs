@@ -13,6 +13,9 @@ mod notifications;
 #[cfg(target_os = "linux")]
 mod owned_windows;
 
+#[doc(hidden)]
+pub mod power;
+
 pub use incular_desktop::RunError;
 #[doc(hidden)]
 #[cfg(all(feature = "media", target_os = "linux"))]
@@ -79,6 +82,11 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
         notifications::install(app);
+    }
+
+    fn install_background(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
+        let id = app.map(incular_platform::notifications::DeclaredApp::id);
+        incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 
     fn take_system_environment_change(&self) -> bool {
