@@ -8,6 +8,7 @@ use incular_widgets::internal::ElementId;
 #[cfg(feature = "devtools")]
 use incular_widgets::internal::InvalidationCause;
 use incular_widgets::{FocusScopeNode, FocusScopeSubscription};
+use smallvec::SmallVec;
 #[cfg(feature = "devtools")]
 use std::any::{Any, TypeId};
 #[cfg(feature = "devtools")]
@@ -143,6 +144,10 @@ pub(crate) struct TrackedDependency {
 pub(crate) static NEXT_REACTIVE_ROOT: IdGenerator = IdGenerator::new();
 pub(crate) static NEXT_REACTIVE_NODE: IdGenerator = IdGenerator::new();
 
+/// Elements that mounted one effect. Nearly every effect has one owner, and
+/// that one needs no allocation.
+pub(crate) type OwnerElements = SmallVec<[ElementId; 1]>;
+
 pub(crate) trait ReactiveNode {
     fn id(&self) -> ReactiveNodeId;
     fn mark_dirty(&self);
@@ -150,7 +155,7 @@ pub(crate) trait ReactiveNode {
     fn record_dependency(&self, dependency: TrackedDependency);
     fn dispose(&self, root: ReactiveRootId);
     /// The elements that keep this node mounted, if any do.
-    fn owner_elements(&self) -> Option<Vec<ElementId>> {
+    fn owner_elements(&self) -> Option<OwnerElements> {
         None
     }
     /// Ends the ownership of an element that left the tree. True if it was
@@ -187,7 +192,7 @@ pub(crate) struct ReactiveQueue {
     /// The effects each element mounted. An effect knows its live owners, so
     /// an entry can outlast its effect. Memos can be shared across elements
     /// and do not participate in this index.
-    owned_nodes: FastHashMap<ElementId, Vec<ReactiveNodeId>>,
+    owned_nodes: FastHashMap<ElementId, SmallVec<[ReactiveNodeId; 1]>>,
     /// Asks the host for a frame.
     wake: Option<Rc<dyn Fn()>>,
     pub(crate) dependencies: FastHashMap<ElementId, Vec<TrackedDependency>>,

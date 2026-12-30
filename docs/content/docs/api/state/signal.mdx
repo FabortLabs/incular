@@ -25,7 +25,7 @@ Clones share identity across windows on the same UI thread.
 `Signal::new(value)` takes an explicit initial value (no `Default`) — see the
 runnable program below.
 
-Create once — outside the build or via `cx.state` — then clone into builders
+Create once, outside the build, then clone into builders
 and callbacks. Never create a fresh signal inside a build on every run.
 
 ## Reading
@@ -45,7 +45,7 @@ Outside a build it just returns the value.
 Rules:
 
 - Write only from event callbacks, [`Effect`](/docs/api/state/effect)s, or [`Action`](/docs/api/state/action)s. A write
-  while a widget builder runs is reported, and its readers rebuild in the next
+  while a widget builder runs applies, but logs an error and rebuilds again next
   frame.
 - Prefer `set` for replacements (skips redundant rebuilds), `update` for
   in-place mutation.

@@ -30,6 +30,7 @@ pub struct WgpuRenderer {
     pub(super) profiler_frames: VecDeque<u64>,
     pub(super) latest_gpu_timing: Option<GpuFrameTimings>,
     pub(super) capture_requested: bool,
+    pub(super) present_gate: Option<Arc<crate::PresentGate>>,
     /// The scene (and scale) the surface currently shows, while its
     /// contents are known to be intact. A frame asking for the same scene
     /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
@@ -62,6 +63,7 @@ pub struct WgpuRenderer {
     pub(super) image_tables: FastHashMap<crate::image_tables::ImageTable, wgpu::BindGroup>,
     pub(super) image_pipeline: DeferredPipeline,
     pub(super) filtered_image_pipeline: DeferredPipeline,
+    pub(super) yuv_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
     pub(super) square_rect_pipeline: DeferredPipeline,
     pub(super) solid_rounded_rect_pipeline: DeferredPipeline,
@@ -496,6 +498,7 @@ impl WgpuRenderer {
             tiles: super::tile_raster::TileRaster::new(&device, &shared.inner.adapter),
             view_charge: shared.register_view(),
             renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
+            present_gate: None,
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
             shared,
             window_gpu: WindowGpuState {
@@ -539,6 +542,7 @@ impl WgpuRenderer {
             image_tables: FastHashMap::default(),
             image_pipeline: pipelines.image_pipeline.clone(),
             filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
+            yuv_image_pipeline: pipelines.yuv_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
             square_rect_pipeline: pipelines.square_rect_pipeline.clone(),
             solid_rounded_rect_pipeline: pipelines.solid_rounded_rect_pipeline.clone(),
@@ -743,6 +747,7 @@ impl WgpuRenderer {
             + u64::from(self.snapped_clear_text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created())
             + u64::from(self.filtered_image_pipeline.is_created())
+            + u64::from(self.yuv_image_pipeline.is_created())
             + u64::from(
                 self.table_pipeline
                     .as_ref()

@@ -11,6 +11,9 @@ pub(super) fn format(f: TextureFormat) -> DXGI_FORMAT {
         TextureFormat::Rgba8UnormSrgb => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
         TextureFormat::Bgra8UnormSrgb => DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
         TextureFormat::R8Unorm => DXGI_FORMAT_R8_UNORM,
+        TextureFormat::Rg8Unorm => DXGI_FORMAT_R8G8_UNORM,
+        TextureFormat::R16Unorm => DXGI_FORMAT_R16_UNORM,
+        TextureFormat::Rg16Unorm => DXGI_FORMAT_R16G16_UNORM,
         TextureFormat::Depth24PlusStencil8 => DXGI_FORMAT_D24_UNORM_S8_UINT,
         _ => unreachable!("renderer texture format"),
     }
@@ -73,6 +76,10 @@ impl Texture {
             usage: TextureUsages::TEXTURE_BINDING,
             target: None,
         }
+    }
+    /// Whether the renderer made it to be written from CPU memory.
+    pub(crate) fn is_writable(&self) -> bool {
+        self.usage.contains(TextureUsages::COPY_DST)
     }
     pub(crate) const fn size(&self) -> (u32, u32) {
         (self.width, self.height)

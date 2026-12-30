@@ -17,10 +17,17 @@ use incular_rendering::{
     ExternalTexture, ExternalTextureBackend, ExternalTextureFrame, ImageSampling,
 };
 
+use bytemuck::Zeroable as _;
+
 use crate::bind_layouts::ResourceSet;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
+use crate::pipelines::GpuColorMatrixParams;
+#[cfg(not(incular_d3d11))]
+use wgpu::util::DeviceExt as _;
 
+#[cfg(all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl")))]
+mod browser;
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 mod dma_buf;
 #[cfg(all(target_os = "android", feature = "vulkan"))]
@@ -29,9 +36,16 @@ pub(crate) mod hardware_buffer;
 mod io_surface;
 #[cfg(any(incular_d3d11, all(windows, feature = "dx12")))]
 mod shared_handle;
+#[cfg(all(
+    feature = "vulkan",
+    any(target_os = "android", all(test, target_os = "linux"))
+))]
+mod ycbcr;
+mod yuv;
 
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
-pub use dma_buf::DmaBuf;
+pub use dma_buf::{DmaBuf, DmaBufPlane};
+pub use yuv::{YuvColor, YuvLayout, YuvMatrix, YuvPlane, YuvRange};
 
 /// The GPU device a renderer draws with, as a [`GpuTextureSource`] sees it.
 ///
@@ -46,13 +60,16 @@ pub struct GpuDevice(Arc<DeviceState>);
 #[derive(Debug)]
 struct DeviceState {
     device: wgpu::Device,
-    #[cfg_attr(incular_d3d11, expect(dead_code, reason = "the device is the queue"))]
     queue: wgpu::Queue,
     loss: Arc<Loss>,
     /// Asked directly: `wgpu` notices a removal only when a call fails.
     #[cfg(all(windows, feature = "dx12", not(incular_d3d11)))]
     dx12: Option<windows::Win32::Graphics::Direct3D12::ID3D12Device>,
     bindings: OnceLock<TextureBindings>,
+    yuv_bindings: OnceLock<YuvBindings>,
+    /// Reads the YUV formats of Android's hardware buffers.
+    #[cfg(all(target_os = "android", feature = "vulkan"))]
+    ycbcr: Mutex<ycbcr::Converter>,
     /// Everyone who was asked for a texture of this device.
     producers: Mutex<Vec<Weak<dyn DeviceTextures>>>,
 }
@@ -94,6 +111,15 @@ struct TextureBindings {
     nearest: wgpu::Sampler,
 }
 
+/// What binds a YUV frame besides its planes and a sampler.
+#[derive(Debug)]
+struct YuvBindings {
+    layout: wgpu::BindGroupLayout,
+    conversions: wgpu::Buffer,
+    /// Filter parameters that change nothing.
+    unfiltered: wgpu::Buffer,
+}
+
 impl PartialEq for GpuDevice {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -129,6 +155,9 @@ impl GpuDevice {
             queue: queue.clone(),
             loss,
             bindings: OnceLock::new(),
+            yuv_bindings: OnceLock::new(),
+            #[cfg(all(target_os = "android", feature = "vulkan"))]
+            ycbcr: Mutex::default(),
             producers: Mutex::default(),
         }))
     }
@@ -157,6 +186,8 @@ impl GpuDevice {
     /// [`GpuTextureSource::release`]. Hosts call this when nothing is drawn
     /// for a while, such as when an Android app leaves the screen.
     pub fn release_textures(&self) {
+        #[cfg(all(target_os = "android", feature = "vulkan"))]
+        lock(&self.0.ycbcr).release_textures();
         // Not held while the sources run.
         let producers = std::mem::take(&mut *lock(&self.0.producers));
         for producer in producers.iter().filter_map(Weak::upgrade) {
@@ -247,7 +278,8 @@ impl GpuDevice {
     /// Lets the renderer draw a texture made with [`Self::device`], for
     /// example one wrapped from a handle of the platform. It needs the usages
     /// `TEXTURE_BINDING` and `COPY_SRC`, and an sRGB texture must allow views
-    /// of its format without the suffix.
+    /// of its format without the suffix. `NV12` and `P010` textures are drawn
+    /// as YUV frames; see [`GpuTexture::with_yuv_color`].
     ///
     /// Import a texture once and keep the result, which remembers its device.
     /// A `wgpu::Texture` does not, and `wgpu` itself only tells the devices of
@@ -260,25 +292,31 @@ impl GpuDevice {
     /// is lost.
     #[cfg(not(incular_d3d11))]
     pub fn import_texture(&self, texture: wgpu::Texture) -> Result<GpuTexture, GpuTextureError> {
-        use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba8Unorm, Rgba8UnormSrgb};
+        use wgpu::TextureFormat::{
+            Bgra8Unorm, Bgra8UnormSrgb, NV12, P010, Rgba8Unorm, Rgba8UnormSrgb,
+        };
 
-        if texture.dimension() != wgpu::TextureDimension::D2
-            || texture.depth_or_array_layers() != 1
-            || texture.sample_count() != 1
-        {
-            return Err(GpuTextureError::UnsupportedShape);
-        }
         let format = texture.format();
+        if let Some(layout) = match format {
+            NV12 => Some(YuvLayout::Nv12),
+            P010 => Some(YuvLayout::P010),
+            _ => None,
+        } {
+            check_drawable(&texture)?;
+            let size = PhysicalSize::new(texture.width(), texture.height());
+            return self.checked(|| {
+                let planes = [wgpu::TextureAspect::Plane0, wgpu::TextureAspect::Plane1]
+                    .map(|aspect| Plane::whole(texture.clone(), aspect));
+                Ok(self.wrap(planes.into(), Some(layout), size))
+            });
+        }
         if !matches!(
             format,
             Rgba8Unorm | Rgba8UnormSrgb | Bgra8Unorm | Bgra8UnormSrgb
         ) {
             return Err(GpuTextureError::UnsupportedFormat(format!("{format:?}")));
         }
-        let missing = REQUIRED_USAGES.difference(texture.usage());
-        if !missing.is_empty() {
-            return Err(GpuTextureError::MissingUsage(missing));
-        }
+        check_drawable(&texture)?;
         self.checked(|| {
             // Incular blends encoded colors, so an sRGB texture is read
             // without decoding it.
@@ -288,13 +326,118 @@ impl GpuDevice {
                 mip_level_count: Some(1),
                 ..Default::default()
             });
-            let size = (texture.width(), texture.height());
-            Ok(self.wrap(texture, view, size))
+            let size = PhysicalSize::new(texture.width(), texture.height());
+            Ok(self.wrap(vec![Plane { texture, view }], None, size))
         })
+    }
+
+    /// Lets the renderer draw a YUV frame of `size` whose planes are textures
+    /// made with [`Self::device`], in the order the [`YuvLayout`] names them.
+    /// They need the usages of [`Self::import_texture`].
+    ///
+    /// Eight-bit planes are `R8Unorm`, or `Rg8Unorm` where two samples
+    /// alternate; those of [`YuvLayout::P010`] have 16 bits instead. A packed
+    /// layout takes two textures with the same bytes: `Rg8Unorm` with a texel
+    /// per pixel and `Rgba8Unorm` with one per two pixels.
+    ///
+    /// # Errors
+    ///
+    /// The planes do not fit the layout, cannot be drawn, were made by another
+    /// device, or the device is lost.
+    #[cfg(not(incular_d3d11))]
+    pub fn import_yuv_planes(
+        &self,
+        layout: YuvLayout,
+        size: PhysicalSize,
+        planes: Vec<wgpu::Texture>,
+    ) -> Result<GpuTexture, GpuTextureError> {
+        let expected = layout.textures(size);
+        if planes.len() != expected.len() {
+            return Err(GpuTextureError::InvalidPlanes);
+        }
+        for (texture, plane) in planes.iter().zip(expected) {
+            check_drawable(texture)?;
+            if texture.format() != plane.format {
+                return Err(GpuTextureError::UnsupportedFormat(format!(
+                    "{:?}",
+                    texture.format()
+                )));
+            }
+            if (texture.width(), texture.height()) != (plane.size.width, plane.size.height) {
+                return Err(GpuTextureError::InvalidPlanes);
+            }
+        }
+        self.checked(|| {
+            let planes = planes
+                .into_iter()
+                .map(|texture| Plane::whole(texture, wgpu::TextureAspect::All))
+                .collect();
+            Ok(self.wrap(planes, Some(layout), size))
+        })
+    }
+
+    /// Creates a texture for YUV frames that arrive in CPU memory. Fill it
+    /// with [`GpuTexture::write_yuv`]: that copies what the producer made,
+    /// less than half the bytes of an RGBA frame, and the GPU does the rest.
+    /// Works with every renderer.
+    ///
+    /// # Errors
+    ///
+    /// The size is zero or too large, the device has no 16-bit textures for
+    /// [`YuvLayout::P010`], or the device is lost.
+    pub fn create_yuv_texture(
+        &self,
+        layout: YuvLayout,
+        size: PhysicalSize,
+    ) -> Result<GpuTexture, GpuTextureError> {
+        let limit = self.0.device.limits().max_texture_dimension_2d;
+        if size.is_zero() || size.width.max(size.height) > limit {
+            return Err(GpuTextureError::UnsupportedShape);
+        }
+        #[cfg(not(incular_d3d11))]
+        if layout == YuvLayout::P010 && !self.has_16_bit_textures() {
+            return Err(GpuTextureError::UnsupportedFormat("P010".into()));
+        }
+        self.checked(|| {
+            let planes = layout
+                .textures(size)
+                .map(|plane| {
+                    let texture = self.0.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("incular YUV plane"),
+                        size: wgpu::Extent3d {
+                            width: plane.size.width,
+                            height: plane.size.height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: plane.format,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING
+                            | wgpu::TextureUsages::COPY_SRC
+                            | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    Plane { texture, view }
+                })
+                .collect();
+            Ok(self.wrap(planes, Some(layout), size))
+        })
+    }
+
+    /// Whether planes of 16-bit samples can be read.
+    #[cfg(not(incular_d3d11))]
+    fn has_16_bit_textures(&self) -> bool {
+        self.device()
+            .features()
+            .contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM)
     }
 
     /// Lets the renderer draw a texture of [`Self::d3d11_device`]. It needs
     /// `D3D11_BIND_SHADER_RESOURCE`, and an sRGB texture must be typeless.
+    /// `NV12` and `P010` textures are drawn as YUV frames; see
+    /// [`GpuTexture::with_yuv_color`].
     ///
     /// # Errors
     ///
@@ -306,29 +449,41 @@ impl GpuDevice {
         texture: windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
     ) -> Result<GpuTexture, GpuTextureError> {
         self.checked(|| {
-            let (texture, view) = self.0.device.import(texture)?;
-            let size = texture.size();
-            Ok(self.wrap(texture, view, size))
+            let (views, layout) = self.0.device.import(texture)?;
+            Ok(self.wrap_views(views, layout))
         })
+    }
+
+    #[cfg(incular_d3d11)]
+    fn wrap_views(&self, views: Vec<wgpu::TextureView>, layout: Option<YuvLayout>) -> GpuTexture {
+        let (width, height) = views[0].texture().size();
+        let planes = views
+            .into_iter()
+            .map(|view| Plane {
+                texture: view.texture().clone(),
+                view,
+            })
+            .collect();
+        self.wrap(planes, layout, PhysicalSize::new(width, height))
     }
 
     fn wrap(
         &self,
-        texture: wgpu::Texture,
-        view: wgpu::TextureView,
-        (width, height): (u32, u32),
+        planes: Vec<Plane>,
+        layout: Option<YuvLayout>,
+        size: PhysicalSize,
     ) -> GpuTexture {
         let texture = GpuTexture {
             shared: Arc::new(TextureState {
                 gpu: self.clone(),
-                texture,
-                view,
-                width,
-                height,
+                planes,
+                layout,
+                size,
                 linear: OnceLock::new(),
                 nearest: OnceLock::new(),
             }),
             alpha: TextureAlpha::default(),
+            color: YuvColor::default(),
             crop: None,
         };
         // Binding it now makes the device check it.
@@ -401,12 +556,62 @@ impl GpuDevice {
             }
         })
     }
+
+    fn yuv_bindings(&self) -> &YuvBindings {
+        self.0.yuv_bindings.get_or_init(|| {
+            let layout = ResourceSet::YuvImages.layout().expect("YUV image bindings");
+            let entries: Vec<_> = layout
+                .iter()
+                .map(|&(binding, kind)| crate::pipelines::layout_entry(binding, kind))
+                .collect();
+            let mut unfiltered = GpuColorMatrixParams::zeroed();
+            unfiltered.stage[3] = 1;
+            YuvBindings {
+                layout: self
+                    .0
+                    .device
+                    .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                        label: Some("incular YUV texture layout"),
+                        entries: &entries,
+                    }),
+                conversions: self.uniform(bytemuck::cast_slice(&yuv::conversions())),
+                unfiltered: self.uniform(bytemuck::bytes_of(&unfiltered)),
+            }
+        })
+    }
+
+    fn uniform(&self, contents: &[u8]) -> wgpu::Buffer {
+        self.0
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("incular YUV parameters"),
+                contents,
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+    }
 }
 
 /// Sampling draws the texture; copying takes the frame a frozen widget holds.
 #[cfg(not(incular_d3d11))]
 const REQUIRED_USAGES: wgpu::TextureUsages =
     wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_SRC);
+
+/// Checks what drawing any plane or picture takes.
+#[cfg(not(incular_d3d11))]
+fn check_drawable(texture: &wgpu::Texture) -> Result<(), GpuTextureError> {
+    if texture.dimension() != wgpu::TextureDimension::D2
+        || texture.depth_or_array_layers() != 1
+        || texture.sample_count() != 1
+    {
+        return Err(GpuTextureError::UnsupportedShape);
+    }
+    let missing = REQUIRED_USAGES.difference(texture.usage());
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(GpuTextureError::MissingUsage(missing))
+    }
+}
 
 /// Describes a texture made from a handle of the platform.
 #[cfg(any(
@@ -451,12 +656,14 @@ pub enum GpuTextureError {
     OtherDevice,
     #[error("the GPU device was lost")]
     DeviceLost,
-    #[error("a texture of format {0} cannot be drawn; use an 8-bit RGBA or BGRA format")]
+    #[error("a texture of format {0} cannot be drawn; use 8-bit RGBA or BGRA, NV12 or P010")]
     UnsupportedFormat(String),
     #[error("only single-sampled 2D textures of one layer can be drawn")]
     UnsupportedShape,
     #[error("the texture was created without the usages {0:?}")]
     MissingUsage(::wgpu::TextureUsages),
+    #[error("the planes do not fit the YUV layout and size of the texture")]
+    InvalidPlanes,
     #[error("the cropped area is empty or reaches outside the texture")]
     InvalidCrop,
     #[error("the GPU device refused the texture: {0}")]
@@ -476,6 +683,8 @@ pub enum GpuTextureError {
 pub struct GpuTexture {
     shared: Arc<TextureState>,
     alpha: TextureAlpha,
+    /// Unused unless the texture has a YUV layout.
+    color: YuvColor,
     /// `[left, top, right, bottom]` in texture coordinates.
     crop: Option<[f32; 4]>,
 }
@@ -483,28 +692,63 @@ pub struct GpuTexture {
 #[derive(Debug)]
 struct TextureState {
     gpu: GpuDevice,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-    width: u32,
-    height: u32,
+    /// What the shader reads: one texture, or two or three of a YUV frame.
+    planes: Vec<Plane>,
+    layout: Option<YuvLayout>,
+    size: PhysicalSize,
     linear: OnceLock<wgpu::BindGroup>,
     nearest: OnceLock<wgpu::BindGroup>,
+}
+
+#[derive(Debug)]
+struct Plane {
+    /// Planes of one native frame can share it.
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+#[cfg(not(incular_d3d11))]
+impl Plane {
+    fn whole(texture: wgpu::Texture, aspect: wgpu::TextureAspect) -> Self {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("incular YUV plane"),
+            aspect,
+            mip_level_count: Some(1),
+            ..Default::default()
+        });
+        Self { texture, view }
+    }
 }
 
 impl PartialEq for GpuTexture {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.shared, &other.shared)
             && self.alpha == other.alpha
+            && self.color == other.color
             && self.crop == other.crop
     }
 }
 
 impl GpuTexture {
-    /// The `wgpu` texture, to render or copy into. Do not destroy it.
+    /// The `wgpu` texture, to render or copy into. Do not destroy it. For a
+    /// YUV frame it is the one with luma; [`Self::planes`] has them all.
     #[cfg(not(incular_d3d11))]
     #[must_use]
     pub fn texture(&self) -> &wgpu::Texture {
-        &self.shared.texture
+        &self.shared.planes[0].texture
+    }
+
+    /// The textures the renderer reads: one, or those of a YUV frame's planes.
+    /// Planes of a single `NV12` or `P010` texture give it twice.
+    #[cfg(not(incular_d3d11))]
+    pub fn planes(&self) -> impl ExactSizeIterator<Item = &wgpu::Texture> {
+        self.shared.planes.iter().map(|plane| &plane.texture)
+    }
+
+    /// How a YUV frame lies in its planes; `None` for RGB.
+    #[must_use]
+    pub fn yuv_layout(&self) -> Option<YuvLayout> {
+        self.shared.layout
     }
 
     /// The device the texture was made with.
@@ -516,15 +760,82 @@ impl GpuTexture {
     /// Width and height in texels, without the crop.
     #[must_use]
     pub fn size(&self) -> PhysicalSize {
-        PhysicalSize::new(self.shared.width, self.shared.height)
+        self.shared.size
     }
 
     /// Sets what the alpha channel means; [`TextureAlpha::Premultiplied`]
-    /// unless set.
+    /// unless set. YUV frames are opaque whatever is set.
     #[must_use]
     pub fn with_alpha(mut self, alpha: TextureAlpha) -> Self {
         self.alpha = alpha;
         self
+    }
+
+    /// Says which colors the samples of a YUV frame stand for; BT.709 with
+    /// limited range, or what the system says of the frame, unless set. RGB
+    /// textures ignore it.
+    #[must_use]
+    pub fn with_yuv_color(mut self, color: YuvColor) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// Copies a frame from CPU memory into a texture of
+    /// [`GpuDevice::create_yuv_texture`], one entry per plane of its layout.
+    /// It is drawn once it is announced, like any other new contents.
+    ///
+    /// # Errors
+    ///
+    /// The texture was not made for this, or the planes do not fit its layout
+    /// and size. Nothing is written then.
+    pub fn write_yuv(&self, planes: &[YuvPlane<'_>]) -> Result<(), GpuTextureError> {
+        let state = &*self.shared;
+        let layout = state.layout.ok_or(GpuTextureError::InvalidPlanes)?;
+        if planes.len() != layout.plane_count() {
+            return Err(GpuTextureError::InvalidPlanes);
+        }
+        let writes = || {
+            layout
+                .textures(state.size)
+                .enumerate()
+                .map(|(index, plane)| (planes[layout.memory_plane(index)], plane))
+        };
+        writes().try_for_each(|(memory, plane)| memory.holds(plane))?;
+        #[cfg(not(incular_d3d11))]
+        if !self
+            .planes()
+            .all(|texture| texture.usage().contains(wgpu::TextureUsages::COPY_DST))
+        {
+            return Err(GpuTextureError::MissingUsage(wgpu::TextureUsages::COPY_DST));
+        }
+        #[cfg(incular_d3d11)]
+        if !state.planes.iter().all(|plane| plane.texture.is_writable()) {
+            return Err(GpuTextureError::MissingUsage(
+                ::wgpu::TextureUsages::COPY_DST,
+            ));
+        }
+        for ((memory, plane), texture) in writes().zip(&state.planes) {
+            state.gpu.0.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                memory.data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(memory.stride),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: plane.size.width,
+                    height: plane.size.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        Ok(())
     }
 
     /// Draws only this area, in texels from the top left corner. Texels
@@ -541,7 +852,10 @@ impl GpuTexture {
         width: u32,
         height: u32,
     ) -> Result<Self, GpuTextureError> {
-        let (full_width, full_height) = (self.shared.width, self.shared.height);
+        let PhysicalSize {
+            width: full_width,
+            height: full_height,
+        } = self.shared.size;
         let inside = |start: u32, length: u32, full: u32| {
             length > 0 && start.checked_add(length).is_some_and(|end| end <= full)
         };
@@ -561,8 +875,20 @@ impl GpuTexture {
         Ok(self)
     }
 
-    pub(crate) const fn alpha(&self) -> TextureAlpha {
-        self.alpha
+    /// What `sampling.y` tells the pipeline that draws this.
+    pub(crate) fn shader_code(&self) -> f32 {
+        match self.shared.layout {
+            Some(layout) => yuv::shader_code(layout, self.color),
+            None => match self.alpha {
+                TextureAlpha::Straight => 0.,
+                TextureAlpha::Premultiplied => 1.,
+                TextureAlpha::Opaque => 2.,
+            },
+        }
+    }
+
+    pub(crate) fn is_yuv(&self) -> bool {
+        self.shared.layout.is_some()
     }
 
     pub(crate) const fn crop(&self) -> Option<[f32; 4]> {
@@ -570,7 +896,7 @@ impl GpuTexture {
     }
 
     pub(crate) fn view(&self) -> &wgpu::TextureView {
-        &self.shared.view
+        &self.shared.planes[0].view
     }
 
     /// The texture bound for the image pipeline. Only the nearest shader
@@ -584,6 +910,9 @@ impl GpuTexture {
             (&state.linear, &bindings.linear)
         };
         slot.get_or_init(|| {
+            if self.is_yuv() {
+                return self.yuv_bind_group(sampler, &state.gpu.yuv_bindings().unfiltered);
+            }
             state
                 .gpu
                 .0
@@ -594,7 +923,7 @@ impl GpuTexture {
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&state.view),
+                            resource: wgpu::BindingResource::TextureView(self.view()),
                         },
                         wgpu::BindGroupEntry {
                             binding: 1,
@@ -605,53 +934,130 @@ impl GpuTexture {
         })
     }
 
+    /// The planes of a YUV frame bound with a paint's color filter.
+    pub(crate) fn filtered_yuv_bind_group(
+        &self,
+        sampler: &wgpu::Sampler,
+        filter: &GpuColorMatrixParams,
+    ) -> wgpu::BindGroup {
+        let filter = self.shared.gpu.uniform(bytemuck::bytes_of(filter));
+        self.yuv_bind_group(sampler, &filter)
+    }
+
+    fn yuv_bind_group(&self, sampler: &wgpu::Sampler, filter: &wgpu::Buffer) -> wgpu::BindGroup {
+        let state = &*self.shared;
+        let bindings = state.gpu.yuv_bindings();
+        let plane = |index: usize| {
+            // The shader does not read a third plane where there is none.
+            let plane = state.planes.get(index).unwrap_or(&state.planes[1]);
+            wgpu::BindingResource::TextureView(&plane.view)
+        };
+        let resources = [
+            plane(0),
+            wgpu::BindingResource::Sampler(sampler),
+            filter.as_entire_binding(),
+            plane(1),
+            plane(2),
+            bindings.conversions.as_entire_binding(),
+        ];
+        let mut binding = 0..;
+        let entries = resources.map(|resource| wgpu::BindGroupEntry {
+            binding: binding.next().expect("endless"),
+            resource,
+        });
+        state
+            .gpu
+            .0
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("incular YUV texture bind group"),
+                layout: &bindings.layout,
+                entries: &entries,
+            })
+    }
+
     /// A texture of its own with what this one shows at this point of the
     /// queue.
     #[cfg(not(incular_d3d11))]
     fn copied(&self) -> Result<Self, GpuTextureError> {
         let gpu = &self.shared.gpu;
-        let source = &self.shared.texture;
-        let copy = gpu.create_texture(&wgpu::TextureDescriptor {
-            label: Some("incular held external texture"),
-            size: source.size(),
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            // Copies only need equal texel layouts; the encoded format
-            // needs no other view.
-            format: source.format().remove_srgb_suffix(),
-            usage: wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+        let copy = gpu.checked(|| {
+            let mut encoder =
+                gpu.device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("incular held external texture"),
+                    });
+            let mut copies = Vec::with_capacity(self.shared.planes.len());
+            for (index, source) in self.planes().enumerate() {
+                let format = source.format();
+                let mut size = source.size();
+                // The planes of one native texture are parts of it.
+                let aspect = if !format.is_multi_planar_format() {
+                    wgpu::TextureAspect::All
+                } else if index == 0 {
+                    wgpu::TextureAspect::Plane0
+                } else {
+                    size.width = size.width.div_ceil(2);
+                    size.height = size.height.div_ceil(2);
+                    wgpu::TextureAspect::Plane1
+                };
+                let copy = gpu.device().create_texture(&wgpu::TextureDescriptor {
+                    label: Some("incular held external texture"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    // Copies only need equal texel layouts; the encoded format
+                    // needs no other view.
+                    format: format
+                        .aspect_specific_format(aspect)
+                        .unwrap_or(format)
+                        .remove_srgb_suffix(),
+                    usage: REQUIRED_USAGES | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                encoder.copy_texture_to_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        aspect,
+                        ..source.as_image_copy()
+                    },
+                    copy.as_image_copy(),
+                    size,
+                );
+                copies.push(Plane::whole(copy, wgpu::TextureAspect::All));
+            }
+            gpu.queue().submit([encoder.finish()]);
+            Ok(gpu.wrap(copies, self.shared.layout, self.shared.size))
         })?;
-        let mut encoder = gpu
-            .device()
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular held external texture"),
-            });
-        encoder.copy_texture_to_texture(
-            source.as_image_copy(),
-            copy.shared.texture.as_image_copy(),
-            wgpu::Extent3d {
-                depth_or_array_layers: 1,
-                ..source.size()
-            },
-        );
-        gpu.queue().submit([encoder.finish()]);
         Ok(Self {
-            alpha: self.alpha,
-            crop: self.crop,
-            ..copy
+            shared: copy.shared,
+            ..self.clone()
         })
     }
 
     #[cfg(incular_d3d11)]
     fn copied(&self) -> Result<Self, GpuTextureError> {
         let gpu = &self.shared.gpu;
-        let (texture, view) = gpu.0.device.copy(&self.shared.texture)?;
+        let state = &*self.shared;
+        // One native texture with both planes, or a texture for each.
+        let copy = if state.planes.len() > 1 && state.planes[0].texture == state.planes[1].texture {
+            let (views, layout) = gpu.0.device.copy(&state.planes[0].texture)?;
+            gpu.wrap_views(views, layout)
+        } else {
+            let planes = state
+                .planes
+                .iter()
+                .map(|plane| {
+                    let texture = gpu.0.device.copy_plane(&plane.texture)?;
+                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                    Ok(Plane { texture, view })
+                })
+                .collect::<Result<_, GpuTextureError>>()?;
+            gpu.wrap(planes, state.layout, state.size)
+        };
         Ok(Self {
-            alpha: self.alpha,
-            crop: self.crop,
-            ..gpu.wrap(texture, view, (self.shared.width, self.shared.height))
+            shared: copy.shared,
+            ..self.clone()
         })
     }
 }

@@ -1,0 +1,89 @@
+//! Runs an API's native code on the UI thread or in the background, from any
+//! thread and without a context.
+
+use super::{DeviceError, DeviceFuture, DeviceHost};
+use std::{fmt, future::Future, pin::Pin};
+
+/// What a shell runs on its UI thread.
+pub type UiWork = Box<dyn FnOnce() + Send>;
+
+static UI_THREAD: DeviceHost<UiWork> = DeviceHost::new();
+
+/// Installs what runs work on the UI thread, for shells. `post` runs on the
+/// thread of each caller and must keep the order.
+///
+/// Work may open a dialog or call back into the shell, so a native shell must
+/// not run it inside `post`, nor while it borrows the application. A browser
+/// has one thread and must run it inside `post`, because prompts open only
+/// while the page handles the user's click.
+pub fn install_ui_thread(post: impl Fn(UiWork) + Send + Sync + 'static) {
+    UI_THREAD.install(post);
+}
+
+/// Runs `work` on the UI thread soon, or at once in a browser. Work from
+/// before the application runs waits for it.
+pub fn post_to_ui_thread(work: impl FnOnce() + Send + 'static) {
+    UI_THREAD.send(Box::new(work));
+}
+
+/// Like [`post_to_ui_thread`], with an answer.
+/// [`DeviceError::Stopped`] says that the work never ran, or panicked.
+pub fn on_ui_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DeviceError> + Send + 'static,
+) -> DeviceFuture<T> {
+    let (reply, answer) = DeviceFuture::channel();
+    post_to_ui_thread(move || reply.send(work()));
+    answer
+}
+
+/// What a shell runs beside the UI thread.
+pub enum BackgroundWork {
+    /// To poll inside the application's Tokio runtime, or as a task of the
+    /// page.
+    Future(Pin<Box<dyn Future<Output = ()> + Send>>),
+    /// To run on a thread that may wait.
+    Blocking(Box<dyn FnOnce() + Send>),
+}
+
+impl fmt::Debug for BackgroundWork {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Future(_) => "BackgroundWork::Future",
+            Self::Blocking(_) => "BackgroundWork::Blocking",
+        })
+    }
+}
+
+static BACKGROUND: DeviceHost<BackgroundWork> = DeviceHost::new();
+
+/// Installs what runs background work, for the runtime.
+pub fn install_background(run: impl Fn(BackgroundWork) + Send + Sync + 'static) {
+    BACKGROUND.install(run);
+}
+
+/// Runs `work` in the background, on native systems inside the application's
+/// Tokio runtime. It runs to its end, even if nobody waits for the answer.
+/// [`DeviceError::Stopped`] says that the application ended first, or that
+/// `work` panicked.
+pub fn spawn<T: Send + 'static>(
+    work: impl Future<Output = Result<T, DeviceError>> + Send + 'static,
+) -> DeviceFuture<T> {
+    let (reply, answer) = DeviceFuture::channel();
+    BACKGROUND.send(BackgroundWork::Future(Box::pin(async move {
+        reply.send(work.await);
+    })));
+    answer
+}
+
+/// Runs `work` on a thread that may wait, for calls such as reading a file.
+/// Answers like [`spawn`]. A browser has no such thread: there it runs on the
+/// page's, after the current code.
+pub fn spawn_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DeviceError> + Send + 'static,
+) -> DeviceFuture<T> {
+    let (reply, answer) = DeviceFuture::channel();
+    BACKGROUND.send(BackgroundWork::Blocking(Box::new(move || {
+        reply.send(work());
+    })));
+    answer
+}

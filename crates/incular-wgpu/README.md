@@ -219,6 +219,14 @@ same `GpuDevice` outside of it.
   The single-image shaders turn premultiplied or opaque texels into the
   straight color they work with; `sampling.y` says which it is. Draws keep the
   texture alive and never join image tables or kept picture batches.
+- A YUV frame is two or three textures, one per plane, with a pipeline of its
+  own (`yuv_image_shader`). The shader samples the planes and converts the
+  result, so there is no conversion pass and no RGB copy. `sampling.y` holds the
+  packing of the planes and an index into a uniform table with the conversion
+  of every matrix, range and sample depth. A color filter is part of the same
+  shader. Luma is filtered like any image, chroma at most linearly.
+- `GpuDevice::create_yuv_texture` and `GpuTexture::write_yuv` upload planes from
+  CPU memory with every renderer, including D3D11 and WebGL2.
 - Every announced frame gets a new `ImageId`, so batches and the backdrop
   cache see changed content even when the texture is the same one.
 - `ExternalTextureFrame::hold` copies the texture on the GPU when it is next
@@ -229,11 +237,18 @@ same `GpuDevice` outside of it.
 - `open_io_surface` (Metal), `open_dma_buf` and `open_hardware_buffer`
   (Vulkan) do the same on Apple systems, Linux and Android. The renderer turns
   the needed Vulkan extensions on when the driver has them. Other backends
-  return `SharedHandlesUnsupported`.
+  return `SharedHandlesUnsupported`. All of them take YUV frames.
+- An Android YUV buffer can have a format that only its driver knows, which
+  Vulkan reads through a sampler with a YCbCr conversion, and `wgpu` has none.
+  `external_texture/ycbcr.rs` copies its samples, unconverted, into an `R8` and
+  an `RG8` texture with two raw Vulkan passes. The textures are reused once
+  nothing shows them.
+- In browsers, `copy_browser_frame` copies a video element or a `VideoFrame`.
 - `GpuTextureSource::release` is called when the device is lost or given up.
   Hosts watch `GpuDevice::is_lost` and make a new `SharedGpuContext`.
 
 `frame_allocations` counts what a frame of a kept texture allocates.
+`yuv_frames` compares uploading NV12 with converting it on the CPU.
 
 ## Parallel CPU preparation
 

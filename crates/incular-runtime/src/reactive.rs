@@ -23,8 +23,8 @@ use incular_widgets::internal::ElementId;
 
 use super::tasks::{BoxFuture, MaybeSend};
 use super::{
-    BuildScope, Dependency, ReactiveNode, ReactiveNodeId, ReactiveQueue, ReactiveRootId, Signal,
-    TaskFailure, TaskHandle, TrackedDependency,
+    BuildScope, Dependency, OwnerElements, ReactiveNode, ReactiveNodeId, ReactiveQueue,
+    ReactiveRootId, Signal, TaskFailure, TaskHandle, TrackedDependency,
 };
 
 #[derive(Clone)]
@@ -748,7 +748,7 @@ struct EffectOwners {
     /// of an application root: the effect lasts as long as the runtime.
     runtime: bool,
     /// Elements whose builders mounted the effect. It ends with the last one.
-    elements: Vec<ElementId>,
+    elements: OwnerElements,
 }
 
 struct EffectInner {
@@ -780,38 +780,28 @@ impl EffectInner {
         inner
     }
 
-    fn mount(&self, binding: &ReactiveBinding) -> bool {
+    /// Binds the effect to `queue`'s runtime, unless it is mounted there.
+    fn mount(&self, binding: ReactiveBinding, queue: &Rc<RefCell<ReactiveQueue>>) {
         let same_root = self
             .runtime
             .borrow()
             .as_ref()
             .is_some_and(|current| current.root == binding.root);
-        if self.mounted.get() && same_root {
-            return true;
-        }
         if self.mounted.get() {
+            if same_root {
+                return;
+            }
             detach_sources(&self.sources);
         }
         self.owners.take();
         self.mounted.set(true);
         self.dirty.set(true);
-        *self.runtime.borrow_mut() = Some(binding.clone());
-        let Some(queue) = binding.queue.upgrade() else {
-            self.mounted.set(false);
-            self.dirty.set(false);
-            *self.runtime.borrow_mut() = None;
-            return false;
-        };
-        let node: Rc<dyn ReactiveNode> = self
-            .self_ref
-            .borrow()
-            .upgrade()
-            .expect("mounted effect still alive");
-        ReactiveQueue::enqueue_node(&queue, self.id, Rc::downgrade(&node));
-        true
+        *self.runtime.borrow_mut() = Some(binding);
+        let node: Weak<dyn ReactiveNode> = self.self_ref.borrow().clone();
+        ReactiveQueue::enqueue_node(queue, self.id, node);
     }
 
-    fn add_owner(&self, binding: &ReactiveBinding, owner: Option<ElementId>) {
+    fn add_owner(&self, queue: &RefCell<ReactiveQueue>, owner: Option<ElementId>) {
         let mut owners = self.owners.borrow_mut();
         let Some(element) = owner else {
             owners.runtime = true;
@@ -821,9 +811,7 @@ impl EffectInner {
             return;
         }
         owners.elements.push(element);
-        if let Some(queue) = binding.queue.upgrade() {
-            queue.borrow_mut().own_node(element, self.id);
-        }
+        queue.borrow_mut().own_node(element, self.id);
     }
 
     fn run(&self) {
@@ -858,7 +846,7 @@ impl EffectInner {
 }
 
 impl ReactiveNode for EffectInner {
-    fn owner_elements(&self) -> Option<Vec<ElementId>> {
+    fn owner_elements(&self) -> Option<OwnerElements> {
         let owners = self.owners.borrow();
         (!owners.runtime && !owners.elements.is_empty()).then(|| owners.elements.clone())
     }
@@ -936,9 +924,10 @@ impl Effect {
         let Some(binding) = current_binding() else {
             return false;
         };
-        if !self.inner.mount(&binding) {
+        let Some(queue) = binding.queue.upgrade() else {
             return false;
-        }
+        };
+        self.inner.mount(binding, &queue);
         // An effect mounted by another effect ends with that one's owners.
         let enclosing = TRACKING_STACK.with(|stack| {
             let stack = stack.borrow();
@@ -946,10 +935,10 @@ impl Effect {
         });
         if let Some(elements) = enclosing {
             for element in elements {
-                self.inner.add_owner(&binding, Some(element));
+                self.inner.add_owner(&queue, Some(element));
             }
         } else {
-            self.inner.add_owner(&binding, building_element());
+            self.inner.add_owner(&queue, building_element());
         }
         true
     }
