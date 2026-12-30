@@ -1,13 +1,11 @@
 //! Win32 application-shell integration.
 
-use incular_desktop::{NativeTrays, ShellEventRegistration, ShellEventSink, emit_shell_event};
+use incular_desktop::{NativeTrays, ShellEventRegistration, ShellEventSink};
 use incular_platform::{
     ApplicationShellError, ApplicationShellFeature, CapabilitySupport, NativeWindowSystem,
     PlatformCapabilities, WindowIcon,
 };
-use incular_runtime::{
-    NativeApplicationShellEvent, NativeApplicationShellOperation, NativeApplicationShellRequest,
-};
+use incular_runtime::{NativeApplicationShellOperation, NativeApplicationShellRequest};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Default)]
@@ -19,7 +17,6 @@ pub(crate) struct WindowsApplicationShell {
 #[derive(Default)]
 struct WindowsApplicationShellInner {
     trays: NativeTrays,
-    notification_identity: RefCell<Option<String>>,
     events: RefCell<Option<ShellEventRegistration>>,
 }
 
@@ -33,10 +30,6 @@ impl WindowsApplicationShell {
         let unsupported = CapabilitySupport::Unsupported;
         let services = &mut capabilities.application_services;
         services.tray_or_status_item = support;
-        services.notifications = support;
-        services.notification_actions = support;
-        services.notification_update = unsupported;
-        services.notification_dismiss = unsupported;
         services.taskbar_progress = support;
         services.application_badge = unsupported;
         services.taskbar_overlay_icon = support;
@@ -45,10 +38,6 @@ impl WindowsApplicationShell {
     pub(crate) fn start_watch(&self, sink: ShellEventSink) {
         let registration = ShellEventRegistration::install(sink);
         *self.inner.events.borrow_mut() = Some(registration);
-    }
-
-    pub(crate) fn set_notification_identity(&self, identity: Option<String>) {
-        *self.inner.notification_identity.borrow_mut() = identity;
     }
 
     pub(crate) fn apply(
@@ -75,51 +64,10 @@ impl WindowsApplicationShell {
                 menu,
             } => trays.update(id, &presentation, &menu),
             NativeApplicationShellOperation::RemoveTray { id } => trays.remove(id),
-            NativeApplicationShellOperation::ShowNotification { id, presentation } => {
-                self.show_notification(id, presentation)
-            }
-            operation @ (NativeApplicationShellOperation::UpdateNotification { .. }
-            | NativeApplicationShellOperation::CloseNotification { .. }) => Err(
-                ApplicationShellError::Unsupported(operation.required_feature()),
-            ),
             NativeApplicationShellOperation::SetTaskbarDockState(state) => {
                 set_taskbar_state(state, target_window)
             }
         }
-    }
-
-    fn show_notification(
-        &self,
-        id: incular_platform::NotificationId,
-        presentation: incular_platform::NotificationPresentation,
-    ) -> Result<(), ApplicationShellError> {
-        let identity = self.inner.notification_identity.borrow();
-        let identity = identity.as_deref().ok_or_else(|| {
-            ApplicationShellError::PlatformConfigurationRequired(
-                "Windows notifications require the installed application's AppUserModelID; call ApplicationShellService::set_notification_identity".to_owned(),
-            )
-        })?;
-        let mut toast = tauri_winrt_notification::Toast::new(identity)
-            .title(&presentation.title)
-            .text1(&presentation.body);
-        for action in &presentation.actions {
-            toast = toast.add_button(&action.label, action.id.as_str());
-        }
-        toast = toast.on_activated(move |action| {
-            emit_shell_event(match action {
-                Some(action) => NativeApplicationShellEvent::NotificationAction {
-                    id,
-                    action: incular_platform::NotificationActionId::new(action),
-                },
-                None => NativeApplicationShellEvent::NotificationActivated { id },
-            });
-            Ok(())
-        });
-        toast = toast.on_dismissed(move |_| {
-            emit_shell_event(NativeApplicationShellEvent::NotificationDismissed { id });
-            Ok(())
-        });
-        toast.show().map_err(native_failure)
     }
 }
 

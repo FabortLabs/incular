@@ -39,7 +39,6 @@ block2 = { workspace = true }
 objc2-foundation = { workspace = true }
 objc2-app-kit = { workspace = true }
 objc2-quartz-core = { workspace = true, features = ["CALayer", "objc2-core-foundation"] }
-objc2-user-notifications = { workspace = true }
 raw-window-handle = { workspace = true }
 sys-locale = { workspace = true }
 url = { workspace = true }
@@ -51,6 +50,11 @@ devtools = ["incular-desktop/devtools"]
 hot-reload = ["incular-desktop/hot-reload"]
 # Plays videos and sounds with AVPlayer.
 media = ["incular-host/media"]
+# What the app may ask the user for; see `incular`'s features of these names.
+permission-camera = ["incular-host/permission-camera"]
+permission-location = ["incular-host/permission-location"]
+permission-microphone = ["incular-host/permission-microphone"]
+permission-notifications = ["incular-host/permission-notifications"]
 
 [package.metadata.cargo-machete]
 # Never named: its `CALayer` feature adds methods that objc2-app-kit's types use.

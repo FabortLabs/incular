@@ -28,12 +28,15 @@ mod android_text_input;
 mod browser_input_action;
 mod capabilities;
 mod channel_buffer_control;
+pub mod clipboard;
 mod clipboard_channel;
 mod content_sensitivity;
 mod data_transfer;
 mod deferred_component;
+pub mod device;
 mod display;
 mod file_dialog;
+pub mod files;
 mod flutter_app_exit;
 mod flutter_basic_message_channel;
 mod flutter_channel_profile;
@@ -69,8 +72,11 @@ pub use flutter_text_input_style::{
 pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
 pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
 mod android_view_motion;
+pub mod links;
 pub mod message_codecs;
+pub mod notifications;
 mod operation;
+pub mod permissions;
 mod platform_view;
 mod pointer;
 mod process_text;
@@ -98,8 +104,7 @@ pub use application_activation::{
     UrlActivation,
 };
 pub use application_shell::{
-    ApplicationBadge, ApplicationShellError, ApplicationShellFeature, NotificationAction,
-    NotificationActionId, NotificationId, NotificationPresentation, TaskbarDockState,
+    ApplicationBadge, ApplicationShellError, ApplicationShellFeature, TaskbarDockState,
     TaskbarProgress, TaskbarProgressError, TrayItemId, TrayItemPresentation,
 };
 pub use back_gesture::{
@@ -285,6 +290,27 @@ pub fn application_data_local_directory(application_id: &str) -> Option<PathBuf>
 }
 
 static APPLICATION_DATA_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The directory for what the application can make again. The system may empty
+/// it. `application_id` is as for [`application_data_local_directory`].
+#[must_use]
+pub fn application_cache_directory(application_id: &str) -> Option<PathBuf> {
+    if application_id.trim().is_empty() {
+        return None;
+    }
+    if let Some(root) = APPLICATION_CACHE_ROOT.get() {
+        return Some(root.join(application_id));
+    }
+    ProjectDirs::from("org", "Incular", application_id)
+        .map(|directories| directories.cache_dir().to_path_buf())
+}
+
+static APPLICATION_CACHE_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Like [`set_application_data_root`], for [`application_cache_directory`].
+pub fn set_application_cache_root(root: PathBuf) -> bool {
+    APPLICATION_CACHE_ROOT.set(root).is_ok()
+}
 
 /// Sets the private directory that holds every application's local data,
 /// for embedders whose platform has no project-directory convention (Android

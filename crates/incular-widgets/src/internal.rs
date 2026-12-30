@@ -12,6 +12,8 @@ use incular_core::{Color, Size};
 use incular_rendering::CornerRadii;
 use incular_text::TextStyle;
 
+pub use crate::app_shell::connect_host_history;
+pub use crate::app_shell::follow_link;
 pub use crate::environment::ContentSensitivityDelivery;
 pub use crate::hero::{HeroFlights, RouteHeroes};
 pub use crate::navigation::ModalBarrierDismissScope;
@@ -148,7 +150,8 @@ pub use crate::tree::{
     RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics, SlideTransition,
     SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot, TextFieldSpec,
     TextInputActionHint, TextInputTypeHint, Transform, Transition, TranslationController,
-    TreeError, Widget, WidgetTree, image_fit_rects, image_repeat_destinations, render_kind,
+    TreeError, Widget, WidgetTree, building_element, image_fit_rects, image_repeat_destinations,
+    render_kind,
 };
 pub use crate::tree::{
     DebugViewDescription, IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons,

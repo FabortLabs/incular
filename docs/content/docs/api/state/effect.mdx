@@ -10,7 +10,7 @@ run for the reactive phase.
 | Method | Effect |
 | --- | --- |
 | `new(callback)` | Create with side-effect closure |
-| `mount()` | Bind to current builder; idempotent |
+| `mount()` | Bind to current builder, root or nested; idempotent |
 | `is_mounted()` | Mount state query |
 | `dispose()` | Unmount and release |
 
@@ -46,9 +46,24 @@ fn main() {
 }
 ```
 
+Mount an effect in the root builder or in any builder nested below it. It ends
+when the last builder that mounted it leaves the tree. Windows can share an
+effect: it runs once for each change, and closing one of them does not stop it.
+
+Create the effect outside the builder and keep it. It ends when its last handle
+is dropped, so an effect created inside a builder never runs, although `mount`
+returns true.
+
+The item builders of `ListView::builder`, `GridView::builder` and other lazy
+lists run during layout, not as part of a build. `mount` returns false there and
+the effect does not run; debug builds print an error. Wrap the item in a
+`Builder` and mount the effect in that.
+
 Use effects for logging, persistence triggers, and subscriptions — never for
-rendering. Writes to [`Signal`](/docs/api/state/signal)s from inside the
-effect callback are legal.
+rendering. An effect may write [`Signal`](/docs/api/state/signal)s. To write one
+that it also reads, use `set` or `update_if_changed`: `update` counts as a change
+even if the value stays the same, so the effect would run again and again. After
+100 runs in one frame it is reported and stopped for that frame.
 
 Related: [`Memo`](/docs/api/state/memo),
 [`Action`](/docs/api/state/action).

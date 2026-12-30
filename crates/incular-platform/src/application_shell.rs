@@ -2,8 +2,8 @@
 //!
 //! These values deliberately contain no native handles. Runtime owns resource
 //! identity and callback lifetime; desktop adapters translate immutable
-//! snapshots into notification-area/status-bar, notification, and taskbar/Dock
-//! APIs at the native boundary.
+//! snapshots into notification-area/status-bar and taskbar/Dock APIs at the
+//! native boundary.
 
 use crate::{WindowIcon, WindowId};
 use std::fmt;
@@ -46,16 +46,11 @@ macro_rules! generational_id {
 }
 
 generational_id!(TrayItemId, "TrayItem");
-generational_id!(NotificationId, "Notification");
 
 /// Shell facility requested by an application-scoped operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ApplicationShellFeature {
     TrayOrStatusItem,
-    Notifications,
-    NotificationActions,
-    NotificationUpdate,
-    NotificationDismiss,
     TaskbarProgress,
     ApplicationBadge,
     TaskbarOverlayIcon,
@@ -66,10 +61,6 @@ pub enum ApplicationShellFeature {
 pub enum ApplicationShellError {
     #[error("{0:?} is not supported")]
     Unsupported(ApplicationShellFeature),
-    #[error("application-shell permission denied")]
-    PermissionDenied,
-    #[error("platform configuration is required: {0}")]
-    PlatformConfigurationRequired(String),
     #[error("application-shell resource is stale")]
     StaleResource,
     #[error("application has stopped")]
@@ -126,84 +117,6 @@ impl Default for TrayItemPresentation {
             title: None,
             visible: true,
         }
-    }
-}
-
-/// Stable application-defined identity for a notification action.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NotificationActionId(String);
-
-impl NotificationActionId {
-    #[must_use]
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<&str> for NotificationActionId {
-    fn from(value: &str) -> Self {
-        Self::new(value)
-    }
-}
-
-impl From<String> for NotificationActionId {
-    fn from(value: String) -> Self {
-        Self::new(value)
-    }
-}
-
-/// One optional native notification action.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NotificationAction {
-    pub id: NotificationActionId,
-    pub label: String,
-}
-
-impl NotificationAction {
-    #[must_use]
-    pub fn new(id: impl Into<NotificationActionId>, label: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-        }
-    }
-}
-
-/// Complete desired presentation of one desktop notification.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NotificationPresentation {
-    pub title: String,
-    pub body: String,
-    pub icon: Option<WindowIcon>,
-    pub actions: Vec<NotificationAction>,
-}
-
-impl NotificationPresentation {
-    #[must_use]
-    pub fn new(title: impl Into<String>, body: impl Into<String>) -> Self {
-        Self {
-            title: title.into(),
-            body: body.into(),
-            icon: None,
-            actions: Vec::new(),
-        }
-    }
-
-    #[must_use]
-    pub fn icon(mut self, icon: WindowIcon) -> Self {
-        self.icon = Some(icon);
-        self
-    }
-
-    #[must_use]
-    pub fn action(mut self, action: NotificationAction) -> Self {
-        self.actions.push(action);
-        self
     }
 }
 
