@@ -16,6 +16,7 @@ fn resolve(text: &str, name: Option<&str>, number: Option<&str>) -> anyhow::Resu
     })?;
     let defaults = Defaults {
         target: "demo",
+        description: None,
         version: "0.3.0",
         has_mobile_feature: false,
     };
