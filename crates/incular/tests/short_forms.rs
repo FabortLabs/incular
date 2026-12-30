@@ -316,3 +316,34 @@ fn two_locals_that_take_turns_in_one_place_keep_nothing_of_each_other() {
     seen.borrow_mut().dedup();
     assert_eq!(*seen.borrow(), ["first", "second", "first"]);
 }
+
+#[test]
+fn two_locals_with_the_same_init_function_keep_their_own_state() {
+    let billing = Signal::new(false);
+    let shown = Rc::new(RefCell::new((None, None)));
+    let mut app = Application::new({
+        let (billing, shown) = (billing.clone(), shown.clone());
+        move |_cx| {
+            let (first, second) = (shown.clone(), shown.clone());
+            let extra = billing.get().then(|| {
+                local(TextEditingController::new, move |text, _cx| {
+                    first.borrow_mut().0 = Some(text.clone());
+                    SizedBox::shrink()
+                })
+            });
+            let shipping = local(TextEditingController::new, move |text, _cx| {
+                second.borrow_mut().1 = Some(text.clone());
+                SizedBox::shrink()
+            });
+            Column::new(widgets![..extra, shipping]).into()
+        }
+    })
+    .unwrap();
+    frame(&mut app);
+    shown.borrow().1.as_ref().unwrap().set_text("Main Street 1");
+    billing.set(true);
+    frame(&mut app);
+    let shown = shown.borrow();
+    assert_eq!(shown.0.as_ref().unwrap().text(), "");
+    assert_eq!(shown.1.as_ref().unwrap().text(), "Main Street 1");
+}

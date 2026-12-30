@@ -754,13 +754,16 @@ impl WidgetTree {
                     .push((graft.entry, popup));
             }
         }
-        for ordered in slots.values_mut() {
-            ordered.sort_by_cached_key(|&(entry, popup)| {
-                let order = self
-                    .transient_popup_marker(popup)
-                    .and_then(|(_, marker)| marker.show_order);
-                (entry, order, popup.0)
-            });
+        if slots.values().any(|ordered| ordered.len() > 1) {
+            let ranks: HashMap<_, _> = self
+                .ordered_transient_portal_entries()
+                .into_iter()
+                .enumerate()
+                .filter_map(|(rank, entry)| Some((self.render_id(entry.5)?, rank)))
+                .collect();
+            for ordered in slots.values_mut() {
+                ordered.sort_by_key(|&(entry, popup)| (entry, ranks.get(&popup).copied(), popup.0));
+            }
         }
         // Check live children once for this layout, before pointer events.
         self.tracked.all_popups_grafted = !slots.is_empty()
@@ -1402,11 +1405,12 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn dismiss_transients_for_focus(&self, focused: ElementId) -> usize {
         let entries = self.ordered_transient_portal_entries();
-        let snapshots = self
-            .transient_surface_entries()
-            .into_iter()
-            .map(|(snapshot, _, _)| snapshot)
-            .collect::<Vec<_>>();
+        // A popup of the page a dialog covers is in the dialog's anchor. It
+        // does not belong to the dialog.
+        let owners = entries
+            .iter()
+            .filter_map(|entry| Some((entry.0, self.transient_content_owner(entry.0)?)))
+            .collect::<HashMap<_, _>>();
         let mut protected = entries
             .iter()
             .filter(|(_, _, _, _, anchor, popup)| {
@@ -1417,10 +1421,7 @@ impl WidgetTree {
             .collect::<HashSet<_>>();
         let mut frontier = protected.iter().copied().collect::<Vec<_>>();
         while let Some(id) = frontier.pop() {
-            if let Some(parent) = snapshots
-                .iter()
-                .find(|snapshot| snapshot.id == id)
-                .and_then(|snapshot| snapshot.parent)
+            if let Some(&parent) = owners.get(&id)
                 && protected.insert(parent)
             {
                 frontier.push(parent);
@@ -1432,12 +1433,8 @@ impl WidgetTree {
         // retained transient descendants as part of the same ownership chain.
         loop {
             let mut changed = false;
-            for snapshot in &snapshots {
-                if snapshot
-                    .parent
-                    .is_some_and(|parent| protected.contains(&parent))
-                    && protected.insert(snapshot.id)
-                {
+            for (&child, parent) in &owners {
+                if protected.contains(parent) && protected.insert(child) {
                     changed = true;
                 }
             }
@@ -1930,49 +1927,117 @@ impl WidgetTree {
         ))
     }
 
+    /// The shown popups from the bottom to the top, as they are painted. A
+    /// popup is above those in its anchor and below those in its own content;
+    /// siblings with a show order take each other's places by it, each with
+    /// everything it contains.
     pub(super) fn ordered_transient_portal_entries(&self) -> Vec<TransientPortalEntry> {
         let mut entries = self.transient_portal_entries();
         entries.retain(|(_, marker, _, _, _, _)| !marker.suspended_outside_viewport());
-        if entries
-            .iter()
-            .filter(|entry| entry.1.show_order.is_some())
-            .take(2)
-            .count()
-            < 2
-        {
+        if entries.len() < 2 {
             return entries;
         }
-        let mut parents = None;
-        let mut groups = HashMap::<_, Vec<usize>>::new();
-        for (index, entry) in entries.iter().enumerate() {
-            if entry.1.show_order.is_some() {
-                let (mut child, mut parent) = (entry.0, entry.2);
-                while let Some(owner) =
-                    parent.filter(|&parent| self.shares_overlay_paint_scope(child, parent))
-                {
-                    child = owner;
-                    let links = parents.get_or_insert_with(|| {
-                        entries
-                            .iter()
-                            .map(|entry| (entry.0, entry.2))
-                            .collect::<HashMap<_, _>>()
-                    });
-                    parent = links.get(&owner).copied().flatten();
-                }
-                groups.entry(parent).or_default().push(index);
-            }
-        }
-        for slots in groups.into_values().filter(|slots| slots.len() > 1) {
-            let mut siblings = slots
+        // Element ids say nothing about order, because slots are reused.
+        let mut entries: Vec<_> = entries
+            .into_iter()
+            .map(|entry| {
+                let mut path: Vec<_> =
+                    std::iter::successors(Some(entry.5), |&id| self.parent(id)).collect();
+                path.reverse();
+                (path, entry)
+            })
+            .collect();
+        entries.sort_by(|(left, _), (right, _)| self.compare_document_paths(left, right));
+        // A popup comes after the one whose content holds it, so each
+        // container's own container is known first.
+        let popups: HashMap<ElementId, usize> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, (_, entry))| (entry.5, index))
+            .collect();
+        let mut containers: Vec<Option<usize>> = Vec::with_capacity(entries.len());
+        let mut contents = vec![Vec::new(); entries.len()];
+        let mut top = Vec::new();
+        for (index, (path, entry)) in entries.iter().enumerate() {
+            let mut container = path[..path.len() - 1]
                 .iter()
-                .map(|&index| entries[index].clone())
-                .collect::<Vec<_>>();
-            siblings.compact_sort_by_key(|entry| entry.1.show_order);
-            for (index, entry) in slots.into_iter().zip(siblings) {
-                entries[index] = entry;
+                .rev()
+                .find_map(|id| popups.get(id).copied());
+            while let Some(outer) = container
+                && self.shares_overlay_paint_scope(entry.0, entries[outer].1.0)
+            {
+                container = containers[outer];
+            }
+            containers.push(container);
+            container
+                .map_or(&mut top, |outer| &mut contents[outer])
+                .push(index);
+        }
+        for siblings in contents.iter_mut().chain([&mut top]) {
+            let order = |index: usize| entries[index].1.1.show_order;
+            let mut raised: Vec<_> = siblings
+                .iter()
+                .copied()
+                .filter(|&index| order(index).is_some())
+                .collect();
+            raised.sort_by_key(|&index| order(index));
+            let mut raised = raised.into_iter();
+            for slot in siblings.iter_mut() {
+                if order(*slot).is_some() {
+                    *slot = raised.next().expect("one popup per ordered place");
+                }
             }
         }
-        entries
+        let mut entries: Vec<_> = entries.into_iter().map(|(_, entry)| Some(entry)).collect();
+        let mut pending: Vec<_> = top.into_iter().rev().collect();
+        let mut ordered = Vec::with_capacity(entries.len());
+        while let Some(index) = pending.pop() {
+            ordered.extend(entries[index].take());
+            pending.extend(contents[index].iter().rev());
+        }
+        ordered
+    }
+
+    /// Compares two paths from the root in the order the tree is walked.
+    fn compare_document_paths(
+        &self,
+        left: &[ElementId],
+        right: &[ElementId],
+    ) -> std::cmp::Ordering {
+        let shared = left
+            .iter()
+            .zip(right)
+            .take_while(|(left, right)| left == right)
+            .count();
+        match (left.get(shared), right.get(shared)) {
+            (Some(left_child), Some(right_child)) => {
+                let position = |child| {
+                    let parent = self.elements.get(left[shared.checked_sub(1)?].0)?;
+                    parent.children.iter().position(|id| id == child)
+                };
+                position(left_child).cmp(&position(right_child))
+            }
+            _ => left.len().cmp(&right.len()),
+        }
+    }
+
+    /// The closest shown popup whose content, not its anchor, holds `id`.
+    fn transient_content_owner(&self, id: TransientSurfaceId) -> Option<TransientSurfaceId> {
+        let mut child = ElementId(ArenaId::from_parts(id.index(), id.generation()));
+        let mut inside = None;
+        while let Some(parent) = self.parent(child) {
+            if let Some((_, stack, _, popup)) = self.shown_portal(parent)
+                && inside == Some((stack, popup))
+            {
+                return Some(TransientSurfaceId::from_parts(
+                    parent.0.index(),
+                    parent.0.generation(),
+                ));
+            }
+            inside = Some((parent, child));
+            child = parent;
+        }
+        None
     }
 
     /// Records the input or command responsible for subsequent frame work.

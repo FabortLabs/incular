@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use incular::material_prelude::*;
 use incular::testing::{Simulation as AppSimulation, SimulationError};
-use incular::widgets::TransientPresentation;
+use incular::widgets::{TransientDismissPolicy, TransientPresentation};
 
 const WINDOW: Size = Size {
     width: 800.,
@@ -270,6 +270,97 @@ fn escape_closes_a_menu_before_the_dialog_it_is_in() {
     assert_eq!((canceled.get(), editing.get_untracked()), (1, true));
     app.press(Code::Escape);
     assert_eq!((canceled.get(), editing.get_untracked()), (1, false));
+}
+
+/// A popup that fills the window, stays open when the focus moves and counts
+/// the presses on it.
+fn window_popup(presses: &Rc<Cell<u32>>, open: &Signal<bool>) -> Widget {
+    let close = open.set_to(false);
+    OverlayPortal::new("anchor")
+        .show(open.get())
+        .presentation(TransientPresentation::Overlay)
+        .dismiss_policy(TransientDismissPolicy {
+            focus_loss: false,
+            ..TransientDismissPolicy::interactive()
+        })
+        .overlay_child(Positioned::fill(button_page(presses)))
+        .on_dismiss(move |_| close())
+        .into()
+}
+
+#[test]
+fn a_dialog_is_above_a_popup_open_in_its_page() {
+    let asking = Signal::new(true);
+    let (presses, menu) = (Rc::new(Cell::new(0)), Signal::new(true));
+    let deleted = Rc::new(Cell::new(0));
+    let mut app = App::new({
+        let (asking, presses, menu) = (asking.clone(), presses.clone(), menu.clone());
+        let deleted = deleted.clone();
+        move || {
+            let deleted = deleted.clone();
+            asking.dialog(window_popup(&presses, &menu), move || {
+                let deleted = deleted.clone();
+                AlertDialog::new()
+                    .title("Delete?")
+                    .action(TextButton::new("Delete").on_pressed(move || {
+                        deleted.set(deleted.get() + 1);
+                    }))
+            })
+        }
+    });
+    app.click("Delete");
+    assert_eq!((deleted.get(), presses.get()), (1, 0));
+    app.press(Code::Escape);
+    assert_eq!(
+        (asking.get_untracked(), menu.get_untracked()),
+        (false, true)
+    );
+    app.press(Code::Escape);
+    assert!(!menu.get_untracked());
+}
+
+#[test]
+fn a_popup_in_a_dialog_is_below_a_dialog_opened_later() {
+    // The slots that a large page frees are reused in falling order.
+    let loading = Signal::new(true);
+    let (edit, confirm) = (Signal::new(false), Signal::new(false));
+    let (presses, menu) = (Rc::new(Cell::new(0)), Signal::new(true));
+    let mut app = App::new({
+        let (loading, edit, confirm) = (loading.clone(), edit.clone(), confirm.clone());
+        let (presses, menu) = (presses.clone(), menu.clone());
+        move || {
+            if loading.get() {
+                return Column::new((0..200).map(|row| Text::new(row.to_string()))).into();
+            }
+            let (presses, menu) = (presses.clone(), menu.clone());
+            let page = confirm.dialog("page", || AlertDialog::new().title("Discard?"));
+            edit.dialog(page, move || {
+                AlertDialog::new().content(window_popup(&presses, &menu))
+            })
+        }
+    });
+    loading.set(false);
+    app.frame();
+    edit.set(true);
+    app.frame();
+    app.frame();
+    confirm.set(true);
+    app.frame();
+    app.frame();
+    let open = || {
+        (
+            edit.get_untracked(),
+            menu.get_untracked(),
+            confirm.get_untracked(),
+        )
+    };
+    assert_eq!(open(), (true, true, true));
+    app.press(Code::Escape);
+    assert_eq!(open(), (true, true, false));
+    app.press(Code::Escape);
+    assert_eq!(open(), (true, false, false));
+    app.press(Code::Escape);
+    assert_eq!(open(), (false, false, false));
 }
 
 #[test]
