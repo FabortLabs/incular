@@ -7212,7 +7212,14 @@ impl WidgetTree {
         {
             false
         } else {
-            self.explicit_scrollbar_pointer_with_hit(phase, point, kind, &hit, true, Instant::now())
+            self.explicit_scrollbar_pointer_with_hit(
+                phase,
+                point,
+                kind,
+                &hit,
+                true,
+                incular_core::time::now(),
+            )
         };
         if explicit && phase != PointerPhase::Exit {
             return true;
@@ -7682,6 +7689,6 @@ fn mouse_wheel_event(point: Offset, delta: Offset) -> crate::raw_input::RawPoint
         crate::raw_input::PointerDeviceKind::Mouse,
         point,
         delta,
-        incular_core::time::Instant::now(),
+        incular_core::time::now(),
     )
 }

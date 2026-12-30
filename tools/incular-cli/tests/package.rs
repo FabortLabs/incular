@@ -205,7 +205,8 @@ fn the_msix_manifest_describes_the_app() {
         "<PublisherDisplayName>Tom</PublisherDisplayName>",
         "<Description>Keeps &lt;notes&gt; in order.</Description>",
         "<Application Id=\"App\" Executable=\"notes.exe\"",
-        "<uap:Extension Category=\"windows.protocol\"><uap:Protocol Name=\"notes\" />",
+        "<uap3:Extension Category=\"windows.protocol\"><uap3:Protocol Name=\"notes\" \
+         Parameters=\"&quot;%1&quot;\" /></uap3:Extension>",
     ] {
         assert!(manifest.contains(part), "no {part} in {manifest}");
     }

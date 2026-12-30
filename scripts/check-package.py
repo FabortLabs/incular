@@ -147,6 +147,15 @@ def check_msix(file):
     path = powershell(f"(Get-Process {NAME}).Path")
     assert "WindowsApps" in path, f"{path} is not the installed app"
     powershell(f"Stop-Process -Name {NAME}")
+    # A link starts the app, which finds it among its arguments.
+    link = "incular-package-check://today"
+    powershell(f"Start-Process '{link}'")
+    time.sleep(SETTLE_SECONDS)
+    started = powershell(
+        f"(Get-CimInstance Win32_Process -Filter \"Name='{NAME}.exe'\").CommandLine"
+    )
+    assert link in started, f"the app was started as {started}"
+    powershell(f"Stop-Process -Name {NAME}")
     powershell(f"Get-AppxPackage {package_name} | Remove-AppxPackage")
 
 

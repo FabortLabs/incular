@@ -1,0 +1,79 @@
+[package]
+name = "incular-video"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Video frames of cameras, screens and decoders, and the widget that shows them."
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-video"
+keywords = ["video", "camera", "ui", "incular"]
+categories = ["gui", "multimedia::video"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+incular-config = { workspace = true }
+incular-core = { workspace = true }
+incular-image = { workspace = true }
+incular-platform = { workspace = true }
+incular-rendering = { workspace = true }
+incular-wgpu = { workspace = true }
+incular-widgets = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+# Each system's own frames open through one renderer backend, which its shell
+# uses anyway.
+[target.'cfg(target_os = "android")'.dependencies]
+incular-wgpu = { workspace = true, features = ["vulkan"] }
+ndk = { workspace = true, features = ["api-level-26", "media"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+incular-wgpu = { workspace = true, features = ["metal"] }
+objc2-core-foundation = { workspace = true }
+objc2-core-video = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+incular-wgpu = { workspace = true, features = ["vulkan"] }
+libc = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+incular-wgpu = { workspace = true, features = ["d3d11"] }
+windows = { workspace = true, features = [
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlMediaElement",
+    "HtmlVideoElement", "ImageData", "VideoFrame", "Window",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+incular-wgpu = { workspace = true, features = ["webgl"] }
+wasm-bindgen-futures = { workspace = true }
+
+# Needs a browser: `scripts/web-video-frames.py` runs it.
+[[test]]
+name = "web"
+path = "tests/web.rs"
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]

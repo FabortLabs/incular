@@ -795,6 +795,7 @@ impl<T: Clone + 'static> RetainedDragSource for DragSourceBinding<T> {
     }
 }
 impl<T: Clone + 'static> From<Draggable<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Draggable<T>) -> Self {
         let initial_callbacks = value.live_callbacks();
         Widget::mount_scoped_builder(
@@ -1207,6 +1208,7 @@ impl<T: Clone + 'static> RetainedDragTarget for DragTargetBinding<T> {
     }
 }
 impl<T: Clone + 'static> From<DragTarget<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DragTarget<T>) -> Self {
         let initial_callbacks = value.live_callbacks();
         Widget::mount_scoped_builder(
@@ -1447,6 +1449,7 @@ impl<T: Clone + 'static> LongPressDraggable<T> {
 }
 
 impl<T: Clone + 'static> From<LongPressDraggable<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: LongPressDraggable<T>) -> Self {
         value.draggable.into()
     }

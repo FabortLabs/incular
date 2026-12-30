@@ -4,6 +4,10 @@ description: Validated dialog requests, filters, content types, and errors.
 icon: FolderOpen
 ---
 
+These are the dialogs of a desktop window, with a title and a first folder. To
+open and save files on phones and the web too, use
+[`incular::files`](/docs/api/platform/files).
+
 `FileDialogRequest { kind, options }` is fully validated before dispatch;
 cancellation arrives as an outcome, not an error.
 

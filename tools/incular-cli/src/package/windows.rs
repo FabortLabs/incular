@@ -145,9 +145,10 @@ pub fn manifest(config: &AppConfig, executable: &str, arch: &str) -> Result<Stri
 <Package
     xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
     xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-    IgnorableNamespaces="uap uap10 rescap">
+    IgnorableNamespaces="uap uap3 uap10 rescap">
   <Identity Name="{identity}" Version="{version}" Publisher="{publisher}" ProcessorArchitecture="{architecture}" />
   <Properties>
     <DisplayName>{name}</DisplayName>
@@ -208,7 +209,8 @@ fn four_part_version(config: &AppConfig) -> Result<String> {
     Ok(format!("{major}.{minor}.{patch}.{build}"))
 }
 
-/// The application's extension that opens it for `[links] schemes`.
+/// The application's extension that opens it for `[links] schemes`, with the
+/// link as its argument, where `incular::links` looks for it.
 fn protocols(schemes: &[String]) -> String {
     if schemes.is_empty() {
         return String::new();
@@ -217,8 +219,8 @@ fn protocols(schemes: &[String]) -> String {
         .iter()
         .map(|scheme| {
             format!(
-                "        <uap:Extension Category=\"windows.protocol\">\
-                 <uap:Protocol Name=\"{scheme}\" /></uap:Extension>\n"
+                "        <uap3:Extension Category=\"windows.protocol\"><uap3:Protocol Name=\"{scheme}\" \
+                 Parameters=\"&quot;%1&quot;\" /></uap3:Extension>\n"
             )
         })
         .collect();

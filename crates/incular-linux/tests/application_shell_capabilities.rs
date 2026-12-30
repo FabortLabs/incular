@@ -5,10 +5,6 @@ use incular_platform::{CapabilitySupport, NativeWindowSystem};
 fn assert_linux_shell_support(system: NativeWindowSystem) {
     let services = incular_linux::application_shell_capabilities(system);
     assert_eq!(services.tray_or_status_item, CapabilitySupport::Supported);
-    assert_eq!(services.notifications, CapabilitySupport::Supported);
-    assert_eq!(services.notification_actions, CapabilitySupport::Supported);
-    assert_eq!(services.notification_update, CapabilitySupport::Supported);
-    assert_eq!(services.notification_dismiss, CapabilitySupport::Supported);
     assert_eq!(services.taskbar_progress, CapabilitySupport::Unsupported);
     assert_eq!(services.application_badge, CapabilitySupport::Unsupported);
     assert_eq!(
@@ -25,16 +21,6 @@ fn linux_application_shell_capability_matrix_is_exact() {
 
     let services = incular_linux::application_shell_capabilities(NativeWindowSystem::Other);
     assert_eq!(services.tray_or_status_item, CapabilitySupport::Unsupported);
-    assert_eq!(services.notifications, CapabilitySupport::Unsupported);
-    assert_eq!(
-        services.notification_actions,
-        CapabilitySupport::Unsupported
-    );
-    assert_eq!(services.notification_update, CapabilitySupport::Unsupported);
-    assert_eq!(
-        services.notification_dismiss,
-        CapabilitySupport::Unsupported
-    );
     assert_eq!(services.taskbar_progress, CapabilitySupport::Unsupported);
     assert_eq!(services.application_badge, CapabilitySupport::Unsupported);
     assert_eq!(

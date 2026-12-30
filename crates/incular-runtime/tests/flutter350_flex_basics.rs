@@ -318,6 +318,7 @@ fn nested_unbounded_flex_reports_the_child_and_a_recovery_path() {
         Ok(_) => panic!("an unbounded tight child cannot be laid out"),
         Err(error) => error,
     };
+    let error = error.into_cause();
     assert!(matches!(error,
         TreeError::UnboundedFlex { dimension: "height", child_index: 0, render: invalid }
         if invalid == render

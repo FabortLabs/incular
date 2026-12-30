@@ -68,6 +68,7 @@ impl WillPopScope {
 }
 
 impl From<WillPopScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(scope: WillPopScope) -> Self {
         mount_back_registration(None, scope.install, None, scope.child)
     }
@@ -506,6 +507,7 @@ impl PopScope {
 }
 
 impl From<PopScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PopScope) -> Self {
         let controller = value.controller;
         mount_back_registration(
@@ -796,6 +798,7 @@ impl NavigatorPopHandler {
 }
 
 impl From<NavigatorPopHandler> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: NavigatorPopHandler) -> Self {
         let controller = value.controller;
         let child = if value.observe_child_navigation {
@@ -888,6 +891,7 @@ impl BackButtonListener {
 }
 
 impl From<BackButtonListener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: BackButtonListener) -> Self {
         let Some(callback) = value.callback else {
             // Removing the callback releases the mounted registration at

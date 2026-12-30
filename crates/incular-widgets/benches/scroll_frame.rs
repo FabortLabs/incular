@@ -95,7 +95,7 @@ fn bench(c: &mut Criterion) {
             b.iter(|| {
                 assert!(controller.move_item(from, to));
                 std::mem::swap(&mut from, &mut to);
-                std::hint::black_box(tree.layout(view).unwrap())
+                tree.layout(view).unwrap();
             })
         });
     }
