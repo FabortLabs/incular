@@ -12,6 +12,7 @@ use incular_core::{Color, Size};
 use incular_rendering::CornerRadii;
 use incular_text::TextStyle;
 
+pub use crate::app_shell::connect_host_history;
 pub use crate::app_shell::follow_link;
 pub use crate::environment::ContentSensitivityDelivery;
 pub use crate::hero::{HeroFlights, RouteHeroes};
@@ -21,6 +22,7 @@ pub use crate::recursion::FramePhase;
 pub use crate::tree::{
     DirectionalFocusResolution, PointerLocalTransform, RenderObjectId, SequentialFocusResolution,
 };
+pub use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
 
 pub use crate::media::{install_media_player_platform, media_players_follow_app_lifecycle};
 
@@ -548,6 +550,7 @@ pub fn action_policy(widget: &Widget) -> Option<ActionPolicy> {
 }
 
 impl From<ActionSurface> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ActionSurface) -> Self {
         Widget::action_surface(value)
     }

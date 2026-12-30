@@ -8,7 +8,7 @@ use std::{
     fmt,
     fs::File,
     future::poll_fn,
-    io::{self, Read as _, Write},
+    io::{self, Read, Write},
     ops::Range,
     path::{Path, PathBuf},
     pin::Pin,
@@ -19,7 +19,7 @@ use std::{
 /// Large enough that the trip to another thread does not matter.
 const CHUNK: usize = 256 * 1024;
 
-type Opener = Arc<dyn Fn() -> Result<File, DeviceError> + Send + Sync>;
+type Opener = Arc<dyn Fn() -> Result<Box<dyn Read + Send>, DeviceError> + Send + Sync>;
 type Slices = Arc<dyn Fn(Range<u64>) -> DeviceFuture<Vec<u8>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -71,11 +71,12 @@ impl FileHandle {
     }
 
     /// A file without a path that opens like one, for hosts. `open` runs on a
-    /// thread that may wait, once for each reader.
+    /// thread that may wait, once for each reader. What it returns may still
+    /// fail at the end, to say that something is missing.
     pub fn from_opener(
         name: impl Into<String>,
         size: Option<u64>,
-        open: impl Fn() -> Result<File, DeviceError> + Send + Sync + 'static,
+        open: impl Fn() -> Result<Box<dyn Read + Send>, DeviceError> + Send + Sync + 'static,
     ) -> Self {
         Self::new(name, size, Source::Opener(Arc::new(open)))
     }
@@ -222,15 +223,21 @@ impl FileHandle {
     pub fn copy_to(&self, writer: &mut impl Write) -> Result<(), DeviceError> {
         match &self.source {
             Source::Memory(bytes) => writer.write_all(bytes),
-            _ => io::copy(&mut self.open_blocking()?, writer).map(drop),
+            _ => match self.open_blocking()? {
+                // The system can copy these by itself.
+                Opened::File(mut file) => io::copy(&mut file, writer).map(drop),
+                Opened::Other(mut file) => io::copy(&mut file, writer).map(drop),
+            },
         }
         .map_err(|error| io_error(&error))
     }
 
-    fn open_blocking(&self) -> Result<File, DeviceError> {
+    fn open_blocking(&self) -> Result<Opened, DeviceError> {
         match &self.source {
-            Source::Path(path) => File::open(path).map_err(|error| io_error(&error)),
-            Source::Opener(open) => open(),
+            Source::Path(path) => File::open(path)
+                .map(Opened::File)
+                .map_err(|error| io_error(&error)),
+            Source::Opener(open) => open().map(Opened::Other),
             Source::Memory(_) | Source::Slices(..) => Err(DeviceError::Unsupported),
         }
     }
@@ -247,12 +254,26 @@ impl fmt::Debug for FileHandle {
     }
 }
 
-enum Disk {
-    Closed,
-    Open(File),
+enum Opened {
+    File(File),
+    Other(Box<dyn Read + Send>),
 }
 
-type DiskRead = DeviceFuture<(File, Vec<u8>)>;
+impl Read for Opened {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::File(file) => file.read(buffer),
+            Self::Other(file) => file.read(buffer),
+        }
+    }
+}
+
+enum Disk {
+    Closed,
+    Open(Opened),
+}
+
+type DiskRead = DeviceFuture<(Opened, Vec<u8>)>;
 
 enum Reading {
     /// With the position.

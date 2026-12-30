@@ -3,8 +3,8 @@
 use crate::{
     BiometricError,
     outcome::{
-        REFUSED, Scan, android_error, apple_error, fprintd_error, fprintd_scan, is_user_verified,
-        webauthn_error, windows_result,
+        REFUSED, Scan, StoredPasskey, android_error, apple_error, fprintd_error, fprintd_scan,
+        is_user_verified, webauthn_error, windows_result,
     },
 };
 use incular_platform::device::DeviceError;
@@ -125,4 +125,31 @@ fn a_browser_must_say_that_the_device_checked_its_user() {
         BiometricError::Device(DeviceError::Unsupported)
     );
     assert!(is_platform(&read("UnknownError")));
+}
+
+#[test]
+fn a_page_remembers_its_passkey_and_whose_it_is() {
+    let mut passkey = StoredPasskey {
+        user: vec![0, 0xab],
+        credential: Some(vec![1, 0xff]),
+        is_doubted: false,
+    };
+    let is_kept = |passkey: &StoredPasskey| {
+        assert_eq!(
+            StoredPasskey::parse(&passkey.to_text()).as_ref(),
+            Some(passkey)
+        );
+    };
+    assert_eq!(passkey.to_text(), "00ab:01ff");
+    is_kept(&passkey);
+    passkey.doubt();
+    assert_eq!(passkey.to_text(), "?00ab:01ff");
+    is_kept(&passkey);
+    // The next passkey is for the same user, so that it replaces this one.
+    passkey.doubt();
+    assert_eq!(passkey.to_text(), "00ab:");
+    is_kept(&passkey);
+    for other in ["", "01ff", ":01ff", "0:01", "zz:01"] {
+        assert_eq!(StoredPasskey::parse(other), None, "{other}");
+    }
 }

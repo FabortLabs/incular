@@ -52,6 +52,8 @@ mod flutter350_widget_image_listener_errors;
 mod image_stream;
 #[path = "network_loader.rs"]
 mod network_loader;
+#[path = "orientation.rs"]
+mod orientation;
 #[path = "public_api.rs"]
 mod public_api;
 #[path = "thumbnail.rs"]

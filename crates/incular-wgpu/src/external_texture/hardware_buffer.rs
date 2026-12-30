@@ -212,6 +212,7 @@ impl BufferLayout {
         .map_err(rejected)?;
         let (allocation_size, memory_types) =
             (properties.allocation_size, properties.memory_type_bits);
+        let vk::ComponentMapping { r, g, b, a } = format.sampler_ycbcr_conversion_components;
         let matrix = match format.suggested_ycbcr_model {
             vk::SamplerYcbcrModelConversion::YCBCR_601 => Some(YuvMatrix::Bt601),
             vk::SamplerYcbcrModelConversion::YCBCR_709 => Some(YuvMatrix::Bt709),
@@ -233,6 +234,7 @@ impl BufferLayout {
                     format.suggested_x_chroma_offset,
                     format.suggested_y_chroma_offset,
                 ],
+                components: [r, g, b, a],
             },
             color: matrix.map(|matrix| YuvColor { matrix, range }),
         })

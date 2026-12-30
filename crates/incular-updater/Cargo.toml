@@ -1,0 +1,64 @@
+[package]
+name = "incular-updater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Lets Incular desktop apps update themselves, and puts the old version back when a new one fails"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-updater"
+keywords = ["updater", "update", "ui", "incular"]
+categories = ["gui"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+incular-platform = { workspace = true }
+thiserror = { workspace = true }
+
+# Stores, Flatpak and browsers update the app elsewhere, so nothing here
+# reaches phones and pages.
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
+directories = { workspace = true }
+incular-package = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rustls = { workspace = true }
+# Without its default features, which bring a second library for cryptography
+# from 3.6 on. The setter for `ring` is outside its promise of compatibility, so
+# raise the cap with that code.
+ureq = { version = ">=3.5, <3.7", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
+url = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+flate2 = { workspace = true }
+tar = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+base64 = { workspace = true }
+windows = { workspace = true, features = ["ApplicationModel", "Win32_Storage_Packaging_Appx"] }
+
+# Linux runs the unit tests of the macOS half.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+flate2 = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]

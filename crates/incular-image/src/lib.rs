@@ -86,7 +86,7 @@ use std::{
     },
 };
 
-use image::ImageDecoder;
+use image::{ImageDecoder, metadata::Orientation};
 use incular_config::{Locale, TextDirection};
 use incular_core::{IdGenerator, Size};
 use lru::LruCache;
@@ -1070,7 +1070,7 @@ impl ImageHandle {
             .with_guessed_format()
             .map_err(|error| ImageError::Decode(error.to_string()))?;
         reader.limits(Self::decode_policy_limits());
-        let decoder = reader.into_decoder().map_err(|error| match error {
+        let mut decoder = reader.into_decoder().map_err(|error| match error {
             // The limit fired during header construction, before dimensions
             // were available through any decoder API.
             image::ImageError::Limits(_) => ImageError::DecodeTooLarge {
@@ -1089,6 +1089,22 @@ impl ImageHandle {
         output_budget
             .reserve(native_bytes)
             .map_err(|_| ImageError::DecodeTooLarge { width, height })?;
+        // Phones store photos as the sensor lies and say in the EXIF data how
+        // to turn them. A file with a damaged note is shown as it is.
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        if orientation != Orientation::NoTransforms {
+            let mut upright = image::DynamicImage::from_decoder(decoder)
+                .map_err(|error| Self::map_decode_error(error, width, height))?;
+            upright.apply_orientation(orientation);
+            Self::check_decode_policy(upright.width(), upright.height())?;
+            let (width, height) = (upright.width(), upright.height());
+            let pixels = Arc::<[u8]>::from(upright.into_rgba8().into_raw());
+            let image = Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?)?;
+            return match resize {
+                Some(options) => options.resize(image, &ImageConfiguration::empty()),
+                None => Ok(image),
+            };
+        }
         // Some codecs (including WebP and progressive JPEG) require
         // full native scratch. Sample it directly, without first widening
         // every RGB/gray pixel into a second, full-size RGBA allocation.

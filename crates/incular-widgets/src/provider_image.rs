@@ -1046,6 +1046,7 @@ pub(crate) fn take_retiring_image_stream(
 }
 
 impl From<ProviderImage> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ProviderImage) -> Self {
         let config = Rc::new(value);
         match &config.source {

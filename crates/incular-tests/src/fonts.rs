@@ -82,7 +82,7 @@ pub fn roboto_slab() -> Vec<u8> {
 pub fn inter() -> Vec<u8> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../incular-web/fonts/Inter-Regular.ttf"
+        "/../incular-assets/fonts/Inter-Regular.ttf"
     );
     std::fs::read(path).expect("Inter is in the repository")
 }

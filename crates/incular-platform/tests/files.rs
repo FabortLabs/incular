@@ -7,7 +7,7 @@ use incular_platform::{
     device::{BackgroundWork, DeviceError, DeviceFuture, install_background},
     files::{
         self, FileFilter, FileHandle, FilesCapabilities, FilesRequest, FolderEntry, FolderHandle,
-        Storage,
+        Storage, Turn,
     },
 };
 use std::{
@@ -27,6 +27,10 @@ fn wait<T>(work: impl Future<Output = T>) -> T {
     install_background(|work| match work {
         BackgroundWork::Future(future) => drop(RUNTIME.spawn(future)),
         BackgroundWork::Blocking(work) => drop(RUNTIME.spawn_blocking(work)),
+        BackgroundWork::Sleep(duration, reply) => drop(RUNTIME.spawn(async move {
+            tokio::time::sleep(duration).await;
+            reply.send(Ok(()));
+        })),
     });
     RUNTIME.block_on(async {
         tokio::time::timeout(Duration::from_secs(20), work)
@@ -115,6 +119,18 @@ fn a_filter_knows_the_extensions_of_mime_types() {
 }
 
 #[test]
+fn a_family_of_mime_types_comes_with_its_members() {
+    let filter = FileFilter::new(["image/jpeg", "image/*", "application/x-unheard-of"]);
+    let types = filter.exact_mime_types();
+    assert_eq!(types[..2], ["image/jpeg", "image/*"]);
+    assert_eq!(types.last().unwrap(), "application/x-unheard-of");
+    assert!(types.iter().any(|kind| kind == "image/png"));
+    let jpeg = types.iter().filter(|kind| *kind == "image/jpeg");
+    assert_eq!(jpeg.count(), 1);
+    assert!(!types.iter().any(|kind| kind == "application/pdf"));
+}
+
+#[test]
 fn folders_in_memory_answer_without_an_application() {
     let memory = FolderHandle::in_memory();
     let _files = files::fake(move |request| match request {
@@ -174,6 +190,25 @@ fn paths_stay_inside_their_folder() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn names_that_windows_changes_are_refused() {
+    let folder = FolderHandle::new("strict", |_| panic!("the call is refused before"));
+    for path in [
+        "...", " ", "Hello...", "a ", "a /b", "CON", "nul.txt", "aux .md", "com1", "LPT¹.a", "a?",
+        "a\tb",
+    ] {
+        assert!(is_refused(now(folder.remove(path))), "{path:?}");
+    }
+    let root = tempfile::tempdir().unwrap();
+    let folder = FolderHandle::from_path(root.path());
+    wait(async {
+        for path in [".a", "console", "com10", "a.con", "a b"] {
+            folder.write(path, "x").await.unwrap();
+        }
+    });
+}
+
 #[test]
 fn a_folder_on_the_disk_reads_what_it_wrote() {
     let root = tempfile::tempdir().unwrap();
@@ -201,8 +236,9 @@ fn a_folder_on_the_disk_reads_what_it_wrote() {
         let file = folder.open("deep/er/b.txt").await.unwrap().unwrap();
         assert_eq!(file.path(), Some(&*root.path().join("app/deep/er/b.txt")));
         assert_eq!(file.read_text().await.unwrap(), "BB");
-        // A file is no folder.
+        // A file is no folder, nor the other way round.
         assert_eq!(folder.read("a.txt/b").await.unwrap(), None);
+        assert_eq!(folder.read("deep").await.unwrap(), None);
         folder.remove("deep").await.unwrap();
         assert!(folder.open("deep/er/b.txt").await.unwrap().is_none());
         // The handle is older than that.
@@ -229,6 +265,105 @@ fn the_last_of_many_saves_wins() {
         }
         assert_eq!(folder.list("").await.unwrap().len(), 1);
     });
+}
+
+#[test]
+fn a_write_after_a_remove_of_its_folder_stays() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = FolderHandle::from_path(root.path());
+    wait(async {
+        for _ in 0..50 {
+            let old: Vec<_> = (0..20)
+                .map(|index| folder.write(format!("cache/{index}"), "old"))
+                .collect();
+            let removed = folder.remove("cache");
+            let new = folder.write("cache/new", "new");
+            for write in old {
+                write.await.unwrap();
+            }
+            removed.await.unwrap();
+            new.await.unwrap();
+            assert_eq!(folder.list("cache").await.unwrap().len(), 1);
+        }
+    });
+}
+
+#[test]
+fn a_turn_for_a_folder_is_one_for_all_in_it() {
+    fn is_ready(turn: &mut Turn) -> bool {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        pin!(turn.ready()).poll(&mut context).is_ready()
+    }
+    let mut first = Turn::take("turns/a/b");
+    let mut beside = Turn::take("turns/ab");
+    // Each `ready` is asked once, since giving up on it forgets the others.
+    assert!(is_ready(&mut first) && is_ready(&mut beside));
+    assert!(!is_ready(&mut Turn::take_folder("turns/a")));
+
+    let mut folder = Turn::take_folder("turns/a");
+    drop(first);
+    assert!(is_ready(&mut folder));
+    let mut later = Turn::take("turns/a");
+    assert!(!is_ready(&mut Turn::take("turns/a/c/d")));
+    assert!(is_ready(&mut Turn::take("turns/ab/c")));
+    drop(folder);
+    assert!(is_ready(&mut later));
+    drop(later);
+    assert!(is_ready(&mut Turn::take("turns/a/b")));
+}
+
+#[test]
+fn only_old_unfinished_files_are_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join(".incular-1-0");
+    let recent = root.path().join(".incular-1-1");
+    let other = root.path().join("notes");
+    let days_ago = std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 60 * 60);
+    for path in [&old, &recent, &other] {
+        std::fs::write(path, "half").unwrap();
+    }
+    for path in [&old, &other] {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(days_ago).unwrap();
+    }
+    let folder = FolderHandle::from_path(root.path());
+    wait(folder.write("a", "x")).unwrap();
+    assert!(!old.exists());
+    assert!(recent.exists() && other.exists());
+}
+
+#[test]
+fn a_failed_save_keeps_the_earlier_file() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("report");
+    files::replace_file(&path, &FileHandle::from_bytes("", "good")).unwrap();
+    files::replace_file(&path, &FileHandle::from_bytes("", "better")).unwrap();
+    let broken = FileHandle::from_opener("x", None, || Err(DeviceError::Busy));
+    assert_eq!(files::replace_file(&path, &broken), Err(DeviceError::Busy));
+    assert_eq!(std::fs::read(&path).unwrap(), b"better");
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_follows_a_link_and_keeps_the_mode() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("real");
+    std::fs::write(&file, "old").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let new = FileHandle::from_bytes("", "new");
+    // The second leads to a file that does not exist yet.
+    for (link, target) in [("link", "real"), ("early", "later")] {
+        let link = root.path().join(link);
+        symlink(target, &link).unwrap();
+        files::replace_file(&link, &new).unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(root.path().join(target)).unwrap(), b"new");
+    }
+    let mode = file.metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 }
 
 #[test]
@@ -348,15 +483,16 @@ fn a_folder_keeps_its_access_for_unfinished_work_and_its_files() {
     wait(async {
         write.await.unwrap();
         let file = open.await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(Arc::strong_count(&access), 2);
+        drop(file);
         // The threads let go of it a moment after they answer.
         for _ in 0..1000 {
-            if Arc::strong_count(&access) == 2 {
+            if Arc::strong_count(&access) == 1 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert_eq!(Arc::strong_count(&access), 2);
-        drop(file);
         assert_eq!(Arc::strong_count(&access), 1);
     });
 }

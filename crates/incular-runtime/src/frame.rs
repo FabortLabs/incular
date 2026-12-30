@@ -822,9 +822,7 @@ impl Runtime {
             let scheduler = Rc::downgrade(&scheduler);
             incular_image::FileImageWorker::new(move |read| {
                 if let Some(scheduler) = scheduler.upgrade() {
-                    // Starting the executor is lazy; runtimes that load
-                    // no file images need not create worker threads.
-                    drop(scheduler.borrow().tokio_handle().spawn_blocking(read));
+                    scheduler.borrow().read_image(read);
                 }
             })
         };
@@ -1857,7 +1855,7 @@ impl Runtime {
         }
     }
     pub fn process_runtime_work(&mut self) {
-        self.process_runtime_work_at(Instant::now());
+        self.process_runtime_work_at(incular_core::time::now());
     }
     #[must_use]
     pub fn runtime_diagnostics(&self) -> RuntimeDiagnostics {
@@ -3293,6 +3291,13 @@ impl Runtime {
         self.frame_requested = true;
         Ok(())
     }
+    /// Whether state changed that the last frame does not show yet. Unlike
+    /// [`Self::frame_requested`] this leaves out animations that only go on.
+    #[must_use]
+    pub fn has_unshown_changes(&self) -> bool {
+        self.reactive.borrow().has_work() || self.tree.has_dirty_dependencies()
+    }
+
     #[must_use]
     pub fn frame_requested(&self) -> bool {
         if self.warm_up_frame.is_some() {
@@ -3321,13 +3326,15 @@ impl Runtime {
             || self.tree.has_pending_application_fonts()
             || self.tree.has_pending_system_fonts()
             || self.tree.has_pending_scroll_animations()
-            || self.tree.has_running_slot_animations(Instant::now())
+            || self
+                .tree
+                .has_running_slot_animations(incular_core::time::now())
             || self.tree.has_pending_sliver_updates()
             || self.tree.has_unpainted_editable_scroll()
             || self.tree.has_pending_preview_error_cards()
             || self
                 .next_frame_deadline()
-                .is_some_and(|deadline| deadline <= Instant::now())
+                .is_some_and(|deadline| deadline <= incular_core::time::now())
             || incular_animation::scheduler::has_scheduled_frame()
             || self.route_frame_outlets.iter().any(|entry| {
                 entry.upgrade().is_some_and(|outlet| {
@@ -3714,7 +3721,7 @@ impl Runtime {
     }
 
     fn input_now(&self) -> Instant {
-        self.input_clock.unwrap_or_else(Instant::now)
+        self.input_clock.unwrap_or_else(incular_core::time::now)
     }
 
     pub(crate) fn handle_input_with_trigger(
@@ -3840,7 +3847,7 @@ impl Runtime {
             PointerDeviceKind::Mouse,
             position,
             delta,
-            Instant::now(),
+            incular_core::time::now(),
         );
         self.frame_requested |= self.tree.scroll_signal_with_keyboard(
             event,
@@ -7864,7 +7871,7 @@ impl Runtime {
         &mut self,
         constraints: Constraints,
     ) -> Result<(DisplayList, FrameStats), TreeError> {
-        self.run_frame_at(constraints, Instant::now())
+        self.run_frame_at(constraints, incular_core::time::now())
     }
     /// Reserves one warm-up begin/draw pair on this UI thread. Duplicate
     /// requests and requests during an active frame are ignored.
@@ -8071,9 +8078,10 @@ impl Runtime {
         let editor_toolbar_hidden_before_layout = self.sync_editable_toolbar_viewport();
         if self.reactive.borrow().has_work() {
             build_guard.get_or_insert_with(enter_build);
+            crate::reactive::begin_flush();
             loop {
                 while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
-                    node.run(root);
+                    node.run(root, &|consumer| self.tree.is_consumer_dirty(consumer));
                 }
                 while let Some(id) = { self.reactive.borrow_mut().take() } {
                     if self.tree.element_exists(id) && self.builders.contains_key(&id) {
