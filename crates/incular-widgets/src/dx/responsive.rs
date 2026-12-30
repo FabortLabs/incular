@@ -186,6 +186,7 @@ impl ResponsiveBreakpoints {
 }
 
 impl From<ResponsiveBreakpoints> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ResponsiveBreakpoints) -> Self {
         LayoutBuilder::new(move |_, constraints| {
             let width = constraints.max_width();
@@ -359,6 +360,7 @@ impl ResponsiveVisibility {
 }
 
 impl From<ResponsiveVisibility> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ResponsiveVisibility) -> Self {
         crate::Builder::new(move |context| {
             if value.is_visible(ResponsiveBreakpoints::of(context).as_ref()) {
@@ -423,6 +425,7 @@ impl ResponsiveRowColumn {
 }
 
 impl From<ResponsiveRowColumn> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ResponsiveRowColumn) -> Self {
         crate::Builder::new(move |context| {
             let column = ResponsiveBreakpoints::of(context).is_some_and(|data| {
@@ -474,6 +477,7 @@ impl ResponsiveScaledBox {
 }
 
 impl From<ResponsiveScaledBox> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ResponsiveScaledBox) -> Self {
         LayoutBuilder::new(move |_, constraints: Constraints| {
             let available = constraints.max_width();

@@ -342,6 +342,14 @@ impl WidgetTree {
         self.dependency_root.install_host(host);
     }
 
+    /// Whether the build of `consumer` is already due, so that it reads
+    /// everything it depends on again.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_consumer_dirty(&self, consumer: incular_core::ConsumerId) -> bool {
+        self.dependency_root.is_consumer_dirty(consumer)
+    }
+
     /// Whether a value a build read (an inherited value or another tracked
     /// dependency such as a `UiFuture`) changed since the last layout, a
     /// paint subscription has pending work, a local layout boundary is

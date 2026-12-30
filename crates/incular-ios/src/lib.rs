@@ -12,6 +12,8 @@ pub mod accessibility;
 pub mod hardware_keys;
 #[doc(hidden)]
 pub mod keyboard_inset;
+#[cfg(target_os = "ios")]
+pub mod native;
 pub mod native_views;
 #[cfg(target_os = "ios")]
 mod shell;

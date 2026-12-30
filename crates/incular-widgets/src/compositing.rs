@@ -351,6 +351,7 @@ fn validate_backdrop_config(
 }
 
 impl From<BackdropFilter> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: BackdropFilter) -> Self {
         Widget::from_kind(WidgetKind::BackdropFilter {
             blur: value.blur,
@@ -407,6 +408,7 @@ impl crate::tree::RetainedState for GroupState {
 }
 
 impl From<BackdropGroup> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: BackdropGroup) -> Self {
         Widget::retained_builder(
             |_| GroupState(BackdropKey::new()),
@@ -460,6 +462,7 @@ impl<T: Any + Clone + 'static> std::fmt::Debug for AnnotatedRegion<T> {
 }
 
 impl<T: Any + Clone + 'static> From<AnnotatedRegion<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: AnnotatedRegion<T>) -> Self {
         Widget::from_kind(WidgetKind::AnnotatedRegion {
             annotation: Annotation::new(value.value),

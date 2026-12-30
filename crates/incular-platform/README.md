@@ -25,10 +25,51 @@ can keep using `PredictiveBackEvent::from_android` for DPI conversion.
 
 ## Permissions and device requests
 
-`permissions` holds the calls an app makes and the `PermissionRequest`s that a
-host answers after `permissions::install_host`. Requests from before that wait.
-`device` has what every device API shares: `DeviceError`, and `DeviceFuture` with
-the `DeviceReply` through which a host answers from any thread.
+`device` holds what the device APIs share. Each API keeps a `DeviceHost` in a
+`static`: it takes the app's requests to the handler that the shell installed,
+holds those from before that, and lets a test answer instead (`fake`). One
+answer is a `DeviceFuture`, sent through a `DeviceReply`. Many are
+`DeviceEvents`, a bounded stream that drops the oldest event when the app falls
+behind and runs the host's `on_stop` when the app drops it. `DeviceEventHub`
+sends the same events to several listeners.
+
+Shells install where work runs: `install_ui_thread` for `on_ui_thread`, and
+`Application::install_background_work` for `spawn` and `spawn_blocking`. This
+crate has no executor of its own.
+
+`permissions` is the first such API: `permissions::install_host` is for shells
+and `permissions::fake` for tests.
+
+`clipboard` is the clipboard for app code. Native shells give
+`install_blocking_host` a `Clipboard` that a background thread opens for the
+requests that wait, in their order, and a function that starts to report
+changes. `fake_memory` is a clipboard for tests. Text fields use the window's
+synchronous `Clipboard` instead.
+
+`links` opens addresses and reports the ones that open the app. Shells install
+what opens them (`links::install_host`). Incoming ones arrive through
+`Application::handle_application_activation`, which passes them to
+`links::deliver` and to the outermost mounted router; a host never does so
+itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
+
+`notifications` shows notifications through a `NotificationHost`. It checks what
+the app passes, asks for the permission and makes one call after the other, so a
+host only shows and cancels. A host keeps `Notification::response` with each
+notification and hands it to `notifications::deliver` for a tap; the shell's
+`install_opener` then brings the app to the front and follows the link.
+
+## Files
+
+`files` has the pickers and the app's own folders. A `FileHandle` is a path, an
+opener for a `std::fs::File`, a reader of slices (browsers) or bytes in memory;
+a `FolderHandle` is a handler of `FolderRequest`s, so each shell brings only
+what differs. `files::answer_storage` and `FolderHandle::from_path` serve
+folders on the disk: a write goes to a file named `.incular-*` beside the target
+and then takes its place. A `Turn` keeps the calls for one file in order.
+`FolderHandle::in_memory` answers at once, for tests.
+
+`FileDialogService` in the runtime stays for desktop apps that need a title, a
+first folder or a certain window; the desktop shell opens its dialogs through it.
 
 ## Window contract
 

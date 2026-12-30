@@ -1399,6 +1399,7 @@ impl Sliver for AnimatedList {
 }
 
 impl From<AnimatedList> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(list: AnimatedList) -> Self {
         list.viewport(None)
     }
@@ -1624,6 +1625,7 @@ impl Sliver for AnimatedGrid {
 }
 
 impl From<AnimatedGrid> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(grid: AnimatedGrid) -> Self {
         grid.viewport(None)
     }

@@ -29,6 +29,7 @@ pub use commands::{
     RenderPassDescriptor, TexelCopyTextureInfo,
 };
 mod pipeline;
+mod submitted;
 pub use pipeline::RenderPipeline;
 
 #[derive(Clone, Debug)]
@@ -46,6 +47,7 @@ struct Context {
     spare_encoder: Mutex<Option<ID3D11DeviceContext1>>,
     #[cfg(incular_runtime_fxc)]
     shaders: Mutex<pipeline::ShaderCache>,
+    submitted: Mutex<submitted::Submitted>,
 }
 #[derive(Clone, Debug)]
 pub struct Device(Arc<Context>);
@@ -91,6 +93,7 @@ pub(crate) fn open_device(
                 spare_encoder: Mutex::default(),
                 #[cfg(incular_runtime_fxc)]
                 shaders: Mutex::default(),
+                submitted: Mutex::default(),
             })))
         }
     }
@@ -190,5 +193,6 @@ impl Device {
 
 mod capture;
 mod external;
+pub(crate) use external::rejected;
 
 pub(crate) mod shaders;

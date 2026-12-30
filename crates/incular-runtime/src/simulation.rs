@@ -1202,7 +1202,7 @@ impl Application {
             Constraints::tight(diagnostics.logical_size),
             incular_core::time::now(),
         )
-        .map_err(|error| SimulationError::FrameFailed(format!("{error:?}")))?;
+        .map_err(|error| SimulationError::FrameFailed(error.to_string()))?;
         // The preparation frame is not presented by this runtime-only step;
         // leave the native adapter a real redraw to present afterward.
         let _ = self.with_window_mut(window_id, |record| record.runtime.request_frame());

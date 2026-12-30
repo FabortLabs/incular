@@ -1915,6 +1915,7 @@ impl crate::tree::RetainedState for TooltipMount {
 }
 
 impl From<RawTooltip> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawTooltip) -> Self {
         let value = Rc::new(value);
         let initial_controller = value.controller.clone();

@@ -19,6 +19,7 @@ pub struct Padding {
 impl Padding {
     /// Creates a padding widget wrapping a child with the given insets.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(padding: impl Into<EdgeInsetsGeometry>, child: impl Into<Widget>) -> Self {
         Self {
             padding: padding.into(),
@@ -44,6 +45,7 @@ impl Padding {
 
     /// Replaces the child while preserving the insets.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -51,18 +53,21 @@ impl Padding {
 
     /// Convenience constructor with uniform padding on all edges.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn all(value: f32, child: impl Into<Widget>) -> Self {
         Self::new(EdgeInsets::all(value), child)
     }
 
     /// Convenience constructor with symmetric padding.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn symmetric(horizontal: f32, vertical: f32, child: impl Into<Widget>) -> Self {
         Self::new(EdgeInsets::symmetric(horizontal, vertical), child)
     }
 
     /// Convenience constructor with zero padding.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn zero(child: impl Into<Widget>) -> Self {
         Self::new(EdgeInsets::ZERO, child)
     }
@@ -92,6 +97,7 @@ pub struct Align {
 impl Align {
     /// Creates an align widget with a physical or direction-relative alignment.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(alignment: impl Into<AlignmentGeometry>, child: impl Into<Widget>) -> Self {
         Self::builder().alignment(alignment).child(child).build()
     }
@@ -108,6 +114,7 @@ impl Align {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -143,6 +150,7 @@ impl Align {
 }
 
 impl From<Align> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Align) -> Self {
         Widget::from_kind(WidgetKind::Align {
             alignment: value.alignment,
@@ -174,6 +182,7 @@ pub struct Center {
 impl Center {
     /// Creates a Center widget with a child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self::empty().child(child)
     }
@@ -189,6 +198,7 @@ impl Center {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
         self.child = Some(child.into());
         self
@@ -210,6 +220,7 @@ impl Center {
 }
 
 impl From<Center> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Center) -> Self {
         Widget::from_kind(WidgetKind::Align {
             alignment: Alignment::CENTER.into(),

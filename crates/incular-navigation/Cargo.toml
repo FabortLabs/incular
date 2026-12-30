@@ -31,6 +31,8 @@ incular-core = { workspace = true }
 incular-widgets = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+url = { workspace = true }
+percent-encoding = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true
