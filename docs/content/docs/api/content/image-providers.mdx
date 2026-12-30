@@ -96,8 +96,7 @@ The disk cache follows `Cache-Control`, `Expires` and `ETag`, also of the
 redirects on the way. An expired picture on disk is confirmed with the server.
 When that fails, the old one is shown, unless the server sent `no-cache` or
 `must-revalidate`. A picture in memory is shown again without asking:
-`loader.evict(&request)` forgets it in both places. On Android, pictures are
-stored on disk only if you set `disk_directory`.
+`loader.evict(&request)` forgets it in both places.
 
 Requests with different headers never share a picture. On native platforms a
 redirect to another origin does not get the request's headers; a browser holds
