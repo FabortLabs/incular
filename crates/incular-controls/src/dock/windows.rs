@@ -1,6 +1,11 @@
 //! Panes in native windows of their own.
 
-use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    hash::Hash,
+    rc::{Rc, Weak},
+};
 
 use incular_core::{Offset, Rect, reactivity::DependencySource};
 use incular_platform::{WindowKind, WindowOptions, WindowPlacement, WindowPositioner};
@@ -13,6 +18,7 @@ use super::{
     area::{FloatMode, Shell, defaults},
     controller::Core,
     floating,
+    layout::DockLayout,
 };
 use crate::ControlThemeScope;
 
@@ -25,10 +31,14 @@ const HAS_WINDOWS: bool = !cfg!(any(
 
 /// How each floating pane shows.
 enum Float {
-    Window(WindowController),
+    Window(WindowController, Rc<OpenedWindow>),
     /// The system has no window for it, so the area shows it.
     InPage,
 }
+
+/// Tells one window of a pane from the next, since a closed one says that it
+/// is gone after another may have opened.
+struct OpenedWindow;
 
 pub(super) struct Floats<K> {
     shown: RefCell<HashMap<K, Float>>,
@@ -47,11 +57,11 @@ impl<K> Default for Floats<K> {
 
 impl<K: Clone + Eq + Hash + 'static> Floats<K> {
     pub fn is_window(&self, pane: &K) -> bool {
-        matches!(self.shown.borrow().get(pane), Some(Float::Window(_)))
+        matches!(self.shown.borrow().get(pane), Some(Float::Window(..)))
     }
 
     pub fn activate_window(&self, pane: &K) {
-        if let Some(Float::Window(window)) = self.shown.borrow().get(pane) {
+        if let Some(Float::Window(window, _)) = self.shown.borrow().get(pane) {
             window.activate();
         }
     }
@@ -63,7 +73,7 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
         shown
             .iter()
             .filter_map(|(pane, float)| {
-                let Float::Window(window) = float else {
+                let Float::Window(window, _) = float else {
                     return None;
                 };
                 let origin = window.offset_from_parent()? - area;
@@ -73,10 +83,30 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
             .collect()
     }
 
+    /// Closes a pane's window, if it has one, without docking the pane.
+    pub fn close_window(&self, pane: &K) {
+        let float = self.shown.borrow_mut().remove(pane);
+        if let Some(Float::Window(window, _)) = float {
+            window.close();
+        }
+    }
+
+    /// Closes the windows that a new layout puts somewhere else. The system
+    /// can't move a satellite, so the area opens another one there.
+    pub fn close_moved(&self, now: &DockLayout<K>, next: &DockLayout<K>) {
+        for entry in now.floating() {
+            if next.floating().iter().any(|new| new.pane == entry.pane)
+                && !next.floating().contains(entry)
+            {
+                self.close_window(&entry.pane);
+            }
+        }
+    }
+
     pub fn close_all(&self) {
         let shown = std::mem::take(&mut *self.shown.borrow_mut());
         for float in shown.into_values() {
-            if let Float::Window(window) = float {
+            if let Float::Window(window, _) = float {
                 window.close();
             }
         }
@@ -99,14 +129,14 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
                 .filter(|(pane, float)| {
                     let kept = floating.iter().any(|entry| &entry.pane == *pane);
                     let windows = shell.float == FloatMode::Windows;
-                    !kept || (matches!(float, Float::Window(_)) && !windows)
+                    !kept || (matches!(float, Float::Window(..)) && !windows)
                 })
                 .map(|(pane, _)| pane.clone())
                 .collect();
             stale.iter().filter_map(|pane| shown.remove(pane)).collect()
         };
         for float in gone {
-            if let Float::Window(window) = float {
+            if let Float::Window(window, _) = float {
                 window.close();
             }
         }
@@ -115,7 +145,7 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
             .zip(WindowController::maybe_of(context).map(|window| window.id()));
         for entry in floating {
             let title = shell.pane(&entry.pane).map(|pane| pane.title);
-            if let Some(Float::Window(window)) = self.shown.borrow().get(&entry.pane) {
+            if let Some(Float::Window(window, _)) = self.shown.borrow().get(&entry.pane) {
                 let title = title.as_deref().unwrap_or_default();
                 if window.data().is_some_and(|data| &*data.title != title) {
                     window.set_title(title);
@@ -133,7 +163,7 @@ impl<K: Clone + Eq + Hash + 'static> Floats<K> {
                 options.background_color = shell.theme.colors.surface;
                 open(registry, options, core, &entry.pane)
             });
-            let float = window.map_or(Float::InPage, Float::Window);
+            let float = window.unwrap_or(Float::InPage);
             self.shown.borrow_mut().insert(entry.pane, float);
         }
         self.described.notify();
@@ -145,11 +175,13 @@ fn open<K: Clone + Eq + Hash + 'static>(
     options: WindowOptions,
     core: &Rc<Core<K>>,
     pane: &K,
-) -> Option<WindowController> {
+) -> Option<Float> {
     let parent = registry.controller(options.parent?);
     let open = |options: WindowOptions| {
-        let delegate = delegate(parent.clone(), core, pane);
-        registry.open(options, content(core, pane), delegate)
+        let opened = Rc::new(OpenedWindow);
+        let delegate = delegate(parent.clone(), core, pane, &opened);
+        let window = registry.open(options, content(core, pane), delegate)?;
+        Ok(Float::Window(window, opened))
     };
     match open(options.clone()) {
         Ok(window) => Some(window),
@@ -170,14 +202,26 @@ fn delegate<K: Clone + Eq + Hash + 'static>(
     parent: WindowController,
     core: &Rc<Core<K>>,
     pane: &K,
+    opened: &Rc<OpenedWindow>,
 ) -> WindowDelegate {
     let (weak, pane) = (Rc::downgrade(core), pane.clone());
+    let opened = Rc::downgrade(opened);
     WindowDelegate::new().on_destroyed(move || {
         let Some(core) = weak.upgrade() else { return };
         // The area forgets a window before it closes it, so this one was
         // closed by its user or went with its parent. With the parent the
         // area goes too, and the layout keeps the pane floating.
-        let known = core.floats.shown.borrow_mut().remove(&pane).is_some();
+        let known = {
+            let mut shown = core.floats.shown.borrow_mut();
+            let known = matches!(
+                shown.get(&pane),
+                Some(Float::Window(_, now)) if Weak::as_ptr(&opened) == Rc::as_ptr(now)
+            );
+            if known {
+                shown.remove(&pane);
+            }
+            known
+        };
         if known && parent.is_open() {
             core.dock_back(&pane);
         }

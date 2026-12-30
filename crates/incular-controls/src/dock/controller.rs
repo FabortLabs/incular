@@ -135,6 +135,7 @@ impl<K: Clone + Eq + Hash + 'static> DockController<K> {
     /// Replaces the whole layout, for example with a saved one.
     pub fn set_layout(&self, layout: DockLayout<K>) {
         self.0.places.borrow_mut().clear();
+        self.0.floats.close_moved(&self.0.current(), &layout);
         self.0.change(|current| *current = layout);
     }
 
@@ -292,6 +293,10 @@ impl<K: Clone + Eq + Hash + 'static> Core<K> {
         if rect.is_none() && self.read(|layout| layout.is_floating(&pane)) {
             self.activate(&pane);
             return;
+        }
+        if rect.is_some() {
+            // Its window reopens at the new place.
+            self.floats.close_window(&pane);
         }
         let rect = rect.unwrap_or_else(|| self.float_rect(&pane));
         self.change(|layout| {

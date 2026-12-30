@@ -103,9 +103,13 @@ fn target<K: Clone + Eq + Hash + 'static>(
 pub(super) fn finish<K: Clone + Eq + Hash + 'static>(core: &Rc<Core<K>>) {
     let Some(drag) = core.drag.take() else { return };
     core.drag_changed.notify();
-    if let Some((zone, _)) = drag.target {
-        // The pane it goes beside may have closed since the last move; then
-        // the drag does nothing.
+    // The pane itself may have closed since the drag began, and docking it
+    // would open it again.
+    if let Some((zone, _)) = drag.target
+        && core.read(|layout| layout.contains(&drag.pane))
+    {
+        // The pane it goes beside may have closed too; then the drag does
+        // nothing.
         let _ = core.dock(drag.pane, zone);
     }
 }

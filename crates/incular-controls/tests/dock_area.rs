@@ -605,3 +605,40 @@ fn changes_are_told_and_the_area_takes_its_windows_along() {
     assert_eq!(saved.borrow().len(), 1);
     assert!(desk.windows().is_empty());
 }
+
+#[test]
+fn a_pane_closed_during_its_drag_stays_closed() {
+    let mut desk = Desk::new(three(), FloatMode::Windows, plain);
+    let tab = title(&desk.find(desk.main, Role::Tab, "c"));
+    desk.pointer(PointerPhase::Down, tab);
+    desk.pointer(PointerPhase::Move, tab + Offset::new(0., 60.));
+    desk.pointer(PointerPhase::Move, Offset::new(600., 540.));
+    desk.dock.close(&"c");
+    desk.pointer(PointerPhase::Up, Offset::new(600., 540.));
+    assert!(!desk.dock.is_open(&"c"));
+}
+
+#[test]
+fn a_torn_off_window_reopens_where_the_app_puts_it() {
+    let mut desk = Desk::new(three(), FloatMode::Windows, plain);
+    let at = |x| Rect::from_origin_size(Offset::new(x, 50.), Size::new(300., 200.));
+    desk.dock.dock("c", DropZone::Float(at(900.))).unwrap();
+    desk.frame();
+    let first = desk.windows();
+    assert_eq!(first.len(), 1);
+    desk.dock.dock("c", DropZone::Float(at(1200.))).unwrap();
+    desk.frame();
+    let second = desk.windows();
+    assert_eq!(second.len(), 1);
+    assert_ne!(first, second);
+    assert_eq!(desk.dock.layout().floating()[0].rect, at(1200.));
+
+    let saved = desk.dock.layout().with_floating("d", at(100.));
+    desk.dock.set_layout(saved);
+    desk.frame();
+    assert!(desk.windows().contains(&second[0]), "it did not move");
+    assert_eq!(desk.windows().len(), 2);
+    desk.dock.reset();
+    desk.frame();
+    assert!(desk.windows().is_empty());
+}
