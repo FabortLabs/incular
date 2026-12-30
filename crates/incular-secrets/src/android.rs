@@ -12,10 +12,12 @@ use jni::{
     objects::{JByteArray, JClass, JObject, JString},
 };
 
-pub(crate) const CAPABILITIES: SecretCapabilities = SecretCapabilities {
-    store: Supported,
-    system_store: Supported,
-};
+pub(crate) fn capabilities() -> SecretCapabilities {
+    SecretCapabilities {
+        store: Supported,
+        system_store: Supported,
+    }
+}
 
 pub(crate) fn answer(request: SecretRequest) {
     if let Some(turn) = queue::push(request) {

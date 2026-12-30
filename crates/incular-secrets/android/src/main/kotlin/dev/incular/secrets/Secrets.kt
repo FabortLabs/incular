@@ -1,6 +1,8 @@
 package dev.incular.secrets
 
 import android.content.Context
+import android.os.Build
+import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -28,6 +30,7 @@ object Secrets {
     private const val CIPHER = "AES/GCM/NoPadding"
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
+    private const val RETRY_MILLIS = 200L
 
     /** Null too for a value whose key is gone. */
     @JvmStatic
@@ -87,12 +90,27 @@ object Secrets {
         return AtomicFile(File(directory(context, directory), digits))
     }
 
+    /** Null if there is none, or if it is lost: a new key then takes its place. */
     private fun existingKey(): SecretKey? = try {
-        KeyStore.getInstance(KEYSTORE).apply { load(null) }.getKey(KEY, null) as SecretKey?
+        loadKey()
     } catch (_: UnrecoverableKeyException) {
-        // Some systems lose keys in an update. A new one takes its place.
-        null
+        // Some systems lose keys in an update, but a busy Keystore says the same.
+        Thread.sleep(RETRY_MILLIS)
+        try {
+            loadKey()
+        } catch (error: UnrecoverableKeyException) {
+            if (isPassing(error)) throw error
+            null
+        }
     }
+
+    private fun loadKey(): SecretKey? =
+        KeyStore.getInstance(KEYSTORE).apply { load(null) }.getKey(KEY, null) as SecretKey?
+
+    /** Whether the Keystore expects to have the key again later. Only Android 13 and later tell. */
+    private fun isPassing(error: Throwable): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            generateSequence(error) { it.cause }.any { it is KeyStoreException && it.isTransientFailure }
 
     private fun newKey(): SecretKey =
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).run {

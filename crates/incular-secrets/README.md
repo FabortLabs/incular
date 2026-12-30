@@ -28,7 +28,7 @@ async fn keep_login(token: &str) -> Result<Option<String>, DeviceError> {
 | macOS | the user's login keychain | the system |
 | Windows | a file, through `CryptProtectData` | the user's account |
 | Linux | the default collection of the Secret Service | the keyring program |
-| Web | IndexedDB, AES-GCM | the browser, which uses it for any script of the page |
+| Web | IndexedDB, AES-GCM | the browser, which uses it for any script of the site |
 
 The Credential Manager of Windows takes only 2,560 bytes, too few for some
 tokens, so the Windows half writes files.

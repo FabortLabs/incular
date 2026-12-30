@@ -27,6 +27,8 @@ fn path(path: &str) -> OwnedObjectPath {
 #[derive(Default)]
 struct State {
     has_collection: bool,
+    /// Another keyring has the earlier value.
+    keeps_old: bool,
     is_locked: bool,
     /// The user closes the prompt.
     is_refused: bool,
@@ -139,7 +141,10 @@ impl Collection {
         let made = {
             let mut state = self.0.state();
             assert!(!state.is_locked);
-            state.items.retain(|(_, other, _)| *other != attributes);
+            let keeps_old = state.keeps_old;
+            state
+                .items
+                .retain(|(_, other, _)| keeps_old || *other != attributes);
             state.made += 1;
             let made = path(&format!("{COLLECTION}/{}", state.made));
             state.items.push((made.clone(), attributes, secret.2));
@@ -260,6 +265,40 @@ fn a_secret_stays_until_it_is_removed() {
         assert_eq!(keyring.get(&other, "token").await, Ok(None));
     });
     assert_eq!(fake.state().prompts, 0);
+}
+
+#[test]
+fn a_new_value_replaces_one_in_another_keyring() {
+    let fake = Fake::new();
+    let secrets = Secrets::open("com.example.app");
+    let other = Secrets::open_named("com.example.app", "other");
+    with_keyring(&fake, async |keyring| {
+        keyring.set(&other, "token", b"else").await.expect("saved");
+        keyring.set(&secrets, "token", b"old").await.expect("saved");
+        fake.state().keeps_old = true;
+        keyring.set(&secrets, "token", b"new").await.expect("saved");
+        assert_eq!(fake.state().items.len(), 2);
+        assert_eq!(
+            keyring.get(&secrets, "token").await,
+            Ok(Some(b"new".to_vec()))
+        );
+    });
+}
+
+#[test]
+fn a_keyring_that_does_not_start_is_unavailable() {
+    let name = |name: &str| {
+        let call = zbus::Message::method_call("/", "Get").expect("a call");
+        let call = call.build(&()).expect("a message");
+        let name = zbus::names::OwnedErrorName::try_from(name).expect("a name");
+        crate::system::bus_error(zbus::Error::MethodError(name, None, call))
+    };
+    for missing in ["ServiceUnknown", "TimedOut", "Spawn.ChildExited"] {
+        let error = name(&format!("org.freedesktop.DBus.Error.{missing}"));
+        assert_eq!(error, DeviceError::Unavailable, "{missing}");
+    }
+    let refused = name("org.freedesktop.DBus.Error.AccessDenied");
+    assert!(matches!(refused, DeviceError::Platform { .. }));
 }
 
 #[test]

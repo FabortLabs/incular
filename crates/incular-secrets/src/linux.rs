@@ -13,10 +13,12 @@ use zbus::{
     zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
 };
 
-pub(crate) const CAPABILITIES: SecretCapabilities = SecretCapabilities {
-    store: Supported,
-    system_store: Supported,
-};
+pub(crate) fn capabilities() -> SecretCapabilities {
+    SecretCapabilities {
+        store: Supported,
+        system_store: Supported,
+    }
+}
 
 /// What keyring programs take as the kind of the entry.
 const SCHEMA: &str = "dev.incular.Secrets";
@@ -227,13 +229,27 @@ impl Keyring {
             value.to_vec(),
             "application/octet-stream".to_owned(),
         );
-        let (_, prompt) = CollectionProxy::new(&self.connection, collection)
+        let (saved, prompt) = CollectionProxy::new(&self.connection, collection)
             .await
             .map_err(bus_error)?
             .create_item(properties, &secret, true)
             .await
             .map_err(bus_error)?;
-        self.ask_user(prompt).await.map(drop)
+        let asked = self.ask_user(prompt).await?;
+        let saved = asked
+            .and_then(|item| OwnedObjectPath::try_from(item).ok())
+            .unwrap_or(saved);
+        // An earlier value stays in another keyring if the user has chosen a
+        // new default since. A locked one is left, to ask for no password.
+        let (items, _) = self
+            .service
+            .search_items(&attributes(store, Some(key)))
+            .await
+            .map_err(bus_error)?;
+        for item in items.into_iter().filter(|item| *item != saved) {
+            self.delete_item(item).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn delete(
@@ -242,15 +258,19 @@ impl Keyring {
         key: Option<&str>,
     ) -> Result<(), DeviceError> {
         for item in self.items(store, key).await? {
-            let prompt = ItemProxy::new(&self.connection, item)
-                .await
-                .map_err(bus_error)?
-                .delete()
-                .await
-                .map_err(bus_error)?;
-            self.ask_user(prompt).await?;
+            self.delete_item(item).await?;
         }
         Ok(())
+    }
+
+    async fn delete_item(&self, item: OwnedObjectPath) -> Result<(), DeviceError> {
+        let prompt = ItemProxy::new(&self.connection, item)
+            .await
+            .map_err(bus_error)?
+            .delete()
+            .await
+            .map_err(bus_error)?;
+        self.ask_user(prompt).await.map(drop)
     }
 
     /// Where the user's programs keep their secrets. The user makes one if
@@ -324,20 +344,27 @@ impl Keyring {
     }
 }
 
-fn bus_error(error: zbus::Error) -> DeviceError {
+pub(crate) fn bus_error(error: zbus::Error) -> DeviceError {
     match error {
         zbus::Error::MethodError(name, message, _) => match name.as_str() {
-            // No program offers the service, or the user left it locked.
+            // No program offers the service or it does not start, or the user
+            // left it locked.
             "org.freedesktop.DBus.Error.ServiceUnknown"
             | "org.freedesktop.DBus.Error.NameHasNoOwner"
             | "org.freedesktop.DBus.Error.NoReply"
+            | "org.freedesktop.DBus.Error.TimedOut"
+            | "org.freedesktop.DBus.Error.Disconnected"
             | "org.freedesktop.Secret.Error.IsLocked" => DeviceError::Unavailable,
+            name if name.starts_with("org.freedesktop.DBus.Error.Spawn.") => {
+                DeviceError::Unavailable
+            }
             name => platform_error(0, format!("{name}: {}", message.unwrap_or_default())),
         },
         // There is no session bus, as in some containers.
-        zbus::Error::Connection(..) | zbus::Error::InputOutput(_) | zbus::Error::Address(_) => {
-            DeviceError::Unavailable
-        }
+        zbus::Error::Connection(..)
+        | zbus::Error::Handshake(_)
+        | zbus::Error::InputOutput(_)
+        | zbus::Error::Address(_) => DeviceError::Unavailable,
         error => platform_error(0, error.to_string()),
     }
 }

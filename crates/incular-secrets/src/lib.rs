@@ -18,7 +18,7 @@
 //! ```
 //!
 //! Browsers have no such store. There the values are encrypted with a key that
-//! no script can read, but every script of the page can still ask for the
+//! no script can read, but every script of the site can still ask for the
 //! values. See [`SecretCapabilities::system_store`].
 //!
 //! The functions need no context and may be called from any thread. Calls are
@@ -71,10 +71,10 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SecretCapabilities {
-    /// [`Secrets`] works.
+    /// [`Secrets`] works. Not so in a page without HTTPS.
     pub store: CapabilitySupport,
     /// The system itself holds the values or their key. Not so in browsers:
-    /// whoever can run a script in the page, or use the browser as this user,
+    /// whoever can run a script in any page of the site, or use the browser as this user,
     /// can read the values.
     pub system_store: CapabilitySupport,
 }
@@ -82,8 +82,8 @@ pub struct SecretCapabilities {
 /// What this platform can do. Linux may still answer
 /// [`DeviceError::Unavailable`] when no keyring service runs.
 #[must_use]
-pub const fn capabilities() -> SecretCapabilities {
-    system::CAPABILITIES
+pub fn capabilities() -> SecretCapabilities {
+    system::capabilities()
 }
 
 /// The longest name of a secret and of a store, in bytes.

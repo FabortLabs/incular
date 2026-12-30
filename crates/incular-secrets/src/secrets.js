@@ -44,6 +44,8 @@ export async function get(name, key) {
 }
 
 export async function set(name, key, value) {
+  // A view of the app's memory, which may move while this waits.
+  value = value.slice();
   const fresh = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
     "encrypt",
     "decrypt",

@@ -2,18 +2,17 @@
 //! keychain for pages.
 
 use crate::{SecretCapabilities, SecretRequest, Secrets, platform_error, queue};
-use incular_platform::{
-    CapabilitySupport::{Supported, Unsupported},
-    device::DeviceError,
-};
+use incular_platform::{CapabilitySupport, device::DeviceError};
 use js_sys::Uint8Array;
 use wasm_bindgen::{JsCast as _, JsValue, prelude::wasm_bindgen};
 use wasm_bindgen_futures::spawn_local;
 
-pub(crate) const CAPABILITIES: SecretCapabilities = SecretCapabilities {
-    store: Supported,
-    system_store: Unsupported,
-};
+pub(crate) fn capabilities() -> SecretCapabilities {
+    SecretCapabilities {
+        store: CapabilitySupport::from_supported(is_available()),
+        system_store: CapabilitySupport::Unsupported,
+    }
+}
 
 #[wasm_bindgen(module = "/src/secrets.js")]
 extern "C" {

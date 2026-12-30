@@ -8,8 +8,8 @@ use incular_platform::{
     device::{DeviceError, spawn_blocking},
 };
 use std::{
-    fs,
-    io::{self, ErrorKind},
+    fs::{self, File},
+    io::{self, ErrorKind, Write as _},
     path::PathBuf,
 };
 use windows::{
@@ -22,10 +22,12 @@ use windows::{
     core::PCWSTR,
 };
 
-pub(crate) const CAPABILITIES: SecretCapabilities = SecretCapabilities {
-    store: Supported,
-    system_store: Supported,
-};
+pub(crate) fn capabilities() -> SecretCapabilities {
+    SecretCapabilities {
+        store: Supported,
+        system_store: Supported,
+    }
+}
 
 pub(crate) fn answer(request: SecretRequest) {
     if let Some(turn) = queue::push(request) {
@@ -39,14 +41,17 @@ pub(crate) fn answer(request: SecretRequest) {
 
 fn directory(store: &Secrets) -> Result<PathBuf, DeviceError> {
     application_data_local_directory(store.id())
-        .map(|data| data.join("secrets").join(store.name()))
+        .map(|data| data.join("secrets").join(file_name(store.name())))
         .ok_or(DeviceError::Unavailable)
 }
 
 /// In hexadecimal digits, because Windows ignores case and refuses some names.
+fn file_name(name: &str) -> String {
+    name.bytes().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn file(store: &Secrets, key: &str) -> Result<PathBuf, DeviceError> {
-    let name: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
-    Ok(directory(store)?.join(name))
+    Ok(directory(store)?.join(file_name(key)))
 }
 
 pub(crate) fn get(store: &Secrets, key: &str) -> Result<Option<Vec<u8>>, DeviceError> {
@@ -70,9 +75,14 @@ pub(crate) fn set(store: &Secrets, key: &str, value: &[u8]) -> Result<(), Device
     let encrypted = encrypt(value).map_err(|error| windows_error(&error))?;
     let file = file(store, key)?;
     fs::create_dir_all(directory(store)?).map_err(file_error)?;
-    // The old value stays until the new one is complete.
+    // The old value stays until the new one is on the disk.
     let new = file.with_extension("new");
-    fs::write(&new, encrypted).map_err(file_error)?;
+    File::create(&new)
+        .and_then(|mut file| {
+            file.write_all(&encrypted)?;
+            file.sync_all()
+        })
+        .map_err(file_error)?;
     fs::rename(new, file).map_err(file_error)
 }
 

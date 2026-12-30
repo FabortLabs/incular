@@ -12,10 +12,12 @@ use security_framework::{
     passwords::{PasswordOptions, delete_generic_password, generic_password},
 };
 
-pub(crate) const CAPABILITIES: SecretCapabilities = SecretCapabilities {
-    store: Supported,
-    system_store: Supported,
-};
+pub(crate) fn capabilities() -> SecretCapabilities {
+    SecretCapabilities {
+        store: Supported,
+        system_store: Supported,
+    }
+}
 
 const USER_CANCELED: i32 = -128;
 const NOT_AVAILABLE: i32 = -25291;
