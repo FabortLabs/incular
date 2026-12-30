@@ -138,7 +138,10 @@ fn powershell(script: &str) -> io::Result<Command> {
     let script: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut command = Command::new(program);
     command
-        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
+        .args(["-NoProfile", "-NonInteractive"])
+        // By default Windows runs no scripts, not even those in the module that
+        // installs packages. This holds for the one process.
+        .args(["-ExecutionPolicy", "Bypass", "-EncodedCommand"])
         .arg(BASE64.encode(script))
         .env("INCULAR_PROCESS", std::process::id().to_string())
         .env("INCULAR_PATIENCE", PATIENCE.as_millis().to_string())
