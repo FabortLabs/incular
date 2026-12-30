@@ -7,8 +7,7 @@
 //! screen, and a [`VideoView`] is the widget that draws it, the right way up.
 //!
 //! ```
-//! use incular_platform::PhysicalSize;
-//! use incular_video::{RgbLayout, VideoFrame, VideoTexture, VideoView};
+//! use incular_video::{PhysicalSize, RgbLayout, VideoFrame, VideoTexture, VideoView};
 //!
 //! let screen = VideoTexture::new();
 //! let view = VideoView::new(&screen);
@@ -26,6 +25,7 @@ mod texture;
 mod view;
 
 pub use frame::{Rotation, VideoFrame};
+pub use incular_platform::PhysicalSize;
 pub use incular_wgpu::{RgbLayout, YuvColor, YuvLayout, YuvMatrix, YuvRange};
 #[cfg(target_os = "android")]
 pub use native::FrameReader;

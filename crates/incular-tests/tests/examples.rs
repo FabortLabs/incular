@@ -9,6 +9,8 @@ mod async_runtime;
 mod audio;
 #[path = "../../../examples/base_ui_controls/tests/example_tests.rs"]
 mod base_ui_controls;
+#[path = "../../../examples/camera/tests/example_tests.rs"]
+mod camera;
 #[path = "../../../examples/canvas_layers/tests/example_tests.rs"]
 mod canvas_layers;
 #[path = "../../../examples/color_effects/tests/example_tests.rs"]

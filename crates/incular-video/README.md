@@ -13,8 +13,7 @@ common, and the widget that shows them. Applications reach it as
   repaints it without a build or layout.
 
 ```rust
-use incular_platform::PhysicalSize;
-use incular_video::{RgbLayout, VideoFrame, VideoTexture, VideoView};
+use incular_video::{PhysicalSize, RgbLayout, VideoFrame, VideoTexture, VideoView};
 
 let screen = VideoTexture::new();
 let view = VideoView::new(&screen); // put it into the tree

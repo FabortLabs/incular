@@ -2,7 +2,7 @@
 //! each open camera waits for its frames. The renderer reads them where the
 //! driver wrote them, and MJPEG is decoded first.
 
-mod mjpeg;
+pub(crate) mod mjpeg;
 mod v4l2;
 
 use crate::{
@@ -164,9 +164,8 @@ fn open(options: &CameraOptions) -> Result<Camera, DeviceError> {
         message: format!("{} has no format that Incular reads", info.name()),
     })?;
     let (code, pixels) = mode.format;
-    let format = device
-        .set_format(code, (mode.size.width, mode.size.height))
-        .map_err(failed)?;
+    let format = retry(|| device.set_format(code, (mode.size.width, mode.size.height)));
+    let format = format.map_err(failed)?;
     if format.format != code {
         return Err(DeviceError::Busy);
     }
@@ -209,6 +208,20 @@ fn open(options: &CameraOptions) -> Result<Camera, DeviceError> {
         }),
     };
     Ok(Camera::new(opened, output))
+}
+
+/// Waits a moment for whoever has the camera, who may be the app itself: one
+/// that it just let go of takes a frame or two to end.
+fn retry<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..20 {
+        match attempt() {
+            Err(error) if error.raw_os_error() == Some(libc::EBUSY) => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+    attempt()
 }
 
 /// The device and its buffers, for as long as a frame lies in one.

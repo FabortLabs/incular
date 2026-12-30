@@ -107,8 +107,8 @@ impl CameraOptions {
     /// How large the frames of the preview should be: 1280 by 720 by default,
     /// the longer side first. The camera takes the closest it has.
     #[must_use]
-    pub const fn size(mut self, size: PhysicalSize) -> Self {
-        self.size = size;
+    pub const fn size(mut self, width: u32, height: u32) -> Self {
+        self.size = PhysicalSize::new(width, height);
         self
     }
 

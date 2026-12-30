@@ -2397,6 +2397,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-camera-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-canvas-layers-example"
 version = "0.1.6"
 dependencies = [
@@ -3176,6 +3183,7 @@ dependencies = [
  "incular-android",
  "incular-animation",
  "incular-assets",
+ "incular-camera",
  "incular-config",
  "incular-controls",
  "incular-core",

@@ -17,8 +17,7 @@ use std::{
 ///
 /// ```
 /// use incular_camera::{self as camera, TestCamera};
-/// use incular_platform::PhysicalSize;
-/// use incular_video::{RgbLayout, VideoFrame};
+/// use incular_video::{PhysicalSize, RgbLayout, VideoFrame};
 ///
 /// # async fn test() -> Result<(), incular_platform::device::DeviceError> {
 /// let test = TestCamera::new();

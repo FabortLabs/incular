@@ -283,6 +283,7 @@
         "incular-android",
         "incular-animation",
         "incular-assets",
+        "incular-camera",
         "incular-config",
         "incular-controls",
         "incular-core",
@@ -360,6 +361,20 @@
       ],
       "path": "crates/incular-assets",
       "evidence": "crates/incular-assets/README.md"
+    },
+    {
+      "name": "incular-camera",
+      "default_api_class": "application",
+      "owner": "The device's cameras: preview, photos and frames.",
+      "support": "Android 8+, iOS 16+, macOS, Windows, Linux (V4L2) and browsers (`getUserMedia`). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-ios",
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-camera",
+      "evidence": "crates/incular-camera/README.md"
     },
     {
       "name": "incular-config",

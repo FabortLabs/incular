@@ -129,6 +129,10 @@ jobs:
       # which skip that part without it.
       - name: Let tests make dma-bufs
         run: sudo modprobe udmabuf && sudo chmod a+rw /dev/udmabuf || echo "no udmabuf driver"
+      # A webcam that the kernel makes up, for the camera's test, which skips
+      # without one.
+      - name: Let tests film
+        run: sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vivid && sudo chmod a+rw /dev/video* || echo "no camera driver"
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
