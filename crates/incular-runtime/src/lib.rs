@@ -53,8 +53,10 @@ mod semantics_inspection;
 mod semantics_publication;
 mod service_extensions;
 mod simulation;
+mod store;
 mod system_assets;
 mod ui_cache;
+pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
 pub use ui_cache::UiCacheUsage;
 mod tasks;
@@ -217,8 +219,8 @@ pub use window_state::{ApplicationDiagnostics, WindowDiagnostics};
 // Compatibility imports for the existing implementation submodules. These
 // remain private to the facade while preserving their original super:: paths.
 pub(crate) use environment::{
-    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, ReactiveNode, ReactiveNodeId,
-    ReactiveQueue, ReactiveRootId, TrackedDependency,
+    BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, OwnerElements, ReactiveNode,
+    ReactiveNodeId, ReactiveQueue, ReactiveRootId, TrackedDependency,
 };
 
 /// Process-wide scheduler/reactivity counters. Relaxed atomics on the UI

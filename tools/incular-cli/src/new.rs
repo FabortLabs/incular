@@ -81,6 +81,7 @@ impl NewApp {
             ("Cargo.toml", self.cargo_toml()?),
             (config::FILE_NAME, self.incular_toml()),
             ("src/main.rs", MAIN_RS.to_owned()),
+            (AGENTS_FILE, AGENTS_MD.to_owned()),
             (".gitignore", "/target\n".to_owned()),
         ])
     }
@@ -269,7 +270,7 @@ pub fn create(args: &NewArgs) -> Result<()> {
 /// Makes `args.path` an app. With a `Cargo.toml` there, only an
 /// `Incular.toml` is added and the manifest is left as it is; what it
 /// still needs is printed. Without one, the counter app is created around
-/// any `src/main.rs` and `.gitignore` already there.
+/// any `src/main.rs`, `AGENTS.md` and `.gitignore` already there.
 pub fn init(args: &InitArgs) -> Result<()> {
     let dir = &args.path;
     if dir.join(config::FILE_NAME).exists() {
@@ -321,7 +322,7 @@ pub fn init(args: &InitArgs) -> Result<()> {
     for (path, contents) in app.files()? {
         let file = dir.join(path);
         match path {
-            "src/main.rs" if file.exists() => kept.push(path),
+            "src/main.rs" | AGENTS_FILE if file.exists() => kept.push(path),
             ".gitignore" if file.exists() => {
                 let text = std::fs::read_to_string(&file)
                     .with_context(|| format!("cannot read {}", file.display()))?;
@@ -470,6 +471,12 @@ impl ExistingPackage {
         lines
     }
 }
+
+/// What coding agents read before they work on the app.
+const AGENTS_FILE: &str = "AGENTS.md";
+/// Agents load it into every session, so keep it short. The facade's
+/// `agents_guide` test runs its Rust example.
+const AGENTS_MD: &str = include_str!("templates/AGENTS.md");
 
 const MAIN_RS: &str = r#"use incular::controls_prelude::PrimaryButton;
 use incular::prelude::*;
