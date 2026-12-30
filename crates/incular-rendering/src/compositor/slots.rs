@@ -811,7 +811,7 @@ impl LayerTree {
     /// described by the published scene. A slot animation the scene cannot
     /// carry, or that ended, is dropped: the slot shows its end value.
     fn refresh_slot_entries(&mut self, changed: Option<usize>) -> bool {
-        let now = Instant::now();
+        let now = incular_core::time::now();
         let first = if let Some(index) = changed
             && self.slots.next_expiry.is_none_or(|end| end > now)
         {

@@ -67,8 +67,9 @@ pub use engine::{
     FontId, FontRunDebug, TextBackgroundRect, TextCaretPosition, TextClusterSpan, TextColorRun,
     TextDiagnostics, TextDocumentLayout, TextEngine, TextIntrinsicWidths, TextLayout,
     TextLayoutOptions, TextLine, TextMetrics, TextPlaceholder, TextPlaceholderBox, TextStrut,
-    register_app_font, register_application_font, register_application_font_as,
-    register_default_font, set_missing_characters_listener, take_missing_characters,
+    forget_missing_characters, register_app_font, register_application_font,
+    register_application_font_as, register_default_font, set_missing_characters_listener,
+    set_system_fonts_enabled, take_missing_characters,
 };
 mod geometry;
 pub use geometry::{TextGeometry, TextLineRef, TextLines};

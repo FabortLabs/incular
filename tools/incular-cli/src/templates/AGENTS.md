@@ -2,7 +2,7 @@
 
 An app built with [Incular](https://github.com/FabortLabs/incular), a retained
 Rust UI framework. Widgets and layout follow Flutter's names and rules; the
-code is plain Rust, with hardly a macro and no `StatefulWidget`.
+code is plain Rust, with hardly a macro (`widgets!`, `asset!`) and no `StatefulWidget`.
 
 ## Layout
 
@@ -18,10 +18,12 @@ code is plain Rust, with hardly a macro and no `StatefulWidget`.
 ## Commands
 
 ```sh
+cargo incular api                 # signatures for most screens: read this first
 cargo check                       # fastest feedback
-cargo test                        # headless UI tests, no window needed
+cargo incular test                # headless UI tests; lists the pictures that changed
+cargo incular test --update       # save new and changed pictures, then look at them
 cargo incular run                 # opens a window and blocks until it closes
-cargo incular run android --screenshot shot.png  # or ios: save a picture, then stop
+cargo incular run android --screenshot shot.png  # or ios, web: save a picture and log, then stop
 cargo incular search dialog       # look here before writing a component
 cargo incular view button         # its example and source
 cargo incular add button          # copy it into src/ui
@@ -30,59 +32,55 @@ cargo incular doctor              # what each platform still needs
 
 ## Patterns
 
-A component is a function that returns a `Widget`. State is a `Signal` made
-outside the build closure; reading it with `get()` subscribes the closest
-builder, so a `Builder` keeps a rebuild small.
+A component is a function that returns a `Widget`. State is a `Signal`:
+`local` keeps one with the widget, and shared state is made outside the build
+closure. `get()` subscribes the closest builder; `watch` rebuilds only itself.
 
 ```rust
-use incular::controls_prelude::PrimaryButton;
-use incular::prelude::*;
+use incular::material_prelude::*;
 
 fn counter(count: &Signal<u32>) -> Widget {
-    let (shown, clicked) = (count.clone(), count.clone());
-    let children: Vec<Widget> = vec![
-        Builder::new(move |_cx| Text::new(format!("Count: {}", shown.get())).into()).into(),
-        PrimaryButton::new("Add")
-            .on_click(move || clicked.update(|n| *n += 1))
-            .into(),
-    ];
-    Column::new(children).spacing(12.0).into()
+    Column::new(widgets![
+        count.watch(|n| Text::new(format!("Count: {n}"))),
+        FilledButton::new("Add").on_pressed(count.update_with(|n| *n += 1)),
+    ])
+    .spacing(12.0)
+    .into()
 }
 
 #[test]
 fn add_button_counts() {
+    use incular::testing::{TestApp, assert_matches_image};
+
     let count = Signal::new(0);
     let state = count.clone();
-    let mut app = Application::new(move |_cx| {
-        Directionality::new(TextDirection::Ltr, counter(&state)).into()
-    })
-    .unwrap();
-    // Simulated input waits for the app, so send it from another thread.
-    let simulation = app.simulation();
-    let click = std::thread::spawn(move || simulation.click("Add"));
-    while !click.is_finished() {
-        app.process_simulation_requests();
-    }
-    click.join().unwrap().unwrap();
+    let mut app = TestApp::new(move |_cx| counter(&state)).size(200.0, 100.0);
+    app.tap("Add");
     assert_eq!(count.get_untracked(), 1);
+    assert!(app.shows("Count: 1"));
+    // Compares with tests/pictures/counter.png, the same on every system.
+    assert_matches_image(&mut app, "counter");
 }
 ```
 
-- Derived values: `incular::reactive::Memo`. Async work: `incular::reactive::Action`,
+- Derived values: `incular::reactive::Memo`. Async work: `Action`,
   or `cx.spawn_into`. Never block the UI thread.
 - Long lists: `ListView::builder(count, |index| ...)`.
-- Material: wrap the root in `MaterialApp` from `incular::material_prelude`.
+- `widgets![a, "text", ..rows, ..option]` holds children of any type.
 
 ## Common mistakes
 
 - `MissingDirectionality`: the root needs a `Directionality` or a `MaterialApp`.
-- `UnboundedFlex`: no `Expanded` along the scroll axis of a scroll view.
+- Layout errors name the widget, its line and a `fix:`. Apply that first.
 - A `Signal` made inside a build starts over on every rebuild.
 - Write signals in callbacks, effects and actions, never while building.
-- Builders run many times: clone a signal before each `move` closure that uses it.
-- Children of different types need `.into()` and a `Vec<Widget>`.
-- `controls_prelude` and `material_prelude` share names such as `IconButton`:
-  glob-import only one.
+- `watch`, `set_to`, `update_with` and `setter` borrow the signal; any other
+  `move` closure needs its own clone.
+- `Builder` closures return a `Widget`: end them with `.into()`. Leave it out in
+  `widgets!`, `local` and `watch`; for branches of two types write
+  `Widget::from(..)`.
+- Import `material_prelude` or `controls_prelude`, not both. Each includes
+  `prelude`.
 
 ## Reference
 

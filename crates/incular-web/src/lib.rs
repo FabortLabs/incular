@@ -4,7 +4,7 @@
 //! event loop, input, renderer, accessibility and teardown paths here exactly
 //! as it does on native targets. This crate only binds windows to page
 //! canvases and reports page-level environment and lifecycle state. Native
-//! services a page cannot offer (file dialogs, global shortcuts, trays,
+//! services a page cannot offer (window-owned file dialogs, global shortcuts, trays,
 //! single-instance ownership, native popups) are reported unsupported by the
 //! shared host.
 //!
@@ -13,6 +13,10 @@
 
 #[cfg(target_arch = "wasm32")]
 mod announcements;
+#[cfg(target_arch = "wasm32")]
+mod background;
+#[cfg(target_arch = "wasm32")]
+mod base_path;
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
@@ -28,8 +32,14 @@ mod fonts;
 mod gpu_context;
 mod history;
 mod html_element_view;
+#[cfg(target_arch = "wasm32")]
+mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
+#[cfg(target_arch = "wasm32")]
+mod notifications;
+#[cfg(target_arch = "wasm32")]
+mod package_files;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
@@ -51,6 +61,11 @@ pub use html_element_view::register_view_factory;
 /// first browser render settles. The name is compatible with Flutter
 /// web loading-screen listeners; native hosts do not dispatch it.
 pub const FIRST_FRAME_EVENT: &str = "flutter-first-frame";
+
+/// DOM event dispatched on `window` when the application cannot start: its
+/// host refused to run, or its first window got no renderer. The reason is in
+/// the page's console. Loading screens show their message on it.
+pub const START_FAILED_EVENT: &str = "incular-start-failed";
 
 /// Where the first application window draws. Its `initial_logical_size`
 /// and size limits do not apply: the page decides how large it is, and the
@@ -86,6 +101,9 @@ pub fn run_application(application: incular_runtime::Application) -> Result<(), 
 /// Runs an application whose first window draws into `canvas`. Later
 /// windows keep their logical size in canvases floating over the page.
 ///
+/// In a service worker, which has no page, nothing is drawn: the browser
+/// started the application for its background tasks.
+///
 /// A page with the app's files names their directory:
 /// `<meta name="incular-assets" content="incular_assets/">`. The application
 /// then starts once its fonts and preloaded files have arrived, after this
@@ -96,29 +114,59 @@ pub fn run_application_in(
 ) -> Result<(), RunError> {
     #[cfg(target_arch = "wasm32")]
     {
-        let page_owned = matches!(canvas, CanvasTarget::Element(_));
-        let services = WebPlatformServices::new(resolve_canvas(canvas)?, page_owned);
-        let Some(directory) = files::directory() else {
-            register_default_font();
-            incular_desktop::run_application_with_services(application, services)?;
+        if background::is_in_worker() {
+            application.install_background_work();
+            incular_platform::device::install_ui_thread(|work| work());
+            permissions::install_in_worker();
+            notifications::install_in_worker();
+            background::install_in_worker();
             return Ok(());
-        };
-        wasm_bindgen_futures::spawn_local(async move {
-            files::load(directory).await;
-            if let Err(error) =
-                incular_desktop::run_application_with_services(application, services)
-            {
-                let message = format!("Incular could not start: {error}");
-                web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&message));
+        }
+        let page_owned = matches!(canvas, CanvasTarget::Element(_));
+        let started = resolve_canvas(canvas).and_then(|canvas| {
+            let services = WebPlatformServices::new(canvas, page_owned);
+            // An app inside someone else's page leaves its address alone.
+            if !page_owned {
+                incular_widgets::internal::connect_host_history(|| {
+                    std::rc::Rc::new(BrowserRouteInformationProvider::new())
+                });
             }
+            let run = move || {
+                Ok(incular_desktop::run_application_with_services(
+                    application,
+                    services,
+                )?)
+            };
+            let Some(directory) = package_files::directory() else {
+                register_default_font();
+                return run();
+            };
+            wasm_bindgen_futures::spawn_local(async move {
+                package_files::load(directory).await;
+                if let Err(error) = run() {
+                    report_failed_start(&error);
+                }
+            });
+            Ok(())
         });
-        Ok(())
+        if let Err(error) = &started {
+            report_failed_start(error);
+        }
+        started
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (application, canvas);
         Err(RunError::UnsupportedTarget)
     }
+}
+
+/// Says in the console and to the page why the app is not there. `main` usually
+/// returns the error, and nothing prints it in a page.
+#[cfg(target_arch = "wasm32")]
+fn report_failed_start(error: &RunError) {
+    incular_core::console_error!("Incular could not start: {error}");
+    dispatch_window_event(START_FAILED_EVENT);
 }
 
 /// Runs a standalone retained runtime in a canvas that fills the page.
@@ -161,6 +209,13 @@ fn floating_canvas_style(index: u32) -> String {
         "display:block;position:fixed;right:{offset}px;bottom:{offset}px;outline:none;\
          box-shadow:0 8px 32px rgba(0,0,0,0.45);"
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn dispatch_window_event(name: &str) {
+    if let (Some(window), Ok(event)) = (web_sys::window(), web_sys::Event::new(name)) {
+        let _ = window.dispatch_event(&event);
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -220,7 +275,7 @@ const DEFAULT_FONT_FAMILY: &str = if cfg!(feature = "default-font") {
 #[cfg(target_arch = "wasm32")]
 fn register_default_font() {
     #[cfg(feature = "default-font")]
-    incular_text::register_default_font(DEFAULT_FONT_FAMILY, include_bytes!("../fonts/Inter.ttc"));
+    incular_text::register_default_font(DEFAULT_FONT_FAMILY, incular_assets::INTER);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -246,6 +301,7 @@ impl WebPlatformServices {
         segmentation::install();
         text_input::install();
         clipboard::install();
+        files::install();
         Self {
             primary_canvas: canvas.clone(),
             page_canvas: canvas.clone().filter(|_| page_owned),
@@ -372,18 +428,20 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         let Some(browser) = web_sys::window() else {
             return;
         };
-        let event_target = browser.clone();
-        let ready = Closure::once(move || {
-            if let Ok(event) = web_sys::Event::new(FIRST_FRAME_EVENT) {
-                let _ = event_target.dispatch_event(&event);
-            }
-        });
+        let ready = Closure::once(|| dispatch_window_event(FIRST_FRAME_EVENT));
         if browser
             .request_animation_frame(ready.as_ref().unchecked_ref())
             .is_ok()
         {
             self.first_frame_event_queued.set(true);
             ready.forget();
+        }
+    }
+
+    fn window_failed(&self) {
+        // Later windows are the application's to report.
+        if !self.first_frame_event_queued.get() {
+            dispatch_window_event(START_FAILED_EVENT);
         }
     }
 
@@ -443,8 +501,24 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         media::install(dispatcher);
     }
 
+    fn install_clipboard(&self) {
+        clipboard::install_device_clipboard();
+    }
+
     fn install_permissions(&self) {
         permissions::install();
+    }
+
+    fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
+        links::install();
+    }
+
+    fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
+        notifications::install();
+    }
+
+    fn install_background(&self, _id: Option<&str>) {
+        background::install();
     }
 
     fn apply_text_input_command(

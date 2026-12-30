@@ -75,6 +75,7 @@ impl SemanticsAnnouncementHost {
 }
 
 impl From<SemanticsAnnouncementHost> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SemanticsAnnouncementHost) -> Self {
         Widget::environment_scope(value.bindings, value.child)
     }

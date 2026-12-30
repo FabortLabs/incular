@@ -349,7 +349,7 @@ mod page {
                 _ => format!("{NOTO_CDN}{}", font.cdn_path),
             };
             wasm_bindgen_futures::spawn_local(async move {
-                match crate::files::fetch(&url).await {
+                match crate::package_files::fetch(&url).await {
                     Ok(bytes) => {
                         incular_text::register_application_font(bytes.to_vec());
                         crate::wake_host();

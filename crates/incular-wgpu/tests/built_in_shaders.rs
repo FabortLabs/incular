@@ -81,7 +81,7 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
         }
         count += 1;
     }
-    assert_eq!(count, 21, "all renderer and bootstrap shaders are covered");
+    assert_eq!(count, 22, "all renderer and bootstrap shaders are covered");
     #[cfg(not(incular_d3d11))]
     {
         use built_in_shaders::{IMAGE_FIXED, IMAGE_INDEXED, INDIRECT_GLYPHS, TILE_RASTER};

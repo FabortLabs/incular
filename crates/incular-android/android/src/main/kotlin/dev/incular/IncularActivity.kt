@@ -3,7 +3,6 @@ package dev.incular
 import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -80,7 +79,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        System.loadLibrary(libraryName())
+        System.loadLibrary(IncularNative.libraryName(this, componentName))
         surfaceView = IncularInputView(this)
         systemBars = SystemBars(this, surfaceView)
         textServices = TextServices(this)
@@ -109,6 +108,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             finish()
             return
         }
+        if (savedInstanceState == null) sendIntent(intent)
         surfaceView.viewTreeObserver.addOnPreDrawListener(firstDraw)
         sendSettings(resources.configuration)
         settings.observe()
@@ -117,8 +117,20 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         // Asking the package manager takes a while; nothing needs it before the first frame.
         Looper.myQueue().addIdleHandler {
             if (isShown) textServices.sendProcessTextActions()
+            Notifications.restore(applicationContext)
             false
         }
+    }
+
+    /** Android repeats the intent when it restores the activity or opens it from the recent apps. */
+    private fun sendIntent(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) IncularNative.nativeIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (started) sendIntent(intent)
     }
 
     internal fun firstFrameShown() {
@@ -156,13 +168,15 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     @Deprecated("Android's own result API needs no library")
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!textServices.onActivityResult(requestCode, resultCode, data)) {
+        if (!textServices.onActivityResult(requestCode, resultCode, data) &&
+            !ActivityResults.onResult(requestCode, resultCode, data)
+        ) {
             super.onActivityResult(requestCode, resultCode, data)
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (!Permissions.onResult(requestCode)) {
+        if (!Permissions.onResult(this, requestCode, grantResults)) {
             super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         }
     }
@@ -246,15 +260,11 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             IncularNative.activity = null
         }
         Permissions.detach(this)
+        ActivityResults.detach(this)
         started = false
         setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null
         super.onDestroy()
-    }
-
-    private fun libraryName(): String {
-        val info = packageManager.getActivityInfo(componentName, PackageManager.GET_META_DATA)
-        return info.metaData?.getString("dev.incular.lib_name") ?: "incular_app"
     }
 
     private val density: Float get() = resources.displayMetrics.density
@@ -461,6 +471,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (isShown) IncularNative.nativeWindowFocus(hasFocus)
+        if (hasFocus) SystemClipboard.check(applicationContext)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

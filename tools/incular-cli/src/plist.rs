@@ -1,10 +1,10 @@
 //! Property lists: the `Info.plist` and entitlements of iOS and macOS apps.
 
 use crate::{
-    config::{AppConfig, PlistValue},
+    config::{AppConfig, NetworkConfig, PlistValue},
     process,
 };
-use std::fmt::Write as _;
+use std::{fmt::Write as _, net::Ipv4Addr};
 
 /// Keys and their values as XML elements.
 pub type Entries = Vec<(&'static str, String)>;
@@ -66,7 +66,7 @@ pub fn write_value(xml: &mut String, value: &PlistValue) {
 }
 
 /// The keys iOS and macOS share: the app's identity, and what
-/// `[permissions]` and `[links]` declare.
+/// `[permissions]`, `[network]` and `[links]` declare.
 #[must_use]
 pub fn shared_entries(config: &AppConfig, executable: &str) -> Entries {
     let mut entries = vec![
@@ -86,6 +86,8 @@ pub fn shared_entries(config: &AppConfig, executable: &str) -> Entries {
     {
         entries.push(("NSBonjourServices", strings(&network.services)));
     }
+    let security = transport_security(&config.network);
+    entries.extend(security.map(|xml| ("NSAppTransportSecurity", xml)));
     if !config.links.schemes.is_empty() {
         entries.push((
             "CFBundleURLTypes",
@@ -98,4 +100,39 @@ pub fn shared_entries(config: &AppConfig, executable: &str) -> Entries {
         ));
     }
     entries
+}
+
+/// App Transport Security's exceptions for `[network]`, if it asks for any.
+fn transport_security(network: &NetworkConfig) -> Option<String> {
+    if network.cleartext {
+        return Some("<dict><key>NSAllowsArbitraryLoads</key><true/></dict>".to_owned());
+    }
+    if network.cleartext_domains.is_empty() {
+        return None;
+    }
+    // Apple matches exceptions by name only. Hosts on the local network, which
+    // are what an address usually is, have a switch of their own.
+    let (addresses, names): (Vec<_>, Vec<_>) = network
+        .cleartext_domains
+        .iter()
+        .partition(|domain| domain.parse::<Ipv4Addr>().is_ok());
+    let mut xml = String::from("<dict>");
+    if !addresses.is_empty() {
+        xml.push_str("<key>NSAllowsLocalNetworking</key><true/>");
+    }
+    if !names.is_empty() {
+        xml.push_str("<key>NSExceptionDomains</key><dict>");
+        for name in names {
+            // Writing to a `String` can't fail.
+            let _ = write!(
+                xml,
+                "<key>{}</key><dict><key>NSIncludesSubdomains</key><true/>\
+                 <key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>",
+                process::xml_escape(name)
+            );
+        }
+        xml.push_str("</dict>");
+    }
+    xml.push_str("</dict>");
+    Some(xml)
 }

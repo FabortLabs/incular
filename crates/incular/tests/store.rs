@@ -250,3 +250,50 @@ fn a_missing_store_names_its_type_and_the_fix() {
     assert!(message.contains("Cart"), "{message}");
     assert!(message.contains("store.provide(child)"), "{message}");
 }
+
+macro_rules! state {
+    ($name:ident { $($body:tt)* }) => {
+        #[derive(Store, Clone, Debug, Default, PartialEq)]
+        struct $name { $($body)* }
+    };
+}
+
+state!(FromMacro { count: u32 });
+
+#[test]
+fn a_struct_from_a_macro_can_be_a_store() {
+    let state = Store::<FromMacro>::default();
+    assert!(state.set(FromMacro { count: 2 }));
+    assert_eq!(state.get().count, 2);
+}
+
+#[derive(Store, Clone, Debug, Default, PartialEq)]
+struct Node {
+    children: Vec<Self>,
+}
+
+#[test]
+fn a_field_can_name_its_struct_as_self() {
+    let root = Store::<Node>::default();
+    root.children.set(vec![Node::default()]);
+    assert_eq!(root.get().children, [Node::default()]);
+}
+
+#[derive(Store)]
+struct Carts {
+    open: Vec<Store<Cart>>,
+}
+
+#[test]
+fn a_store_can_be_a_field_and_equals_its_clones_only() {
+    let (first, second) = (Store::<Cart>::default(), Store::<Cart>::default());
+    assert_eq!(first, first.clone());
+    assert_ne!(first, second);
+
+    let carts = Store::new(Carts {
+        open: vec![first.clone()],
+    });
+    first.items.set(vec![1]);
+    assert!(!carts.open.set(vec![first.clone()]), "the same store");
+    assert!(carts.open.set(vec![first, second]));
+}

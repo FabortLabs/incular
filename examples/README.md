@@ -10,13 +10,14 @@ Every example is its own app, made the way `cargo incular init` makes one: a
 package named `incular-<example>-example` with an `Incular.toml` beside its
 `Cargo.toml`, and a binary named after the example. The directory also holds
 `main.rs`, a `tests/simulations.rs` scenario and a `tests/example_tests.rs`
-contract test. Run one with Cargo, or with `cargo incular` to reach phones and
-simulators too:
+contract test. Run one with Cargo, or with `cargo incular` to reach phones,
+simulators and the browser too:
 
 ```text
 cargo run -p incular-counter-example
 cargo incular run android -p incular-counter-example
 cd examples/counter && cargo incular run ios
+cargo incular run web -p incular-counter-example
 ```
 
 `hot_reload` is the example for live patching. Run it with `cargo incular
@@ -37,7 +38,7 @@ with `#[path = "../ui/mod.rs"] mod ui;`. Copy `ui/` along with an example to
 start your own app from it. `widget_basics`, `flutter_widgets_gallery`,
 `workbench` and `core_defaults` also build without Material and take the same
 look from [`ui/plain.rs`](ui/plain.rs). `studio`, `issue_tracker`, `controls_gallery`,
-`counter`, `hot_reload` and `snake` bring their own colors. None of this
+`data_grid`, `counter`, `hot_reload` and `snake` bring their own colors. None of this
 changes framework defaults.
 
 The examples follow the system's light or dark mode. Set
@@ -70,11 +71,26 @@ The newer visual integration galleries are:
 
 - `canvas_layers` — direct `Canvas` commands, clips, transforms, generated
   images, paths, gradients, and a retained `CustomPaint` boundary.
-- `external_texture` — a wgpu render pass on the renderer's own device, shown
-  by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
-  Windows renderer uses wgpu.
+- `data_grid` — a hundred thousand orders in a `DataGrid`, with sorting,
+  resizing, a frozen column, range selection and editing in place.
+- `external_texture` — a wgpu render pass on the renderer's own device, and YUV
+  frames from CPU memory, shown by `Texture` widgets that can be frozen. It
+  turns on `dx12`, so that the Windows renderer uses wgpu.
+- `camera` — the device's camera on every system: preview, photos, zoom and the
+  light. It asks for the camera when it is turned on.
+- `codec` — a drawn film and a tone through every codec of the system and back,
+  with what came of it. It needs no permission.
+- `screen_capture` — a live view of what the user chooses to capture, screenshots,
+  and a button for each display where the app may name one.
+- `updater` — looks for a new version, shows the download, restarts into it
+  and can go back. Only an installed package has something to update.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
+- `background` — a task that runs every 15 minutes, on phones also after the app
+  has closed, and an upload that goes on when the user turns to another app.
+- `notifications` — a tea timer whose notification comes now or in ten seconds,
+  with a button, on every system. Run it with `cargo incular run`: macOS shows
+  notifications only of an app bundle.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.
@@ -85,6 +101,8 @@ The newer visual integration galleries are:
 
 Additional visual subsystem exercises:
 
+- `dock`: a small editor whose panes dock. Drag tabs to reorder, split and
+  tear off into windows, and save and restore the layout as text.
 - `gesture_gallery`: retained tap/pan input with touchscreen multi-pointer
   scale feedback.
 - `interaction_complete`: nested horizontal/vertical gesture-arena claims,
@@ -106,11 +124,16 @@ Additional visual feature demos:
   and constraint-driven LayoutBuilder output.
 - `cargo run -p incular-slivers-example` — a pinned `SliverAppBar`, a
   second persistent header, and lazy sliver grid content.
+- `cargo run -p incular-tree-view-example` — two trees that exchange files by
+  dragging or with Alt and the arrow keys, a folder that loads when it opens,
+  and 100,000 rows.
 - `cargo run -p incular-scrolling-complete-example` — nested wheel boundary
   transfer, variable-height lazy rows, and the composable scroll-policy API.
 - `cargo run -p incular-async-runtime-example` — Tokio timers,
   component-scoped cancellation, Tokio `spawn_blocking`, UI-thread signal
   completion, and direct Tokio-handle access without networking.
+- `cargo run -p incular-forms-example` — a sign-up form derived from a
+  struct, with a check that asks a server and focus on the first error.
 - `cargo run -p incular-reactive-example` — no-`cx` `Memo`, owner-mounted
   `Effect`, and explicitly dispatched `Action` primitives.
 - `cargo run -p incular-environment-example` — typed logical viewport/DPI,
@@ -123,6 +146,11 @@ Additional visual feature demos:
 - `cargo run -p incular-multi-window-example` — one application with
   independently retained native windows sharing a Signal, Tokio runtime, and
   GPU device; the inspector shows its own logical metrics and DPI.
+- `cargo run -p incular-routes-example` — an enum of routes with checked paths,
+  an `AppRouter` for their pages, a side bar that follows it, and a page for
+  broken links. In a browser the route is in the address.
+- `cargo run -p incular-secrets-example` — a login token in the system's own
+  store for secrets, there again after a restart, and a check of that store.
 - `cargo run -p incular-restoration-example` — opt-in, versioned session
   restoration for a counter, editor selection, scroll position, navigator
   stack, and a stable auxiliary inspector window. It prints the development

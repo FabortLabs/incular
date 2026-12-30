@@ -420,7 +420,7 @@ def main() -> int:
             if args.platform == "android":
                 command += ["--abi", args.abi]
             if not args.build_only:
-                command += ["--screenshot", str(screenshot), "--wait", str(args.wait)]
+                command += ["--screenshot", str(screenshot), "--wait", f"{args.wait:g}"]
         started = time.monotonic()
         # A cold emulator sometimes captures before the first frame lands,
         # so a blank screenshot gets one more launch.
