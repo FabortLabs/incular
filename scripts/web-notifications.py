@@ -33,6 +33,8 @@ FIND = """
 })()
 """
 
+WEBGL = 'Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined });'
+
 SHOWN = """
 registration.getNotifications().then(all => all.map(({ title, body, tag, actions }) =>
   ({ title, body, tag, actions: actions.map(({ action }) => action) })))
@@ -66,6 +68,9 @@ class Page:
         self.target = chrome.call("Target.createTarget", {"url": "about:blank"})["targetId"]
         self.session = attach(chrome, self.target)
         chrome.call("Runtime.enable", session=self.session)
+        chrome.call("Page.enable", session=self.session)
+        # Like web-smoke.py on CI: the runners' software WebGPU fails.
+        chrome.call("Page.addScriptToEvaluateOnNewDocument", {"source": WEBGL}, session=self.session)
         chrome.call("Page.navigate", {"url": url}, session=self.session)
 
     def find(self, text):
@@ -75,8 +80,11 @@ class Page:
     def describe(self):
         print("The page says:", evaluate(self.chrome, self.session, "document.body.innerText"))
         for event in self.chrome.events:
-            if event.get("method") in ("Runtime.consoleAPICalled", "Runtime.exceptionThrown"):
-                print(json.dumps(event["params"])[:2000])
+            params = event.get("params", {})
+            if event.get("method") == "Runtime.consoleAPICalled":
+                print("Console:", *[part.get("value", part.get("description")) for part in params["args"]])
+            elif event.get("method") == "Runtime.exceptionThrown":
+                print("Exception:", json.dumps(params["exceptionDetails"])[:1000])
 
     def click(self, text):
         place = {**self.find(text), "button": "left", "clickCount": 1}
@@ -125,6 +133,20 @@ def main():
         page.click("Show")
         background = worker(chrome)
         shown = lambda: evaluate(chrome, background, SHOWN)
+        time.sleep(4)
+        print("TRIAL worker", evaluate(chrome, background, """(async () => {
+          const before = (await registration.getNotifications()).length;
+          let error = null;
+          try { await registration.showNotification("x", { tag: "x" }); } catch (e) { error = String(e); }
+          const after = (await registration.getNotifications()).length;
+          return JSON.stringify([before, error, after, Notification.permission, registration.scope, registration.active?.state]);
+        })()"""))
+        print("TRIAL page", evaluate(chrome, page.session, """(async () => {
+          const all = await navigator.serviceWorker.getRegistrations();
+          const out = [];
+          for (const r of all) out.push([r.scope, r.active?.state, (await r.getNotifications()).map(n => n.title)]);
+          return JSON.stringify([out, Notification.permission, Notification.maxActions, isSecureContext]);
+        })()"""))
         wait("the notification does not show", shown, page)
         if shown() != TEA:
             sys.exit(f"shown: {shown()}")
