@@ -457,7 +457,7 @@ thread_local! {
 /// but like Flutter's `setState` during build, a stray write is reported
 /// (once per builder) instead of closing the application, which a panic
 /// would do on the web: the value changes at once and its dependents rebuild
-/// in the next frame. A write in a memo or a painter's semantics is rejected.
+/// in the next frame. A write in a memo is rejected.
 fn reactive_mutation_in_build() -> bool {
     let Some(builder) = reactive::running_builder() else {
         incular_core::reactivity::assert_mutation_allowed();
@@ -760,8 +760,8 @@ impl<T: 'static> Signal<T> {
     ///
     /// # Panics
     ///
-    /// Panics in the computation of a [`Memo`](crate::Memo) and in a
-    /// painter's semantics callback, which may not change state.
+    /// Panics in the computation of a [`Memo`](crate::Memo), which may not
+    /// change state.
     pub fn set(&self, value: T) -> bool
     where
         T: PartialEq,

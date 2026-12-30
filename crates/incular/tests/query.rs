@@ -1071,6 +1071,7 @@ fn a_row_at_the_end_of_a_list_does_not_ask_for_a_failed_page_for_ever() {
         let (server, probe) = (server.clone(), probe.clone());
         move || vec![endless(&server, &probe)]
     });
+    app.until(|| server.is_waiting("None"));
     server.answer("None", Ok((vec![1, 2], Some(3))));
     app.until_seen(&probe, "2 true None");
     server.answer("Some(3)", Err("offline".into()));
@@ -1103,6 +1104,7 @@ fn a_wanted_page_follows_a_load_of_the_whole_list() {
         }
     });
     let list = cache.entry(&feed(&server));
+    app.until(|| server.is_waiting("None"));
     server.answer("None", Ok((vec![1], Some(2))));
     app.until_seen(&probe, "1");
     server.calls();
