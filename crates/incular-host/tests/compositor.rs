@@ -60,6 +60,110 @@ fn next_completion(compositor: &mut Compositor, wakes: &Receiver<()>) -> incular
 }
 
 #[test]
+fn a_resize_wait_settles_the_frame_at_the_latest_requested_size() {
+    let Some(mut gpu) = renderer("synchronous resize") else {
+        return;
+    };
+    let mut application = application();
+    let id = application.primary_window();
+    let (mut compositor, wakes) = compositor();
+    gpu.resize(metrics().physical_size);
+    let mut surface = HostSurface::threaded(id, gpu, metrics(), &compositor);
+    let target = PhysicalSize::new(12, 8);
+    assert!(
+        !surface
+            .resize_on_present(PhysicalSize::new(0, 5), 1.)
+            .redraw
+    );
+    assert!(
+        surface
+            .resize_on_present(PhysicalSize::new(6, 5), 1.)
+            .redraw
+    );
+    assert!(surface.resize_on_present(target, 2.).redraw);
+    assert!(!surface.resize_on_present(target, 2.).redraw);
+    assert_eq!(surface.metrics(), WindowMetrics::new(target, 2.));
+    // The GPU configures only the final size, with its first frame.
+    assert_eq!(surface.renderer().physical_size(), metrics().physical_size);
+    let list = DisplayList::default();
+    assert!(matches!(
+        surface.present(&mut application, list),
+        PresentOutcome::Queued
+    ));
+    let completion = compositor
+        .wait_for_completion(std::time::Instant::now() + TIMEOUT)
+        .expect("the new frame was presented");
+    assert!(surface.awaits(&completion));
+    assert!(matches!(
+        surface.settle(&mut application, completion),
+        PresentOutcome::Presented { .. }
+    ));
+    assert_eq!(surface.frames_in_flight(), 0);
+    assert_eq!(surface.renderer().physical_size(), target);
+    assert_eq!(
+        surface
+            .renderer()
+            .window_gpu_state()
+            .presentation()
+            .presented_frames,
+        1
+    );
+    drop(surface);
+    finish(compositor, wakes);
+}
+
+#[test]
+fn an_armed_gate_holds_a_drawn_frame_until_its_size_applies() {
+    let Some(gpu) = renderer("held resize") else {
+        return;
+    };
+    let mut application = application();
+    let (mut compositor, wakes) = compositor();
+    let mut surface =
+        HostSurface::threaded(application.primary_window(), gpu, metrics(), &compositor);
+    let gate = surface.present_gate().expect("a threaded surface").clone();
+    let _ = surface.resize_on_present(PhysicalSize::new(12, 8), 1.);
+    gate.arm();
+    let _ = surface.present(&mut application, DisplayList::default());
+    assert!(gate.wait_until_holding(std::time::Instant::now() + TIMEOUT));
+    assert!(compositor.take_completion().is_none());
+    gate.open();
+    let completion = compositor
+        .wait_for_completion(std::time::Instant::now() + TIMEOUT)
+        .expect("the held frame was presented");
+    assert!(matches!(
+        surface.settle(&mut application, completion),
+        PresentOutcome::Presented { .. }
+    ));
+    drop(surface);
+    finish(compositor, wakes);
+}
+
+#[test]
+fn an_expired_resize_wait_leaves_completions_for_the_normal_drain() {
+    use std::time::Instant;
+
+    let (mut compositor, wakes) = compositor();
+    let deadline = Instant::now() + Duration::from_millis(10);
+    assert!(compositor.wait_for_completion(deadline).is_none());
+    assert!(Instant::now() >= deadline);
+    assert!(deadline.elapsed() < Duration::from_secs(2));
+    let Some(gpu) = renderer("resize timeout") else {
+        return;
+    };
+    let mut app = application();
+    let mut surface = HostSurface::threaded(app.primary_window(), gpu, metrics(), &compositor);
+    let _ = surface.present(&mut app, DisplayList::default());
+    wakes.recv_timeout(TIMEOUT).unwrap();
+    assert!(compositor.wait_for_completion(deadline).is_none());
+    let completion = compositor.take_completion().unwrap();
+    let _ = surface.settle(&mut app, completion);
+    assert_eq!(surface.frames_in_flight(), 0);
+    drop(surface);
+    finish(compositor, wakes);
+}
+
+#[test]
 fn queued_frames_settle_in_order_and_fill_a_two_frame_pipeline() {
     let Some(renderer) = renderer("pipeline") else {
         return;

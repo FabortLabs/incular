@@ -74,12 +74,11 @@ impl WidgetsLocalizations {
         Self::maybe_of(context).ok_or_else(|| crate::tree::missing_widgets_localizations(context))
     }
 
-    /// Reading direction for this locale.
+    /// Reading direction for this locale, whether or not a catalog has
+    /// messages in it. `WidgetsApp` gives its `Directionality` the same one.
     #[must_use]
     pub fn text_direction(&self) -> TextDirection {
-        self.catalog.as_ref().map_or(TextDirection::Ltr, |_| {
-            LocaleResolver::text_direction(&self.locale)
-        })
+        LocaleResolver::text_direction(&self.locale)
     }
 
     widget_labels!(
@@ -102,14 +101,17 @@ impl WidgetsLocalizations {
     );
 
     fn label(&self, key: &str, english: &'static str) -> Cow<'_, str> {
-        let message = self.catalog.as_ref().and_then(|catalog| {
-            LocaleResolver::resolve_message(
-                std::slice::from_ref(&self.locale),
-                catalog.as_ref(),
-                key,
-            )
-        });
-        Cow::Borrowed(message.map_or(english, |message| message.value))
+        Cow::Borrowed(self.message(key).unwrap_or(english))
+    }
+
+    /// The catalog's own message for `key`, if it has one.
+    pub(crate) fn message(&self, key: &str) -> Option<&str> {
+        LocaleResolver::resolve_message(
+            std::slice::from_ref(&self.locale),
+            self.catalog.as_deref()?,
+            key,
+        )
+        .map(|message| message.value)
     }
 }
 

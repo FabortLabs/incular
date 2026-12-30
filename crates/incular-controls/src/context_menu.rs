@@ -38,6 +38,7 @@ impl Trigger {
 }
 
 impl From<Trigger> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Trigger) -> Self {
         let Some(callback) = value.on_open else {
             return value.child;

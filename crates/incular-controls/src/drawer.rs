@@ -173,6 +173,7 @@ impl Root {
 }
 
 impl From<Root> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Root) -> Self {
         Builder::new(move |context| value.build(&current_control_theme(context))).into()
     }
