@@ -107,7 +107,9 @@ fn run_background() -> usize {
             BackgroundWork::Blocking(work) => {
                 let _ = catch_unwind(AssertUnwindSafe(work));
             }
-            BackgroundWork::Future(_) => panic!("the clipboard may wait"),
+            BackgroundWork::Future(_) | BackgroundWork::Sleep(..) => {
+                panic!("the clipboard may wait")
+            }
         }
     }
     count

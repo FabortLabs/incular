@@ -222,6 +222,24 @@ that failed waits for `retry` or a load of the list.
 `Resumed`. There are no timers: data that nobody uses is dropped when a new key
 is added or the application resumes, once `keep_for` has passed.
 
+## Typed forms
+
+`TypedForm<T>` edits a struct that implements `TypedFormState` through the
+facade's `#[derive(TypedForm)]`. Each field is a `Field<Value, Error>`, which
+runs its checks after every edit and holds the error, the text controller and
+the focus node; the latter two exist once a control asks for them. Asynchronous
+checks run in a scope that ends with the form. The first builder that reads the
+form gives it the application to run them in, and work from before then waits.
+Changes to a form never subscribe the effect that makes them.
+
+## Translated texts
+
+`Translations` keeps the languages of one `translations!` on the UI thread.
+`Translations::of` resolves the locale around a builder and subscribes it to
+that. A language that is not in the program loads from the asset bundle when it
+is first wanted, and the previous one shows until then. A failure is tried again
+after ten seconds, or with `Translations::load`.
+
 ## Derived values and asynchronous reactive work
 
 `Memo<T>` is the opt-in graph path for an expensive or shared derived value. It

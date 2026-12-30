@@ -106,6 +106,7 @@ impl StretchEffect {
 }
 
 impl From<StretchEffect> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: StretchEffect) -> Self {
         let strength = value.stretch_strength;
         if value.shader_filter {
@@ -402,6 +403,7 @@ impl StretchState {
 }
 
 impl From<StretchingOverscrollIndicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: StretchingOverscrollIndicator) -> Self {
         let config = Rc::new(value);
         Widget::retained_builder(
@@ -995,6 +997,7 @@ impl GlowIndicatorState {
 }
 
 impl From<GlowingOverscrollIndicator> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: GlowingOverscrollIndicator) -> Self {
         let config = Rc::new(value);
         Widget::retained_builder(

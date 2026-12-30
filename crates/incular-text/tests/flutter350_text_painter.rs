@@ -84,7 +84,7 @@ fn inter() -> (TextEngine, TextStyle) {
     let mut engine = TextEngine::new();
     assert!(engine.register_font_bytes_as(
         "Incular Painter Test",
-        include_bytes!("../../incular-web/fonts/Inter-Regular.ttf").to_vec(),
+        include_bytes!("../../incular-assets/fonts/Inter-Regular.ttf").to_vec(),
     ));
     let style = TextStyle::default()
         .font_family("Incular Painter Test")

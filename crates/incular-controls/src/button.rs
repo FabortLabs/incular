@@ -628,6 +628,7 @@ fn has_visible_border(border: &Border) -> bool {
 }
 
 impl From<Button> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Button) -> Self {
         let value = Rc::new(value);
         let semantic_label = value.semantic_label();
@@ -755,6 +756,7 @@ macro_rules! preset_button {
         }
 
         impl From<$name> for Widget {
+            #[cfg_attr(debug_assertions, track_caller)]
             fn from(value: $name) -> Self {
                 value.into_button().into()
             }

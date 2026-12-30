@@ -759,9 +759,9 @@ impl MobileEngine {
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
-                tracing::error!("Incular runtime error: {error:?}");
+                tracing::error!("Incular runtime error: {error}");
                 self.application
-                    .fail_simulation_frame(id, format!("{error:?}"));
+                    .fail_simulation_frame(id, error.to_string());
             }
         }
         if let Some(mut renderer) = surface.idle_renderer()

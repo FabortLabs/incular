@@ -31,9 +31,12 @@ advanced future integration point rather than framework infrastructure.
 `LocaleResolver` applies ICU4X locale fallback and script directionality to
 application-declared `LocalizationCatalog` resources. It also provides
 framework-neutral integer/date formatting and ICU cardinal-plural selection
-through `PluralForms`. The catalog owns messages and any message-template
-syntax; Incular does not impose a translation file format or load application
-resources at runtime.
+through `PluralForms`. The catalog owns its messages and their syntax.
+
+`MessageSet` and `MessageLanguage` format the texts of the facade's
+`translations!`, which writes the code that uses them. `incular-messages`
+parses the patterns. A language that was loaded falls back to the first one for
+each text that is missing or takes other arguments.
 
 `ApplicationDefaults` and `WidgetDefaults` are the shared default contract.
 Window/environment constructors, plain text, and sliver-backed widgets consume

@@ -34,7 +34,8 @@ mod dma_buf;
 pub(crate) mod hardware_buffer;
 #[cfg(all(target_vendor = "apple", feature = "metal"))]
 mod io_surface;
-#[cfg(any(incular_d3d11, all(windows, feature = "dx12")))]
+mod memory;
+#[cfg(all(windows, any(feature = "d3d11", feature = "dx12")))]
 mod shared_handle;
 #[cfg(all(
     feature = "vulkan",
@@ -45,6 +46,7 @@ mod yuv;
 
 #[cfg(all(target_os = "linux", feature = "vulkan"))]
 pub use dma_buf::{DmaBuf, DmaBufPlane};
+pub use memory::RgbLayout;
 pub use yuv::{YuvColor, YuvLayout, YuvMatrix, YuvPlane, YuvRange};
 
 /// The GPU device a renderer draws with, as a [`GpuTextureSource`] sees it.
@@ -128,6 +130,27 @@ impl PartialEq for GpuDevice {
 }
 impl Eq for GpuDevice {}
 
+/// Logs an error of a WebGL context, unless the context turns out to be lost.
+///
+/// Its calls fail some time before the page can learn of a loss: even
+/// `isContextLost` answers `false` until then. A panic would end a page that
+/// is about to recover.
+#[cfg(target_arch = "wasm32")]
+fn log_unless_lost(error: wgpu::Error, loss: Arc<Loss>) {
+    const DELAY_MS: i32 = 5_000;
+    let log = wasm_bindgen::closure::Closure::once_into_js(move || {
+        if !loss.lost.load(Ordering::Acquire) {
+            incular_core::console_error!("wgpu error: {error}");
+        }
+    });
+    let _ = web_sys::window().map(|window| {
+        window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            wasm_bindgen::JsCast::unchecked_ref(&log),
+            DELAY_MS,
+        )
+    });
+}
+
 impl GpuDevice {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let loss = Arc::new(Loss::default());
@@ -137,12 +160,15 @@ impl GpuDevice {
             device.set_device_lost_callback(move |_, _| loss.report());
         }
         // Whatever fails after a loss fails because of it, and the renderer
-        // reports that. Other errors stay as fatal as `wgpu` makes them. With
-        // WebGPU the browser logs them itself.
+        // reports that. Other errors stay as fatal as `wgpu` makes them. In a
+        // page they are logged, which the browser itself does with WebGPU.
         #[cfg(not(incular_d3d11))]
         if device.adapter_info().backend != wgpu::Backend::BrowserWebGpu {
             let loss = Arc::clone(&loss);
             device.on_uncaptured_error(Arc::new(move |error| {
+                #[cfg(target_arch = "wasm32")]
+                log_unless_lost(error, Arc::clone(&loss));
+                #[cfg(not(target_arch = "wasm32"))]
                 assert!(loss.lost.load(Ordering::Acquire), "wgpu error: {error}");
             }));
         }
@@ -402,24 +428,7 @@ impl GpuDevice {
         self.checked(|| {
             let planes = layout
                 .textures(size)
-                .map(|plane| {
-                    self.create_plane(&wgpu::TextureDescriptor {
-                        label: Some("incular YUV plane"),
-                        size: wgpu::Extent3d {
-                            width: plane.size.width,
-                            height: plane.size.height,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: plane.format,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::COPY_SRC
-                            | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    })
-                })
+                .map(|plane| self.memory_plane("incular YUV plane", plane.format, plane.size))
                 .collect::<Result<_, _>>()?;
             self.wrap(planes, Some(layout), size)
         })
@@ -865,25 +874,7 @@ impl GpuTexture {
             ));
         }
         for ((memory, plane), texture) in writes().zip(&state.planes) {
-            state.gpu.0.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture.texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                memory.data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(memory.stride),
-                    rows_per_image: None,
-                },
-                wgpu::Extent3d {
-                    width: plane.size.width,
-                    height: plane.size.height,
-                    depth_or_array_layers: 1,
-                },
-            );
+            self.write_plane(&texture.texture, memory, plane.size);
         }
         Ok(())
     }

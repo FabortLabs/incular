@@ -16,9 +16,12 @@ will feel familiar), but Incular is **not a binding and shares no code**:
 | Desktop | Supported | Main target: Windows, macOS and Linux |
 | Web | Supported | Experimental: WebGPU, with WebGL2 as fallback ([Web](/docs/api/platform/web)) |
 | Android and iOS | Supported | Experimental, through [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli) |
+| Installers | A folder of files | Signed MSIX, DMG, AppImage and Flatpak from [`cargo incular package`](/docs/api/platform/packaging) |
+| Updates | A package per system, or your own | [`incular::updates`](/docs/api/platform/updates): signed, on Windows, macOS and Linux, and back to the old version when a new one fails |
 | State | `StatefulWidget`/Riverpod/Bloc | Reactive [`Signal`](/docs/api/state/signal), [`Store`](/docs/api/state/store), [`Query`](/docs/api/state/query), [`Memo`](/docs/api/state/memo), and [`Effect`](/docs/api/state/effect) |
 | Skip unchanged UI | `const` widgets | [`Keep`](/docs/api/state/keep), for values known only at run time too |
 | Interop | Platform channels | Direct Rust crates, Tokio tasks |
+| Forms | `Form` with string errors | [`TypedForm`](/docs/api/input/typed-form) derived from a struct, with typed errors and asynchronous checks |
 
 If you know Flutter layout (constraints down, sizes up), that knowledge
 transfers. Dart packages do not: use Rust crates instead.

@@ -93,11 +93,11 @@ executable bytes on disk, and `gzip -9 -n` of the same file:
 | `dist-abort` | `desktop,controls` | 20,378,952 | 10,114,268 |
 | `dist-abort` | `incular/desktop-minimal,controls` | 19,383,504 | 9,662,081 |
 
-`desktop-minimal` leaves out the D-Bus tray (`linux-tray`), notifications
-(`linux-notifications`) and Winit's Adwaita-style Wayland frames
+`desktop-minimal` leaves out the D-Bus tray (`linux-tray`) and
+Winit's Adwaita-style Wayland frames
 (`linux-adwaita-decorations`), saving 1.21 MB (5.3%). It now also leaves out
-the JPEG, WebP and GIF decoders (see below). Tray and notification
-capabilities then report unsupported, and GNOME on Wayland gets Winit's plain
+the JPEG, WebP and GIF decoders (see below). The tray
+capability then reports unsupported, and GNOME on Wayland gets Winit's plain
 frame without a title. On Windows and macOS `desktop-minimal` builds the same
 binary as `desktop`.
 

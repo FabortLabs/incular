@@ -3,11 +3,12 @@
 use std::os::windows::io::{AsRawHandle, BorrowedHandle};
 
 use windows::Win32::Foundation::HANDLE;
-#[cfg(not(incular_d3d11))]
+#[cfg(all(feature = "dx12", not(incular_d3d11)))]
 use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
 
 use super::{GpuDevice, GpuTexture, GpuTextureError};
 
+#[cfg(any(feature = "dx12", incular_d3d11))]
 fn rejected(error: windows::core::Error) -> GpuTextureError {
     GpuTextureError::Rejected(error.to_string())
 }
@@ -24,7 +25,9 @@ impl GpuDevice {
             // SAFETY: queries of a live device.
             unsafe { Some(device.GetAdapter().ok()?.GetDesc().ok()?.AdapterLuid) }
         }
-        #[cfg(not(incular_d3d11))]
+        #[cfg(not(any(feature = "dx12", incular_d3d11)))]
+        return None;
+        #[cfg(all(feature = "dx12", not(incular_d3d11)))]
         // SAFETY: the guard only lends the device.
         unsafe {
             let device = self.device().as_hal::<wgpu::hal::api::Dx12>()?;
@@ -62,11 +65,16 @@ impl GpuDevice {
             let texture = self.0.device.open_shared(handle).map_err(rejected)?;
             self.import_d3d11_texture(texture)
         }
-        #[cfg(not(incular_d3d11))]
-        self.open_shared_resource(handle)
+        #[cfg(all(feature = "dx12", not(incular_d3d11)))]
+        return self.open_shared_resource(handle);
+        #[cfg(not(any(feature = "dx12", incular_d3d11)))]
+        {
+            let _ = handle;
+            Err(GpuTextureError::SharedHandlesUnsupported)
+        }
     }
 
-    #[cfg(not(incular_d3d11))]
+    #[cfg(all(feature = "dx12", not(incular_d3d11)))]
     fn open_shared_resource(&self, handle: HANDLE) -> Result<GpuTexture, GpuTextureError> {
         use wgpu::hal::{api::Dx12, dx12};
 

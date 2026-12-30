@@ -19,9 +19,10 @@ pub enum UrlStrategy {
     /// route path with the application page.
     ///
     /// An application that is not served from the site root names its
-    /// directory in the page, as in `<base href="/app/">`. Routes are then
-    /// read and written below it: `/settings` is `/app/settings`. Without a
-    /// `<base>` they start at the site root.
+    /// directory in the page, as in `<base href="/app/">`, which `base` under
+    /// `[web]` in `Incular.toml` writes. Routes are then read and written below
+    /// it: `/settings` is `/app/settings`. Without a `<base>` they start at the
+    /// site root.
     Path,
 }
 
@@ -168,6 +169,15 @@ impl RouteInformationProvider for BrowserRouteInformationProvider {
         self.routes.value()
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn names_route(&self) -> bool {
+        // `#/` is a route, no fragment is none. The path always has a `/`.
+        match self.strategy {
+            UrlStrategy::Hash => !page::location(self.strategy).is_empty(),
+            UrlStrategy::Path => page::location(self.strategy) != "/",
+        }
+    }
+
     fn set_platform_route_information(&self, information: RouteInformation) {
         self.routes.set_platform_route_information(information);
     }
@@ -247,6 +257,14 @@ mod page {
             .and_then(|state| state_to_json(&state));
         let (url, base) = address(&window);
         RouteInformation::with_state(strategy.route_at(&url, base.as_deref()), state)
+    }
+
+    /// The route in the page's address, empty when a hash address has none.
+    pub(super) fn location(strategy: UrlStrategy) -> String {
+        web_sys::window().map_or_else(String::new, |window| {
+            let (url, base) = address(&window);
+            strategy.route_at(&url, base.as_deref())
+        })
     }
 
     /// The page's URL, and its base URL if it has a `<base href>`. Without

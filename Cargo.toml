@@ -54,17 +54,20 @@ broken_intra_doc_links = "deny"
 incular = { path = "crates/incular", version = "0.1.6", default-features = false }
 incular-android = { path = "crates/incular-android", version = "0.1.6" }
 incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.6" }
+incular-bluetooth = { path = "crates/incular-bluetooth", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
 incular-biometrics = { path = "crates/incular-biometrics", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
 incular-image = { path = "crates/incular-image", version = "0.1.6", default-features = false }
+incular-secrets = { path = "crates/incular-secrets", version = "0.1.6" }
 incular-segmenter = { path = "crates/incular-segmenter", version = "0.1.6", default-features = false }
 incular-core = { path = "crates/incular-core", version = "0.1.6" }
 incular-config = { path = "crates/incular-config", version = "0.1.6" }
 incular-controls = { path = "crates/incular-controls", version = "0.1.6" }
 incular-gestures = { path = "crates/incular-gestures", version = "0.1.6" }
 incular-layout = { path = "crates/incular-layout", version = "0.1.6" }
+incular-messages = { path = "crates/incular-messages", version = "0.1.6" }
 incular-macros = { path = "crates/incular-macros", version = "0.1.6" }
 incular-navigation = { path = "crates/incular-navigation", version = "0.1.6" }
 incular-scroll = { path = "crates/incular-scroll", version = "0.1.6" }
@@ -77,13 +80,23 @@ incular-mobile = { path = "crates/incular-mobile", version = "0.1.6" }
 incular-linux = { path = "crates/incular-linux", version = "0.1.6" }
 incular-macos = { path = "crates/incular-macos", version = "0.1.6" }
 incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
+incular-package = { path = "crates/incular-package", version = "0.1.6" }
+incular-pdf = { path = "crates/incular-pdf", version = "0.1.6" }
 incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
+incular-printing = { path = "crates/incular-printing", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
+incular-testing = { path = "crates/incular-testing", version = "0.1.6" }
+incular-svg = { path = "crates/incular-svg", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
+incular-camera = { path = "crates/incular-camera", version = "0.1.6" }
+incular-codec = { path = "crates/incular-codec", version = "0.1.6" }
+incular-screen-capture = { path = "crates/incular-screen-capture", version = "0.1.6" }
+incular-video = { path = "crates/incular-video", version = "0.1.6" }
 incular-wgpu = { path = "crates/incular-wgpu", version = "0.1.6", default-features = false }
 incular-widgets = { path = "crates/incular-widgets", version = "0.1.6" }
 incular-devtools-protocol = { path = "crates/incular-devtools-protocol", version = "0.1.6" }
 incular-devtools = { path = "crates/incular-devtools", version = "0.1.6" }
+incular-updater = { path = "crates/incular-updater", version = "0.1.6" }
 incular-windows = { path = "crates/incular-windows", version = "0.1.6" }
 incular-web = { path = "crates/incular-web", version = "0.1.6" }
 
@@ -133,8 +146,6 @@ web-sys = "0.3"
 console_error_panic_hook = "0.1.7"
 global-hotkey = "0.8.0"
 tray-icon = { version = "0.24.2", default-features = false }
-tauri-winrt-notification = "0.8.1"
-notify-rust = { version = "4.18.0", default-features = false, features = ["images_no_default_features", "z-with-tokio"] }
 ksni = { version = "0.3.6", features = ["blocking"] }
 objc2-user-notifications = { version = "0.3.2", features = ["UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
 interprocess = "2.4.3"
@@ -159,6 +170,7 @@ ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "f
 url = "2.5"
 percent-encoding = "2.3"
 fontdue = "0.9"
+memmap2 = "0.9"
 ab_glyph_rasterizer = "0.1.10"
 skrifa = "0.44"
 palette = "0.7.6"
@@ -168,6 +180,10 @@ lru = { version = "0.18", default-features = false }
 foldhash = "0.2"
 lyon_tessellation = "1.0"
 kurbo = "0.13"
+# Writes PDF files: fonts are embedded as subsets, and text keeps its characters.
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+# CPU rasterizer for what a PDF cannot express. The version krilla draws paths with.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 i_curve = "0.2.1"
 tokio = { version = "1.53", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -185,6 +201,10 @@ toml = { version = "1", default-features = false, features = ["parse", "serde", 
 semver = "1.0"
 sha2 = "0.11"
 similar = "3"
+# Signatures and digests of updates. rustls brings the same one for `ureq`.
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tar = { version = "0.4", default-features = false }
 ureq = { version = "3", features = ["platform-verifier"] }
 base64 = "0.22.1"
 stacker = "0.1.25"
@@ -216,23 +236,38 @@ windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphic
 # whose evented object model is not exposed by windows-sys.
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 windows-future = "0.3"
+# The versions that `windows` uses, whose types are its own.
+windows-core = "0.62"
+windows-numerics = "0.3"
 windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFLocale", "CFString", "CFStringTokenizer"] }
 block2 = "0.6.2"
+core-foundation = "0.10"
+security-framework = { version = "3.7", default-features = false }
 objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSNotification", "NSOperation", "NSString", "block2"] }
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPasteboard", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
+dispatch2 = "0.3"
 objc2-quartz-core = "0.3.2"
+objc2-replay-kit = { version = "0.3.2", default-features = false, features = ["std", "RPBroadcastExtension", "RPError", "RPScreenRecorder", "block2", "objc2-core-media"] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AudioConverter", "AudioFormat", "objc2-core-audio-types"] }
+objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes", "objc2"] }
+objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = ["std", "CBAdvertisementData", "CBAttribute", "CBCentralManager", "CBCentralManagerConstants", "CBCharacteristic", "CBManager", "CBPeer", "CBPeripheral", "CBService", "CBUUID", "bitflags", "dispatch2"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGWindow"] }
+objc2-background-tasks = { version = "0.3.2", default-features = false, features = ["std", "BGTask", "BGTaskRequest", "BGTaskScheduler", "bitflags", "block2", "dispatch2"] }
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocationManager", "CLLocationManagerDelegate"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2", "objc2-io-surface"] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef", "libc", "objc2"] }
+objc2-video-toolbox = { version = "0.3.2", default-features = false, features = ["std", "VTCompressionProperties", "VTCompressionSession", "VTDecompressionSession", "VTErrors", "VTSession", "block2", "objc2", "objc2-core-media", "objc2-core-video"] }
 objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LABiometryType", "LAContext", "LAError", "block2"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
 # The version wgpu-hal uses, whose Vulkan objects are its types.
 ash = { version = "0.38", default-features = false }
 objc2-ui-kit = "0.3.2"
+# PDFKit, which prints on macOS.
+objc2-pdf-kit = { version = "0.3.2", default-features = false, features = ["std", "PDFDocument", "objc2-app-kit"] }
 objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 

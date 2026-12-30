@@ -55,6 +55,7 @@ use incular_core::{
     RestorationKey,
 };
 use incular_platform::links::{self, DeclaredLinks};
+use incular_platform::notifications::DeclaredApp;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot,
     ExternalDragEvent, ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
@@ -210,6 +211,8 @@ pub struct Application {
     launch_activation: LaunchActivation,
     single_instance_policy: Option<SingleInstancePolicy>,
     declared_links: Option<DeclaredLinks>,
+    declared_app: Option<DeclaredApp>,
+    declared_id: Option<&'static str>,
     link_routing: Cell<bool>,
     display_catalog: Arc<RwLock<DisplayCatalog>>,
     pub(crate) simulation_receiver: mpsc::Receiver<simulation::SimulationRequest>,
@@ -527,6 +530,8 @@ impl Application {
             launch_activation: LaunchActivation::current_process(),
             single_instance_policy: None,
             declared_links: None,
+            declared_app: None,
+            declared_id: None,
             link_routing: Cell::new(true),
             display_catalog,
             simulation_receiver,
@@ -842,6 +847,31 @@ impl Application {
     #[must_use]
     pub const fn declared_links(&self) -> Option<&DeclaredLinks> {
         self.declared_links.as_ref()
+    }
+
+    /// Tells the app's id and name, which notifications on Windows and Linux
+    /// need.
+    #[doc(hidden)]
+    pub fn declare_app(&mut self, app: Option<DeclaredApp>) {
+        self.declared_app = app;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared_app(&self) -> Option<&DeclaredApp> {
+        self.declared_app.as_ref()
+    }
+
+    /// Tells the app's id, under which desktops keep its data.
+    #[doc(hidden)]
+    pub const fn declare_id(&mut self, id: Option<&'static str>) {
+        self.declared_id = id;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared_id(&self) -> Option<&'static str> {
+        self.declared_id
     }
 
     /// Whether the outermost mounted `Router` follows the links that open the
@@ -1774,6 +1804,17 @@ impl Application {
         Simulation::new(self.simulation_bridge.clone(), self.primary_window)
     }
 
+    /// Runs `access` with one window's runtime, for tests and embedders that
+    /// draw frames themselves. `None` when the window is gone or already in
+    /// use further up the stack.
+    pub fn with_window_runtime<R>(
+        &mut self,
+        window_id: WindowId,
+        access: impl FnOnce(&mut Runtime) -> R,
+    ) -> Option<R> {
+        self.with_window_mut(window_id, |record| access(&mut record.runtime))
+    }
+
     pub(crate) fn with_window_mut<R>(
         &mut self,
         window_id: WindowId,
@@ -1913,7 +1954,7 @@ impl Application {
     }
 
     pub fn process_runtime_work(&mut self) {
-        self.process_runtime_work_at(Instant::now());
+        self.process_runtime_work_at(incular_core::time::now());
     }
 
     fn discard_stale_ui_work(&mut self, work: tasks::UiWork) {
@@ -2078,7 +2119,7 @@ impl Application {
                         let packet = match event {
                             PlatformEvent::Input(input) => PlatformEvent::InputAt {
                                 input,
-                                time: Instant::now(),
+                                time: incular_core::time::now(),
                                 embedder_id: 0,
                             },
                             packet => packet,
@@ -3646,6 +3687,19 @@ impl Application {
         self.fail_simulation_window(window_id);
         self.fail_native_requests_for_window(window_id, PlatformOperationError::stale_resource());
         self.fail_file_dialog_requests_for_window(window_id, FileDialogError::ParentClosed);
+        let slot = self
+            .registry
+            .borrow()
+            .shared(window_id)
+            .map(|shared| shared.delegate.clone());
+        if let Some(slot) = slot {
+            let mut delegate = slot.take();
+            let closing = delegate.take_closing();
+            slot.replace(delegate);
+            if let Some(closing) = closing {
+                closing();
+            }
+        }
         let record = self.registry.borrow_mut().close(window_id);
         let Some(mut record) = record else {
             self.registry.borrow_mut().stale_window_commands += 1;
@@ -4670,6 +4724,7 @@ impl Application {
         }
         primary_record.runtime.window_manager = None;
         primary_record.runtime.window_id = None;
+        primary_record.runtime.rebind_builders();
         primary_record.runtime.rebind_semantics_dispatcher();
         primary_record
             .runtime
