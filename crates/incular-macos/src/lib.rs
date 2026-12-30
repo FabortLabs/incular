@@ -85,7 +85,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         window: &winit::window::Window,
         command: &incular_platform::TextInputCommand,
     ) -> bool {
-        if matches!(command, incular_platform::TextInputCommand::SetClient { .. }) {
+        if matches!(
+            command,
+            incular_platform::TextInputCommand::SetClient { .. }
+        ) {
             text_input::observe(window);
         }
         false
