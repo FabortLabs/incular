@@ -49,6 +49,9 @@ ignored = [
     "incular-android",
     "incular-animation",
     "incular-assets",
+    "incular-biometrics",
+    "incular-bluetooth",
+    "incular-camera",
     "incular-config",
     "incular-controls",
     "incular-desktop",
@@ -69,11 +72,14 @@ ignored = [
     "incular-platform",
     "incular-rendering",
     "incular-runtime",
+    "incular-screen-capture",
     "incular-scroll",
     "incular-segmenter",
     "incular-semantics",
+    "incular-testing",
     "incular-text",
     "incular-updater",
+    "incular-video",
     "incular-web",
     "incular-wgpu",
     "incular-widgets",
@@ -108,6 +114,7 @@ ignored = [
     "windows",
     "windows-sys",
     "winit",
+    "zbus",
 ]
 
 [features]
@@ -153,11 +160,14 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["runner", "updater"] }
+incular = { workspace = true, features = ["camera", "runner", "screen-capture", "testing", "updater"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-biometrics = { workspace = true }
+incular-bluetooth = { workspace = true }
+incular-camera = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true }
 incular-desktop = { workspace = true }
@@ -167,7 +177,7 @@ incular-host = { workspace = true }
 incular-image = { workspace = true, features = ["jpeg", "webp", "gif"] }
 incular-ios = { workspace = true }
 incular-layout = { workspace = true }
-incular-linux = { workspace = true, features = ["media", "tray", "notifications"] }
+incular-linux = { workspace = true, features = ["media", "tray"] }
 incular-macos = { workspace = true }
 incular-material = { workspace = true }
 incular-material-icons = { workspace = true }
@@ -177,11 +187,14 @@ incular-package = { workspace = true }
 incular-platform = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
+incular-screen-capture = { workspace = true }
 incular-scroll = { workspace = true }
 incular-segmenter = { workspace = true, features = ["chinese-japanese-dictionary"] }
 incular-semantics = { workspace = true }
+incular-testing = { workspace = true }
 incular-text = { workspace = true }
 incular-updater = { workspace = true }
+incular-video = { workspace = true }
 incular-web = { workspace = true }
 incular-widgets = { workspace = true }
 incular-windows = { workspace = true }
@@ -236,11 +249,14 @@ objc2 = { workspace = true }
 
 # `incular-wgpu`'s external texture tests export memory as other programs do.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-core-foundation = { workspace = true, features = ["CFDictionary", "CFNumber"] }
-objc2-io-surface = { workspace = true, features = ["objc2-core-foundation"] }
+objc2-core-foundation = { workspace = true, features = ["CFArray", "CFDictionary", "CFNumber"] }
+objc2-io-surface = { workspace = true, features = ["IOSurfaceTypes", "bitflags", "libc", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = { workspace = true }
+x11rb = { version = "0.13", default-features = false, features = ["shape"] }
+# Plays BlueZ for `incular-bluetooth`.
+zbus = { workspace = true }
 
 # `incular-desktop`'s clipboard test mounts its adapter source.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

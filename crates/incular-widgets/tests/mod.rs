@@ -1144,6 +1144,8 @@ mod layout_container;
 mod layout_defaults;
 #[path = "layout_dependencies.rs"]
 mod layout_dependencies;
+#[path = "layout_errors.rs"]
+mod layout_errors;
 #[path = "layout_flex.rs"]
 mod layout_flex;
 #[path = "layout_motion.rs"]
@@ -1366,6 +1368,8 @@ mod tree_reconciliation;
 mod tree_rendering;
 #[path = "tree_scrolling_slivers.rs"]
 mod tree_scrolling_slivers;
+#[path = "two_dimensional_pinned.rs"]
+mod two_dimensional_pinned;
 #[path = "update_allocations.rs"]
 mod update_allocations;
 #[path = "utility_coverage.rs"]

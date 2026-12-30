@@ -185,7 +185,7 @@ mod web {
 
         pub(crate) fn spawn<F, T>(&self, future: F, complete: Completion<T>) -> AbortHandle
         where
-            F: Future<Output = T> + Send + 'static,
+            F: Future<Output = T> + 'static,
             T: Send + 'static,
         {
             let handle = AbortHandle {

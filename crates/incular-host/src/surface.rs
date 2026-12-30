@@ -13,8 +13,8 @@ use incular_platform::{PhysicalSize, WindowId, WindowMetrics};
 use incular_rendering::DisplayList;
 use incular_runtime::{Application, GpuSample, Screenshot};
 use incular_wgpu::{
-    CapturedFrame, DrawSource, FrameOutcome, GpuFrameTimings, PrefetchBudget, RenderStats,
-    RendererError, WgpuRenderer,
+    CapturedFrame, DrawSource, FrameOutcome, GpuFrameTimings, PrefetchBudget, PresentGate,
+    RenderStats, RendererError, WgpuRenderer,
 };
 
 /// One window's renderer, shared between the UI thread and the compositor
@@ -57,6 +57,8 @@ pub struct HostSurface {
     metrics: WindowMetrics,
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<CompositorLink>,
+    /// Shared with the renderer of a threaded surface.
+    gate: Option<Arc<PresentGate>>,
     animations_suspended: bool,
     requests: FrameRequests,
     clock: FrameClock,
@@ -172,6 +174,7 @@ pub(crate) struct Rendered {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FrameRequests {
     deadline: Option<Instant>,
+    resize: Option<PhysicalSize>,
     capture: bool,
     present_unchanged: bool,
     draw_attribution: bool,
@@ -185,6 +188,9 @@ pub(crate) fn render_frame(
     requests: FrameRequests,
     pressure: Option<(&AtomicUsize, &AtomicUsize, usize)>,
 ) -> Rendered {
+    if let Some(size) = requests.resize {
+        renderer.resize(size);
+    }
     if requests.capture {
         renderer.request_capture();
     }
@@ -199,6 +205,10 @@ pub(crate) fn render_frame(
             .yield_on_change(generation, submitted);
     }
     let result = renderer.render_with_budget(list, scale_factor, budget);
+    // A frame that was not presented never reached the gate.
+    if let Some(gate) = renderer.present_gate() {
+        gate.open();
+    }
     let presented = matches!(result, Ok(FrameOutcome::Presented(_)));
     Rendered {
         sources: if presented && requests.draw_attribution {
@@ -249,6 +259,7 @@ impl HostSurface {
             metrics,
             #[cfg(not(target_arch = "wasm32"))]
             compositor: None,
+            gate: None,
             animations_suspended: false,
             requests: FrameRequests::default(),
             clock: FrameClock::default(),
@@ -269,7 +280,17 @@ impl HostSurface {
     ) -> Self {
         let mut surface = Self::new(id, renderer, metrics);
         surface.compositor = Some(compositor.link());
+        let gate = Arc::new(PresentGate::default());
+        surface.renderer().set_present_gate(Arc::clone(&gate));
+        surface.gate = Some(gate);
         surface
+    }
+
+    /// Holds back frames of this window that the compositor thread finishes
+    /// while the gate is armed. `None` when the surface presents inline.
+    #[must_use]
+    pub const fn present_gate(&self) -> Option<&Arc<PresentGate>> {
+        self.gate.as_ref()
     }
 
     /// The runtime window this surface presents.
@@ -320,10 +341,14 @@ impl HostSurface {
         if let Some(link) = &mut self.compositor {
             link.cancel();
         }
+        if let Some(gate) = &self.gate {
+            gate.open();
+        }
         // A new slot tells late completions apart from those of the next
         // renderer.
         let old = std::mem::take(&mut self.renderer);
         self.attached = false;
+        self.requests.resize = None;
         self.in_flight = 0;
         // Here, on the owning thread, after the frame the compositor may be
         // rendering with it.
@@ -333,8 +358,11 @@ impl HostSurface {
 
     /// Presents with `renderer` from now on, in place of the one
     /// [`Self::detach`] dropped. The shell should request a frame.
-    pub fn attach(&mut self, renderer: WgpuRenderer) {
+    pub fn attach(&mut self, mut renderer: WgpuRenderer) {
         self.detach();
+        if let Some(gate) = &self.gate {
+            renderer.set_present_gate(Arc::clone(gate));
+        }
         *lock(&self.renderer) = Some(renderer);
         self.attached = true;
         self.retry.note_recovered();
@@ -416,6 +444,7 @@ impl HostSurface {
 
     /// Applies a new native surface size and scale factor.
     pub fn resize(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
+        self.requests.resize = None;
         let metrics = WindowMetrics::new(size, scale_factor);
         let metrics_changed = self.metrics != metrics;
         let mut slot = lock(&self.renderer);
@@ -434,8 +463,32 @@ impl HostSurface {
             renderer.resize(size);
         }
         drop(slot);
+        self.apply_metrics(metrics)
+    }
+
+    /// Update layout immediately but configure the swapchain together with
+    /// the first frame laid out for this size. A native size callback with a
+    /// deadline must not block on the renderer lock behind an older frame.
+    /// Repeated changes before the next submission keep only the latest size.
+    pub fn resize_on_present(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
+        let metrics = WindowMetrics::new(size, scale_factor);
+        if self.metrics == metrics {
+            return ResizeOutcome::default();
+        }
+        if self.metrics.physical_size != size && self.attached {
+            self.requests.resize = Some(size);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(link) = &mut self.compositor {
+            link.cancel();
+        }
+        self.apply_metrics(metrics)
+    }
+
+    fn apply_metrics(&mut self, metrics: WindowMetrics) -> ResizeOutcome {
+        let metrics_changed = self.metrics != metrics;
         self.metrics = metrics;
-        let redraw = !size.is_zero();
+        let redraw = !metrics.physical_size.is_zero();
         if redraw {
             // A usable size makes attempts useful again: clear any backoff
             // or dormancy so recovery is prompt.

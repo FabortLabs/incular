@@ -23,6 +23,16 @@ pub(super) fn install() {
 
 fn answer(request: PermissionRequest) {
     match request {
+        // The system asks when the sensor is used and for each capture, and
+        // announces reads of the clipboard.
+        PermissionRequest::Status {
+            permission: Permission::Biometrics | Permission::Clipboard | Permission::ScreenCapture,
+            reply,
+        }
+        | PermissionRequest::Prompt {
+            permission: Permission::Biometrics | Permission::Clipboard | Permission::ScreenCapture,
+            reply,
+        } => reply.send(Ok(PermissionStatus::NotRequired)),
         PermissionRequest::Status { permission, reply } => reply.send(status(permission)),
         PermissionRequest::Prompt { permission, reply } => {
             PROMPTS.with_borrow_mut(|prompts| prompts.add(permission, reply));

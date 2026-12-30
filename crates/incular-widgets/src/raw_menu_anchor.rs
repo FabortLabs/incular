@@ -898,6 +898,7 @@ impl RawMenuAnchor {
 }
 
 impl From<RawMenuAnchor> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawMenuAnchor) -> Self {
         Widget::retained_builder(
             |revision| AnchorState::new(false, revision),
@@ -933,6 +934,7 @@ impl RawMenuAnchorGroup {
 }
 
 impl From<RawMenuAnchorGroup> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawMenuAnchorGroup) -> Self {
         Widget::retained_builder(
             |revision| AnchorState::new(true, revision),

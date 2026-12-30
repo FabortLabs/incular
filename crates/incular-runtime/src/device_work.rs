@@ -16,6 +16,10 @@ impl Application {
             match work {
                 BackgroundWork::Future(future) => drop(tokio.spawn(future)),
                 BackgroundWork::Blocking(work) => drop(tokio.spawn_blocking(work)),
+                BackgroundWork::Sleep(duration, reply) => drop(tokio.spawn(async move {
+                    crate::sleep(duration).await;
+                    reply.send(Ok(()));
+                })),
             }
         }
 
@@ -27,9 +31,7 @@ impl Application {
             }
             // Only the UI thread can start it.
             let started = started.clone();
-            dispatcher.dispatch(move |runtime| {
-                run(started.get_or_init(|| runtime.tokio_handle()), work);
-            });
+            dispatcher.with_tokio(move |tokio| run(started.get_or_init(|| tokio), work));
         });
     }
 }
@@ -44,6 +46,10 @@ impl Application {
                 match work {
                     BackgroundWork::Future(future) => future.await,
                     BackgroundWork::Blocking(work) => work(),
+                    BackgroundWork::Sleep(duration, reply) => {
+                        crate::sleep(duration).await;
+                        reply.send(Ok(()));
+                    }
                 }
             });
         });

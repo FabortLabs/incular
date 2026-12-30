@@ -28,6 +28,15 @@ fn next<T>(events: &mut DeviceEvents<T>) -> Next<T> {
     Pin::new(events).poll_next(&mut Context::from_waker(Waker::noop()))
 }
 
+/// Everything that is waiting.
+fn drain<T>(events: &mut DeviceEvents<T>) -> Vec<T> {
+    std::iter::from_fn(|| match next(events) {
+        Poll::Ready(Some(event)) => event.ok(),
+        _ => None,
+    })
+    .collect()
+}
+
 fn answer<T>(future: &mut DeviceFuture<T>) -> Poll<Result<T, DeviceError>> {
     pin!(future).poll(&mut Context::from_waker(Waker::noop()))
 }
@@ -147,19 +156,22 @@ fn a_hub_reaches_every_listener() {
 }
 
 #[test]
-fn a_hub_can_keep_the_first_event_for_later_listeners() {
-    let hub = DeviceEventHub::keeping_first();
+fn a_hub_can_repeat_its_last_events_for_later_listeners() {
+    let hub = DeviceEventHub::keeping_last(2);
     let mut early = hub.subscribe(4);
     hub.send(&"launch");
     hub.send(&"second");
     let mut late = hub.subscribe(4);
     hub.send(&"third");
+    let mut later = hub.subscribe(4);
     for expected in ["launch", "second", "third"] {
         assert_eq!(next(&mut early), Poll::Ready(Some(Ok(expected))));
-    }
-    for expected in ["launch", "third"] {
         assert_eq!(next(&mut late), Poll::Ready(Some(Ok(expected))));
     }
+    for expected in ["second", "third"] {
+        assert_eq!(next(&mut later), Poll::Ready(Some(Ok(expected))));
+    }
+    assert_eq!(next(&mut later), Poll::Pending);
 }
 
 #[test]
@@ -296,6 +308,7 @@ fn background_work_answers_and_goes_on_without_a_listener() {
                 assert!(future.as_mut().poll(context).is_ready());
             }
             BackgroundWork::Blocking(work) => work(),
+            BackgroundWork::Sleep(_, reply) => reply.send(Ok(())),
         }
     }
     assert_eq!(answer(&mut task), Poll::Ready(Ok(1)));
@@ -306,6 +319,22 @@ fn background_work_answers_and_goes_on_without_a_listener() {
     was_finished
         .recv_timeout(Duration::ZERO)
         .expect("it ran to its end");
+}
+
+#[test]
+fn a_hub_can_keep_events_until_someone_listens() {
+    let hub = DeviceEventHub::keeping_unheard(2);
+    hub.send(&1);
+    hub.send(&2);
+    hub.send(&3);
+    let mut first = hub.subscribe(4);
+    let mut second = hub.subscribe(4);
+    hub.send(&4);
+    assert_eq!(drain(&mut first), [2, 3, 4]);
+    assert_eq!(drain(&mut second), [4]);
+    drop((first, second));
+    hub.send(&5);
+    assert_eq!(drain(&mut hub.subscribe(4)), [5]);
 }
 
 /// One test, because the work belongs to the whole process.

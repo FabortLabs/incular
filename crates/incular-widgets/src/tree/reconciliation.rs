@@ -1980,11 +1980,8 @@ impl WidgetTree {
         }
         // This update satisfies only this element's build request. Dirty
         // descendants and independently scheduled layout work remain live.
-        #[cfg(feature = "devtools")]
-        element.widget.set_inspector_source(
-            widget.inspector_source(),
-            widget.inspector_source_is_framework(),
-        );
+        #[cfg(any(debug_assertions, feature = "devtools"))]
+        element.widget.copy_inspector_source(widget);
         element.dirty.remove(DirtyFlags::BUILD);
         self.diagnostics.identical_child_bailouts += 1;
         Ok(None)

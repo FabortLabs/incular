@@ -43,6 +43,19 @@ targets mirror along with its paint.
 `Transform::scale_non_uniform` also uses that pivot, with separate axis
 scales.
 
+## Layout errors
+
+A failed layout returns `TreeError::Layout`, whose `LayoutError` names the
+widget, the application line that wrote it, the constraints it received, the
+widget that removed a missing limit and a fix. `TreeError::cause` has the bare
+failure to match on.
+
+The line comes from `#[track_caller]`, in debug builds only. A `From<..> for
+Widget` impl and a constructor that takes a child carry
+`#[cfg_attr(debug_assertions, track_caller)]`, so release builds store nothing
+and pass nothing. Without the attribute a widget is still named, but placed by
+the closest widget around it. DevTools shows the same lines.
+
 ## Frame recursion diagnostics
 
 Build, layout, paint, semantics, and compositor traversal track their active

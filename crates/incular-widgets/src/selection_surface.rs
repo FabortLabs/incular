@@ -1260,6 +1260,7 @@ impl SelectableSurface {
 }
 
 impl From<SelectableSurface> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SelectableSurface) -> Self {
         Widget::with_mounted_value_lifecycle(
             MountedSurface::default,

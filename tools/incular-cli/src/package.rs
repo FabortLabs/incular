@@ -97,8 +97,8 @@ impl FromStr for Format {
             "ios" | "ipa" => "`cargo incular build ios --device --release` makes the app; sign it \
                  with your provisioning profile in Xcode, which uploads it to the App Store"
                 .into(),
-            "web" => "a web app needs no installer: put the page and its wasm on a web host, and \
-                 people get the newest version whenever they load it"
+            "web" => "a web app needs no installer: put what `cargo incular build web --dist` \
+                 makes on a web host, and people get the newest version whenever they load it"
                 .into(),
             _ => "the formats are msix, dmg, appimage and flatpak".into(),
         })

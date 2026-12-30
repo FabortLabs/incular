@@ -579,6 +579,7 @@ fn normalize_media_query(data: RuntimeEnvironment) -> RuntimeEnvironment {
 }
 
 impl From<MediaQuery> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: MediaQuery) -> Self {
         Widget::compared_environment_scope(Rc::new(value.data), value.child)
     }
@@ -714,6 +715,7 @@ impl Localizations {
 }
 
 impl From<Localizations> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Localizations) -> Self {
         let direction = value.text_direction();
         let locale = value.locale.clone();
@@ -822,6 +824,7 @@ impl DefaultSelectionStyle {
 }
 
 impl From<DefaultSelectionStyle> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DefaultSelectionStyle) -> Self {
         let style = DefaultSelectionData {
             cursor_color: value.cursor_color,
@@ -875,6 +878,7 @@ impl Directionality {
 }
 
 impl From<Directionality> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Directionality) -> Self {
         Widget::compared_environment_scope(Rc::new(value.text_direction), value.child)
     }
@@ -1053,6 +1057,7 @@ impl DefaultTextStyle {
 }
 
 impl From<DefaultTextStyle> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DefaultTextStyle) -> Self {
         let (scope, child) = value.into_scope(None);
         Widget::scope_value(scope, child)
@@ -1085,6 +1090,7 @@ impl DefaultTextHeightBehavior {
 }
 
 impl From<DefaultTextHeightBehavior> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DefaultTextHeightBehavior) -> Self {
         crate::InheritedTheme::scope(value.behavior, value.child)
     }
@@ -1120,6 +1126,7 @@ impl OrientationBuilder {
 }
 
 impl From<OrientationBuilder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: OrientationBuilder) -> Self {
         let builder = value.builder;
         LayoutBuilder::new(move |context, constraints| {
@@ -1157,6 +1164,7 @@ impl DeviceOrientationBuilder {
 }
 
 impl From<DeviceOrientationBuilder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DeviceOrientationBuilder) -> Self {
         let builder = value.builder;
         Builder::new(move |context| builder(context, MediaQuery::orientation_of(context))).into()
@@ -1214,6 +1222,7 @@ impl ScrollConfiguration {
 }
 
 impl From<ScrollConfiguration> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ScrollConfiguration) -> Self {
         Widget::compared_environment_scope(Rc::new(value.behavior), value.child)
     }
@@ -1297,6 +1306,7 @@ impl PrimaryScrollController {
 }
 
 impl From<PrimaryScrollController> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PrimaryScrollController) -> Self {
         let scope = PrimaryScrollScope {
             controller: Some(value.controller.clone()),
@@ -1587,6 +1597,7 @@ impl TickerModeScope {
 }
 
 impl From<TickerMode> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: TickerMode) -> Self {
         let local = TickerModeScope {
             enabled: value.enabled,
@@ -1897,6 +1908,7 @@ impl LookupBoundary {
 }
 
 impl From<LookupBoundary> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: LookupBoundary) -> Self {
         LOOKUP_BOUNDARY_SCOPE
             .with(|scope| Widget::shared_environment_scope(scope.clone(), value.child))
@@ -1967,6 +1979,7 @@ impl SensitiveContent {
 }
 
 impl From<SensitiveContent> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SensitiveContent) -> Self {
         Widget::environment_scope(value.sensitivity, value.child)
     }
