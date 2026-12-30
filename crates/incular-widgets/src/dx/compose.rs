@@ -1,0 +1,130 @@
+//! Short ways to put widgets together: the [`widgets!`](crate::widgets) list,
+//! state that lives with a mounted widget and plain strings as text.
+
+use std::ops::RangeTo;
+
+use crate::{BuildContext, Text, Widget};
+
+/// What one item of [`widgets!`](crate::widgets) adds to the list.
+///
+/// Implemented for everything that becomes a [`Widget`], and for `..items`,
+/// which adds each item of an iterable.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a widget",
+    label = "not a widget",
+    note = "write `..items` to add every item of a `Vec`, an `Option` or an iterator"
+)]
+pub trait WidgetListItem {
+    #[doc(hidden)]
+    fn append_to(self, list: &mut Vec<Widget>);
+}
+
+impl<W: Into<Widget>> WidgetListItem for W {
+    fn append_to(self, list: &mut Vec<Widget>) {
+        list.push(self.into());
+    }
+}
+
+impl<I> WidgetListItem for RangeTo<I>
+where
+    I: IntoIterator,
+    I::Item: Into<Widget>,
+{
+    fn append_to(self, list: &mut Vec<Widget>) {
+        list.extend(self.end.into_iter().map(Into::into));
+    }
+}
+
+/// Builds a `Vec<Widget>` from children of different types.
+///
+/// Each item is anything that becomes a [`Widget`]. `..items` adds every item
+/// of an iterable, as Dart's `...items` does; an `Option` is an iterable of
+/// none or one, so it writes Dart's collection `if`.
+///
+/// ```
+/// use incular_widgets::{Column, SizedBox, Text, widgets};
+///
+/// let names = ["Ada", "Grace"];
+/// let error: Option<&str> = None;
+/// let list = Column::new(widgets![
+///     Text::new("Members"),
+///     SizedBox::new().height(8.0),
+///     ..names.map(Text::new),
+///     ..error.map(Text::new),
+///     ..(names.len() > 1).then(|| Text::new("More than one")),
+/// ]);
+/// assert_eq!(list.children.len(), 5);
+/// ```
+#[macro_export]
+macro_rules! widgets {
+    ($($item:expr),* $(,)?) => {{
+        #[allow(unused_mut)]
+        let mut list = ::std::vec::Vec::<$crate::Widget>::with_capacity(
+            <[()]>::len(&[$($crate::__widget_list_unit!($item)),*]),
+        );
+        $($crate::WidgetListItem::append_to($item, &mut list);)*
+        list
+    }};
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __widget_list_unit {
+    ($item:expr) => {
+        ()
+    };
+}
+
+/// Keeps state with one mounted widget: Flutter's `State` without the class.
+///
+/// `init` runs once when the widget mounts, and `build` runs with that value
+/// for as long as it stays. The state is dropped when the widget leaves the
+/// tree. Several values go in a tuple or a struct.
+///
+/// ```ignore
+/// local(
+///     || Signal::new(0),
+///     |count, _cx| {
+///         Column::new(widgets![
+///             count.watch(|n| Text::new(format!("Count: {n}"))),
+///             FilledButton::new("Add").on_pressed(count.update_with(|n| *n += 1)),
+///         ])
+///     },
+/// )
+/// ```
+///
+/// As in Flutter, the position in the tree decides which state a widget gets.
+/// Where two widgets with the same type of state take turns in one place, or
+/// their order changes, give each a key with [`Widget::with_key`].
+#[must_use]
+pub fn local<T, W>(
+    init: impl Fn() -> T + 'static,
+    build: impl for<'a> Fn(&T, &BuildContext<'a>) -> W + 'static,
+) -> Widget
+where
+    T: 'static,
+    W: Into<Widget>,
+{
+    Widget::with_mounted_value(init, move |state, context| build(state, context).into())
+}
+
+/// A string is a [`Text`] in the surrounding style.
+impl From<&str> for Widget {
+    fn from(text: &str) -> Self {
+        Text::new(text).into()
+    }
+}
+
+/// A string is a [`Text`] in the surrounding style.
+impl From<String> for Widget {
+    fn from(text: String) -> Self {
+        Text::new(text).into()
+    }
+}
+
+/// A string is a [`Text`] in the surrounding style.
+impl From<&String> for Widget {
+    fn from(text: &String) -> Self {
+        Text::new(text).into()
+    }
+}

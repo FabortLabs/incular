@@ -81,6 +81,10 @@ pub fn run(cli: Cli) -> Result<()> {
             &Project::find(&args.which.selection())?,
             &args,
         )?),
+        Command::Api => {
+            print!("{}", new::API_MD);
+            Ok(())
+        }
         Command::Search(args) => Ok(registry::search(&args)?),
         Command::Icons(args) => Ok(registry::icons(&args)?),
         Command::View(args) => Ok(registry::view(&args)?),

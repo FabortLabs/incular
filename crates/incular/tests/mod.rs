@@ -202,6 +202,8 @@ mod semantics_geometry_frames;
 mod semantics_incremental_consistency;
 #[path = "shared_routes.rs"]
 mod shared_routes;
+#[path = "short_forms.rs"]
+mod short_forms;
 #[path = "store.rs"]
 mod store;
 #[path = "test_placement.rs"]
@@ -212,6 +214,8 @@ mod text_field_allocations;
 mod text_overflow_surface;
 #[path = "theme_invalidation.rs"]
 mod theme_invalidation;
+#[path = "token_screens.rs"]
+mod token_screens;
 #[path = "widgets_api.rs"]
 mod widgets_api;
 #[path = "workspace_layout.rs"]

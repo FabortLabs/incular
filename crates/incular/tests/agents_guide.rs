@@ -1,28 +1,22 @@
 //! The example in the `AGENTS.md` that `cargo incular new` writes, compiled and
 //! run as it stands there.
 
-use incular::controls_prelude::PrimaryButton;
-use incular::prelude::*;
+use incular::material_prelude::*;
 
 fn counter(count: &Signal<u32>) -> Widget {
-    let (shown, clicked) = (count.clone(), count.clone());
-    let children: Vec<Widget> = vec![
-        Builder::new(move |_cx| Text::new(format!("Count: {}", shown.get())).into()).into(),
-        PrimaryButton::new("Add")
-            .on_click(move || clicked.update(|n| *n += 1))
-            .into(),
-    ];
-    Column::new(children).spacing(12.0).into()
+    Column::new(widgets![
+        count.watch(|n| Text::new(format!("Count: {n}"))),
+        FilledButton::new("Add").on_pressed(count.update_with(|n| *n += 1)),
+    ])
+    .spacing(12.0)
+    .into()
 }
 
 #[test]
 fn add_button_counts() {
     let count = Signal::new(0);
     let state = count.clone();
-    let mut app = Application::new(move |_cx| {
-        Directionality::new(TextDirection::Ltr, counter(&state)).into()
-    })
-    .unwrap();
+    let mut app = Application::new(move |_cx| MaterialApp::new(counter(&state)).into()).unwrap();
     // Simulated input waits for the app, so send it from another thread.
     let simulation = app.simulation();
     let click = std::thread::spawn(move || simulation.click("Add"));

@@ -348,6 +348,25 @@ impl ThemeData {
         &self.inner.core
     }
 
+    /// The theme around `context`, or the default light theme without a
+    /// `MaterialApp` or [`Theme`] above it, as Flutter's `Theme.of`.
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> Self {
+        Theme::of(context).unwrap_or_default()
+    }
+
+    /// Flutter's `ThemeData.colorScheme`.
+    #[must_use]
+    pub fn color_scheme(&self) -> &ColorScheme {
+        &self.core().color_scheme
+    }
+
+    /// Flutter's `ThemeData.textTheme`.
+    #[must_use]
+    pub fn text_theme(&self) -> &TextTheme {
+        &self.core().text_theme
+    }
+
     /// The transition of a Material page route under this theme: Flutter's
     /// `MaterialPageRoute.buildTransitions`, picking the theme's builder for
     /// its platform. Push a route with it as the route's transition.

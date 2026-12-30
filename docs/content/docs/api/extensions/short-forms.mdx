@@ -1,0 +1,99 @@
+---
+title: Short forms
+description: Child lists, local state, signal callbacks and dialogs with the least code.
+icon: Minimize2
+---
+
+These forms do what the longer ones do, without conversions, clones and
+wrappers. Coding agents write less with them, and so do people.
+
+```rust
+use incular::material_prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = Application::new(|_cx| {
+        MaterialApp::new(local(
+            || (Signal::new(0), Signal::new(false)),
+            |(count, asking), _cx| {
+                let page = Column::new(widgets![
+                    count.watch(|n| Text::new(format!("Count: {n}")).font_size(24.0).bold()),
+                    FilledButton::new("Add").on_pressed(count.update_with(|n| *n += 1)),
+                    TextButton::new("Reset").on_pressed(asking.set_to(true)),
+                    ..(count.get() > 9).then(|| "That is a lot."),
+                ])
+                .main_center()
+                .spacing(12.0);
+                let (reset, close) = (count.set_to(0), asking.set_to(false));
+                asking.dialog(Scaffold::new(page), move || {
+                    let (reset, close) = (reset.clone(), close.clone());
+                    AlertDialog::new()
+                        .title("Start over?")
+                        .action(TextButton::new("Reset").on_pressed(move || {
+                            reset();
+                            close();
+                        }))
+                })
+            },
+        ))
+        .into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+## Children
+
+`widgets![..]` makes the child list of a `Column`, `Row`, `Stack`, `ListView`
+and the rest. Each item is any widget or a string, so nothing needs `.into()`.
+`..items` adds every item of an iterable. An `Option` has one or none, so
+`..show.then(|| panel())` is Dart's `if (show) panel()`.
+
+A list of one type needs no macro: `Column::new(names.iter().map(row))`.
+
+A string is a [`Text`](/docs/api/content/text) wherever a widget is expected:
+`ListTile::new("Privacy").subtitle("Who sees your profile")`.
+
+## State of one widget
+
+`local(init, build)` is Flutter's `State` without a class. `init` runs once
+when the widget mounts, `build` gets the value on every build, and the value is
+dropped with the widget. Use a tuple or a struct for more than one signal or
+controller. State that several screens share still belongs in a
+[`Store`](/docs/api/state/store) or a signal made outside the build closure.
+
+The position in the tree decides which state a widget gets. Give each a key
+with `with_key` where two with the same type of state trade places.
+
+## Signals in callbacks
+
+Each of these borrows the [`Signal`](/docs/api/state/signal), so a closure
+needs no clone made for it first.
+
+| Call | Gives | Use |
+| --- | --- | --- |
+| `watch(\|value\| widget)` | `Widget` | rebuilds only this part |
+| `set_to(value)` | `Fn()` | `.on_pressed(tab.set_to(2))` |
+| `update_with(\|value\| ..)` | `Fn()` | `.on_pressed(count.update_with(\|n\| *n += 1))` |
+| `setter()` | `Fn(T)` | `.on_changed(sounds.setter())` |
+
+## Dialogs
+
+`open.dialog(page, || dialog)`, on a `Signal<bool>`, shows a modal dialog over
+the window while the signal is true. A press outside, Escape and Android's back
+button set it to false. It needs a `MaterialApp` or `WidgetsApp` above it.
+
+## Settings that most widgets use
+
+| Short | Long |
+| --- | --- |
+| `Text::new("Hi").font_size(20.0).bold()` | `.style(TextStyle::new().font_size(20.0).bold())` |
+| `.max_lines(1)` | `.max_lines(Some(1))` |
+| `.main_min()`, `.main_center()`, `.main_end()`, `.main_between()` | `.main_axis_size(MainAxisSize::Min)`, `.main_axis_alignment(..)` |
+| `.cross_start()`, `.cross_end()`, `.cross_stretch()` | `.cross_axis_alignment(..)` |
+| `Color::hex(0x2B62E3)`, `Color::rgb(43, 98, 227)` | `Color::rgba(43, 98, 227, 255)` |
+| `GridView::extent(240.0, cards).spacing(12.0)` | a `SliverGridDelegate` with both spacings |
+| `ThemeData::of(cx).text_theme()` | `Theme::of(cx).unwrap_or_default().core().text_theme` |
+
+Related: [`Chainable modifiers`](/docs/api/extensions/styled),
+[`Signal`](/docs/api/state/signal), [`Column`](/docs/api/layout-widgets/column).

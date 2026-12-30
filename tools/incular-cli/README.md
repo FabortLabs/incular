@@ -26,6 +26,7 @@ cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
 cargo incular devices               # connected Android devices and booted iOS simulators
 cargo incular info                  # the package, binary, Incular.toml and features the tool uses
+cargo incular api                   # the signatures most screens need, for coding agents
 cargo incular search                # the components in the registry; words filter them
 cargo incular icons house           # find icons; without words, their libraries by maker
 cargo incular view button           # a component's example and source
