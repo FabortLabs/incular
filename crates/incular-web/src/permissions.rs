@@ -221,13 +221,13 @@ pub(crate) async fn is_blocked(name: &str) -> bool {
         .is_some_and(|status| status.state() == PermissionState::Denied)
 }
 
-fn get(object: &JsValue, key: &str) -> Option<JsValue> {
+pub(crate) fn get(object: &JsValue, key: &str) -> Option<JsValue> {
     Reflect::get(object, &key.into())
         .ok()
         .filter(|value| !value.is_undefined())
 }
 
-fn text(object: &JsValue, key: &str) -> Option<String> {
+pub(crate) fn text(object: &JsValue, key: &str) -> Option<String> {
     get(object, key)?.as_string()
 }
 

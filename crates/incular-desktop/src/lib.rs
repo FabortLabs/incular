@@ -3,6 +3,8 @@ mod application_shell;
 mod auxiliary_positioning;
 #[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
+#[cfg(not(target_arch = "wasm32"))]
+mod device_files;
 mod display;
 mod display_identity;
 mod environment;
@@ -160,6 +162,8 @@ enum RuntimeWakeEvent {
     DevTools,
     #[cfg(not(target_arch = "wasm32"))]
     UiWork(incular_platform::device::UiWork),
+    #[cfg(not(target_arch = "wasm32"))]
+    Files(incular_platform::files::FilesRequest),
     #[cfg(feature = "hot-reload")]
     HotPatch(incular_runtime::HotPatch),
     Accessibility(AccessKitEvent),
@@ -417,6 +421,7 @@ pub fn run_application_with_services(
         incular_platform::device::install_ui_thread(move |work| {
             let _ = work_proxy.send_event(RuntimeWakeEvent::UiWork(work));
         });
+        crate::device_files::install(proxy.clone());
     }
     #[cfg(target_arch = "wasm32")]
     incular_platform::device::install_ui_thread(|work| work());
@@ -794,6 +799,20 @@ impl DesktopHost {
         };
         self.application
             .handle_application_activation(ApplicationActivation::GlobalShortcutInvoked(id));
+    }
+
+    /// Those of the focused window, or of any if another app has the focus.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn front_file_dialogs(&self) -> Option<incular_runtime::FileDialogService> {
+        let focused = |id: &IncularWindowId| {
+            self.native_ids
+                .get(id)
+                .and_then(|native| self.windows.get(native))
+                .is_some_and(|state| state.environment.is_focused())
+        };
+        let ids = self.application.active_window_ids();
+        let front = ids.iter().find(|id| focused(id)).or(ids.first())?;
+        Some(self.application.window_handle(*front)?.file_dialogs())
     }
 
     fn start_pending_file_dialogs(&mut self) {
@@ -3112,6 +3131,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::Runtime => self.application.process_runtime_work(),
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::UiWork(work) => work(),
+            #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::Files(request) => {
+                crate::device_files::start(request, self.front_file_dialogs());
+            }
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]

@@ -38,6 +38,12 @@ Android platform integration for Incular.
   activity (`Permissions.kt`). Android reports a final refusal like a permission
   that was never asked for, so the shell remembers earlier refusals in its
   `dev.incular.permissions` preferences.
+- `incular::files` uses the Storage Access Framework and, from Android 13 or with
+  its update for Android 11 and 12, the photo picker (`Files.kt`). Picked files
+  open as file descriptors, so Rust reads them without a copy through Java. In a
+  picked folder Android finds documents by its own IDs, so a path takes one query
+  for each name, and a write is not atomic. Access ends with the process or the
+  next restart of the device.
 - `native` is for crates that call Android: a JNI environment on any thread
   that finds the app's classes, the current activity, `start_activity_for_result`
   and the intents that open the app. An answer survives an activity that Android

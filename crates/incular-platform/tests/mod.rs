@@ -20,6 +20,8 @@ mod data_transfer;
 mod device;
 #[path = "file_dialog.rs"]
 mod file_dialog;
+#[path = "files.rs"]
+mod files;
 #[path = "flutter350_android_view_creation_transport.rs"]
 mod flutter350_android_view_creation_transport;
 #[path = "flutter350_android_view_gesture_transport.rs"]

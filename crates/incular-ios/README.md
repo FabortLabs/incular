@@ -49,5 +49,9 @@ iOS platform integration for Incular.
 - The `permission-*` features answer `incular::permissions`
   (`incular_host::install_permissions`, shared with macOS). A permission without
   its feature or its text in `Info.plist` answers `NotDeclared`.
+- `incular::files` uses the document picker and the photo picker, one at a time.
+  Picked files are copies that go when the last `FileHandle` does; a picked folder
+  is used in place, and its handles hold the access to it. Photos arrive as JPEG
+  instead of HEIC.
 
 See `system-design/MOBILE.md` for the full design.

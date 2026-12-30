@@ -12,6 +12,7 @@
     "device-apis",
     "permissions",
     "biometrics",
+    "files",
     "text-input",
     "shortcuts-tray",
     "capabilities",

@@ -39,7 +39,7 @@ pub use incular_widgets::widget_previews;
     feature = "mobile-host"
 ))]
 #[doc(inline)]
-pub use incular_platform::{clipboard, device, permissions};
+pub use incular_platform::{clipboard, device, files, permissions};
 
 /// Checks the user by fingerprint or face.
 #[cfg(feature = "biometrics")]
