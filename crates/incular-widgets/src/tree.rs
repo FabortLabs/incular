@@ -196,6 +196,7 @@ mod widget;
 
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
+pub use context::building_element;
 pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
     RawGestureLayoutError, debug_check_has_media_query, debug_check_has_table,
@@ -203,7 +204,6 @@ pub use context::{
 };
 pub(crate) use context::{missing_media_query, missing_widgets_localizations};
 pub use descriptors::*;
-pub(crate) use specs::WidgetKind;
 pub use specs::{
     AnimationRetargetBridge, ButtonSpec, ExplicitSemantics, FrameDelegate, FrameGeometry,
     FrameTick, RasterSourceEffects, TextFieldSpec,
@@ -211,6 +211,7 @@ pub use specs::{
 pub(crate) use specs::{
     ChildLayoutMode, DecorationHitGeometry, DirectionRequirement, GestureSemanticPolicy,
 };
+pub(crate) use specs::{RebuildWhen, WidgetKind};
 use specs::{SemanticCallbacks, SemanticProperties};
 
 use semantics::widget_text;

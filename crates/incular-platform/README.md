@@ -40,6 +40,12 @@ crate has no executor of its own.
 `permissions` is the first such API: `permissions::install_host` is for shells
 and `permissions::fake` for tests.
 
+`clipboard` is the clipboard for app code. Native shells give
+`install_blocking_host` a `Clipboard` that a background thread opens for the
+requests that wait, in their order, and a function that starts to report
+changes. `fake_memory` is a clipboard for tests. Text fields use the window's
+synchronous `Clipboard` instead.
+
 ## Files
 
 `files` has the pickers and the app's own folders. A `FileHandle` is a path, an

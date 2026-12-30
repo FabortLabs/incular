@@ -418,6 +418,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         media::install(dispatcher);
     }
 
+    fn install_clipboard(&self) {
+        clipboard::install_device_clipboard();
+    }
+
     fn install_permissions(&self) {
         permissions::install();
     }

@@ -1,0 +1,53 @@
+---
+title: Keep
+description: Skip a subtree while its inputs are unchanged.
+icon: Pin
+---
+
+A parent that rebuilds describes everything below it again. `Keep::new(inputs,
+build)` skips that for one part: while the new inputs equal the previous ones,
+`build` does not run and nothing below is compared, laid out or painted again.
+Flutter needs a `const` widget or a cached instance for the same effect.
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let seconds = Signal::new(0_u32);
+    let names = Signal::new(vec!["Ada".to_owned(), "Grace".to_owned()]);
+    let app = Application::new(move |_cx| {
+        let clock = Text::new(format!("{} s", seconds.get()));
+        // A new second rebuilds the clock, and leaves the list alone.
+        let list = Keep::new(names.get(), |_cx, names| {
+            Column::new(names.iter().map(|name| Text::new(name.as_str()))).into()
+        });
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([Widget::from(clock), list.into()]),
+        )
+        .into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+## Rules
+
+- **Inputs** are anything with `PartialEq`: one value, a tuple, or a struct with
+  `#[derive(PartialEq)]`. List every changing value the subtree shows.
+- **Read inputs from the second argument** of `build`, not from captured
+  variables. After an update with equal inputs the earlier closure stays in use,
+  with what it captured. Capture only handles that remain the same, such as a
+  signal or a controller.
+- **Signals and inherited values** (a theme, `MediaQuery`) that `build` or a
+  widget below reads still rebuild their reader. They are not inputs.
+- **State below** lives on when the inputs change.
+- **Hot reload** runs `build` again whatever the inputs.
+
+## When to use it
+
+Use it for a large part below a builder that rebuilds often for something else.
+Comparing the inputs costs time too, so a few widgets gain nothing. If one
+signal causes the rebuilds, reading it in a small `Builder`
+of its own is simpler still.

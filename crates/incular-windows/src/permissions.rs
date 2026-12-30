@@ -95,6 +95,8 @@ fn open_settings(permission: Permission) -> Result<(), DeviceError> {
         Permission::Microphone => "ms-settings:privacy-microphone",
         Permission::Location => "ms-settings:privacy-location",
         Permission::Notifications => "ms-settings:notifications",
+        // Where Windows Hello is set up.
+        Permission::Biometrics => "ms-settings:signinoptions",
         _ => return Err(DeviceError::Unsupported),
     });
     // SAFETY: `page` is a NUL-terminated UTF-16 string that outlives the call;

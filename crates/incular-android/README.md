@@ -59,6 +59,10 @@ Android platform integration for Incular.
   mirror, and the runtime rejects late edits or actions from its old client.
   Hardware keys go to key handlers and fields; copy and paste use the
   system clipboard.
+- `incular::clipboard` carries text, HTML, images and files
+  (`SystemClipboard`, on a background thread). Images and files cross between
+  apps as `content:` addresses: `ClipboardProvider` serves what the app copied,
+  and what it pastes is copied into its cache directory.
 - Password managers see each field of the focused `AutofillGroup` as a virtual
   view (`AutofillFields`), fill them together and offer to save them.
 - The status and navigation bar icons and colours follow `SystemUiOverlayStyle`:

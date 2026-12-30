@@ -476,6 +476,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (isShown) IncularNative.nativeWindowFocus(hasFocus)
+        if (hasFocus) SystemClipboard.check(applicationContext)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

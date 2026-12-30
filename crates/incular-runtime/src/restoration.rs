@@ -324,6 +324,35 @@ impl RestorationStore for BrowserRestorationStore {
     }
 }
 
+/// Where [`Preferences`](crate::Preferences) of an application are kept: next
+/// to its restoration snapshot, or in `localStorage`.
+pub(crate) fn preferences_store(
+    application_id: &str,
+    name: Option<&str>,
+) -> Result<Arc<dyn RestorationStore>, RestorationStoreError> {
+    validate_application_id(application_id)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let directory = incular_platform::application_data_local_directory(application_id)
+            .ok_or_else(|| {
+                RestorationStoreError::new("this system names no application data directory")
+            })?;
+        let file = name.map_or_else(
+            || "preferences.json".to_owned(),
+            |name| format!("preferences-{name}.json"),
+        );
+        Ok(Arc::new(FileRestorationStore::new(directory.join(file))))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Application IDs contain no slash, so the keys cannot collide.
+        let name = name.map(|name| format!("/{name}")).unwrap_or_default();
+        Ok(Arc::new(BrowserRestorationStore {
+            key: format!("incular.preferences.{application_id}{name}"),
+        }))
+    }
+}
+
 /// Stable configuration for an opt-in application restoration session.
 #[derive(Clone)]
 pub struct RestorationConfig {
@@ -1218,7 +1247,7 @@ impl Drop for ScopeLease {
     }
 }
 
-fn validate_application_id(application_id: &str) -> Result<(), RestorationStoreError> {
+pub(crate) fn validate_application_id(application_id: &str) -> Result<(), RestorationStoreError> {
     let rejected = application_id.trim().is_empty()
         || application_id.contains(['/', '\\', '\0'])
         || application_id.chars().any(char::is_control)
@@ -1227,7 +1256,7 @@ fn validate_application_id(application_id: &str) -> Result<(), RestorationStoreE
             .any(|segment| segment == "." || segment == "..");
     if rejected {
         return Err(RestorationStoreError::new(
-            "restoration application id must be a stable filesystem-safe identifier",
+            "an application id or name must be a stable filesystem-safe identifier",
         ));
     }
     Ok(())

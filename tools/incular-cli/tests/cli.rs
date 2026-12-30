@@ -207,6 +207,27 @@ fn new_app_files_are_valid() {
 }
 
 #[test]
+fn agents_guide_names_real_commands() {
+    let app = NewApp::with_package("demo".to_owned(), &TemplateArgs::default()).unwrap();
+    let files = app.files().unwrap();
+    let (_, guide) = files.iter().find(|(name, _)| *name == "AGENTS.md").unwrap();
+    // Agents read it in every session.
+    assert!(guide.len() < 4096, "{} bytes", guide.len());
+    let commands: Vec<Vec<&str>> = guide
+        .lines()
+        .filter(|line| line.starts_with("cargo incular "))
+        .map(|line| {
+            let command = line.split('#').next().unwrap_or_default();
+            command.split_whitespace().skip(2).collect()
+        })
+        .collect();
+    assert!(!commands.is_empty());
+    for command in commands {
+        assert!(parse(&command).is_ok(), "{command:?} does not parse");
+    }
+}
+
+#[test]
 fn new_rejects_bad_names_and_ids() {
     let args = |path: &str, id: Option<&str>| NewArgs {
         path: PathBuf::from(path),
@@ -243,6 +264,7 @@ fn init_creates_an_app_around_the_files_there() {
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
     std::fs::write(app.join(".gitignore"), "*.log").unwrap();
+    std::fs::write(app.join("AGENTS.md"), "Ours.\n").unwrap();
     init(&app).unwrap();
 
     let manifest: toml::Table =
@@ -260,6 +282,10 @@ fn init_creates_an_app_around_the_files_there() {
     assert_eq!(
         std::fs::read_to_string(app.join(".gitignore")).unwrap(),
         "*.log\n/target\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),
+        "Ours.\n"
     );
     // A second init would overwrite the config.
     assert!(init(&app).unwrap_err().to_string().contains("already has"));

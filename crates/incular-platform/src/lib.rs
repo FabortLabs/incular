@@ -28,6 +28,7 @@ mod android_text_input;
 mod browser_input_action;
 mod capabilities;
 mod channel_buffer_control;
+pub mod clipboard;
 mod clipboard_channel;
 mod content_sensitivity;
 mod data_transfer;

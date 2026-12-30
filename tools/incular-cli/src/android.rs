@@ -6,6 +6,7 @@
 use crate::{
     Attach,
     config::{Abi, AndroidSigning, AppConfig, FILE_NAME, NetworkConfig},
+    links::Links,
     process,
     project::{Profile, Project},
 };
@@ -241,6 +242,14 @@ pub fn build(
         eprintln!(
             "note: signed with Android's debug key, which stores refuse; set android.signing in \
              {FILE_NAME} to ship this build"
+        );
+    }
+    let reviewed = project.config.permissions.play_reviewed();
+    if package == PackageKind::Bundle && !reviewed.is_empty() {
+        eprintln!(
+            "note: Google Play asks in its console why an app needs {}, and refuses apps that can \
+             do without",
+            reviewed.join(" and ")
         );
     }
     Ok(gradle_project
@@ -516,22 +525,8 @@ fn gradle_files(project: &GradleProject<'_>) -> Vec<(PathBuf, String)> {
         .collect::<Vec<_>>()
         .join(", ");
     let version = process::kotlin_string(version);
-    let mut permissions = String::new();
-    for permission in std::iter::once("android.permission.INTERNET").chain(
-        config
-            .android
-            .permissions
-            .iter()
-            .map(String::as_str)
-            .filter(|permission| *permission != "android.permission.INTERNET"),
-    ) {
-        // Writing to a `String` can't fail.
-        let _ = writeln!(
-            permissions,
-            "    <uses-permission android:name=\"{}\" />",
-            process::xml_escape(permission)
-        );
-    }
+    let permissions = uses_permissions(config);
+    let link_filters = link_filters(&config.links);
     let label = process::xml_escape(&config.name);
     let kotlin_path = |path: &Path| process::kotlin_string(&process::portable(path));
     let mut source_sets = String::new();
@@ -697,7 +692,13 @@ android {{
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+{link_filters}        </activity>
+        <!-- Images and files that the app copied, for the app they are pasted into. -->
+        <provider
+            android:name="dev.incular.ClipboardProvider"
+            android:authorities="${{applicationId}}.incular.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <!-- Reports folds and hinges, on devices that have them. -->
         <uses-library
             android:name="androidx.window.extensions"
@@ -714,6 +715,69 @@ android {{
         files.push((path.join("xml").join("incular_network_security.xml"), xml));
     }
     files
+}
+
+/// The manifest's `<uses-permission>`s, and the hardware they would otherwise
+/// make the app require.
+fn uses_permissions(config: &AppConfig) -> String {
+    let mut xml = String::new();
+    // Writing to a `String` can't fail.
+    for (name, permission) in config.permissions.android(&config.android.permissions) {
+        let _ = write!(
+            xml,
+            "    <uses-permission android:name=\"{}\"",
+            process::xml_escape(&name)
+        );
+        if let Some(sdk) = permission.max_sdk {
+            let _ = write!(xml, " android:maxSdkVersion=\"{sdk}\"");
+        }
+        if permission.never_for_location {
+            xml.push_str(" android:usesPermissionFlags=\"neverForLocation\"");
+        }
+        xml.push_str(" />\n");
+    }
+    for feature in config.permissions.android_features() {
+        let _ = writeln!(
+            xml,
+            "    <uses-feature android:name=\"{feature}\" android:required=\"false\" />"
+        );
+    }
+    xml
+}
+
+/// The activity's intent filters for `[links]`.
+fn link_filters(links: &Links) -> String {
+    let filter = |attributes: &str, data: &str| {
+        format!(
+            r#"            <intent-filter{attributes}>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+{data}            </intent-filter>
+"#
+        )
+    };
+    let data = |attribute: &str, values: &[String]| -> String {
+        values
+            .iter()
+            .map(|value| {
+                let value = process::xml_escape(value);
+                format!("                <data android:{attribute}=\"{value}\" />\n")
+            })
+            .collect()
+    };
+    let mut filters = String::new();
+    // Android combines every scheme of a filter with every host, so the two
+    // kinds need filters of their own.
+    if !links.schemes.is_empty() {
+        filters += &filter("", &data("scheme", &links.schemes));
+    }
+    if !links.domains.is_empty() {
+        let hosts = data("host", &links.domains);
+        let https = "                <data android:scheme=\"https\" />\n";
+        filters += &filter(" android:autoVerify=\"true\"", &format!("{https}{hosts}"));
+    }
+    filters
 }
 
 /// R8 rules every app needs: native code finds these classes by name.

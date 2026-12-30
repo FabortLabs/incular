@@ -57,7 +57,8 @@ def main() -> int:
                 '[package]\nname = "incular-docs-examples"\nversion = "0.0.0"\n'
                 'edition = "2024"\npublish = false\n\n[workspace]\n\n[dependencies]\n'
                 'incular = { path = ' + json.dumps((ROOT / "crates/incular").as_posix())
-                + ', features = ["devtools"] }\n', encoding="utf-8"
+                + ', features = ["devtools"] }\n'
+                'serde = { version = "1", features = ["derive"] }\n', encoding="utf-8"
             )
             print(f"Compiling {len(examples)} runnable snippets (names map to MDX paths)", flush=True)
             result = subprocess.run([
