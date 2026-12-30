@@ -15,7 +15,7 @@ use incular_rendering::{
     RRect, Stroke,
 };
 use incular_widgets::{AnimationController, AnimationSource, Curve, CustomPainter};
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
 
 /// How much of its color an area shows below its line.
 const WASH: f32 = 0.12;
@@ -28,7 +28,8 @@ const THINNED: usize = 2000;
 /// The change a chart is in the middle of.
 #[derive(Clone)]
 pub(super) struct Transition {
-    pub(super) from: Option<Rc<Plot>>,
+    /// The plot it comes from, until it has arrived.
+    pub(super) from: Rc<RefCell<Option<Rc<Plot>>>>,
     pub(super) progress: AnimationController,
 }
 
@@ -37,10 +38,12 @@ impl Transition {
     pub(super) fn now(&self, to: &Rc<Plot>) -> Rc<Plot> {
         let t = self.progress.value();
         if t >= 1.0 {
+            // Its data may be long.
+            self.from.take();
             return to.clone();
         }
         let t = Curve::EaseOut.transform(t);
-        Rc::new(to.between(self.from.as_deref(), t))
+        Rc::new(to.between(self.from.borrow().as_deref(), t))
     }
 }
 
@@ -71,6 +74,10 @@ impl CustomPainter for PlotPainter {
             SeriesKind::Line,
             SeriesKind::Scatter,
         ] {
+            if kind == SeriesKind::Bar && plot.dense_bars {
+                paint_dense_bars(&mut canvas, &plot);
+                continue;
+            }
             for layer in plot.layers.iter().filter(|layer| layer.kind == kind) {
                 match kind {
                     SeriesKind::Area => paint_area(&mut canvas, &plot, layer, &self.style),
@@ -277,7 +284,7 @@ fn paint_area(canvas: &mut Canvas, plot: &Plot, layer: &Layer, style: &ChartStyl
         for point in &part[1..] {
             path.line_to(*point);
         }
-        // Stacked areas have no gaps, so both lines have the same parts.
+        // Both lines of a stacked area have the same gaps.
         match base.as_ref().and_then(|base| base.get(index)) {
             Some(base) => {
                 for point in base.iter().rev() {
@@ -309,12 +316,17 @@ fn bar_rect(left: f32, width: f32, from: f32, to: f32) -> Rect {
     )
 }
 
-fn paint_bars(canvas: &mut Canvas, plot: &Plot, layer: &Layer, style: &ChartStyle) {
-    let visible = layer.visible(plot.x.values);
-    let baseline = plot.baseline();
-    if visible.len() > plot.area.size.width as usize {
-        // Bars narrower than a pixel make a silhouette.
-        let mut path = Path::builder();
+/// Draws bars narrower than a pixel as one column for each pixel. The columns of
+/// several series stand in the same place, the shorter in front of the longer.
+fn paint_dense_bars(canvas: &mut Canvas, plot: &Plot) {
+    let layers: Vec<&Layer> = plot
+        .layers
+        .iter()
+        .filter(|layer| layer.kind == SeriesKind::Bar)
+        .collect();
+    let mut columns: BTreeMap<i32, Vec<(usize, Rect)>> = BTreeMap::new();
+    for (place, layer) in layers.iter().enumerate() {
+        let visible = layer.visible(plot.x.values);
         for (x, range) in Columns::new(plot.x, &layer.top, visible) {
             let mut extent = layer.top.y_extent(range.clone());
             if extent.is_empty() {
@@ -325,17 +337,39 @@ fn paint_bars(canvas: &mut Canvas, plot: &Plot, layer: &Layer, style: &ChartStyl
                 None => extent.include(0.0),
             }
             let (from, to) = (plot.y_at(layer, extent.min), plot.y_at(layer, extent.max));
-            path.add_rect(bar_rect(x - 0.5, 1.0, from, to));
+            let column = bar_rect(x - 0.5, 1.0, from, to);
+            columns.entry(x as i32).or_default().push((place, column));
         }
-        canvas.fill_path(Arc::new(path.build()), layer.color, FillRule::NonZero);
-        return;
     }
+    for column in columns.values_mut() {
+        column.sort_by(|a, b| b.1.size.height.total_cmp(&a.1.size.height));
+    }
+    for depth in 0..layers.len() {
+        for (place, layer) in layers.iter().enumerate() {
+            let mut path = Path::builder();
+            let mut is_empty = true;
+            for column in columns.values() {
+                if let Some((_, rect)) = column.get(depth).filter(|(owner, _)| *owner == place) {
+                    path.add_rect(*rect);
+                    is_empty = false;
+                }
+            }
+            if !is_empty {
+                canvas.fill_path(Arc::new(path.build()), layer.color, FillRule::NonZero);
+            }
+        }
+    }
+}
+
+fn paint_bars(canvas: &mut Canvas, plot: &Plot, layer: &Layer, style: &ChartStyle) {
+    let visible = layer.visible(plot.x.values);
+    let baseline = plot.baseline();
     for index in visible {
         let value = layer.top.y(index);
         if value.is_nan() {
             continue;
         }
-        let (left, width) = plot.bar(layer, layer.top.x(index), style);
+        let (left, width) = plot.bar(layer, layer.top.x(index));
         let to = plot.y_at(layer, value);
         let mut from = match &layer.base {
             Some(base) => plot.y_at(layer, base.y(index)),
@@ -546,8 +580,23 @@ impl ReadingPainter {
             );
             canvas.rect(line, style.crosshair);
         }
-        for point in &reading.points {
+        for (index, point) in reading.points.iter().enumerate() {
+            let chosen = reading.marked && index == reading.active;
             if point.kind == SeriesKind::Bar {
+                let layer = plot
+                    .layers
+                    .iter()
+                    .find(|layer| layer.series == point.series);
+                if let Some(layer) = layer.filter(|_| chosen) {
+                    let (left, width) = plot.bar(layer, reading.x);
+                    let bar = bar_rect(left, width, point.base, point.at.y);
+                    let around = Rect::from_origin_size(
+                        bar.origin - Offset::new(RING, RING),
+                        Size::new(width + 2.0 * RING, bar.size.height + 2.0 * RING),
+                    );
+                    let border = Border::new(RING, style.value.color);
+                    canvas.border(RRect::uniform(around, style.bar_radius), border);
+                }
                 continue;
             }
             let series = if point.kind == SeriesKind::Scatter {
@@ -555,7 +604,11 @@ impl ReadingPainter {
             } else {
                 0
             };
-            let radius = style.mark_radius + 1.0;
+            let radius = match (reading.marked, chosen) {
+                (false, _) => style.mark_radius + 1.0,
+                (true, true) => style.mark_radius + 2.0,
+                (true, false) => (style.mark_radius - 1.0).max(1.0),
+            };
             paint_mark(canvas, series, point.at, radius + RING, style.surface);
             paint_mark(canvas, series, point.at, radius, point.color);
         }

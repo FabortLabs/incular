@@ -20,7 +20,9 @@ const MOST: usize = 10;
 
 pub(super) fn readout(plot: &Plot, reading: &Reading, style: &ChartStyle) -> Widget {
     // Keep the point the user is on, whatever else is left out.
-    let start = (reading.active + 1).saturating_sub(MOST);
+    let room = plot.bottom() - plot.area.origin.y - 14.0 - plot.line;
+    let most = ((room / (plot.line * 1.4)) as usize).clamp(1, MOST);
+    let start = (reading.active + 1).saturating_sub(most);
     let mut lines: Vec<Widget> = vec![
         Text::new(reading.label.clone())
             .style(style.label.clone())
@@ -28,8 +30,11 @@ pub(super) fn readout(plot: &Plot, reading: &Reading, style: &ChartStyle) -> Wid
             .overflow(TextOverflow::Ellipsis)
             .into(),
     ];
-    let shown = reading.points.iter().skip(start).take(MOST);
-    lines.extend(shown.map(|point| line(point, style)));
+    let shown = reading.points.iter().enumerate().skip(start).take(most);
+    lines.extend(shown.map(|(index, point)| {
+        let other = reading.marked && index != reading.active;
+        line(point, other, style)
+    }));
     let content = Container::new()
         .padding(EdgeInsets::symmetric(10.0, 7.0))
         .decoration(
@@ -43,14 +48,20 @@ pub(super) fn readout(plot: &Plot, reading: &Reading, style: &ChartStyle) -> Wid
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Start),
         );
-    let widest = (plot.size.width * 0.6).clamp(60.0, 280.0);
+    let is_left = reading.at.x < plot.size.width / 2.0;
+    let room = if is_left {
+        plot.size.width - reading.at.x
+    } else {
+        reading.at.x
+    };
+    let widest = (room - AWAY).clamp(0.0, 280.0);
     let content = ConstrainedBox::new(
         Constraints::new(0.0, widest, 0.0, f32::INFINITY),
         IgnorePointer::new(content),
     );
     // The box goes to the side with more room, away from the point.
     let mut positioned = Positioned::new(content);
-    positioned = if reading.at.x < plot.size.width / 2.0 {
+    positioned = if is_left {
         positioned.left(reading.at.x + AWAY)
     } else {
         positioned.right(plot.size.width - reading.at.x + AWAY)
@@ -66,12 +77,14 @@ pub(super) fn readout(plot: &Plot, reading: &Reading, style: &ChartStyle) -> Wid
     }
 }
 
-fn line(point: &ReadingPoint, style: &ChartStyle) -> Widget {
+/// `other` than the point the user has chosen.
+fn line(point: &ReadingPoint, other: bool, style: &ChartStyle) -> Widget {
+    let value = if other { &style.label } else { &style.value };
     Row::new([
         key(point.kind, point.series, point.color, false),
         SizedBox::new().width(6.0).into(),
         Text::new(point.label.clone())
-            .style(style.value.clone())
+            .style(value.clone())
             .max_lines(Some(1))
             .into(),
         SizedBox::new().width(6.0).into(),

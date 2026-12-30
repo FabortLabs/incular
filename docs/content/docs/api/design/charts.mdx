@@ -49,7 +49,10 @@ Points are `y` values, which count up from 0 along `x`, or `(x, y)` pairs of any
 number types. `None` leaves a gap. The points need no order.
 
 `stacked(true)` puts bars on bars and areas on areas, to show what they add up
-to. Otherwise bars stand side by side.
+to. A missing bar takes no room there. A stacked area goes straight on between
+its points where only other areas have one, and leaves a gap for `None`.
+Otherwise bars stand side by side, and with more bars than pixels the shorter
+stand in front of the longer.
 
 Each series takes the next of eight colors, which stay apart with the common
 kinds of color blindness. A ninth series is gray, because a repeated color would
@@ -78,8 +81,11 @@ Drawing takes about as long for a million points as for a few thousand, because
 it follows the pixels and not the points. Peaks stay visible: where points share
 a pixel, the line passes through the smallest and the largest.
 
+Two things do read every point: a scatter chart, whenever it draws, and
+`stacked(true)`, once for each `ChartData`.
+
 Collect the points into a `ChartData` once and pass clones of it, so that a
-rebuild does not copy them. To show a part, set `min` and `max` on the
+rebuild does not copy them or stack them again. To show a part, set `min` and `max` on the
 horizontal axis; the vertical axis follows the points in between.
 
 ```rust
@@ -126,7 +132,7 @@ fn main() {
 | Left, Right | Go to the next point |
 | Page Up, Page Down | Go a tenth of the axis |
 | Home, End | First, last point |
-| Up, Down | Go to another series |
+| Up, Down | Choose another series, which is then marked and read first |
 | Escape | Hide the values |
 | Click, Enter, Space | Run `on_select` with the point |
 | Click or Space on a name in the legend | Hide or show the series |
@@ -148,6 +154,13 @@ where the system asks for less motion. `style` takes a `ChartStyle`; start from
 
 ## Limits
 
+- Where several points of a series share an `x`, the values shown are those of
+  the first.
+- Orange, green, yellow and pink have less than 3:1 contrast with a white
+  surface. Where thin lines have to be told apart, set darker colors with
+  `Series::color`.
+- Names on the axes are cut off at 160 pixels, and some are left out where they
+  do not fit.
 - Bars are upright, and there is no logarithmic axis.
 - The user cannot zoom or drag the axes; set `min` and `max` from your own
   controls.

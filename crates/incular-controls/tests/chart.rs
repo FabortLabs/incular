@@ -7,8 +7,9 @@ use std::{
 
 use incular_config::{Constraints, TextDirection};
 use incular_controls::chart::{
-    Chart, ChartAxis, ChartController, ChartData, ChartHit, LegendPlacement, Series,
+    Chart, ChartAxis, ChartController, ChartData, ChartHit, ChartStyle, LegendPlacement, Series,
 };
+use incular_controls::theme::ControlTheme;
 use incular_core::{
     Code, InputEvent, KeyboardEvent, KeyboardKey, NamedKey, Offset, PRIMARY_POINTER_BUTTON,
     PointerDeviceKind, PointerPhase, Rect, Size, time::Instant,
@@ -526,6 +527,11 @@ fn odd_data_does_not_panic() {
         vec![Series::scatter("Huge", [(1e300, -1e300), (-1e300, 1e300)])],
         vec![Series::line("Tiny", [(0.0, 1e-300), (1e-300, 0.0)])],
         vec![Series::line("Same", [(5, 5), (5, 5), (5, 6)])],
+        vec![Series::line("Gap first", [(5, None), (5, Some(1))])],
+        vec![Series::bar(
+            "Widest",
+            [(f64::MIN, f64::MIN), (f64::MAX, f64::MAX)],
+        )],
     ] {
         for stacked in [false, true] {
             let mut rig = Rig::new(Chart::new(series.clone()).stacked(stacked));
@@ -540,10 +546,278 @@ fn odd_data_does_not_panic() {
             }
         }
     }
+    for never in [8e23, f64::MAX] {
+        let mut rig = Rig::new(
+            Chart::new([Series::line("Until", [(0.0, 1), (never, 2)])]).x_axis(ChartAxis::time()),
+        );
+        rig.press(NamedKey::Tab);
+        rig.press(NamedKey::End);
+    }
     let mut rig = Rig::new(
         Chart::new([Series::bar("Sales", [1, 2])])
             .y_axis(ChartAxis::new().min(5.0).max(-5.0))
             .x_axis(ChartAxis::categories(Vec::<String>::new())),
     );
     rig.frame();
+}
+
+#[test]
+fn a_gap_does_not_hide_a_value_at_the_same_place() {
+    let mut rig = Rig::new(Chart::new([Series::line(
+        "Load",
+        [(5.0, None), (5.0, Some(1.0))],
+    )]));
+    rig.hover(Offset::new(200.0, 150.0));
+    assert_eq!(rig.value("Load"), "5: Load 1");
+}
+
+#[test]
+fn a_time_axis_can_be_shorter_than_a_second() {
+    let start = 1_767_225_600.0;
+    for length in [1.0, 0.01] {
+        let points = [(start, 1), (start + length, 2)];
+        let mut rig =
+            Rig::new(Chart::new([Series::line("Load", points)]).x_axis(ChartAxis::time()));
+        let line = line_points(&mut rig);
+        assert!(line[1].x - line[0].x > 300.0, "{line:?}");
+        rig.press(NamedKey::Tab);
+        assert_eq!(rig.value("Load"), "2026-01-01: Load 1");
+        rig.press(NamedKey::End);
+        let last = rig.value("Load");
+        if length == 1.0 {
+            assert!(last.starts_with("2026-01-01 00:00:01.0"), "{last}");
+        } else {
+            assert!(last.starts_with("2026-01-01 00:00:00.0100"), "{last}");
+        }
+    }
+    // A single moment gets a minute, not years.
+    let mut rig =
+        Rig::new(Chart::new([Series::bar("Load", [(start, 1)])]).x_axis(ChartAxis::time()));
+    rig.press(NamedKey::Tab);
+    assert_eq!(rig.value("Load"), "2026-01-01: Load 1");
+    assert!(rig.bars()[0].size.width > 10.0);
+}
+
+#[test]
+fn steps_go_on_after_the_axis_has_moved() {
+    let from = Rc::new(Cell::new(0.0));
+    let setter: Rc<RefCell<Option<StateSetter>>> = Rc::default();
+    let (shown, slot) = (from.clone(), setter.clone());
+    let data: ChartData = (0..100).collect();
+    let mut rig = Rig::mount(
+        StatefulBuilder::new(move |_, set: StateSetter| {
+            slot.replace(Some(set));
+            Chart::new([Series::line("Load", &data)])
+                .animation(Duration::ZERO)
+                .x_axis(ChartAxis::new().min(shown.get()).max(shown.get() + 10.0))
+                .into()
+        })
+        .into(),
+    );
+    let step = |rig: &mut Rig, action| {
+        let (id, _) = rig.node(Role::Image, "Load");
+        assert!(rig.runtime.dispatch_semantic_action(id, action));
+        rig.frame();
+        rig.value("Load")
+    };
+    let go = |rig: &mut Rig, to| {
+        let set = setter.borrow().clone().unwrap();
+        assert!(set.set_state(|| from.set(to)));
+        rig.frame();
+    };
+    assert_eq!(step(&mut rig, SemanticAction::Increment), "0: Load 0");
+    assert_eq!(step(&mut rig, SemanticAction::Increment), "1: Load 1");
+    go(&mut rig, 50.0);
+    assert_eq!(rig.value("Load"), "");
+    assert_eq!(step(&mut rig, SemanticAction::Increment), "50: Load 50");
+    go(&mut rig, 20.0);
+    assert_eq!(step(&mut rig, SemanticAction::Increment), "30: Load 30");
+    assert_eq!(step(&mut rig, SemanticAction::Decrement), "29: Load 29");
+}
+
+#[test]
+fn the_chosen_series_is_said_first_and_marked() {
+    let mut rig = Rig::new(Chart::new([
+        Series::bar("Sales", [1, 2]),
+        Series::bar("Costs", [3, 4]),
+    ]));
+    let label = "Sales, Costs";
+    let borders = |rig: &mut Rig| {
+        let painted = rig.painted();
+        let is_border = |command: &&PaintCommand| matches!(command, PaintCommand::Border { .. });
+        painted.iter().filter(is_border).count()
+    };
+    for _ in 0..3 {
+        rig.press(NamedKey::Tab);
+    }
+    assert_eq!(rig.value(label), "0: Sales 1, Costs 3");
+    let before = borders(&mut rig);
+    rig.press(NamedKey::ArrowDown);
+    assert_eq!(rig.value(label), "0: Costs 3, Sales 1");
+    assert_eq!(borders(&mut rig), before + 1);
+    rig.press(NamedKey::End);
+    assert_eq!(rig.value(label), "1: Costs 4, Sales 2");
+    rig.press(NamedKey::ArrowUp);
+    assert_eq!(rig.value(label), "1: Sales 2, Costs 4");
+}
+
+#[test]
+fn bars_stay_visible_beside_two_almost_equal_places() {
+    for third in [0.3, 0.1 + 0.2] {
+        let points = [(0.0, 5), (0.3, 7), (third, 6), (0.6, 4), (0.9, 4)];
+        let mut rig = Rig::new(Chart::new([Series::bar("Sales", points)]));
+        assert!(rig.bars().iter().all(|bar| bar.size.width > 15.0));
+    }
+    // Three hundred bars side by side, too thin for a pixel each.
+    let values = || (0..300).map(|_| 5);
+    let mut rig = Rig::new(Chart::new([
+        Series::bar("A", ChartData::new(values())),
+        Series::bar("B", ChartData::new(values().map(|y| y * 2))),
+    ]));
+    assert!(rig.bars().iter().all(|bar| bar.size.width >= 1.0));
+}
+
+#[test]
+fn a_click_chooses_the_bar_it_is_on() {
+    let hits: Rc<RefCell<Vec<ChartHit>>> = Rc::default();
+    let told = hits.clone();
+    let style = ChartStyle {
+        max_bar_width: 60.0,
+        ..ChartStyle::from_theme(&ControlTheme::light())
+    };
+    let blue = incular_core::Color::rgba(0x25, 0x7d, 0xe0, 255);
+    let mut rig = Rig::new(
+        Chart::new(["A", "B", "C"].map(|name| Series::bar(name, [5]).color(blue)))
+            .legend(LegendPlacement::None)
+            .style(style)
+            .on_select(move |hit| told.borrow_mut().push(hit.clone())),
+    );
+    let bars = rig.bars();
+    assert_eq!(bars.len(), 3);
+    for (series, bar) in bars.iter().enumerate() {
+        for x in [2.0, bar.size.width - 2.0] {
+            rig.click(bar.origin + Offset::new(x, 20.0));
+            assert_eq!(hits.borrow_mut().remove(0).series, series);
+        }
+    }
+}
+
+#[test]
+fn dense_bars_of_two_series_both_show() {
+    let low = ChartData::new((0..2000).map(|_| 1));
+    let high = ChartData::new((0..2000).map(|_| 9));
+    let fills = |series: [Series; 2]| {
+        let mut rig = Rig::new(Chart::new(series));
+        let painted = rig.painted();
+        let fills = painted.iter().filter_map(|command| match command {
+            PaintCommand::FillPath { path, .. } => Some(path.bounds().unwrap().size.height),
+            _ => None,
+        });
+        fills.collect::<Vec<f32>>()
+    };
+    for series in [
+        [Series::bar("A", &low), Series::bar("B", &high)],
+        [Series::bar("A", &high), Series::bar("B", &low)],
+    ] {
+        let heights = fills(series);
+        assert_eq!(heights.len(), 2);
+        assert!(heights[0] > heights[1], "{heights:?}");
+    }
+}
+
+#[test]
+fn stacked_areas_go_straight_on_between_their_points() {
+    let area = |series: [Series; 2]| {
+        let mut rig = Rig::new(Chart::new(series).stacked(true));
+        let painted = rig.painted();
+        // The surface line on top of each area.
+        let lines = painted.iter().filter_map(|command| match command {
+            PaintCommand::StrokePath { path, .. } => {
+                let points = path.bez_path().elements().iter();
+                Some(points.map(|at| at.end_point().unwrap().y).collect())
+            }
+            _ => None,
+        });
+        lines.collect::<Vec<Vec<f64>>>()
+    };
+    // The same flat areas, once with points in different places.
+    let lines = area([
+        Series::area("A", [(0, 2), (2, 2), (4, 2)]),
+        Series::area("B", [(0, 2), (1, 2), (3, 2), (4, 2)]),
+    ]);
+    assert_eq!(lines.len(), 2);
+    for line in &lines {
+        assert_eq!(line.len(), 5);
+        assert!(line.iter().all(|y| (y - line[0]).abs() < 0.01), "{line:?}");
+    }
+    // The area with a gap is not drawn there, and the other does not fall.
+    let lines = area([
+        Series::area("A", [Some(2), Some(2), None, Some(2), Some(2)]),
+        Series::area("B", [2, 2, 2, 2, 2]),
+    ]);
+    assert_eq!(lines[0].len(), 4);
+    assert_eq!(lines[1].len(), 5);
+    assert!(lines[1].iter().all(|y| (y - lines[1][0]).abs() < 0.01));
+}
+
+#[test]
+fn a_finger_that_scrolls_the_page_leaves_no_values_behind() {
+    let mut rig = Rig::new(Chart::new([Series::line("Load", [1, 2, 3])]));
+    let touch = PointerDeviceKind::Touch;
+    let at = Offset::new(200.0, 150.0);
+    rig.pointer(touch, PointerPhase::Down, at);
+    assert_ne!(rig.value("Load"), "");
+    rig.pointer(touch, PointerPhase::Move, at - Offset::new(5.0, 40.0));
+    assert_eq!(rig.value("Load"), "");
+    rig.pointer(touch, PointerPhase::Up, at - Offset::new(5.0, 40.0));
+    assert_eq!(rig.value("Load"), "");
+    // One that goes along the chart reads it.
+    rig.pointer(touch, PointerPhase::Down, at);
+    rig.pointer(touch, PointerPhase::Move, at + Offset::new(140.0, 30.0));
+    rig.pointer(touch, PointerPhase::Up, at + Offset::new(140.0, 30.0));
+    assert_eq!(rig.value("Load"), "2: Load 3");
+}
+
+#[test]
+fn arrows_start_from_the_mark_that_is_shown() {
+    let controller = ChartController::new();
+    let points: Vec<(i32, i32)> = (0..10).map(|x| (x * 10, x)).collect();
+    let mut rig =
+        Rig::new(Chart::new([Series::scatter("Trips", points)]).controller(controller.clone()));
+    controller.highlight(Some(52.0));
+    rig.press(NamedKey::Tab);
+    assert_eq!(rig.value("Trips"), "50: Trips 5");
+    rig.press(NamedKey::ArrowRight);
+    assert_eq!(rig.value("Trips"), "60: Trips 6");
+}
+
+#[test]
+fn the_vertical_axis_follows_a_line_between_two_points() {
+    let mut rig = Rig::new(
+        Chart::new([Series::line("Load", [(0, 1000), (100, 2000)])])
+            .x_axis(ChartAxis::new().min(40.0).max(60.0)),
+    );
+    let line = line_points(&mut rig);
+    let slope = (line[0].y - line[1].y) / (line[1].x - line[0].x);
+    // 200 of the values over the width of the chart fill most of its height.
+    assert!(slope * 350.0 > 100.0, "{line:?}");
+}
+
+#[test]
+fn very_small_numbers_are_not_written_as_zero() {
+    let mut rig = Rig::new(Chart::new([Series::line("Charge", [4e-13, 2.5e-13])]));
+    rig.press(NamedKey::Tab);
+    assert_eq!(rig.value("Charge"), "0: Charge 4e-13");
+}
+
+#[test]
+fn a_long_gap_leaves_the_axis_alone() {
+    let data: ChartData = (0..100_000)
+        .map(|index| (!(20_000..60_000).contains(&index)).then_some(index % 10))
+        .collect();
+    let mut rig = Rig::new(Chart::new([Series::line("Load", data)]));
+    let line = line_points(&mut rig);
+    let top = line.iter().map(|at| at.y).fold(f32::INFINITY, f32::min);
+    let bottom = line.iter().map(|at| at.y).fold(0.0, f32::max);
+    assert!(bottom - top > 150.0, "{top} {bottom}");
 }

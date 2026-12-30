@@ -10,6 +10,9 @@ pub(super) struct Highlight {
     pub(super) chart: usize,
     /// A series of that chart and one of its points.
     pub(super) point: Option<(usize, usize)>,
+    /// Whether that series matters to the user, because they chose it or a
+    /// click would choose it. The chart then marks its point.
+    pub(super) picked: bool,
     /// Whether it was reached without a pointer, so that it stays when the
     /// pointer leaves and screen readers say what it shows.
     pub(super) keyboard: bool,
@@ -64,8 +67,9 @@ impl ChartController {
         }))
     }
 
-    /// The `x` whose values are shown, by the pointer, the keyboard or
-    /// [`highlight`](Self::highlight).
+    /// The `x` the pointer or the keyboard is on, or the one given to
+    /// [`highlight`](Self::highlight). A chart shows the data nearest to it,
+    /// and nothing while it is outside the chart's axis.
     #[must_use]
     pub fn highlighted(&self) -> Option<f64> {
         self.reading().map(|highlight| highlight.x)
@@ -77,6 +81,7 @@ impl ChartController {
             x,
             chart: 0,
             point: None,
+            picked: false,
             keyboard: false,
         }));
     }

@@ -22,8 +22,17 @@ fn points(count: usize) -> ChartData {
 }
 
 fn mounted(kind: SeriesKind, data: &ChartData) -> (WidgetTree, ChartController) {
+    mounted_chart(Chart::new([Series::new(kind, "Load", data)]))
+}
+
+fn stacked(data: &ChartData) -> (WidgetTree, ChartController) {
+    let series = ["A", "B", "C"].map(|name| Series::area(name, data));
+    mounted_chart(Chart::new(series).stacked(true))
+}
+
+fn mounted_chart(chart: Chart) -> (WidgetTree, ChartController) {
     let controller = ChartController::new();
-    let chart = Chart::new([Series::new(kind, "Load", data)])
+    let chart = chart
         .animation(Duration::ZERO)
         .controller(controller.clone());
     let mut tree = WidgetTree::new();
@@ -55,6 +64,10 @@ fn bench(c: &mut Criterion) {
             });
         }
 
+        group.bench_function(format!("mount_stacked_{count}"), |b| {
+            b.iter(|| stacked(&data));
+        });
+
         let (mut tree, controller) = mounted(SeriesKind::Line, &data);
         let mut x = 0;
         group.bench_function(format!("move_pointer_{count}"), |b| {
@@ -64,14 +77,16 @@ fn bench(c: &mut Criterion) {
                 frame(&mut tree, VIEW);
             });
         });
-        let mut wide = false;
-        group.bench_function(format!("resize_{count}"), |b| {
-            b.iter(|| {
-                wide = !wide;
-                let width = if wide { 990.0 } else { 1000.0 };
-                frame(&mut tree, Size::new(width, 500.0));
+        for (name, mut tree) in [("resize", tree), ("resize_stacked", stacked(&data).0)] {
+            let mut wide = false;
+            group.bench_function(format!("{name}_{count}"), |b| {
+                b.iter(|| {
+                    wide = !wide;
+                    let width = if wide { 990.0 } else { 1000.0 };
+                    frame(&mut tree, Size::new(width, 500.0));
+                });
             });
-        });
+        }
     }
     group.finish();
 }

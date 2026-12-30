@@ -1,6 +1,6 @@
 //! Keyboard and pointer input of a mounted chart.
 
-use super::View;
+use super::{View, controller::Highlight};
 use incular_core::{
     KeyState, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Offset, PRIMARY_POINTER_BUTTON,
     PointerDeviceKind,
@@ -18,6 +18,25 @@ pub(super) struct Press {
     at: Offset,
     /// Whether its click hides the values it was made on.
     dismisses: bool,
+    /// Whether a touch goes along the chart, and does not scroll the page.
+    along: bool,
+}
+
+/// Shows a point. Where a click would choose it, the chart marks which one.
+fn show(view: &View, highlight: Option<Highlight>) {
+    let selects = view.chart.on_select.is_some();
+    view.controller
+        .set_highlight(highlight.map(|highlight| Highlight {
+            picked: highlight.picked || selects,
+            ..highlight
+        }));
+}
+
+/// The ring around the chart is for those who use the keyboard.
+fn set_by_key(view: &View, by_key: bool) {
+    if view.live.by_key.replace(by_key) != by_key {
+        view.live.focused.source().notify();
+    }
 }
 
 pub(super) fn focus_changed(view: &View, has_focus: bool) {
@@ -25,12 +44,14 @@ pub(super) fn focus_changed(view: &View, has_focus: bool) {
     view.live.focused.source().notify();
     let current = view.controller.current();
     if has_focus {
+        let pointed = view.live.pointed.replace(false);
+        set_by_key(view, !pointed);
         // Keyboard users need a point to start from.
-        if !view.live.pointed.replace(false)
+        if !pointed
             && current.is_none()
             && let Some(plot) = view.current_plot()
         {
-            view.controller.set_highlight(plot.end(false));
+            show(view, plot.end(None, false));
         }
     } else if current
         .is_some_and(|highlight| highlight.keyboard && highlight.chart == view.live.id())
@@ -44,6 +65,7 @@ pub(super) fn key(view: &View, event: &KeyboardEvent) -> KeyEventResult {
     if event.state != KeyState::Down || event.modifiers.intersects(modifiers) {
         return KeyEventResult::Ignored;
     }
+    set_by_key(view, true);
     let used = match &event.key {
         KeyboardKey::Named(NamedKey::ArrowRight) => step(view, true),
         KeyboardKey::Named(NamedKey::ArrowLeft) => step(view, false),
@@ -75,12 +97,12 @@ pub(super) fn step(view: &View, forward: bool) -> bool {
     };
     let next = match view.controller.current() {
         Some(highlight) => plot.step(highlight, forward),
-        None => plot.end(!forward),
+        None => plot.end(None, !forward),
     };
     // At the end of the axis the key does nothing, but it is still the
     // chart's: the page around it should not start to scroll.
     if next.is_some() {
-        view.controller.set_highlight(next);
+        show(view, next);
     }
     true
 }
@@ -91,20 +113,21 @@ fn page(view: &View, forward: bool) -> bool {
     };
     let next = match view.controller.current() {
         Some(highlight) => plot.page(highlight, forward),
-        None => plot.end(!forward),
+        None => plot.end(None, !forward),
     };
     if next.is_some() {
-        view.controller.set_highlight(next);
+        show(view, next);
     }
     true
 }
 
 fn end(view: &View, last: bool) -> bool {
-    let Some(next) = view.current_plot().and_then(|plot| plot.end(last)) else {
-        return false;
-    };
-    view.controller.set_highlight(Some(next));
-    true
+    let from = view.controller.current();
+    let next = view.current_plot().and_then(|plot| plot.end(from, last));
+    if next.is_some() {
+        show(view, next);
+    }
+    next.is_some()
 }
 
 fn change_series(view: &View, forward: bool) -> bool {
@@ -116,7 +139,7 @@ fn change_series(view: &View, forward: bool) -> bool {
             plot.change_series(&reading, highlight, forward)
         });
     if next.is_some() {
-        view.controller.set_highlight(next);
+        show(view, next);
     }
     next.is_some()
 }
@@ -144,7 +167,7 @@ fn point_at(view: &View, at: Offset) {
             && (area.origin.y - SLOP..=(area.origin.y + area.size.height) + SLOP).contains(&at.y);
         inside.then(|| plot.highlight_at(at)).flatten()
     });
-    view.controller.set_highlight(highlight);
+    show(view, highlight);
 }
 
 /// Listens to pointers over the plot.
@@ -191,7 +214,9 @@ fn down(view: &View, event: &RawPointerEvent) {
         at: event.local_position,
         // The values a touch leaves behind go away with a second one.
         dismisses: same && event.kind == PointerDeviceKind::Touch && view.chart.on_select.is_none(),
+        along: event.kind != PointerDeviceKind::Touch,
     }));
+    set_by_key(view, false);
     if !*view.live.focused.borrow() {
         view.live.pointed.set(true);
         view.live.focus.request_focus();
@@ -206,9 +231,23 @@ fn press_of(view: &View, event: &RawPointerEvent) -> Option<Press> {
 }
 
 fn moved(view: &View, event: &RawPointerEvent) {
-    if press_of(view, event).is_some() {
-        point_at(view, event.local_position);
+    let Some(press) = press_of(view, event) else {
+        return;
+    };
+    let travel = event.local_position - press.at;
+    if !press.along && travel.x.hypot(travel.y) > SLOP {
+        if travel.y.abs() > travel.x.abs() {
+            // The finger scrolls the page.
+            view.live.press.set(None);
+            view.controller.set_highlight(None);
+            return;
+        }
+        view.live.press.set(Some(Press {
+            along: true,
+            ..press
+        }));
     }
+    point_at(view, event.local_position);
 }
 
 fn up(view: &View, event: &RawPointerEvent) {

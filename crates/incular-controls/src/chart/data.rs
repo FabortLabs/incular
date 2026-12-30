@@ -72,7 +72,8 @@ struct Points {
     /// The smallest and the largest `y` of every [`FANOUT`] values, then of
     /// every [`FANOUT`] of those, and so on.
     summaries: Vec<Box<[Extent]>>,
-    /// The smallest distance between two different `x`.
+    /// The smallest distance between two different `x`, but for a few that are
+    /// far closer than the others.
     gap: f64,
 }
 
@@ -100,8 +101,9 @@ impl Extent {
     }
 
     pub(super) fn merge(&mut self, other: Self) {
-        self.include(other.min);
-        self.include(other.max);
+        // An empty one changes nothing.
+        self.min = self.min.min(other.min);
+        self.max = self.max.max(other.max);
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -126,6 +128,28 @@ fn summarize<T: Copy>(values: &[T], add: impl Fn(&mut Extent, T)) -> Box<[Extent
         .collect()
 }
 
+/// The smallest distance between neighbors, leaving out those that are less
+/// than a tenth of the middle one: two almost equal `x` must not make every bar
+/// of a chart too thin to see.
+fn usual_gap(xs: &[f64]) -> f64 {
+    let gaps = || {
+        xs.windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .filter(|gap| *gap > 0.0)
+    };
+    let mut extent = Extent::EMPTY;
+    gaps().for_each(|gap| extent.include(gap));
+    if extent.is_empty() || extent.min >= extent.max / 10.0 {
+        return extent.min;
+    }
+    let mut sorted: Vec<f64> = gaps().collect();
+    let middle = sorted.len() / 2;
+    let least = *sorted.select_nth_unstable_by(middle, f64::total_cmp).1 / 10.0;
+    gaps()
+        .filter(|gap| *gap >= least)
+        .fold(f64::INFINITY, f64::min)
+}
+
 impl ChartData {
     /// Collects points. The same as `collect()`.
     #[must_use]
@@ -145,11 +169,7 @@ impl ChartData {
                 *y = f64::NAN;
             }
         }
-        let gap = xs
-            .windows(2)
-            .map(|pair| pair[1] - pair[0])
-            .filter(|gap| *gap > 0.0)
-            .fold(f64::INFINITY, f64::min);
+        let gap = usual_gap(&xs);
         let implicit = xs.iter().enumerate().all(|(index, x)| *x == index as f64);
         let mut summaries = Vec::new();
         if ys.len() > SUMMARIZED {
@@ -263,14 +283,31 @@ impl ChartData {
         extent
     }
 
-    /// The point at exactly `x`, if it is not a gap.
+    /// The first point at exactly `x` that is not a gap.
     pub(super) fn at(&self, x: f64) -> Option<usize> {
-        let index = self.lower_bound(x);
-        (index < self.len() && self.x(index) == x && !self.y(index).is_nan()).then_some(index)
+        (self.lower_bound(x)..self.len())
+            .take_while(|index| self.x(*index) == x)
+            .find(|index| !self.y(*index).is_nan())
+    }
+
+    /// The `y` of a line through the points where it passes `x`, or NaN where
+    /// there is none.
+    pub(super) fn between(&self, x: f64) -> f64 {
+        let next = self.lower_bound(x);
+        if next == 0 || next == self.len() {
+            return f64::NAN;
+        }
+        let part = (x - self.x(next - 1)) / (self.x(next) - self.x(next - 1));
+        self.y(next - 1) + (self.y(next) - self.y(next - 1)) * part
+    }
+
+    /// Whether both share their points, without comparing any.
+    pub(super) fn is_clone_of(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
     }
 
     pub(super) fn is_same(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        self.is_clone_of(other)
             || self.len() == other.len()
                 && self.0.xs == other.0.xs
                 && self

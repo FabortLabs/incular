@@ -35,6 +35,8 @@ pub(super) struct ReadingPoint {
     pub(super) source: usize,
     pub(super) y: f64,
     pub(super) at: Offset,
+    /// Where a bar starts.
+    pub(super) base: f32,
     pub(super) label: String,
 }
 
@@ -46,6 +48,8 @@ pub(super) struct Reading {
     pub(super) points: Vec<ReadingPoint>,
     /// Which of the points the user is on.
     pub(super) active: usize,
+    /// Whether to show which one that is.
+    pub(super) marked: bool,
     pub(super) at: Offset,
 }
 
@@ -61,10 +65,15 @@ impl Reading {
         })
     }
 
-    /// All of it as one sentence, for screen readers.
+    /// All of it as one sentence, for screen readers. It starts with the series
+    /// the user has chosen.
     pub(super) fn text(&self) -> String {
         let mut text = self.label.clone();
-        for (index, point) in self.points.iter().enumerate() {
+        let chosen = self.points.get(self.active).filter(|_| self.marked);
+        let others = self.points.iter().enumerate();
+        let others = others.filter(|(index, _)| !self.marked || *index != self.active);
+        let points = chosen.into_iter().chain(others.map(|(_, point)| point));
+        for (index, point) in points.enumerate() {
             text.push_str(if index == 0 { ": " } else { ", " });
             text.push_str(&point.name);
             text.push(' ');
@@ -115,6 +124,7 @@ impl Plot {
                 x,
                 chart: self.chart,
                 point: Some((series, index)),
+                picked: false,
                 keyboard: false,
             });
         }
@@ -131,6 +141,7 @@ impl Plot {
             x,
             chart: self.chart,
             point: nearest.map(|(series, index, _)| (series, index)),
+            picked: false,
             keyboard: false,
         })
     }
@@ -138,17 +149,13 @@ impl Plot {
     /// How far a point of a layer is from a position with about its `x`.
     fn distance(&self, layer: &Layer, x: f64, index: usize, at: Offset) -> f32 {
         let y = self.mark(layer, index).y;
-        if layer.kind == SeriesKind::Bar && layer.slot.1 > 1 {
+        if layer.kind == SeriesKind::Bar && layer.slot.1 > 1 && !self.dense_bars {
             // Bars side by side differ in where they are, not in how high.
-            let band = (self.band / self.x.per_pixel()) as f32;
-            let slot = layer.slot.0 as f32 + 0.5 - layer.slot.1 as f32 / 2.0;
-            let each = (band * 0.8 / layer.slot.1 as f32).min(26.0);
-            return (self.x.at(x) + slot * each - at.x).abs();
+            let (left, width) = self.bar(layer, x);
+            return (left + width / 2.0 - at.x).abs();
         }
-        if layer.kind == SeriesKind::Bar {
-            let base = layer.base.as_ref().map_or(self.baseline(), |base| {
-                self.y.at(base.at(x).map_or(0.0, |index| base.y(index)))
-            });
+        if layer.kind == SeriesKind::Bar && layer.slot.1 == 1 {
+            let base = self.base(layer, x);
             // Zero inside of the bar.
             return (y.min(base) - at.y).max(at.y - y.max(base)).max(0.0);
         }
@@ -186,6 +193,13 @@ impl Plot {
         Offset::new(self.x.at(x), self.y.at(y))
     }
 
+    /// Where the bar or the area of a layer starts at `x`.
+    fn base(&self, layer: &Layer, x: f64) -> f32 {
+        layer.base.as_ref().map_or(self.baseline(), |base| {
+            self.y.at(base.at(x).map_or(0.0, |index| base.y(index)))
+        })
+    }
+
     fn layer(&self, series: usize) -> Option<&Layer> {
         self.layers.iter().find(|layer| layer.series == series)
     }
@@ -207,26 +221,12 @@ impl Plot {
                 source: layer.values.source_index(index),
                 y,
                 at: self.mark(layer, index),
-                label: axes[1].value_label(y),
+                base: self.base(layer, layer.values.x(index)),
+                label: axes[1].value_label(y, self.y.per_pixel()),
             }
         };
         let (x, points, active) = if self.is_scatter() {
-            let chosen = chosen
-                .and_then(|(series, index)| Some((self.layer(series)?, index)))
-                .filter(|(layer, index)| {
-                    *index < layer.values.len()
-                        && layer.values.x(*index) == highlight.x
-                        && !layer.values.y(*index).is_nan()
-                });
-            let (layer, index) = match chosen {
-                Some(chosen) => chosen,
-                None => {
-                    let x = self.nearest_x(highlight.x)?;
-                    self.layers
-                        .iter()
-                        .find_map(|layer| Some((layer, layer.values.at(x)?)))?
-                }
-            };
+            let (layer, index) = self.shown_mark(highlight)?;
             (layer.values.x(index), vec![point(layer, index)], 0)
         } else {
             let x = self.nearest_x(highlight.x)?;
@@ -240,31 +240,58 @@ impl Plot {
                 .unwrap_or(0);
             (x, points, active)
         };
-        let at = Offset::new(self.x.at(x), points[active].at.y);
+        let at = Offset::new(self.x.at(x), points.get(active)?.at.y);
+        let marked = highlight.picked && chosen.is_some() && points.len() > 1;
         Some(Reading {
             x,
-            label: axes[0].value_label(x),
+            label: axes[0].value_label(x, self.x.per_pixel()),
             points,
             active,
+            marked,
             at,
         })
     }
 
-    /// The first or the last point on the axis.
-    pub(super) fn end(&self, last: bool) -> Option<Highlight> {
+    /// The mark that a scatter chart shows for a highlight.
+    fn shown_mark(&self, highlight: Highlight) -> Option<(&Layer, usize)> {
+        let chosen = highlight
+            .point
+            .filter(|_| highlight.chart == self.chart)
+            .and_then(|(series, index)| Some((self.layer(series)?, index)))
+            // The data may have changed since.
+            .filter(|(layer, index)| {
+                *index < layer.values.len()
+                    && layer.values.x(*index) == highlight.x
+                    && !layer.values.y(*index).is_nan()
+            });
+        chosen.or_else(|| {
+            let x = self.nearest_x(highlight.x)?;
+            self.layers
+                .iter()
+                .find_map(|layer| Some((layer, layer.values.at(x)?)))
+        })
+    }
+
+    /// The first or the last point on the axis. `from` tells which series to
+    /// stay in.
+    pub(super) fn end(&self, from: Option<Highlight>, last: bool) -> Option<Highlight> {
         let extent = self.x.values;
-        self.next(
-            if last { extent.max } else { extent.min },
-            None,
-            !last,
-            true,
-        )
+        let x = if last { extent.max } else { extent.min };
+        self.next(x, from, !last, true)
     }
 
     /// The next point from a highlight on. Where several points share a pixel
     /// it goes on to the next pixel.
     pub(super) fn step(&self, from: Highlight, forward: bool) -> Option<Highlight> {
-        self.next(from.x, from.point, forward, false)
+        if !self.is_inside(from.x) {
+            // The axis has moved away: start again where it is nearest.
+            return self.end(Some(from), from.x > self.x.values.max);
+        }
+        if self.is_scatter() {
+            let (layer, index) = self.shown_mark(from)?;
+            return self.next_mark(layer, index, forward);
+        }
+        self.next(self.nearest_x(from.x)?, Some(from), forward, false)
     }
 
     /// A tenth of the axis further.
@@ -272,22 +299,19 @@ impl Plot {
         let far = self.x.values.length() / 10.0;
         let x = if forward { from.x + far } else { from.x - far };
         if self.is_inside(x) {
-            self.next(x, from.point, forward, true)
+            self.next(x, Some(from), forward, true)
         } else {
-            self.end(forward)
+            self.end(Some(from), forward)
         }
     }
 
     fn next(
         &self,
         x: f64,
-        point: Option<(usize, usize)>,
+        from: Option<Highlight>,
         forward: bool,
         including: bool,
     ) -> Option<Highlight> {
-        if self.is_scatter() && !including {
-            return self.next_mark(x, point, forward);
-        }
         // A point less than a pixel away could not be told from this one.
         let pixel = if including { 0.0 } else { self.x.per_pixel() };
         let limit = if forward { x + pixel } else { x - pixel };
@@ -309,27 +333,30 @@ impl Plot {
         };
         let (series, index, x) = candidate(limit).or_else(|| candidate(x))?;
         // Stay in the series the user is in, if it has a value there.
-        let point = point
+        let point = from
+            .filter(|from| from.chart == self.chart)
+            .and_then(|from| from.point)
             .and_then(|(series, _)| Some((series, self.layer(series)?.values.at(x)?)))
             .unwrap_or((series, index));
         Some(Highlight {
             x,
             chart: self.chart,
             point: Some(point),
+            picked: from.is_some_and(|from| from.picked),
             keyboard: true,
         })
     }
 
     /// Goes through the marks of all scatter series by `x`, then by series.
-    fn next_mark(&self, x: f64, point: Option<(usize, usize)>, forward: bool) -> Option<Highlight> {
-        let from = point.unwrap_or((0, 0));
+    fn next_mark(&self, from: &Layer, index: usize, forward: bool) -> Option<Highlight> {
+        let x = from.values.x(index);
         self.layers
             .iter()
             .filter_map(|layer| {
                 // Where this layer's marks after `(x, series, index)` start.
-                let near = match layer.series.cmp(&from.0) {
+                let near = match layer.series.cmp(&from.series) {
                     std::cmp::Ordering::Less => layer.values.upper_bound(x),
-                    std::cmp::Ordering::Equal => from.1 + usize::from(forward),
+                    std::cmp::Ordering::Equal => index + usize::from(forward),
                     std::cmp::Ordering::Greater => layer.values.lower_bound(x),
                 };
                 let index = without_gap(layer, near, forward)?;
@@ -344,6 +371,7 @@ impl Plot {
                 x,
                 chart: self.chart,
                 point: Some((series, index)),
+                picked: false,
                 keyboard: true,
             })
     }
@@ -367,6 +395,7 @@ impl Plot {
             return Some(Highlight {
                 chart: self.chart,
                 point: Some((point.series, point.index)),
+                picked: true,
                 keyboard: true,
                 ..highlight
             });
@@ -396,6 +425,7 @@ impl Plot {
             x: layer.values.x(index),
             chart: self.chart,
             point: Some((layer.series, index)),
+            picked: true,
             keyboard: true,
         })
     }

@@ -66,15 +66,16 @@ pub use reading::ChartHit;
 pub use series::{Series, SeriesKind};
 pub use style::ChartStyle;
 
-use incular_config::Constraints;
+use incular_config::{Constraints, TextDirection};
 use incular_core::{Size, reactivity::ReactiveCell};
 use incular_semantics::SemanticRole;
 use incular_text::TextScaler;
 use incular_widgets::{
-    AnimationController, Builder, Column, CrossAxisAlignment, CustomPaint, Expanded, Focus,
-    FocusNode, FocusTraversalGroup, LayoutBuilder, MediaQuery, Semantics, SizedBox, Stack, Widget,
+    AnimationController, Builder, Column, CrossAxisAlignment, CustomPaint, Directionality,
+    Expanded, Focus, FocusNode, FocusTraversalGroup, LayoutBuilder, MediaQuery, Semantics,
+    SizedBox, Stack, Widget,
 };
-use layout::{Plot, Source};
+use layout::{Plot, Source, Stacks};
 use paint::{PlotPainter, ReadingPainter, Transition};
 use std::{
     cell::{Cell, RefCell},
@@ -215,7 +216,11 @@ struct Live {
     /// The plot on screen, or the one it is changing into.
     plot: RefCell<Option<Rc<Plot>>>,
     /// The plot it is changing from.
-    from: RefCell<Option<Rc<Plot>>>,
+    from: Rc<RefCell<Option<Rc<Plot>>>>,
+    /// The stacks of the plot on screen.
+    stacks: RefCell<Vec<Stacks>>,
+    /// Whether the keyboard is in use, so that the focus has to be seen.
+    by_key: Cell<bool>,
     /// The pointer that is down, and where it went down.
     press: Cell<Option<input::Press>>,
     /// Whether a pointer has asked for the focus that is about to come.
@@ -250,7 +255,7 @@ impl Live {
 
     fn transition(&self) -> Transition {
         Transition {
-            from: self.from.borrow().clone(),
+            from: self.from.clone(),
             progress: self.progress.clone(),
         }
     }
@@ -266,7 +271,9 @@ impl From<Chart> for Widget {
                     focused: ReactiveCell::new(false),
                     progress: AnimationController::new(Duration::ZERO).with_vsync(),
                     plot: RefCell::default(),
-                    from: RefCell::default(),
+                    from: Rc::default(),
+                    stacks: RefCell::default(),
+                    by_key: Cell::new(false),
                     press: Cell::new(None),
                     pointed: Cell::new(false),
                 }),
@@ -287,6 +294,7 @@ impl From<Chart> for Widget {
                         chart.animation
                     },
                     scaler: MediaQuery::text_scaler_of(context),
+                    direction: Directionality::maybe_of(context).unwrap_or(TextDirection::Ltr),
                     chart: chart.clone(),
                 });
                 view.build()
@@ -303,6 +311,7 @@ struct View {
     style: Rc<ChartStyle>,
     animation: Duration,
     scaler: TextScaler,
+    direction: TextDirection,
 }
 
 impl View {
@@ -355,6 +364,8 @@ impl View {
                     stacked: self.chart.stacked,
                     style: &self.style,
                     scaler: self.scaler,
+                    direction: self.direction,
+                    stacks: &self.live.stacks,
                 },
                 size,
             ))
@@ -403,7 +414,7 @@ impl View {
                     plot: plot.clone(),
                     style: self.style.clone(),
                     reading: reading.clone(),
-                    ring: focused && keyboard,
+                    ring: focused && self.live.by_key.get(),
                 },
             )
             .into(),

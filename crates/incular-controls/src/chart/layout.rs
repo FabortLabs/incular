@@ -11,13 +11,15 @@ use incular_config::TextDirection;
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::GlyphRun;
 use incular_text::{TextPainter, TextScaler, TextSpan, TextStyle};
-use std::{collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::BTreeSet, ops::Range, rc::Rc, sync::Arc};
 
 /// The space between the plot area and a label, and between labels.
 const GAP: f32 = 8.0;
 /// The least room for each tick, before the labels are measured.
 const TICK_WIDTH: f32 = 56.0;
 const TICK_HEIGHT: f32 = 44.0;
+/// Longer labels of ticks end in an ellipsis.
+const LONGEST_LABEL: f32 = 160.0;
 /// Data longer than this does not move from its old values to its new ones.
 const MOVING: usize = 4096;
 
@@ -30,13 +32,23 @@ pub(super) struct Label {
 }
 
 impl Label {
-    fn new(text: String, style: &TextStyle, scaler: TextScaler) -> Self {
+    fn new(
+        text: String,
+        style: &TextStyle,
+        scaler: TextScaler,
+        direction: TextDirection,
+        widest: f32,
+    ) -> Self {
         let mut painter =
-            TextPainter::with_span(TextSpan::new(text).style(style.clone()), TextDirection::Ltr);
+            TextPainter::with_span(TextSpan::new(text).style(style.clone()), direction);
         painter.set_text_scaler(scaler);
         let mut label = Self::default();
         // A chart without a font still shows its marks.
-        if painter.layout(0.0, f32::INFINITY).is_err() {
+        let laid_out = painter
+            .set_max_lines(Some(1))
+            .and_then(|()| painter.set_ellipsis(Some("…".into())))
+            .and_then(|()| painter.layout(0.0, widest.max(1.0)));
+        if laid_out.is_err() {
             return label;
         }
         label.size = painter.size().unwrap_or_default();
@@ -142,6 +154,11 @@ pub(super) struct Plot {
     pub(super) labels: Vec<Placed>,
     /// The distance between the middles of neighboring groups of bars.
     pub(super) band: f64,
+    /// Whether there are more bars than pixels for them.
+    pub(super) dense_bars: bool,
+    max_bar_width: f32,
+    /// The height of a label.
+    pub(super) line: f32,
 }
 
 /// What a plot is made from.
@@ -153,6 +170,9 @@ pub(super) struct Source<'a> {
     pub(super) stacked: bool,
     pub(super) style: &'a ChartStyle,
     pub(super) scaler: TextScaler,
+    pub(super) direction: TextDirection,
+    /// The stacks of the plot before, for series that have not changed.
+    pub(super) stacks: &'a RefCell<Vec<Stacks>>,
 }
 
 impl Source<'_> {
@@ -178,8 +198,12 @@ impl Source<'_> {
             })
             .collect();
         if self.stacked {
-            stack(&mut layers, SeriesKind::Bar);
-            stack(&mut layers, SeriesKind::Area);
+            let old = self.stacks.take();
+            let new = [SeriesKind::Bar, SeriesKind::Area]
+                .into_iter()
+                .filter_map(|kind| stack(&mut layers, kind, &old))
+                .collect();
+            self.stacks.replace(new);
         } else {
             let bars = |layer: &&mut Layer| layer.kind == SeriesKind::Bar;
             let count = layers.iter_mut().filter(bars).count();
@@ -190,86 +214,185 @@ impl Source<'_> {
         layers
     }
 
-    fn label(&self, text: String) -> Label {
-        Label::new(text, &self.style.label, self.scaler)
+    fn label(&self, text: String, widest: f32) -> Label {
+        Label::new(text, &self.style.label, self.scaler, self.direction, widest)
     }
 }
 
-/// Puts the series of one kind on top of each other. A series without a value
-/// at an `x` that another one has counts as zero there.
-fn stack(layers: &mut [Layer], kind: SeriesKind) {
+/// Series of one kind that stand on each other.
+pub(super) struct Stacks {
+    kind: SeriesKind,
+    values: Vec<ChartData>,
+    /// Where the marks of each series start and end.
+    parts: Vec<(ChartData, ChartData)>,
+}
+
+/// Puts the series of one kind on top of each other.
+fn stack(layers: &mut [Layer], kind: SeriesKind, old: &[Stacks]) -> Option<Stacks> {
     let mut members: Vec<&mut Layer> = layers
         .iter_mut()
-        .filter(|layer| layer.kind == kind && !layer.top.is_empty())
+        .filter(|layer| layer.kind == kind && !layer.values.is_empty())
         .collect();
     if members.len() < 2 {
-        return;
+        return None;
     }
-    let same = members.iter().all(|layer| {
-        let first = &members[0].values;
-        layer.values.len() == first.len()
-            && (0..first.len()).all(|index| layer.values.x(index) == first.x(index))
+    let values: Vec<ChartData> = members.iter().map(|layer| layer.values.clone()).collect();
+    let same = old.iter().find(|old| {
+        old.kind == kind
+            && old.values.len() == values.len()
+            && old
+                .values
+                .iter()
+                .zip(&values)
+                .all(|(a, b)| a.is_clone_of(b))
     });
-    let xs: Vec<f64> = if same {
-        let first = &members[0].values;
+    let parts = same.map_or_else(|| stacked(kind, &values), |same| same.parts.clone());
+    let last = members.len() - 1;
+    for (place, (layer, (base, top))) in members.iter_mut().zip(&parts).enumerate() {
+        layer.base = Some(base.clone());
+        layer.top = top.clone();
+        layer.covered = place < last;
+    }
+    Some(Stacks {
+        kind,
+        values,
+        parts,
+    })
+}
+
+/// Where the marks of each series start and end when they stand on those
+/// before.
+///
+/// A bar that is missing takes no room. An area goes straight on where only
+/// other series have a point. Between its values around a gap it is not drawn,
+/// but what stands on it does not fall.
+fn stacked(kind: SeriesKind, series: &[ChartData]) -> Vec<(ChartData, ChartData)> {
+    let first = &series[0];
+    let same = series.iter().all(|values| {
+        values.len() == first.len()
+            && (0..first.len()).all(|index| values.x(index) == first.x(index))
+    });
+    let mut xs: Vec<f64> = if same {
         (0..first.len()).map(|index| first.x(index)).collect()
     } else {
-        let mut xs: Vec<f64> = members
+        let mut xs: Vec<f64> = series
             .iter()
-            .flat_map(|layer| (0..layer.values.len()).map(|index| layer.values.x(index)))
+            .flat_map(|values| (0..values.len()).map(|index| values.x(index)))
             .collect();
         xs.sort_by(f64::total_cmp);
-        xs.dedup();
         xs
     };
+    xs.dedup();
     // Negative bars hang below zero, on a sum of their own.
     let mut up = vec![0.0_f64; xs.len()];
     let mut down = vec![0.0_f64; xs.len()];
-    let last = members.len() - 1;
-    for (place, layer) in members.iter_mut().enumerate() {
-        let mut next = 0;
-        let (base, top) = xs
-            .iter()
-            .enumerate()
-            .map(|(index, x)| {
-                let mut value = 0.0;
-                while next < layer.values.len() && layer.values.x(next) <= *x {
-                    let y = layer.values.y(next);
-                    if layer.values.x(next) == *x && !y.is_nan() {
-                        value = y;
+    series
+        .iter()
+        .map(|values| {
+            let mut parts = Parts::new(values);
+            let (base, top) = xs
+                .iter()
+                .enumerate()
+                .map(|(index, x)| {
+                    let (value, is_shown) = match kind {
+                        SeriesKind::Bar => (parts.at(*x).0.unwrap_or(0.0), true),
+                        _ => parts.along(*x),
+                    };
+                    let sum = if value < 0.0 && kind == SeriesKind::Bar {
+                        &mut down[index]
+                    } else {
+                        &mut up[index]
+                    };
+                    let base = *sum;
+                    *sum += value;
+                    if is_shown {
+                        (base, *sum)
+                    } else {
+                        (f64::NAN, f64::NAN)
                     }
-                    next += 1;
-                }
-                let sum = if value < 0.0 && kind == SeriesKind::Bar {
-                    &mut down[index]
-                } else {
-                    &mut up[index]
-                };
-                let base = *sum;
-                *sum += value;
-                (base, *sum)
-            })
-            .unzip();
-        layer.base = Some(ChartData::from_sorted(xs.clone(), base));
-        layer.top = ChartData::from_sorted(xs.clone(), top);
-        layer.covered = place < last;
+                })
+                .unzip();
+            (
+                ChartData::from_sorted(xs.clone(), base),
+                ChartData::from_sorted(xs.clone(), top),
+            )
+        })
+        .collect()
+}
+
+/// Reads a series at positions that only grow.
+struct Parts<'a> {
+    values: &'a ChartData,
+    /// The first point that has not been passed.
+    next: usize,
+    /// The first of those that is not a gap.
+    ahead: usize,
+    /// The last value that has been passed.
+    last: Option<(f64, f64)>,
+    after_gap: bool,
+}
+
+impl<'a> Parts<'a> {
+    fn new(values: &'a ChartData) -> Self {
+        Self {
+            values,
+            next: 0,
+            ahead: 0,
+            last: None,
+            after_gap: false,
+        }
+    }
+
+    /// The first value at `x`, and whether there is a point at all.
+    fn at(&mut self, x: f64) -> (Option<f64>, bool) {
+        let mut value = None;
+        let start = self.next;
+        while self.next < self.values.len() && self.values.x(self.next) <= x {
+            let y = self.values.y(self.next);
+            if value.is_none() && !y.is_nan() {
+                value = Some(y);
+            }
+            self.next += 1;
+        }
+        (value, self.next > start)
+    }
+
+    /// The height of an area at `x`, and whether it is drawn there.
+    fn along(&mut self, x: f64) -> (f64, bool) {
+        let (value, is_point) = self.at(x);
+        if let Some(value) = value {
+            self.last = Some((x, value));
+            self.after_gap = false;
+            return (value, true);
+        }
+        self.after_gap |= is_point;
+        self.ahead = self.ahead.max(self.next);
+        while self.ahead < self.values.len() && self.values.y(self.ahead).is_nan() {
+            self.ahead += 1;
+        }
+        let Some((from, low)) = self.last.filter(|_| self.ahead < self.values.len()) else {
+            return (0.0, false);
+        };
+        let (to, high) = (self.values.x(self.ahead), self.values.y(self.ahead));
+        let value = low + (high - low) * (x - from) / (to - from);
+        (value, !self.after_gap && self.ahead == self.next)
     }
 }
 
 /// Makes room around a single value, so that it has a scale.
-fn widened(extent: Extent) -> Extent {
+fn widened(extent: Extent, axis: &ChartAxis) -> Extent {
     if extent.is_empty() {
         return Extent { min: 0.0, max: 1.0 };
     }
     // The scale of an axis has to survive the rounding of its ends.
-    let least = (extent.min.abs().max(extent.max.abs()) * 1e-9).max(1e-300);
+    let least = (extent.min.abs().max(extent.max.abs()) * 1e-12).max(1e-300);
     if extent.length() > least {
         return extent;
     }
-    let half = (extent.min.abs() * 0.1).max(0.5);
+    let room = axis.room_around(extent.min);
     Extent {
-        min: extent.min - half,
-        max: extent.max + half,
+        min: extent.min - room,
+        max: extent.max + room,
     }
 }
 
@@ -311,21 +434,28 @@ impl Plot {
             if let Some(base) = &layer.base {
                 y_values.merge(base.y_extent(inside));
             }
+            if matches!(layer.kind, SeriesKind::Line | SeriesKind::Area) {
+                // The line also crosses the edges, even with no point between.
+                for data in layer.base.iter().chain([&layer.top]) {
+                    y_values.include(data.between(x_values.min));
+                    y_values.include(data.between(x_values.max));
+                }
+            }
         }
         // The length of a bar and the height of an area only mean something
         // from zero.
         if has(SeriesKind::Bar) || has(SeriesKind::Area) || y_values.is_empty() {
             y_values.include(0.0);
         }
-        let y_values = widened(fixed(y_values, y_axis));
+        let y_values = widened(fixed(y_values, y_axis), y_axis);
 
         let title = |axis: &ChartAxis| {
             axis.title
                 .as_ref()
-                .map(|title| source.label(title.to_string()))
+                .map(|title| source.label(title.to_string(), size.width))
         };
         let (x_title, y_title) = (title(x_axis), title(y_axis));
-        let line = source.label("0".into()).size.height;
+        let line = source.label("0".into(), size.width).size.height;
         let top = y_title
             .as_ref()
             .map_or(line / 2.0, |title| title.size.height + line / 2.0 + GAP);
@@ -336,7 +466,7 @@ impl Plot {
                 .map_or(0.0, |title| title.size.height + GAP / 2.0);
         let height = (size.height - top - below).max(1.0);
 
-        let count = ((height / TICK_HEIGHT) as usize).clamp(2, 10);
+        let count = ((height / TICK_HEIGHT.max(line * 2.0)) as usize).clamp(2, 10);
         let y_step = y_axis.step(y_values, count);
         let y_values = match y_step {
             // The ends that follow the data move out to a tick.
@@ -350,13 +480,17 @@ impl Plot {
             },
             _ => y_values,
         };
-        let y_values = widened(y_values);
+        let y_values = widened(y_values, y_axis);
         let y_ticks = y_axis.ticks(y_values, y_step);
+        let widest = (size.width / 2.0 - GAP).min(LONGEST_LABEL);
         let y_labels: Vec<Label> = y_ticks
             .iter()
-            .map(|value| source.label(y_axis.tick_label(*value, y_step)))
+            .map(|value| source.label(y_axis.tick_label(*value, y_step), widest))
             .collect();
-        let widest = widest(&y_labels);
+        let widest = y_labels
+            .iter()
+            .map(|label| label.size.width)
+            .fold(0.0, f32::max);
         let left = (widest + GAP).min(size.width / 2.0);
         let width = (size.width - left - GAP).max(1.0);
         let area = Rect::from_origin_size(Offset::new(left, top), Size::new(width, height));
@@ -402,6 +536,10 @@ impl Plot {
                 tick: None,
             });
         }
+        let dense_bars = layers
+            .iter()
+            .filter(|layer| layer.kind == SeriesKind::Bar)
+            .any(|layer| layer.visible(x_values).len() * layer.slot.1 > width as usize);
         Self {
             chart: source.chart,
             size,
@@ -412,6 +550,9 @@ impl Plot {
             grid: y_ticks,
             labels,
             band,
+            dense_bars,
+            max_bar_width: source.style.max_bar_width,
+            line,
         }
     }
 
@@ -430,7 +571,11 @@ impl Plot {
         let alone = extent.length() == 0.0;
         // Marks that are wide need half their width beside the outer points.
         let margin = if has(SeriesKind::Bar) {
-            if band.is_finite() { band / 2.0 } else { 0.5 }
+            if band.is_finite() {
+                band / 2.0
+            } else {
+                axis.room_around(0.0)
+            }
         } else if alone && axis.category_count().is_some() {
             0.5
         } else if has(SeriesKind::Scatter) {
@@ -442,7 +587,7 @@ impl Plot {
             extent.min -= margin;
             extent.max += margin;
         }
-        widened(fixed(extent, axis))
+        widened(fixed(extent, axis), axis)
     }
 
     /// Labels the horizontal axis as densely as the labels fit.
@@ -461,7 +606,7 @@ impl Plot {
             let mut placed: Vec<Placed> = Vec::with_capacity(ticks.len());
             let mut fits = true;
             for value in ticks {
-                let label = source.label(axis.tick_label(value, step));
+                let label = source.label(axis.tick_label(value, step), width.min(LONGEST_LABEL));
                 let left = (x.at(value) - label.size.width / 2.0)
                     .min(end - label.size.width)
                     .max(0.0);
@@ -507,14 +652,14 @@ impl Plot {
     }
 
     /// The left edge and the width of the bar of `layer` at `x`.
-    pub(super) fn bar(&self, layer: &Layer, x: f64, style: &ChartStyle) -> (f32, f32) {
+    pub(super) fn bar(&self, layer: &Layer, x: f64) -> (f32, f32) {
         let band = (self.band / self.x.per_pixel()) as f32;
         let (slot, count) = (layer.slot.0 as f32, layer.slot.1 as f32);
-        let each = (band * 0.8 / count).min(style.max_bar_width + 2.0);
+        let each = (band * 0.8 / count).min(self.max_bar_width + 2.0);
         // Bars that touch are told apart by a gap, while there is room for it.
         let gap = if each >= 6.0 { 2.0 } else { each * 0.2 };
         let left = self.x.at(x) + (slot - count / 2.0) * each + gap / 2.0;
-        (left, each - gap)
+        (left, (each - gap).max(1.0))
     }
 
     /// Whether a readout shows a single point instead of all at one `x`.
@@ -594,13 +739,6 @@ impl Plot {
             }
         });
     }
-}
-
-fn widest(labels: &[Label]) -> f32 {
-    labels
-        .iter()
-        .map(|label| label.size.width)
-        .fold(0.0, f32::max)
 }
 
 fn lerp(from: f64, to: f64, t: f32) -> f64 {

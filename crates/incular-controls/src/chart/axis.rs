@@ -25,6 +25,8 @@ const TIME_STEPS: [f64; 17] = [
     14.0 * DAY,
 ];
 const MONTH: f64 = 30.44 * DAY;
+/// How far the axis of a single moment reaches to each side.
+const AROUND_MOMENT: f64 = 30.0;
 /// From this value on, an axis writes 10K for 10,000.
 const COMPACT: f64 = 10_000.0;
 
@@ -146,18 +148,28 @@ impl ChartAxis {
         }
     }
 
+    /// How far the axis reaches to each side when it has a single value to show.
+    pub(super) fn room_around(&self, value: f64) -> f64 {
+        match self.values {
+            Values::Time { .. } => AROUND_MOMENT,
+            _ => (value.abs() * 0.1).max(0.5),
+        }
+    }
+
     /// The smallest step that puts no more than about `count` ticks on the
     /// axis.
     pub(super) fn step(&self, extent: Extent, count: usize) -> Step {
         let rough = extent.length() / count.max(1) as f64;
         match &self.values {
             Values::Categories(_) => Step::Categories(rough.ceil().max(1.0) as usize),
+            // Moments today have about a quarter of a microsecond.
+            Values::Time { .. } if rough < 1.0 => Step::Seconds(nice(rough).max(1e-6)),
             Values::Time { .. } if rough > TIME_STEPS[TIME_STEPS.len() - 1] => {
                 let months = rough / MONTH;
                 let step = [1, 3, 6]
                     .into_iter()
                     .find(|step| *step as f64 >= months)
-                    .unwrap_or_else(|| 12 * nice(months / 12.0).max(1.0) as i64);
+                    .unwrap_or_else(|| 12 * nice(months / 12.0).clamp(1.0, 1e12) as i64);
                 Step::Months(step)
             }
             Values::Time { .. } => Step::Seconds(
@@ -192,7 +204,7 @@ impl ChartAxis {
             Step::Months(step) => {
                 let offset = self.offset();
                 let month = |value: f64| {
-                    let (year, month, _) = civil(((value + offset) / DAY).floor() as i64);
+                    let (year, month, _) = date(value + offset);
                     year * 12 + month - 1
                 };
                 let first = month(extent.min).div_euclid(step) * step;
@@ -223,28 +235,31 @@ impl ChartAxis {
             Step::Number { step, compact } => number(value, step, compact),
             Step::Seconds(step) => {
                 let local = value + self.offset();
-                let (_, month, day) = civil((local / DAY).floor() as i64);
+                let decimals = (-step.log10() - 1e-9).ceil().max(0.0) as usize;
+                let half = step.min(1.0) / 2.0;
+                let (_, month, day) = date(local + half);
                 // The first tick of a day says which day it is.
-                if local.rem_euclid(DAY) < 0.5 {
+                if (local + half).rem_euclid(DAY) < 2.0 * half {
                     format!("{month:02}-{day:02}")
                 } else {
-                    clock(local, step < MINUTE)
+                    clock(local, (step < MINUTE).then_some(decimals))
                 }
             }
             Step::Months(step) => {
-                let (year, month, _) = civil(((value + self.offset()) / DAY).floor() as i64);
+                let (year, month, _) = date(value + self.offset());
                 if step >= 12 {
                     year.to_string()
                 } else {
                     format!("{year}-{month:02}")
                 }
             }
-            Step::Categories(_) => self.value_label(value),
+            Step::Categories(_) => self.value_label(value, 1.0),
         }
     }
 
-    /// The label of any value, in full.
-    pub(super) fn value_label(&self, value: f64) -> String {
+    /// The label of any value, in full. Moments show parts of a second when
+    /// `precision`, the length of a pixel, is less than one.
+    pub(super) fn value_label(&self, value: f64, precision: f64) -> String {
         if let Some(format) = &self.format {
             return format(value);
         }
@@ -252,13 +267,22 @@ impl ChartAxis {
             Values::Numbers => full_number(value),
             Values::Time { offset } => {
                 let local = value + offset;
-                let (year, month, day) = civil((local / DAY).floor() as i64);
-                let date = format!("{year}-{month:02}-{day:02}");
-                let time = local.rem_euclid(DAY);
-                if time < 0.5 {
-                    date
+                let decimals = (-precision.log10() - 1e-9).ceil().clamp(0.0, 6.0) as usize;
+                // Rounded first, so that the date and the time agree.
+                let unit = 10_f64.powi(decimals as i32);
+                let local = if decimals == 0 {
+                    (local + 1e-3).floor()
                 } else {
-                    format!("{date} {}", clock(local, time.rem_euclid(MINUTE) >= 0.5))
+                    (local * unit).round() / unit
+                };
+                let (year, month, day) = date(local);
+                let day = format!("{year}-{month:02}-{day:02}");
+                let within = |length: f64| (local.rem_euclid(length) * unit).round() > 0.0;
+                if within(DAY) {
+                    let seconds = within(MINUTE).then_some(decimals);
+                    format!("{day} {}", clock(local, seconds))
+                } else {
+                    day
                 }
             }
             Values::Categories(names) => (value >= 0.0)
@@ -291,8 +315,15 @@ pub(super) fn nice(rough: f64) -> f64 {
     step * power
 }
 
+/// Numbers from here on, and those below the inverse of a million, are written
+/// as 5e21.
+const HUGE: f64 = 1e21;
+
 /// `value` with as many decimals as multiples of `step` need.
 fn number(value: f64, step: f64, compact: bool) -> String {
+    if value.abs() >= HUGE || step < 1e-6 && value != 0.0 && value.abs() < step * 1e4 {
+        return scientific(value);
+    }
     let (unit, suffix) = if compact {
         [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")]
             .into_iter()
@@ -313,11 +344,21 @@ fn number(value: f64, step: f64, compact: bool) -> String {
 /// `value` with thousands separators and no more than four digits after the
 /// ones that matter.
 fn full_number(value: f64) -> String {
+    if value.abs() >= HUGE || value != 0.0 && value.abs() < 1e-6 {
+        return scientific(value);
+    }
     let digits = value.abs().max(1e-12).log10().floor();
     let decimals = (3.0 - digits).clamp(2.0, 12.0) as usize;
     let mut text = grouped(value, decimals);
     text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
     text
+}
+
+fn scientific(value: f64) -> String {
+    let text = format!("{value:.3e}");
+    let (digits, power) = text.split_once('e').unwrap_or((&text, "0"));
+    let digits = digits.trim_end_matches('0').trim_end_matches('.');
+    format!("{digits}e{power}")
 }
 
 fn grouped(value: f64, decimals: usize) -> String {
@@ -337,14 +378,25 @@ fn grouped(value: f64, decimals: usize) -> String {
     grouped
 }
 
-fn clock(local: f64, seconds: bool) -> String {
-    let time = local.rem_euclid(DAY) as u32;
-    let (hour, minute) = (time / 3600, time / 60 % 60);
-    if seconds {
-        format!("{hour:02}:{minute:02}:{:02}", time % 60)
-    } else {
-        format!("{hour:02}:{minute:02}")
+/// The time of day, with this many decimals of the seconds, or without them.
+fn clock(local: f64, decimals: Option<usize>) -> String {
+    let unit = 10_u64.pow(decimals.unwrap_or(0) as u32);
+    let time = local.rem_euclid(DAY) * unit as f64;
+    // Moments are not exact to parts of a second, so the nearest one is meant.
+    let time = if unit > 1 { time.round() } else { time + 1e-3 } as u64;
+    let (seconds, part) = (time / unit, time % unit);
+    let (hour, minute, second) = (seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+    match decimals {
+        None => format!("{hour:02}:{minute:02}"),
+        Some(0) => format!("{hour:02}:{minute:02}:{second:02}"),
+        Some(width) => format!("{hour:02}:{minute:02}:{second:02}.{part:0width$}"),
     }
+}
+
+/// The year, month and day of a moment.
+fn date(local: f64) -> (i64, i64, i64) {
+    // Keeps moments that stand for never within what a calendar can count.
+    civil((local / DAY).floor().clamp(-1e12, 1e12) as i64)
 }
 
 /// The year, month and day of a day counted from 1970-01-01, in the Gregorian
