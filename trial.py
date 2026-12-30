@@ -29,7 +29,7 @@ with web_smoke.Chrome(web_smoke.find_browser(), headed="--headed" in sys.argv, s
     c.call("ServiceWorker.enable", session=s); time.sleep(1); ev(c, s, "1")
     ids = [r for e in c.events if e.get("method") == "ServiceWorker.workerRegistrationUpdated" for r in e["params"]["registrations"]]
     print("registrations", ids)
-    ident = ids[-1]["registrationId"] if ids else "0"
+    ident = next(r["registrationId"] for r in ids if r["scopeURL"].startswith(origin))
     def errors():
         out = [e["params"] for e in c.events if e.get("method") in ("ServiceWorker.workerErrorReported",)]
         vers = [[(v["runningStatus"], v["status"]) for v in e["params"]["versions"] if "127.0.0.1" in v["scriptURL"]] for e in c.events if e.get("method") == "ServiceWorker.workerVersionUpdated"]
