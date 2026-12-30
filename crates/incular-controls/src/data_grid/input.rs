@@ -24,8 +24,10 @@ pub(super) fn focus_changed(controller: &DataGridController, has_focus: bool) {
         // The user has gone elsewhere, for example with a click outside.
         controller.finish_edit();
         controller.set_header(None);
-    } else if controller.current().is_none() {
-        // Keyboard users need a cell to start from.
+        // The key may be released elsewhere.
+        controller.set_shift(false);
+    } else if controller.current().is_none() && controller.header().is_none() {
+        // Keyboard users need a place to start from.
         controller.activate_first();
     }
 }
@@ -218,9 +220,14 @@ pub(super) struct Pointer {
 impl Pointer {
     pub(super) fn down(&self, controller: &DataGridController, event: &RawPointerEvent) {
         let position = event.local_position;
-        let Some(Hit::Cell { row, column }) =
-            controller.geometry().hit(position, controller.scroll())
-        else {
+        let hit = controller.geometry().hit(position, controller.scroll());
+        if let Some(Hit::Header { column }) = hit {
+            // From here on the grid hears of the Shift key and the arrows.
+            controller.point_header(Some(column));
+            controller.focus_node().request_focus();
+            return;
+        }
+        let Some(Hit::Cell { row, column }) = hit else {
             return;
         };
         let cell = CellIndex::new(row, column);
@@ -339,14 +346,14 @@ pub(super) fn open(controller: &DataGridController, cell: CellIndex) {
 
 impl DataGridController {
     fn activate_first(&self) {
-        let has_cells = self.grid().is_some_and(|grid| {
-            grid.row_count() > 0
-                && grid.column_count() > 0
-                // Whole rows light up, so only the user should select one.
-                && grid.mode() != SelectionMode::Rows
-        });
-        if has_cells {
+        let Some(grid) = self.grid().filter(|grid| grid.column_count() > 0) else {
+            return;
+        };
+        // Whole rows light up, so only the user should select one.
+        if grid.row_count() > 0 && grid.mode() != SelectionMode::Rows {
             self.select(CellIndex::default());
+        } else {
+            self.set_header(Some(0));
         }
     }
 }

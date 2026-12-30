@@ -62,7 +62,7 @@ fn euros(cents: u32) -> String {
 fn columns(orders: &Signal<Rc<[Order]>>) -> [GridColumn<Order>; 7] {
     let edit = |change: fn(&mut Order, &str) -> Result<(), String>| {
         let orders = orders.clone();
-        move |index: usize, text: &str| {
+        move |index: usize, _: &Order, text: &str| {
             let mut rows = orders.get();
             change(&mut Rc::make_mut(&mut rows)[index], text)?;
             orders.set(rows);
@@ -183,6 +183,7 @@ fn main() {
         let background = theme.colors.background;
         let grid = DataGrid::new(orders.get(), columns(&orders))
             .controller(controller.clone())
+            .row_key(|order| order.number)
             .frozen_columns(1)
             .striped(true)
             .autofocus(true)

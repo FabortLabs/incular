@@ -20,6 +20,7 @@ pub use crate::recursion::FramePhase;
 pub use crate::tree::{
     DirectionalFocusResolution, PointerLocalTransform, RenderObjectId, SequentialFocusResolution,
 };
+pub use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
 
 pub use crate::media::{install_media_player_platform, media_players_follow_app_lifecycle};
 

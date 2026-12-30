@@ -2688,14 +2688,18 @@ impl WidgetTree {
         None
     }
 
-    /// The nearest [`CopyScope`](crate::CopyScope) around `target` that no
-    /// selectable region inside it comes before.
-    fn copy_scope(&self, target: ElementId) -> Option<crate::copy_scope::CopyCallbacks> {
+    /// What `pick` takes from the nearest [`CopyScope`](crate::CopyScope)
+    /// around `target` that has it, unless a selectable region comes first.
+    fn find_in_copy_scope<T>(
+        &self,
+        target: ElementId,
+        pick: impl Fn(&crate::copy_scope::CopyCallbacks) -> Option<T>,
+    ) -> Option<T> {
         let mut element = Some(target);
         while let Some(id) = element {
             let node = self.elements.get(id.0)?;
-            if let Some(callbacks) = node.widget.environment_value() {
-                return Some(crate::copy_scope::CopyCallbacks::clone(callbacks));
+            if let Some(picked) = node.widget.environment_value().and_then(&pick) {
+                return Some(picked);
             }
             if matches!(node.widget.kind(), WidgetKind::SelectionArea { .. })
                 || node
@@ -2713,7 +2717,8 @@ impl WidgetTree {
     /// Dispatches Select All to the custom selectable containing focus.
     #[doc(hidden)]
     pub fn select_all_in_custom_surface(&self, target: ElementId) -> bool {
-        if let Some(select_all) = self.copy_scope(target).and_then(|scope| scope.select_all) {
+        if let Some(select_all) = self.find_in_copy_scope(target, |scope| scope.select_all.clone())
+        {
             select_all();
             return true;
         }
@@ -2728,8 +2733,8 @@ impl WidgetTree {
     /// is its live payload, which may be absent without ignoring Copy.
     #[doc(hidden)]
     pub fn copy_from_custom_surface(&self, target: ElementId) -> Option<Option<String>> {
-        if let Some(scope) = self.copy_scope(target) {
-            return Some((scope.copy)());
+        if let Some(copy) = self.find_in_copy_scope(target, |scope| Some(scope.copy.clone())) {
+            return Some(copy());
         }
         self.custom_selection_keyboard(target).map(|(_, surface)| {
             surface

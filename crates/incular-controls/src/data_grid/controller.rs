@@ -1,11 +1,15 @@
 use super::geometry::Geometry;
 use incular_core::{
-    Offset,
+    Offset, Size,
     reactivity::{DependencySource, ReactiveCell},
 };
 use incular_scroll::ScrollController;
-use incular_widgets::{FocusNode, internal::TextEditingController};
+use incular_widgets::{
+    FocusNode,
+    internal::{TextEditingController, add_post_frame_callback, schedule_frame},
+};
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap},
     ops::Range,
@@ -111,9 +115,17 @@ pub(super) trait Grid {
     fn column_count(&self) -> usize;
     fn mode(&self) -> SelectionMode;
     fn text(&self, cell: CellIndex) -> String;
+    /// Passes on the texts of some cells of one row, in order.
+    fn texts(&self, row: usize, columns: Range<usize>, text: &mut dyn FnMut(&str));
+    /// Whether copying this many cells is allowed. Tells the application if not.
+    fn may_copy(&self, cells: usize, range: CellRange) -> bool;
     fn source_row(&self, row: usize) -> Option<usize>;
     /// Where a row of the application's data is shown.
     fn shown_row(&self, source: usize) -> Option<usize>;
+    /// What a shown row holds now, to know it again after a change.
+    fn record(&self, row: usize) -> Option<Record>;
+    /// Where the row of a record is shown, if it is certain to be the same.
+    fn find(&self, record: &Record) -> Option<usize>;
     fn is_sortable(&self, column: usize) -> bool;
     fn is_resizable(&self, column: usize) -> bool;
     fn is_editable(&self, column: usize) -> bool;
@@ -125,10 +137,25 @@ pub(super) trait Grid {
     fn sort_changed(&self, sort: &[SortKey]);
 }
 
+/// A row of the application, as it was when an editor opened in it.
+#[derive(Clone)]
+pub(super) struct Record {
+    pub(super) source: usize,
+    /// Its [`DataGrid::row_key`](super::DataGrid::row_key).
+    pub(super) key: Option<Rc<dyn Any>>,
+    /// Without a key: how many rows there were, and the text of every cell.
+    pub(super) rows: usize,
+    pub(super) texts: Rc<[String]>,
+}
+
 /// An open editor.
 #[derive(Clone)]
 pub(super) struct Edit {
     pub(super) cell: CellIndex,
+    record: Record,
+    /// The cell's text when the editor opened. An editor that still holds it
+    /// has nothing to keep, even if the cell has changed since.
+    opened: Rc<str>,
     pub(super) editor: TextEditingController,
     pub(super) focus: FocusNode,
     pub(super) error: Option<Rc<str>>,
@@ -165,7 +192,24 @@ struct State {
     grid: RefCell<Option<Weak<dyn Grid>>>,
     /// The cells that are built, and the status each was built with.
     cells: RefCell<HashMap<CellIndex, (DependencySource, CellStatus)>>,
+    /// How many cells to hold before looking for some that are gone.
+    prune_at: Cell<usize>,
+    /// The identities of the columns that column numbers stand for.
+    columns: RefCell<Rc<[ColumnId]>>,
+    /// The widths the user chose for columns that are not there now.
+    parked: RefCell<Vec<(ColumnId, f32)>>,
+    /// A cell to scroll to once there is a layout that has it.
+    unrevealed: Cell<Option<CellIndex>>,
+    /// A selection that reached past the last row, for rows that the
+    /// application has added but not shown yet.
+    wanted: Cell<Option<CellRange>>,
 }
+
+/// A column's own id, and how many columns before it have the same.
+pub(super) type ColumnId = (Rc<str>, usize);
+
+/// How many cells are kept track of before the first look for unused ones.
+const PRUNE_AT_LEAST: usize = 1024;
 
 /// The state of a [`DataGrid`](super::DataGrid): selection, sort order, column
 /// widths, scroll position and open editor.
@@ -218,6 +262,11 @@ impl DataGridController {
             geometry: RefCell::default(),
             grid: RefCell::new(None),
             cells: RefCell::default(),
+            prune_at: Cell::new(PRUNE_AT_LEAST),
+            columns: RefCell::default(),
+            parked: RefCell::default(),
+            unrevealed: Cell::new(None),
+            wanted: Cell::new(None),
         }))
     }
 
@@ -244,10 +293,18 @@ impl DataGridController {
         self.select_range(CellRange::new(cell, cell));
     }
 
-    /// Selects a rectangle and scrolls to its active cell. Cells past the end
-    /// of a mounted grid count as its last ones.
+    /// Selects a rectangle and scrolls to its active cell.
+    ///
+    /// Cells past the last row count as its cells. If the next build of the
+    /// grid brings more rows, the selection then goes where it was meant to,
+    /// so an application can add a row and select it at once.
     pub fn select_range(&self, range: CellRange) {
-        if let Some(range) = self.clamp(range) {
+        let clamped = self.clamp(range);
+        let is_past_end = self
+            .grid()
+            .is_some_and(|grid| range.active.row.max(range.anchor.row) >= grid.row_count());
+        self.0.wanted.set(is_past_end.then_some(range));
+        if let Some(range) = clamped {
             self.0.header.set(None);
             self.set_selection(Some(range));
             self.reveal(range.active);
@@ -270,6 +327,7 @@ impl DataGridController {
     }
 
     pub fn clear_selection(&self) {
+        self.0.wanted.set(None);
         self.set_selection(None);
     }
 
@@ -280,7 +338,8 @@ impl DataGridController {
         self.0.sort.borrow().clone()
     }
 
-    /// Orders the rows. The selection stays on the active cell's data.
+    /// Orders the rows. The selection shrinks to the active cell and stays on
+    /// its row, except where the application orders the rows itself.
     pub fn set_sort(&self, sort: impl IntoIterator<Item = SortKey>) {
         let sort: Vec<_> = sort.into_iter().collect();
         if *self.0.sort.borrow() == sort {
@@ -367,9 +426,14 @@ impl DataGridController {
         }
     }
 
-    /// Scrolls as little as needed to show a cell.
+    /// Scrolls as little as needed to show a cell. Before the first layout,
+    /// the grid scrolls there once it has one.
     pub fn reveal(&self, cell: CellIndex) {
-        self.reveal_at(Some(cell.row), cell.column);
+        if self.0.geometry.borrow().viewport == Size::ZERO {
+            self.0.unrevealed.set(Some(cell));
+        } else if let Some(range) = self.clamp(CellRange::new(cell, cell)) {
+            self.reveal_at(Some(range.active.row), range.active.column);
+        }
     }
 
     fn reveal_at(&self, row: Option<usize>, column: usize) {
@@ -397,7 +461,9 @@ impl DataGridController {
 
     /// The selected cells as text: a tab between columns and a line for each
     /// row, which spreadsheets read as cells. Text that holds a tab, a quote
-    /// or a line break is quoted. `None` without a selection or a mounted grid.
+    /// or a line break is quoted. `None` without a selection or a mounted grid,
+    /// and for more cells than
+    /// [`DataGrid::copy_limit`](super::DataGrid::copy_limit).
     ///
     /// The platform's copy shortcut puts the same text on the clipboard.
     #[must_use]
@@ -408,17 +474,21 @@ impl DataGridController {
             SelectionMode::Rows => 0..grid.column_count(),
             SelectionMode::Cells | SelectionMode::Single => range.columns(),
         };
+        if !grid.may_copy(range.rows().len().saturating_mul(columns.len()), range) {
+            return None;
+        }
         let mut copied = String::new();
         for row in range.rows() {
             if row > range.rows().start {
                 copied.push('\n');
             }
-            for column in columns.clone() {
-                if column > columns.start {
+            let mut first = true;
+            grid.texts(row, columns.clone(), &mut |text| {
+                if !std::mem::take(&mut first) {
                     copied.push('\t');
                 }
-                push_field(&mut copied, &grid.text(CellIndex::new(row, column)));
-            }
+                push_field(&mut copied, text);
+            });
         }
         Some(copied)
     }
@@ -431,8 +501,8 @@ impl DataGridController {
     }
 
     /// Opens the editor of a cell, with its text. Returns `false` when the
-    /// column has no [`GridColumn::on_edit`](super::GridColumn::on_edit) or no grid
-    /// is mounted.
+    /// column has no [`GridColumn::on_edit`](super::GridColumn::on_edit), no grid
+    /// is mounted or the grid has not been built with this row yet.
     pub fn start_edit(&self, cell: CellIndex) -> bool {
         self.open_editor(cell, None)
     }
@@ -460,10 +530,16 @@ impl DataGridController {
         }
         self.finish_edit();
         self.select(cell);
+        let Some(record) = grid.record(cell.row) else {
+            return false;
+        };
+        let opened = grid.text(cell);
         let editor = TextEditingController::new();
-        editor.set_text(replacement.map_or_else(|| grid.text(cell), str::to_owned));
+        editor.set_text(replacement.unwrap_or(&opened));
         let edit = Edit {
             cell,
+            record,
+            opened: opened.into(),
             editor,
             focus: FocusNode::new(),
             error: None,
@@ -476,23 +552,27 @@ impl DataGridController {
     /// Gives the open editor's text to the column. Returns `false` when the
     /// column refuses it; the editor then stays open and shows why.
     pub fn commit_edit(&self) -> bool {
+        self.commit(true)
+    }
+
+    fn commit(&self, refocus: bool) -> bool {
         // The callback may change this controller, so nothing stays borrowed.
         let Some(mut edit) = self.0.edit.borrow().clone() else {
             return true;
         };
         let Some(grid) = self.grid() else {
-            self.cancel_edit();
+            self.close_editor(refocus);
             return true;
         };
         let text = edit.editor.text();
-        let result = if text == grid.text(edit.cell) {
+        let result = if *text == *edit.opened {
             Ok(())
         } else {
             grid.commit(edit.cell, &text)
         };
         match result {
             Ok(()) => {
-                self.close_editor();
+                self.close_editor(refocus);
                 true
             }
             Err(message) => {
@@ -506,22 +586,21 @@ impl DataGridController {
     /// Closes the editor without changing the cell.
     pub fn cancel_edit(&self) {
         if self.0.edit.borrow().is_some() {
-            self.close_editor();
+            self.close_editor(true);
         }
     }
 
     /// Closes the editor when the user leaves it: keeps the text if the
-    /// column takes it.
+    /// column takes it. Focus stays where the user went.
     pub(super) fn finish_edit(&self) {
-        if !self.commit_edit() {
-            self.cancel_edit();
+        if !self.commit(false) {
+            self.close_editor(false);
         }
     }
 
-    fn close_editor(&self) {
-        let had_focus = self.0.focused.get();
+    fn close_editor(&self, refocus: bool) {
         self.set_edit(None);
-        if had_focus {
+        if refocus && self.0.focused.get() {
             self.0.focus.request_focus();
         }
     }
@@ -539,18 +618,153 @@ impl DataGridController {
 
     // The mounted grid's side.
 
-    pub(super) fn mount(&self, grid: &Rc<dyn Grid>) {
-        self.0.grid.replace(Some(Rc::downgrade(grid)));
-        // The new rows may be fewer. Every cell is about to build again, so
-        // none has to be told.
-        let clamped = (*self.0.selection.borrow()).and_then(|range| self.clamp(range));
-        *self.0.selection.borrow_mut() = clamped;
-        let edit_left = self.0.edit.borrow().as_ref().is_some_and(|edit| {
-            edit.cell.row >= grid.row_count() || edit.cell.column >= grid.column_count()
-        });
-        if edit_left {
-            *self.0.edit.borrow_mut() = None;
+    /// Lets column numbers stand for the columns of a new build. What belongs
+    /// to a column goes with it, and what belonged to one that has left is
+    /// dropped, except for its width.
+    pub(super) fn set_columns(&self, columns: Rc<[ColumnId]>) {
+        let old = self.0.columns.replace(columns.clone());
+        if old == columns {
+            return;
         }
+        if old.is_empty() {
+            // The first columns: numbers used so far were meant for them.
+            return;
+        }
+        let place = |id: &ColumnId| columns.iter().position(|column| column == id);
+        let moved = |index: usize| old.get(index).and_then(place);
+        let mut parked = self.0.parked.borrow_mut();
+        let mut widths = BTreeMap::new();
+        for (index, width) in std::mem::take(&mut *self.0.widths.borrow_mut()) {
+            match (moved(index), old.get(index)) {
+                (Some(index), _) => {
+                    widths.insert(index, width);
+                }
+                (None, Some(id)) => parked.push((id.clone(), width)),
+                (None, None) => {}
+            }
+        }
+        parked.retain(|(id, width)| match place(id) {
+            Some(index) => {
+                widths.insert(index, *width);
+                false
+            }
+            None => true,
+        });
+        *self.0.widths.borrow_mut() = widths;
+
+        let sort: Vec<SortKey> = self.0.sort.borrow().clone();
+        let kept: Vec<SortKey> = sort
+            .iter()
+            .filter_map(|key| {
+                Some(SortKey {
+                    column: moved(key.column)?,
+                    ..*key
+                })
+            })
+            .collect();
+        if kept != sort {
+            *self.0.sort.borrow_mut() = kept;
+            let sort = self.0.sort.source().clone();
+            after_frame(move || sort.notify());
+        }
+        self.0.header.set(self.0.header.get().and_then(moved));
+        let selection = *self.0.selection.borrow();
+        if let Some(range) = selection {
+            let follow = |cell: CellIndex| {
+                CellIndex::new(cell.row, moved(cell.column).unwrap_or(cell.column))
+            };
+            let mut range = CellRange::new(follow(range.anchor), follow(range.active));
+            let gone = moved(range.active.column).is_none();
+            if gone || range.columns().len() != selection.map_or(0, |old| old.columns().len()) {
+                range.anchor = range.active;
+            }
+            self.replace_selection(Some(range));
+        }
+        let left = {
+            let mut edit = self.0.edit.borrow_mut();
+            match edit.as_mut().map(|edit| (moved(edit.cell.column), edit)) {
+                Some((Some(column), edit)) => {
+                    edit.cell.column = column;
+                    false
+                }
+                Some((None, _)) => true,
+                None => false,
+            }
+        };
+        if left {
+            self.drop_edit();
+        }
+    }
+
+    /// Takes over the rows of a new build. `carry` finds the selection's rows
+    /// among them, and `same` says that they are the rows of the last build.
+    ///
+    /// Every cell is about to build again, so none has to be told.
+    pub(super) fn mount(
+        &self,
+        grid: &Rc<dyn Grid>,
+        same: bool,
+        carry: impl FnOnce(CellRange) -> CellRange,
+    ) {
+        self.0.grid.replace(Some(Rc::downgrade(grid)));
+        let selection = *self.0.selection.borrow();
+        let wanted = self.0.wanted.take();
+        let carried = wanted
+            .or_else(|| selection.map(carry))
+            .and_then(|range| self.clamp(range));
+        self.replace_selection(carried);
+        if wanted.is_some() {
+            self.0.unrevealed.set(carried.map(|range| range.active));
+        }
+
+        let edit = self.0.edit.borrow().clone();
+        if let Some(mut edit) = edit {
+            let row = if same {
+                grid.shown_row(edit.record.source)
+            } else {
+                grid.find(&edit.record)
+            };
+            match row.and_then(|row| Some((row, grid.record(row)?))) {
+                Some((row, record)) if grid.is_editable(edit.cell.column) => {
+                    if row != edit.cell.row {
+                        edit.cell.row = row;
+                        self.0.unrevealed.set(Some(edit.cell));
+                    }
+                    edit.record = record;
+                    *self.0.edit.borrow_mut() = Some(edit);
+                }
+                _ => self.drop_edit(),
+            }
+        }
+    }
+
+    /// Changes the selection during a build. Those who read it hear of it
+    /// after the frame.
+    fn replace_selection(&self, selection: Option<CellRange>) {
+        let old = std::mem::replace(&mut *self.0.selection.borrow_mut(), selection);
+        if old != selection {
+            let controller = self.clone();
+            after_frame(move || {
+                controller.0.selection.source().notify();
+                if let Some(grid) = controller.grid() {
+                    grid.selection_changed(controller.current());
+                }
+            });
+        }
+    }
+
+    /// Closes the editor during a build, because its cell is gone.
+    fn drop_edit(&self) {
+        *self.0.edit.borrow_mut() = None;
+        let controller = self.clone();
+        // The editor takes the focus with it when it goes.
+        let had_focus = self.0.focused.get();
+        after_frame(move || {
+            controller.0.edit.source().notify();
+            if had_focus && controller.current_edit().is_none() {
+                controller.0.focus.request_focus();
+            }
+        });
     }
 
     pub(super) fn grid(&self) -> Option<Rc<dyn Grid>> {
@@ -563,6 +777,11 @@ impl DataGridController {
 
     pub(super) fn set_geometry(&self, geometry: Geometry) {
         self.0.geometry.replace(geometry);
+        if let Some(cell) = self.0.unrevealed.take() {
+            // The scroll positions learn their new range from this layout.
+            let controller = self.clone();
+            after_frame(move || controller.reveal(cell));
+        }
     }
 
     pub(super) fn chosen_widths(&self) -> BTreeMap<usize, f32> {
@@ -613,11 +832,16 @@ impl DataGridController {
         self.0.header.get()
     }
 
-    /// Moves the keyboard to a header, or back to the cells.
-    pub(super) fn set_header(&self, column: Option<usize>) {
+    /// Moves the keyboard to a header where it is.
+    pub(super) fn point_header(&self, column: Option<usize>) {
         if self.0.header.replace(column) != column {
             self.refresh_cells();
         }
+    }
+
+    /// Moves the keyboard to a header, or back to the cells.
+    pub(super) fn set_header(&self, column: Option<usize>) {
+        self.point_header(column);
         if let Some(column) = column {
             self.reveal_at(None, column);
         }
@@ -662,6 +886,11 @@ impl DataGridController {
     pub(super) fn track_cell(&self, cell: CellIndex) -> CellStatus {
         let status = self.status(cell, self.grid().map(|grid| grid.mode()));
         let mut cells = self.0.cells.borrow_mut();
+        // Scrolling leaves cells behind that no one will look at again.
+        if cells.len() >= self.0.prune_at.get() {
+            cells.retain(|_, (source, _)| source.subscriber_count() > 0);
+            self.0.prune_at.set((2 * cells.len()).max(PRUNE_AT_LEAST));
+        }
         let entry = cells.entry(cell).or_default();
         entry.1 = status;
         entry.0.track();
@@ -711,6 +940,12 @@ impl DataGridController {
             source.notify();
         }
     }
+}
+
+/// Runs `callback` once the frame being built is done, and asks for the next.
+fn after_frame(callback: impl FnOnce() + 'static) {
+    add_post_frame_callback(move |_| callback());
+    schedule_frame();
 }
 
 /// Appends one tab-separated field, quoted where a spreadsheet needs it.

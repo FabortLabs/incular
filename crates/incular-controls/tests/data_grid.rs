@@ -13,10 +13,15 @@ use incular_core::{
     Code, InputEvent, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, Offset,
     PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, Size, time::Instant,
 };
-use incular_platform::TransferReadRequest;
+use incular_platform::{TextInputAction, TransferReadRequest};
 use incular_runtime::Runtime;
-use incular_semantics::{Role, SemanticAction, SemanticNode};
-use incular_widgets::{Directionality, StateSetter, StatefulBuilder, Text, Widget};
+use incular_semantics::{
+    Role, SemanticAction, SemanticNode, SemanticSortDirection, SemanticTableInfo,
+};
+use incular_widgets::{
+    Column, Directionality, EditableText, Expanded, FocusNode, SizedBox, StateSetter,
+    StatefulBuilder, Text, Widget, internal::TextEditingController,
+};
 
 const VIEW: Size = Size {
     width: 400.0,
@@ -636,14 +641,14 @@ fn editable() -> (Rig, Rc<RefCell<Rc<[Item]>>>) {
             [
                 GridColumn::new("Name", |item: &Item| item.name.clone())
                     .width(100.0)
-                    .on_edit(move |index, text| {
+                    .on_edit(move |index, _, text| {
                         rename(index, &|item| item.name = text.to_owned());
                         Ok(())
                     }),
                 GridColumn::new("Price", |item: &Item| item.price)
                     .width(100.0)
                     .sort_by_key(|item| item.price)
-                    .on_edit(move |index, text| {
+                    .on_edit(move |index, _, text| {
                         let price = text.parse().map_err(|_| "Enter a number".to_owned())?;
                         edit(index, &|item| item.price = price);
                         Ok(())
@@ -845,4 +850,493 @@ fn screen_readers_get_a_table_whose_cells_they_can_select_and_open() {
     );
     rig.frame();
     assert_eq!(rig.grid.sort(), [SortKey::ascending(1)]);
+}
+
+/// Edits the application was told of: the row's name, and the new text.
+type Edits = Rc<RefCell<Vec<(String, String)>>>;
+type Change = Rc<dyn Fn(&mut dyn FnMut(&mut Vec<Item>))>;
+
+/// A grid of items by name, whose application changes them on its own, and a
+/// text field below it.
+struct Changing {
+    rig: Rig,
+    edits: Edits,
+    selections: Rc<Cell<usize>>,
+    change: Change,
+    search: FocusNode,
+}
+
+fn changing(
+    count: usize,
+    configure: impl Fn(DataGrid<Item>) -> DataGrid<Item> + 'static,
+) -> Changing {
+    let rows = Rc::new(RefCell::new(items(count)));
+    let edits = Edits::default();
+    let selections = Rc::new(Cell::new(0));
+    let controller = DataGridController::new();
+    let setter: Rc<RefCell<Option<StateSetter>>> = Rc::default();
+    let search = FocusNode::new();
+    let change: Change = {
+        let (rows, setter) = (rows.clone(), setter.clone());
+        Rc::new(move |change| {
+            let mut changed = rows.borrow().to_vec();
+            change(&mut changed);
+            *rows.borrow_mut() = changed.into();
+            assert!(setter.borrow().as_ref().unwrap().set_state(|| {}));
+        })
+    };
+    let (told, counted, shared, node) = (
+        edits.clone(),
+        selections.clone(),
+        controller.clone(),
+        search.clone(),
+    );
+    let widget = StatefulBuilder::new(move |_, set: StateSetter| {
+        setter.replace(Some(set));
+        let edit = |edits: &Edits| {
+            let edits = edits.clone();
+            move |_: usize, item: &Item, text: &str| {
+                if text == "no" {
+                    return Err("Refused".to_owned());
+                }
+                edits
+                    .borrow_mut()
+                    .push((item.name.clone(), text.to_owned()));
+                Ok(())
+            }
+        };
+        let columns = [
+            GridColumn::new("Name", |item: &Item| item.name.clone()).width(100.0),
+            GridColumn::new("Price", |item: &Item| item.price)
+                .width(100.0)
+                .sort_by_key(|item| item.price)
+                .on_edit(edit(&told)),
+            GridColumn::new("Note", |item: &Item| item.price)
+                .width(100.0)
+                .on_edit(edit(&told)),
+        ];
+        let counted = counted.clone();
+        let grid = DataGrid::new(rows.borrow().clone(), columns)
+            .row_height(HEIGHT)
+            .header_height(HEIGHT)
+            .autofocus(true)
+            .on_selection_change(move |_| counted.set(counted.get() + 1))
+            .controller(shared.clone());
+        let field = EditableText::new(TextEditingController::new()).focus_node(node.clone());
+        Column::new([
+            Widget::from(Expanded::new(configure(grid))),
+            SizedBox::new().height(40.0).child(field).into(),
+        ])
+        .into()
+    });
+    Changing {
+        rig: Rig::mount(widget.into(), controller),
+        edits,
+        selections,
+        change,
+        search,
+    }
+}
+
+fn keyed(grid: DataGrid<Item>) -> DataGrid<Item> {
+    grid.row_key(|item| item.name.clone())
+}
+
+fn newcomer() -> Item {
+    Item {
+        name: "new".into(),
+        price: 100,
+    }
+}
+
+impl Changing {
+    fn change(&mut self, change: impl Fn(&mut Vec<Item>)) {
+        (self.change)(&mut |rows: &mut Vec<Item>| change(rows));
+        self.rig.frame();
+    }
+
+    fn edits(&self) -> Vec<(String, String)> {
+        self.edits.take()
+    }
+}
+
+fn edit(name: &str, text: &str) -> (String, String) {
+    (name.to_owned(), text.to_owned())
+}
+
+#[test]
+fn an_open_editor_stays_with_its_row() {
+    let mut app = changing(5, keyed);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.type_text("4");
+    app.change(|rows| rows.insert(0, newcomer()));
+    assert_eq!(app.rig.grid.editing(), Some(CellIndex::new(3, 1)));
+    assert_eq!(app.rig.active(), (3, 1));
+    app.rig.type_text("2");
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.edits(), [edit("item 2", "42")]);
+    // The keyboard goes on from the row as it is shown now.
+    assert_eq!(app.rig.active(), (4, 1));
+
+    // Without its row there is nothing to edit.
+    app.rig.type_text("9");
+    app.change(|rows| rows.retain(|item| item.name != "item 3"));
+    assert_eq!(app.rig.grid.editing(), None);
+    app.rig.press(NamedKey::Enter);
+    app.rig.press(NamedKey::Escape);
+    assert_eq!(app.edits(), []);
+}
+
+#[test]
+fn an_editor_without_row_keys_closes_when_rows_move() {
+    let mut app = changing(5, |grid| grid);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.type_text("4");
+    // The same rows in a new list leave it open.
+    app.change(|_| {});
+    assert_eq!(app.rig.grid.editing(), Some(CellIndex::new(2, 1)));
+    for moved in [
+        (|rows: &mut Vec<Item>| rows.insert(0, newcomer())) as fn(&mut Vec<Item>),
+        |rows| rows.rotate_left(1),
+    ] {
+        app.rig.grid.select(CellIndex::new(2, 1));
+        app.rig.type_text("4");
+        assert!(app.rig.grid.editing().is_some());
+        app.change(moved);
+        assert_eq!(app.rig.grid.editing(), None);
+        assert_eq!(app.edits(), []);
+    }
+    // The keyboard is back in the grid.
+    app.rig.press(NamedKey::ArrowDown);
+    assert_eq!(app.rig.active(), (3, 1));
+}
+
+#[test]
+fn text_the_user_did_not_change_is_not_saved_over_a_newer_value() {
+    let mut app = changing(5, keyed);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.press(NamedKey::F2);
+    app.change(|rows| rows[2].price = 77);
+    assert!(app.rig.grid.editing().is_some());
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.edits(), []);
+    assert!(app.rig.cell("Price: 77").is_some());
+}
+
+#[test]
+fn the_keyboard_stays_in_a_row_that_an_edit_moves() {
+    let mut app = changing(5, keyed);
+    app.rig.grid.set_sort([SortKey::ascending(1)]);
+    app.rig.frame();
+    // Prices are 0 7 4 1 8, so item 3 is second.
+    app.rig.grid.select(CellIndex::new(1, 1));
+    app.rig.type_text("9");
+    app.rig.press(NamedKey::Tab);
+    assert_eq!(app.edits(), [edit("item 3", "9")]);
+    app.change(|rows| rows[3].price = 9);
+    assert_eq!(app.rig.active(), (4, 2));
+    app.rig.type_text("n");
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.edits(), [edit("item 3", "n")]);
+}
+
+#[test]
+fn a_selection_follows_its_rows_and_reports_what_it_loses() {
+    let mut app = changing(6, keyed);
+    let selected = |app: &Changing| app.rig.grid.selected_source_rows();
+    app.rig
+        .grid
+        .select_range(CellRange::new(CellIndex::new(3, 0), CellIndex::new(1, 0)));
+    app.rig.frame();
+    app.selections.set(0);
+    app.change(|rows| rows.insert(0, newcomer()));
+    assert_eq!(selected(&app), [2, 3, 4]);
+    assert_eq!(app.selections.replace(0), 1);
+    // A row in between was not selected by the user.
+    app.change(|rows| {
+        rows.insert(
+            3,
+            Item {
+                name: "between".into(),
+                price: 1,
+            },
+        )
+    });
+    assert_eq!(selected(&app), [2]);
+    assert_eq!(app.selections.replace(0), 1);
+    app.change(|rows| rows.push(newcomer()));
+    assert_eq!(app.selections.get(), 0);
+    app.change(Vec::clear);
+    assert_eq!(app.rig.grid.selection(), None);
+    assert_eq!(app.selections.get(), 1);
+}
+
+#[test]
+fn focus_that_leaves_an_editor_stays_where_it_went() {
+    let mut app = changing(5, keyed);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.type_text("3");
+    app.search.request_focus();
+    app.rig.frame();
+    app.rig.frame();
+    assert_eq!(app.edits(), [edit("item 2", "3")]);
+    assert_eq!(app.rig.grid.editing(), None);
+    assert!(app.search.has_focus());
+    app.rig.type_text("5");
+    assert_eq!(app.rig.grid.editing(), None);
+    assert!(app.search.has_focus());
+}
+
+#[test]
+fn the_action_of_a_phone_keyboard_keeps_refused_text() {
+    let mut app = changing(5, keyed);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.type_text("n");
+    app.rig.type_text("o");
+    let done = |rig: &mut Rig| {
+        rig.runtime.handle_text_input_action(TextInputAction::Done);
+        rig.frame();
+    };
+    done(&mut app.rig);
+    assert_eq!(app.rig.grid.editing(), Some(CellIndex::new(2, 1)));
+    app.rig.type_text("w");
+    done(&mut app.rig);
+    assert_eq!(app.edits(), [edit("item 2", "now")]);
+}
+
+#[test]
+fn a_comparison_that_contradicts_itself_does_not_panic() {
+    let prices: Vec<f64> = (0..500)
+        .map(|index| match index * 7919 % 100 {
+            0..10 => f64::NAN,
+            price => f64::from(price),
+        })
+        .collect();
+    let column = GridColumn::new("Price", |price: &f64| *price)
+        .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mut rig = Rig::new(DataGrid::new(prices, [column]));
+    rig.grid.set_sort([SortKey::ascending(0)]);
+    rig.frame();
+    let mut rows: Vec<_> = (0..500)
+        .map(|row| rig.grid.source_row(row).unwrap())
+        .collect();
+    rows.sort_unstable();
+    assert!(rows.into_iter().eq(0..500));
+}
+
+#[test]
+fn copying_reads_each_row_once_and_stops_at_the_limit() {
+    let read = Rc::new(Cell::new(0));
+    let refused = Rc::new(Cell::new(None));
+    let (counter, told) = (read.clone(), refused.clone());
+    let columns = (0..3).map(|index| {
+        GridColumn::new(index.to_string(), move |row: &usize| row * 10 + index)
+            .sort_by_key(|row| *row)
+    });
+    let grid = DataGrid::from_fn(
+        1_000_000,
+        move |row| {
+            counter.set(counter.get() + 1);
+            row
+        },
+        columns,
+    )
+    .copy_limit(6)
+    .on_copy_limit(move |range| told.set(Some(range)));
+    let mut rig = Rig::new(grid);
+    rig.grid
+        .select_range(CellRange::new(CellIndex::new(0, 0), CellIndex::new(1, 2)));
+    rig.frame();
+    read.set(0);
+    assert_eq!(rig.grid.copy_text().unwrap(), "0\t1\t2\n10\t11\t12");
+    assert_eq!(read.replace(0), 2);
+    assert_eq!(refused.get(), None);
+    rig.grid.select_all();
+    rig.frame();
+    read.set(0);
+    assert_eq!(rig.grid.copy_text(), None);
+    assert_eq!(read.get(), 0);
+    assert_eq!(refused.get(), rig.grid.selection());
+
+    // Sorting would have to read every row as well.
+    rig.click((50.0, 10.0));
+    assert_eq!(rig.grid.sort(), []);
+}
+
+#[test]
+fn shift_counts_only_while_it_is_down() {
+    let mut app = changing(5, keyed);
+    app.rig.click(Rig::at(3, 0));
+    let shift = |rig: &mut Rig, down: bool| {
+        let key = KeyboardKey::Named(NamedKey::Shift);
+        let event = if down {
+            KeyboardEvent::key_down(key, Code::ShiftLeft)
+        } else {
+            KeyboardEvent::key_up(key, Code::ShiftLeft)
+        };
+        let now = rig.now();
+        rig.runtime.handle_input_at(InputEvent::Key(event), now);
+        rig.frame();
+    };
+    // Shift goes down in the grid and up in the field.
+    shift(&mut app.rig, true);
+    app.search.request_focus();
+    app.rig.frame();
+    shift(&mut app.rig, false);
+    app.rig.click(Rig::at(1, 0));
+    let range = app.rig.grid.selection().unwrap();
+    assert_eq!(range.anchor, range.active);
+
+    // A header takes the keyboard, so Shift works right after a click on one.
+    app.search.request_focus();
+    app.rig.frame();
+    app.rig.click((150.0, 15.0));
+    assert_eq!(app.rig.grid.sort(), [SortKey::ascending(1)]);
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.rig.grid.sort(), [SortKey::descending(1)]);
+}
+
+#[test]
+fn widths_and_sort_order_go_with_their_columns() {
+    let hidden = Rc::new(Cell::new(false));
+    let setter: Rc<RefCell<Option<StateSetter>>> = Rc::default();
+    let controller = DataGridController::new();
+    let (hide, slot, shared) = (hidden.clone(), setter.clone(), controller.clone());
+    let rows = items(5);
+    let widget = StatefulBuilder::new(move |_, set: StateSetter| {
+        slot.replace(Some(set));
+        let columns = columns().into_iter().skip(usize::from(hide.get()));
+        DataGrid::new(rows.clone(), columns)
+            .row_height(HEIGHT)
+            .header_height(HEIGHT)
+            .controller(shared.clone())
+            .into()
+    });
+    let mut rig = Rig::mount(widget.into(), controller);
+    let set = |rig: &mut Rig, hide| {
+        assert!(
+            setter
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .set_state(|| hidden.set(hide))
+        );
+        rig.frame();
+    };
+    rig.grid.set_column_width(0, 60.0);
+    rig.grid.set_column_width(1, 150.0);
+    rig.grid
+        .set_sort([SortKey::ascending(0), SortKey::descending(1)]);
+    rig.grid.select(CellIndex::new(0, 2));
+    rig.frame();
+    set(&mut rig, true);
+    assert_eq!(rig.grid.column_width(0), Some(150.0));
+    assert_eq!(rig.grid.column_width(1), Some(100.0));
+    assert_eq!(rig.grid.sort(), [SortKey::descending(0)]);
+    assert_eq!(rig.active().1, 1);
+    // Prices are 0 7 4 1 8.
+    assert_eq!(rig.grid.source_row(0), Some(4));
+    set(&mut rig, false);
+    assert_eq!(rig.grid.column_width(0), Some(60.0));
+    assert_eq!(rig.grid.column_width(1), Some(150.0));
+    assert_eq!(rig.grid.sort(), [SortKey::descending(1)]);
+}
+
+#[test]
+fn frozen_columns_leave_room_for_the_others() {
+    let mut rig = Rig::new(grid(5).frozen_columns(2));
+    rig.grid.set_column_width(1, 280.0);
+    rig.frame();
+    rig.grid.select(CellIndex::new(0, 2));
+    rig.frame();
+    let note = rig.cell("Note: note 0").unwrap().bounds;
+    assert!(note.origin.x >= 100.0 && note.origin.x + note.size.width <= VIEW.width);
+}
+
+#[test]
+fn a_column_wider_than_the_view_does_not_jump_back() {
+    let columns = [GridColumn::new("Text", |row: &usize| *row).width(900.0)];
+    let mut rig = Rig::new(DataGrid::from_fn(5, |row| row, columns).row_height(HEIGHT));
+    rig.grid.scroll_controllers().0.jump_to(300.0);
+    rig.frame();
+    rig.click(Rig::at(1, 0));
+    rig.press(NamedKey::ArrowDown);
+    assert_eq!(rig.grid.scroll_controllers().0.offset(), 300.0);
+}
+
+#[test]
+fn shared_width_never_scrolls() {
+    for width in 800..1000 {
+        let columns = (0..3).map(|index| {
+            GridColumn::new(index.to_string(), |row: &usize| *row)
+                .width(140.0)
+                .flex(1.0)
+        });
+        let controller = DataGridController::new();
+        let grid = DataGrid::from_fn(1, |row| row, columns).controller(controller.clone());
+        let root = Directionality::new(TextDirection::Ltr, grid);
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        let view = Constraints::tight(Size::new(width as f32, 100.0));
+        runtime.run_frame_at(view, Instant::now()).unwrap();
+        assert_eq!(
+            controller.scroll_controllers().0.max_offset(),
+            0.0,
+            "{width}"
+        );
+    }
+}
+
+#[test]
+fn a_selection_made_early_is_shown_once_it_can_be() {
+    let controller = DataGridController::new();
+    controller.select(CellIndex::new(500, 0));
+    let mut rig = Rig::mount(grid(1000).controller(controller.clone()).into(), controller);
+    rig.frame();
+    assert_eq!(rig.active(), (500, 0));
+    assert!(rig.cell("Name: item 500").is_some());
+
+    // The row is added and selected before the grid is built with it.
+    let mut app = changing(50, keyed);
+    let added = app.rig.grid.clone();
+    app.change(move |rows| {
+        rows.push(newcomer());
+        added.select(CellIndex::new(rows.len() - 1, 0));
+    });
+    app.rig.frame();
+    assert_eq!(app.rig.active(), (50, 0));
+    assert!(app.rig.cell("Name: new").is_some());
+}
+
+#[test]
+fn keyboard_focus_shows_when_no_cell_can_have_it() {
+    let mut rig = Rig::new(grid(5).selection_mode(SelectionMode::Rows).autofocus(true));
+    assert_eq!(rig.grid.selection(), None);
+    let focused: Vec<_> = rig
+        .nodes(Role::ColumnHeader)
+        .into_iter()
+        .filter(|node| node.state.focused)
+        .collect();
+    assert_eq!(focused.len(), 1);
+    rig.press(NamedKey::ArrowDown);
+    assert_eq!(rig.active(), (0, 0));
+}
+
+#[test]
+fn screen_readers_learn_the_size_of_the_table_and_the_place_in_it() {
+    let mut rig = Rig::new(grid(1000));
+    rig.grid.set_sort([SortKey::ascending(1)]);
+    rig.grid.select(CellIndex::new(998, 0));
+    rig.frame();
+    rig.frame();
+    let table = |node: &SemanticNode| **node.state.table.as_ref().unwrap();
+    let node = rig.nodes(Role::Table).remove(0);
+    assert_eq!(table(&node), SemanticTableInfo::size(1001, 3));
+    let cell = rig
+        .nodes(Role::Cell)
+        .into_iter()
+        .find(|node| node.state.focused || node.state.selected)
+        .unwrap();
+    assert_eq!(table(&cell), SemanticTableInfo::cell(999, 0));
+    let header = rig.nodes(Role::ColumnHeader).remove(1);
+    assert_eq!(table(&header).sort, Some(SemanticSortDirection::Ascending));
 }

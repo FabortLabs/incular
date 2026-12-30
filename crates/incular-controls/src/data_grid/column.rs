@@ -4,7 +4,7 @@ use std::{cmp::Ordering, rc::Rc};
 
 pub(super) type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
 type CellBuilder<T> = Rc<dyn Fn(&T) -> Widget>;
-type Commit = Rc<dyn Fn(usize, &str) -> Result<(), String>>;
+type Commit<T> = Rc<dyn Fn(usize, &T, &str) -> Result<(), String>>;
 
 /// Where a column puts its content, in reading direction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,10 +60,11 @@ pub(super) enum Sorting<T> {
 /// ```
 pub struct GridColumn<T> {
     pub(super) title: Rc<str>,
+    id: Option<Rc<str>>,
     pub(super) text: Rc<dyn Fn(&T) -> String>,
     pub(super) cell: Option<CellBuilder<T>>,
     pub(super) sorting: Sorting<T>,
-    pub(super) commit: Option<Commit>,
+    pub(super) commit: Option<Commit<T>>,
     pub(super) width: f32,
     pub(super) min_width: f32,
     pub(super) max_width: f32,
@@ -76,6 +77,7 @@ impl<T> Clone for GridColumn<T> {
     fn clone(&self) -> Self {
         Self {
             title: self.title.clone(),
+            id: self.id.clone(),
             text: self.text.clone(),
             cell: self.cell.clone(),
             sorting: match &self.sorting {
@@ -96,6 +98,7 @@ impl<T: 'static> GridColumn<T> {
     pub fn new<S: ToString>(title: impl Into<Rc<str>>, text: impl Fn(&T) -> S + 'static) -> Self {
         Self {
             title: title.into(),
+            id: None,
             text: Rc::new(move |row| text(row).to_string()),
             cell: None,
             sorting: Sorting::Off,
@@ -107,6 +110,21 @@ impl<T: 'static> GridColumn<T> {
             resizable: true,
             align: ColumnAlign::Start,
         }
+    }
+
+    /// Names the column, so that its width and its place in the sort order go
+    /// with it when columns are added, hidden or moved. Defaults to the title.
+    ///
+    /// Give a column a new id when its comparison starts to mean something
+    /// else: rows that are sorted by it are then sorted again.
+    #[must_use]
+    pub fn key(mut self, id: impl Into<Rc<str>>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    pub(super) fn id(&self) -> &Rc<str> {
+        self.id.as_ref().unwrap_or(&self.title)
     }
 
     /// The width in logical pixels, until the user resizes the column.
@@ -162,13 +180,19 @@ impl<T: 'static> GridColumn<T> {
     }
 
     /// Lets the user sort by `key`. Rows with equal keys keep their order.
+    ///
+    /// The grid can only sort rows in memory. For
+    /// [`DataGrid::from_fn`](super::DataGrid::from_fn) use
+    /// [`sort_in_source`](Self::sort_in_source).
     #[must_use]
     pub fn sort_by_key<K: Ord>(self, key: impl Fn(&T) -> K + 'static) -> Self {
         self.sort_by(move |left, right| key(left).cmp(&key(right)))
     }
 
     /// Lets the user sort with a comparison, for example
-    /// `|a, b| a.price.total_cmp(&b.price)`.
+    /// `|a, b| a.price.total_cmp(&b.price)`. A comparison that contradicts
+    /// itself, such as `partial_cmp` with NaN taken as equal, leaves the rows
+    /// in no useful order.
     #[must_use]
     pub fn sort_by(mut self, compare: impl Fn(&T, &T) -> Ordering + 'static) -> Self {
         self.sorting = Sorting::Grid(Rc::new(compare));
@@ -194,13 +218,20 @@ impl<T: 'static> GridColumn<T> {
     }
 
     /// Lets the user edit the cells. `commit` gets the index of the row in
-    /// the rows given to the grid, and the new text.
+    /// the rows given to the grid, the row, and the new text. Where rows come
+    /// and go on their own, find the row to change by its id: the index is
+    /// the one it had when the grid was last built.
+    ///
+    /// Text that the user did not change is not reported.
     ///
     /// Return an error to refuse the text: the grid shows the message and
     /// keeps the editor open. Otherwise change your data and rebuild the grid
     /// with the new rows.
     #[must_use]
-    pub fn on_edit(mut self, commit: impl Fn(usize, &str) -> Result<(), String> + 'static) -> Self {
+    pub fn on_edit(
+        mut self,
+        commit: impl Fn(usize, &T, &str) -> Result<(), String> + 'static,
+    ) -> Self {
         self.commit = Some(Rc::new(commit));
         self
     }
@@ -210,12 +241,10 @@ impl<T: 'static> GridColumn<T> {
         let width = width.min(self.max_width).max(self.min_width);
         if width.is_finite() {
             width.max(1.0)
+        } else if self.min_width.is_finite() {
+            self.min_width.max(1.0)
         } else {
             1.0
         }
-    }
-
-    pub(super) fn is_sortable(&self) -> bool {
-        !matches!(self.sorting, Sorting::Off)
     }
 }

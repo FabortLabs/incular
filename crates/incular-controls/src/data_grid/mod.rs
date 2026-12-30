@@ -47,6 +47,9 @@
 //! | Alt with Left or Right on a header, drag of its edge | Resize; double click resets |
 //!
 //! Tab leaves the grid, so keyboard users never get stuck in it.
+//!
+//! Positions are `f32`: past about 16 million logical pixels, which is half a
+//! million rows of 32, they are rounded to 2 pixels or more.
 
 mod cells;
 mod column;
@@ -68,14 +71,17 @@ use geometry::Geometry;
 use incular_config::{Axis, AxisDirection, Constraints, EdgeInsets, TextDirection};
 use incular_core::Size;
 use incular_scroll::ScrollController;
-use incular_semantics::SemanticRole;
+use incular_semantics::{SemanticRole, SemanticTableInfo};
 use incular_widgets::{
     Builder, CacheExtentStyle, CopyScope, Directionality, Focus, KeyEventResult, LayoutBuilder,
     Listener, Positioned, RawScrollbar, Semantics, Stack, Text, TwoDimensionalChildDelegate,
     TwoDimensionalScrollView, Widget,
 };
-use model::{Model, Rows};
+use model::{Model, RowKey, Rows, Source, column_ids};
 use std::rc::Rc;
+
+/// How many cells can be copied, unless the application says otherwise.
+const COPY_LIMIT: usize = 1_000_000;
 
 /// A table with virtual rows and columns. See the [module](self) for an
 /// example and the keyboard shortcuts.
@@ -85,6 +91,8 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct DataGrid<T: 'static> {
     rows: Rows<T>,
+    key: Option<RowKey<T>>,
+    copy_limit: usize,
     columns: Rc<[GridColumn<T>]>,
     controller: Option<DataGridController>,
     options: Options,
@@ -107,11 +115,13 @@ struct Options {
 
 type SortCallback = Rc<dyn Fn(&[SortKey])>;
 type SelectionCallback = Rc<dyn Fn(Option<CellRange>)>;
+type CopyLimitCallback = Rc<dyn Fn(CellRange)>;
 type RowCallback<T> = Rc<dyn Fn(usize, &T)>;
 
 struct Callbacks<T> {
     sort: Option<SortCallback>,
     selection: Option<SelectionCallback>,
+    copy_limit: Option<CopyLimitCallback>,
     activate: Option<RowCallback<T>>,
 }
 
@@ -120,6 +130,7 @@ impl<T> Clone for Callbacks<T> {
         Self {
             sort: self.sort.clone(),
             selection: self.selection.clone(),
+            copy_limit: self.copy_limit.clone(),
             activate: self.activate.clone(),
         }
     }
@@ -138,8 +149,9 @@ impl<T: 'static> DataGrid<T> {
     /// are computed or loaded.
     ///
     /// `row` runs again for each cell it builds, so it should be cheap; an
-    /// `Rc` of a cached row is a good `T`. The grid never reads all rows, so
-    /// it does not sort them. Mark columns with
+    /// `Rc` of a cached row is a good `T`. The grid reads other rows only to
+    /// copy them, up to [`copy_limit`](Self::copy_limit), so it does not sort
+    /// them. Mark columns with
     /// [`GridColumn::sort_in_source`] and order the rows yourself.
     #[must_use]
     pub fn from_fn(
@@ -159,12 +171,15 @@ impl<T: 'static> DataGrid<T> {
     fn with_rows(rows: Rows<T>, columns: impl IntoIterator<Item = GridColumn<T>>) -> Self {
         Self {
             rows,
+            key: None,
+            copy_limit: COPY_LIMIT,
             columns: columns.into_iter().collect(),
             controller: None,
             options: Options::default(),
             callbacks: Callbacks {
                 sort: None,
                 selection: None,
+                copy_limit: None,
                 activate: None,
             },
             label: None,
@@ -178,6 +193,38 @@ impl<T: 'static> DataGrid<T> {
     #[must_use]
     pub fn controller(mut self, controller: DataGridController) -> Self {
         self.controller = Some(controller);
+        self
+    }
+
+    /// Tells rows apart by something that stays with them, such as an id:
+    /// `row_key(|order| order.id)`. No two rows may have the same key.
+    ///
+    /// Set it when rows can come, go or move while the user works. The
+    /// selection then follows its rows, and so does an open editor. Without a
+    /// key the selection stays at its row numbers, and an editor closes, with
+    /// its text lost, unless its row is unchanged and the number of rows is.
+    ///
+    /// Rows from [`from_fn`](Self::from_fn) are not searched. A key only
+    /// keeps an editor from going on in another row.
+    #[must_use]
+    pub fn row_key<K: PartialEq + 'static>(mut self, key: impl Fn(&T) -> K + 'static) -> Self {
+        self.key = Some(RowKey::new(key));
+        self
+    }
+
+    /// The most cells that the user can copy at once, one million unless set.
+    /// Copying makes one text of them all, which has to fit in memory.
+    #[must_use]
+    pub fn copy_limit(mut self, cells: usize) -> Self {
+        self.copy_limit = cells;
+        self
+    }
+
+    /// Runs instead of copying when the selection has more cells than
+    /// [`copy_limit`](Self::copy_limit), for example to offer an export.
+    #[must_use]
+    pub fn on_copy_limit(mut self, callback: impl Fn(CellRange) + 'static) -> Self {
+        self.callbacks.copy_limit = Some(Rc::new(callback));
         self
     }
 
@@ -195,7 +242,8 @@ impl<T: 'static> DataGrid<T> {
         self
     }
 
-    /// Keeps the first columns in place while the others scroll.
+    /// Keeps the first columns in place while the others scroll. In a grid
+    /// too narrow for them and some of the others, fewer stay in place.
     #[must_use]
     pub fn frozen_columns(mut self, count: usize) -> Self {
         self.options.frozen_columns = count;
@@ -319,11 +367,13 @@ impl<T: 'static> From<DataGrid<T>> for Widget {
                     label: grid.label.clone(),
                     empty: grid.empty.clone(),
                 };
-                // Reading the order here builds the cells again after a sort.
-                let sort = view.controller.sort();
                 let previous = mounted.model.borrow().clone();
                 let model = Rc::new(Model::new(
-                    grid.rows.clone(),
+                    Source {
+                        rows: grid.rows.clone(),
+                        key: grid.key.clone(),
+                        copy_limit: grid.copy_limit,
+                    },
                     grid.columns.clone(),
                     grid.callbacks.clone(),
                     grid.options.mode,
@@ -332,7 +382,20 @@ impl<T: 'static> From<DataGrid<T>> for Widget {
                 ));
                 mounted.model.replace(Some(model.clone()));
                 let erased: Rc<dyn Grid> = model.clone();
-                view.controller.mount(&erased);
+                if let Some(previous) = &previous {
+                    previous.settle();
+                }
+                view.controller.set_columns(column_ids(&model.columns));
+                let same = previous
+                    .as_ref()
+                    .is_some_and(|previous| model.has_rows_of(previous));
+                view.controller
+                    .mount(&erased, same, |range| match &previous {
+                        Some(previous) => model.carry(previous, range),
+                        None => range,
+                    });
+                // Reading the order here builds the cells again after a sort.
+                let sort = view.controller.sort();
                 let factory = Rc::new(CellFactory {
                     model: model.clone(),
                     controller: view.controller.clone(),
@@ -379,6 +442,7 @@ impl View {
         let controller = self.controller.clone();
         let label = self.label.clone();
         let autofocus = self.options.autofocus;
+        let size = SemanticTableInfo::size(model.row_count() + 1, model.columns.len());
         let body = LayoutBuilder::new(move |_, constraints| {
             let viewport = viewport_size(constraints);
             let widths = model.widths(viewport.width, &self.controller.chosen_widths());
@@ -395,6 +459,7 @@ impl View {
         });
         let mut table = Semantics::new(body)
             .role(SemanticRole::Table)
+            .table(size)
             .container(true)
             .explicit_child_nodes(true);
         if let Some(label) = label {

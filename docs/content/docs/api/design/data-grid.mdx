@@ -67,13 +67,27 @@ height, set with `row_height`.
 | `sort_in_source` | The header only reports the order; you sort |
 | `cell` | Builds a widget instead of a line of text |
 | `on_edit` | The user can edit the cells |
+| `key` | Names the column, so that its width and sort order go with it when columns come and go; the title unless set |
 
-`frozen_columns(1)` on the grid keeps the first column in place.
+`frozen_columns(1)` on the grid keeps the first column in place, as long as
+that leaves room for the others.
+
+## Rows that come and go
+
+Give the grid a `row_key` when rows can be added, removed or moved while the
+user works, for example `row_key(|order| order.id)`. The selection and an open
+editor then follow their rows.
+
+Without a key the selection stays at its row numbers. An open editor closes
+without saving when rows are added or removed, or when its own row changes, so
+that the text cannot end up in another row.
 
 ## Editing
 
 `on_edit` gets the index of the row in the rows you passed, whatever the sort
-order, and the new text. Change your data and rebuild the grid with it. Return
+order, the row, and the new text. If rows can move between two builds of the
+grid, use the row to find what to change. Text that the user left as it was is
+not reported. Change your data and rebuild the grid with it. Return
 an error to refuse the text: the grid shows the message and keeps the editor
 open.
 
@@ -88,7 +102,7 @@ fn main() {
         let edited = stock.clone();
         let column = GridColumn::new("In stock", |count: &u32| *count)
             .number()
-            .on_edit(move |index, text| {
+            .on_edit(move |index, _, text| {
                 let count = text.parse().map_err(|_| "Enter a number".to_owned())?;
                 edited.update(|stock| Rc::make_mut(stock)[index] = count);
                 Ok(())
@@ -117,7 +131,11 @@ fn main() {
 
 On a touchscreen a tap selects, a double tap edits and a drag scrolls. Copied
 cells have a tab between columns and a line for each row, which spreadsheets
-paste as cells.
+paste as cells. Copying stops at a million cells; `copy_limit` changes that and
+`on_copy_limit` runs instead, for example to offer an export.
+
+Leaving an editor in another way than with Escape keeps its text. If the column
+refuses it then, the text is dropped.
 
 `selection_mode` chooses between ranges of cells (`Cells`), whole rows (`Rows`)
 and one cell at a time (`Single`). `on_activate` runs when the user opens a row
@@ -125,8 +143,8 @@ with Enter or a double click in a column that cannot be edited.
 
 ## Rows that are computed or loaded
 
-`DataGrid::from_fn` asks for a row when it comes into view. It never reads all
-rows, so it does not sort them: mark the columns with `sort_in_source` and
+`DataGrid::from_fn` asks for a row when it comes into view. It reads others only
+to copy them, so it does not sort: mark the columns with `sort_in_source` and
 order the rows in `on_sort_change`.
 
 ```rust
@@ -156,7 +174,8 @@ Pass a `DataGridController` to read or change the state from outside:
 `set_sort`, `set_column_width`, `reveal`, `start_edit` and `copy_text`. Reading
 `selection`, `sort` or `editing` in a builder rebuilds it when the value
 changes. Row numbers count the rows as shown; `source_row` gives the index in
-your rows.
+your rows. You can add a row and `select` it before the grid is built again;
+`start_edit` needs a row that the grid already has.
 
 ## Limits
 
@@ -165,6 +184,10 @@ your rows.
   longer grids.
 - Rows cannot differ in height, columns cannot be moved, and a selection is one
   rectangle.
+- Screen readers hear the row and column of a cell and the size of the table,
+  but cells are not grouped into rows, so commands that read a whole row do
+  not work everywhere.
+- On a touchscreen only one cell or row can be selected.
 - `on_edit` on rows in memory copies the list when the grid still holds it, as
   `Rc::make_mut` does. For very long lists, store `Rc`s of rows.
 

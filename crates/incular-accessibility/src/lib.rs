@@ -1447,6 +1447,30 @@ impl AccessKitProjection {
         if let Some(index) = semantic.state.item_index {
             node.set_position_in_set(index.saturating_add(1));
         }
+        if let Some(table) = semantic.state.table.as_deref() {
+            if let Some(rows) = table.rows {
+                node.set_row_count(rows);
+            }
+            if let Some(columns) = table.columns {
+                node.set_column_count(columns);
+            }
+            if let Some(row) = table.row {
+                node.set_row_index(row);
+            }
+            if let Some(column) = table.column {
+                node.set_column_index(column);
+            }
+            if let Some(sort) = table.sort {
+                node.set_sort_direction(match sort {
+                    incular_semantics::SemanticSortDirection::Ascending => {
+                        accesskit::SortDirection::Ascending
+                    }
+                    incular_semantics::SemanticSortDirection::Descending => {
+                        accesskit::SortDirection::Descending
+                    }
+                });
+            }
+        }
         if matches!(semantic.role, Role::ScrollView | Role::List) {
             use incular_semantics::SemanticScrollAxis;
             match semantic.state.scroll_metrics {
