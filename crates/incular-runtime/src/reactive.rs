@@ -30,41 +30,40 @@ use super::{
     ReactiveRootId, Signal, TaskFailure, TaskHandle, TrackedDependency,
 };
 
-#[derive(Clone)]
+/// How code that runs for one root reaches its runtime. The runtime makes one
+/// for all its builders and installs it in the widget tree, so that builders
+/// below the registered ones reach the reactive graph too. Every memo and
+/// effect keeps it, so it is shared: a copy of the task handles would count
+/// references that other threads count too.
 pub(crate) struct ReactiveBinding {
-    root: ReactiveRootId,
-    queue: Weak<RefCell<ReactiveQueue>>,
-    spawner: Option<super::tasks::RuntimeSpawner>,
-    owner_scope: Option<super::tasks::TaskScope>,
+    pub(crate) root: ReactiveRootId,
+    pub(crate) queue: Weak<RefCell<ReactiveQueue>>,
+    spawner: super::tasks::RuntimeSpawner,
+    owner_scope: super::tasks::TaskScope,
 }
 
-/// What a runtime installs in its widget tree, so that builders below the
-/// registered ones reach its reactive graph too.
-pub(super) struct BuildHost(ReactiveBinding);
-
-impl BuildHost {
-    pub(super) fn new(
+impl ReactiveBinding {
+    pub(crate) fn new(
         queue: &Rc<RefCell<ReactiveQueue>>,
         spawner: super::tasks::RuntimeSpawner,
         owner_scope: super::tasks::TaskScope,
-    ) -> Self {
-        Self(ReactiveBinding {
+    ) -> Rc<Self> {
+        Rc::new(Self {
             root: queue.borrow().root,
             queue: Rc::downgrade(queue),
-            spawner: Some(spawner),
-            owner_scope: Some(owner_scope),
+            spawner,
+            owner_scope,
         })
     }
 }
 
-fn nested_binding() -> Option<ReactiveBinding> {
+fn nested_binding() -> Option<Rc<ReactiveBinding>> {
     let (_, host) = incular_core::active_build()?;
-    let host = host?.downcast::<BuildHost>().ok()?;
-    Some(host.0.clone())
+    host?.downcast().ok()
 }
 
 struct TrackingScope {
-    binding: ReactiveBinding,
+    binding: Rc<ReactiveBinding>,
     node: Rc<dyn ReactiveNode>,
 }
 
@@ -86,27 +85,19 @@ pub(super) fn begin_flush() {
     SOURCE_CHANGES.set(SOURCE_CHANGES.get() + 1);
 }
 
-fn binding_from_build_scope(scope: &BuildScope) -> ReactiveBinding {
-    ReactiveBinding {
-        root: scope.root,
-        queue: scope.queue.clone(),
-        spawner: Some(scope.spawner.clone()),
-        owner_scope: Some(scope.owner_scope.clone()),
-    }
-}
-
-fn current_binding() -> Option<ReactiveBinding> {
+fn current_binding() -> Option<Rc<ReactiveBinding>> {
     TRACKING_STACK
         .with(|stack| stack.borrow().last().map(|scope| scope.binding.clone()))
         .or_else(|| {
-            super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().map(binding_from_build_scope))
+            super::BUILD_SCOPE
+                .with(|scope| scope.borrow().as_ref().map(|scope| scope.binding.clone()))
         })
         .or_else(nested_binding)
 }
 
 /// The spawner of the runtime whose builder or effect runs.
 pub(super) fn current_spawner() -> Option<super::tasks::RuntimeSpawner> {
-    current_binding()?.spawner
+    Some(current_binding()?.spawner.clone())
 }
 
 /// Whether a builder runs, registered or nested.
@@ -170,7 +161,9 @@ fn observed_by_current(source: &incular_core::reactivity::DependencySource) -> b
     }
     let scope = super::BUILD_SCOPE.try_with(|scope| {
         let scope = scope.borrow();
-        scope.as_ref().map(|scope| (scope.root, scope.element))
+        scope
+            .as_ref()
+            .map(|scope| (scope.binding.root, scope.element))
     });
     match scope {
         Err(_) => false,
@@ -233,8 +226,10 @@ pub(super) fn track_dependency(dependency: Rc<dyn Dependency>) {
             return;
         };
         if let Some(element) = scope.element {
-            let tracked = subscribe_element(dependency, scope.root, element, scope.queue.clone());
-            if let Some(queue) = scope.queue.upgrade() {
+            let binding = &scope.binding;
+            let tracked =
+                subscribe_element(dependency, binding.root, element, binding.queue.clone());
+            if let Some(queue) = binding.queue.upgrade() {
                 queue.borrow_mut().record(element, tracked);
             }
         } else if let Some(initial_dependencies) = &scope.initial_dependencies {
@@ -291,7 +286,7 @@ impl Drop for TrackingGuard {
 }
 
 fn with_tracking<R>(
-    binding: ReactiveBinding,
+    binding: Rc<ReactiveBinding>,
     node: Rc<dyn ReactiveNode>,
     compute: impl FnOnce() -> R,
 ) -> R {
@@ -408,7 +403,7 @@ impl Sources {
     fn follow(
         &self,
         from: ReactiveRootId,
-        to: &ReactiveBinding,
+        to: &Rc<ReactiveBinding>,
         id: ReactiveNodeId,
         node: &Weak<dyn ReactiveNode>,
     ) {
@@ -591,7 +586,7 @@ struct MemoInner<T> {
     /// The [`SOURCE_CHANGES`] at which the readers were last asked to check
     /// this memo.
     forwarded: Cell<u64>,
-    runtime: RefCell<RootMap<ReactiveBinding>>,
+    runtime: RefCell<RootMap<Rc<ReactiveBinding>>>,
     sources: Sources,
     self_ref: RefCell<Weak<MemoInner<T>>>,
     source: incular_core::reactivity::DependencySource,
@@ -678,7 +673,7 @@ where
     /// is brought up to date first, as it hears of a write before its readers.
     fn ensure_fresh_in(
         self: &Rc<Self>,
-        current: Option<ReactiveBinding>,
+        current: Option<Rc<ReactiveBinding>>,
     ) -> Result<(), MemoCycleError> {
         let bound = match &current {
             Some(binding) => self.follow(binding).then_some(binding.root),
@@ -701,7 +696,7 @@ where
     }
 
     /// Computes the value and tells whether it changed.
-    fn recompute(self: &Rc<Self>, current: Option<ReactiveBinding>) -> bool {
+    fn recompute(self: &Rc<Self>, current: Option<Rc<ReactiveBinding>>) -> bool {
         let _read_only = incular_core::reactivity::ReadOnlyGuard::enter();
         let previous = self.value.take();
         // Until there is a value again, a read of this memo is a cycle.
@@ -759,7 +754,7 @@ where
 
     /// Whether the memo is bound to the root of `binding`, which it becomes
     /// here if another root has its value and sources already.
-    fn follow(&self, binding: &ReactiveBinding) -> bool {
+    fn follow(&self, binding: &Rc<ReactiveBinding>) -> bool {
         let from = {
             let mut runtime = self.runtime.borrow_mut();
             if runtime.contains_key(&binding.root) {
@@ -873,7 +868,7 @@ impl<T: PartialEq + 'static> Dependency for MemoInner<T> {
             let _ = this.ensure_fresh();
         }
     }
-    fn follow_in(&self, binding: &ReactiveBinding) {
+    fn follow_in(&self, binding: &Rc<ReactiveBinding>) {
         self.follow(binding);
     }
     fn prepare_subscription(&self, queue: &Rc<RefCell<ReactiveQueue>>) {
@@ -1001,7 +996,7 @@ where
 
 /// Who keeps an effect mounted in one root.
 struct EffectMount {
-    binding: ReactiveBinding,
+    binding: Rc<ReactiveBinding>,
     /// Mounted by code without an element of its own, such as the first build
     /// of an application root: the effect lasts as long as the runtime.
     runtime: bool,
@@ -1051,42 +1046,43 @@ impl EffectInner {
         self.self_ref.borrow().clone()
     }
 
-    fn mount(&self, binding: &ReactiveBinding) -> bool {
-        let Some(queue) = binding.queue.upgrade() else {
-            return false;
-        };
+    fn mount(&self, binding: Rc<ReactiveBinding>, queue: &Rc<RefCell<ReactiveQueue>>) {
+        let root = binding.root;
         let from = {
-            let mut mounts = self.mounts.borrow_mut();
-            if mounts.contains_key(&binding.root) {
-                return true;
+            let mounts = self.mounts.borrow();
+            if mounts.contains_key(&root) {
+                return;
             }
-            let from = mounts.keys().next().copied();
-            mounts.insert(
-                binding.root,
-                EffectMount {
-                    binding: binding.clone(),
-                    runtime: false,
-                    elements: OwnerElements::new(),
-                },
-            );
-            from
+            mounts.keys().next().copied()
         };
         if let Some(from) = from {
-            self.sources.follow(from, binding, self.id, &self.node());
+            self.sources.follow(from, &binding, self.id, &self.node());
         } else {
             self.dirty.set(true);
         }
+        self.mounts.borrow_mut().insert(
+            root,
+            EffectMount {
+                binding,
+                runtime: false,
+                elements: OwnerElements::new(),
+            },
+        );
         if self.dirty.get() {
-            ReactiveQueue::enqueue_node(&queue, self.id, self.node());
+            ReactiveQueue::enqueue_node(queue, self.id, self.node());
         } else {
             queue.borrow_mut().register_node(self.id, self.node());
         }
-        true
     }
 
-    fn add_owner(&self, binding: &ReactiveBinding, owner: Option<ElementId>) {
+    fn add_owner(
+        &self,
+        root: ReactiveRootId,
+        queue: &RefCell<ReactiveQueue>,
+        owner: Option<ElementId>,
+    ) {
         let mut mounts = self.mounts.borrow_mut();
-        let Some(mount) = mounts.get_mut(&binding.root) else {
+        let Some(mount) = mounts.get_mut(&root) else {
             return;
         };
         let Some(element) = owner else {
@@ -1097,9 +1093,7 @@ impl EffectInner {
             return;
         }
         mount.elements.push(element);
-        if let Some(queue) = binding.queue.upgrade() {
-            queue.borrow_mut().own_node(element, self.id);
-        }
+        queue.borrow_mut().own_node(element, self.id);
     }
 
     /// Counts a run in this flush. An effect that keeps queueing itself is
@@ -1255,9 +1249,11 @@ impl Effect {
             }
             return false;
         };
-        if !self.inner.mount(&binding) {
+        let Some(queue) = binding.queue.upgrade() else {
             return false;
-        }
+        };
+        let root = binding.root;
+        self.inner.mount(binding, &queue);
         // An effect mounted by another effect ends with that one's owners.
         let enclosing = TRACKING_STACK.with(|stack| {
             let stack = stack.borrow();
@@ -1266,10 +1262,10 @@ impl Effect {
         });
         if let Some(elements) = enclosing {
             for element in elements {
-                self.inner.add_owner(&binding, Some(element));
+                self.inner.add_owner(root, &queue, Some(element));
             }
         } else {
-            self.inner.add_owner(&binding, building_element());
+            self.inner.add_owner(root, &queue, building_element());
         }
         true
     }
@@ -1412,16 +1408,13 @@ where
         let Some(binding) = current_binding() else {
             return;
         };
-        let (Some(spawner), Some(owner_scope)) = (binding.spawner, binding.owner_scope) else {
-            return;
-        };
         let mut bindings = self.inner.bindings.borrow_mut();
         bindings.retain(|binding| !binding.owner_scope.is_cancelled());
         if !bindings.iter().any(|known| known.root == binding.root) {
             bindings.push(ActionBinding {
                 root: binding.root,
-                spawner,
-                owner_scope,
+                spawner: binding.spawner.clone(),
+                owner_scope: binding.owner_scope.clone(),
             });
         }
     }
