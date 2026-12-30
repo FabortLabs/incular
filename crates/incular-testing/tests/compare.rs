@@ -63,6 +63,21 @@ fn an_edge_may_cover_a_little_more_of_its_pixels_but_not_move() {
     );
 }
 
+/// What the corner of a blurred panel differs by between WARP and lavapipe.
+#[test]
+fn a_soft_corner_may_differ_by_a_little_more_than_a_shade() {
+    let panel = |corner: u8| {
+        paint(move |x, y| match (x, y) {
+            (30, 20) => [corner; 3],
+            (30.., 20..) => [215; 3],
+            _ => [255; 3],
+        })
+    };
+    let tolerance = Tolerance::default();
+    assert!(tolerance.compare(&panel(215), &panel(232)).matches);
+    assert!(!tolerance.compare(&panel(215), &panel(255)).matches);
+}
+
 #[test]
 fn a_thin_line_that_vanished_does_not_match() {
     let line = paint(|_, y| if y == 20 { [160; 3] } else { [255; 3] });
