@@ -283,6 +283,7 @@
         "incular-android",
         "incular-animation",
         "incular-assets",
+        "incular-audio",
         "incular-camera",
         "incular-config",
         "incular-controls",
@@ -362,6 +363,18 @@
       ],
       "path": "crates/incular-assets",
       "evidence": "crates/incular-assets/README.md"
+    },
+    {
+      "name": "incular-audio",
+      "default_api_class": "application",
+      "owner": "Microphones, and sound that the app makes as it plays.",
+      "support": "Android 8+ (AAudio), iOS 16+ and macOS (Audio Queue Services), Windows (WASAPI), Linux (PulseAudio or PipeWire) and browsers (Web Audio). Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-platform"
+      ],
+      "path": "crates/incular-audio",
+      "evidence": "crates/incular-audio/README.md"
     },
     {
       "name": "incular-camera",

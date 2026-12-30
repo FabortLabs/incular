@@ -49,6 +49,7 @@ ignored = [
     "incular-android",
     "incular-animation",
     "incular-assets",
+    "incular-audio",
     "incular-camera",
     "incular-config",
     "incular-controls",
@@ -153,11 +154,12 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["camera", "runner"] }
+incular = { workspace = true, features = ["audio", "camera", "runner"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-audio = { workspace = true }
 incular-camera = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true }

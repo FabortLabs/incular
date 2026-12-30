@@ -77,6 +77,8 @@ mod simulation;
 mod slivers;
 #[path = "../../../examples/snake/tests/example_tests.rs"]
 mod snake;
+#[path = "../../../examples/sound_lab/tests/example_tests.rs"]
+mod sound_lab;
 #[path = "../../../examples/studio/tests/example_tests.rs"]
 mod studio;
 #[path = "../../../examples/text/tests/example_tests.rs"]
