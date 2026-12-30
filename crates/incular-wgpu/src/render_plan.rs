@@ -3129,6 +3129,12 @@ impl GlyphCoverage {
         }
     }
 
+    /// Whether no glyph reaches outside `area`, in device pixels.
+    pub(crate) fn within(&self, area: [f32; 4]) -> bool {
+        let [left, top, right, bottom] = self.union;
+        left >= area[0] && top >= area[1] && right <= area[2] && bottom <= area[3]
+    }
+
     pub(crate) fn add(&mut self, glyph: [f32; 4]) {
         self.union = union_bounds(self.union, glyph);
         let full = 1 + self.more.len() == Self::MAX_LINES;
