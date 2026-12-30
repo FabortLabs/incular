@@ -1,7 +1,6 @@
 use incular_platform::{
-    ApplicationBadge, ApplicationShellFeature,
-    PlatformCapabilities, TaskbarDockState, TaskbarProgress, TrayItemId, TrayItemPresentation,
-    WindowIcon, WindowId,
+    ApplicationBadge, ApplicationShellFeature, PlatformCapabilities, TaskbarDockState,
+    TaskbarProgress, TrayItemId, TrayItemPresentation, WindowIcon, WindowId,
 };
 
 #[test]

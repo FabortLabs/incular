@@ -52,10 +52,7 @@ fn an_app_keeps_its_identity() {
         ("com.example.tea", "Tea Timer")
     );
     assert_eq!(identity, new(Some(&tea), "moved.exe"));
-    assert_ne!(
-        identity.activator,
-        new(Some(&cake), "a.exe").activator
-    );
+    assert_ne!(identity.activator, new(Some(&cake), "a.exe").activator);
     // Version 8, of the variant that RFC 9562 describes.
     assert_eq!(identity.activator >> 76 & 0xF, 8);
     assert_eq!(identity.activator >> 62 & 0x3, 2);

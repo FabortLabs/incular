@@ -3,7 +3,10 @@
 
 use incular_platform::{
     CapabilitySupport,
-    device::{BackgroundWork, DeviceError, DeviceEvents, DeviceFuture, DeviceReply, FakeHost, install_background},
+    device::{
+        BackgroundWork, DeviceError, DeviceEvents, DeviceFuture, DeviceReply, FakeHost,
+        install_background,
+    },
     notifications::{
         self, Capabilities, DeclaredApp, Notification, NotificationHost, NotificationRequest,
         Response,

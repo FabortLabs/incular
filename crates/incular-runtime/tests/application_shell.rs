@@ -1,6 +1,6 @@
 use incular_platform::{
-    ApplicationBadge, ApplicationShellError, ApplicationShellFeature, PlatformCapabilities, TaskbarDockState,
-    TaskbarProgress, TrayItemPresentation,
+    ApplicationBadge, ApplicationShellError, ApplicationShellFeature, PlatformCapabilities,
+    TaskbarDockState, TaskbarProgress, TrayItemPresentation,
 };
 use incular_runtime::{
     ApplicationShellService, MemoryApplicationShellAdapter, NativeApplicationShellEvent,
