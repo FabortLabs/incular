@@ -241,3 +241,78 @@ fn the_prelude_names_what_components_use() {
     let load = Action::<u32, u32, String>::new(|value| async move { Ok(value) });
     assert!(matches!(load.state(), ActionState::Idle));
 }
+
+#[test]
+fn local_state_stays_when_another_builder_comes_before_it() {
+    let offline = Signal::new(false);
+    let made = Rc::new(Cell::new((0, 0)));
+    let mut app = Application::new({
+        let (offline, made) = (offline.clone(), made.clone());
+        move |_cx| {
+            let (banner, form) = (made.clone(), made.clone());
+            // The same type of state as the form's, in a `local` of its own.
+            let banner = offline.get().then(|| {
+                local(
+                    move || banner.set((banner.get().0 + 1, banner.get().1)),
+                    |(), _cx| "Offline",
+                )
+            });
+            let form = local(
+                move || form.set((form.get().0, form.get().1 + 1)),
+                |(), _cx| "Form",
+            );
+            let watched = offline.get().then(|| offline.watch(|_| "Watched"));
+            Directionality::new(
+                TextDirection::Ltr,
+                Column::new(widgets![..watched, ..banner, form]),
+            )
+            .into()
+        }
+    })
+    .unwrap();
+    frame(&mut app);
+    for banners in 1..=2 {
+        offline.set(true);
+        frame(&mut app);
+        assert_eq!(made.get(), (banners, 1));
+        offline.set(false);
+        frame(&mut app);
+        assert_eq!(made.get(), (banners, 1));
+    }
+}
+
+#[test]
+fn two_locals_that_take_turns_in_one_place_keep_nothing_of_each_other() {
+    let second = Signal::new(false);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut app = Application::new({
+        let (second, seen) = (second.clone(), seen.clone());
+        move |_cx| {
+            let seen = seen.clone();
+            if second.get() {
+                local(
+                    || "second",
+                    move |name, _cx| {
+                        seen.borrow_mut().push(*name);
+                        SizedBox::shrink()
+                    },
+                )
+            } else {
+                local(
+                    || "first",
+                    move |name, _cx| {
+                        seen.borrow_mut().push(*name);
+                        SizedBox::shrink()
+                    },
+                )
+            }
+        }
+    })
+    .unwrap();
+    for value in [false, true, false] {
+        second.set(value);
+        frame(&mut app);
+    }
+    seen.borrow_mut().dedup();
+    assert_eq!(*seen.borrow(), ["first", "second", "first"]);
+}

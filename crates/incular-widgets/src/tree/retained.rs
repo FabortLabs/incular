@@ -1131,12 +1131,19 @@ impl WidgetTree {
         }
     }
 
-    /// Applies a semantic dismissal cause to every visible transient whose
-    /// policy accepts it. Callbacks are collected before invocation so closing
-    /// a controller cannot mutate retained traversal in the middle of a scan.
+    /// Applies a semantic dismissal cause to the visible transients whose
+    /// policy accepts it. Escape and Back close one level at a time, so they
+    /// reach only the topmost; any other cause reaches all. Callbacks are
+    /// collected before invocation so closing a controller cannot mutate
+    /// retained traversal in the middle of a scan.
     #[doc(hidden)]
     pub fn dismiss_transients(&self, reason: crate::TransientDismissReason) -> usize {
-        self.dismiss_transients_matching(reason, |_| true)
+        let topmost_only = matches!(
+            reason,
+            crate::TransientDismissReason::Escape | crate::TransientDismissReason::Back
+        );
+        let limit = if topmost_only { 1 } else { usize::MAX };
+        self.dismiss_transients_matching(reason, limit, |_| true)
     }
 
     /// Whether a committed, visible transient would consume this dismissal.
@@ -1288,14 +1295,17 @@ impl WidgetTree {
     /// there is no open, dismissible tooltip.
     #[doc(hidden)]
     pub fn dismiss_tooltips_on_escape(&self) -> usize {
-        self.dismiss_transients_matching(crate::TransientDismissReason::Escape, |role| {
-            role == crate::TransientRole::Tooltip
-        })
+        self.dismiss_transients_matching(
+            crate::TransientDismissReason::Escape,
+            usize::MAX,
+            |role| role == crate::TransientRole::Tooltip,
+        )
     }
 
     fn dismiss_transients_matching(
         &self,
         reason: crate::TransientDismissReason,
+        limit: usize,
         accepts: impl Fn(crate::TransientRole) -> bool,
     ) -> usize {
         let callbacks = self
@@ -1307,6 +1317,7 @@ impl WidgetTree {
                     .then_some(marker.on_dismiss)
                     .flatten()
             })
+            .take(limit)
             .collect::<Vec<_>>();
         let count = callbacks.len();
         for callback in callbacks {

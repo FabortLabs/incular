@@ -72,7 +72,9 @@ fn add_button_counts() {
 - Write signals in callbacks, effects and actions, never while building.
 - `watch`, `set_to`, `update_with` and `setter` borrow the signal; any other
   `move` closure needs its own clone.
-- `Builder` closures return a `Widget`: end them with `.into()`.
+- `Builder` closures return a `Widget`: end them with `.into()`. Leave it out in
+  `widgets!`, `local` and `watch`; for branches of two types write
+  `Widget::from(..)`.
 - Import `material_prelude` or `controls_prelude`, not both. Each includes
   `prelude`.
 

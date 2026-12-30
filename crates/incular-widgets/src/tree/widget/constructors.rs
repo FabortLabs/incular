@@ -2704,7 +2704,25 @@ impl Widget {
     /// Flutter's `Widget.canUpdate`: the same widget type and key, so an
     /// element can take the other descriptor.
     pub(crate) fn can_update(&self, other: &Self) -> bool {
-        self.type_() == other.type_() && self.key() == other.key()
+        self.has_same_type(other) && self.key() == other.key()
+    }
+    /// Whether both are the same kind of widget. Builders share one kind, so
+    /// those that are a widget type of their own also compare that: like two
+    /// Dart widget classes, they never share an element.
+    pub(in crate::tree) fn has_same_type(&self, other: &Self) -> bool {
+        let kind = self.type_();
+        kind == other.type_()
+            && (kind != WidgetType::LayoutBuilder
+                || self.own_widget_type() == other.own_widget_type())
+    }
+    fn own_widget_type(&self) -> Option<std::any::TypeId> {
+        match self.kind() {
+            WidgetKind::LayoutBuilder {
+                retained: Some(slot),
+                ..
+            } => slot.own_widget_type(),
+            _ => None,
+        }
     }
     pub(in crate::tree) fn type_(&self) -> WidgetType {
         let cache = &self.node.widget_type;

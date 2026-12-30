@@ -3,11 +3,10 @@
 //! Each takes the signal by reference and keeps its own handle, so an
 //! application does not clone the signal before every closure.
 
+use std::rc::Rc;
+
 use incular_core::Color;
-use incular_widgets::{
-    Builder, Center, FocusScope, ModalBarrier, OverlayPortal, Positioned, Stack,
-    TransientDismissPolicy, Widget, widgets,
-};
+use incular_widgets::{Builder, Center, Widget, internal::Modal};
 
 use crate::Signal;
 
@@ -62,10 +61,15 @@ impl<T: 'static> Signal<T> {
 impl Signal<bool> {
     /// `child` with a modal dialog over the window while this signal is true.
     ///
-    /// `build` makes the dialog when it opens. A press outside it, Escape and
-    /// Android's back button set the signal to false; a button inside does
-    /// the same with [`Self::set_to`]. The tree needs an overlay, which
-    /// `MaterialApp` and `WidgetsApp` provide.
+    /// A press outside it, Escape and Android's back button set the signal to
+    /// false, for the topmost dialog only; a button inside does the same with
+    /// [`Self::set_to`]. The dialog takes the keyboard focus and gives it
+    /// back. The tree needs an overlay, which `MaterialApp` and `WidgetsApp`
+    /// provide. For another barrier, use Material's `DialogHandle`.
+    ///
+    /// `build` runs whenever the dialog rebuilds while it is open, so keep a
+    /// text controller or other state of the dialog in a
+    /// [`local`](incular_widgets::local) inside it.
     ///
     /// ```ignore
     /// asking.dialog(page, {
@@ -84,31 +88,15 @@ impl Signal<bool> {
         build: impl Fn() -> W + 'static,
     ) -> Widget {
         let open = self.clone();
-        let child = child.into();
+        let page = child.into();
         Builder::new(move |_| {
-            let portal = OverlayPortal::new(child.clone());
-            if !open.get() {
-                return portal.show(false).into();
-            }
-            let barrier = ModalBarrier::new()
-                .color(DIALOG_BARRIER)
-                .on_dismiss(open.set_to(false));
-            let close = open.set_to(false);
-            let portal = portal
-                .overlay_child(Stack::new(widgets![
-                    Positioned::fill(barrier),
-                    FocusScope::new(Center::new(build())),
-                ]))
-                .dismiss_policy(TransientDismissPolicy {
-                    outside_pointer: false,
-                    escape: true,
-                    back: true,
-                    focus_loss: false,
-                    parent_deactivation: false,
-                })
-                .on_dismiss(move |_| close())
-                .show(true);
-            Widget::from(portal).block_semantics()
+            let modal = open.get().then(|| Modal {
+                content: Center::new(build()).into(),
+                barrier_color: DIALOG_BARRIER,
+                barrier_dismissible: true,
+                close: Rc::new(open.set_to(false)),
+            });
+            Modal::over(page.clone(), modal)
         })
         .into()
     }

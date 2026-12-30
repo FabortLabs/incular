@@ -62,8 +62,10 @@ dropped with the widget. Use a tuple or a struct for more than one signal or
 controller. State that several screens share still belongs in a
 [`Store`](/docs/api/state/store) or a signal made outside the build closure.
 
-The position in the tree decides which state a widget gets. Give each a key
-with `with_key` where two with the same type of state trade places.
+Each `local` in the source is a widget type of its own, so a banner that comes
+or goes beside a form leaves the form's state alone. Give those that one `local`
+makes, such as the rows of a list, a key with `with_key` when their order can
+change.
 
 ## Signals in callbacks
 
@@ -81,7 +83,15 @@ needs no clone made for it first.
 
 `open.dialog(page, || dialog)`, on a `Signal<bool>`, shows a modal dialog over
 the window while the signal is true. A press outside, Escape and Android's back
-button set it to false. It needs a `MaterialApp` or `WidgetsApp` above it.
+button set it to false. With several dialogs open they reach only the one opened
+last. The dialog takes the keyboard focus, to a field with `autofocus(true)` if
+it has one, and gives it back when it closes. It needs a `MaterialApp` or
+`WidgetsApp` above it.
+
+The second closure runs on every rebuild while the dialog is open, so a text
+controller belongs in a `local` inside it. For another barrier color, or a
+dialog that a press outside must not close, use
+[`DialogHandle`](/docs/api/design/material-feedback).
 
 ## Settings that most widgets use
 
