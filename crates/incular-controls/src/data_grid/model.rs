@@ -1,7 +1,7 @@
 use super::{
     Callbacks, GridColumn, SelectionMode, SortDirection, SortKey,
     column::Sorting,
-    controller::{CellIndex, CellRange, ColumnId, DataGridController, Grid, Record},
+    controller::{CellIndex, CellRange, ColumnId, DataGridController, Grid},
 };
 use std::{
     any::Any,
@@ -398,48 +398,20 @@ impl<T: 'static> Grid for Model<T> {
         }
     }
 
-    fn record(&self, row: usize) -> Option<Record> {
+    fn key(&self, row: usize) -> Option<Rc<dyn Any>> {
+        let key = self.key.as_ref()?;
         let source = self.source_row(row)?;
-        Some(self.rows.with(source, |row| Record {
-            source,
-            key: self.key.as_ref().map(|key| (key.of)(row)),
-            rows: self.rows.len(),
-            texts: if self.key.is_some() {
-                Rc::from([])
-            } else {
-                self.columns
-                    .iter()
-                    .map(|column| (column.text)(row))
-                    .collect()
-            },
-            saved: Vec::new(),
-        }))
+        Some(self.rows.with(source, |row| (key.of)(row)))
     }
 
-    fn find(&self, record: &Record) -> Option<usize> {
-        let near = |is: &dyn Fn(&T) -> bool| {
-            (record.source < self.rows.len() && self.rows.with(record.source, is))
-                .then_some(record.source)
-        };
-        let source = match (&self.key, &record.key) {
-            (Some(key), Some(wanted)) => match &self.rows {
-                Rows::Slice(rows) => position(rows, record.source, |row| (key.is)(row, &**wanted)),
-                Rows::Lazy { .. } => near(&|row| (key.is)(row, &**wanted)),
-            },
-            // Only a row that has not changed in a list of the same length
-            // passes for the same one, but for what the grid itself has saved
-            // in it since.
-            _ if record.rows == self.rows.len() && record.texts.len() == self.columns.len() => {
-                near(&|row| {
-                    let texts: Vec<String> = self
-                        .columns
-                        .iter()
-                        .map(|column| (column.text)(row))
-                        .collect();
-                    record.is_same(&texts)
-                })
-            }
-            _ => None,
+    fn find(&self, wanted: &dyn Any, source: usize) -> Option<usize> {
+        let key = self.key.as_ref()?;
+        let source = match &self.rows {
+            Rows::Slice(rows) => position(rows, source, |row| (key.is)(row, wanted)),
+            // Rows that are computed are not searched.
+            Rows::Lazy { .. } => (source < self.rows.len()
+                && self.rows.with(source, |row| (key.is)(row, wanted)))
+            .then_some(source),
         };
         self.shown_row(source?)
     }

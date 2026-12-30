@@ -1,18 +1,18 @@
 use super::{
     SortDirection, SortKey,
     column::GridColumn,
-    controller::{CellIndex, DataGridController, Edit, Grid, HEADER},
+    controller::{CellIndex, DataGridController, Grid, HEADER},
     input,
     model::Model,
     style::{DataGridStyle, mix},
 };
-use crate::{ControlIcon, EDITOR_SELECTION_COLOR};
+use crate::ControlIcon;
 use incular_core::Color;
 use incular_semantics::{SemanticRole, SemanticSortDirection, SemanticTableInfo};
 use incular_widgets::{
-    Align, Border, BorderSide, BoxDecoration, Builder, DecoratedBox, EditableText, Expanded, Focus,
-    GestureDetector, HitTestBehavior, MouseCursor, MouseRegion, Padding, Positioned, Row,
-    Semantics, SizedBox, Stack, Text, TextOverflow, Widget,
+    Align, Border, BorderSide, BoxDecoration, Builder, DecoratedBox, Expanded, GestureDetector,
+    HitTestBehavior, MouseCursor, MouseRegion, Padding, Positioned, Row, Semantics, SizedBox,
+    Stack, Text, TextOverflow, Widget,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -58,14 +58,14 @@ impl<T: 'static> CellFactory<T> {
         } else {
             style.background
         };
-        let edit = status.editing.then(|| self.controller.edit()).flatten();
-        if status.selected && edit.is_none() {
+        if status.editing {
+            // The editor lies on top and describes itself.
+            return frame(SizedBox::expand(), background, None, style, self.rtl);
+        }
+        if status.selected {
             background = mix(background, style.selection);
         }
-        let ring = match (&edit, status.invalid) {
-            (Some(_), true) => Some(style.error),
-            _ => status.active.then_some(style.focus),
-        };
+        let ring = status.active.then_some(style.focus);
         let content = self.model.with_row(cell.row, |row| {
             (
                 (column.text)(row),
@@ -73,30 +73,26 @@ impl<T: 'static> CellFactory<T> {
             )
         });
         let Some((text, custom)) = content else {
-            return self.frame(SizedBox::shrink(), background, None);
+            return frame(SizedBox::expand(), background, None, style, self.rtl);
         };
 
-        let editing = edit.is_some();
-        let is_custom = custom.is_some() && !editing;
-        let content: Widget = match (edit, custom) {
-            (Some(edit), _) => self.editor(edit),
-            (None, Some(custom)) => custom,
-            (None, None) => Text::new(text.clone())
+        let is_custom = custom.is_some();
+        let content: Widget = match custom {
+            Some(custom) => custom,
+            None => Text::new(text.clone())
                 .style(style.text.clone())
                 .max_lines(Some(1))
                 .overflow(TextOverflow::Ellipsis)
                 .into(),
         };
-        let aligned = if editing {
-            content
-        } else {
-            Align::new(column.align.alignment(self.rtl), content).into()
-        };
-        let framed = self.frame(Padding::new(style.cell_padding, aligned), background, ring);
-        if editing {
-            // The editor describes itself.
-            return framed;
-        }
+        let aligned = Align::new(column.align.alignment(self.rtl), content);
+        let framed = frame(
+            Padding::new(style.cell_padding, aligned),
+            background,
+            ring,
+            style,
+            self.rtl,
+        );
         let (tapped, focused) = (self.controller.clone(), self.controller.clone());
         Semantics::new(framed)
             .role(SemanticRole::Cell)
@@ -126,70 +122,6 @@ impl<T: 'static> CellFactory<T> {
             .into()
     }
 
-    /// An opaque box with grid lines, or with a ring if it is the active cell.
-    fn frame(&self, child: impl Into<Widget>, background: Color, ring: Option<Color>) -> Widget {
-        let border = match ring {
-            Some(color) => Border::new(FOCUS_RING, color),
-            None => {
-                let line = BorderSide::solid(self.style.grid_line, 1.0);
-                let border = Border::builder().bottom(line);
-                if self.rtl {
-                    border.left(line).build()
-                } else {
-                    border.right(line).build()
-                }
-            }
-        };
-        DecoratedBox::new(child)
-            .decoration(BoxDecoration::new().color(background).border(border))
-            .into()
-    }
-
-    fn editor(&self, edit: Edit) -> Widget {
-        let controller = self.controller.clone();
-        let (cell, focus) = (edit.cell, edit.focus.clone());
-        let label = self.column(cell.column).title.clone();
-        let editor = EditableText::new(edit.editor)
-            .focus_node(focus)
-            // The first typed letter is already in the editor.
-            .select_all_on_focus(false)
-            .center_single_line_vertically(true)
-            .platform_tap_selection(true)
-            .selection_color(EDITOR_SELECTION_COLOR)
-            .cursor_color(self.style.focus)
-            .style(self.style.text.clone())
-            .context_menu_builder_rc(Some(
-                crate::text_context_menu::default_text_context_menu_builder(),
-            ));
-        let (submitted, editing) = (self.controller.clone(), edit.focus.clone());
-        // Phones have no Enter key event, only the action of their keyboard.
-        let editor = editor.on_submit(move |_| {
-            // That action also takes focus away. Refused text needs it back.
-            if submitted.current_edit() == Some(cell) && !submitted.commit_edit() {
-                editing.request_focus();
-            }
-        });
-        let field = Focus::new(editor)
-            .can_request_focus(false)
-            .skip_traversal(true)
-            .include_semantics(false)
-            .on_focus_change(move |has_focus| {
-                if !has_focus
-                    && controller.current_edit() == Some(cell)
-                    && !controller.is_edit_moving()
-                {
-                    controller.finish_edit();
-                }
-            });
-        let mut semantics = Semantics::new(field)
-            .label(&*label)
-            .invalid(edit.error.is_some());
-        if let Some(error) = &edit.error {
-            semantics = semantics.hint(&**error);
-        }
-        semantics.into()
-    }
-
     fn header(&self, index: usize) -> Widget {
         let status = self.controller.track_cell(CellIndex::new(HEADER, index));
         let column = self.column(index);
@@ -214,10 +146,12 @@ impl<T: 'static> CellFactory<T> {
             let color = style.header_text.color;
             parts.push(icon.widget(SORT_ICON, color));
         }
-        let framed = self.frame(
+        let framed = frame(
             Padding::new(style.cell_padding, Row::new(parts)),
             style.header_background,
             status.active.then_some(style.focus),
+            style,
+            self.rtl,
         );
         let sortable = self.model.is_sortable(index);
         let controller = self.controller.clone();
@@ -305,4 +239,29 @@ impl<T: 'static> CellFactory<T> {
             .cursor(MouseCursor::ResizeHorizontal)
             .into()
     }
+}
+
+/// An opaque box with grid lines, or with a ring if it is the active cell.
+pub(super) fn frame(
+    child: impl Into<Widget>,
+    background: Color,
+    ring: Option<Color>,
+    style: &DataGridStyle,
+    rtl: bool,
+) -> Widget {
+    let border = match ring {
+        Some(color) => Border::new(FOCUS_RING, color),
+        None => {
+            let line = BorderSide::solid(style.grid_line, 1.0);
+            let border = Border::builder().bottom(line);
+            if rtl {
+                border.left(line).build()
+            } else {
+                border.right(line).build()
+            }
+        }
+    };
+    DecoratedBox::new(child)
+        .decoration(BoxDecoration::new().color(background).border(border))
+        .into()
 }

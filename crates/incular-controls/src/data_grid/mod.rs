@@ -54,6 +54,7 @@
 mod cells;
 mod column;
 mod controller;
+mod editor;
 mod geometry;
 mod input;
 mod model;
@@ -199,15 +200,15 @@ impl<T: 'static> DataGrid<T> {
     /// Tells rows apart by something that stays with them, such as an id:
     /// `row_key(|order| order.id)`. No two rows may have the same key.
     ///
-    /// Set it when rows can come, go or move while the user works. The
-    /// selection then follows its rows, and so does an open editor. Without a
-    /// key the selection stays at its row numbers, and an editor closes, with
-    /// its text lost, unless the number of rows and all of its row are
-    /// unchanged. A cell the user has just saved in that row may differ, but
-    /// not a column computed from it.
+    /// A grid with a column that can be edited needs it: it says which record
+    /// the text belongs to. Take an id and not a value that the user can edit.
     ///
-    /// Rows from [`from_fn`](Self::from_fn) are not searched. A key only
-    /// keeps an editor from going on in another row.
+    /// Set it also when rows can come, go or move while the user works. The
+    /// selection then follows its rows, and so does an open editor. Without a
+    /// key the selection stays at its row numbers.
+    ///
+    /// Rows from [`from_fn`](Self::from_fn) are not searched. There an editor
+    /// closes, with its text lost, when another row takes the place of its own.
     #[must_use]
     pub fn row_key<K: PartialEq + 'static>(mut self, key: impl Fn(&T) -> K + 'static) -> Self {
         self.key = Some(RowKey::new(key));
@@ -338,7 +339,19 @@ struct Mounted<T: 'static> {
 }
 
 impl<T: 'static> From<DataGrid<T>> for Widget {
+    /// # Panics
+    ///
+    /// Panics if a column can be edited and the grid has no
+    /// [`row_key`](DataGrid::row_key).
     fn from(grid: DataGrid<T>) -> Self {
+        let editable = grid.columns.iter().find(|column| column.commit.is_some());
+        if let Some(column) = editable.filter(|_| grid.key.is_none()) {
+            panic!(
+                "DataGrid: the column \"{}\" has on_edit, so the grid needs a row_key, for example \
+                 .row_key(|row| row.id). It keeps the text with its record when rows move.",
+                column.title
+            );
+        }
         Self::with_mounted_value(
             || Mounted::<T> {
                 own: DataGridController::new(),
@@ -445,6 +458,11 @@ impl View {
         let label = self.label.clone();
         let autofocus = self.options.autofocus;
         let size = SemanticTableInfo::size(model.row_count() + 1, model.columns.len());
+        let titles: Rc<[Rc<str>]> = model
+            .columns
+            .iter()
+            .map(|column| column.title.clone())
+            .collect();
         let body = LayoutBuilder::new(move |_, constraints| {
             let viewport = viewport_size(constraints);
             let widths = model.widths(viewport.width, &self.controller.chosen_widths());
@@ -457,7 +475,7 @@ impl View {
                 self.rtl,
             );
             self.controller.set_geometry(geometry.clone());
-            self.viewport(&geometry, delegate.clone(), &input)
+            self.viewport(&geometry, delegate.clone(), &input, titles.clone())
         });
         let mut table = Semantics::new(body)
             .role(SemanticRole::Table)
@@ -494,6 +512,7 @@ impl View {
         geometry: &Geometry,
         delegate: TwoDimensionalChildDelegate<Widget>,
         input: &Rc<input::Pointer>,
+        titles: Rc<[Rc<str>]>,
     ) -> Widget {
         let (horizontal, vertical) = self.controller.scroll_controllers();
         let [header, row] = self.heights;
@@ -570,6 +589,12 @@ impl View {
                     .into(),
             );
         }
+        layers.push(editor::layer(
+            &self.controller,
+            geometry,
+            titles,
+            &self.style,
+        ));
         layers.push(self.edit_error());
         Stack::new(layers).into()
     }

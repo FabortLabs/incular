@@ -122,10 +122,10 @@ pub(super) trait Grid {
     fn source_row(&self, row: usize) -> Option<usize>;
     /// Where a row of the application's data is shown.
     fn shown_row(&self, source: usize) -> Option<usize>;
-    /// What a shown row holds now, to know it again after a change.
-    fn record(&self, row: usize) -> Option<Record>;
-    /// Where the row of a record is shown, if it is certain to be the same.
-    fn find(&self, record: &Record) -> Option<usize>;
+    /// The [`DataGrid::row_key`](super::DataGrid::row_key) of a shown row.
+    fn key(&self, row: usize) -> Option<Rc<dyn Any>>;
+    /// Where the row with a key is shown. Looks at `source` first.
+    fn find(&self, key: &dyn Any, source: usize) -> Option<usize>;
     fn is_sortable(&self, column: usize) -> bool;
     fn is_resizable(&self, column: usize) -> bool;
     fn is_editable(&self, column: usize) -> bool;
@@ -137,41 +137,22 @@ pub(super) trait Grid {
     fn sort_changed(&self, sort: &[SortKey]);
 }
 
-/// A row of the application, as it was when an editor opened in it.
-#[derive(Clone)]
-pub(super) struct Record {
-    pub(super) source: usize,
-    /// Its [`DataGrid::row_key`](super::DataGrid::row_key).
-    pub(super) key: Option<Rc<dyn Any>>,
-    /// Without a key: how many rows there were, and the text of every cell.
-    pub(super) rows: usize,
-    pub(super) texts: Rc<[String]>,
-    /// The columns the user has saved a text in that the application's rows did
-    /// not show yet.
-    pub(super) saved: Vec<usize>,
-}
-
-impl Record {
-    /// Whether a row with these texts passes for this one. Only a column that
-    /// the user has saved since may differ, whatever the application made of
-    /// the text.
-    pub(super) fn is_same(&self, texts: &[String]) -> bool {
-        let mut pairs = texts.iter().zip(&*self.texts).enumerate();
-        pairs.all(|(column, (new, old))| new == old || self.saved.contains(&column))
-    }
-}
-
 /// An open editor.
 #[derive(Clone)]
 pub(super) struct Edit {
     pub(super) cell: CellIndex,
-    record: Record,
+    /// The row, by its [`DataGrid::row_key`](super::DataGrid::row_key).
+    key: Rc<dyn Any>,
+    /// Its place in the application's rows at the last build.
+    source: usize,
     /// The cell's text when the editor opened. An editor that still holds it
     /// has nothing to keep, even if the cell has changed since.
     opened: Rc<str>,
     pub(super) editor: TextEditingController,
     pub(super) focus: FocusNode,
     pub(super) error: Option<Rc<str>>,
+    /// Tells it from the editors before it.
+    pub(super) number: u64,
 }
 
 /// How one cell looks. A cell builds again only when its own status changes.
@@ -181,7 +162,6 @@ pub(super) struct CellStatus {
     pub(super) active: bool,
     pub(super) focused: bool,
     pub(super) editing: bool,
-    pub(super) invalid: bool,
 }
 
 /// The row number that stands for the header.
@@ -216,13 +196,8 @@ struct State {
     /// A selection that reached past the last row, for rows that the
     /// application has added but not shown yet.
     wanted: Cell<Option<Wanted>>,
-    /// What the user has saved in a row without a key since its last change.
-    saved: RefCell<Option<(usize, Vec<usize>)>>,
-    /// Set while the open editor is on its way to where its row is now. It
-    /// loses the focus on the way, which does not mean that the user left.
-    /// The number tells one move from the next.
-    moving: Cell<Option<u32>>,
-    moves: Cell<u32>,
+    /// How many editors there have been.
+    editors: Cell<u64>,
 }
 
 /// A selection for rows that are to come, and how many there were.
@@ -294,9 +269,7 @@ impl DataGridController {
             parked: RefCell::default(),
             unrevealed: Cell::new(None),
             wanted: Cell::new(None),
-            saved: RefCell::default(),
-            moving: Cell::new(None),
-            moves: Cell::new(0),
+            editors: Cell::new(0),
         }))
     }
 
@@ -560,25 +533,23 @@ impl DataGridController {
         }
         self.finish_edit();
         self.select(cell);
-        let Some(mut record) = grid.record(cell.row) else {
+        let Some((key, source)) = grid.key(cell.row).zip(grid.source_row(cell.row)) else {
             return false;
         };
-        if let Some((source, saved)) = &*self.0.saved.borrow()
-            && *source == record.source
-            && record.key.is_none()
-        {
-            record.saved.clone_from(saved);
-        }
+        let number = self.0.editors.get() + 1;
+        self.0.editors.set(number);
         let opened = grid.text(cell);
         let editor = TextEditingController::new();
         editor.set_text(replacement.unwrap_or(&opened));
         let edit = Edit {
             cell,
-            record,
+            key,
+            source,
             opened: opened.into(),
             editor,
             focus: FocusNode::new(),
             error: None,
+            number,
         };
         edit.focus.request_focus();
         self.set_edit(Some(edit));
@@ -604,11 +575,7 @@ impl DataGridController {
         let result = if *text == *edit.opened {
             Ok(())
         } else {
-            let result = grid.commit(edit.cell, &text);
-            if result.is_ok() && edit.record.key.is_none() {
-                self.note_saved(edit.record.source, edit.cell.column);
-            }
-            result
+            grid.commit(edit.cell, &text)
         };
         match result {
             Ok(()) => {
@@ -621,18 +588,6 @@ impl DataGridController {
                 false
             }
         }
-    }
-
-    /// The application is about to change a row because of this grid. Another
-    /// editor in that row must not take it for a change from elsewhere.
-    fn note_saved(&self, source: usize, column: usize) {
-        let mut saved = self.0.saved.borrow_mut();
-        let (row, columns) = saved.get_or_insert_with(|| (source, Vec::new()));
-        if *row != source {
-            *row = source;
-            columns.clear();
-        }
-        columns.push(column);
     }
 
     /// Closes the editor without changing the cell.
@@ -663,7 +618,6 @@ impl DataGridController {
     }
 
     fn set_edit(&self, edit: Option<Edit>) {
-        self.0.moving.set(None);
         *self.0.edit.borrow_mut() = edit;
         self.refresh_cells();
         self.0.edit.source().notify();
@@ -777,65 +731,37 @@ impl DataGridController {
         let edit = self.0.edit.borrow().clone();
         if let Some(mut edit) = edit {
             let row = if same {
-                grid.shown_row(edit.record.source)
+                grid.shown_row(edit.source)
             } else {
-                grid.find(&edit.record)
+                grid.find(&*edit.key, edit.source)
             };
-            match row.and_then(|row| Some((row, grid.record(row)?))) {
-                Some((row, mut record)) if grid.is_editable(edit.cell.column) => {
+            match row.and_then(|row| Some((row, grid.source_row(row)?))) {
+                Some((row, source)) if grid.is_editable(edit.cell.column) => {
                     if row != edit.cell.row {
-                        edit.cell.row = row;
-                        self.0.unrevealed.set(Some(edit.cell));
-                        if edit.focus.has_focus() || self.is_edit_moving() {
-                            self.follow_edit(edit.focus.clone());
+                        // Go with the row, unless the user has scrolled away.
+                        if self.is_in_view(edit.cell) {
+                            self.0
+                                .unrevealed
+                                .set(Some(CellIndex::new(row, edit.cell.column)));
                         }
+                        edit.cell.row = row;
                     }
-                    // Saves that still do not show may do so next time.
-                    record.saved = edit.record.saved;
-                    record.saved.retain(|column| {
-                        record.texts.get(*column) == edit.record.texts.get(*column)
-                    });
-                    edit.record = record;
+                    edit.source = source;
                     *self.0.edit.borrow_mut() = Some(edit);
                 }
                 _ => self.drop_edit(),
             }
         }
-        if !same {
-            self.0.saved.take();
-        }
     }
 
-    /// Gives the focus back to an editor whose row has moved. If the row is
-    /// out of view now, its element goes, the grid scrolls there after the
-    /// frame, and the next frame builds another one.
-    fn follow_edit(&self, focus: FocusNode) {
-        let number = self.0.moves.get().wrapping_add(1);
-        self.0.moves.set(number);
-        self.0.moving.set(Some(number));
-        self.refocus_edit(focus, number, 3);
-    }
-
-    fn refocus_edit(&self, focus: FocusNode, number: u32, frames: u32) {
-        let controller = self.clone();
-        after_frame(move || {
-            // A later move or another editor has its own turn.
-            if controller.0.moving.get() != Some(number) {
-                return;
-            }
-            if frames == 0 {
-                controller.0.moving.set(None);
-                return;
-            }
-            if !focus.has_focus() {
-                focus.request_focus();
-            }
-            controller.refocus_edit(focus, number, frames - 1);
-        });
-    }
-
-    pub(super) fn is_edit_moving(&self) -> bool {
-        self.0.moving.get().is_some()
+    /// Whether a cell was in view at the last layout. A build that asks does
+    /// not run again when the grid scrolls.
+    fn is_in_view(&self, cell: CellIndex) -> bool {
+        let scroll = Offset::new(
+            self.0.horizontal.diagnostic_pixels(),
+            self.0.vertical.diagnostic_pixels(),
+        );
+        self.0.geometry.borrow().is_in_view(cell, scroll)
     }
 
     /// Changes the selection during a build. Those who read it hear of it
@@ -855,7 +781,6 @@ impl DataGridController {
 
     /// Closes the editor during a build, because its cell is gone.
     fn drop_edit(&self) {
-        self.0.moving.set(None);
         *self.0.edit.borrow_mut() = None;
         let controller = self.clone();
         // The editor takes the focus with it when it goes.
@@ -905,6 +830,14 @@ impl DataGridController {
 
     pub(super) fn is_sorted_by(&self, sort: &[SortKey]) -> bool {
         *self.0.sort.borrow() == sort
+    }
+
+    pub(super) fn is_editing(&self, number: u64) -> bool {
+        self.0
+            .edit
+            .borrow()
+            .as_ref()
+            .is_some_and(|edit| edit.number == number)
     }
 
     pub(super) fn current_edit(&self) -> Option<CellIndex> {
@@ -1009,8 +942,6 @@ impl DataGridController {
             };
         }
         let selection = *self.0.selection.borrow();
-        let edit = self.0.edit.borrow();
-        let edit = edit.as_ref().filter(|edit| edit.cell == cell);
         let active =
             self.0.header.get().is_none() && selection.is_some_and(|range| range.active == cell);
         CellStatus {
@@ -1020,8 +951,7 @@ impl DataGridController {
             }),
             active,
             focused: active && self.0.focused.get(),
-            editing: edit.is_some(),
-            invalid: edit.is_some_and(|edit| edit.error.is_some()),
+            editing: self.current_edit() == Some(cell),
         }
     }
 

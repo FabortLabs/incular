@@ -1,4 +1,5 @@
-use incular_core::{Offset, Size};
+use super::controller::CellIndex;
+use incular_core::{Offset, Rect, Size};
 use incular_widgets::RawScrollbarStyle;
 use std::rc::Rc;
 
@@ -130,6 +131,54 @@ impl Geometry {
     /// Whole rows that fit below the header, at least one.
     pub(super) fn page(&self) -> usize {
         (((self.viewport.height - self.header_height) / self.row_height) as usize).max(1)
+    }
+
+    /// The part of the view that a cell of this column scrolls in: below the
+    /// header, and beside the frozen columns unless it is in one of them.
+    pub(super) fn room(&self, column: usize) -> Rect {
+        let frozen = self.frozen_width();
+        let (left, width) = match (column < self.frozen, self.rtl) {
+            (true, false) => (0.0, frozen),
+            (true, true) => (self.viewport.width - frozen, frozen),
+            (false, false) => (frozen, self.viewport.width - frozen),
+            (false, true) => (0.0, self.viewport.width - frozen),
+        };
+        Rect::from_origin_size(
+            Offset::new(left, self.header_height),
+            Size::new(
+                width.max(0.0),
+                (self.viewport.height - self.header_height).max(0.0),
+            ),
+        )
+    }
+
+    /// Where a cell is in the view, which may be outside of its room.
+    pub(super) fn cell(&self, cell: CellIndex, scroll: Offset) -> Rect {
+        let row = cell.row as f64 * f64::from(self.row_height) - f64::from(scroll.y);
+        let width = self.widths.get(cell.column).copied().unwrap_or(0.0);
+        let edge = self.edges.get(cell.column).copied().unwrap_or(0.0);
+        let start = if cell.column < self.frozen {
+            edge
+        } else {
+            edge - scroll.x
+        };
+        let left = if self.rtl {
+            self.viewport.width - start - width
+        } else {
+            start
+        };
+        Rect::from_origin_size(
+            Offset::new(left, self.header_height + row as f32),
+            Size::new(width, self.row_height),
+        )
+    }
+
+    pub(super) fn is_in_view(&self, cell: CellIndex, scroll: Offset) -> bool {
+        let (cell, room) = (self.cell(cell, scroll), self.room(cell.column));
+        cell.origin.y + cell.size.height > room.origin.y
+            && cell.origin.y < room.origin.y + room.size.height
+            && cell.origin.x + cell.size.width > room.origin.x
+            && cell.origin.x < room.origin.x + room.size.width
     }
 
     /// The offsets that bring a cell into the room beside the header and the

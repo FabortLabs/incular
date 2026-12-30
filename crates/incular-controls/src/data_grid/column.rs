@@ -227,6 +227,8 @@ impl<T: 'static> GridColumn<T> {
     /// Return an error to refuse the text: the grid shows the message and
     /// keeps the editor open. Otherwise change your data and rebuild the grid
     /// with the new rows.
+    ///
+    /// The grid then needs a [`row_key`](super::DataGrid::row_key).
     #[must_use]
     pub fn on_edit(
         mut self,

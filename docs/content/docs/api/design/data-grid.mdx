@@ -12,7 +12,7 @@ and works the same on desktop, phones and the web.
 Give it the rows and, for each column, a title and the text to show for a row:
 
 ```rust
-use incular::controls::data_grid::{GridColumn, DataGrid};
+use incular::controls::data_grid::{DataGrid, GridColumn};
 use incular::prelude::*;
 use std::rc::Rc;
 
@@ -74,15 +74,13 @@ that leaves room for the others.
 
 ## Rows that come and go
 
-Give the grid a `row_key` when rows can be added, removed or moved while the
-user works, for example `row_key(|order| order.id)`. The selection and an open
-editor then follow their rows.
+`row_key` tells the grid which record a row is, for example
+`row_key(|order| order.id)`. The selection and an open editor then follow their
+rows when others are added, removed or moved. A grid with cells to edit needs
+it, so that a text cannot end up in another record, and stops with an error
+without it. Take an id, not a value that the user can edit.
 
-Without a key the selection stays at its row numbers. An open editor closes
-without saving when rows are added or removed, or when its own row changes, so
-that the text cannot end up in another row. Only a cell the user has just saved
-may change. Where that also changes a column computed from it, such as a total,
-the next editor in the row needs a `row_key` to stay open.
+Without a key the selection stays at its row numbers.
 
 ## Editing
 
@@ -94,22 +92,24 @@ an error to refuse the text: the grid shows the message and keeps the editor
 open.
 
 ```rust
-use incular::controls::data_grid::{GridColumn, DataGrid};
+use incular::controls::data_grid::{DataGrid, GridColumn};
 use incular::prelude::*;
 use std::rc::Rc;
 
 fn main() {
-    let stock = Signal::new(Rc::<[u32]>::from([12, 4, 9]));
+    // An id, and how many there are.
+    let stock = Signal::new(Rc::<[(u32, u32)]>::from([(1, 12), (2, 4), (3, 9)]));
     let app = Application::new(move |_cx| {
         let edited = stock.clone();
-        let column = GridColumn::new("In stock", |count: &u32| *count)
+        let column = GridColumn::new("In stock", |item: &(u32, u32)| item.1)
             .number()
             .on_edit(move |index, _, text| {
                 let count = text.parse().map_err(|_| "Enter a number".to_owned())?;
-                edited.update(|stock| Rc::make_mut(stock)[index] = count);
+                edited.update(|stock| Rc::make_mut(stock)[index].1 = count);
                 Ok(())
             });
-        Directionality::new(TextDirection::Ltr, DataGrid::new(stock.get(), [column])).into()
+        let grid = DataGrid::new(stock.get(), [column]).row_key(|item| item.0);
+        Directionality::new(TextDirection::Ltr, grid).into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -137,7 +137,8 @@ paste as cells. Copying stops at a million cells; `copy_limit` changes that and
 `on_copy_limit` runs instead, for example to offer an export.
 
 Leaving an editor in another way than with Escape keeps its text. If the column
-refuses it then, the text is dropped.
+refuses it then, the text is dropped. Scrolling away does not leave the editor:
+it waits in its cell.
 
 `selection_mode` chooses between ranges of cells (`Cells`), whole rows (`Rows`)
 and one cell at a time (`Single`). `on_activate` runs when the user opens a row
@@ -150,7 +151,7 @@ to copy them, so it does not sort: mark the columns with `sort_in_source` and
 order the rows in `on_sort_change`.
 
 ```rust
-use incular::controls::data_grid::{GridColumn, DataGrid};
+use incular::controls::data_grid::{DataGrid, GridColumn};
 use incular::prelude::*;
 
 fn main() {

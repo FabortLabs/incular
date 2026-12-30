@@ -32,6 +32,7 @@ const HEIGHT: f32 = 30.0;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Item {
+    id: usize,
     name: String,
     price: u32,
 }
@@ -39,6 +40,7 @@ struct Item {
 fn items(count: usize) -> Rc<[Item]> {
     (0..count)
         .map(|index| Item {
+            id: index,
             name: format!("item {index}"),
             price: (index as u32 * 7) % 10,
         })
@@ -108,12 +110,16 @@ impl Rig {
     fn frame(&mut self) {
         // A focus request is granted in one frame and reported in the next.
         for _ in 0..3 {
-            self.millis += 16;
-            let now = self.now();
-            self.runtime
-                .run_frame_at(Constraints::tight(VIEW), now)
-                .unwrap();
+            self.one_frame();
         }
+    }
+
+    fn one_frame(&mut self) {
+        self.millis += 16;
+        let now = self.now();
+        self.runtime
+            .run_frame_at(Constraints::tight(VIEW), now)
+            .unwrap();
     }
 
     fn chord(&mut self, key: KeyboardKey, code: Code, modifiers: Modifiers) {
@@ -424,10 +430,12 @@ fn a_right_to_left_grid_mirrors_columns_and_arrows() {
 fn copy_puts_the_selected_cells_on_the_clipboard() {
     let rows: Rc<[Item]> = Rc::from([
         Item {
+            id: 0,
             name: "plain".into(),
             price: 1,
         },
         Item {
+            id: 1,
             name: "a \"quoted\"\ttab".into(),
             price: 2,
         },
@@ -506,6 +514,7 @@ fn a_header_click_sorts_and_keeps_the_selected_row() {
 fn equal_rows_fall_back_to_the_next_sort_column() {
     let rows: Rc<[Item]> = [("b", 1), ("a", 2), ("a", 1)]
         .map(|(name, price)| Item {
+            id: 0,
             name: name.into(),
             price,
         })
@@ -656,6 +665,7 @@ fn editable() -> (Rig, Rc<RefCell<Rc<[Item]>>>) {
                 GridColumn::new("Note", |item: &Item| item.price).width(100.0),
             ],
         )
+        .row_key(|item| item.id)
         .row_height(HEIGHT)
         .header_height(HEIGHT)
         .autofocus(true)
@@ -866,10 +876,7 @@ struct Changing {
     search: FocusNode,
 }
 
-fn changing(
-    count: usize,
-    configure: impl Fn(DataGrid<Item>) -> DataGrid<Item> + 'static,
-) -> Changing {
+fn changing(count: usize) -> Changing {
     let rows = Rc::new(RefCell::new(items(count)));
     let edits = Edits::default();
     let selections = Rc::new(Cell::new(0));
@@ -917,6 +924,7 @@ fn changing(
         ];
         let counted = counted.clone();
         let grid = DataGrid::new(rows.borrow().clone(), columns)
+            .row_key(|item| item.id)
             .row_height(HEIGHT)
             .header_height(HEIGHT)
             .autofocus(true)
@@ -924,7 +932,7 @@ fn changing(
             .controller(shared.clone());
         let field = EditableText::new(TextEditingController::new()).focus_node(node.clone());
         Column::new([
-            Widget::from(Expanded::new(configure(grid))),
+            Widget::from(Expanded::new(grid)),
             SizedBox::new().height(40.0).child(field).into(),
         ])
         .into()
@@ -938,12 +946,9 @@ fn changing(
     }
 }
 
-fn keyed(grid: DataGrid<Item>) -> DataGrid<Item> {
-    grid.row_key(|item| item.name.clone())
-}
-
 fn newcomer() -> Item {
     Item {
+        id: 1000,
         name: "new".into(),
         price: 100,
     }
@@ -966,7 +971,7 @@ fn edit(name: &str, text: &str) -> (String, String) {
 
 #[test]
 fn an_open_editor_stays_with_its_row() {
-    let mut app = changing(5, keyed);
+    let mut app = changing(5);
     app.rig.grid.select(CellIndex::new(2, 1));
     app.rig.type_text("4");
     app.change(|rows| rows.insert(0, newcomer()));
@@ -988,32 +993,16 @@ fn an_open_editor_stays_with_its_row() {
 }
 
 #[test]
-fn an_editor_without_row_keys_closes_when_rows_move() {
-    let mut app = changing(5, |grid| grid);
-    app.rig.grid.select(CellIndex::new(2, 1));
-    app.rig.type_text("4");
-    // The same rows in a new list leave it open.
-    app.change(|_| {});
-    assert_eq!(app.rig.grid.editing(), Some(CellIndex::new(2, 1)));
-    for moved in [
-        (|rows: &mut Vec<Item>| rows.insert(0, newcomer())) as fn(&mut Vec<Item>),
-        |rows| rows.rotate_left(1),
-    ] {
-        app.rig.grid.select(CellIndex::new(2, 1));
-        app.rig.type_text("4");
-        assert!(app.rig.grid.editing().is_some());
-        app.change(moved);
-        assert_eq!(app.rig.grid.editing(), None);
-        assert_eq!(app.edits(), []);
-    }
-    // The keyboard is back in the grid.
-    app.rig.press(NamedKey::ArrowDown);
-    assert_eq!(app.rig.active(), (3, 1));
+#[should_panic(expected = "the column \"Price\" has on_edit, so the grid needs a row_key")]
+fn a_grid_that_edits_asks_for_a_row_key() {
+    let [name, price, _] = columns();
+    let columns = [name, price.on_edit(|_, _, _| Ok(()))];
+    let _ = Widget::from(DataGrid::new(items(3), columns));
 }
 
 #[test]
 fn text_the_user_did_not_change_is_not_saved_over_a_newer_value() {
-    let mut app = changing(5, keyed);
+    let mut app = changing(5);
     app.rig.grid.select(CellIndex::new(2, 1));
     app.rig.press(NamedKey::F2);
     app.change(|rows| rows[2].price = 77);
@@ -1025,7 +1014,7 @@ fn text_the_user_did_not_change_is_not_saved_over_a_newer_value() {
 
 #[test]
 fn the_keyboard_stays_in_a_row_that_an_edit_moves() {
-    let mut app = changing(5, keyed);
+    let mut app = changing(5);
     app.rig.grid.set_sort([SortKey::ascending(1)]);
     app.rig.frame();
     // Prices are 0 7 4 1 8, so item 3 is second.
@@ -1042,7 +1031,7 @@ fn the_keyboard_stays_in_a_row_that_an_edit_moves() {
 
 #[test]
 fn a_selection_follows_its_rows_and_reports_what_it_loses() {
-    let mut app = changing(6, keyed);
+    let mut app = changing(6);
     let selected = |app: &Changing| app.rig.grid.selected_source_rows();
     app.rig
         .grid
@@ -1057,6 +1046,7 @@ fn a_selection_follows_its_rows_and_reports_what_it_loses() {
         rows.insert(
             3,
             Item {
+                id: 1001,
                 name: "between".into(),
                 price: 1,
             },
@@ -1073,7 +1063,7 @@ fn a_selection_follows_its_rows_and_reports_what_it_loses() {
 
 #[test]
 fn focus_that_leaves_an_editor_stays_where_it_went() {
-    let mut app = changing(5, keyed);
+    let mut app = changing(5);
     app.rig.grid.select(CellIndex::new(2, 1));
     app.rig.type_text("3");
     app.search.request_focus();
@@ -1089,7 +1079,7 @@ fn focus_that_leaves_an_editor_stays_where_it_went() {
 
 #[test]
 fn the_action_of_a_phone_keyboard_keeps_refused_text() {
-    let mut app = changing(5, keyed);
+    let mut app = changing(5);
     app.rig.grid.select(CellIndex::new(2, 1));
     app.rig.type_text("n");
     app.rig.type_text("o");
@@ -1165,7 +1155,7 @@ fn copying_reads_each_row_once_and_stops_at_the_limit() {
 
 #[test]
 fn shift_counts_only_while_it_is_down() {
-    let mut app = changing(5, keyed);
+    let mut app = changing(5);
     app.rig.click(Rig::at(3, 0));
     let shift = |rig: &mut Rig, down: bool| {
         let key = KeyboardKey::Named(NamedKey::Shift);
@@ -1296,7 +1286,7 @@ fn a_selection_made_early_is_shown_once_it_can_be() {
     assert!(rig.cell("Name: item 500").is_some());
 
     // The row is added and selected before the grid is built with it.
-    let mut app = changing(50, keyed);
+    let mut app = changing(50);
     let added = app.rig.grid.clone();
     app.change(move |rows| {
         rows.push(newcomer());
@@ -1344,14 +1334,14 @@ fn screen_readers_learn_the_size_of_the_table_and_the_place_in_it() {
 #[test]
 fn a_key_past_the_last_row_wishes_for_no_other_row() {
     for key in [NamedKey::ArrowDown, NamedKey::PageDown] {
-        let mut app = changing(5, keyed);
+        let mut app = changing(5);
         app.rig.grid.select(CellIndex::new(4, 1));
         app.rig.press(key);
         app.change(|rows| rows.push(newcomer()));
         assert_eq!(app.rig.active(), (4, 1));
     }
     // An application can still ask for the row it is about to add.
-    let mut app = changing(5, keyed);
+    let mut app = changing(5);
     app.rig.grid.select(CellIndex::new(5, 1));
     app.change(|rows| rows.push(newcomer()));
     assert_eq!(app.rig.active(), (5, 1));
@@ -1368,7 +1358,7 @@ fn a_key_past_the_last_row_wishes_for_no_other_row() {
 
 #[test]
 fn an_editor_follows_its_row_out_of_view() {
-    let mut app = changing(400, keyed);
+    let mut app = changing(400);
     app.rig.grid.select(CellIndex::new(2, 1));
     app.rig.type_text("4");
     for (added, row) in [(100, 102), (150, 252)] {
@@ -1377,6 +1367,7 @@ fn an_editor_follows_its_row_out_of_view() {
                 rows.insert(
                     0,
                     Item {
+                        id: 2000 + rows.len(),
                         name: format!("new {} {index}", rows.len()),
                         price: 1,
                     },
@@ -1415,4 +1406,84 @@ fn saving_a_cell_leaves_the_next_editor_in_its_row_open() {
     rig.press(NamedKey::Escape);
     rig.press(NamedKey::Escape);
     assert_eq!(rig.grid.editing(), None);
+}
+
+#[test]
+fn an_editor_follows_its_record_when_a_save_sorts_the_rows_again() {
+    let mut app = changing(3);
+    let price = CellIndex::new(1, 1);
+    app.rig.grid.select(price);
+    app.rig.type_text("4");
+    // The application has moved the record of the last save meanwhile, and
+    // every row looks alike but for its name.
+    app.change(|rows| {
+        rows.iter_mut().for_each(|item| item.price = 0);
+        rows[1].name = "z".into();
+        rows.sort_by(|a, b| a.name.cmp(&b.name));
+    });
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.edits(), [edit("z", "4")]);
+}
+
+#[test]
+fn a_user_who_leaves_while_rows_move_has_left() {
+    for step in [1, 200] {
+        let mut app = changing(400);
+        app.rig.grid.select(CellIndex::new(2, 1));
+        app.rig.type_text("5");
+        // The rows go on moving, before and after.
+        for round in 0..6 {
+            (app.change)(&mut |rows: &mut Vec<Item>| rows.rotate_right(step));
+            if round == 3 {
+                app.search.request_focus();
+            }
+            app.rig.one_frame();
+        }
+        app.rig.frame();
+        assert_eq!(app.edits(), [edit("item 2", "5")]);
+        assert_eq!(app.rig.grid.editing(), None);
+        assert!(app.search.has_focus());
+    }
+}
+
+#[test]
+fn an_editor_keeps_text_typed_while_its_row_moves() {
+    let mut app = changing(400);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.type_text("4");
+    for text in ["2", "7"] {
+        (app.change)(&mut |rows: &mut Vec<Item>| rows.rotate_right(150));
+        app.rig.one_frame();
+        app.rig.type_text(text);
+    }
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.edits(), [edit("item 2", "427")]);
+}
+
+#[test]
+fn an_editor_waits_while_the_user_looks_elsewhere() {
+    let mut app = changing(400);
+    app.rig.grid.select(CellIndex::new(2, 1));
+    app.rig.type_text("4");
+    // The wheel scrolls the grid with the pointer on the editor too.
+    let (x, y) = Rig::at(2, 1);
+    let now = app.rig.now();
+    app.rig.runtime.handle_input_at(
+        InputEvent::ScrollAt {
+            position: Offset::new(x, y),
+            delta: Offset::new(0.0, 900.0),
+        },
+        now,
+    );
+    app.rig.frame();
+    let offset = |app: &Changing| app.rig.grid.scroll_controllers().1.offset();
+    assert_eq!(offset(&app), 900.0);
+    assert!(app.rig.grid.editing().is_some());
+    // Rows that move do not take the user back, but going on to type does.
+    app.change(|rows| rows.rotate_right(1));
+    assert_eq!(offset(&app), 900.0);
+    app.rig.type_text("2");
+    assert!(offset(&app) < 100.0);
+    app.rig.press(NamedKey::Enter);
+    assert_eq!(app.edits(), [edit("item 2", "42")]);
 }

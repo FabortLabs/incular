@@ -20,10 +20,7 @@ const TOUCH_SLOP: f32 = 18.0;
 
 pub(super) fn focus_changed(controller: &DataGridController, has_focus: bool) {
     controller.set_focused(has_focus);
-    if !has_focus && controller.is_edit_moving() {
-        // The editor is only being built again where its row is now.
-        controller.set_shift(false);
-    } else if !has_focus {
+    if !has_focus {
         // The user has gone elsewhere, for example with a click outside.
         controller.finish_edit();
         controller.set_header(None);
@@ -147,6 +144,8 @@ fn editing_key(controller: &DataGridController, key: &KeyboardKey, shift: bool) 
     let Some(cell) = controller.current_edit() else {
         return false;
     };
+    // The user may have scrolled away from the text they go on with.
+    controller.reveal(cell);
     match key {
         KeyboardKey::Named(NamedKey::Escape) => controller.cancel_edit(),
         KeyboardKey::Named(NamedKey::Enter) => {
