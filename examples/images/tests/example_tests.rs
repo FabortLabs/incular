@@ -17,7 +17,10 @@ fn the_files_ship_with_the_app() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/images");
     let files = AppFiles::read(&app).unwrap().expect("an Incular.toml");
     let (family, fonts) = files.fonts().next().expect("a font");
-    assert_eq!((family, fonts), ("Poster", &["assets/fonts/Inter-Bold.ttf".to_owned()][..]));
+    assert_eq!(
+        (family, fonts),
+        ("Poster", &["assets/fonts/Inter-Bold.ttf".to_owned()][..])
+    );
     let balloon = AssetImage::new("assets/balloon.png").bundle(Arc::new(files.into_bundle()));
     for (ratio, size) in [(1.0, 96), (2.0, 192), (3.0, 288)] {
         let configuration = ImageConfiguration::new().device_pixel_ratio(ratio);

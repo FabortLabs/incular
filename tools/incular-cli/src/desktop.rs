@@ -18,6 +18,10 @@ use std::{
 pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -> Result<PathBuf> {
     let mut command = project.cargo("build");
     command.args(profile.cargo_args());
+    if profile == Profile::Dist {
+        // Leaves out the code that finds the files of an app in development.
+        command.env("INCULAR_PACKAGED", "1");
+    }
     add_features(&mut command, features.unwrap_or_default());
     process::run(&mut command)?;
     Ok(project

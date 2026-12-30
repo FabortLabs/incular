@@ -16,6 +16,12 @@ pub(super) fn locate() -> Option<Arc<dyn AssetBundle>> {
     {
         return Some(cached(bundle));
     }
+    // `cargo incular build --dist` sets it: what it makes never runs from its
+    // source, and leaves out the 350 KB that read `Incular.toml`.
+    #[cfg(not(target_os = "ios"))]
+    if option_env!("INCULAR_PACKAGED").is_some() {
+        return None;
+    }
     #[cfg(not(target_os = "ios"))]
     match super::AppFiles::read(&source_directory()?) {
         Ok(Some(files)) if !files.is_empty() => return Some(cached(files.into_bundle())),

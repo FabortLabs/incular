@@ -30,7 +30,10 @@ fn read(app: &TempDir) -> AppFiles {
 }
 
 fn keys(config: &str, files: &[&str]) -> Vec<String> {
-    read(&app(config, files)).keys().map(str::to_owned).collect()
+    read(&app(config, files))
+        .keys()
+        .map(str::to_owned)
+        .collect()
 }
 
 fn error(config: &str, files: &[&str]) -> String {
@@ -54,7 +57,11 @@ fn everything_in_the_assets_directory_ships_by_default() {
         ["assets/data/words.txt", "assets/logo.png"]
     );
     assert!(read(&app("", &["src/main.rs"])).is_empty());
-    assert!(AppFiles::read(tempfile::tempdir().unwrap().path()).unwrap().is_none());
+    assert!(
+        AppFiles::read(tempfile::tempdir().unwrap().path())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -70,7 +77,12 @@ fn patterns_choose_what_ships() {
     let config = "[assets]\ninclude = [\"art\", \"words.txt\"]\nexclude = [\"**/*.psd\"]\n";
     assert_eq!(
         keys(config, &files),
-        ["art/2.0x/a.png", "art/a.png", "art/deep/er/b.png", "words.txt"]
+        [
+            "art/2.0x/a.png",
+            "art/a.png",
+            "art/deep/er/b.png",
+            "words.txt"
+        ]
     );
     // One picture brings its resolution variants, but nothing beside it.
     let config = "[assets]\ninclude = [\"art/a.png\"]\n";
@@ -91,8 +103,14 @@ fn mistakes_in_the_list_name_the_key() {
         assert!(message.contains("inside the app's directory"), "{message}");
     }
     let message = error(&include("art/*.png"), &["art/a.jpg"]);
-    assert!(message.contains("\"art/*.png\" matches no file"), "{message}");
-    let message = error("[fonts]\nInter = \"assets/Inter.woff2\"\n", &["assets/Inter.woff2"]);
+    assert!(
+        message.contains("\"art/*.png\" matches no file"),
+        "{message}"
+    );
+    let message = error(
+        "[fonts]\nInter = \"assets/Inter.woff2\"\n",
+        &["assets/Inter.woff2"],
+    );
     assert!(message.contains("fonts.\"Inter\""), "{message}");
     assert!(message.contains(".ttf"), "{message}");
     let message = error("[assets]\npreload = [\"assets/b\"]\n", &["assets/a"]);
@@ -115,22 +133,41 @@ fn a_family_takes_its_font_files_from_anywhere() {
     let config = "[fonts]\n\"Brand Sans\" = [\"fonts/Brand-*\", \"assets/icons.ttf\"]\n";
     let files = read(&app(
         config,
-        &["fonts/Brand-Bold.otf", "fonts/Brand-License.txt", "assets/icons.ttf"],
+        &[
+            "fonts/Brand-Bold.otf",
+            "fonts/Brand-License.txt",
+            "assets/icons.ttf",
+        ],
     ));
     let fonts: Vec<_> = files.fonts().collect();
-    let brand = ["fonts/Brand-Bold.otf".to_owned(), "assets/icons.ttf".to_owned()];
+    let brand = [
+        "fonts/Brand-Bold.otf".to_owned(),
+        "assets/icons.ttf".to_owned(),
+    ];
     assert_eq!(fonts, [("Brand Sans", &brand[..])]);
     assert_eq!(files.keys().len(), 2);
 }
 
 #[test]
 fn reading_in_place_has_what_a_package_would() {
-    let app = app("[assets]\nexclude = [\"assets/draft\"]\n", &["assets/a.txt", "assets/draft/b.txt"]);
+    let app = app(
+        "[assets]\nexclude = [\"assets/draft\"]\n",
+        &["assets/a.txt", "assets/draft/b.txt"],
+    );
     let bundle = read(&app).into_bundle();
     assert_eq!(&*bundle.load("assets/a.txt").unwrap(), b"assets/a.txt");
     // Not shipped, wrong case, outside, and a file that isn't there.
-    for key in ["assets/draft/b.txt", "assets/A.txt", "Incular.toml", "assets/c.txt"] {
-        assert_eq!(bundle.load(key), Err(AssetError::NotFound(key.into())), "{key}");
+    for key in [
+        "assets/draft/b.txt",
+        "assets/A.txt",
+        "Incular.toml",
+        "assets/c.txt",
+    ] {
+        assert_eq!(
+            bundle.load(key),
+            Err(AssetError::NotFound(key.into())),
+            "{key}"
+        );
     }
     // Files added while the app runs are found too.
     write(app.path(), "assets/new.txt", b"new");
@@ -141,7 +178,12 @@ fn reading_in_place_has_what_a_package_would() {
 fn the_manifest_lists_variants_under_the_main_file() {
     let app = app(
         "",
-        &["assets/a.png", "assets/2.0x/a.png", "assets/1.5x/a.png", "assets/3x/only.png"],
+        &[
+            "assets/a.png",
+            "assets/2.0x/a.png",
+            "assets/1.5x/a.png",
+            "assets/3x/only.png",
+        ],
     );
     let files = read(&app);
     for format in [AssetManifestFormat::Binary, AssetManifestFormat::WebJson] {
@@ -150,11 +192,23 @@ fn the_manifest_lists_variants_under_the_main_file() {
         let manifest = AssetManifest::from_bytes(&bytes, format).unwrap();
         let mut logical = manifest.list_assets();
         logical.sort_unstable();
-        assert_eq!(logical, ["assets/a.png".into(), Arc::<str>::from("assets/only.png")]);
-        let variants = manifest.get_asset_variants("assets/a.png").unwrap().unwrap();
+        assert_eq!(
+            logical,
+            ["assets/a.png".into(), Arc::<str>::from("assets/only.png")]
+        );
+        let variants = manifest
+            .get_asset_variants("assets/a.png")
+            .unwrap()
+            .unwrap();
         let variants: Vec<_> = variants
             .iter()
-            .map(|variant| (variant.key.as_str(), variant.target_device_pixel_ratio, variant.main))
+            .map(|variant| {
+                (
+                    variant.key.as_str(),
+                    variant.target_device_pixel_ratio,
+                    variant.main,
+                )
+            })
             .collect();
         assert_eq!(
             variants,
@@ -180,11 +234,17 @@ fn package(files: &AppFiles, directory: &Path) {
 
 #[test]
 fn a_package_is_found_from_the_executable() {
-    let app = app("[fonts]\nInter = \"assets/f.ttf\"\n", &["assets/a.txt", "assets/f.ttf"]);
+    let app = app(
+        "[fonts]\nInter = \"assets/f.ttf\"\n",
+        &["assets/a.txt", "assets/f.ttf"],
+    );
     let files = read(&app);
     for (place, executable) in [
         ("bin", "bin/demo"),
-        ("Demo.app/Contents/Resources", "Demo.app/Contents/MacOS/demo"),
+        (
+            "Demo.app/Contents/Resources",
+            "Demo.app/Contents/MacOS/demo",
+        ),
         ("usr/share/demo", "usr/bin/demo"),
     ] {
         let install = tempfile::tempdir().unwrap();
@@ -207,14 +267,20 @@ fn a_page_loads_fonts_and_preloaded_files_first() {
     );
     let [(key, index), _] = read(&app).metadata(AssetManifestFormat::WebJson);
     assert_eq!(key, INDEX_KEY);
-    assert_eq!(startup_keys(&index).unwrap(), ["assets/data/words.txt", "assets/f.ttf"]);
+    assert_eq!(
+        startup_keys(&index).unwrap(),
+        ["assets/data/words.txt", "assets/f.ttf"]
+    );
     assert!(startup_keys(b"<html>").is_err());
 }
 
 /// The app's bundle is chosen once a process, so nextest runs this alone.
 #[test]
 fn the_app_bundle_is_the_root_bundle() {
-    let app = app("[fonts]\nInter = \"assets/f.ttf\"\n", &["assets/a.txt", "assets/f.ttf"]);
+    let app = app(
+        "[fonts]\nInter = \"assets/f.ttf\"\n",
+        &["assets/a.txt", "assets/f.ttf"],
+    );
     assert!(set_app_asset_bundle(read(&app).into_bundle()));
     assert!(!set_app_asset_bundle(read(&app).into_bundle()));
     let root = incular_assets::root_asset_bundle();
