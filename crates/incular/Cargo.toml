@@ -116,6 +116,9 @@ audio = ["permission-microphone", "dep:incular-audio"]
 # wants the permission in the manifest for it, and iOS and macOS a reason in
 # `Info.plist`; `[permissions]` in Incular.toml writes both.
 camera = ["video", "permission-camera", "dep:incular-camera"]
+# The system's video and audio encoders and decoders (`incular::codec`), whose
+# frames `video` shows.
+codec = ["video", "dep:incular-codec"]
 # Captures the screen and takes screenshots (`incular::screen_capture`), as
 # frames that `video` shows.
 screen-capture = ["video", "dep:incular-screen-capture"]
@@ -125,6 +128,8 @@ updater = ["dep:incular-updater"]
 pdf = ["dep:incular-pdf", "incular-printing?/pdf"]
 # Prints PDFs through the system's print window (`incular::printing`).
 printing = ["dep:incular-platform", "dep:incular-printing"]
+# Keeps small secrets in the system's own store (`incular::secrets`).
+secrets = ["dep:incular-platform", "dep:incular-secrets"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
@@ -151,6 +156,7 @@ incular-biometrics = { workspace = true, optional = true }
 incular-bluetooth = { workspace = true, optional = true }
 incular-image = { workspace = true }
 incular-updater = { workspace = true, optional = true }
+incular-secrets = { workspace = true, optional = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true, optional = true }
@@ -163,12 +169,14 @@ incular-scroll = { workspace = true }
 incular-rendering = { workspace = true }
 incular-audio = { workspace = true, optional = true }
 incular-camera = { workspace = true, optional = true }
+incular-codec = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
 incular-pdf = { workspace = true, optional = true }
 incular-printing = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
 incular-screen-capture = { workspace = true, optional = true }
 incular-testing = { workspace = true, optional = true }
+incular-svg = { workspace = true }
 incular-text = { workspace = true }
 incular-video = { workspace = true, optional = true }
 incular-wgpu = { workspace = true, optional = true }

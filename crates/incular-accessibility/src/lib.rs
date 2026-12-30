@@ -1417,6 +1417,8 @@ impl AccessKitProjection {
         }
         if let Some(level) = semantic.state.heading_level {
             node.set_level(usize::from(level));
+        } else if let Some(level) = semantic.state.level {
+            node.set_level(usize::from(level));
         }
         if let Some(value) = semantic
             .state
@@ -1599,6 +1601,8 @@ fn map_role(role: Role, obscured: bool, input_type: SemanticsInputType) -> Acces
         Role::TextArea => AccessKitRole::MultilineTextInput,
         Role::List => AccessKitRole::List,
         Role::ListItem => AccessKitRole::ListItem,
+        Role::Tree => AccessKitRole::Tree,
+        Role::TreeItem => AccessKitRole::TreeItem,
         Role::Table => AccessKitRole::Table,
         Role::Row => AccessKitRole::Row,
         Role::Cell => AccessKitRole::Cell,

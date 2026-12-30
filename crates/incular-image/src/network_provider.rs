@@ -119,6 +119,7 @@ enum Transport {
 
 /// No request starts in this build.
 #[cfg(all(not(feature = "network"), target_arch = "wasm32"))]
+#[derive(Clone)]
 enum Cancel {}
 
 #[cfg(all(not(feature = "network"), target_arch = "wasm32"))]
@@ -532,7 +533,11 @@ impl NetworkImageLoader {
                 Ok((stream, cancel, Box::new(|| {})))
             }
             #[cfg(not(feature = "network"))]
-            Transport::Missing => Err(missing_transport()),
+            Transport::Missing => {
+                // Browsers without the feature have no other transport.
+                let _ = (key, self.0.limits);
+                Err(missing_transport())
+            }
         }
     }
 

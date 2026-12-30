@@ -25,6 +25,9 @@ NAME = "package_check"
 ID = "dev.incular.package_check"
 PUBLISHER = "CN=Incular Package Check"
 PASSWORD = "throwaway"
+# A file of the app, and where packages have it.
+FILE = "assets/check.txt"
+PACKAGED_FILE = f"incular_assets/{FILE}"
 # How long an app that fails to start may take to do so.
 SETTLE_SECONDS = 15
 
@@ -61,6 +64,8 @@ def make_app():
         'url = "https://example.com/updates.json"',
         f'public-keys = ["{base64.b64encode(bytes(32)).decode()}"]',
     ]
+    (app / FILE).parent.mkdir(exist_ok=True)
+    (app / FILE).write_text("ships with the app", encoding="utf-8")
     if sys.platform == "win32":
         settings += [
             "[package.windows]",
@@ -146,6 +151,8 @@ def check_msix(file):
     time.sleep(SETTLE_SECONDS)
     path = powershell(f"(Get-Process {NAME}).Path")
     assert "WindowsApps" in path, f"{path} is not the installed app"
+    file = Path(path).with_name("incular_assets") / FILE
+    assert powershell(f"Test-Path '{file}'") == "True", f"{file} is missing"
     powershell(f"Stop-Process -Name {NAME}")
     # A link starts the app, which finds it among its arguments.
     link = "incular-package-check://today"
@@ -211,6 +218,7 @@ def check_bundle(app):
     run("codesign", "--verify", "--strict", "--verbose=2", app)
     run("plutil", "-lint", app / "Contents/Info.plist")
     assert (app / "Contents/Resources/incular-package.json").is_file()
+    assert (app / "Contents/Resources" / PACKAGED_FILE).is_file()
     stays_up([app / "Contents/MacOS" / NAME])
 
 
@@ -232,6 +240,7 @@ def check_appimage(file):
     root = directory / "squashfs-root"
     run("desktop-file-validate", root / f"{ID}.desktop")
     assert (root / "usr/bin/incular-package.json").is_file()
+    assert (root / "usr/bin" / PACKAGED_FILE).is_file()
     # Without FUSE, which containers and some runners lack.
     stays_up([file, "--appimage-extract-and-run"])
 
@@ -241,7 +250,8 @@ def check_flatpak(file):
     run("flatpak", "remote-add", "--user", "--if-not-exists", "flathub", flathub)
     run("flatpak", "install", "--user", "--noninteractive", file)
     try:
-        run("flatpak", "run", "--command=test", ID, "-f", "/app/bin/incular-package.json")
+        for file in ("incular-package.json", PACKAGED_FILE):
+            run("flatpak", "run", "--command=test", ID, "-f", f"/app/bin/{file}")
         stays_up(["flatpak", "run", ID])
     finally:
         subprocess.run(["flatpak", "kill", ID], check=False)

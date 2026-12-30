@@ -28,8 +28,10 @@ cargo incular build web --dist      # a site for any static web server
 cargo incular test                  # `cargo test`, then the pictures that no longer match; --update saves them
 cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
+cargo incular assets                # the files and fonts that ship with the app; --out <dir> copies them for a page of your own
 cargo incular devices               # connected Android devices, booted iOS simulators and the browser
 cargo incular info                  # the package, binary, Incular.toml and features the tool uses
+cargo incular api                   # the signatures most screens need, for coding agents
 cargo incular search                # the components in the registry; words filter them
 cargo incular icons house           # find icons; without words, their libraries by maker
 cargo incular view button           # a component's example and source
@@ -107,6 +109,14 @@ bin = "my_app"                 # which binary, when the package has several
 mobile-features = ["mobile"]   # features of Android and iOS builds, which drop default features
 web-features = ["web"]         # features of web builds; default: mobile-features with web for mobile
 
+[assets]                       # files that ship with the app; see below
+include = ["assets"]           # default: everything in assets/, if there is one
+exclude = []                   # e.g. "assets/**/*.psd"
+preload = []                   # what a web app loads before it starts
+
+[fonts]
+# Inter = "assets/fonts/Inter.ttf"   # a family and its files, or a list of them
+
 [android]
 min-sdk = 26
 abis = ["arm64-v8a", "x86_64"] # what `build android` packages; also armeabi-v7a
@@ -150,9 +160,26 @@ Unknown keys and invalid values are errors. Without an `Incular.toml` the app
 gets the id `dev.incular.apps.<binary>`, which is fine for trying things out
 but not for shipping.
 
-The generated projects live under `target/incular/<binary>/{android,ios,web}`.
+The generated projects live under `target/incular/<binary>/{android,ios,web,desktop}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
+
+### Files and fonts
+
+Everything in `assets/` ships with the app. The key of a file is its path beside
+`Incular.toml`, as in `AssetImage::new("assets/logo.png")`. Paths and patterns
+in `[assets]` and `[fonts]` are relative to `Incular.toml` too: a directory
+takes everything in it, `*` and `?` stand for characters of one name, and `**`
+for any number of directories. The files of `[fonts]` ship without being
+included, and the app registers them under the family before its first frame.
+
+Every package has them in a directory named `incular_assets`. `cargo incular
+build` prints the program in `target/incular/<binary>/desktop`, which holds both;
+an app without files is still just the program Cargo built. Installers have the
+directory beside the program too, and a macOS `.app` in `Contents/Resources`.
+In a site its name ends with a digest of the files, and the page names it.
+`cargo incular assets --out dist` makes `dist/incular_assets` for a page of your
+own with `<meta name="incular-assets" content="incular_assets/">`.
 
 ### Permissions
 
@@ -383,10 +410,11 @@ needs neither.
   build installs the `wasm-bindgen` version of the app's `Cargo.lock` with
   `cargo install`, in Cargo's home directory, unless that version is on `PATH`.
 - `build web` writes `target/incular/<binary>/web`: `index.html`, a script and
-  the `.wasm` module. Copy it to any static web server. The script's and the
-  module's names change with every version, so browsers can keep them for good
-  and need to ask only for `index.html` again. `run` and `hot-run` write to
-  directories of their own, so this one holds only what `build web` made last.
+  the `.wasm` module. Copy it to any static web server. The names of the
+  script, the module and the directory with the app's files change with every
+  version, so browsers can keep them for good and need to ask only for
+  `index.html` again. `run` and `hot-run` write to directories of their own, so
+  this one holds only what `build web` made last.
 - Ship `--dist`, the smallest build, and let the server compress the files.
   Debug builds are large and slow.
 - `run web` serves the site at `http://localhost:8080`, to this computer only,
@@ -493,5 +521,5 @@ files that are not of the version and build in `Incular.toml`, going by their na
 | --- | --- |
 | Ownership | Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
-| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; of Incular only `incular-package`, the form of what packages and feeds hold. |
+| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; of Incular `incular-assets`, which finds an app's files, and `incular-package`, the form of what packages and feeds hold. |
 | Support | Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported. |

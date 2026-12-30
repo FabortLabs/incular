@@ -1,6 +1,5 @@
 use crate::reactive::{self, ReactiveBinding, RunningBuilder};
 use crate::scheduler_counters;
-use crate::tasks;
 use incular_config::RuntimeEnvironment;
 use incular_core::fast_hash::{FastHashMap, FastHashSet, remove_rare};
 use incular_core::{ConsumerId, IdGenerator};
@@ -47,6 +46,7 @@ bitflags::bitflags! {
         const VIEW_INSETS = 1 << 6;
         const LOCALE = 1 << 7;
         const DIRECTION = 1 << 8;
+        /// Reduced motion or disabled animations.
         const REDUCED_MOTION = 1 << 9;
         const INPUT = 1 << 10;
         const WINDOW_FOCUS = 1 << 11;
@@ -95,7 +95,9 @@ pub(crate) fn environment_change_mask(
     if previous.text_direction != next.text_direction {
         mask |= EnvironmentFields::DIRECTION;
     }
-    if previous.reduced_motion != next.reduced_motion {
+    if previous.reduced_motion != next.reduced_motion
+        || previous.animations_disabled() != next.animations_disabled()
+    {
         mask |= EnvironmentFields::REDUCED_MOTION;
     }
     if previous.input != next.input {
@@ -176,7 +178,7 @@ pub(crate) trait Dependency {
     fn refresh(&self) {}
     /// Follows the sources of a derived value for another root too, so that
     /// it stays current when the first one closes.
-    fn follow_in(&self, _binding: &ReactiveBinding) {}
+    fn follow_in(&self, _binding: &Rc<ReactiveBinding>) {}
     fn prepare_subscription(&self, _queue: &Rc<RefCell<ReactiveQueue>>) {}
     fn is_signal(&self) -> bool {
         false
@@ -415,12 +417,9 @@ impl InitialBuildDependencies {
     }
 }
 pub(crate) struct BuildScope {
-    pub(crate) root: ReactiveRootId,
     pub(crate) element: Option<ElementId>,
-    pub(crate) queue: Weak<RefCell<ReactiveQueue>>,
+    pub(crate) binding: Rc<ReactiveBinding>,
     pub(crate) initial_dependencies: Option<Rc<RefCell<InitialBuildDependencies>>>,
-    pub(crate) spawner: tasks::RuntimeSpawner,
-    pub(crate) owner_scope: tasks::TaskScope,
 }
 thread_local! { pub(crate) static BUILD_SCOPE: RefCell<Option<BuildScope>> = const { RefCell::new(None) }; }
 
@@ -560,10 +559,19 @@ impl<T> Dependency for SignalInner<T> {
 ///     alias.set(short);
 /// }
 /// ```
-#[derive(Clone)]
 pub struct Signal<T> {
     inner: Rc<SignalInner<T>>,
 }
+
+/// Another handle to the same value, which itself need not be `Clone`.
+impl<T> Clone for Signal<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
 #[cfg(feature = "devtools")]
 type DevSummarizer<T> = Box<dyn Fn(&T) -> String>;
 

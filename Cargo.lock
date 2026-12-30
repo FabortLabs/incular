@@ -2289,6 +2289,7 @@ dependencies = [
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",
+ "incular-codec",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -2308,7 +2309,9 @@ dependencies = [
  "incular-runtime",
  "incular-screen-capture",
  "incular-scroll",
+ "incular-secrets",
  "incular-semantics",
+ "incular-svg",
  "incular-testing",
  "incular-text",
  "incular-updater",
@@ -2334,6 +2337,7 @@ name = "incular-android"
 version = "0.1.6"
 dependencies = [
  "incular-accessibility",
+ "incular-assets",
  "incular-config",
  "incular-core",
  "incular-mobile",
@@ -2378,7 +2382,10 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "incular-core",
+ "memmap2",
+ "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -2527,6 +2534,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-charts-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-cli"
 version = "0.1.6"
 dependencies = [
@@ -2534,6 +2548,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "image",
+ "incular-assets",
  "incular-package",
  "semver",
  "serde",
@@ -2544,6 +2559,42 @@ dependencies = [
  "thiserror 2.0.20",
  "toml",
  "ureq",
+]
+
+[[package]]
+name = "incular-codec"
+version = "0.1.6"
+dependencies = [
+ "block2 0.6.2",
+ "futures-core",
+ "incular-platform",
+ "incular-video",
+ "js-sys",
+ "libc",
+ "libloading",
+ "ndk",
+ "ndk-sys",
+ "objc2 0.6.5",
+ "objc2-audio-toolbox",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-video-toolbox",
+ "pollster",
+ "proptest",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
+]
+
+[[package]]
+name = "incular-codec-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2563,6 +2614,7 @@ dependencies = [
  "icu_plurals",
  "icu_provider",
  "incular-core",
+ "incular-messages",
  "js-sys",
  "thiserror 2.0.20",
  "wasm-bindgen",
@@ -2576,12 +2628,14 @@ dependencies = [
  "criterion",
  "incular-config",
  "incular-core",
+ "incular-platform",
  "incular-rendering",
  "incular-scroll",
  "incular-semantics",
  "incular-text",
  "incular-widgets",
  "smart-default",
+ "thiserror 2.0.20",
  "typed-builder",
 ]
 
@@ -2735,6 +2789,13 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "incular-dock-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2981,9 +3042,13 @@ dependencies = [
 name = "incular-macros"
 version = "0.1.6"
 dependencies = [
+ "incular-messages",
  "proc-macro2",
  "quote",
+ "serde",
+ "serde_json",
  "syn 2.0.119",
+ "toml",
 ]
 
 [[package]]
@@ -3029,6 +3094,10 @@ dependencies = [
  "incular",
  "incular-material",
 ]
+
+[[package]]
+name = "incular-messages"
+version = "0.1.6"
 
 [[package]]
 name = "incular-mobile"
@@ -3381,6 +3450,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-secrets"
+version = "0.1.6"
+dependencies = [
+ "core-foundation 0.10.1",
+ "futures-util",
+ "incular-android",
+ "incular-platform",
+ "jni",
+ "js-sys",
+ "ndk-context",
+ "security-framework",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "windows",
+ "zbus",
+]
+
+[[package]]
+name = "incular-secrets-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+]
+
+[[package]]
 name = "incular-segmenter"
 version = "0.1.6"
 dependencies = [
@@ -3451,6 +3547,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-svg"
+version = "0.1.6"
+dependencies = [
+ "incular-core",
+ "incular-rendering",
+ "kurbo",
+ "tracing",
+]
+
+[[package]]
+name = "incular-svg-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-testing"
 version = "0.1.6"
 dependencies = [
@@ -3496,6 +3609,7 @@ dependencies = [
  "incular-biometrics",
  "incular-bluetooth",
  "incular-camera",
+ "incular-codec",
  "incular-config",
  "incular-controls",
  "incular-core",
@@ -3511,6 +3625,7 @@ dependencies = [
  "incular-macos",
  "incular-material",
  "incular-material-icons",
+ "incular-messages",
  "incular-mobile",
  "incular-navigation",
  "incular-package",
@@ -3521,8 +3636,10 @@ dependencies = [
  "incular-runtime",
  "incular-screen-capture",
  "incular-scroll",
+ "incular-secrets",
  "incular-segmenter",
  "incular-semantics",
+ "incular-svg",
  "incular-testing",
  "incular-text",
  "incular-updater",
@@ -3615,6 +3732,13 @@ dependencies = [
 
 [[package]]
 name = "incular-text-selection-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-tree-view-example"
 version = "0.1.6"
 dependencies = [
  "incular",
@@ -3774,6 +3898,7 @@ dependencies = [
  "incular-rendering",
  "incular-scroll",
  "incular-semantics",
+ "incular-svg",
  "incular-text",
  "percent-encoding",
  "regex",
@@ -4640,6 +4765,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-audio-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
+dependencies = [
+ "bitflags 2.13.1",
+ "objc2 0.6.5",
+ "objc2-core-audio-types",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-av-foundation"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5141,6 +5278,21 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-location 0.3.2",
  "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-video-toolbox"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05bf9a3c14831a7d9641b0d81d87dd913ee238a012b2fde27db5a84b56f5df3e"
+dependencies = [
+ "bitflags 2.13.1",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-core-video",
 ]
 
 [[package]]
@@ -7086,6 +7238,7 @@ version = "1.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cefc03fd367c0c6d4305de1b312cf00248c4114f4a0418ce6a6af769e3b0bd9"
 dependencies = [
+ "getrandom 0.4.3",
  "js-sys",
  "serde_core",
  "wasm-bindgen",

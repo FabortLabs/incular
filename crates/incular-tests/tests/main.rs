@@ -35,6 +35,8 @@ mod incular_biometrics;
 mod incular_bluetooth;
 #[path = "../../incular-camera/tests/mod.rs"]
 mod incular_camera;
+#[path = "../../incular-codec/tests/mod.rs"]
+mod incular_codec;
 #[path = "../../incular-config/tests/mod.rs"]
 mod incular_config;
 #[path = "../../incular-controls/tests/mod.rs"]
@@ -65,6 +67,8 @@ mod incular_macos;
 mod incular_material;
 #[path = "../../incular-material-icons/tests/mod.rs"]
 mod incular_material_icons;
+#[path = "../../incular-messages/tests/mod.rs"]
+mod incular_messages;
 #[path = "../../incular-mobile/tests/mod.rs"]
 mod incular_mobile;
 #[path = "../../incular-navigation/tests/mod.rs"]
@@ -85,10 +89,14 @@ mod incular_runtime;
 mod incular_screen_capture;
 #[path = "../../incular-scroll/tests/mod.rs"]
 mod incular_scroll;
+#[path = "../../incular-secrets/tests/mod.rs"]
+mod incular_secrets;
 #[path = "../../incular-segmenter/tests/mod.rs"]
 mod incular_segmenter;
 #[path = "../../incular-semantics/tests/mod.rs"]
 mod incular_semantics;
+#[path = "../../incular-svg/tests/mod.rs"]
+mod incular_svg;
 #[path = "../../incular-testing/tests/mod.rs"]
 mod incular_testing;
 #[path = "../../incular-text/tests/mod.rs"]
