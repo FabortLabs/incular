@@ -39,7 +39,7 @@ fn every_engine_starts_with_the_fonts_of_the_app() {
 /// A page starts with the default font when the app's own is slow.
 #[test]
 fn a_late_font_of_the_app_takes_the_place_of_the_default_one() {
-    const DEFAULT: &[u8] = include_bytes!("../../incular-web/fonts/Inter.ttc");
+    const DEFAULT: &[u8] = include_bytes!("../../incular-assets/fonts/Inter.ttc");
 
     let mut engine = TextEngine::with_system_fonts(false);
     let mut fonts = |family: &str| {
