@@ -109,6 +109,7 @@ impl Form {
     }
 }
 impl From<Form> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Form) -> Self {
         let child = value
             .child

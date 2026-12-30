@@ -92,6 +92,11 @@ pub enum Role {
     TextArea,
     List,
     ListItem,
+    /// A list whose items open to show more items under them.
+    Tree,
+    /// One item of a tree. Its state carries the level, whether it is
+    /// expanded, and its place among its siblings.
+    TreeItem,
     /// A tabular collection of semantic rows.
     Table,
     /// One row of a table.
@@ -631,6 +636,52 @@ pub struct SemanticValueBoundsText {
     pub max: Option<String>,
 }
 
+/// The size of a table, on the table, or a place in it, on a cell. A table
+/// that builds only the cells on screen has no other way to say how large it
+/// is. Counts and indexes start with the header, which is row 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SemanticTableInfo {
+    pub rows: Option<usize>,
+    pub columns: Option<usize>,
+    pub row: Option<usize>,
+    pub column: Option<usize>,
+    /// How the rows are ordered by the column of a header.
+    pub sort: Option<SemanticSortDirection>,
+}
+
+impl SemanticTableInfo {
+    /// What a table says of itself.
+    #[must_use]
+    pub const fn size(rows: usize, columns: usize) -> Self {
+        Self {
+            rows: Some(rows),
+            columns: Some(columns),
+            row: None,
+            column: None,
+            sort: None,
+        }
+    }
+
+    /// What a cell or a header says of itself.
+    #[must_use]
+    pub const fn cell(row: usize, column: usize) -> Self {
+        Self {
+            rows: None,
+            columns: None,
+            row: Some(row),
+            column: Some(column),
+            sort: None,
+        }
+    }
+}
+
+/// The order of the rows of a sorted table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemanticSortDirection {
+    Ascending,
+    Descending,
+}
+
 /// Named traversal changes assistive reading order without moving paint
 /// or hit-test ancestry. The browser projects these links as DOM ownership.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -687,6 +738,8 @@ pub struct SemanticState {
     /// node has not been attached to a tree yet.
     pub item_index: Option<usize>,
     pub set_size: Option<usize>,
+    /// The size of a table or a place in it.
+    pub table: Option<Box<SemanticTableInfo>>,
     /// Indicates that the node's value is still being produced.
     pub busy: bool,
     /// Legacy invalid flag, which still takes precedence over a valid result.
@@ -706,6 +759,8 @@ pub struct SemanticState {
     pub value_bounds_text: Option<Arc<SemanticValueBoundsText>>,
     /// Heading level in the portable tree (1 is the most prominent level).
     pub heading_level: Option<u8>,
+    /// How deep a [`Role::TreeItem`] is nested. Items at the root are level 1.
+    pub level: Option<u16>,
     /// Flutter's `hasToggledState`/`isToggled`, for on/off controls such as
     /// switches; `None` when the node has no toggled state.
     pub toggled: Option<bool>,
@@ -918,6 +973,7 @@ impl Default for SemanticState {
             selection: None,
             item_index: None,
             set_size: None,
+            table: None,
             busy: false,
             invalid: false,
             validation_result: SemanticValidationResult::None,
@@ -929,6 +985,7 @@ impl Default for SemanticState {
             numeric_step: None,
             value_bounds_text: None,
             heading_level: None,
+            level: None,
             toggled: None,
             hidden: false,
             has_implicit_scrolling: false,

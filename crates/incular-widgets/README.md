@@ -43,6 +43,19 @@ targets mirror along with its paint.
 `Transform::scale_non_uniform` also uses that pivot, with separate axis
 scales.
 
+## Layout errors
+
+A failed layout returns `TreeError::Layout`, whose `LayoutError` names the
+widget, the application line that wrote it, the constraints it received, the
+widget that removed a missing limit and a fix. `TreeError::cause` has the bare
+failure to match on.
+
+The line comes from `#[track_caller]`, in debug builds only. A `From<..> for
+Widget` impl and a constructor that takes a child carry
+`#[cfg_attr(debug_assertions, track_caller)]`, so release builds store nothing
+and pass nothing. Without the attribute a widget is still named, but placed by
+the closest widget around it. DevTools shows the same lines.
+
 ## Frame recursion diagnostics
 
 Build, layout, paint, semantics, and compositor traversal track their active
@@ -102,6 +115,9 @@ needs a domain-specific error type. Both provide the small
 `Image` uses decoded intrinsic dimensions for layout and supports explicit
 width/height plus `Fill`, `Contain`, `Cover`, `None`, and `ScaleDown` fits.
 It stores a shared asset handle, not bytes or GPU resources.
+`Svg` shows an SVG picture from `incular-svg` as paint commands. It prepares
+curves at the next half power of two above the size on screen, so that a
+picture that is resized keeps its meshes most of the time.
 Owns declarative built-in `Widget` descriptions and the persistent
 `WidgetTree`. Elements and render objects reside in separate generational
 arenas. Updating an element reconciles only its direct children: matching
@@ -535,6 +551,10 @@ layer branch, hit-test branch, and semantic branch. Use
 index is rejected and `None` deliberately hides every child.
 `LayoutBuilder` rebuilds and reconciles one retained child only when its
 incoming `Constraints` change.
+`Keep::new(inputs, build)` skips its subtree while `inputs` equal those of the
+previous build. `build` receives the inputs as its second argument; it should
+not capture values that change. Signals and inherited values read below still
+rebuild their readers.
 
 ## Coordinate spaces and transform composition
 

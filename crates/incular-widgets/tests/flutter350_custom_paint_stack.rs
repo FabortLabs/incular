@@ -208,6 +208,38 @@ fn a_balanced_opacity_layer_survives_mounted_custom_paint() {
     )));
 }
 
+/// The painter's box is left of the clip, but what it draws is inside.
+#[test]
+fn a_shape_outside_the_painters_box_is_kept_with_any_blend_mode() {
+    use incular_rendering::{BlendMode, Paint};
+    use incular_widgets::ClipRect;
+
+    for mode in [BlendMode::SrcOver, BlendMode::Plus, BlendMode::Multiply] {
+        let mut canvas = Canvas::default();
+        canvas.draw_circle(
+            Offset::new(130., 20.),
+            10.,
+            &Paint::new().color(RECOVERED_COLOR).blend_mode(mode),
+        );
+        let painter: Widget = CustomPaint::new(VIEW, canvas.finish()).into();
+        let shifted = incular_widgets::Transform::new(
+            Transform::translation(Offset::new(-100., 0.)),
+            painter,
+        );
+        let mut tree = WidgetTree::new();
+        tree.mount(ClipRect::new(shifted).into()).unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        let frame = tree.paint().expanded();
+        assert!(
+            frame.commands().iter().any(|command| matches!(
+                command,
+                PaintCommand::FillPath { .. } | PaintCommand::FilteredPath { .. }
+            )),
+            "{mode:?} shape was culled with its painter's box"
+        );
+    }
+}
+
 #[test]
 fn a_linear_triangle_mesh_is_retained_by_mounted_custom_paint() {
     use incular_rendering::{BlendMode, GradientStops, LinearGradient, VertexMode, Vertices};

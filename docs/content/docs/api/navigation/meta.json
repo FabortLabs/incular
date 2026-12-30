@@ -2,6 +2,7 @@
   "title": "Navigation & Scrolling",
   "icon": "Navigation",
   "pages": [
+    "typed-routes",
     "navigator",
     "routes",
     "hero",
