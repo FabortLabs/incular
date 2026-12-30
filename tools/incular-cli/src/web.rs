@@ -297,7 +297,7 @@ pub fn hot_run(
     features: Option<&[String]>,
     serve: &ServeArgs,
 ) -> Result<()> {
-    let project = Project::find(selection)?;
+    let mut project = Project::find(selection)?;
     let mut watch = Watch::new(inputs(&project));
     let built = build(&project, Profile::Debug, features, Purpose::Serve)?;
     watch.set(inputs(&project), false);
@@ -306,21 +306,17 @@ pub fn hot_run(
     loop {
         watch.wait();
         // `Incular.toml` and `Cargo.toml` may have changed too.
-        let rebuilt = Project::find(selection).and_then(|project| {
-            let built = build(&project, Profile::Debug, features, Purpose::Serve)?;
-            Ok((inputs(&project), site(&project, built)))
+        let built = Project::find(selection).and_then(|found| {
+            project = found;
+            build(&project, Profile::Debug, features, Purpose::Serve)
         });
-        match rebuilt {
-            Ok((inputs, site)) => {
-                watch.set(inputs, false);
-                server.publish(site);
+        watch.set(inputs(&project), built.is_err());
+        match built {
+            Ok(built) => {
+                server.publish(site(&project, built));
                 eprintln!("Reloaded");
             }
-            Err(error) => {
-                // What is missing may be any kind of file.
-                watch.set(inputs(&project), true);
-                eprintln!("error: {error:#}\nThe page keeps the last build");
-            }
+            Err(error) => eprintln!("error: {error:#}\nThe page keeps the last build"),
         }
     }
 }
@@ -352,6 +348,7 @@ fn inputs(project: &Project) -> Inputs {
         .filter(|manifest| manifest.is_file())
         .collect();
     files.extend(manifests);
+    files.insert(project.manifest.clone());
     files.insert(project.dir.join(crate::config::FILE_NAME));
     let mut whole = BTreeSet::from([overlay(project), project.dir.join("assets")]);
     let included = project.config.assets.include.iter().flatten();
@@ -368,6 +365,7 @@ fn inputs(project: &Project) -> Inputs {
     Inputs {
         files,
         sources: directories,
+        crates: project.local_crates(),
         whole,
         ignored: project.target_dir.clone(),
     }

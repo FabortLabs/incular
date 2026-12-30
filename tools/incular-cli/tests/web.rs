@@ -413,8 +413,8 @@ fn app() -> (tempfile::TempDir, Inputs) {
     }
     let inputs = Inputs {
         files: [dir.path().join("src/main.rs")].into(),
-        // Some apps have their `main.rs` beside `Cargo.toml` and `target`.
-        sources: [dir.path().to_path_buf(), dir.path().join("src")].into(),
+        sources: [dir.path().join("src")].into(),
+        crates: [dir.path().to_path_buf()].into(),
         whole: [dir.path().join("platform/web"), dir.path().join("assets")].into(),
         ignored: dir.path().join("target"),
     };
@@ -465,11 +465,13 @@ fn a_module_that_was_missing_builds_once_it_is_there() {
 }
 
 #[test]
-fn other_files_count_only_when_a_build_may_have_lacked_them() {
+fn a_file_that_a_build_lacked_may_appear_anywhere_in_the_app() {
     let (dir, inputs) = app();
     let mut watch = Watch::new(inputs.clone());
-    for unrelated in ["shot.png", "target/debug/made.rs", "src/logo.png"] {
-        fs::write(dir.path().join(unrelated), "changed").unwrap();
+    for unrelated in ["shot.png", "tests/ui.rs", "src/logo.png"] {
+        let file = dir.path().join(unrelated);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "changed").unwrap();
         assert!(!watch.changed(), "{unrelated}");
     }
     // One that ships with the app, in a directory that was not there.
@@ -477,10 +479,63 @@ fn other_files_count_only_when_a_build_may_have_lacked_them() {
     assert!(!watch.changed());
     fs::write(dir.path().join("assets/icons/a.png"), "new").unwrap();
     assert!(watch.changed());
-    // `include_bytes!` of a picture that comes while the build fails.
-    fs::write(dir.path().join("src/icon.png"), "new").unwrap();
-    watch.set(inputs, true);
+    // `include_bytes!("../art/icon.png")`, and the picture comes while the
+    // build is failing for the want of it.
+    let icon = dir.path().join("art/icon.png");
+    fs::create_dir(icon.parent().unwrap()).unwrap();
+    fs::write(&icon, "half").unwrap();
+    watch.set(inputs.clone(), true);
+    assert!(watch.changed());
+    // That build failed too, and the picture is made again.
+    watch.set(inputs.clone(), true);
+    fs::write(&icon, "whole!").unwrap();
     assert!(watch.changed());
     fs::write(dir.path().join("target/debug/made.rs"), "again!").unwrap();
     assert!(!watch.changed());
+    // Once a build works, Cargo says which files count.
+    watch.set(inputs, false);
+    fs::write(&icon, "unused").unwrap();
+    assert!(!watch.changed());
+}
+
+#[test]
+fn a_failed_build_that_writes_its_log_into_the_app_is_not_repeated() {
+    let (dir, mut inputs) = app();
+    // As in the examples, `main.rs` is beside `Cargo.toml`.
+    inputs.sources.insert(dir.path().to_path_buf());
+    // `cargo incular hot-run web > output.txt`
+    let output = dir.path().join("output.txt");
+    fs::write(&output, "Serving").unwrap();
+    let mut watch = Watch::new(inputs.clone());
+    fs::write(dir.path().join("src/main.rs"), "typo").unwrap();
+    assert!(watch.changed());
+    for text in ["error: typo", "error: typo, and what comes after it"] {
+        fs::write(&output, text).unwrap();
+        watch.set(inputs.clone(), true);
+        fs::write(&output, format!("{text}\nThe page keeps the last build")).unwrap();
+        // Written during the build by Cargo and another tool.
+        fs::write(dir.path().join("Cargo.lock"), text).unwrap();
+        fs::write(dir.path().join("server.log"), text).unwrap();
+        assert!(!watch.changed(), "{text}");
+    }
+    fs::write(dir.path().join("src/main.rs"), "fixed").unwrap();
+    assert!(watch.changed());
+}
+
+#[test]
+fn a_local_crate_that_never_built_is_watched_after_the_failure() {
+    let (dir, inputs) = app();
+    let mut watch = Watch::new(inputs.clone());
+    let other = tempfile::tempdir().unwrap();
+    let source = other.path().join("src/lib.rs");
+    fs::create_dir(source.parent().unwrap()).unwrap();
+    fs::write(&source, "typo").unwrap();
+    // `Cargo.toml` names it now, and its first build fails.
+    let mut wider = inputs;
+    wider.crates.insert(other.path().to_path_buf());
+    watch.set(wider, true);
+    assert!(!watch.changed());
+    fs::write(&source, "fixed").unwrap();
+    assert!(watch.changed());
+    drop(dir);
 }

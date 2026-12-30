@@ -39,6 +39,7 @@ pub fn find(version: &str, offline: bool) -> Result<PathBuf> {
             // The app's own Cargo settings are for the app, and flags for
             // the browser break a program for this computer.
             .env_remove("CARGO_BUILD_TARGET")
+            .env_remove("CARGO_BUILD_RUSTFLAGS")
             .env_remove("RUSTFLAGS")
             .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .current_dir(&home),
