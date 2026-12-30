@@ -218,6 +218,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular build android` | Builds an APK with every ABI in `Incular.toml` |
 | `cargo incular build ios` | Builds a simulator app; `--device` builds for an iPhone |
 | `cargo incular build web --dist` | Writes a site for any static web server |
+| `cargo incular package` | Makes an installer for this system: MSIX, DMG, AppImage or Flatpak; see [Installers](docs/content/docs/api/platform/packaging.mdx) |
 | `cargo incular devices` | Lists connected Android devices, booted iOS simulators and the browser |
 | `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
 | `cargo incular search` | Lists the components in [Incular UI](#components-and-icons); `view <name>` prints one |
@@ -254,9 +255,12 @@ notifications = {}
 [links]
 schemes = ["hello"]            # hello://anything opens the app
 domains = ["example.com"]      # so do its https addresses, on Android and iOS
+
+[background]
+tasks = true                   # scheduled tasks run after the app has closed, on Android and iOS
 ```
 
-`[permissions]` and `[links]` write the Android manifest, `Info.plist` and desktop entry for you; see [Permissions and Links](docs/content/docs/api/platform/declarations.mdx). `[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`) and web builds (`web-features`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
+`[permissions]`, `[links]` and `[background]` write the Android manifest, `Info.plist` and desktop entry for you; see [Permissions and Links](docs/content/docs/api/platform/declarations.mdx). `[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`) and web builds (`web-features`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
 
 ### Android and iOS setup
 
@@ -267,7 +271,8 @@ Run `cargo incular doctor` to see what is missing. In short:
 
 ## What you can build
 
-- **Reactive interfaces:** `Signal`, `Store`, `Memo`, `Effect`, and `Action` for local and shared state, derived values, side effects, and asynchronous operations.
+- **Reactive interfaces:** `Signal`, `Store`, `Preferences`, `Query`, `Memo`, `Effect`, and `Action` for local, shared, saved and server state, derived values, side effects, and asynchronous operations.
+- **Typed forms:** `#[derive(TypedForm)]` for typed values and errors, checks that wait on a server, unsaved changes, and focus on the first error.
 - **Rich desktop UI:** flexible layout, text and text editing, images, scrolling lists, forms, and custom canvas painting.
 - **Interactive experiences:** pointer gestures, keyboard input, focus management, transitions, and animation.
 - **Accessible applications:** platform-neutral semantics projected into native accessibility systems.
@@ -293,6 +298,7 @@ Desktop is the main target. The other hosts run the same widgets and are experim
 | `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Without it, Windows uses its system ICU (Windows 10 version 1903 or later), macOS and iOS use `CFStringTokenizer`, and Android uses `android.icu` (Android 7.0 or later). | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |
+| `testing` | Headless `TestApp` and picture tests in `incular::testing`, for `[dev-dependencies]` | No |
 | `devtools` | Diagnostics transport and runtime instrumentation | No |
 | `hot-reload` | Live code patching in debug builds under `dx serve --hot-patch` | No |
 | `web` | Browser host on `wasm32-unknown-unknown` with WebGPU and WebGL2 | No |

@@ -16,7 +16,7 @@ which, and the crate READMEs describe the code as it is.
 | Permissions (§12) | Raw `[android] permissions` and `[ios] info` entries | Portable `[permissions]` and the runtime request API |
 | `Incular.toml` (§14) | The keys §14.2 lists as read today | `[permissions]`, `[links]`, `[privacy]`, `[assets]`, `[strings]`, icons and splash screens |
 | Tooling (§15) | `new`, `init`, `run`, `build`, `devices`, `info`, `clean`, `doctor`; signed APKs and app bundles; ad hoc signed iOS bundles | Signing for iPhones, App Store packages, `logs`, `eject` |
-| Background work (§13.7) | | All of it |
+| Background work (§13.7) | `[background]`, scheduled tasks that start the app without a view, work that goes on after the user left | Alarms, other kinds of foreground services |
 
 When a phase lands, move the parts it settles into
 [ARCHITECTURE.md](ARCHITECTURE.md), `specs/architecture.json` and the crate
@@ -526,23 +526,25 @@ native side:
 ### 11.1 Calling platform APIs from Rust
 
 Incular does not need Flutter's message channels: Rust can call the platform
-directly. The engine exposes, per platform, the handles a plugin needs:
+directly. Each shell has a `native` module with the handles a plugin needs:
 
 ```rust
-// incular-android
-pub struct AndroidContext { /* JavaVM, Activity/Context global refs, main-thread looper */ }
-impl AndroidContext {
-    pub fn with_env<R>(&self, f: impl FnOnce(&mut jni::JNIEnv, &JObject /* activity */) -> R) -> R;
-    pub fn activity_result_launcher(&self) -> ActivityResults; // startActivityForResult / permission results
-}
+// incular_android::native, with the `jni` crate it is built on
+pub fn with_env<T>(work: impl FnOnce(&mut Env) -> jni::errors::Result<T>) -> Result<T, DeviceError>;
+pub fn on_activity<T>(work: impl FnOnce(&mut Env, &JObject) -> ..) -> DeviceFuture<T>;
+pub fn start_activity_for_result(make_intent: ..) -> DeviceFuture<ActivityResult>;
+pub fn intents() -> DeviceEvents<Intent>;
 
-// incular-ios
-pub struct IosContext { /* MainThreadMarker, UIWindowScene, root UIViewController */ }
+// incular_ios::native
+pub fn view_controller(main_thread: MainThreadMarker) -> Option<Retained<UIViewController>>;
 ```
 
-These are backend-class APIs (ARCHITECTURE.md API classes) reached through
-`incular::android` / `incular::ios`, cfg-gated, and only valid on the main
-thread (`MainThreadMarker` on iOS makes that a type error).
+`with_env` works on any thread and attaches it. Activities and controllers
+belong to the main thread: `on_activity` goes there itself, and
+`MainThreadMarker` makes a mistake on iOS a type error. Code that needs no
+activity can go there with `incular_platform::device::on_ui_thread`, on every
+platform. Apps reach the modules as `incular::android::native` and
+`incular::ios::native`.
 
 ### 11.2 Plugin crates
 
@@ -591,10 +593,9 @@ iOS). Kotlin classes called from native code need ProGuard keep rules; the
 plugin ships them in `consumer-rules.pro`, and the CLI fails the build if a
 plugin with Android sources has none.
 
-Plugin crates that need asynchronous platform results (permission dialogs,
-pickers, activity results) use the existing `NativeRequestId` /
-`NativeOperationCompletion` pattern, so results are typed and stale results
-for a closed view are dropped.
+Plugin crates return a `DeviceFuture` for one platform result (a picker, an
+activity result) and `DeviceEvents` for many, both from
+`incular_platform::device`.
 
 > Status: `cargo incular` reads `sources` (a list of Kotlin and Java
 > directories) and `dependencies` of `plugin.android`, and the same under
@@ -669,7 +670,7 @@ in-app purchases come later and need extra store-side setup.
 > Still open: `[strings]`, the privacy manifest, permissions that plugins
 > require, and the names of §12.4 left out (`reminders`, `push`,
 > `nearby-wifi`, `health`, `nfc`, `tracking`, `foreground-service`,
-> `background-tasks`, `exact-alarms`).
+> `exact-alarms`).
 
 One portable declaration in `Incular.toml`, keyed by capability rather than by
 platform constant:
@@ -768,7 +769,7 @@ Implemented for camera, microphone, location in use and notifications as
 | `internet` | `INTERNET`, `ACCESS_NETWORK_STATE` | — | — (ATS applies, §13.5) | **Always on.** Flutter adds `INTERNET` only to debug manifests and release builds silently lose network; we add it unless `internet = false`. |
 | `vibrate` | `VIBRATE` | — | — | Added automatically when haptics are used |
 | `foreground-service` (kind) | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_<TYPE>` (API 34+) and `<service android:foregroundServiceType>` | — | `UIBackgroundModes` (`audio`, `location`, …) | Phase 4 |
-| `background-tasks` | WorkManager dependency | — | `UIBackgroundModes: fetch, processing`, `BGTaskSchedulerPermittedIdentifiers` | Phase 4 |
+| `background-tasks`, as `[background] tasks` | `RECEIVE_BOOT_COMPLETED`, `ACCESS_NETWORK_STATE` and the `<service>` of a `JobScheduler` job | — | `UIBackgroundModes: fetch, processing`, `BGTaskSchedulerPermittedIdentifiers` | Done |
 | `exact-alarms` | `SCHEDULE_EXACT_ALARM` or `USE_EXACT_ALARM` | Special (Settings) | — | Play policy |
 
 ## 13. Everything else in the manifest and `Info.plist`
@@ -875,10 +876,14 @@ domains = ["example.com", "*.example.com"]           # verified https links
 
 ### 13.7 Background execution, alarms, services
 
-Background modes, foreground services, WorkManager and `BGTaskScheduler`
-are phase 4. They need an engine that runs Rust without a view (headless
-engine) and a policy for how much of the runtime starts. The `Incular.toml`
-keys are reserved (`[background]`) so the schema does not change later.
+`incular::background` runs tasks on a schedule and finishes what the user began;
+`[background]` declares both. `JobScheduler` and `BGTaskScheduler` start the app
+for a task. The shell then runs `main` and starts the engine as always, but no
+view connects to it, so no window opens and nothing is built or drawn until the
+user opens the app. `JobScheduler` needs no library, unlike WorkManager.
+
+Still open: alarms, and foreground services of other kinds than `dataSync`, such
+as for music and navigation.
 
 ## 14. Project layout and configuration
 
@@ -1082,12 +1087,12 @@ memory.
   device while it draws. The `Texture` widget paints it, and
   `TextureRegistration::mark_frame_available` repaints that picture only.
   The same code runs on Android and iOS; neither was tried on a device.
-- **Handles without a copy (done, except YUV).**
-  `GpuDevice::open_hardware_buffer` takes an `AHardwareBuffer` with the Vulkan
-  renderer, `open_io_surface` the `IOSurface` of a `CVPixelBuffer`. Only 8-bit
-  RGBA and BGRA can be drawn. The YUV formats that cameras and decoders prefer
-  need a conversion in the image shaders and, on Android, a Vulkan sampler
-  that knows the vendor's format.
+- **Handles without a copy (done).** `GpuDevice::open_hardware_buffer` takes
+  an `AHardwareBuffer` with the Vulkan renderer, `open_io_surface` the
+  `IOSurface` of a `CVPixelBuffer`, in RGB or YUV. The image shader converts
+  YUV while it draws. Android's formats known only to the driver first go
+  through a Vulkan pass that copies their samples into planes. Neither was
+  tried on a device.
 
 ### 16.3 Devtools and hot reload
 

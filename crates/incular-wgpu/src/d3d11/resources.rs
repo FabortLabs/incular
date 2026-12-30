@@ -11,6 +11,9 @@ pub(super) fn format(f: TextureFormat) -> DXGI_FORMAT {
         TextureFormat::Rgba8UnormSrgb => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
         TextureFormat::Bgra8UnormSrgb => DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
         TextureFormat::R8Unorm => DXGI_FORMAT_R8_UNORM,
+        TextureFormat::Rg8Unorm => DXGI_FORMAT_R8G8_UNORM,
+        TextureFormat::R16Unorm => DXGI_FORMAT_R16_UNORM,
+        TextureFormat::Rg16Unorm => DXGI_FORMAT_R16G16_UNORM,
         TextureFormat::Depth24PlusStencil8 => DXGI_FORMAT_D24_UNORM_S8_UINT,
         _ => unreachable!("renderer texture format"),
     }
@@ -20,7 +23,7 @@ pub struct Texture {
     pub(super) raw: ID3D11Texture2D,
     pub(super) width: u32,
     pub(super) height: u32,
-    pub(super) format: TextureFormat,
+    pub(crate) format: TextureFormat,
     usage: TextureUsages,
     /// The render target view of a window's back buffer, which every frame
     /// draws into. Other textures keep their views with their owners.
@@ -74,10 +77,21 @@ impl Texture {
             target: None,
         }
     }
+    /// Whether both name one native texture, whose planes have a value each.
+    pub(crate) fn same_resource(&self, other: &Self) -> bool {
+        self.raw == other.raw
+    }
+    /// Whether the renderer made it to be written from CPU memory.
+    pub(crate) fn is_writable(&self) -> bool {
+        self.usage.contains(TextureUsages::COPY_DST)
+    }
     pub(crate) const fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
     pub fn create_view(&self, _: &::wgpu::TextureViewDescriptor<'_>) -> TextureView {
+        self.try_create_view().expect("view of a renderer texture")
+    }
+    pub(crate) fn try_create_view(&self) -> windows::core::Result<TextureView> {
         let mut v = TextureView {
             texture: self.clone(),
             srv: None,
@@ -85,26 +99,23 @@ impl Texture {
             dsv: None,
         };
         if v.rtv.is_some() {
-            return v;
+            return Ok(v);
         }
         // SAFETY: each view matches its texture's creation flags and uses the native format.
         unsafe {
-            let dev = self.raw.GetDevice().expect("live texture has a device");
+            let dev = self.raw.GetDevice()?;
             if self.usage.contains(TextureUsages::TEXTURE_BINDING) {
-                dev.CreateShaderResourceView(&self.raw, None, Some(&mut v.srv))
-                    .expect("sampled texture");
+                dev.CreateShaderResourceView(&self.raw, None, Some(&mut v.srv))?;
             }
             if self.usage.contains(TextureUsages::RENDER_ATTACHMENT) {
                 if self.format == TextureFormat::Depth24PlusStencil8 {
-                    dev.CreateDepthStencilView(&self.raw, None, Some(&mut v.dsv))
-                        .expect("stencil view");
+                    dev.CreateDepthStencilView(&self.raw, None, Some(&mut v.dsv))?;
                 } else {
-                    dev.CreateRenderTargetView(&self.raw, None, Some(&mut v.rtv))
-                        .expect("color view");
+                    dev.CreateRenderTargetView(&self.raw, None, Some(&mut v.rtv))?;
                 }
             }
         }
-        v
+        Ok(v)
     }
 }
 #[derive(Clone, Debug)]
@@ -193,6 +204,13 @@ pub(super) enum Binding {
 pub struct BindGroup(pub(super) Arc<[(u32, Binding)]>);
 impl Device {
     pub fn create_texture(&self, d: &::wgpu::TextureDescriptor<'_>) -> Texture {
+        self.try_create_texture(d)
+            .expect("allocate renderer texture")
+    }
+    pub(crate) fn try_create_texture(
+        &self,
+        d: &::wgpu::TextureDescriptor<'_>,
+    ) -> windows::core::Result<Texture> {
         let mut flags = 0;
         if d.usage.contains(TextureUsages::TEXTURE_BINDING) {
             flags |= D3D11_BIND_SHADER_RESOURCE.0;
@@ -221,16 +239,43 @@ impl Device {
         };
         let mut raw = None;
         // SAFETY: initialized descriptor and owned output slot, with no initial pointer.
-        unsafe { self.0.raw.CreateTexture2D(&desc, None, Some(&mut raw)) }
-            .expect("allocate renderer texture");
-        Texture {
+        unsafe { self.0.raw.CreateTexture2D(&desc, None, Some(&mut raw)) }?;
+        Ok(Texture {
             raw: raw.expect("created texture"),
             width: desc.Width,
             height: desc.Height,
             format: d.format,
             usage: d.usage,
             target: None,
-        }
+        })
+    }
+    /// A uniform buffer that holds one block of parameters.
+    pub(crate) fn try_create_uniform(&self, contents: &[u8]) -> windows::core::Result<Buffer> {
+        let slot = (contents.len(), self.constant_buffer(contents)?);
+        Ok(Buffer {
+            raw: None,
+            size: contents.len() as u32,
+            uniforms: Some(Arc::new(Mutex::new(UniformSlots::from([(0, slot)])))),
+        })
+    }
+    /// Always `Some`, as [`UniformSlots`] keeps it.
+    fn constant_buffer(&self, data: &[u8]) -> windows::core::Result<Option<ID3D11Buffer>> {
+        assert_eq!(data.len() % 16, 0);
+        let desc = D3D11_BUFFER_DESC {
+            ByteWidth: data.len() as u32,
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+            ..Default::default()
+        };
+        let init = D3D11_SUBRESOURCE_DATA {
+            pSysMem: data.as_ptr().cast(),
+            ..Default::default()
+        };
+        let mut raw = None;
+        // SAFETY: init points to the full parameter block specified by ByteWidth.
+        unsafe { self.0.raw.CreateBuffer(&desc, Some(&init), Some(&mut raw)) }?;
+        assert!(raw.is_some(), "created effect uniform");
+        Ok(raw)
     }
     fn allocate_buffer(&self, size: u64, usage: BufferUsages, initial: Option<&[u8]>) -> Buffer {
         let size = u32::try_from(size.max(4)).expect("D3D11 buffer size");
@@ -318,22 +363,7 @@ impl Device {
                     )
                 };
             } else {
-                assert_eq!(data.len() % 16, 0);
-                let desc = D3D11_BUFFER_DESC {
-                    ByteWidth: data.len() as u32,
-                    Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-                    ..Default::default()
-                };
-                let init = D3D11_SUBRESOURCE_DATA {
-                    pSysMem: data.as_ptr().cast(),
-                    ..Default::default()
-                };
-                let mut raw = None;
-                // SAFETY: init points to the full parameter block specified by ByteWidth.
-                unsafe { self.0.raw.CreateBuffer(&desc, Some(&init), Some(&mut raw)) }
-                    .expect("create effect uniform");
-                assert!(raw.is_some(), "created effect uniform");
+                let raw = self.constant_buffer(data).expect("create effect uniform");
                 uniforms.insert(start, (data.len(), raw));
             }
             return;
@@ -407,6 +437,12 @@ impl Device {
         )
     }
     pub fn create_sampler(&self, d: &::wgpu::SamplerDescriptor<'_>) -> Sampler {
+        self.try_create_sampler(d).expect("create sampler")
+    }
+    pub(crate) fn try_create_sampler(
+        &self,
+        d: &::wgpu::SamplerDescriptor<'_>,
+    ) -> windows::core::Result<Sampler> {
         let mut raw = None;
         let address = |mode| match mode {
             ::wgpu::AddressMode::Repeat => D3D11_TEXTURE_ADDRESS_WRAP,
@@ -428,8 +464,8 @@ impl Device {
             ..Default::default()
         };
         // SAFETY: descriptor has valid filters, address modes and lifetime.
-        unsafe { self.0.raw.CreateSamplerState(&desc, Some(&mut raw)) }.expect("create sampler");
+        unsafe { self.0.raw.CreateSamplerState(&desc, Some(&mut raw)) }?;
         assert!(raw.is_some(), "created sampler");
-        Sampler(raw)
+        Ok(Sampler(raw))
     }
 }

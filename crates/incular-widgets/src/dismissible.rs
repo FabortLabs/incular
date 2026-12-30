@@ -717,6 +717,7 @@ impl DismissState {
 }
 
 impl From<Dismissible> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Dismissible) -> Self {
         // Debug builds keep the row's dismissal state across descriptions
         // long enough to diagnose a retained, completed collapse.

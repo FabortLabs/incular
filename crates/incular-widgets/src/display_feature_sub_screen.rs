@@ -126,6 +126,7 @@ fn split_sub_screens(
 }
 
 impl From<DisplayFeatureSubScreen> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: DisplayFeatureSubScreen) -> Self {
         let anchor = value.anchor_point;
         let child = value.child;

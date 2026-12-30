@@ -38,6 +38,7 @@
     "decorated-box",
     "rotated-box",
     "grid-paper",
+    "layout-errors",
     "error-widget",
     "snapshot",
     "expansible",

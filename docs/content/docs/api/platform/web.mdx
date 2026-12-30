@@ -139,8 +139,10 @@ callbacks.
   at the caret.
 - Screen readers see ARIA elements mirrored over the canvas once they
   activate the hidden "Enable accessibility" button, as in Flutter.
-- `BrowserRouteInformationProvider` connects routers to session history.
+- `BrowserRouteInformationProvider` connects routers to session history. An
+  [`AppRouter`](/docs/api/navigation/typed-routes) uses it by itself.
 - The clipboard keeps text, HTML and images.
+- [`Preferences`](/docs/api/state/preferences) are saved in `localStorage`.
 - Restoration snapshots persist to `localStorage`, and are flushed when the
   page is hidden.
 - Noto fonts for scripts the bundled fonts do not cover load on demand.

@@ -1,7 +1,7 @@
 //! `cargo incular doctor`: what each platform's builds still need, and how
 //! to install it.
 
-use crate::{android, process, web};
+use crate::{android, package, process, web};
 use std::{path::Path, process::Command};
 
 /// One check's result.
@@ -69,6 +69,18 @@ pub fn run() -> bool {
             ),
         },
     );
+
+    report.section("Installers");
+    for (tool, found, fix) in installer_tools() {
+        report.check(
+            tool,
+            if found {
+                Status::Ok("found".into())
+            } else {
+                Status::Optional(fix.into())
+            },
+        );
+    }
 
     report.section("Android");
     let sdk = android::sdk_dir();
@@ -181,6 +193,42 @@ pub fn run() -> bool {
         },
     );
     !report.failed
+}
+
+/// The tools `cargo incular package` runs on this system: whether each is
+/// there, and how to install it.
+fn installer_tools() -> Vec<(&'static str, bool, &'static str)> {
+    if cfg!(windows) {
+        let sdk =
+            "`package msix` needs the Windows SDK: winget install Microsoft.WindowsSDK.10.0.26100";
+        ["makeappx.exe", "makepri.exe", "signtool.exe"]
+            .map(|tool| (tool, package::windows::sdk_tool(tool).is_ok(), sdk))
+            .to_vec()
+    } else if cfg!(target_os = "macos") {
+        // `hdiutil` and `codesign` are part of macOS.
+        let notarytool = Command::new("xcrun")
+            .args(["--find", "notarytool"])
+            .output();
+        vec![(
+            "notarytool",
+            notarytool.is_ok_and(|output| output.status.success()),
+            "notarizing needs Xcode or its command line tools: xcode-select --install",
+        )]
+    } else {
+        let starts = |tool: &str, flag: &str| Command::new(tool).arg(flag).output().is_ok();
+        vec![
+            (
+                "mksquashfs",
+                starts("mksquashfs", "-version"),
+                "`package appimage` needs the squashfs-tools package",
+            ),
+            (
+                "flatpak",
+                starts("flatpak", "--version"),
+                "`package flatpak` needs the flatpak package",
+            ),
+        ]
+    }
 }
 
 /// The command's output line that starts with `prefix` (tools print
