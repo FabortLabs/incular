@@ -130,7 +130,11 @@ impl LinuxApplicationShell {
                 menu,
             } => {
                 use ksni::blocking::TrayMethods;
+                // A Flatpak's sandbox refuses the name that the tray would
+                // own. The desktop finds the icon by its connection too.
+                let sandboxed = std::path::Path::new("/.flatpak-info").exists();
                 let handle = LinuxTray::new(id, presentation, menu)
+                    .disable_dbus_name(sandboxed)
                     .spawn()
                     .map_err(native_failure)?;
                 self.inner.trays.borrow_mut().insert(id, handle);

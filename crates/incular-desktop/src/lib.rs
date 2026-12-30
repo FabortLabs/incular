@@ -3241,7 +3241,33 @@ fn window_attributes(
         );
     attributes.min_inner_size = minimum.map(Into::into);
     attributes.max_inner_size = maximum.map(Into::into);
+    #[cfg(target_os = "linux")]
+    if let Some(id) = application_id() {
+        use winit::platform::wayland::WindowAttributesExtWayland as _;
+        // X11 takes the same name as the window's class.
+        attributes = attributes.with_name(id, id);
+    }
     Ok(styled_for_kind(attributes, options.kind))
+}
+
+/// The id of an app that `cargo incular package` made, from the file it puts
+/// beside the executable. The app's desktop entry has the same name, by which
+/// desktops give its windows their icon.
+#[cfg(target_os = "linux")]
+fn application_id() -> Option<&'static str> {
+    #[derive(serde::Deserialize)]
+    struct Package {
+        id: String,
+    }
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let file = std::env::current_exe()
+            .ok()?
+            .with_file_name("incular-package.json");
+        let package: Package = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        Some(package.id)
+    })
+    .as_deref()
 }
 
 /// Native styling for what a window is for. Popups and tooltips are

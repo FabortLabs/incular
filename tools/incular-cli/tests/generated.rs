@@ -378,7 +378,7 @@ fn an_app_that_declares_nothing_asks_for_nothing() {
     assert!(!plist.contains("UsageDescription"), "{plist}");
     assert!(!plist.contains("CFBundleURLTypes"), "{plist}");
     assert_eq!(ios::entitlements(&config), None);
-    assert!(!desktop::desktop_entry(&config, Path::new("/a")).contains("MimeType"));
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("MimeType"));
 }
 
 #[test]
@@ -499,7 +499,7 @@ fn links_reach_apple_and_linux() {
         "<key>com.apple.developer.associated-domains</key><array>\
          <string>applinks:example.com</string><string>applinks:*.example.com</string></array>"
     ));
-    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a"));
+    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a"), "$a");
     assert!(
         entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),
         "{entry}"

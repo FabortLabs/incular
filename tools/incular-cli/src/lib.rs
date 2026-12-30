@@ -14,7 +14,7 @@
 //! cargo incular devices             # phones, emulators and simulators
 //! cargo incular release sign      # the feed that updates installed copies
 //! cargo incular add button          # copy components in from the registry
-//! cargo incular clean               # delete the generated native projects
+//! cargo incular clean               # delete generated projects and installers
 //! cargo incular doctor              # what each platform still needs
 //! ```
 //!

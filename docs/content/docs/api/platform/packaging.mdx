@@ -40,6 +40,11 @@ publisher = "Example Ltd"      # default: the app's name
 category = "Office"            # default: Utility
 ```
 
+Only the executable is packaged. Embed images, fonts and other files with
+`include_bytes!`: one that the app reads from its project directory is missing
+once it is installed. The tool names the shared libraries that a dependency's
+build left beside the executable, since the app may need those too.
+
 The name, id and version come from `[app]`, and what the app may use from
 [`[permissions]` and `[links]`](/docs/api/platform/declarations). `category` is
 a [main category](https://specifications.freedesktop.org/menu/latest/category-registry.html)
@@ -52,7 +57,8 @@ that integrates AppImages.
 ## Sign it
 
 Without a certificate the package is still made, with a note on who can
-install it. A value that starts with `$` is read from that environment
+install it. When signing fails there is no package, so an unsigned one never
+passes for the real one. A value that starts with `$` is read from that environment
 variable, so secrets stay out of the file.
 
 ### Windows
@@ -63,8 +69,10 @@ publisher = "CN=Example Ltd"   # the certificate's subject, exactly
 signing = { certificate = "$WINDOWS_CERTIFICATE" } # the path of a .pfx file
 ```
 
-The password comes from `INCULAR_WINDOWS_CERTIFICATE_PASSWORD`. Two other ways
-to sign:
+The password comes from `INCULAR_WINDOWS_CERTIFICATE_PASSWORD`. Windows'
+`signtool` takes it only on its command line, which other programs on the
+computer can read while it signs; on a shared one, use a thumbprint. Two other
+ways to sign:
 
 - `{ thumbprint = "…" }` uses a certificate in your Windows store, such as one
   on a hardware token.
@@ -72,7 +80,11 @@ to sign:
   a key in the cloud.
 
 The Microsoft Store signs packages itself. Set `publisher` and `identity` to
-the values it gives you, and leave `signing` out.
+the values it gives you, and leave `signing` out. It refuses versions that
+start with 0.
+
+Windows compares only `app.version`, not `app.build`, so give every package
+that you hand out a new version.
 
 ### macOS
 
@@ -91,8 +103,10 @@ the ticket. The file is for the processor of the Mac that makes it.
 
 ### Linux
 
-Neither format needs a signature. A Flatpak may draw, play sound and use the
-network, and gets what `[permissions]` declares. Add what else it needs:
+Neither format needs a signature. A Flatpak may draw, play sound, use the
+network and show notifications and a tray icon. The camera, Bluetooth and the
+fingerprint reader it gets when `[permissions]` declares them. Add what else it
+needs:
 
 ```toml
 [package.linux]
@@ -102,7 +116,8 @@ flatpak-runtime = "25.08"      # of org.freedesktop.Platform
 
 An AppImage uses the system's libraries, so it runs on distributions as old as
 the one that built it. The tool says which glibc it needs; build on an older
-distribution to reach more.
+distribution to reach more. A Flatpak is built with this computer's compiler
+and libraries too, so its runtime must have that glibc as well.
 
 ## Updates
 

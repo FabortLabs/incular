@@ -32,8 +32,10 @@ notifications = {}
 | `local-network` | `services`: the Bonjour services the app looks for |
 | `notifications` | no reason |
 
-Windows, Linux and browsers have nothing to declare. For anything without a
-name here, use `permissions` under `[android]` and `info` under `[ios]`.
+Windows, Linux and browsers have nothing to declare, with one exception: the
+sandbox of a [Flatpak](/docs/api/platform/packaging) opens the camera,
+Bluetooth and the fingerprint reader only for apps that declare `camera`,
+`bluetooth` and `biometrics`. For anything without a name here, use `permissions` under `[android]` and `info` under `[ios]`.
 
 Declaring a permission doesn't ask for it: the prompt appears when the app
 first needs the camera, for example.
