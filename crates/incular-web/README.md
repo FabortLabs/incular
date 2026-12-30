@@ -30,11 +30,12 @@ wasm-bindgen --target web --out-dir dist \
 ```
 
 Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not
-`release`: the `counter` module is 6.0 MB (2.3 MB gzip) instead of 10.7 MB
-(3.2 MB gzip). Running `wasm-opt -Oz` over the generated module and serving
-it compressed shrink the download further. The default Inter Regular and Bold
-fonts share identical tables in one 776,900-byte TrueType collection
-(see `default-font` below).
+`release`, and serve the module compressed: the `counter` module is 11.1 MB,
+4.36 MB with gzip and 3.19 MB with Brotli. Compare compressed sizes before
+adding a `wasm-opt` step. With Binaryen 108 its `-Oz`, `-Os` and `-O3` made
+this module 6 to 7% smaller but its download 1 to 1.7% larger. The default
+Inter Regular and Bold fonts share identical tables in one 776,900-byte
+TrueType collection (see `default-font` below).
 
 Load the generated module from a page (`import init from "./counter.js";
 await init();`) served over HTTP. `incular::run` returns as soon as the host is
