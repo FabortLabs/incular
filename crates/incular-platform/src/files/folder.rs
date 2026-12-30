@@ -146,11 +146,11 @@ impl FolderHandle {
     }
 
     /// Writes a file, in place of an earlier one, and makes the folders it is
-    /// in.
+    /// in. Wait for the answer before the app ends, or the write may not happen.
     ///
     /// Other readers see the old content or the new, never a part, even if the
-    /// app ends meanwhile. Only a folder that is picked on Android cannot do
-    /// that.
+    /// app ends meanwhile. A folder that is picked on Android cannot do that,
+    /// and browsers show a new file empty until it is written.
     pub fn write(&self, path: impl AsRef<str>, data: impl Into<Vec<u8>>) -> DeviceFuture<()> {
         let file = FileHandle::from_bytes("", data);
         self.write_file(path, &file)
@@ -182,7 +182,7 @@ impl FolderHandle {
     }
 
     /// Removes a file, or a folder with everything in it. Does nothing if there
-    /// is none.
+    /// is none. Later calls for what is in the folder wait for this one.
     pub fn remove(&self, path: impl AsRef<str>) -> DeviceFuture<()> {
         self.ask(path.as_ref(), |path, reply| FolderRequest::Remove {
             path,
@@ -221,15 +221,38 @@ impl fmt::Debug for FolderHandle {
     }
 }
 
-/// Refuses paths that could lead out of a folder.
+/// Whether `name` is one name, and not a way to somewhere else.
+pub(super) fn is_plain(name: &str) -> bool {
+    !matches!(name, "" | "." | "..")
+        && !name.contains(['\0', '/'])
+        // `C:name` and `\name` would lead elsewhere, `name:stream` hides data.
+        && !(cfg!(windows) && name.contains(['\\', ':']))
+}
+
+/// Whether Windows takes `name` for another file, a device or the folder
+/// itself, or allows no such file. It drops dots and spaces at the end.
+fn is_other_on_windows(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    let is_device = matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || matches!(
+            port,
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+        );
+    is_device
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|character| character < ' ' || "<>\"|?*".contains(character))
+}
+
+/// Refuses paths that could lead out of a folder, or to another file in it.
 pub(super) fn relative(path: &str) -> Result<(), DeviceError> {
-    let names_are_plain = path.split('/').all(|name| {
-        !matches!(name, "" | "." | "..")
-            && !name.contains('\0')
-            // `C:name` and `\name` would lead elsewhere, `name:stream` hides data.
-            && !(cfg!(windows) && name.contains(['\\', ':']))
-    });
-    if names_are_plain {
+    let is_name = |name| is_plain(name) && !(cfg!(windows) && is_other_on_windows(name));
+    if path.split('/').all(is_name) {
         Ok(())
     } else {
         Err(invalid(format!("`{path}` is not a path inside the folder")))

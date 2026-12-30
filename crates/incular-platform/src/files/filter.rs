@@ -66,6 +66,23 @@ impl FileFilter {
         &self.mime_types
     }
 
+    /// The MIME types, where each family such as `image/*` is followed by the
+    /// known types in it, for systems that may not understand a family.
+    #[must_use]
+    pub fn exact_mime_types(&self) -> Vec<String> {
+        let mut all = Vec::<String>::new();
+        for mime_type in &self.mime_types {
+            let known = TYPES.iter().map(|(_, kind)| *kind);
+            let known = known.filter(|kind| matches(mime_type, kind));
+            for kind in std::iter::once(mime_type.as_str()).chain(known) {
+                if !all.iter().any(|other| other == kind) {
+                    all.push(kind.to_owned());
+                }
+            }
+        }
+        all
+    }
+
     #[must_use]
     pub fn is_any(&self) -> bool {
         self.extensions.is_empty() && self.mime_types.is_empty()
