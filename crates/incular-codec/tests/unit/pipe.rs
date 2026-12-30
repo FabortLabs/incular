@@ -286,8 +286,44 @@ fn damage_ends_nothing() {
     assert_eq!((test.pipe.lost(), test.dropped()), (2, 1));
     assert_eq!(test.got(1), [4, 5, 0]);
     test.outlet(1).fail(DeviceError::Busy);
+    assert!(matches!(test.poll(), Poll::Ready(Some(Err(_)))));
     assert_eq!(test.poll(), Poll::Ready(None));
     assert_eq!(test.pipe.lost(), 3);
+}
+
+#[test]
+fn a_part_does_not_look_like_the_whole() {
+    let is_error = |poll: Poll<_>| matches!(poll, Poll::Ready(Some(Err::<u32, _>(_))));
+    // The system took something away while the codec ran.
+    let mut test = Test::new([1, 2]);
+    assert_eq!(test.poll(), PENDING);
+    let outlet = test.outlet(0);
+    outlet.lose();
+    outlet.send(2);
+    assert_eq!(test.poll(), output(200));
+    assert_eq!(test.pipe.lost(), 1);
+    outlet.finish();
+    assert!(is_error(test.poll()));
+    assert_eq!(test.poll(), Poll::Ready(None));
+
+    // Or at the very end, or from an engine before the last.
+    let mut test = Test::new([1, 11]);
+    assert_eq!(test.poll(), PENDING);
+    test.outlet(0).lose();
+    test.outlet(0).finish();
+    assert_eq!(test.poll(), PENDING);
+    test.outlet(1).send(11);
+    test.outlet(1).finish();
+    assert_eq!(test.poll(), output(1100));
+    assert!(is_error(test.poll()));
+    assert_eq!(test.pipe.lost(), 1);
+
+    // The input's own error says more.
+    let mut test = Test::new([1, 99]);
+    assert_eq!(test.poll(), PENDING);
+    test.outlet(0).lose();
+    test.outlet(0).finish();
+    assert_eq!(test.poll(), failed(DeviceError::Unavailable));
 }
 
 #[test]

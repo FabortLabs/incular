@@ -66,7 +66,7 @@ codec_stream! {
 /// What comes before the first key frame is skipped, as when joining a live
 /// stream. The size may change at a later key frame. A damaged packet ends
 /// nothing: the video goes on at the next key frame, and
-/// [`VideoDecoder::lost`] grows. A codec that the system
+/// [`VideoDecoder::lost`] grows. In a call, ask the sender for a key frame then. A codec that the system
 /// lacks ends the stream with [`DeviceError::Unsupported`]; ask
 /// [`can_decode`](crate::can_decode) first.
 ///
@@ -89,16 +89,6 @@ where
                 sequence: None,
             },
         ),
-    }
-}
-
-impl VideoDecoder {
-    /// How often a damaged packet made the video skip to the next key frame. In
-    /// a call, ask the sender for one when this grows, with
-    /// [`VideoEncoder::request_key_frame`] on their side.
-    #[must_use]
-    pub const fn lost(&self) -> u64 {
-        self.pipe.lost()
     }
 }
 

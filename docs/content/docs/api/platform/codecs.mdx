@@ -75,6 +75,11 @@ fn main() {
   slow screen slows the decoder down.
 - Dropping a stream stops its codec and throws away what is inside. `finish()`
   takes no more input and lets the rest come out, before the `None`.
+- What cannot be used is left out, and the stream goes on: a damaged packet, or a
+  frame that iOS refuses while the app is in the background. `lost()` counts it.
+- `None` means that all of it was there. If something was left out, an error
+  comes at the end in its place, so a loop with `?` never takes a part of a file
+  for the whole.
 - An error is the last item. One of the input comes out at the other end, after
   what went in before it.
 
@@ -236,7 +241,8 @@ pub async fn compress(samples: Vec<f32>) -> Result<Vec<u8>, DeviceError> {
   10 on. A device may refuse to decode video with 10 bits a sample.
 - **iOS and macOS** encode H.264 and H.265, and have no VP8. VP9 and AV1 are
   decoded where the chip or the system can. On iOS, video that is read or made
-  while the app is in the background skips frames until it is back.
+  while the app is in the background skips frames until it is back, and counts
+  as incomplete.
 - **Windows** gets some codecs from the Microsoft Store, such as H.265 and AV1.
   It encodes AAC at 44100 and 48000 samples a second, and no Opus. FLAC
   cannot be decoded there yet. Decoded frames are in CPU memory.

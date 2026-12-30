@@ -314,10 +314,12 @@ impl Decoder {
             // That may fail until the app is back in front.
             if self.open_session().is_err() || !packet.is_key() {
                 self.is_fresh = true;
+                self.outlet.lose();
                 return Ok(());
             }
             status = self.try_decode(&sample);
             if status == kVTInvalidSessionErr {
+                self.outlet.lose();
                 return Ok(());
             }
         }

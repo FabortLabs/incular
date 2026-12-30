@@ -70,14 +70,6 @@ where
     }
 }
 
-impl AudioDecoder {
-    /// How many damaged packets were left out.
-    #[must_use]
-    pub const fn lost(&self) -> u64 {
-        self.pipe.lost()
-    }
-}
-
 /// Compresses sound with the encoder of the system.
 ///
 /// `sound` is any [`Stream`] of buffers of any length, one after the other. Where

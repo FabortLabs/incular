@@ -328,7 +328,17 @@ fn a_video_goes_on_after_a_damaged_packet() {
             *byte = !*byte;
         }
         packets[3] = Packet::new(data, damaged.timestamp());
-        let frames = decode(codec, packets);
+        let mut decoder = codec::decode_video(codec, codec::from_iter(packets));
+        let mut frames = Vec::new();
+        let end = loop {
+            let next = wait(decoder.try_next(), PATIENCE).expect("it takes too long");
+            let Ok(Some(frame)) = next else {
+                break next.map(drop);
+            };
+            frames.push(frame);
+        };
+        // Some decoders notice nothing.
+        assert_eq!(end.is_err(), decoder.lost() > 0, "{end:?}");
         // What the damaged one looks like is up to the decoder.
         for index in [0, 1, 17] {
             let frame = frames.iter().find(|frame| frame.timestamp() == time(index));

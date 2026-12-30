@@ -254,9 +254,18 @@ fn a_damaged_packet_costs_some_frames() {
     let noise = |time| Packet::new([1, 2, 3], Duration::from_millis(time));
     packets[2] = noise(1_000);
     let mut frames = codec::decode_video(VideoCodec::H264, codec::from_iter(packets));
-    let grays = std::iter::from_fn(|| next_gray(&mut frames));
+    let mut grays = Vec::new();
+    // Nobody may take it for a whole video.
+    let end = loop {
+        match block_on(frames.try_next()) {
+            Ok(Some(frame)) => grays.push(block_on(frame.read()).unwrap().to_rgba()[0]),
+            Ok(None) => break None,
+            Err(error) => break Some(error),
+        }
+    };
+    assert!(matches!(end, Some(DeviceError::Platform { .. })), "{end:?}");
+    assert!(block_on(frames.try_next()).unwrap().is_none());
     // The next key frame is the fifth. Those in the codec with it may go too.
-    let grays: Vec<u8> = grays.collect();
     assert!(grays.starts_with(&[0, 1]) && grays.ends_with(&[8]), "{grays:?}");
     assert!(!grays.contains(&2) && !grays.contains(&3), "{grays:?}");
     assert_eq!(frames.lost(), 1);
@@ -266,7 +275,7 @@ fn a_damaged_packet_costs_some_frames() {
     let good = block_on(packets.try_next()).unwrap().unwrap();
     let packets = [good.clone(), noise(20), good.clone(), good];
     let mut sounds = codec::decode_audio(AudioCodec::Aac, codec::from_iter(packets));
-    let count = std::iter::from_fn(|| block_on(sounds.try_next()).unwrap()).count();
+    let count = std::iter::from_fn(|| block_on(sounds.try_next()).ok()?).count();
     assert_eq!((count, sounds.lost()), (3, 1));
 }
 

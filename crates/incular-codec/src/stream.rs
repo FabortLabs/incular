@@ -37,6 +37,18 @@ macro_rules! codec_stream {
                     .transpose()
             }
 
+            /// How often something was left out: a damaged packet with what
+            /// depends on it, or what the system refused while the app was in
+            /// the background.
+            ///
+            /// The stream goes on meanwhile. At its end an error comes in place
+            /// of `None` if this is not 0, so that nobody takes a part for the
+            /// whole.
+            #[must_use]
+            pub const fn lost(&self) -> u64 {
+                self.pipe.lost()
+            }
+
             /// Takes no more input, and lets go of the stream it came from. What
             /// went in still comes out, before the `None`.
             ///

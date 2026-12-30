@@ -25,6 +25,8 @@ struct State<O> {
     outputs: VecDeque<O>,
     /// Inputs that the codec has not used yet.
     waiting: usize,
+    /// How often the codec left something out, since the last look.
+    lost: u64,
     end: Option<Result<(), DeviceError>>,
     is_abandoned: bool,
     waker: Option<Waker>,
@@ -51,6 +53,7 @@ impl<O> Port<O> {
         let state = Arc::new(Mutex::new(State {
             outputs: VecDeque::new(),
             waiting: 0,
+            lost: 0,
             end: None,
             is_abandoned: false,
             waker: None,
@@ -76,6 +79,11 @@ impl<O> Port<O> {
         } else {
             Progress::Busy
         }
+    }
+
+    /// How often the codec left something out, since the last call.
+    pub(crate) fn take_lost(&self) -> u64 {
+        std::mem::take(&mut lock(&self.0).lost)
     }
 
     pub(crate) fn add_waiting(&self) {
@@ -125,6 +133,12 @@ impl<O> Outlet<O> {
         let mut state = lock(&self.0.0);
         state.waiting = state.waiting.saturating_sub(1);
         wake(state);
+    }
+
+    /// The codec goes on, but without something that went in.
+    #[allow(dead_code, reason = "most systems fail instead")]
+    pub(crate) fn lose(&self) {
+        lock(&self.0.0).lost += 1;
     }
 
     /// There are no more outputs.

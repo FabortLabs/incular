@@ -91,7 +91,7 @@ impl<I, O> Pipe<I, O> {
         self.input = None;
     }
 
-    /// How often something damaged was left out.
+    /// How often something was left out.
     pub(crate) const fn lost(&self) -> u64 {
         self.lost
     }
@@ -125,7 +125,13 @@ impl<I, O> Pipe<I, O> {
                         Poll::Pending => return Poll::Pending,
                         Poll::Ready(false) => {
                             self.stage = Stage::Ended;
-                            if let Some(error) = self.end.take() {
+                            // Whoever writes a file must not take a part for
+                            // the whole.
+                            let is_whole = self.lost == 0;
+                            let error = self.end.take().or_else(|| {
+                                (!is_whole).then(|| crate::failure("something was left out"))
+                            });
+                            if let Some(error) = error {
                                 return Poll::Ready(Err(error));
                             }
                         }
@@ -154,7 +160,9 @@ impl<I, O> Pipe<I, O> {
                     }
                 },
                 Stage::Running(mut engine, port) => {
-                    match port.poll(context) {
+                    let progress = port.poll(context);
+                    self.lost += port.take_lost();
+                    match progress {
                         Progress::Output(output) => {
                             self.stage = Stage::Running(engine, port);
                             return Poll::Ready(Ok(Some(self.complete(output))));
@@ -188,22 +196,26 @@ impl<I, O> Pipe<I, O> {
                         }
                     }
                 }
-                Stage::Finishing(engine, port) => match port.poll(context) {
-                    Progress::Output(output) => {
-                        self.stage = Stage::Finishing(engine, port);
-                        return Poll::Ready(Ok(Some(self.complete(output))));
-                    }
-                    Progress::Hungry | Progress::Busy => {
-                        self.stage = Stage::Finishing(engine, port);
-                        return Poll::Pending;
-                    }
-                    Progress::Ended(end) => {
-                        self.stage = Stage::Idle;
-                        if let Err(error) = end {
-                            self.replace_engine(error)?;
+                Stage::Finishing(engine, port) => {
+                    let progress = port.poll(context);
+                    self.lost += port.take_lost();
+                    match progress {
+                        Progress::Output(output) => {
+                            self.stage = Stage::Finishing(engine, port);
+                            return Poll::Ready(Ok(Some(self.complete(output))));
+                        }
+                        Progress::Hungry | Progress::Busy => {
+                            self.stage = Stage::Finishing(engine, port);
+                            return Poll::Pending;
+                        }
+                        Progress::Ended(end) => {
+                            self.stage = Stage::Idle;
+                            if let Err(error) = end {
+                                self.replace_engine(error)?;
+                            }
                         }
                     }
-                },
+                }
             }
         }
     }

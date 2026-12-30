@@ -51,7 +51,10 @@ use std::{
     pin::Pin,
     ptr::{NonNull, null, null_mut},
     slice,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicIsize, Ordering},
+    },
     task::{Context, Poll, Waker},
     time::Duration,
 };
@@ -315,6 +318,8 @@ struct Settings {
     key_frame_interval: Duration,
 }
 
+/// How many frames the encoder has not answered for.
+type Pending = Arc<AtomicIsize>;
 type Done = RcBlock<dyn Fn(Status, VTEncodeInfoFlags, *mut CMSampleBuffer)>;
 
 pub(super) struct Encoder {
@@ -322,6 +327,9 @@ pub(super) struct Encoder {
     colors: Colors,
     session: Session,
     done: Done,
+    /// Frames of `session` without an answer.
+    pending: Pending,
+    outlet: Outlet<Packet>,
     /// The times of the frames that may not be packets yet.
     busy: VecDeque<CMTime>,
     #[cfg(target_os = "ios")]
@@ -340,9 +348,12 @@ impl Encoder {
         };
         autoreleasepool(|_| {
             let colors = Colors::new(&video.first);
+            let pending = Pending::default();
             Ok(Self {
                 session: start(&settings, &colors)?,
-                done: done(settings.codec, outlet),
+                done: done(settings.codec, outlet.clone(), pending.clone()),
+                pending,
+                outlet,
                 settings,
                 colors,
                 busy: VecDeque::new(),
@@ -362,9 +373,11 @@ impl Encoder {
             let key = unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame };
             CFDictionary::<CFString, CFType>::from_slices(&[key], &[CFBoolean::new(true).as_ref()])
         });
+        // The answer may come before the call returns.
+        self.pending.fetch_add(1, Ordering::Relaxed);
         // SAFETY: the options have the types that VideoToolbox names. The block
         // takes what it is given, and may run on any thread.
-        Ok(unsafe {
+        let status = unsafe {
             self.session.0.encode_frame_with_output_handler(
                 &buffer,
                 to_time(frame.timestamp()),
@@ -373,7 +386,12 @@ impl Encoder {
                 null_mut(),
                 RcBlock::as_ptr(&self.done),
             )
-        })
+        };
+        if status != 0 {
+            // It did not take the frame.
+            self.pending.fetch_sub(1, Ordering::Relaxed);
+        }
+        Ok(status)
     }
 
     /// The frame upright and in its final size. `None` when iOS took the
@@ -428,15 +446,20 @@ impl Encoder {
         let mut status = self.encode(&picture.frame, picture.is_key)?;
         // iOS takes the encoder away while the app is in the background.
         if status == kVTInvalidSessionErr {
-            self.busy.clear();
+            self.finish_frames();
             // Until it is back in front there may be no other, so this frame
             // goes. The first that a new one takes becomes a key frame.
             let Ok(session) = start(&self.settings, &self.colors) else {
+                self.outlet.lose();
                 return Ok(());
             };
             self.session = session;
+            self.pending = Pending::default();
+            let codec = self.settings.codec;
+            self.done = done(codec, self.outlet.clone(), self.pending.clone());
             status = self.encode(&picture.frame, true)?;
             if status == kVTInvalidSessionErr {
+                self.outlet.lose();
                 return Ok(());
             }
         }
@@ -455,6 +478,10 @@ impl Encoder {
             self.busy.clear();
             // Without a time it waits for all.
             self.session.complete(NO_TIME);
+            // Those without an answer are gone, like the encoder that had them.
+            if self.pending.swap(0, Ordering::Relaxed) > 0 {
+                self.outlet.lose();
+            }
         }
     }
 }
@@ -486,9 +513,10 @@ fn start(settings: &Settings, colors: &Colors) -> Result<Session, DeviceError> {
 }
 
 /// Sends the packets from whatever thread VideoToolbox has them on.
-fn done(codec: VideoCodec, outlet: Outlet<Packet>) -> Done {
+fn done(codec: VideoCodec, outlet: Outlet<Packet>, pending: Pending) -> Done {
     RcBlock::new(move |status, _flags, sample: *mut CMSampleBuffer| {
-        // The next frame finds out too, and starts a new encoder.
+        // The frame stays without an answer, which counts as lost. The next one
+        // finds out too, and starts a new encoder.
         if status == kVTInvalidSessionErr {
             return;
         }
@@ -503,6 +531,7 @@ fn done(codec: VideoCodec, outlet: Outlet<Packet>) -> Done {
             Ok(None) => {}
             Err(error) => outlet.fail(error),
         }
+        pending.fetch_sub(1, Ordering::Relaxed);
     })
 }
 
