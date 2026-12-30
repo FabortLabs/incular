@@ -31,6 +31,8 @@ mod enumeration;
 mod handoff;
 mod properties;
 mod relocation;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod tab;
 mod text;
 pub use date::{
     RestorableDateTime, RestorableDateTimeN, RestorationDateOutOfRange, RestorationDateTime,
@@ -262,6 +264,9 @@ impl RestorationStore for FileRestorationStore {
 /// origin's `localStorage`, under a key derived from the application ID.
 /// `localStorage` replaces a value in one step, so a failed save (for
 /// example a full quota) leaves the previous snapshot in place.
+///
+/// All tabs of the origin share it. [`RestorationConfig::file_backed`] also
+/// keeps a snapshot for each tab.
 #[cfg(target_arch = "wasm32")]
 #[derive(Clone, Debug)]
 pub struct BrowserRestorationStore {
@@ -293,7 +298,7 @@ impl BrowserRestorationStore {
 
 #[cfg(target_arch = "wasm32")]
 fn storage_error(error: wasm_bindgen::JsValue) -> RestorationStoreError {
-    RestorationStoreError::new(format!("localStorage: {error:?}"))
+    RestorationStoreError::new(format!("browser storage: {error:?}"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -378,7 +383,9 @@ impl RestorationConfig {
 
     /// Uses the platform's default persistent store: a
     /// [`FileRestorationStore`] in the application data directory natively,
-    /// and a `BrowserRestorationStore` in browsers, which have no files.
+    /// and web storage in browsers, which have no files. There each tab
+    /// restores its own state when it reloads (`sessionStorage`), and a new
+    /// tab starts with the latest state of any tab (`BrowserRestorationStore`).
     pub fn file_backed(
         application_id: impl Into<String>,
         application_schema_version: u32,
@@ -387,7 +394,16 @@ impl RestorationConfig {
         #[cfg(not(target_arch = "wasm32"))]
         let store = Arc::new(FileRestorationStore::for_application(&application_id)?);
         #[cfg(target_arch = "wasm32")]
-        let store = Arc::new(BrowserRestorationStore::for_application(&application_id)?);
+        let store = {
+            let latest = BrowserRestorationStore::for_application(&application_id)?;
+            let own = tab::SessionStorage {
+                key: latest.key.clone(),
+            };
+            Arc::new(tab::TabRestorationStore::new(
+                Arc::new(own),
+                Arc::new(latest),
+            ))
+        };
         Ok(Self::new(application_id, application_schema_version, store))
     }
 
