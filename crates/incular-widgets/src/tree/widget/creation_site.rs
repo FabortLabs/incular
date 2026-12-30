@@ -48,39 +48,61 @@ impl std::fmt::Debug for CreationSite {
     }
 }
 
+/// The path up to Incular's own crates, which are published and checked out
+/// side by side. None when this crate is built on its own, as `cargo package`
+/// does: its paths are then relative to itself.
+#[cfg(any(debug_assertions, feature = "devtools"))]
+const fn crates_directory(own_file: &'static str) -> Option<&'static str> {
+    const OWN: &[u8] = b"incular-widgets";
+    let path = own_file.as_bytes();
+    // The last match: a checkout can have the same name.
+    let mut start = path.len();
+    while start > 0 {
+        start -= 1;
+        let mut matched = 0;
+        while matched < OWN.len()
+            && start + matched < path.len()
+            && path[start + matched] == OWN[matched]
+        {
+            matched += 1;
+        }
+        if matched == OWN.len() {
+            return Some(own_file.split_at(start).0);
+        }
+    }
+    None
+}
+
 /// Whether `file` is no application's: the standard library's, or that of
-/// one of Incular's own crates. Those are published
-/// and checked out side by side, so each has the path of this file up to the
-/// crate's name.
+/// one of Incular's own crates.
 #[cfg(any(debug_assertions, feature = "devtools"))]
 fn is_framework_file(file: &str) -> bool {
-    const SIBLINGS: &str = {
-        let path = file!();
-        let own = "incular-widgets";
-        let mut start = path.len() - own.len();
-        loop {
-            let (head, tail) = path.as_bytes().split_at(start);
-            let (name, _) = tail.split_at(own.len());
-            if matches!(name, b"incular-widgets") {
-                break match std::str::from_utf8(head) {
-                    Ok(head) => head,
-                    Err(_) => unreachable!(),
-                };
-            }
-            start -= 1;
-        }
-    };
+    const CRATES: Option<&str> = crates_directory(file!());
     // `.map(Into::into)` calls through a function pointer, whose caller is
-    // the standard library.
-    if file.starts_with("/rustc/") || file.contains("/rustlib/src/rust/library/") {
+    // the standard library. Its sources are local with `rust-src`, and
+    // Windows then mixes both separators.
+    let is_std = |file: &str| {
+        file.starts_with("/rustc/")
+            || file
+                .split_once("rustlib")
+                .is_some_and(|(_, rest)| rest.replace('\\', "/").starts_with("/src/rust/library/"))
+    };
+    if is_std(file) {
         return true;
     }
-    let Some(rest) = file.strip_prefix(SIBLINGS) else {
+    let Some(crates) = CRATES else {
+        return file.starts_with("src");
+    };
+    let Some(rest) = file.strip_prefix(crates) else {
         return false;
     };
     let mut parts = rest.split(['/', '\\']);
     parts.next().is_some_and(|name| name.starts_with("incular")) && parts.next() == Some("src")
 }
+
+// Release builds pay nothing for it.
+#[cfg(not(debug_assertions))]
+const _: () = assert!(size_of::<CreationSite>() == 0);
 
 impl Widget {
     /// Uses the line of the widget's own constructor, which is closer to the

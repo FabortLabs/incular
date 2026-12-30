@@ -1879,9 +1879,11 @@ impl DesktopHost {
                 let message = error.to_string();
                 self.application.fail_simulation_frame(id, message.clone());
                 // The frame is tried again and fails the same way until the
-                // application changes, so say so once.
+                // application changes, so say so once. The first line names
+                // the problem; the limits below it change with the window.
+                let summary = message.lines().next().unwrap_or_default().to_owned();
                 let repeated = self.windows.get_mut(&native_id).is_some_and(|state| {
-                    state.last_frame_error.replace(message.clone()).as_ref() == Some(&message)
+                    state.last_frame_error.replace(summary.clone()) == Some(summary)
                 });
                 if !repeated {
                     incular_core::console_error!("Incular runtime error: {message}");

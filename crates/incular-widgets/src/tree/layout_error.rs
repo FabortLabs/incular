@@ -42,7 +42,7 @@ impl fmt::Display for WidgetSite {
 ///   unlimited by: Column at src/main.rs:10:5
 ///   fix: wrap the ListView in Expanded to fill the rest of the Column
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub struct LayoutError {
     pub render: RenderObjectId,
@@ -67,6 +67,13 @@ impl Eq for LayoutError {}
 struct LimitSearch {
     axis: Axis,
     child: RenderObjectId,
+}
+
+/// `unwrap()` on a layout shows this: the explanation, not the fields.
+impl fmt::Debug for LayoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
 }
 
 impl fmt::Display for LayoutError {
@@ -149,6 +156,11 @@ impl WidgetTree {
             // Components are builders. Only one written by hand has a name
             // the application would recognize.
             let is_builder = matches!(element.widget.kind(), WidgetKind::LayoutBuilder { .. });
+            let is_wrapper = is_builder
+                || matches!(
+                    element.widget.kind(),
+                    WidgetKind::NotificationListener { .. }
+                );
             let reads_limits = matches!(
                 element.widget.kind(),
                 WidgetKind::LayoutBuilder {
@@ -163,8 +175,9 @@ impl WidgetTree {
             };
             // PageView and GridView are builders around the viewport they
             // configure: both are the one widget the application wrote.
-            if is_builder
+            if is_wrapper
                 && name != "Builder"
+                && name != "NotificationListener"
                 && name != "LayoutBuilder"
                 && names.first() == Some(&name)
             {
@@ -326,14 +339,14 @@ impl WidgetTree {
             }
             TreeError::InvalidWidgetConfiguration { widget, reason } => (
                 reason.clone(),
-                // These three need a limit; the others only happen to be
-                // laid out without one.
-                matches!(
-                    *widget,
-                    "AspectRatio" | "OverflowBar" | "TwoDimensionalViewport"
-                )
-                .then(|| unlimited_axis(constraints))
-                .flatten(),
+                match *widget {
+                    "OverflowBar" => Some(Axis::Horizontal),
+                    // One limit is enough for the first; the second needs
+                    // both and is told about them one at a time.
+                    "AspectRatio" | "TwoDimensionalViewport" => unlimited_axis(constraints),
+                    // The others only happen to be laid out without a limit.
+                    _ => None,
+                },
             ),
             other => (other.to_string(), None),
         };
@@ -370,6 +383,22 @@ impl WidgetTree {
         }
     }
 
+    /// The flex of an `Expanded`, `Flexible` or `Spacer`, also when a
+    /// component returns it. None for any other child.
+    fn flex_factor(&self, child: RenderObjectId) -> Option<u32> {
+        let mut current = child;
+        loop {
+            let node = self.renders.get(current.0)?;
+            match node.object.kind() {
+                RenderKind::Flexible { flex, .. } => return Some(*flex),
+                RenderKind::LayoutBuilder | RenderKind::AnimationTicker { .. } => {
+                    current = *node.children.first()?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
     fn size_fix(&self, render: RenderObjectId, axis: Axis) -> String {
         let extent = extent_name(axis);
         let name = self.widget_name(render);
@@ -388,14 +417,17 @@ impl WidgetTree {
         let kind = |id: RenderObjectId| self.renders.get(id.0).map(|node| node.object.kind());
         let name = self.widget_name(failed);
         let extent = extent_name(axis);
-        let shrinks = name != "PageView"
+        let shrinks = matches!(name, "ListView" | "GridView" | "CustomScrollView")
             && matches!(kind(failed), Some(RenderKind::SliverViewport { config })
                 if config.axis == axis && !config.shrink_wrap);
         match kind(source) {
             Some(RenderKind::Flex { .. }) => {
+                let is_flexible = self.flex_factor(child).is_some();
                 let child = self.child_name(source, child);
                 let source = self.widget_name(source);
-                let mut fix = if child.strip_prefix("the ") == Some(source) {
+                let mut fix = if is_flexible {
+                    format!("give {child} a flex above 0 to fill the rest of the {source}")
+                } else if child.strip_prefix("the ") == Some(source) {
                     format!("wrap the inner {source} in Expanded to fill the rest of the outer one")
                 } else {
                     format!("wrap {child} in Expanded to fill the rest of the {source}")
@@ -447,20 +479,26 @@ impl WidgetTree {
             .children
             .iter()
             .enumerate()
+            .filter(|&(_, &child)| self.flex_factor(child).unwrap_or(0) == 0)
             .filter_map(|(index, &child)| {
                 let node = self.renders.get(child.0)?;
-                let flexible = matches!(
-                    node.object.kind(),
-                    RenderKind::Flexible { flex, .. } if *flex > 0
-                );
-                (!flexible).then(|| (index, child, axis.main_extent(node.size)))
+                Some((index, child, axis.main_extent(node.size)))
             })
             .max_by(|left, right| left.2.total_cmp(&right.2));
-        let alternative = if axis.is_horizontal() {
-            "replace the Row with Wrap to continue on a new line".to_owned()
+        let mut alternative = if axis.is_horizontal() {
+            format!("replace the {name} with Wrap to continue on a new line")
         } else {
             format!("put the {name} in a SingleChildScrollView")
         };
+        // Neither lays out a child that fills the space that is left.
+        let fills = node
+            .children
+            .iter()
+            .any(|&child| self.flex_factor(child).is_some_and(|flex| flex > 0));
+        if fills {
+            alternative =
+                format!("remove every Expanded, Flexible and Spacer in it and {alternative}");
+        }
         let Some((index, child, size)) = largest.filter(|(_, _, size)| *size > 0.) else {
             let _ = write!(text, "\n  fix: reduce the spacing, or {alternative}");
             return text;
@@ -476,10 +514,12 @@ impl WidgetTree {
         } else {
             "so it takes only the space that is left"
         };
-        let _ = write!(
-            text,
-            "\n  fix: wrap children[{index}] in Expanded {reason}, or {alternative}"
-        );
+        let fix = if self.flex_factor(child).is_some() {
+            format!("give children[{index}] a flex above 0")
+        } else {
+            format!("wrap children[{index}] in Expanded")
+        };
+        let _ = write!(text, "\n  fix: {fix} {reason}, or {alternative}");
         text
     }
 

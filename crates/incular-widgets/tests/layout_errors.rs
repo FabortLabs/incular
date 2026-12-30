@@ -1,14 +1,17 @@
 //! Layout errors name the widget, its line, what it received and the fix.
+//! Release builds neither run most of these checks nor record lines.
+#![cfg(debug_assertions)]
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use incular_config::{Constraints, TextDirection};
+use incular_config::{Constraints, MainAxisAlignment, TextDirection};
 use incular_core::{FlutterError, Size};
 use incular_widgets::internal::{TreeError, WidgetTree};
 use incular_widgets::{
-    Builder, Center, Column, Directionality, Expanded, GridView, LayoutError, ListBody, ListView,
-    PageView, Row, SingleChildScrollView, SizedBox, Spacer, Stack, Text, UnconstrainedBox, Widget,
+    Builder, Center, Column, Directionality, Expanded, Flexible, GridView, LayoutError, ListBody,
+    ListView, NestedScrollView, OverflowBar, PageView, Row, SingleChildScrollView, SizedBox,
+    Sliver, SliverToBoxAdapter, Spacer, Stack, Text, UnconstrainedBox, Widget, Wrap,
 };
 
 fn layout(widget: impl Into<Widget>) -> Result<(), TreeError> {
@@ -75,16 +78,14 @@ fn a_list_in_a_column_says_where_it_is_and_what_to_wrap() {
         "  fix: wrap the ListView in Expanded to fill the rest of the Column, or set \
          shrink_wrap(true) on the ListView if it is short"
     );
-    if cfg!(debug_assertions) {
-        assert!(
-            lines[0].starts_with(&format!("ListView{}", at(line))),
-            "{text}"
-        );
-        assert!(
-            lines[2].starts_with(&format!("  unlimited by: Column{}", at(line))),
-            "{text}"
-        );
-    }
+    assert!(
+        lines[0].starts_with(&format!("ListView{}", at(line))),
+        "{text}"
+    );
+    assert!(
+        lines[2].starts_with(&format!("  unlimited by: Column{}", at(line))),
+        "{text}"
+    );
 }
 
 #[test]
@@ -109,22 +110,12 @@ fn a_scroll_view_in_a_scroll_view_is_told_to_scroll_once() {
     let error = layout_error(SingleChildScrollView::new(Column::new([ListView::new([
         Text::new("row"),
     ])])));
-    assert_eq!(
-        error.unlimited_by.unwrap().name,
-        if cfg!(debug_assertions) {
-            "SingleChildScrollView"
-        } else {
-            "ScrollView"
-        }
-    );
+    assert_eq!(error.unlimited_by.unwrap().name, "SingleChildScrollView");
     assert!(error.fix.unwrap().contains("one CustomScrollView"));
 }
 
 #[test]
 fn every_scroll_view_has_the_name_it_was_written_with() {
-    if !cfg!(debug_assertions) {
-        return;
-    }
     let line = line!() + 1;
     let grid = layout_error(Column::new([GridView::count(2, [Text::new("cell")])]));
     let text = grid.widget.to_string();
@@ -201,14 +192,11 @@ fn a_list_body_explains_both_of_its_axes() {
 
 #[test]
 fn a_widget_is_reported_at_its_own_constructor() {
-    if !cfg!(debug_assertions) {
-        return;
-    }
     let line = line!() + 2;
     let error = layout_error(Center::new(SingleChildScrollView::new(
         Column::new([Spacer::new()])
             .spacing(4.)
-            .main_axis_alignment(incular_config::MainAxisAlignment::End),
+            .main_axis_alignment(MainAxisAlignment::End),
     )));
     let source = error.widget.source.expect("debug builds record the line");
     assert_eq!((source.file(), source.line()), (file!(), line));
@@ -218,9 +206,6 @@ fn a_widget_is_reported_at_its_own_constructor() {
 /// no line of its own is placed by the closest widget that has.
 #[test]
 fn widgets_without_a_line_are_placed_by_the_widget_around_them() {
-    if !cfg!(debug_assertions) {
-        return;
-    }
     let children = vec![Widget::from(Text::new("plain"))];
     let error = layout_error(Row::builder().children([ListView::new(children)]).build());
     let site = error.widget;
@@ -230,7 +215,6 @@ fn widgets_without_a_line_are_placed_by_the_widget_around_them() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
 fn an_overflow_names_the_limit_and_the_largest_child() {
     let line = line!() + 1;
     let row = Row::new([SizedBox::square(30.), SizedBox::square(110.)]);
@@ -254,7 +238,6 @@ fn an_overflow_names_the_limit_and_the_largest_child() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
 fn overflow_advice_fits_the_content() {
     let text = overflow(Row::new([Text::new("long ".repeat(60))]));
     assert!(text.contains("in Expanded so its text wraps"), "{text}");
@@ -274,6 +257,78 @@ fn overflow_advice_fits_the_content() {
     assert!(text.starts_with("UnconstrainedBox at "), "{text}");
 }
 
+/// Following the advice has to work: an `Expanded` fails in a scroll view and
+/// in a `Wrap`, where before only stripes were drawn.
+#[test]
+fn overflow_advice_accounts_for_children_that_fill() {
+    let children = |fills: bool| {
+        let middle: Widget = if fills {
+            Builder::new(|_| Expanded::new(SizedBox::square(1.)).into()).into()
+        } else {
+            SizedBox::square(1.).into()
+        };
+        [
+            SizedBox::square(200.).into(),
+            middle,
+            SizedBox::square(250.).into(),
+        ]
+    };
+    let text = overflow(Column::new(children(true)));
+    assert!(
+        text.ends_with(
+            "fix: wrap children[2] in Expanded so it takes only the space that is left, or \
+             remove every Expanded, Flexible and Spacer in it and put the Column in a \
+             SingleChildScrollView"
+        ),
+        "{text}"
+    );
+    layout(SingleChildScrollView::new(Column::new(children(true)))).unwrap_err();
+    layout(SingleChildScrollView::new(Column::new(children(false)))).unwrap();
+    layout(Row::new(children(true))).unwrap();
+    layout_error(Wrap::new(children(true)));
+
+    // A second Expanded around a Flexible would fail too.
+    let text = overflow(Row::new([Flexible::new(SizedBox::square(500.)).flex(0)]));
+    assert!(text.contains("give children[0] a flex above 0"), "{text}");
+}
+
+#[test]
+fn an_overflow_bar_is_told_about_its_width() {
+    let error = layout_error(SingleChildScrollView::new(Row::new([OverflowBar::new([
+        Text::new("OK"),
+    ])
+    .alignment(MainAxisAlignment::End)])));
+    assert_eq!(error.unlimited_by.unwrap().name, "Row");
+    assert_eq!(
+        error.fix.unwrap(),
+        "wrap the OverflowBar in Expanded to fill the rest of the Row"
+    );
+}
+
+#[test]
+fn a_nested_scroll_view_keeps_its_name_and_cannot_shrink() {
+    let slivers = || vec![Box::new(SliverToBoxAdapter::new(SizedBox::shrink())) as Box<dyn Sliver>];
+    let fixed = NestedScrollView::new(slivers(), SizedBox::shrink());
+    let built = NestedScrollView::new(slivers(), SizedBox::shrink())
+        .header_sliver_builder(move |_, _| slivers());
+    for view in [fixed, built] {
+        let error = layout_error(Column::new([view]));
+        assert_eq!(error.widget.name, "NestedScrollView");
+        assert!(error.widget.within.is_empty(), "{error}");
+        assert_eq!(
+            error.fix.unwrap(),
+            "wrap the NestedScrollView in Expanded to fill the rest of the Column"
+        );
+    }
+}
+
+/// `unwrap()` and the simulation's failure show the `Debug` text.
+#[test]
+fn debug_output_is_the_explanation() {
+    let error = layout_error(Column::new([ListView::new([Text::new("row")])]));
+    assert_eq!(format!("{error:?}"), error.to_string());
+}
+
 /// The line is a detail of a widget, not a reason to build it again.
 #[test]
 fn where_a_widget_was_written_does_not_change_it() {
@@ -281,9 +336,6 @@ fn where_a_widget_was_written_does_not_change_it() {
     let b = Column::new([Text::new("same")]);
     assert_eq!(a, b);
     assert_eq!(Widget::from(a), Widget::from(b));
-    if !cfg!(debug_assertions) {
-        assert_eq!(size_of::<incular_widgets::CreationSite>(), 0);
-    }
 }
 
 #[test]
@@ -295,10 +347,7 @@ fn an_error_outside_layout_is_not_wrapped() {
     let other = TreeError::WindowUnknown;
     assert_eq!(other.cause(), &TreeError::WindowUnknown);
     assert!(
-        layout(
-            Column::new([Text::new("fits")])
-                .main_axis_alignment(incular_config::MainAxisAlignment::Start)
-        )
-        .is_ok()
+        layout(Column::new([Text::new("fits")]).main_axis_alignment(MainAxisAlignment::Start))
+            .is_ok()
     );
 }

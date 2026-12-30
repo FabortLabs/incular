@@ -50,9 +50,10 @@ Row at src/main.rs:33:7 overflowed by 128 pixels on the right.
 
 ## Release builds
 
-Source lines are recorded in debug builds only, so they cost a release build
-nothing. A layout error there names the widget and the widgets around it, without
-a line. Overflow is not reported.
+Source lines and most of these checks exist in debug builds only, so they cost a
+release build nothing. A release build gives such content a fallback size and
+says nothing, and does not report overflow. The few errors it still has, such as
+an `AspectRatio` without any limit, name the widget without a line.
 
 Related: [`ErrorWidget`](/docs/api/layout-widgets/error-widget),
 [`ConstrainedBox`](/docs/api/layout-widgets/constrained-box).

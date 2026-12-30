@@ -1109,6 +1109,7 @@ impl From<CustomScrollView> for Widget {
 }
 
 impl CustomScrollView {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn into_viewport(mut self, ambient_horizontal_axis: bool) -> Widget {
         let implicit = self.controller.is_none() && self.page_storage_key.is_none();
         let always_scrollable = ambient_horizontal_axis
@@ -1521,7 +1522,8 @@ impl From<NestedScrollView> for Widget {
                 value.clip_behavior,
                 value.physics,
                 value.restoration_id,
-            );
+            )
+            .written_as("NestedScrollView", crate::CreationSite::here());
         };
         let revision = Rc::new(std::cell::Cell::<u64>::new(0));
         let inner_scrolled = Rc::new(std::cell::Cell::new(false));
@@ -1540,7 +1542,7 @@ impl From<NestedScrollView> for Widget {
                 )
             }
         });
-        NotificationListener::new(dynamic_viewport)
+        let widget: Widget = NotificationListener::new(dynamic_viewport)
             .on_notification(move |_| {
                 let next = coordinator.inner().is_some_and(|inner| {
                     inner.has_clients() && inner.offset() > inner.min_offset()
@@ -1555,7 +1557,8 @@ impl From<NestedScrollView> for Widget {
                 }
                 false
             })
-            .into()
+            .into();
+        widget.written_as("NestedScrollView", crate::CreationSite::here())
     }
 }
 
@@ -1576,7 +1579,9 @@ fn build_nested_viewport(
     if let Some(physics) = physics {
         viewport = viewport.physics(physics);
     }
-    Widget::from(viewport).with_sliver_restoration_id(restoration_id)
+    Widget::from(viewport)
+        .with_sliver_restoration_id(restoration_id)
+        .written_as("NestedScrollView", crate::CreationSite::default())
 }
 
 /// A viewport bounding visible slivers.
@@ -1783,6 +1788,7 @@ impl From<Viewport> for Widget {
         }
         view.into_viewport(false)
             .with_sliver_cross_axis_direction(value.cross_axis_direction)
+            .written_as("Viewport", crate::CreationSite::here())
     }
 }
 
@@ -1913,6 +1919,7 @@ impl From<ShrinkWrappingViewport> for Widget {
             crate::gestures::HitTestBehavior::DeferToChild,
             Rc::new(SequenceViewportDelegate::new(render_slivers)),
         )
+        .written_as("ShrinkWrappingViewport", crate::CreationSite::here())
         .with_sliver_cross_axis_direction(value.cross_axis_direction)
     }
 }
