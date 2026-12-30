@@ -396,17 +396,19 @@ impl Drop for SeparateFrames {
         else {
             return;
         };
-        let callbacks = std::mem::take(&mut separate.frame_callbacks);
+        // A ticker of the app may have started meanwhile. The rest is dropped
+        // after the borrow, since dropping a callback can call the scheduler.
+        let (tickers, _rest): (TransientBatch, TransientBatch) =
+            std::mem::take(&mut separate.frame_callbacks)
+                .into_iter()
+                .partition(|(_, callback)| {
+                    matches!(callback, Transient::Ticker(ticker) if ticker.strong_count() > 0)
+                });
         let _ = SCHEDULER.try_with(|scheduler| {
             let mut scheduler = scheduler.borrow_mut();
             scheduler.next_callback = separate.next_callback;
-            // A ticker of the app may have started meanwhile.
-            for (id, callback) in callbacks {
-                if matches!(&callback, Transient::Ticker(ticker) if ticker.strong_count() > 0) {
-                    scheduler.frame_callbacks.push_back((id, callback));
-                    scheduler.queued_ticker_count += 1;
-                }
-            }
+            scheduler.queued_ticker_count += tickers.len();
+            scheduler.frame_callbacks.extend(tickers);
         });
     }
 }

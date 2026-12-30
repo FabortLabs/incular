@@ -231,3 +231,26 @@ fn a_document_runs_no_frame_of_the_app() {
     scheduler::end_frame(now);
     assert_eq!((called.get(), ticks.get()), (1, 1));
 }
+
+/// A callback for every frame is still waiting after the document's last one.
+/// It is dropped then, and what it holds may use the scheduler.
+#[test]
+fn callbacks_left_behind_may_stop_their_animations() {
+    use incular_animation::{Ticker, scheduler};
+    fn every_frame(held: (Ticker, Rc<()>)) {
+        scheduler::schedule_frame_callback(move |_| {
+            assert!(held.0.is_active());
+            every_frame(held);
+        });
+    }
+    let alive = Rc::new(());
+    let held = alive.clone();
+    widget(Builder::new(move |_| {
+        let ticker = Ticker::new(|_| {});
+        drop(ticker.start());
+        every_frame((ticker, held.clone()));
+        block(10.)
+    }));
+    assert_eq!(Rc::strong_count(&alive), 1, "nothing is left");
+    assert_eq!(scheduler::transient_callback_count(), 0);
+}
