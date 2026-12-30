@@ -1,14 +1,14 @@
 use super::{
     SortDirection, SortKey,
     column::GridColumn,
-    controller::{CellIndex, DataGridController, Edit, HEADER},
+    controller::{CellIndex, DataGridController, Edit, Grid, HEADER},
     input,
     model::Model,
     style::{DataGridStyle, mix},
 };
 use crate::{ControlIcon, EDITOR_SELECTION_COLOR};
 use incular_core::Color;
-use incular_semantics::SemanticRole;
+use incular_semantics::{SemanticRole, SemanticSortDirection, SemanticTableInfo};
 use incular_widgets::{
     Align, Border, BorderSide, BoxDecoration, Builder, DecoratedBox, EditableText, Expanded, Focus,
     GestureDetector, HitTestBehavior, MouseCursor, MouseRegion, Padding, Positioned, Row,
@@ -103,9 +103,10 @@ impl<T: 'static> CellFactory<T> {
             .container(true)
             // The label already says what a line of text would.
             .exclude_semantics(!is_custom)
-            // No row or column node relates a cell to its header, so each
-            // cell names its column.
+            // Not every platform relates a cell to its header, so each cell
+            // names its column.
             .label(format!("{}: {text}", column.title))
+            .table(SemanticTableInfo::cell(cell.row + 1, cell.column))
             .selected(status.selected)
             .focusable(true)
             .focused(status.focused)
@@ -160,11 +161,12 @@ impl<T: 'static> CellFactory<T> {
             .context_menu_builder_rc(Some(
                 crate::text_context_menu::default_text_context_menu_builder(),
             ));
-        let submitted = self.controller.clone();
+        let (submitted, editing) = (self.controller.clone(), edit.focus.clone());
         // Phones have no Enter key event, only the action of their keyboard.
         let editor = editor.on_submit(move |_| {
-            if submitted.current_edit() == Some(cell) {
-                let _ = submitted.commit_edit();
+            // That action also takes focus away. Refused text needs it back.
+            if submitted.current_edit() == Some(cell) && !submitted.commit_edit() {
+                editing.request_focus();
             }
         });
         let field = Focus::new(editor)
@@ -214,14 +216,29 @@ impl<T: 'static> CellFactory<T> {
             style.header_background,
             status.active.then_some(style.focus),
         );
-        let sortable = column.is_sortable();
+        let sortable = self.model.is_sortable(index);
         let controller = self.controller.clone();
         let mut semantics = Semantics::new(framed)
             .role(SemanticRole::ColumnHeader)
             .container(true)
             .exclude_semantics(true)
             .label(&*column.title)
-            .focused(status.focused);
+            .focusable(true)
+            .focused(status.focused)
+            .on_focus({
+                let controller = self.controller.clone();
+                move || {
+                    controller.set_header(Some(index));
+                    controller.focus_node().request_focus();
+                }
+            })
+            .table(SemanticTableInfo {
+                sort: direction.map(|direction| match direction {
+                    SortDirection::Ascending => SemanticSortDirection::Ascending,
+                    SortDirection::Descending => SemanticSortDirection::Descending,
+                }),
+                ..SemanticTableInfo::cell(0, index)
+            });
         if let Some(direction) = direction {
             let [ascending, descending] = &self.sort_labels;
             semantics = semantics.value(match direction {

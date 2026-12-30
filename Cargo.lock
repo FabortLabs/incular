@@ -2417,9 +2417,12 @@ version = "0.1.6"
 dependencies = [
  "bitflags 2.13.1",
  "criterion",
+ "incular-animation",
  "incular-config",
  "incular-core",
+ "incular-platform",
  "incular-rendering",
+ "incular-runtime",
  "incular-scroll",
  "incular-semantics",
  "incular-text",

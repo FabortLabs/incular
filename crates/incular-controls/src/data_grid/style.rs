@@ -16,7 +16,7 @@ pub struct DataGridStyle {
     pub header_background: Color,
     pub grid_line: Color,
     pub selection: Color,
-    /// The ring around the active cell, and the resize handle under a drag.
+    /// The ring around the active cell.
     pub focus: Color,
     pub error: Color,
     pub text: TextStyle,

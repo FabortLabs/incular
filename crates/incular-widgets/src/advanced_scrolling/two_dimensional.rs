@@ -1253,8 +1253,8 @@ impl<T> TwoDimensionalViewport<T> {
             return Err(TwoDimensionalConfigError::InvalidEstimate);
         }
         Ok(Self {
-            rows: MeasuredExtentIndex::new(delegate.row_count(), row_estimate),
-            columns: MeasuredExtentIndex::new(delegate.column_count(), column_estimate),
+            rows: MeasuredExtentIndex::new_sparse(delegate.row_count(), row_estimate),
+            columns: MeasuredExtentIndex::new_sparse(delegate.column_count(), column_estimate),
             delegate,
             horizontal_controller,
             vertical_controller,
@@ -2102,10 +2102,13 @@ impl<T> TwoDimensionalViewportConfig<T> {
 }
 
 impl<T: Clone> TwoDimensionalViewportConfig<T> {
-    /// Fresh row and column indexes with the explicit extents in place.
+    /// Fresh row and column indexes with the explicit extents in place. They
+    /// hold only the tracks that differ from the estimate, so that the number
+    /// of rows costs nothing.
     fn extent_indexes(&self) -> (MeasuredExtentIndex, MeasuredExtentIndex) {
-        let rows = MeasuredExtentIndex::new(self.delegate.row_count(), self.row_estimate);
-        let columns = MeasuredExtentIndex::new(self.delegate.column_count(), self.column_estimate);
+        let rows = MeasuredExtentIndex::new_sparse(self.delegate.row_count(), self.row_estimate);
+        let columns =
+            MeasuredExtentIndex::new_sparse(self.delegate.column_count(), self.column_estimate);
         self.tracks[0].apply(&Tracks::default(), &columns);
         self.tracks[1].apply(&Tracks::default(), &rows);
         (rows, columns)

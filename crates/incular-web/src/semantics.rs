@@ -635,7 +635,12 @@ fn apply_node(
         "aria-selected",
         state
             .declared_selected()
-            .filter(|_| matches!(semantic.role, Role::Tab | Role::ListItem))
+            .filter(|_| {
+                matches!(
+                    semantic.role,
+                    Role::Tab | Role::ListItem | Role::Cell | Role::ColumnHeader
+                )
+            })
             .map(|selected| if selected { "true" } else { "false" }),
     );
     set_flag(
@@ -699,6 +704,25 @@ fn apply_node(
         &element,
         "aria-setsize",
         state.set_size.map(|size| size.to_string()).as_deref(),
+    );
+    let table = state.table.as_deref().copied().unwrap_or_default();
+    let place = |index: Option<usize>| index.map(|index| (index + 1).to_string());
+    let count = |count: Option<usize>| count.map(|count| count.to_string());
+    for (attribute, value) in [
+        ("aria-rowcount", count(table.rows)),
+        ("aria-colcount", count(table.columns)),
+        ("aria-rowindex", place(table.row)),
+        ("aria-colindex", place(table.column)),
+    ] {
+        set_or_remove(&element, attribute, value.as_deref());
+    }
+    set_or_remove(
+        &element,
+        "aria-sort",
+        table.sort.map(|sort| match sort {
+            incular_semantics::SemanticSortDirection::Ascending => "ascending",
+            incular_semantics::SemanticSortDirection::Descending => "descending",
+        }),
     );
     set_or_remove(&element, "tabindex", interactive.then_some("-1"));
     if state.traversal_links.is_some() {

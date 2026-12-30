@@ -2,10 +2,13 @@ use incular_core::{Offset, Size};
 use incular_widgets::RawScrollbarStyle;
 use std::rc::Rc;
 
+/// The least width beside the frozen columns.
+const LEAST_ROOM: f32 = 96.0;
+
 /// What a point of the grid lies on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
-    Header,
+    Header { column: usize },
     Cell { row: usize, column: usize },
 }
 
@@ -45,10 +48,18 @@ impl Geometry {
                 edge += width;
                 edge
             }))
-            .collect();
+            .collect::<Rc<[f32]>>();
+        // Frozen columns never scroll, so they must leave room for the others.
+        let frozen = (0..=frozen.min(widths.len()))
+            .rev()
+            .find(|count| {
+                let room = viewport.width - edges[*count];
+                room >= LEAST_ROOM || *count == widths.len() && room >= 0.0
+            })
+            .unwrap_or(0);
         Self {
             viewport,
-            frozen: frozen.min(widths.len()),
+            frozen,
             widths,
             edges,
             header_height,
@@ -83,7 +94,7 @@ impl Geometry {
             return None;
         }
         if point.y < self.header_height {
-            return Some(Hit::Header);
+            return Some(Hit::Header { column });
         }
         let row = self.row_at(point.y, scroll.y);
         (row < self.rows).then_some(Hit::Cell { row, column })
@@ -125,11 +136,9 @@ impl Geometry {
     /// frozen columns, moving as little as possible.
     pub(super) fn reveal(&self, row: Option<usize>, column: usize, scroll: Offset) -> Offset {
         let nearest = |current: f64, start: f64, extent: f64, room: f64| {
-            if start < current || extent > room {
-                start
-            } else {
-                current.max(start + extent - room)
-            }
+            // A cell with more than the room is in place while it fills it.
+            let end = start + extent - room;
+            current.clamp(start.min(end), start.max(end))
         };
         let y = row.map_or(scroll.y, |row| {
             let height = f64::from(self.row_height);

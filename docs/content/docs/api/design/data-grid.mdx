@@ -88,7 +88,7 @@ fn main() {
         let edited = stock.clone();
         let column = GridColumn::new("In stock", |count: &u32| *count)
             .number()
-            .on_edit(move |index, text| {
+            .on_edit(move |index, _, text| {
                 let count = text.parse().map_err(|_| "Enter a number".to_owned())?;
                 edited.update(|stock| Rc::make_mut(stock)[index] = count);
                 Ok(())
