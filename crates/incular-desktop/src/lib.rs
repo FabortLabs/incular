@@ -154,6 +154,8 @@ enum RuntimeWakeEvent {
     Runtime,
     #[cfg(feature = "devtools")]
     DevTools,
+    #[cfg(not(target_arch = "wasm32"))]
+    UiWork(incular_platform::device::UiWork),
     #[cfg(feature = "hot-reload")]
     HotPatch(incular_runtime::HotPatch),
     Accessibility(AccessKitEvent),
@@ -403,7 +405,20 @@ pub fn run_application_with_services(
         .start_system_environment_watch(&|| application.tokio_handle(), environment_wake);
     #[cfg(target_arch = "wasm32")]
     platform_services.start_system_environment_watch(environment_wake);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // Work for an event loop that has ended is dropped, which its callers
+        // see as a stopped application.
+        let work_proxy = proxy.clone();
+        incular_platform::device::install_ui_thread(move |work| {
+            let _ = work_proxy.send_event(RuntimeWakeEvent::UiWork(work));
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    incular_platform::device::install_ui_thread(|work| work());
+    application.install_background_work();
     platform_services.install_media_player(application.dispatcher());
+    platform_services.install_permissions();
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
         let _ = activation_proxy.send_event(RuntimeWakeEvent::ApplicationActivation(activation));
@@ -3055,6 +3070,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
     fn user_event(&mut self, target: &ActiveEventLoop, event: RuntimeWakeEvent) {
         match event {
             RuntimeWakeEvent::Runtime => self.application.process_runtime_work(),
+            #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::UiWork(work) => work(),
             #[cfg(not(target_arch = "wasm32"))]
             RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]

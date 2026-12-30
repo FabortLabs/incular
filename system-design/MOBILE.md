@@ -526,23 +526,25 @@ native side:
 ### 11.1 Calling platform APIs from Rust
 
 Incular does not need Flutter's message channels: Rust can call the platform
-directly. The engine exposes, per platform, the handles a plugin needs:
+directly. Each shell has a `native` module with the handles a plugin needs:
 
 ```rust
-// incular-android
-pub struct AndroidContext { /* JavaVM, Activity/Context global refs, main-thread looper */ }
-impl AndroidContext {
-    pub fn with_env<R>(&self, f: impl FnOnce(&mut jni::JNIEnv, &JObject /* activity */) -> R) -> R;
-    pub fn activity_result_launcher(&self) -> ActivityResults; // startActivityForResult / permission results
-}
+// incular_android::native, with the `jni` crate it is built on
+pub fn with_env<T>(work: impl FnOnce(&mut Env) -> jni::errors::Result<T>) -> Result<T, DeviceError>;
+pub fn on_activity<T>(work: impl FnOnce(&mut Env, &JObject) -> ..) -> DeviceFuture<T>;
+pub fn start_activity_for_result(make_intent: ..) -> DeviceFuture<ActivityResult>;
+pub fn intents() -> DeviceEvents<Intent>;
 
-// incular-ios
-pub struct IosContext { /* MainThreadMarker, UIWindowScene, root UIViewController */ }
+// incular_ios::native
+pub fn view_controller(main_thread: MainThreadMarker) -> Option<Retained<UIViewController>>;
 ```
 
-These are backend-class APIs (ARCHITECTURE.md API classes) reached through
-`incular::android` / `incular::ios`, cfg-gated, and only valid on the main
-thread (`MainThreadMarker` on iOS makes that a type error).
+`with_env` works on any thread and attaches it. Activities and controllers
+belong to the main thread: `on_activity` goes there itself, and
+`MainThreadMarker` makes a mistake on iOS a type error. Code that needs no
+activity can go there with `incular_platform::device::on_ui_thread`, on every
+platform. Apps reach the modules as `incular::android::native` and
+`incular::ios::native`.
 
 ### 11.2 Plugin crates
 
@@ -591,10 +593,9 @@ iOS). Kotlin classes called from native code need ProGuard keep rules; the
 plugin ships them in `consumer-rules.pro`, and the CLI fails the build if a
 plugin with Android sources has none.
 
-Plugin crates that need asynchronous platform results (permission dialogs,
-pickers, activity results) use the existing `NativeRequestId` /
-`NativeOperationCompletion` pattern, so results are typed and stale results
-for a closed view are dropped.
+Plugin crates return a `DeviceFuture` for one platform result (a picker, an
+activity result) and `DeviceEvents` for many, both from
+`incular_platform::device`.
 
 > Status: `cargo incular` reads `sources` (a list of Kotlin and Java
 > directories) and `dependencies` of `plugin.android`, and the same under
@@ -726,42 +727,15 @@ Validation the CLI performs before building:
 
 ### 12.3 Runtime API
 
-A new `permissions` module in `incular-platform`, implemented by
-`incular-mobile` (desktop and web report `Unsupported` or `Granted` per
-capability, never fabricated success — hard rule "Unsupported platform
-behavior must be explicit"):
+Implemented for camera, microphone, location in use and notifications as
+`incular::permissions`, on desktop and the web too; see the
+[docs page](../docs/content/docs/api/platform/permissions.mdx). Still open:
 
-```rust
-pub enum Permission { Camera, Microphone, Location(LocationAccess), Photos(PhotoAccess),
-                      Contacts, Calendar(CalendarAccess), Notifications, Bluetooth, Motion,
-                      SpeechRecognition, LocalNetwork, Tracking, /* … */ }
-
-pub enum PermissionStatus {
-    NotDetermined,          // never asked (iOS) / never asked and no rationale (Android)
-    Granted,
-    Limited,                // iOS limited photos/contacts, Android partial media, approximate location
-    Denied { can_ask_again: bool },   // Android "don't ask again" → false; iOS denied → false
-    Restricted,             // parental controls / MDM (iOS)
-    Provisional,            // iOS provisional notifications
-}
-
-// Context-level API, async through the existing native-request machinery:
-ctx.permissions().status(Permission::Camera) -> PermissionStatus
-ctx.permissions().request(&[Permission::Camera]) -> NativeRequestId  // completes with a map of statuses
-ctx.permissions().should_show_rationale(Permission::Camera) -> bool  // Android; false on iOS
-ctx.permissions().open_settings()
-```
-
-- Requesting a permission that was not declared returns
-  `PermissionError::NotDeclared { permission, add: "camera = { reason = … }" }`
-  in every build instead of crashing (iOS) or silently failing (Android).
-  The check also reads the live manifest (`PackageManager` requested
-  permissions, `Bundle.main.object(forInfoDictionaryKey:)`) so overlays are
-  respected.
-- One request in flight per permission group; a second request joins the
-  first.
-- Results arrive after the activity resumes (Android) or the prompt closes
-  (iOS); the runtime receives them as a lifecycle-aware completion.
+- The other permissions of the table below, each added to `Permission` with its
+  first use.
+- `DeviceError::NotDeclared` names raw manifest entries until `[permissions]`
+  (§12.2) exists; it should then name the line for that table. The iOS build
+  should also turn on the `permission-*` Cargo features that the table implies.
 
 ### 12.4 Mapping table
 

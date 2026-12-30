@@ -14,6 +14,8 @@ mod back_gesture;
 mod data_root;
 #[path = "data_transfer.rs"]
 mod data_transfer;
+#[path = "device.rs"]
+mod device;
 #[path = "file_dialog.rs"]
 mod file_dialog;
 #[path = "flutter350_android_view_creation_transport.rs"]
@@ -102,6 +104,8 @@ mod flutter350_text_input_wire_errors;
 mod flutter350_undo_channel;
 #[path = "flutter350_window_positioner.rs"]
 mod flutter350_window_positioner;
+#[path = "permissions.rs"]
+mod permissions;
 #[path = "platform.rs"]
 mod platform;
 #[path = "platform_view.rs"]

@@ -32,6 +32,7 @@ mod clipboard_channel;
 mod content_sensitivity;
 mod data_transfer;
 mod deferred_component;
+pub mod device;
 mod display;
 mod file_dialog;
 mod flutter_app_exit;
@@ -71,6 +72,7 @@ pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedCon
 mod android_view_motion;
 pub mod message_codecs;
 mod operation;
+pub mod permissions;
 mod platform_view;
 mod pointer;
 mod process_text;

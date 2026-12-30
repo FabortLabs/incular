@@ -33,6 +33,14 @@ pub use incular_text as text;
 pub use incular_widgets as widgets;
 pub use incular_widgets::widget_previews;
 
+#[cfg(any(
+    feature = "desktop-host",
+    feature = "web-host",
+    feature = "mobile-host"
+))]
+#[doc(inline)]
+pub use incular_platform::{device, permissions};
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration
