@@ -14,8 +14,8 @@ pub struct Tolerance {
     /// against white. Differences count as much as people see them.
     pub color: f32,
     /// How far a pixel on an edge may be off besides, as a share of the
-    /// contrast around it. Below 1 an edge that moved by a pixel never
-    /// matches.
+    /// contrast around it. Only the first 0.3 of the contrast count, because
+    /// small text is all edge, and must not take another color unnoticed.
     pub edge: f32,
     /// How many pixels may be off by more than that, as a share of the
     /// picture.
@@ -37,8 +37,7 @@ impl Default for Tolerance {
     fn default() -> Self {
         Self {
             color: 0.02,
-            // More would hide a new color of small text, which is all edge.
-            edge: 0.1,
+            edge: 0.35,
             pixels: 0.,
         }
     }
@@ -82,10 +81,8 @@ impl Tolerance {
             for x in 0..width {
                 let off = difference(color(expected, x, y), color(actual, x, y));
                 found.largest_difference = found.largest_difference.max(off);
-                if off > self.color
-                    && off
-                        > self.color
-                            + self.edge * contrast(expected, x, y).max(contrast(actual, x, y))
+                let contrast = || contrast(expected, x, y).max(contrast(actual, x, y));
+                if off > self.color && off > self.color + self.edge * contrast().min(MOST_CONTRAST)
                 {
                     found.changed[y * width + x] = true;
                     found.changed_pixels += 1;
@@ -100,6 +97,9 @@ impl Tolerance {
         found
     }
 }
+
+/// See [`Tolerance::edge`].
+const MOST_CONTRAST: f32 = 0.3;
 
 /// Red, green and blue times alpha, then alpha, from 0 to 1.
 type Pixel = [f32; 4];
