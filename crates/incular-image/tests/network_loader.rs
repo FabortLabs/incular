@@ -788,7 +788,9 @@ fn a_download_ends_when_its_last_listener_goes() {
     for stream in [&first, &kept, &next] {
         wait(stream).unwrap();
     }
-    let paths: Vec<_> = server.seen().into_iter().map(|seen| seen.path).collect();
+    // The disk is read on several threads, so the order is open.
+    let mut paths: Vec<_> = server.seen().into_iter().map(|seen| seen.path).collect();
+    paths.sort_unstable();
     assert_eq!(paths, ["/first.png", "/kept.png", "/replaced.png"]);
 }
 
