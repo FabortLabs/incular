@@ -59,7 +59,7 @@ fn add_button_counts() {
 }
 ```
 
-- Derived values: `incular::reactive::Memo`. Async work: `incular::reactive::Action`,
+- Derived values: `incular::reactive::Memo`. Async work: `Action`,
   or `cx.spawn_into`. Never block the UI thread.
 - Long lists: `ListView::builder(count, |index| ...)`.
 - `widgets![a, "text", ..rows, ..option]` holds children of any type.

@@ -32,7 +32,7 @@ which runs a callback on the UI thread after the current event:
 ```rust
 use incular::prelude::*;
 
-fn copy_button(context: &BuildContext) -> Widget {
+fn copy_button(context: &AppContext) -> Widget {
     let ui = context.dispatcher();
     GestureDetector::new(Text::new("Copy link"))
         .on_tap(move || {

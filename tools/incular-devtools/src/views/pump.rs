@@ -69,7 +69,7 @@ impl UpdatePump {
     }
 
     /// Starts the wait loop; call once from the root build.
-    pub(crate) fn start(&self, cx: &BuildContext) {
+    pub(crate) fn start(&self, cx: &AppContext) {
         let scope = cx.task_scope();
         let pump = self.clone();
         let updates = Arc::clone(&self.updates);

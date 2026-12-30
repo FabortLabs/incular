@@ -31,8 +31,9 @@ Signal<T>, all by reference:
 - callbacks: .set_to(value) for F(), .update_with(|&mut T| ..) for F(), .setter() for F(T)
 - in a callback: .set(T) -> bool, .update(|&mut T| ..); end the closure with `;`
 - Signal<bool>: .dialog(page W, || AlertDialog) -> Widget: a modal dialog while true
+fn part(cx: &BuildContext) -> Widget: a helper that takes the context of `local` or `Builder`. The `cx` of `Application::new` is an `AppContext`; only it has .spawn_into(future, |result, _| ..)
 Builder::new(|cx| -> Widget): rebuilds when a signal it read changes; its closure needs `.into()`
-Async: `use incular::reactive::{Action, ActionState};` Action::<In, Out, Err>::new(|input| async move { Ok(out) }) .dispatch(In) -> Result .state() -> ActionState::{Idle, Loading, Ready(Out), Error(_)}. Read `.state()` in a build before `dispatch`; the future is `Send`, so it holds no signals.
+Async: Action::<In, Out, Err>::new(|input| async move { Ok(out) }) .dispatch(In) -> Result .state() -> ActionState::{Idle, Loading, Ready(Out), Error(_)}. Read `.state()` in a build before `dispatch`; the future is `Send`, so it holds no signals.
 
 ## Layout
 

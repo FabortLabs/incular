@@ -9,16 +9,16 @@ Incular screen, so the counted code works.
 | Screen | Flutter | Incular before | Incular |
 | --- | ---: | ---: | ---: |
 | chat | 690 | 771 | 641 |
-| dashboard | 867 | 914 | 735 |
+| dashboard | 867 | 914 | 726 |
 | list_details | 675 | 789 | 671 |
 | media | 719 | 850 | 658 |
 | onboarding | 731 | 791 | 638 |
 | profile_form | 799 | 947 | 747 |
 | search | 553 | 559 | 492 |
 | settings | 862 | 1113 | 746 |
-| sign_in | 733 | 941 | 792 |
+| sign_in | 733 | 941 | 777 |
 | tabs | 801 | 834 | 615 |
-| Total | 7430 | 8509 | 6735 |
+| Total | 7430 | 8509 | 6711 |
 
 "Incular before" is the same screens as the documentation taught them until
 `widgets!`, `local`, the callbacks of `Signal` and the other
@@ -38,8 +38,8 @@ cp -r <checkout>/benchmarks/tokens . && node tokens/count.mjs
 
 | Text | Tokens |
 | --- | ---: |
-| `AGENTS.md` of a new app | 835 |
-| `cargo incular api` | 1,719 |
+| `AGENTS.md` of a new app | 829 |
+| `cargo incular api` | 1,762 |
 | `llms.txt`, the list of pages | 5,854 |
 | A documentation page, median | 542 |
 | All 204 pages, as served | 117,324 |
