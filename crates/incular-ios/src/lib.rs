@@ -13,6 +13,8 @@ pub mod hardware_keys;
 #[doc(hidden)]
 pub mod keyboard_inset;
 pub mod native_views;
+#[doc(hidden)]
+pub mod pointer_shape;
 #[cfg(target_os = "ios")]
 mod shell;
 #[doc(hidden)]

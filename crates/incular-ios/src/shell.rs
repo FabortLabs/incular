@@ -13,6 +13,7 @@
 mod accessibility;
 mod clipboard;
 mod controller;
+mod cursor;
 mod environment;
 mod feedback;
 mod keyboard;
@@ -27,7 +28,7 @@ mod text_input;
 mod undo;
 mod view;
 
-use crate::accessibility::ElementChanges;
+use crate::{accessibility::ElementChanges, pointer_shape::PointerShape};
 use controller::IncularViewController;
 use incular_core::time::Instant;
 use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, SystemChromeCommand};
@@ -94,6 +95,11 @@ impl IosShell {
         );
         effects.extend(
             engine
+                .take_mouse_cursor()
+                .map(|cursor| Effect::Cursor(cursor.into())),
+        );
+        effects.extend(
+            engine
                 .take_system_chrome_commands()
                 .into_iter()
                 .map(Effect::Chrome),
@@ -131,6 +137,7 @@ enum Effect {
     Undo(UndoManagerCommand),
     Feedback(MobileFeedback),
     OverlayStyle(SystemUiOverlayStyle),
+    Cursor(PointerShape),
     Chrome(SystemChromeCommand),
     Selection(TextSelectionActionRequest),
     TextMenu(SystemContextMenuRequest),
@@ -156,6 +163,7 @@ impl Effect {
                     controller.set_overlay_style(style);
                 }
             }
+            Self::Cursor(shape) => cursor::show(shape),
             Self::Chrome(command) => {
                 if let Some(controller) = controller() {
                     controller.apply(command);
