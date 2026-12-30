@@ -535,7 +535,7 @@ impl NetworkImageLoader {
             #[cfg(not(feature = "network"))]
             Transport::Missing => {
                 // Browsers without the feature have no other transport.
-                let _ = key;
+                let _ = (key, self.0.limits);
                 Err(missing_transport())
             }
         }
