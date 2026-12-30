@@ -3,7 +3,8 @@
 use incular_accessibility::{
     CheckedState, CustomSemanticsAction, Role, SemanticAction, SemanticActionKind,
     SemanticAnnotationFlag, SemanticNode, SemanticNodeId, SemanticScrollAxis,
-    SemanticScrollMetrics, SemanticState, SemanticsTree, StringAttribute, TextSelection,
+    SemanticScrollMetrics, SemanticState, SemanticTableInfo, SemanticsTree, StringAttribute,
+    TextSelection,
 };
 use incular_android::accessibility::{
     AccessibilityBridge, ActionArguments, Checked, Collection, CollectionItem, ContentChange,
@@ -796,4 +797,50 @@ fn a_native_view_is_reached_through_its_widget() {
     page.sync();
     assert_eq!(page.bridge.take_closed_platform_views(), [7]);
     assert!(page.bridge.take_closed_platform_views().is_empty());
+}
+
+#[test]
+fn a_table_reports_its_size_and_its_cells_their_place() {
+    let mut tree = SemanticsTree::new();
+    let mut header = SemanticNode {
+        label: Some("Price".into()),
+        ..node(Role::ColumnHeader)
+    };
+    header.state.table = Some(Box::new(SemanticTableInfo::cell(0, 1)));
+    let mut cell = SemanticNode {
+        label: Some("Price: 4".into()),
+        ..node(Role::Cell)
+    };
+    cell.state.table = Some(Box::new(SemanticTableInfo::cell(700, 1)));
+    let cells = [header, cell].map(|node| tree.insert(node));
+    let mut table = node(Role::Table);
+    table.state.table = Some(Box::new(SemanticTableInfo::size(1001, 3)));
+    table.children = cells.to_vec();
+    let id = tree.insert(table);
+    tree.set_root(Some(id));
+    let mut bridge = AccessibilityBridge::new();
+    bridge.set_enabled(true);
+    let mut page = Page {
+        tree,
+        root: id,
+        bridge,
+    };
+    page.sync();
+    assert_eq!(
+        page.described(page.id(id)).collection,
+        Some(Collection {
+            rows: 1001,
+            columns: 3
+        })
+    );
+    for (cell, row, heading) in [(cells[0], 0, true), (cells[1], 700, false)] {
+        assert_eq!(
+            page.described(page.id(cell)).collection_item,
+            Some(CollectionItem {
+                row,
+                column: 1,
+                heading
+            })
+        );
+    }
 }

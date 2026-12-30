@@ -2732,8 +2732,8 @@ impl WidgetTree {
     /// is its live payload, which may be absent without ignoring Copy.
     #[doc(hidden)]
     pub fn copy_from_custom_surface(&self, target: ElementId) -> Option<Option<String>> {
-        if let Some(scope) = self.copy_scope(target) {
-            return Some((scope.copy)());
+        if let Some(copy) = self.from_copy_scope(target, |scope| Some(scope.copy.clone())) {
+            return Some(copy());
         }
         self.custom_selection_keyboard(target).map(|(_, surface)| {
             surface
