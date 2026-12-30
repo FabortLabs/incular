@@ -67,6 +67,11 @@ fn main() {
     if Path::new(TALK).join(format!("crash-{version}")).exists() {
         std::process::abort();
     }
+    if Path::new(TALK).join(format!("blind-{version}")).exists() {
+        // No graphics driver, so no window.
+        unsafe { std::env::set_var("VK_DRIVER_FILES", "/none") };
+        unsafe { std::env::set_var("VK_ICD_FILENAMES", "/none") };
+    }
     let app = Application::new(|_| SizedBox::shrink().into()).unwrap();
     app.tokio_handle().spawn(async {
         let path = Path::new(TALK).join("command");
@@ -263,6 +268,20 @@ def main():
     time.sleep(5)
     launch(starter)
     log.expect('1.0.0 RolledBack { from: "1.2.0" }')
+    if sys.platform == "linux":
+        # Ends as if all were well, but the user never sees a window.
+        (TALK / "blind-1.3.0").touch()
+        release(app, "1.3.0")
+        tell("install")
+        log.expect("1.0.0 Ok(())")
+        tell("restart")
+        log.expect('1.3.0 Updated { from: "1.0.0" }')
+        time.sleep(5)
+        launch(starter)
+        log.expect("1.3.0 Normally")
+        time.sleep(5)
+        launch(starter)
+        log.expect('1.0.0 RolledBack { from: "1.3.0" }')
     tell("quit")
     # An X server that ends first would make it fail.
     time.sleep(5)

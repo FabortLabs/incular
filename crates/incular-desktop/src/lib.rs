@@ -504,6 +504,8 @@ pub fn run_application_with_services(
     let mut app = DesktopHost {
         first_windows: None,
         suspended: false,
+        opened_window: false,
+        failed_window: false,
         application,
         windows: HashMap::new(),
         native_ids: HashMap::new(),
@@ -554,6 +556,10 @@ pub fn run_application_with_services(
 /// IDs stay in these two maps and are never exposed through Incular APIs.
 struct DesktopHost {
     suspended: bool,
+    /// Whether any window could be shown, and whether one could not. An
+    /// application that only failed has not run as it should.
+    opened_window: bool,
+    failed_window: bool,
     /// Whether windows were visible and focused when first looked at.
     first_windows: Option<(bool, bool)>,
     application: Application,
@@ -924,6 +930,12 @@ impl DesktopHost {
         }
     }
 
+    /// Gives up a window that the system or the graphics driver refused.
+    fn fail_window(&mut self, id: IncularWindowId) {
+        self.failed_window = true;
+        let _ = self.application.close_window(id);
+    }
+
     fn create_window(
         &mut self,
         target: &ActiveEventLoop,
@@ -944,7 +956,7 @@ impl DesktopHost {
             let _ = self
                 .application
                 .record_platform_operation_error(id, PlatformOperationError::unsupported());
-            let _ = self.application.close_window(id);
+            self.fail_window(id);
             return;
         }
         let attributes = match window_attributes(&options, &self.displays) {
@@ -968,7 +980,7 @@ impl DesktopHost {
             }
             Err(error) => {
                 let _ = self.application.record_platform_operation_error(id, error);
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -976,7 +988,7 @@ impl DesktopHost {
             Ok(window) => Arc::new(window),
             Err(error) => {
                 incular_core::console_error!("Incular window error: {error}");
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -1060,7 +1072,7 @@ impl DesktopHost {
             Err(error) => {
                 incular_core::console_error!("Incular renderer initialization failed: {error}");
                 self.track_native_window_drop(window.id());
-                let _ = self.application.close_window(id);
+                self.fail_window(id);
                 return;
             }
         };
@@ -1200,6 +1212,7 @@ impl DesktopHost {
                 .current_monitor()
                 .and_then(|m| m.refresh_rate_millihertz()),
         );
+        self.opened_window = true;
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
@@ -2737,7 +2750,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         // Not after `run_app`, which macOS never returns from when the user
         // quits from the menu or the Dock.
         #[cfg(not(target_arch = "wasm32"))]
-        incular_platform::device::run_at_quit();
+        if self.opened_window || !self.failed_window {
+            incular_platform::device::run_at_quit();
+        }
     }
 
     fn window_event(

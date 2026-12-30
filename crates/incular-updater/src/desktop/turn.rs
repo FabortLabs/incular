@@ -149,12 +149,13 @@ pub fn settle(record: &mut Record, running: Version, outcome: Option<Outcome>) -
         Some(Outcome::Failed(reason)) => reason,
         Some(Outcome::Installed) => {
             // It would be offered, and installed, for ever.
-            record.refused = record.refused.max(Some(waiting.version));
-            format!("the package holds {running}, not {}", waiting.version)
+            let promised = waiting.version;
+            record.refused = record.refused.max(Some(promised));
+            // Nor is it a way back.
+            record.left = None;
+            format!("the package holds {running}, not {promised}")
         }
     };
-    record.waiting = None;
-    record.trial = None;
-    record.left = None;
+    record.drop_waiting(running);
     Next::Report(reason)
 }

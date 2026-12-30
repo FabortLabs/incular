@@ -1,6 +1,7 @@
 //! What must outlive a run: one small file that only one process at a time
 //! reads or writes.
 
+use super::MAX_FAILED_STARTS;
 use incular_package::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -41,6 +42,24 @@ pub struct Trial {
 }
 
 impl Record {
+    /// Forgets the package that waits, which the system did not install. When it
+    /// was the way back from the `running` version, that stays open: the next
+    /// start tries again, unless this version proves to work after all.
+    pub fn drop_waiting(&mut self, running: Version) {
+        let waiting = self.waiting.take();
+        let is_way_back = self.left.take() == Some(running);
+        self.trial = None;
+        if let Some(waiting) = waiting.filter(|_| is_way_back) {
+            self.previous = Some(waiting.version);
+            self.trial = Some(Trial {
+                to: running,
+                from: waiting.version,
+                starts: MAX_FAILED_STARTS,
+                replaced: true,
+            });
+        }
+    }
+
     /// Whether this is about the app at `path`. It moves along when the user
     /// moves the app.
     pub fn is_about(&self, path: Option<&Path>) -> bool {

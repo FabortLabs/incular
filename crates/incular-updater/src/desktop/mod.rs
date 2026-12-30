@@ -334,6 +334,8 @@ impl App {
         state.left = None;
         if place::REPLACES_AT_EXIT {
             state.previous = keep.exists().then_some(self.version);
+            // An installer that came too late may have left something.
+            let _ = turn::outcome(&self.dir);
             state.waiting = Some(Waiting::new(source.version));
             return self.finish(state);
         }
@@ -461,7 +463,7 @@ impl App {
                 Next::Install(version) => return self.hand_over(state, version),
                 Next::Report(reason) => {
                     self.finish(state)?;
-                    return Ok(Started::UpdateFailed { reason });
+                    return self.run_after_failure(reason);
                 }
             }
             if state.waiting.is_some() {
@@ -522,24 +524,36 @@ impl App {
         }
         copy.share().map_err(install_error)?;
         let mut state = self.state()?;
-        state.waiting = None;
-        state.trial = None;
-        state.left = None;
+        state.drop_waiting(self.version);
         self.finish(state)?;
-        Ok(Started::UpdateFailed {
-            reason: started.err().map_or_else(
-                || "the installation did not begin".into(),
-                |error| error.to_string(),
-            ),
-        })
+        self.run_after_failure(started.err().map_or_else(
+            || "the installation did not begin".into(),
+            |error| error.to_string(),
+        ))
+    }
+
+    /// Runs this version, as the other could not be installed. If it was given
+    /// up, it has another chance to prove itself: a system that keeps refusing
+    /// the way back must not keep the user out.
+    fn run_after_failure(&self, reason: String) -> Result<Started, UpdateError> {
+        if self.state()?.trial.is_some()
+            && let Some(trying) = self.lock_trial()?
+        {
+            watch(trying);
+        }
+        Ok(Started::UpdateFailed { reason })
+    }
+
+    /// The right to judge the version on trial, until the process ends. `None`
+    /// when another copy has it.
+    fn lock_trial(&self) -> Result<Option<fs::File>, UpdateError> {
+        state::lock_file(&self.dir, "trial.lock").map_err(install_error)
     }
 
     /// Counts this start of a new version, or puts the old one back when it had
     /// its chances.
     fn try_out(&'static self, mut state: State, trial: &Trial) -> Result<Started, UpdateError> {
-        // Held until the process ends, however it does.
-        static TRYING: OnceLock<fs::File> = OnceLock::new();
-        let Some(trying) = state::lock_file(&self.dir, "trial.lock").map_err(install_error)? else {
+        let Some(trying) = self.lock_trial()? else {
             // Another copy is running and has not failed.
             return Ok(Started::Normally);
         };
@@ -551,12 +565,7 @@ impl App {
         }
         state.save().map_err(install_error)?;
         drop(state);
-        let _ = TRYING.set(trying);
-        at_quit(confirm);
-        std::thread::spawn(|| {
-            std::thread::sleep(TRIAL);
-            confirm();
-        });
+        watch(trying);
         Ok(if trial.starts == 0 {
             Started::Updated {
                 from: trial.from.number(),
@@ -584,6 +593,18 @@ impl App {
             .map_err(install_error)?;
         std::process::exit(0)
     }
+}
+
+/// Confirms this version once it has run for a while or ends as it should.
+fn watch(trying: fs::File) {
+    // Held until the process ends, however it does.
+    static TRYING: OnceLock<fs::File> = OnceLock::new();
+    let _ = TRYING.set(trying);
+    at_quit(confirm);
+    std::thread::spawn(|| {
+        std::thread::sleep(TRIAL);
+        confirm();
+    });
 }
 
 /// What this process was started with.

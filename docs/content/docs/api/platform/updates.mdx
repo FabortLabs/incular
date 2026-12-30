@@ -110,8 +110,8 @@ it. The installation takes some seconds in which nothing shows, then the app ope
 
 ## When a version fails
 
-The version before is kept. When the new one crashes, or is ended from outside,
-within ten seconds twice in a row, the next start puts the old one back and runs
+The version before is kept. When the new one crashes, cannot open its window, or is
+ended from outside, within ten seconds twice in a row, the next start puts the old one back and runs
 that. Quitting the app early is no failure. For this, `start` must be the first line
 of `main`: a program that fails before it, for example because a library is missing,
 cannot be helped. A program that sometimes ends without a window, as for

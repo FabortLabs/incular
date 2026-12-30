@@ -8,7 +8,7 @@
 mod bundle;
 
 use super::{
-    Installation, download, install_error, newest,
+    Installation, MAX_FAILED_STARTS, download, install_error, newest,
     place::Place as AppImage,
     state::{self, Record, Trial, Waiting},
     turn::{self, Copy, Next, Outcome, settle},
@@ -353,4 +353,38 @@ fn the_next_start_knows_how_the_installation_ended() {
         };
         assert_eq!(failed, left);
     }
+}
+
+#[test]
+fn a_way_back_that_was_not_installed_is_tried_again() {
+    let version = |text: &str| Version::new(text, 1).unwrap();
+    let (old, bad) = (version("1.0"), version("2.0"));
+    // The bad version runs, and gave way to the old one.
+    let gave_up = Record {
+        waiting: Some(Waiting {
+            version: old,
+            tried: true,
+        }),
+        refused: Some(bad),
+        left: Some(bad),
+        ..Record::default()
+    };
+    // Cut short, and refused.
+    for outcome in [None, Some(Outcome::Failed("disk full".into()))] {
+        let mut record = gave_up.clone();
+        assert!(matches!(settle(&mut record, bad, outcome), Next::Report(_)));
+        assert_eq!(record.waiting, None, "this start runs the app");
+        assert_eq!(record.previous, Some(old), "its package is kept");
+        let trial = record.trial.expect("the next start gives up again");
+        assert_eq!((trial.to, trial.from), (bad, old));
+        assert!(trial.starts >= MAX_FAILED_STARTS);
+        assert_eq!(record.refused, Some(bad));
+    }
+    // Installed at last.
+    let mut record = gave_up;
+    assert_eq!(
+        settle(&mut record, old, Some(Outcome::Installed)),
+        Next::Run
+    );
+    assert_eq!((record.trial, record.left), (None, Some(bad)));
 }

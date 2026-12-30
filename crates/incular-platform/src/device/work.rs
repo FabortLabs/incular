@@ -59,7 +59,8 @@ type AtQuit = Vec<Box<dyn FnOnce() + Send>>;
 static AT_QUIT: Mutex<AtQuit> = Mutex::new(Vec::new());
 
 /// Runs `work` when the application ends as it should: the user quits it, or
-/// closes its last window. A crash, or a system that ends the process, skips it.
+/// closes its last window. A crash, a system that ends the process, and an
+/// application that ends because it could not open a window skip it.
 /// Phones and browsers never run it.
 pub fn at_quit(work: impl FnOnce() + Send + 'static) {
     lock(&AT_QUIT).push(Box::new(work));
