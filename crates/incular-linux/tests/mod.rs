@@ -8,3 +8,5 @@ mod application_shell;
 mod application_shell_capabilities;
 #[path = "media_playback.rs"]
 mod media_playback;
+#[path = "power.rs"]
+mod power;

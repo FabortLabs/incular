@@ -208,6 +208,7 @@ impl LeafRenderObjectWidget {
 }
 
 impl From<LeafRenderObjectWidget> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: LeafRenderObjectWidget) -> Self {
         value.0.into_widget(Vec::new())
     }
@@ -231,6 +232,7 @@ impl SingleChildRenderObjectWidget {
 }
 
 impl From<SingleChildRenderObjectWidget> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SingleChildRenderObjectWidget) -> Self {
         value.cell.into_widget(value.child.into_iter().collect())
     }
@@ -257,6 +259,7 @@ impl MultiChildRenderObjectWidget {
 }
 
 impl From<MultiChildRenderObjectWidget> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: MultiChildRenderObjectWidget) -> Self {
         value.cell.into_widget(value.children)
     }

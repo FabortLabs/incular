@@ -29,6 +29,31 @@ where
     panic!("simulation request was not serviced");
 }
 
+/// A UI test that fails to lay out has to show what to change.
+#[cfg(debug_assertions)]
+#[test]
+fn a_layout_error_reaches_the_test_with_its_fix() {
+    use incular_widgets::{Column, Directionality, ListView, TextDirection};
+
+    let mut application = Application::new(|_| {
+        let list = ListView::new([Text::new("row")]);
+        Directionality::new(TextDirection::Ltr, Column::new([list])).into()
+    })
+    .expect("application should build");
+    let simulation = application.simulation();
+    let result = drive(&mut application, simulation, |simulation| {
+        simulation.click("row")
+    });
+    let Err(SimulationError::FrameFailed(message)) = result else {
+        panic!("the frame cannot be laid out, got {result:?}");
+    };
+    assert!(message.starts_with("ListView at "), "{message}");
+    assert!(
+        message.contains("\n  fix: wrap the ListView in Expanded"),
+        "{message}"
+    );
+}
+
 #[test]
 fn semantic_click_uses_the_normal_pointer_dispatch_pipeline() {
     let hits = Rc::new(Cell::new(0));

@@ -257,6 +257,7 @@ impl Drop for Mount {
 }
 
 impl From<Toggleable> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(config: Toggleable) -> Self {
         debug_assert!(config.tristate || config.value.is_some());
         let value = config.value;

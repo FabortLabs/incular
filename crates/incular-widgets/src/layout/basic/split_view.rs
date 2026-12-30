@@ -60,6 +60,7 @@ pub struct SplitView {
 
 impl SplitView {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn horizontal(first: impl Into<Widget>, second: impl Into<Widget>) -> Self {
         Self {
             axis: Axis::Horizontal,
@@ -80,6 +81,7 @@ impl SplitView {
     }
 
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn vertical(first: impl Into<Widget>, second: impl Into<Widget>) -> Self {
         Self {
             axis: Axis::Vertical,
@@ -222,6 +224,7 @@ impl crate::tree::RetainedState for DividerDrag {
 }
 
 impl From<SplitView> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(mut view: SplitView) -> Self {
         let Some(acquire) = view.drag_guard.take() else {
             return view.build(None);

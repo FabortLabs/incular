@@ -1,0 +1,160 @@
+//! Pages with typed routes: an enum holds the paths, and links, Back and the
+//! browser's address bar lead to its variants.
+
+use incular::material::{FilledButton, OutlinedButton, Theme};
+use incular::prelude::*;
+use incular::widgets::BuildContext as PageContext;
+use ui::{Ui, icons};
+
+#[path = "../tests/support/mod.rs"]
+pub(crate) mod example_support;
+#[path = "tests/simulations.rs"]
+pub(crate) mod simulations;
+#[path = "../ui/mod.rs"]
+mod ui;
+
+/// `cargo incular run -p incular-routes-example`, or in a browser, where
+/// `#/notes/2` after the page's address opens the second note.
+#[derive(Clone, Debug, PartialEq, Routes)]
+enum AppRoute {
+    #[route("/")]
+    Home,
+    #[route("/notes?{sort}")]
+    Notes { sort: Option<Sort> },
+    #[route("/notes/{id}")]
+    Note { id: usize },
+    #[route("/{..path}")]
+    NotFound { path: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, RouteParam)]
+enum Sort {
+    NewestFirst,
+    OldestFirst,
+}
+
+const NOTES: [(&str, &str); 3] = [
+    ("Groceries", "Oats, lemons and coffee."),
+    ("Travel", "The train leaves at 7:15 from platform 4."),
+    ("Books", "Return two by the end of the month."),
+];
+
+fn main() {
+    let router = AppRouter::new(AppRoute::Home, page);
+    let mut options = WindowOptions::new("Typed routes");
+    options.initial_logical_size = Size::new(800.0, 560.0);
+    let app = Application::new_with_options(options, move |cx| {
+        let ui = Ui::new(cx);
+        // Reading the route here selects its item in the side bar.
+        let current = router.current();
+        let item = |icon, label: &str, selected, route: AppRoute| {
+            let router = router.clone();
+            ui.nav_item(icon, label, selected, move || router.go(route.clone()))
+        };
+        let on_notes = matches!(current, AppRoute::Notes { .. } | AppRoute::Note { .. });
+        let lost = matches!(current, AppRoute::NotFound { .. });
+        let items = vec![
+            item(
+                icons::HOME,
+                "Home",
+                current == AppRoute::Home,
+                AppRoute::Home,
+            ),
+            item(
+                icons::FILE,
+                "Notes",
+                on_notes,
+                AppRoute::Notes { sort: None },
+            ),
+            item(
+                icons::ALERT,
+                "Broken link",
+                lost,
+                AppRoute::NotFound {
+                    path: "notes/old".into(),
+                },
+            ),
+        ];
+        ui.shell(ui.side("Routes", [("Pages", items)]), router.clone())
+    })
+    .expect("valid routes application");
+
+    example_support::spawn_if_requested(app.simulation(), simulations::run);
+    incular::run(app).expect("native routes application");
+}
+
+/// The page of a route. The compiler asks for every route here.
+fn page(route: &AppRoute, cx: &PageContext<'_>) -> Widget {
+    let ui = Ui::of(
+        Theme::of(cx).expect("the app has a theme").into(),
+        MediaQuery::of(cx).viewport.width < 600.0,
+    );
+    let router = AppRouter::of(cx);
+    let (title, text, content) = match route {
+        AppRoute::Home => (
+            "Home".to_owned(),
+            "Each page has a path that the compiler has checked.",
+            open_routes(&ui, &router),
+        ),
+        AppRoute::Notes { sort } => (
+            "Notes".to_owned(),
+            "The order is in the path, so a link keeps it.",
+            notes(&ui, &router, sort.unwrap_or(Sort::NewestFirst)),
+        ),
+        AppRoute::Note { id } if *id < NOTES.len() => {
+            let (title, text) = NOTES[*id];
+            (title.to_owned(), text, open_routes(&ui, &router))
+        }
+        AppRoute::Note { id } => (
+            format!("No note {id}"),
+            "It may have been deleted.",
+            open_routes(&ui, &router),
+        ),
+        AppRoute::NotFound { path } => (
+            format!("No page /{path}"),
+            "A path that no route fits leads here.",
+            open_routes(&ui, &router),
+        ),
+    };
+    SingleChildScrollView::new(ui.column(&title, text, [content])).into()
+}
+
+/// What is open, and the way back.
+fn open_routes(ui: &Ui, router: &AppRouter<AppRoute>) -> Widget {
+    let mut lines: Vec<Widget> = vec![ui.label("Open pages").into()];
+    let paths = router.stack().into_iter().map(|route| route.to_path());
+    lines.extend(paths.map(|path| ui.code(path).into()));
+    if router.can_pop() {
+        let router = router.clone();
+        let back = OutlinedButton::new("Back").on_click(move || {
+            router.pop();
+        });
+        lines.push(ui.flow([back.into()]));
+    }
+    ui.card(ui.stack(lines))
+}
+
+fn notes(ui: &Ui, router: &AppRouter<AppRoute>, sort: Sort) -> Widget {
+    let (other, label) = match sort {
+        Sort::NewestFirst => (Sort::OldestFirst, "Oldest first"),
+        Sort::OldestFirst => (Sort::NewestFirst, "Newest first"),
+    };
+    let mut ids: Vec<usize> = (0..NOTES.len()).collect();
+    if sort == Sort::NewestFirst {
+        ids.reverse();
+    }
+    let sorted = router.clone();
+    let sorting = OutlinedButton::new(label)
+        .on_click(move || sorted.replace(AppRoute::Notes { sort: Some(other) }));
+    let titles = ids.into_iter().map(|id| {
+        let router = router.clone();
+        FilledButton::new(NOTES[id].0)
+            .on_click(move || router.push(AppRoute::Note { id }))
+            .into()
+    });
+    ui.stack([
+        ui.flow([sorting.into()]),
+        ui.card(ui.flow(titles)),
+        open_routes(ui, router),
+    ])
+}
