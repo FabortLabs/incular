@@ -87,6 +87,7 @@ fn main() {
         .collect();
     paths.sort();
     println!("cargo:rerun-if-changed=src/image_single.wgsl");
+    println!("cargo:rerun-if-changed=src/image_cubic.wgsl");
     let mut modules = Vec::new();
     if !native {
         println!("cargo:rerun-if-changed=src/renderer/indirect_glyphs.wgsl");

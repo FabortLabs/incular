@@ -851,6 +851,7 @@ impl CustomSingleChildLayout {
 }
 
 impl From<CustomSingleChildLayout> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: CustomSingleChildLayout) -> Self {
         Widget::from_kind(WidgetKind::CustomLayout {
             delegate: CustomLayoutDelegate::Single(value.delegate),
@@ -905,6 +906,7 @@ impl CustomMultiChildLayout {
 }
 
 impl From<CustomMultiChildLayout> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: CustomMultiChildLayout) -> Self {
         Widget::from_kind(WidgetKind::CustomLayout {
             delegate: CustomLayoutDelegate::Multi(value.delegate),
@@ -930,6 +932,7 @@ impl LayoutId {
 }
 
 impl From<LayoutId> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: LayoutId) -> Self {
         Widget::from_kind(WidgetKind::LayoutId {
             id: value.id,
@@ -1019,6 +1022,7 @@ impl RetainedState for FlowSlots {
 }
 
 impl From<Flow> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Flow) -> Self {
         let sizing = value.delegate.clone();
         let value = Rc::new(value);
@@ -1134,6 +1138,7 @@ impl PositionedDirectional {
 }
 
 impl From<PositionedDirectional> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PositionedDirectional) -> Self {
         Builder::new(move |context| {
             value
@@ -1161,6 +1166,7 @@ impl IgnoreBaseline {
 }
 
 impl From<IgnoreBaseline> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: IgnoreBaseline) -> Self {
         Widget::from_kind(WidgetKind::ProxyLayout {
             mode: ChildLayoutMode::IgnoreBaseline,

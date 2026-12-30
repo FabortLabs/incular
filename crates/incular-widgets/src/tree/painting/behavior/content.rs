@@ -426,7 +426,8 @@ impl WidgetTree {
                     let caret_alpha = cursor_frame.sampled_alpha().unwrap_or_else(|| {
                         editable_cursor_alpha(
                             cursor_color.alpha,
-                            controller.caret_opacity(Instant::now(), cursor_opacity_animates),
+                            controller
+                                .caret_opacity(incular_core::time::now(), cursor_opacity_animates),
                         )
                     });
                     let apple_view = self.editable_apple_view(id);

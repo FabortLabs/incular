@@ -133,8 +133,8 @@ fn nested_list_body_rejects_an_unbounded_cross_axis() {
 
 fn assert_layout_diagnostic(tree: &mut WidgetTree, pinned_text: &str) {
     let error = tree.layout(Constraints::tight(VIEW)).unwrap_err();
-    let TreeError::LayoutDiagnostics(error) = error else {
-        panic!("expected a structured render layout error, got {error:?}");
+    let TreeError::LayoutDiagnostics(error) = error.into_cause() else {
+        panic!("expected a structured render layout error");
     };
     assert_eq!(
         error

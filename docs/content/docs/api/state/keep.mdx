@@ -1,0 +1,92 @@
+---
+title: Keep
+description: Skip a subtree while its inputs are unchanged.
+icon: Pin
+---
+
+A parent that rebuilds describes everything below it again. `Keep::new(inputs,
+build)` skips that for one part: while the new inputs equal the previous ones,
+`build` does not run and nothing below is compared, laid out or painted again.
+Flutter needs a `const` widget or a cached instance for the same effect.
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let seconds = Signal::new(0_u32);
+    let names = Signal::new(vec!["Ada".to_owned(), "Grace".to_owned()]);
+    let app = Application::new(move |_cx| {
+        let clock = Text::new(format!("{} s", seconds.get()));
+        // A new second rebuilds the clock, and leaves the list alone.
+        let list = Keep::new(names.get(), |_cx, names| {
+            Column::new(names.iter().map(|name| Text::new(name.as_str()))).into()
+        });
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([Widget::from(clock), list.into()]),
+        )
+        .into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+## Rules
+
+- **Inputs** are anything with `PartialEq`: one value, a tuple, or a struct with
+  `#[derive(PartialEq)]`. List every changing value that the subtree shows or
+  its callbacks use, such as the id of the item a button deletes.
+- **Pass values, not shared cells.** An `Rc<RefCell<..>>` always equals itself,
+  so its changes would never show. Pass a copy of what it holds, or keep the
+  state in a `Signal` and read that in `build`.
+- **Read inputs from the second argument** of `build`, not from captured
+  variables. After an update with equal inputs the earlier closure stays in use,
+  with what it captured, callbacks included. Capture only handles that are the
+  same in every build, such as a signal of the whole page.
+- **In a list**, make the item's id an input. A signal or controller of one row
+  is another handle in the next, and a row can take the place of another.
+- **Function pointers and boxed closures** (`Box<dyn Fn(..)>`) of one type cannot
+  be told apart. Make the choice between them an input.
+- **Signals and inherited values** (a theme, `MediaQuery`) that `build` or a
+  widget below reads still rebuild their reader. They are not inputs.
+- **State below** lives on when the inputs change.
+- **Hot reload** runs `build` again whatever the inputs.
+
+## Rows with buttons
+
+The id is an input here although no text shows it. Without it, two rows with the
+same title could swap places and delete the wrong item.
+
+```rust
+use incular::prelude::*;
+
+fn rows(items: &Signal<Vec<(u32, String)>>) -> Widget {
+    Column::new(items.get().into_iter().map(|item| {
+        let items = items.clone();
+        Keep::new(item, move |_cx, (id, title)| {
+            let (items, id) = (items.clone(), *id);
+            GestureDetector::new(Text::new(title.as_str()))
+                .on_tap(move || items.update(|all| all.retain(|item| item.0 != id)))
+                .into()
+        })
+    }))
+    .into()
+}
+
+fn main() {
+    let items = Signal::new(vec![(1, "Untitled".to_owned()), (2, "Untitled".to_owned())]);
+    let app = Application::new(move |_cx| {
+        Directionality::new(TextDirection::Ltr, rows(&items)).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## When to use it
+
+Use it for a large part below a builder that rebuilds often for something else.
+Comparing the inputs costs time too, so a few widgets gain nothing. If one
+signal causes the rebuilds, reading it in a small `Builder`
+of its own is simpler still.

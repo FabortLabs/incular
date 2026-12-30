@@ -1,0 +1,77 @@
+[package]
+name = "incular-codec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Video and audio encoders and decoders of the system for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-codec"
+keywords = ["codec", "video", "audio", "incular"]
+categories = ["gui", "multimedia::encoding", "multimedia::video"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+futures-core = { workspace = true }
+incular-platform = { workspace = true }
+incular-video = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tracing = { workspace = true }
+windows = { workspace = true, features = ["Win32_Media_MediaFoundation", "Win32_System_Ole", "Win32_System_Variant"] }
+
+[dev-dependencies]
+pollster = { workspace = true }
+proptest = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+    "DomRectInit", "DomRectReadOnly", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d",
+    "VideoFrame", "VideoFrameBufferInit", "VideoFrameInit",
+] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = { workspace = true }
+ndk = { workspace = true, features = ["api-level-26", "media"] }
+# `ndk` keeps its codec's pointer to itself, and treats a codec that Android took
+# back as a buffer.
+ndk-sys = { workspace = true, features = ["media"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-audio-toolbox = { workspace = true }
+objc2-core-audio-types = { workspace = true }
+objc2-core-foundation = { workspace = true, features = ["CFArray", "CFData", "CFDictionary", "CFNumber"] }
+objc2-core-media = { workspace = true, features = ["CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "objc2-core-video"] }
+objc2-core-video = { workspace = true, features = ["CVPixelBufferPool"] }
+objc2-video-toolbox = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-video-toolbox = { workspace = true, features = ["VTPixelRotationProperties", "VTPixelRotationSession"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-video-toolbox = { workspace = true, features = ["VTUtilities"] }
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]

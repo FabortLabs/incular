@@ -1339,6 +1339,7 @@ pub(crate) struct PlatformMenuRetainedMarker {
 }
 
 impl From<PlatformMenuBar> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PlatformMenuBar) -> Self {
         value.into_widget()
     }

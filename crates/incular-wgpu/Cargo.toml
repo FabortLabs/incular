@@ -73,14 +73,20 @@ miniz_oxide = { version = "0.9", default-features = false, features = ["with-all
 # Renderer handles then keep their native `Send + Sync` contract.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "HtmlImageElement", "HtmlMediaElement", "HtmlVideoElement", "VideoFrame", "Window"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2 = { workspace = true }
 objc2-io-surface = { workspace = true, optional = true }
 objc2-metal = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "android")'.dependencies]
+# The renderer's Vulkan calls that `wgpu` has no name for.
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
 ash = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
 ndk = { workspace = true, optional = true, features = ["api-level-26"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -158,4 +164,8 @@ harness = false
 
 [[bench]]
 name = "slot_frames"
+harness = false
+
+[[bench]]
+name = "yuv_frames"
 harness = false

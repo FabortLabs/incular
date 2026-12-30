@@ -303,7 +303,7 @@ fn shared_memo_tracks_each_window_without_losing_a_root_subscription() {
         .unwrap();
     assert_eq!(builds_a.get(), 2);
     assert_eq!(builds_b.get(), 2);
-    assert_eq!(computations.get(), 3);
+    assert_eq!(computations.get(), 2, "the windows share each computation");
 }
 
 #[test]

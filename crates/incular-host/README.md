@@ -71,7 +71,12 @@ With the `media` feature, `install_media_player` plays videos and sounds with
 which takes events from their threads to the controller, and `MediaFile`, which
 keeps a sound from memory in a temporary file.
 
-Apart from that player, this crate has no Winit, raw-window-handle or
+With a `permission-*` feature, `install_permissions` answers
+`incular_platform::permissions` on iOS and macOS. Each feature holds the code of
+one permission, because Apple rejects apps that contain it without the text in
+`Info.plist`.
+
+Apart from these two, this crate has no Winit, raw-window-handle or
 operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
 ticks; see the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md)
