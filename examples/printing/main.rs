@@ -55,7 +55,6 @@ fn main() {
                 "Two pages, with a header and page numbers.",
                 ui.stack([
                     ui.flow([
-                        // A dispatch fails only when the window is closing.
                         FilledButton::new("Print")
                             .on_click(move || {
                                 // Fails only when the window is closing.
@@ -82,7 +81,13 @@ fn main() {
 
 fn problem(error: &ActionError<DeviceError>) -> String {
     match error {
-        ActionError::Operation(error) => error.to_string(),
+        ActionError::Operation(DeviceError::Unavailable | DeviceError::Unsupported) => {
+            "Not available here".to_owned()
+        }
+        ActionError::Operation(error) => {
+            eprintln!("{error}");
+            "Did not work".to_owned()
+        }
         ActionError::Runtime(_) => "The app is closing".to_owned(),
     }
 }

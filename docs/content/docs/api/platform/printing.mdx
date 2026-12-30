@@ -72,12 +72,19 @@ smaller to fit, or leaves room around it.
 ## Testing
 
 ```rust
+use incular::device::DeviceError;
 use incular::printing::{self, PrintJob, PrintOutcome};
+
+pub async fn print_label(pdf: Vec<u8>) -> Result<&'static str, DeviceError> {
+    Ok(match printing::print(PrintJob::new("Label", pdf)).await? {
+        PrintOutcome::Cancelled => "Not printed",
+        _ => "Done",
+    })
+}
 
 #[tokio::test]
 async fn closing_the_print_window_is_no_error() {
     let _user = printing::fake(|request| request.answer(Ok(PrintOutcome::Cancelled)));
-    let job = PrintJob::new("List", *b"%PDF-1.7");
-    assert_eq!(printing::print(job).await, Ok(PrintOutcome::Cancelled));
+    assert_eq!(print_label(b"%PDF-1.7".to_vec()).await, Ok("Not printed"));
 }
 ```
