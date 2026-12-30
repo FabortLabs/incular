@@ -9,7 +9,7 @@ use incular_platform::{PhysicalSize, device::DeviceError};
 use incular_wgpu::{GpuDevice, GpuTexture, GpuTextureError, RgbLayout, wgpu::ExternalImageSource};
 use std::{cell::OnceCell, time::Duration};
 use wasm_bindgen::{JsCast as _, JsValue};
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlVideoElement};
+use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlMediaElement, HtmlVideoElement};
 
 pub(crate) enum NativePicture {
     /// Whatever the element shows when it is drawn or read.
@@ -39,7 +39,7 @@ pub(crate) struct Imports {}
 
 impl VideoFrame {
     /// What a video element shows, for a camera or a captured screen that plays
-    /// in it. `None` before it has a picture.
+    /// in it. `None` while it has no picture, such as while it loads or seeks.
     ///
     /// The frame does not hold on to the picture: it is what the element shows
     /// when the frame is drawn or read. Make one for each callback of the
@@ -48,7 +48,7 @@ impl VideoFrame {
     pub fn from_video_element(element: HtmlVideoElement) -> Option<Self> {
         let size = PhysicalSize::new(element.video_width(), element.video_height());
         let time = Duration::try_from_secs_f64(element.current_time()).unwrap_or_default();
-        (!size.is_zero()).then(|| {
+        (has_picture(&element) && !size.is_zero()).then(|| {
             Self::new(Picture::Native(NativePicture::Element(element)), size).with_timestamp(time)
         })
     }
@@ -68,6 +68,11 @@ impl VideoFrame {
     }
 }
 
+/// Browsers refuse to draw it otherwise. It knows its size before that.
+fn has_picture(element: &HtmlVideoElement) -> bool {
+    element.ready_state() >= HtmlMediaElement::HAVE_CURRENT_DATA
+}
+
 impl NativePicture {
     pub(crate) fn open(
         &self,
@@ -76,6 +81,9 @@ impl NativePicture {
         _imports: &mut Imports,
     ) -> Result<Opened, GpuTextureError> {
         let source = match self {
+            Self::Element(element) if !has_picture(element) => {
+                return Err(GpuTextureError::Rejected("the video has no picture".into()));
+            }
             Self::Element(element) => ExternalImageSource::HTMLVideoElement(element.clone()),
             Self::Frame(frame) => ExternalImageSource::VideoFrame(Clone::clone(&frame.0)),
         };
@@ -113,6 +121,7 @@ impl NativePicture {
             layout: PixelLayout::Rgb(RgbLayout::Rgba),
             planes: Box::new(Tight::new(pixels, [(0, width * 4)])),
             color: None,
+            size: Some(PhysicalSize::new(width, height)),
         })
     }
 }

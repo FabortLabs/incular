@@ -4,3 +4,5 @@
 mod mjpeg;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod mode;
+#[cfg(target_os = "windows")]
+mod windows;

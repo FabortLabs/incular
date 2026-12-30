@@ -314,6 +314,13 @@ def linux_colors(path: Path) -> int:
     return int(subprocess.check_output(["identify", "-format", "%k", path]))
 
 
+def is_blank(platform: str, screenshot: Path) -> bool:
+    """Whether a captured desktop window shows a single color."""
+    if platform == "linux":
+        return linux_colors(screenshot) == 1
+    return png_content_colors(screenshot, window=True) == 1
+
+
 def run_desktop(
     platform: str, binary: Path, screenshot: Path, log: Path, wait: float, display: str | None
 ) -> int:
@@ -330,11 +337,12 @@ def run_desktop(
             if running:
                 captured, windows = capture_window(platform, process.pid, screenshot, env)
             # With a cold shader cache the software renderer may still be
-            # compiling after the usual wait. Give the live window up to 20s
-            # more before the existing blank-image retry launches a fresh app.
-            if platform == "linux":
+            # compiling after the usual wait, most of all while the other
+            # workers compile too. Give the live window up to 20s more before
+            # the existing blank-image retry launches a fresh app.
+            if platform in ("linux", "windows"):
                 for _ in range(10):
-                    if not captured or linux_colors(screenshot) != 1:
+                    if not captured or not is_blank(platform, screenshot):
                         break
                     time.sleep(2)
                     running = process.poll() is None
@@ -343,7 +351,7 @@ def run_desktop(
                     captured, windows = capture_window(platform, process.pid, screenshot, env)
             if windows:
                 output.write(f"\n{WINDOW_NOTE} {windows}\n".encode())
-            if captured and platform == "macos" and png_content_colors(screenshot, window=True) == 1:
+            if captured and platform == "macos" and is_blank(platform, screenshot):
                 blank_forensics(process.pid, screenshot, wait, output)
         finally:
             process.kill()
