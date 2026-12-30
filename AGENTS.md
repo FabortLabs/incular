@@ -83,6 +83,8 @@ plans and audits are input, not authority.
 - `incular-android`: Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
+- `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
+- `incular-camera`: The device's cameras: preview, photos and frames.
 - `incular-config`: Shared constraints, alignment, insets, localization and application policies.
 - `incular-controls`: Themed Incular controls and visual slots over neutral widgets.
 - `incular-core`: Geometry, identity, input, interpolation and lower-level context values.
@@ -108,6 +110,7 @@ plans and audits are input, not authority.
 - `incular-segmenter`: ICU word and line segmenters with compressed dictionaries unpacked on first use.
 - `incular-semantics`: Platform-neutral semantic nodes, roles, labels, state and actions.
 - `incular-text`: Font selection, shaping, metrics, text layout and editing values.
+- `incular-video`: Video frames of cameras, screens and decoders, and the widget that shows them.
 - `incular-wgpu`: Owned native surfaces, GPU resources and execution of rendering commands through WGPU or native Windows D3D11.
 - `incular-web`: Browser entry and page services over the shared desktop host.
 - `incular-widgets`: Neutral widget composition and retained build/layout/paint/input/semantics.

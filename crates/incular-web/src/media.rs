@@ -17,12 +17,7 @@ use incular_core::Size;
 use incular_platform::PhysicalSize;
 use incular_runtime::UiDispatcher;
 use incular_wgpu::{
-    GpuDevice, GpuTexture, GpuTextureSource, TextureAlpha, external_texture,
-    wgpu::{
-        self, CopyExternalImageDestInfo, CopyExternalImageSourceInfo, Extent3d, Origin2d, Origin3d,
-        PredefinedColorSpace, TextureAspect, TextureDescriptor, TextureDimension, TextureFormat,
-        TextureUsages,
-    },
+    GpuDevice, GpuTexture, GpuTextureSource, external_texture, wgpu::ExternalImageSource,
 };
 use incular_widgets::{
     DurationRange, MediaError, MediaEvent, MediaEvents, MediaKind, MediaPlayerBackend,
@@ -432,55 +427,19 @@ impl GpuTextureSource for Frames {
         let mut shown = self.texture.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = shown.take().filter(|old| old.gpu() == gpu);
         let element = element(self.id)?;
-        let size = Extent3d {
-            width: element.video_width(),
-            height: element.video_height(),
-            depth_or_array_layers: 1,
-        };
-        if element.ready_state() < HAVE_CURRENT_DATA || size.width == 0 || size.height == 0 {
+        if element.ready_state() < HAVE_CURRENT_DATA
+            || element.video_width() == 0
+            || element.video_height() == 0
+        {
             // Between two frames of a seek: the old one stays.
             shown.clone_from(&kept);
             return kept;
         }
-        let texture = match kept.filter(|old| old.texture().size() == size) {
-            Some(texture) => texture,
-            None => match gpu.create_texture(&TextureDescriptor {
-                label: Some("incular video"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba8Unorm,
-                usage: TextureUsages::COPY_DST
-                    | TextureUsages::RENDER_ATTACHMENT
-                    | TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            }) {
-                Ok(texture) => texture.with_alpha(TextureAlpha::Opaque),
-                Err(error) => {
-                    tracing::warn!("cannot show a video frame: {error}");
-                    return None;
-                }
-            },
-        };
-        gpu.queue().copy_external_image_to_texture(
-            &CopyExternalImageSourceInfo {
-                source: wgpu::ExternalImageSource::HTMLVideoElement(element),
-                origin: Origin2d::ZERO,
-                flip_y: false,
-            },
-            CopyExternalImageDestInfo {
-                texture: texture.texture(),
-                mip_level: 0,
-                origin: Origin3d::ZERO,
-                aspect: TextureAspect::All,
-                color_space: PredefinedColorSpace::Srgb,
-                premultiplied_alpha: false,
-            },
-            size,
-        );
-        *shown = Some(texture.clone());
-        Some(texture)
+        match gpu.copy_browser_frame(ExternalImageSource::HTMLVideoElement(element), kept) {
+            Ok(texture) => *shown = Some(texture),
+            Err(error) => tracing::warn!("cannot show a video frame: {error}"),
+        }
+        shown.clone()
     }
 
     fn release(&self, _gpu: &GpuDevice) {

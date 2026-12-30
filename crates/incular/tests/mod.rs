@@ -192,8 +192,12 @@ mod material_menu;
 mod material_stress;
 #[path = "material_surface.rs"]
 mod material_surface;
+#[path = "preferences.rs"]
+mod preferences;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "query.rs"]
+mod query;
 #[path = "reconciliation_allocations.rs"]
 mod reconciliation_allocations;
 #[path = "semantics_geometry_frames.rs"]
@@ -212,6 +216,8 @@ mod text_field_allocations;
 mod text_overflow_surface;
 #[path = "theme_invalidation.rs"]
 mod theme_invalidation;
+#[path = "typed_form.rs"]
+mod typed_form;
 #[path = "typed_routes.rs"]
 mod typed_routes;
 #[path = "widgets_api.rs"]

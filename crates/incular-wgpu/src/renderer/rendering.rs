@@ -710,6 +710,8 @@ impl WgpuRenderer {
                             .as_ref()
                             .expect("table supported")
                             .pipeline
+                    } else if binding.is_yuv() {
+                        &self.yuv_image_pipeline
                     } else if binding.filter().is_some() {
                         &self.filtered_image_pipeline
                     } else {
@@ -1063,6 +1065,11 @@ impl WgpuRenderer {
                                 &self.image_pipeline,
                                 self.image_bind_group(*image, *sampling),
                             ),
+                        };
+                        let pipeline = if binding.is_yuv() {
+                            &self.yuv_image_pipeline
+                        } else {
+                            pipeline
                         };
                         let Some(bind_group) = bind_group else {
                             continue;

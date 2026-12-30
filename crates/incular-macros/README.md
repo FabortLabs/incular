@@ -14,6 +14,8 @@ crate that derives needs `incular` as a dependency under that name.
 
 - `#[derive(Store)]` turns a struct with named fields into shared application
   state with one signal per field. See `Store` in `incular-runtime`.
+- `#[derive(TypedForm)]` turns one into a form with typed values and errors.
+  See `TypedForm` in `incular-runtime`.
 - `#[derive(Routes)]` reads the paths in `#[route("/notes/{id}")]` into an enum
   and prints them, and `#[derive(RouteParam)]` lets a field-less enum stand in
   one. See `Routes` and `AppRouter` in `incular-navigation`.

@@ -81,7 +81,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.rust == 'stable'
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
+          cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material,biometrics,camera -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
       - name: Lint the iOS device target
         # The simulator bundles of every example are built (and run) by the
@@ -90,7 +90,7 @@ jobs:
         if: runner.os == 'macOS' && matrix.rust == 'stable'
         run: |
           rustup target add aarch64-apple-ios
-          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
+          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material,biometrics,camera -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
       - name: Test incular-cli
         # The tool's tests are plain functions over its config and generated
@@ -129,6 +129,10 @@ jobs:
       # which skip that part without it.
       - name: Let tests make dma-bufs
         run: sudo modprobe udmabuf && sudo chmod a+rw /dev/udmabuf || echo "no udmabuf driver"
+      # A webcam that the kernel makes up, for the camera's test, which skips
+      # without one.
+      - name: Let tests film
+        run: sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vivid && sudo chmod a+rw /dev/video* || echo "no camera driver"
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
