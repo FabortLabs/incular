@@ -4,6 +4,8 @@
 
 #[path = "button_content_alignment.rs"]
 mod button_content_alignment;
+#[path = "chart.rs"]
+mod chart;
 #[path = "checkbox_contract.rs"]
 mod checkbox_contract;
 #[path = "context_menu_pointer.rs"]

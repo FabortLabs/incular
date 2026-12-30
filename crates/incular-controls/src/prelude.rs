@@ -38,7 +38,7 @@ pub use crate::theme::{
 pub use crate::toast::{Provider as ToastProvider, Root as Toast};
 pub use crate::toggle_group;
 pub use crate::{
-    checkbox, collapsible, combobox, composite, dialog, field, fieldset, form, menu, number_field,
-    otp_field, overlay, popover, popup, select, separator, slider, switch, tabs, toggle, toolbar,
-    tooltip,
+    chart, checkbox, collapsible, combobox, composite, dialog, field, fieldset, form, menu,
+    number_field, otp_field, overlay, popover, popup, select, separator, slider, switch, tabs,
+    toggle, toolbar, tooltip,
 };

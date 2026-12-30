@@ -51,6 +51,18 @@ Widgets `Listener` metadata path. It receives the original `RawPointerEvent`
 into a primary tap. Menu open state and overlay presentation remain owned by the
 normal popup/menu model rather than by a second pointer recognizer.
 
+`chart::Chart` draws line, area, bar and scatter series over one pair of axes,
+with a legend, values under the pointer, keyboard use and animation. Drawing
+follows the pixels, not the points, so a million points are fine:
+
+```rust
+Chart::new([
+    Series::bar("Sales", [120, 180, 150]),
+    Series::line("Goal", [100, 140, 180]),
+])
+.x_axis(ChartAxis::categories(["May", "June", "July"]))
+```
+
 ## W7 retained-control contract
 
 Custom/default visuals do not replace action, focus, editing, selection or

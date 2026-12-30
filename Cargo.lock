@@ -2373,6 +2373,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-charts-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-cli"
 version = "0.1.6"
 dependencies = [
@@ -2416,6 +2423,7 @@ name = "incular-controls"
 version = "0.1.6"
 dependencies = [
  "bitflags 2.13.1",
+ "criterion",
  "incular-config",
  "incular-core",
  "incular-rendering",

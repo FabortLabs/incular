@@ -1,0 +1,157 @@
+---
+title: Charts
+description: Line, area, bar and scatter charts with axes, a legend, values under the pointer and keyboard use.
+icon: ChartLine
+---
+
+`Chart` draws any mix of `Series` over one pair of axes. It picks the ticks,
+names the series in a legend, shows the values under the pointer and moves from
+old data to new. It takes its colors from the
+[control theme](/docs/api/design/theme) and works the same on desktop, phones
+and the web.
+
+```rust
+use incular::controls::chart::{Chart, ChartAxis, Series};
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Chart::new([
+                Series::bar("Sales", [120, 180, 150]),
+                Series::line("Goal", [100, 140, 180]),
+            ])
+            .x_axis(ChartAxis::categories(["May", "June", "July"]))
+            .y_axis(ChartAxis::new().title("Orders"))
+            .semantic_label("Orders by month"),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+A chart fills the space it is given, and takes 400 by 240 where there is no
+limit.
+
+## Series
+
+| Constructor | Draws | Good for |
+| --- | --- | --- |
+| `Series::line` | A line through the points | Values that change along `x` |
+| `Series::area` | A line with the space down to zero filled | Amounts that change along `x` |
+| `Series::bar` | A bar from zero for each point | Amounts to compare |
+| `Series::scatter` | A mark at each point | How two values relate |
+
+Points are `y` values, which count up from 0 along `x`, or `(x, y)` pairs of any
+number types. `None` leaves a gap. The points need no order.
+
+`stacked(true)` puts bars on bars and areas on areas, to show what they add up
+to. Otherwise bars stand side by side.
+
+Each series takes the next of eight colors, which stay apart with the common
+kinds of color blindness. A ninth series is gray, because a repeated color would
+name two series: combine some, or set `Series::color`. Scatter series also
+differ in the shape of their marks. With more than three of them, use several
+charts.
+
+## Axes
+
+| Method | Effect |
+| --- | --- |
+| `ChartAxis::new()` | Numbers |
+| `ChartAxis::categories([..])` | Names at 0, 1, 2 and so on |
+| `ChartAxis::time()` | Seconds since 1970 in UTC, with ticks on whole hours, days, months or years; `utc_offset` shows another time zone |
+| `title` | Says what the axis measures |
+| `format` | Writes the values, for units and other languages |
+| `min`, `max` | Fix an end instead of following the data |
+
+There is one vertical axis. Two measures with different units belong in two
+charts: give them the same `ChartController`, and the pointer shows the same
+place in both.
+
+## Many points
+
+Drawing takes about as long for a million points as for a few thousand, because
+it follows the pixels and not the points. Peaks stay visible: where points share
+a pixel, the line passes through the smallest and the largest.
+
+Collect the points into a `ChartData` once and pass clones of it, so that a
+rebuild does not copy them. To show a part, set `min` and `max` on the
+horizontal axis; the vertical axis follows the points in between.
+
+```rust
+use incular::controls::{
+    Button,
+    chart::{Chart, ChartAxis, ChartData, Series},
+};
+use incular::prelude::*;
+
+fn main() {
+    let samples: ChartData = (0..1_000_000)
+        .map(|index| (f64::from(index) / 1000.0).sin())
+        .collect();
+    let start = Signal::new(0.0);
+    let app = Application::new(move |_cx| {
+        let from = start.get();
+        let next = start.clone();
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::new([
+                Widget::from(Button::new("Next").on_click(move || {
+                    next.set(from + 10_000.0);
+                })),
+                Expanded::new(
+                    Chart::new([Series::line("Signal", &samples)])
+                        .x_axis(ChartAxis::new().min(from).max(from + 10_000.0)),
+                )
+                .into(),
+            ]),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## Pointer and keyboard
+
+| Input | Effect |
+| --- | --- |
+| Tab | Go through the legend, then to the chart |
+| Pointer over the chart, touch | Show the values there |
+| Left, Right | Go to the next point |
+| Page Up, Page Down | Go a tenth of the axis |
+| Home, End | First, last point |
+| Up, Down | Go to another series |
+| Escape | Hide the values |
+| Click, Enter, Space | Run `on_select` with the point |
+| Click or Space on a name in the legend | Hide or show the series |
+
+Screen readers get the chart as one image. It says its `semantic_label` and,
+after the increase and decrease gestures or the keys above, the values of a
+point.
+
+## Controller and style
+
+`ChartController` holds the highlighted `x` and the hidden series: `highlight`,
+`highlighted`, `set_visible` and `is_visible`. Reading them in a builder
+rebuilds it when they change.
+
+`legend` places the legend at the top, at the bottom or nowhere. `animation`
+sets how long the chart takes to grow and to move to new data; it takes no time
+where the system asks for less motion. `style` takes a `ChartStyle`; start from
+`ChartStyle::from_theme`.
+
+## Limits
+
+- Bars are upright, and there is no logarithmic axis.
+- The user cannot zoom or drag the axes; set `min` and `max` from your own
+  controls.
+- Labels write numbers and dates one way, such as 12,500 and 2026-05-31. Use
+  `format` for others.
+- Series of more than 4,096 points move to new values at once instead of
+  gradually.
