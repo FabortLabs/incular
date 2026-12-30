@@ -1,7 +1,7 @@
 //! `cargo incular doctor`: what each platform's builds still need, and how
 //! to install it.
 
-use crate::{android, process};
+use crate::{android, process, web};
 use std::{path::Path, process::Command};
 
 /// One check's result.
@@ -154,6 +154,39 @@ pub fn run() -> bool {
     } else {
         println!("  iOS builds need macOS with Xcode; this computer can't make them.");
     }
+
+    report.section("Web");
+    report.check(web::TRIPLE, target(web::TRIPLE));
+    report.check(
+        "wasm-bindgen",
+        match process::probe(Command::new("wasm-bindgen").arg("--version")) {
+            Some(version) => Status::Ok(format!(
+                "{}; an app that needs another version gets its own",
+                version.trim()
+            )),
+            None => {
+                Status::Optional("the first web build installs the version the app needs".into())
+            }
+        },
+    );
+    report.check(
+        "wasm-opt",
+        match process::probe(Command::new("wasm-opt").arg("--version")) {
+            Some(version) => Status::Ok(version.trim().to_owned()),
+            None => Status::Optional("install Binaryen for smaller release builds".into()),
+        },
+    );
+    report.check(
+        "Chrome",
+        match web::browser::chrome() {
+            Some(chrome) => Status::Ok(chrome.display().to_string()),
+            None => Status::Optional(
+                "`run web --screenshot` needs Chrome, Chromium or Edge; set CHROME_EXECUTABLE \
+                 to one in another place"
+                    .into(),
+            ),
+        },
+    );
     !report.failed
 }
 

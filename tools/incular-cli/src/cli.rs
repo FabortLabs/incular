@@ -7,7 +7,7 @@ use crate::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-/// Create, build and run Incular apps on desktop, Android and iOS.
+/// Create, build and run Incular apps on desktop, Android, iOS and the web.
 #[derive(Debug, Parser)]
 #[command(name = "cargo incular", bin_name = "cargo incular", version)]
 pub struct Cli {
@@ -53,10 +53,11 @@ pub enum Command {
     /// Build the app.
     Build(BuildArgs),
     /// Build and start the app, like `cargo run`, on this computer, a device,
-    /// an emulator or a simulator.
+    /// an emulator, a simulator or in the browser.
     Run(RunArgs),
-    /// Build and start the app on this computer and patch code edits into it
-    /// while it runs, under `dx serve --hot-patch`.
+    /// Build and start the app and show code edits while it runs: on this
+    /// computer they are patched in, under `dx serve --hot-patch`; in the
+    /// browser the page reloads.
     HotRun(HotRunArgs),
     /// Copy components from the registry into the app, where they are yours
     /// to change.
@@ -74,10 +75,10 @@ pub enum Command {
     /// Show the app `cargo incular` would build here, as Incular.toml and
     /// the package resolve.
     Info(InfoArgs),
-    /// List the Android devices and emulators, and the iOS simulators, an
-    /// app can run on.
+    /// List the Android devices and emulators, the iOS simulators and the
+    /// browser an app can run in.
     Devices,
-    /// Delete the Android and iOS projects generated for the app.
+    /// Delete the Android, iOS and web builds generated for the app.
     Clean(CleanArgs),
     /// Check that the tools each platform's builds need are installed.
     Doctor,
@@ -92,6 +93,18 @@ pub enum Platform {
     Android,
     /// The iOS simulator (macOS with Xcode only).
     Ios,
+    /// The browser. `build` writes a site for any static web server, and
+    /// `run` serves it on this computer.
+    Web,
+}
+
+/// Where `hot-run` runs the app.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum HotPlatform {
+    /// This computer: Windows, macOS or Linux.
+    Desktop,
+    /// The browser.
+    Web,
 }
 
 #[derive(Debug, Args)]
@@ -198,7 +211,8 @@ impl AppSelection {
 pub struct AppArgs {
     #[command(flatten)]
     pub which: AppSelection,
-    /// Cargo features. On Android and iOS they replace build.mobile-features.
+    /// Cargo features. On Android and iOS they replace build.mobile-features,
+    /// on the web build.web-features.
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     pub features: Option<Vec<String>>,
     /// Optimized build.
@@ -245,6 +259,25 @@ pub struct BuildArgs {
     pub device: bool,
 }
 
+/// How `run web` and `hot-run web` serve the app.
+#[derive(Clone, Copy, Debug, Default, Args)]
+pub struct ServeArgs {
+    /// Web: the port to serve on [default: 8080, or the next free one].
+    #[arg(long)]
+    pub port: Option<u16>,
+    /// Web: only print the address, without opening the browser.
+    #[arg(long)]
+    pub no_open: bool,
+}
+
+impl ServeArgs {
+    /// Whether the command line set any of them.
+    #[must_use]
+    pub const fn is_set(self) -> bool {
+        self.port.is_some() || self.no_open
+    }
+}
+
 #[derive(Debug, Args)]
 pub struct RunArgs {
     #[arg(value_enum, default_value_t = Platform::Desktop)]
@@ -261,8 +294,8 @@ pub struct RunArgs {
     /// Android and iOS: start the app and return, without showing its log.
     #[arg(long, conflicts_with = "screenshot")]
     pub no_logs: bool,
-    /// Android and iOS: save a screenshot, and the app's log beside it, then
-    /// stop the app.
+    /// Android, iOS and web: save a screenshot, and the app's log beside it,
+    /// then stop the app. The web's is taken by a headless Chrome or Edge.
     #[arg(long, value_name = "PNG")]
     pub screenshot: Option<PathBuf>,
     /// Seconds to wait before --screenshot.
@@ -273,6 +306,8 @@ pub struct RunArgs {
         requires = "screenshot"
     )]
     pub wait: u64,
+    #[command(flatten)]
+    pub serve: ServeArgs,
     /// Desktop: arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
@@ -280,12 +315,17 @@ pub struct RunArgs {
 
 #[derive(Debug, Args)]
 pub struct HotRunArgs {
+    #[arg(value_enum, default_value_t = HotPlatform::Desktop)]
+    pub platform: HotPlatform,
     #[command(flatten)]
     pub which: AppSelection,
-    /// Cargo features, beside the one that turns on Incular's hot reload.
+    /// Cargo features, beside the one that turns on Incular's hot reload. On
+    /// the web they replace build.web-features.
     #[arg(long, value_delimiter = ',', value_name = "LIST")]
     pub features: Option<Vec<String>>,
-    /// Arguments for the app, after `--`.
+    #[command(flatten)]
+    pub serve: ServeArgs,
+    /// Desktop: arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
 }

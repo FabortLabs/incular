@@ -1,11 +1,11 @@
 # incular-cli
 
-`cargo incular` creates, builds and runs Incular apps on desktop, Android and
-iOS. On desktop it runs the app like `cargo run`, or with hot reload under
-`cargo incular hot-run`; on Android and iOS it
-generates the Gradle project or app bundle around Incular's native shell,
-installs the app on a device, emulator or simulator, and shows its log. It
-drives Cargo, the Dioxus CLI, Gradle, the Android SDK tools and Xcode's
+`cargo incular` creates, builds and runs Incular apps on desktop, Android, iOS
+and the web. On desktop it runs the app like `cargo run`, or with hot reload
+under `cargo incular hot-run`; on Android and iOS it generates the Gradle
+project or app bundle around Incular's native shell, installs the app on a
+device, emulator or simulator, and shows its log; for the web it writes a site
+that any static web server can host, and serves it to your browser. It drives Cargo, the Dioxus CLI, Gradle, the Android SDK tools and Xcode's
 command-line tools; it doesn't replace them.
 
 ```sh
@@ -22,9 +22,12 @@ cargo incular run                   # desktop, like cargo run; `-- args` go to t
 cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
+cargo incular run web               # serve the app here, open the browser, show the page's log
+cargo incular hot-run web           # the same, and build and reload the page on every save
+cargo incular build web --dist      # a site for any static web server
 cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
-cargo incular devices               # connected Android devices and booted iOS simulators
+cargo incular devices               # connected Android devices, booted iOS simulators and the browser
 cargo incular info                  # the package, binary, Incular.toml and features the tool uses
 cargo incular search                # the components in the registry; words filter them
 cargo incular icons house           # find icons; without words, their libraries by maker
@@ -65,11 +68,14 @@ existing `src/main.rs` and `AGENTS.md`, and adds `/target` to an existing
 
 - Desktop: arguments after `--`, passed to the app, as with `cargo run`.
   `hot-run` passes them on too.
+- Web: `--port <port>` instead of 8080 or the next free one, and `--no-open` to
+  only print the address. `hot-run web` takes them too.
 - Android: `--device <serial>` to pick from several devices, and `--abi` to
   build another ABI than the device's.
-- Android and iOS: `--no-logs` to launch and return, and
-  `--screenshot <png> [--wait <seconds>]` to save a screenshot and the app's
-  log, then stop the app.
+- Android and iOS: `--no-logs` to launch and return.
+- Android, iOS and the web: `--screenshot <png> [--wait <seconds>]` to save a
+  screenshot and the app's log, then stop the app. It fails when the app did,
+  so it is also a quick test for CI.
 
 Every example in an Incular checkout is such an app, with its own
 `Incular.toml`:
@@ -77,6 +83,7 @@ Every example in an Incular checkout is such an app, with its own
 ```sh
 cargo run -p incular-cli -- run android -p incular-counter-example --abi x86_64
 cargo run -p incular-cli -- run ios -p incular-counter-example --screenshot shots/counter.png
+cargo run -p incular-cli -- run web -p incular-counter-example --release
 ```
 
 ## Incular.toml
@@ -94,6 +101,7 @@ build = 1                      # Android versionCode, iOS CFBundleVersion
 [build]
 bin = "my_app"                 # which binary, when the package has several
 mobile-features = ["mobile"]   # features of Android and iOS builds, which drop default features
+web-features = ["web"]         # features of web builds; default: mobile-features with web for mobile
 
 [android]
 min-sdk = 26
@@ -106,6 +114,9 @@ dependencies = []              # Maven artifacts they use, e.g. "group:name:1.0"
 [ios]
 deployment-target = "16.0"
 info = {}                      # Info.plist entries, e.g. { NSCameraUsageDescription = "…" }
+
+[web]
+base = "/shop/"                # the site's folder with the app; only for routes in the path, no default
 
 [network]
 cleartext = false              # plain HTTP to any host
@@ -120,7 +131,7 @@ Unknown keys and invalid values are errors. Without an `Incular.toml` the app
 gets the id `dev.incular.apps.<binary>`, which is fine for trying things out
 but not for shipping.
 
-The generated projects live under `target/incular/<binary>/{android,ios}`.
+The generated projects live under `target/incular/<binary>/{android,ios,web}`.
 Gradle files whose contents didn't change are not rewritten, so Gradle's
 caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
 
@@ -176,12 +187,14 @@ licence asks for.
 
 `cargo incular run` runs the app with `cargo run`, so it behaves the same
 with or without the tool. `cargo incular hot-run` serves it with
-`dx serve --hot-patch` instead. That needs the
+`dx serve --hot-patch` instead, and `hot-run web` is described
+[below](#web). That needs the
 [Dioxus CLI](https://dioxuslabs.com/) (`cargo install dioxus-cli --locked`)
 and an app that can hot reload: it depends on Incular with the `hot-reload`
 feature, or has a feature that turns it on (`hot-reload =
 ["incular/hot-reload"]`, which the tool enables). When either is missing,
-`hot-run` stops and says what to add. Hot reload is desktop-only.
+`hot-run` stops and says what to add. Patching is desktop-only; `hot-run web`
+needs neither.
 
 ## Android
 
@@ -240,11 +253,43 @@ feature, or has a feature that turns it on (`hot-reload =
   `Info.plist` (UIScene manifest pointing at `IncularSceneDelegate`, then
   `[ios] info`), and signs it ad hoc.
 
+## Web
+
+- Needs the Rust target: `rustup target add wasm32-unknown-unknown`. The first
+  build installs the `wasm-bindgen` version of the app's `Cargo.lock` with
+  `cargo install`, in Cargo's home directory, unless that version is on `PATH`.
+- `build web` writes `target/incular/<binary>/web`: `index.html`, a script and
+  the `.wasm` module. Copy it to any static web server. The script's and the
+  module's names change with every version, so browsers can keep them for good
+  and need to ask only for `index.html` again.
+- Ship `--dist`, the smallest build. `--release` and `--dist` also run
+  [Binaryen](https://github.com/WebAssembly/binaryen)'s `wasm-opt` when it is on
+  `PATH`. Let the server compress the files. Debug builds are large and slow.
+- `run web` serves the site at `http://localhost:8080`, to this computer only,
+  and shows the page's console and errors in the terminal.
+- `hot-run web` builds again and reloads the page when a source, a local crate,
+  `Incular.toml` or a file in `platform/web` changes. The app starts over, with
+  what it restores from the browser's storage. When a build fails, the page
+  stays as it is.
+- `run web --screenshot shot.png` uses a headless Chrome, Chromium or Edge, from
+  `PATH`, the usual places or `CHROME_EXECUTABLE`. It fails when the app drew
+  nothing in `--wait` seconds, or left an error unhandled.
+- Files in `platform/web`, next to `Incular.toml`, are copied into the site: a
+  `favicon.svg`, `.png` or `.ico`, which the page then links to, or a
+  `robots.txt`. An `index.html` there replaces the page. It needs `{{app}}` at
+  the start of its `<head>`, where the tool puts what loads the app, and may use
+  `{{name}}`. The `<html>` element's `data-incular` is `loading`, then `ready`
+  when the app has drawn, or `failed` or `unsupported`: use it to style a
+  loading screen.
+- An app works in any folder of a site. One that keeps its routes in the path
+  (`UrlStrategy::Path`) must know the folder: set `base` under `[web]`, and let
+  the server answer the routes with `index.html`.
+
 ## Contract
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them. |
+| Ownership | Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
 | Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; no framework crates. |
-| Support | Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported. |
+| Support | Desktop runs, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported. |

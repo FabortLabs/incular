@@ -133,6 +133,7 @@ pub struct RawConfig {
     network: NetworkConfig,
     android: RawAndroid,
     ios: RawIos,
+    web: RawWeb,
     registry: RegistryConfig,
 }
 
@@ -150,6 +151,7 @@ struct RawApp {
 struct RawBuild {
     bin: Option<String>,
     mobile_features: Option<Vec<String>>,
+    web_features: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -168,6 +170,12 @@ struct RawAndroid {
 struct RawIos {
     deployment_target: Option<String>,
     info: BTreeMap<String, PlistValue>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawWeb {
+    base: Option<String>,
 }
 
 /// `[registry]`: where `cargo incular add` gets components and puts them.
@@ -247,6 +255,7 @@ pub struct AppConfig {
     pub network: NetworkConfig,
     pub android: AndroidConfig,
     pub ios: IosConfig,
+    pub web: WebConfig,
     pub registry: RegistryConfig,
 }
 
@@ -276,6 +285,18 @@ pub struct IosConfig {
     pub info: BTreeMap<String, PlistValue>,
 }
 
+/// `[web]`, and the web's key of `[build]`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WebConfig {
+    /// `build.web-features`; without it, see
+    /// [`AppConfig::web_features`].
+    pub features: Option<Vec<String>>,
+    /// The folder of the site that the app is served from, like `/shop/`.
+    /// Only apps that keep routes in the path need it: other pages work in
+    /// any folder.
+    pub base: Option<String>,
+}
+
 impl AppConfig {
     /// Fills `raw`'s gaps from the package and validates the result.
     /// `explicit` is whether the values came from an `Incular.toml`, which
@@ -288,6 +309,7 @@ impl AppConfig {
             network,
             android,
             ios,
+            web,
             registry,
         } = raw;
         let id = match app.id {
@@ -329,6 +351,10 @@ impl AppConfig {
                     .unwrap_or_else(|| format!("{}.{}", MIN_IOS_VERSION.0, MIN_IOS_VERSION.1)),
                 info: ios.info,
             },
+            web: WebConfig {
+                features: build.web_features,
+                base: web.base,
+            },
             registry,
         };
         config.validate()?;
@@ -340,6 +366,22 @@ impl AppConfig {
     #[must_use]
     pub fn ios_bundle_id(&self) -> String {
         self.id.replace('_', "-")
+    }
+
+    /// The Cargo features of web builds, which turn default features off:
+    /// `build.web-features`, else those of mobile builds with `web` in place
+    /// of `mobile` when the package has a `web` feature.
+    #[must_use]
+    pub fn web_features(&self, has_web_feature: bool) -> Vec<String> {
+        if let Some(configured) = &self.web.features {
+            return configured.clone();
+        }
+        let shared = self.mobile_features.iter();
+        has_web_feature
+            .then(|| "web".to_owned())
+            .into_iter()
+            .chain(shared.filter(|feature| *feature != "mobile").cloned())
+            .collect()
     }
 
     fn validate(&self) -> Result<()> {
@@ -374,6 +416,23 @@ impl AppConfig {
             .find(|feature| !is_word(feature, "-_/"))
         {
             bail!("build.mobile-features: {feature:?} is not a Cargo feature name");
+        }
+        if let Some(feature) = self
+            .web
+            .features
+            .iter()
+            .flatten()
+            .find(|feature| !is_word(feature, "-_/"))
+        {
+            bail!("build.web-features: {feature:?} is not a Cargo feature name");
+        }
+        if let Some(base) = &self.web.base
+            && !is_base_path(base)
+        {
+            bail!(
+                "web.base is {base:?}; use the path of the app's folder with a / at both ends, \
+                 like \"/shop/\", or \"/\" for the site's root"
+            );
         }
         if self.android.min_sdk < MIN_ANDROID_SDK {
             bail!(
@@ -449,6 +508,19 @@ fn is_word(text: &str, extra: &str) -> bool {
         && text
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || extra.contains(character))
+}
+
+/// `/` or `/folder/…/`, in characters that a URL needs no escapes for.
+fn is_base_path(base: &str) -> bool {
+    base == "/"
+        || base
+            .strip_prefix('/')
+            .and_then(|rest| rest.strip_suffix('/'))
+            .is_some_and(|folders| {
+                folders.split('/').all(|folder| {
+                    is_word(folder, "-_.~") && !folder.bytes().all(|byte| byte == b'.')
+                })
+            })
 }
 
 /// A valid id on both platforms: two or more dot-separated parts, each a

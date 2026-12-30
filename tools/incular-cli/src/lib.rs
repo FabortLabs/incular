@@ -1,5 +1,5 @@
-//! `cargo incular`: create, build and run Incular apps on desktop, Android
-//! and iOS.
+//! `cargo incular`: create, build and run Incular apps on desktop, Android,
+//! iOS and the web.
 //!
 //! ```text
 //! cargo incular new my_app          # a counter app with an Incular.toml
@@ -9,8 +9,10 @@
 //! cargo incular hot-run             # desktop, patching edits in under dx
 //! cargo incular run android         # build, install, launch, show the log
 //! cargo incular build ios           # an .app bundle for the simulator
+//! cargo incular run web             # serve it here and open the browser
+//! cargo incular build web           # a site for any static web server
 //! cargo incular info                # the app and config resolved here
-//! cargo incular devices             # phones, emulators and simulators
+//! cargo incular devices             # phones, emulators, simulators, browser
 //! cargo incular add button          # copy components in from the registry
 //! cargo incular clean               # delete the generated native projects
 //! cargo incular doctor              # what each platform still needs
@@ -38,9 +40,12 @@ pub mod new;
 pub mod process;
 pub mod project;
 pub mod registry;
+pub mod web;
 
 use anyhow::{Result, bail};
-use cli::{BuildArgs, CleanArgs, Cli, Command, HotRunArgs, InfoArgs, Platform, RunArgs};
+use cli::{
+    BuildArgs, CleanArgs, Cli, Command, HotPlatform, HotRunArgs, InfoArgs, Platform, RunArgs,
+};
 use project::Project;
 use std::{path::PathBuf, time::Duration};
 
@@ -142,18 +147,25 @@ fn build(args: &BuildArgs) -> Result<()> {
             };
             ios::build(&project, profile, features, destination)?
         }
+        Platform::Web => web::build(&project, profile, features)?,
     };
     println!("{}", built.display());
     Ok(())
 }
 
 fn run_app(args: &RunArgs) -> Result<()> {
-    let mobile = args.platform != Platform::Desktop;
-    if !mobile && (args.screenshot.is_some() || args.no_logs) {
-        bail!("--screenshot and --no-logs are for Android and iOS");
+    let mobile = [Platform::Android, Platform::Ios].contains(&args.platform);
+    if args.screenshot.is_some() && args.platform == Platform::Desktop {
+        bail!("--screenshot is for Android, iOS and the web");
     }
-    if mobile && !args.args.is_empty() {
+    if args.no_logs && !mobile {
+        bail!("--no-logs is for Android and iOS");
+    }
+    if args.platform != Platform::Desktop && !args.args.is_empty() {
         bail!("arguments after -- are for desktop runs");
+    }
+    if args.serve.is_set() && (args.platform != Platform::Web || args.screenshot.is_some()) {
+        bail!("--port and --no-open are for `run web` without --screenshot");
     }
     if args.platform != Platform::Android && (args.device.is_some() || args.abi.is_some()) {
         bail!("--device and --abi are for Android");
@@ -183,12 +195,32 @@ fn run_app(args: &RunArgs) -> Result<()> {
             let app = ios::build(&project, profile, features, ios::Destination::Simulator)?;
             ios::run(&project, &app, &Attach::from_args(args))
         }
+        Platform::Web => match Attach::from_args(args) {
+            Attach::Screenshot { path, wait } => {
+                web::screenshot(&project, profile, features, &path, wait)
+            }
+            Attach::Logs | Attach::Detach => web::run(&project, profile, features, &args.serve),
+        },
     }
 }
 
 fn hot_run(args: &HotRunArgs) -> Result<()> {
-    let project = Project::find(&args.which.selection())?;
-    desktop::hot_run(&project, args.features.as_deref(), &args.args)
+    let selection = args.which.selection();
+    let features = args.features.as_deref();
+    match args.platform {
+        HotPlatform::Desktop => {
+            if args.serve.is_set() {
+                bail!("--port and --no-open are for `hot-run web`");
+            }
+            desktop::hot_run(&Project::find(&selection)?, features, &args.args)
+        }
+        HotPlatform::Web => {
+            if !args.args.is_empty() {
+                bail!("arguments after -- are for desktop runs");
+            }
+            web::hot_run(&selection, features, &args.serve)
+        }
+    }
 }
 
 fn info(args: &InfoArgs) -> Result<()> {
@@ -239,6 +271,14 @@ fn info(args: &InfoArgs) -> Result<()> {
         (
             "iOS",
             format!("deployment target {}", config.ios.deployment_target),
+        ),
+        (
+            "Web",
+            format!(
+                "features {}, base {}",
+                project.web_features().join(", "),
+                config.web.base.as_deref().unwrap_or("any folder")
+            ),
         ),
         ("Generated", project.generated_dir("").display().to_string()),
     ];
