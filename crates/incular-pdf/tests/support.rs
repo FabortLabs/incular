@@ -62,7 +62,7 @@ pub fn canvas(draw: impl FnOnce(&mut Canvas)) -> Pdf {
 pub fn use_inter() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../incular-web/fonts/Inter-Regular.ttf"
+        "/../incular-assets/fonts/Inter-Regular.ttf"
     );
     incular_text::register_application_font(std::fs::read(path).expect("the font is there"));
 }

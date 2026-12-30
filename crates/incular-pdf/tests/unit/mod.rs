@@ -160,7 +160,7 @@ fn a_mesh_mixes_the_colors_of_its_corners() {
 fn inter(marks: u16) -> FontHandle {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../incular-web/fonts/Inter-Regular.ttf"
+        "/../incular-assets/fonts/Inter-Regular.ttf"
     );
     let mut bytes = std::fs::read(path).expect("the font is there");
     let entry = bytes
