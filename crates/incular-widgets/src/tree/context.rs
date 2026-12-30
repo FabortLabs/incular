@@ -459,6 +459,32 @@ impl WidgetTree {
         LocaleResolver::resolve_message(std::slice::from_ref(&scope.0), scope.1.as_ref(), key)
             .map(|message| message.value.to_owned())
     }
+
+    /// The application's translation of a text menu button at a mounted
+    /// element: from the nearest [`Localizations`](crate::Localizations)
+    /// catalog, else from [`WidgetsLocalizations`](crate::WidgetsLocalizations).
+    /// It introduces no retained build dependency.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn context_menu_label_at(
+        &self,
+        id: ElementId,
+        button: crate::ContextMenuButtonType,
+    ) -> Option<String> {
+        let keys = button.message_keys()?;
+        keys.into_iter()
+            .find_map(|key| self.localized_text_at(id, key))
+            .or_else(|| {
+                let widgets = self
+                    .elements
+                    .get(id.0)?
+                    .build_context
+                    .read_shared::<crate::WidgetsLocalizations>()?;
+                keys.into_iter()
+                    .find_map(|key| widgets.message(key))
+                    .map(str::to_owned)
+            })
+    }
 }
 
 /// Nearest declared Focus/FocusScope boundary for build-time lookup.

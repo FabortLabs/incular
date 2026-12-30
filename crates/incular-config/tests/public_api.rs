@@ -132,6 +132,27 @@ fn preferred_locale_uses_icu_parent_fallback_before_catalog_default() {
 }
 
 #[test]
+fn direction_follows_the_script_of_the_locale() {
+    for tag in [
+        "ar", "fa", "ur", "ps", "sd", "ug", "he", "iw", "yi", "dv", "ckb", "ks", "az-Arab",
+        "uz-Arab", "pa-Arab", "pa-PK", "uz-AF",
+    ] {
+        assert_eq!(
+            LocaleResolver::text_direction(&locale(tag)),
+            TextDirection::Rtl,
+            "{tag}"
+        );
+    }
+    for tag in ["az", "uz", "pa", "ks-Deva", "ar-Latn", "ku", "hi", "ja"] {
+        assert_eq!(
+            LocaleResolver::text_direction(&locale(tag)),
+            TextDirection::Ltr,
+            "{tag}"
+        );
+    }
+}
+
+#[test]
 fn direction_and_formats_use_icu_data() {
     assert_eq!(
         LocaleResolver::text_direction(&locale("ar")),
