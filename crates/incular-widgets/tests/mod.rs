@@ -24,6 +24,8 @@ mod animate;
 mod animated_builders;
 #[path = "animated_cross_fade.rs"]
 mod animated_cross_fade;
+#[path = "animated_list_edits.rs"]
+mod animated_list_edits;
 #[path = "animated_size.rs"]
 mod animated_size;
 #[path = "animated_switcher.rs"]
