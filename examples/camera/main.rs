@@ -92,7 +92,11 @@ fn main() {
             None => Ok(None),
         }
     });
-    let shutter = Shutter::new(|camera: Camera| camera.photo());
+    let shutter = Shutter::new(|camera: Camera| async move {
+        let photo = camera.photo().await;
+        tracing_line(&format!("CAMERA photo {:?} bytes", photo.as_ref().map(|photo| photo.jpeg().len())));
+        photo
+    });
 
     let mut options = WindowOptions::new("Camera");
     options.initial_logical_size = Size::new(800.0, 740.0);
