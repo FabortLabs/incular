@@ -6,52 +6,46 @@ use crate::permissions::{
     PromptQueue, SETTINGS_ONLY, permission_code, permission_from_code, permission_status,
 };
 use incular_platform::{
-    device::DeviceError,
+    device::{DeviceError, post_to_ui_thread},
     permissions::{Permission, PermissionRequest, PermissionStatus, install_host},
 };
-use incular_runtime::RuntimeWake;
 use jni_sys::{JNIEnv, jclass, jint};
-use std::{
-    cell::RefCell,
-    sync::{Arc, Mutex, PoisonError},
-};
-
-static REQUESTS: Mutex<Vec<PermissionRequest>> = Mutex::new(Vec::new());
+use std::cell::RefCell;
 
 thread_local! {
     static PROMPTS: RefCell<PromptQueue> = RefCell::default();
 }
 
-/// Takes requests from any thread; `wake` leads to [`answer`].
-pub(super) fn install(wake: Arc<dyn RuntimeWake>) {
-    install_host(move |request| {
-        REQUESTS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(request);
-        wake.wake();
-    });
+/// Takes requests from any thread.
+pub(super) fn install() {
+    install_host(|request| post_to_ui_thread(|| answer(request)));
 }
 
-/// Answers what was asked since the last call.
-pub(super) fn answer() {
-    let requests = std::mem::take(&mut *REQUESTS.lock().unwrap_or_else(PoisonError::into_inner));
-    for request in requests {
-        match request {
-            PermissionRequest::Status { permission, reply } => reply.send(status(permission)),
-            PermissionRequest::Prompt { permission, reply } => {
-                PROMPTS.with_borrow_mut(|prompts| prompts.add(permission, reply));
-            }
-            PermissionRequest::OpenSettings { reply, .. } => {
-                reply.send(if java::call_bool(c"openAppSettings", c"()Z", &[]) {
-                    Ok(())
-                } else {
-                    Err(DeviceError::Unavailable)
-                });
-            }
+fn answer(request: PermissionRequest) {
+    match request {
+        // The system asks when the sensor is used, and announces reads of the
+        // clipboard.
+        PermissionRequest::Status {
+            permission: Permission::Biometrics | Permission::Clipboard,
+            reply,
+        }
+        | PermissionRequest::Prompt {
+            permission: Permission::Biometrics | Permission::Clipboard,
+            reply,
+        } => reply.send(Ok(PermissionStatus::NotRequired)),
+        PermissionRequest::Status { permission, reply } => reply.send(status(permission)),
+        PermissionRequest::Prompt { permission, reply } => {
+            PROMPTS.with_borrow_mut(|prompts| prompts.add(permission, reply));
+            open_prompts();
+        }
+        PermissionRequest::OpenSettings { reply, .. } => {
+            reply.send(if java::call_bool(c"openAppSettings", c"()Z", &[]) {
+                Ok(())
+            } else {
+                Err(DeviceError::Unavailable)
+            });
         }
     }
-    open_prompts();
 }
 
 /// Works through the queue until a prompt is on screen. Kotlin and the

@@ -10,6 +10,8 @@ mod application_shell;
 mod application_shell_capabilities;
 #[path = "display_placement.rs"]
 mod display_placement;
+#[path = "link_command.rs"]
+mod link_command;
 #[path = "platform_menu.rs"]
 mod platform_menu;
 #[path = "system_environment.rs"]

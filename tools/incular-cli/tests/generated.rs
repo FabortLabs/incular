@@ -99,6 +99,9 @@ fn gradle_project_uses_the_config() {
     );
     assert_eq!(manifest.matches("android.permission.INTERNET").count(), 1);
     assert!(manifest.contains("android.permission.CAMERA"), "{manifest}");
+    // The clipboard's Kotlin side looks its provider up under this name.
+    let authority = "android:authorities=\"${applicationId}.incular.clipboard\"";
+    assert!(manifest.contains(authority), "{manifest}");
 
     assert!(file(&files, "local.properties").contains("sdk.dir=/sdk\\:root"));
 }
@@ -254,6 +257,7 @@ fn plain_http_is_off_until_asked_for() {
     assert!(
         !ios::info_plist(&config, "demo", Destination::Device).contains("NSAppTransportSecurity")
     );
+    assert!(!desktop::info_plist(&config, "demo").contains("NSAppTransportSecurity"));
 }
 
 #[test]
@@ -263,9 +267,10 @@ fn plain_http_to_any_host() {
     let manifest = file(&files, MANIFEST);
     assert!(manifest.contains("android:usesCleartextTraffic=\"true\""));
     let plist = ios::info_plist(&config, "demo", Destination::Device);
-    assert!(plist.contains(
-        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>"
-    ));
+    let security =
+        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>";
+    assert!(plist.contains(security));
+    assert!(desktop::info_plist(&config, "demo").contains(security));
 }
 
 #[test]
@@ -498,6 +503,10 @@ fn links_reach_apple_and_linux() {
         "<key>com.apple.developer.associated-domains</key><array>\
          <string>applinks:example.com</string><string>applinks:*.example.com</string></array>"
     ));
+    assert_eq!(
+        desktop::links_variable(&config).as_deref(),
+        Some("com.example.app notes notes-beta")
+    );
     let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a")).unwrap();
     assert!(
         entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),

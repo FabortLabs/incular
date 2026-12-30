@@ -225,6 +225,15 @@ impl MobileEngine {
         self.application.begin_launch(ended_by_system);
     }
 
+    /// The user opened links that lead to the app. Files are for the shell to
+    /// leave out.
+    pub fn open_links(&mut self, links: impl IntoIterator<Item = incular_platform::links::Url>) {
+        let activation = incular_platform::ApplicationActivation::open_urls(links);
+        if !activation.urls().is_empty() {
+            self.application.handle_application_activation(activation);
+        }
+    }
+
     /// The application, for platform crates that publish extra events.
     pub const fn application_mut(&mut self) -> &mut Application {
         &mut self.application

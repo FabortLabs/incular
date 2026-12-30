@@ -70,8 +70,8 @@ The newer visual integration galleries are:
 
 - `canvas_layers` — direct `Canvas` commands, clips, transforms, generated
   images, paths, gradients, and a retained `CustomPaint` boundary.
-- `external_texture` — a wgpu render pass on the renderer's own device, shown
-  by a `Texture` widget that can be frozen. It turns on `dx12`, so that the
+- `external_texture` — a wgpu render pass on the renderer's own device, and YUV
+  frames from CPU memory, shown by `Texture` widgets that can be frozen. It turns on `dx12`, so that the
   Windows renderer uses wgpu.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.

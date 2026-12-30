@@ -528,23 +528,25 @@ native side:
 ### 11.1 Calling platform APIs from Rust
 
 Incular does not need Flutter's message channels: Rust can call the platform
-directly. The engine exposes, per platform, the handles a plugin needs:
+directly. Each shell has a `native` module with the handles a plugin needs:
 
 ```rust
-// incular-android
-pub struct AndroidContext { /* JavaVM, Activity/Context global refs, main-thread looper */ }
-impl AndroidContext {
-    pub fn with_env<R>(&self, f: impl FnOnce(&mut jni::JNIEnv, &JObject /* activity */) -> R) -> R;
-    pub fn activity_result_launcher(&self) -> ActivityResults; // startActivityForResult / permission results
-}
+// incular_android::native, with the `jni` crate it is built on
+pub fn with_env<T>(work: impl FnOnce(&mut Env) -> jni::errors::Result<T>) -> Result<T, DeviceError>;
+pub fn on_activity<T>(work: impl FnOnce(&mut Env, &JObject) -> ..) -> DeviceFuture<T>;
+pub fn start_activity_for_result(make_intent: ..) -> DeviceFuture<ActivityResult>;
+pub fn intents() -> DeviceEvents<Intent>;
 
-// incular-ios
-pub struct IosContext { /* MainThreadMarker, UIWindowScene, root UIViewController */ }
+// incular_ios::native
+pub fn view_controller(main_thread: MainThreadMarker) -> Option<Retained<UIViewController>>;
 ```
 
-These are backend-class APIs (ARCHITECTURE.md API classes) reached through
-`incular::android` / `incular::ios`, cfg-gated, and only valid on the main
-thread (`MainThreadMarker` on iOS makes that a type error).
+`with_env` works on any thread and attaches it. Activities and controllers
+belong to the main thread: `on_activity` goes there itself, and
+`MainThreadMarker` makes a mistake on iOS a type error. Code that needs no
+activity can go there with `incular_platform::device::on_ui_thread`, on every
+platform. Apps reach the modules as `incular::android::native` and
+`incular::ios::native`.
 
 ### 11.2 Plugin crates
 
@@ -593,10 +595,9 @@ iOS). Kotlin classes called from native code need ProGuard keep rules; the
 plugin ships them in `consumer-rules.pro`, and the CLI fails the build if a
 plugin with Android sources has none.
 
-Plugin crates that need asynchronous platform results (permission dialogs,
-pickers, activity results) use the existing `NativeRequestId` /
-`NativeOperationCompletion` pattern, so results are typed and stale results
-for a closed view are dropped.
+Plugin crates return a `DeviceFuture` for one platform result (a picker, an
+activity result) and `DeviceEvents` for many, both from
+`incular_platform::device`.
 
 > Status: `cargo incular` reads `sources` (a list of Kotlin and Java
 > directories) and `dependencies` of `plugin.android`, and the same under
@@ -1086,12 +1087,12 @@ memory.
   device while it draws. The `Texture` widget paints it, and
   `TextureRegistration::mark_frame_available` repaints that picture only.
   The same code runs on Android and iOS; neither was tried on a device.
-- **Handles without a copy (done, except YUV).**
-  `GpuDevice::open_hardware_buffer` takes an `AHardwareBuffer` with the Vulkan
-  renderer, `open_io_surface` the `IOSurface` of a `CVPixelBuffer`. Only 8-bit
-  RGBA and BGRA can be drawn. The YUV formats that cameras and decoders prefer
-  need a conversion in the image shaders and, on Android, a Vulkan sampler
-  that knows the vendor's format.
+- **Handles without a copy (done).** `GpuDevice::open_hardware_buffer` takes
+  an `AHardwareBuffer` with the Vulkan renderer, `open_io_surface` the
+  `IOSurface` of a `CVPixelBuffer`, in RGB or YUV. The image shader converts
+  YUV while it draws. Android's formats known only to the driver first go
+  through a Vulkan pass that copies their samples into planes. Neither was
+  tried on a device.
 
 ### 16.3 Devtools and hot reload
 

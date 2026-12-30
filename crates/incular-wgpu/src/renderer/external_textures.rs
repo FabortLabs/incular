@@ -67,7 +67,7 @@ impl WgpuRenderer {
             .with_opacity(opacity)
             .with_source_clamp(texture.crop().is_some())
             .with_image_sampling(sampling, 0.)
-            .with_texture_alpha(texture.alpha());
+            .with_texture_code(texture.shader_code());
         if let Some(uv) = texture.crop() {
             instance.uv = uv;
         }
@@ -89,12 +89,19 @@ impl WgpuRenderer {
                 let Some(params) = filter_params else {
                     return Some(ImageBinding::External(texture));
                 };
-                let binding = self.source_filter_bind_group_bytes(
-                    texture.view(),
-                    self.image_samplers.get(&sampling)?,
-                    bytemuck::bytes_of(&params),
-                );
+                let sampler = self.image_samplers.get(&sampling)?;
+                let yuv = texture.is_yuv();
+                let binding = if yuv {
+                    texture.filtered_yuv_bind_group(sampler, &params.paint)
+                } else {
+                    self.source_filter_bind_group_bytes(
+                        texture.view(),
+                        sampler,
+                        bytemuck::bytes_of(&params),
+                    )
+                };
                 Some(ImageBinding::Filtered(Arc::new(ImagePaintFilter {
+                    yuv,
                     params,
                     binding,
                 })))

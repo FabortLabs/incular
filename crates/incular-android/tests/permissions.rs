@@ -1,8 +1,8 @@
 //! Android's permission flags become one status.
 
 use incular_android::permissions::{
-    APPROXIMATE, DECLARED, DENIED_BEFORE, EXPLAIN, GRANTED, PromptQueue, SETTINGS_ONLY,
-    permission_code, permission_from_code, permission_status,
+    APPROXIMATE, DECLARED, EXPLAIN, GRANTED, PromptQueue, REFUSED, SETTINGS_ONLY, permission_code,
+    permission_from_code, permission_status,
 };
 use incular_platform::{
     device::{DeviceError, DeviceFuture},
@@ -24,8 +24,8 @@ fn flags_tell_whether_the_user_can_be_asked() {
     assert_eq!(status(GRANTED), PermissionStatus::Granted);
     assert_eq!(status(APPROXIMATE), PermissionStatus::Limited);
     assert_eq!(status(EXPLAIN), denied(true));
-    assert_eq!(status(EXPLAIN | DENIED_BEFORE), denied(true));
-    assert_eq!(status(DENIED_BEFORE), denied(false));
+    assert_eq!(status(EXPLAIN | REFUSED), denied(true));
+    assert_eq!(status(REFUSED), denied(false));
     assert_eq!(status(SETTINGS_ONLY), denied(false));
     assert_eq!(status(SETTINGS_ONLY | GRANTED), PermissionStatus::Granted);
 }
