@@ -187,6 +187,7 @@ fn widget_panic_message<'a>(
 }
 
 impl From<ErrorWidget> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ErrorWidget) -> Self {
         // A fallback must not depend on an ambient Directionality or theme:
         // those may be missing precisely because an ancestor failed to build.
@@ -489,6 +490,7 @@ impl Banner {
 }
 
 impl From<Banner> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Banner) -> Self {
         Widget::from_kind(crate::WidgetKind::Banner {
             message: value.message,
@@ -529,6 +531,7 @@ impl CheckedModeBanner {
 }
 
 impl From<CheckedModeBanner> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: CheckedModeBanner) -> Self {
         if cfg!(debug_assertions) {
             Banner::new("DEBUG", BannerLocation::TopEnd)
@@ -614,6 +617,7 @@ impl PerformanceOverlay {
 }
 
 impl From<PerformanceOverlay> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: PerformanceOverlay) -> Self {
         match value.mode {
             PerformanceOverlayMode::Full => {

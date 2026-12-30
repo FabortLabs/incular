@@ -159,12 +159,8 @@ fn network_constructor_applies_logical_cache_dimensions_and_reuses_physical_vari
             Ok(())
         }
     });
-    check_all_flags(|logical| {
-        screen(
-            Image::network(&loader, NetworkImageRequest::new(URL)),
-            logical,
-        )
-    });
+    loader.make_shared();
+    check_all_flags(|logical| screen(Image::network(URL), logical));
     for worker in workers.take() {
         worker.join().unwrap();
     }

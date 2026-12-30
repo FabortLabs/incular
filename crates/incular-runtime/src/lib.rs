@@ -37,6 +37,7 @@ mod image_playback;
 mod preferences;
 mod profile_overlay;
 mod profiling;
+mod query;
 mod raw_keyboard;
 mod reactive;
 mod render_debug;
@@ -53,12 +54,19 @@ mod semantics_activation;
 mod semantics_inspection;
 mod semantics_publication;
 mod service_extensions;
+mod signal_widgets;
 mod simulation;
 mod store;
 mod system_assets;
+mod typed_form;
 mod ui_cache;
+#[doc(hidden)]
+pub use incular_animation::frame_request_count;
 pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
+#[doc(hidden)]
+pub use typed_form::{ErrorSource, FormControl, FormLink};
+pub use typed_form::{Field, ShowErrors, TextValue, TypedForm, TypedFormState};
 pub use ui_cache::UiCacheUsage;
 mod tasks;
 mod text_shortcuts;
@@ -89,9 +97,8 @@ pub use application_activations::{
 };
 pub use application_shell::{
     ApplicationShellRequestId, ApplicationShellService, MemoryApplicationShellAdapter,
-    NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellEvent, NativeApplicationShellOperation, NativeApplicationShellRequest,
-    NotificationHandle, TrayItemHandle,
+    NativeApplicationShellCompletion, NativeApplicationShellEvent, NativeApplicationShellOperation,
+    NativeApplicationShellRequest, TrayItemHandle,
 };
 pub use application_types::{
     ApplicationLifecycle, LastWindowPolicy, LifecycleTransition, RestorableWindowFactory,
@@ -160,6 +167,7 @@ pub use profiling::{
     PerformanceSnapshot, ProfilerMode, RenderFrameMetrics, SchedulerCounters, TextCacheSnapshot,
     WidgetWorkSnapshot, WindowPerformance,
 };
+pub use query::{Query, QueryCache, QueryError, QueryHandle, QueryPages, QueryState};
 pub use raw_keyboard::{LegacyRawKeyboardError, LegacyRawKeyboardState, RawKeyboardSubscription};
 pub use reactive::{
     Action, ActionDispatchError, ActionError, ActionState, Effect, Memo, MemoCycleError,
@@ -191,12 +199,12 @@ pub use service_extensions::{
     ServiceExtensionError, ServiceExtensionParameters, ServiceExtensionReply,
     ServiceExtensionResult, ServicesServiceExtensions, WidgetsServiceExtensions,
 };
-pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
+pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError, simulated_key};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
 pub use tasks::{
-    AsyncState, AsyncValue, RuntimeDiagnostics, RuntimeSpawner, RuntimeWake, Task, TaskFailure,
-    TaskHandle, TaskScope, UiDispatcher,
+    AsyncState, AsyncValue, MaybeSend, MaybeSync, RuntimeDiagnostics, RuntimeSpawner, RuntimeWake,
+    Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher,
 };
 pub use text_shortcuts::TextShortcutPlatform;
 pub use timing_callbacks::{

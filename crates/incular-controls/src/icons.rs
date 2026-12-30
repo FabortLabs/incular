@@ -49,6 +49,7 @@ impl ControlIcon {
 }
 
 impl From<ControlIcon> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ControlIcon) -> Self {
         value.widget(16., Color::WHITE)
     }

@@ -1,36 +1,29 @@
 //! The example in the `AGENTS.md` that `cargo incular new` writes, compiled and
 //! run as it stands there.
 
-use incular::controls_prelude::PrimaryButton;
-use incular::prelude::*;
+use incular::material_prelude::*;
 
 fn counter(count: &Signal<u32>) -> Widget {
-    let (shown, clicked) = (count.clone(), count.clone());
-    let children: Vec<Widget> = vec![
-        Builder::new(move |_cx| Text::new(format!("Count: {}", shown.get())).into()).into(),
-        PrimaryButton::new("Add")
-            .on_click(move || clicked.update(|n| *n += 1))
-            .into(),
-    ];
-    Column::new(children).spacing(12.0).into()
+    Column::new(widgets![
+        count.watch(|n| Text::new(format!("Count: {n}"))),
+        FilledButton::new("Add").on_pressed(count.update_with(|n| *n += 1)),
+    ])
+    .spacing(12.0)
+    .into()
 }
 
 #[test]
 fn add_button_counts() {
+    use incular::testing::{TestApp, assert_matches_image};
+
     let count = Signal::new(0);
     let state = count.clone();
-    let mut app = Application::new(move |_cx| {
-        Directionality::new(TextDirection::Ltr, counter(&state)).into()
-    })
-    .unwrap();
-    // Simulated input waits for the app, so send it from another thread.
-    let simulation = app.simulation();
-    let click = std::thread::spawn(move || simulation.click("Add"));
-    while !click.is_finished() {
-        app.process_simulation_requests();
-    }
-    click.join().unwrap().unwrap();
+    let mut app = TestApp::new(move |_cx| counter(&state)).size(200.0, 100.0);
+    app.tap("Add");
     assert_eq!(count.get_untracked(), 1);
+    assert!(app.shows("Count: 1"));
+    // Compares with tests/pictures/counter.png, the same on every system.
+    assert_matches_image(&mut app, "counter");
 }
 
 #[test]

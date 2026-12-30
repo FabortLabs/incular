@@ -23,6 +23,7 @@ impl Provider {
     }
 }
 impl From<Provider> for incular_widgets::Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(_: Provider) -> Self {
         incular_widgets::SizedBox::shrink().into()
     }

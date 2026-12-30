@@ -2058,12 +2058,7 @@ impl RouteOutlet {
         runtime: &mut Runtime,
         constraints: Constraints,
     ) -> Result<(DisplayList, FrameStats), OutletError> {
-        Self::present_frame_at(
-            outlet,
-            runtime,
-            constraints,
-            incular_core::time::Instant::now(),
-        )
+        Self::present_frame_at(outlet, runtime, constraints, incular_core::time::now())
     }
 
     /// [`Self::present_frame`] at a given frame time, for deterministic

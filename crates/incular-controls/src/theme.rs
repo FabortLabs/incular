@@ -451,6 +451,23 @@ pub type MenubarTheme = PopupTheme;
 pub type NavigationMenuTheme = PopupTheme;
 
 #[derive(Clone, Copy, Debug, PartialEq, SmartDefault)]
+pub struct TreeTheme {
+    /// The height of a row. [`ControlTheme::density`] changes it.
+    #[default(28.)]
+    pub row_height: f32,
+    /// How much further in each level starts.
+    #[default(16.)]
+    pub indent: f32,
+    #[default(14.)]
+    pub arrow_size: f32,
+    /// The space between the arrow and the content.
+    #[default(4.)]
+    pub gap: f32,
+    #[default(4.)]
+    pub radius: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, SmartDefault)]
 pub struct GroupTheme {
     #[default(6.)]
     pub spacing: f32,
@@ -502,6 +519,7 @@ pub struct ControlTheme {
     pub navigation_menu: NavigationMenuTheme,
     pub checkbox_group: CheckboxGroupTheme,
     pub toggle_group: ToggleGroupTheme,
+    pub tree: TreeTheme,
 }
 
 impl ControlTheme {
@@ -553,6 +571,7 @@ impl ControlTheme {
             navigation_menu: NavigationMenuTheme::default(),
             checkbox_group: CheckboxGroupTheme::default(),
             toggle_group: ToggleGroupTheme::default(),
+            tree: TreeTheme::default(),
         }
     }
 
@@ -563,6 +582,7 @@ impl ControlTheme {
         self.metrics.control_height = density.control_height();
         self.button.height = density.control_height();
         self.input.height = density.control_height();
+        self.tree.row_height = density.control_height() - 4.;
         self
     }
 

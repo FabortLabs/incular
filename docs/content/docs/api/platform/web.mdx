@@ -11,11 +11,92 @@ windows to page canvases and reports the page's environment and lifecycle.
 The browser target is experimental: WebGPU is validated in Chromium, and
 WebGL2 is the fallback backend.
 
-## Build
+## Run and build
 
-Enable the facade's `web` feature with default features disabled. Build for
-`wasm32-unknown-unknown`, then generate the JavaScript bindings with a
-`wasm-bindgen-cli` that matches the locked `wasm-bindgen` version:
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli)
+has the same commands for the web as for phones:
+
+```bash
+rustup target add wasm32-unknown-unknown   # once
+cargo incular run web                      # serve the app and open the browser
+cargo incular hot-run web                  # also reload the page on every save
+cargo incular build web --dist             # write the site to publish
+```
+
+The app's `Cargo.toml` needs a feature for the browser, which new apps have:
+
+```toml
+[features]
+web = ["incular/web"]
+```
+
+`run web` serves on this computer only and shows the page's console and errors
+in the terminal. `hot-run web` starts the app over after each build; what it
+restores from the browser's storage stays. A build that fails leaves the page
+as it is.
+
+`build web` writes `target/incular/<binary>/web`: a page, a script and the
+WebAssembly module. Any static web server can host the directory. `run` and
+`hot-run` write to other directories, so this one always holds what `build web`
+made last. Ship `--dist`, which is the smallest, and turn on compression in the
+server. The script and the module get a new name
+with every version: let browsers keep them for good, and ask again only for
+`index.html`.
+
+### Test
+
+```bash
+cargo incular run web --screenshot shot.png --wait 8
+```
+
+This opens the app in a headless Chrome, Chromium or Edge, saves a picture and
+the page's log beside it, and fails when the app drew nothing or left an error
+unhandled. It works in CI and in containers, also without a GPU.
+
+### Your own page
+
+Files in `platform/web`, next to `Incular.toml`, become part of the site. A
+`favicon.svg`, `favicon.png` or `favicon.ico` there is the page's icon. An
+`index.html` there replaces the page:
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+  {{app}}
+  <title>{{name}}</title>
+  <style>
+    .splash { display: none; }
+    [data-incular="loading"] .splash { display: block; }
+  </style>
+</head>
+<body><p class="splash">Loading…</p></body>
+</html>
+```
+
+`{{app}}` stands for what loads the app and comes first in the `<head>`. The
+`<html>` element's `data-incular` says how far it is: `loading`, `ready` once
+the app has drawn, `failed` when it could not start, or `unsupported` in a
+browser with neither WebGPU nor WebGL2.
+
+### Folders and routes
+
+A site works in any folder. With `UrlStrategy::Path`, which writes routes such
+as `/shop/orders`, the app must know which part is the folder:
+
+```toml
+[web]
+base = "/shop/"   # "/" at the site's root
+```
+
+The server then has to answer every route under it with `index.html`, as
+`run web` does.
+
+### By hand
+
+Without the tool, build for `wasm32-unknown-unknown` with default features
+disabled, then generate the JavaScript bindings with a `wasm-bindgen-cli` that
+matches the locked `wasm-bindgen` version:
 
 ```text
 cargo build -p incular-counter-example --profile dist \
@@ -27,8 +108,7 @@ wasm-bindgen --target web --out-dir dist \
 Load the generated module from a page served over HTTP
 (`import init from "./counter.js"; await init();`). `incular::run` returns as
 soon as the host is installed; the application keeps running in browser
-callbacks. Ship the workspace's size-optimized `dist` profile rather than
-`release`.
+callbacks.
 
 | Feature | Effect |
 | --- | --- |
@@ -59,7 +139,8 @@ callbacks. Ship the workspace's size-optimized `dist` profile rather than
   at the caret.
 - Screen readers see ARIA elements mirrored over the canvas once they
   activate the hidden "Enable accessibility" button, as in Flutter.
-- `BrowserRouteInformationProvider` connects routers to session history.
+- `BrowserRouteInformationProvider` connects routers to session history. An
+  [`AppRouter`](/docs/api/navigation/typed-routes) uses it by itself.
 - The clipboard keeps text, HTML and images.
 - [`Preferences`](/docs/api/state/preferences) are saved in `localStorage`.
 - Restoration snapshots persist to `localStorage`, and are flushed when the

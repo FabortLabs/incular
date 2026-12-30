@@ -31,6 +31,7 @@ fn attempt(tree: &mut WidgetTree, scene: impl Into<Widget>) -> Result<(), TreeEr
 }
 
 fn report(error: TreeError, required: &[&str]) {
+    let error = error.into_cause();
     assert!(
         matches!(&error, TreeError::LayoutDiagnostics(_)),
         "{error:?}"

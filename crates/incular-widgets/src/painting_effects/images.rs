@@ -287,6 +287,7 @@ impl RawImage {
 }
 
 impl From<RawImage> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawImage) -> Self {
         Widget::image(
             value.image,
@@ -397,6 +398,7 @@ impl ImageIcon {
 }
 
 impl From<ImageIcon> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ImageIcon) -> Self {
         value.validate_color_policy();
         Builder::new(move |context| {
@@ -515,6 +517,7 @@ impl ImageFiltered {
 }
 
 impl From<ImageFiltered> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ImageFiltered) -> Self {
         match (value.filter, value.controller) {
             (None, Some(controller)) => {

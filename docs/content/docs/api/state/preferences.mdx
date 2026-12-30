@@ -45,10 +45,10 @@ fn launches() -> Widget {
 | `Preferences::<T>::open(id)` | Load once, before the app; use the `id` from `Incular.toml` |
 | `Preferences::<T>::open_named(id, name)` | A further set of settings, with a type of its own |
 | `Preferences::<T>::with_storage(storage)` | Load from a `RestorationStore` of your own |
-| `settings.provide(child)`, `of(context)`, `maybe_of(context)` | Pass it down and find it, as with a store |
+| `settings.provide(child)`, `of(context)`, `maybe_of(context)` | Pass it down and find it, as with a store; `Store::<T>::of` finds it too |
 | `settings.field`, `settings.get()`, `settings.set(state)` | Read and write, as with a store |
 | `settings.flush()` | Write now and return the result |
-| `settings.error()` | The latest problem, as an `Option<PreferencesError>` |
+| `settings.last_error()` | The latest problem, as an `Option<PreferencesError>`; for callbacks, as a builder that reads it is not rebuilt |
 
 ## Where it is saved
 
@@ -62,6 +62,10 @@ when the app goes to the background or closes. In a browser they are written
 right after the code that made them. Call `flush` before you end the process
 yourself.
 
+It does not matter who makes the change: a clone of `settings.volume` saves too,
+also when nothing holds the `Preferences` any more. Opened settings stay in
+memory until the app ends, so open each once.
+
 This is for settings, not for large data. It is not encrypted: keep passwords
 and tokens out of it: [`Secrets`](/docs/api/platform/secrets) is for those.
 
@@ -74,6 +78,8 @@ and tokens out of it: [`Secrets`](/docs/api/platform/secrets) is for those.
 - **A struct inside a field** needs `#[serde(default)]` to gain fields.
 - **A removed field** stays in the file, so going back to an older version loses
   nothing.
+- **A field with `#[serde(skip)]`** is not saved, and starts with its value from
+  the struct's `Default`.
 
 Only fields that were changed are saved. The others follow `Default`, also when
 an update changes it.
@@ -81,11 +87,21 @@ an update changes it.
 ## When something fails
 
 `open` always returns settings that work. Damaged or unreadable ones have their
-defaults, a failed save is tried again with the next change, and `error()` says
-what happened. It is logged too.
+defaults, a failed save is tried again with the next change, and `last_error()`
+says what happened. It is logged too.
+
+- **A value that cannot be written as JSON**, such as a path that is not UTF-8,
+  costs only its own field. `flush` and `last_error` name it until it is
+  replaced.
+- **Infinity and NaN** are not JSON either. A field that has one starts with its
+  default again.
+- **A damaged file** is copied to `preferences.json.damaged` before the next
+  change replaces it, and in browsers to a key that ends with `.damaged`.
 
 Two browser tabs, or two processes, keep each other's changes to different
-fields, but do not see them until the next start.
+fields, but do not see them until the next start. Processes take turns with a
+lock on `preferences.json.lock`. On a file system without locks, two saves at the
+same moment can lose a change.
 
 ## Tests
 

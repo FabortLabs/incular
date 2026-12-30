@@ -2603,9 +2603,15 @@ pub(crate) struct TextTapRun {
 impl Runtime {
     pub(super) fn track_keyboard_modifiers(&mut self, event: &KeyboardEvent) {
         let mut modifiers = event.modifiers;
-        if matches!(event.code, Code::ShiftLeft | Code::ShiftRight) {
-            modifiers.set(incular_core::Modifiers::SHIFT, event.state.is_down());
-        }
+        // Some hosts report the modifiers from before the key itself.
+        let changed = match event.code {
+            Code::ShiftLeft | Code::ShiftRight => incular_core::Modifiers::SHIFT,
+            Code::ControlLeft | Code::ControlRight => incular_core::Modifiers::CONTROL,
+            Code::MetaLeft | Code::MetaRight => incular_core::Modifiers::META,
+            Code::AltLeft | Code::AltRight => incular_core::Modifiers::ALT,
+            _ => incular_core::Modifiers::empty(),
+        };
+        modifiers.set(changed, event.state.is_down());
         self.keyboard_modifiers = modifiers;
     }
 

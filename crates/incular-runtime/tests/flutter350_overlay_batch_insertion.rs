@@ -960,9 +960,11 @@ fn an_overlay_without_a_suitable_sizing_entry_reports_the_invalid_configuration(
         } else {
             "Overlay was given infinite constraints and cannot be sized by a suitable child."
         };
-        assert!(matches!(error, TreeError::InvalidWidgetConfiguration {
+        assert!(
+            matches!(error.into_cause(), TreeError::InvalidWidgetConfiguration {
             widget: "Overlay", reason
-        } if reason == summary));
+        } if reason == summary)
+        );
 
         let fix = OverlayEntry::new(SizedBox::square(40.));
         fix.set_can_size_overlay(true);
@@ -1152,7 +1154,9 @@ fn a_covered_maintained_entry_can_supply_size_without_becoming_interactive() {
 
     bottom.set_maintain_state(false);
     assert!(matches!(
-        runtime.run_frame(Constraints::tight(Size::new(800., 600.))),
+        runtime
+            .run_frame(Constraints::tight(Size::new(800., 600.)))
+            .map_err(TreeError::into_cause),
         Err(TreeError::InvalidWidgetConfiguration {
             widget: "Overlay",
             ..

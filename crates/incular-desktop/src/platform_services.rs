@@ -5,15 +5,14 @@ use incular_platform::{
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
     PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
     SystemEnvironmentPreferences, WindowKind,
-    device::DeviceError,
+    device::{DeviceError, DeviceReply},
+    links::{self, Capabilities, DeclaredLinks},
+    notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
-use incular_runtime::{
-    NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellRequest, UiDispatcher,
-};
+use incular_runtime::{NativeApplicationShellRequest, UiDispatcher};
 use incular_widgets::{NoopPlatformMenuDelegate, PlatformMenuDelegate};
 use std::{rc::Rc, sync::Arc};
 use winit::{
@@ -101,6 +100,37 @@ pub trait DesktopPlatformServices {
             PermissionRequest::OpenSettings { reply, .. } => {
                 reply.send(Err(DeviceError::Unsupported));
             }
+        });
+    }
+
+    /// Installs the system's notifications, before the first window opens.
+    /// `app` is the app as `Incular.toml` declares it, on systems that need to
+    /// be told at run time.
+    fn install_notifications(&self, _app: Option<&DeclaredApp>) {
+        let capabilities = notifications::Capabilities::new(CapabilitySupport::Unsupported);
+        notifications::install_host(capabilities, NoNotifications);
+    }
+
+    /// Installs what answers `incular_platform::background`, before the first
+    /// window opens. Tasks are kept under `id`, the app's in `Incular.toml`, and
+    /// run while the application does. Without an id they are forgotten when it
+    /// ends.
+    fn install_background(&self, id: Option<&str>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::background::install(id, None);
+        // A page has no files. `incular-web` brings its own.
+        #[cfg(target_arch = "wasm32")]
+        let _ = id;
+    }
+
+    /// Installs what answers `incular_platform::links`, before the first window
+    /// opens. `declared` holds the schemes of the app on systems that need to
+    /// be told at run time.
+    fn install_links(&self, _declared: Option<&DeclaredLinks>) {
+        let capabilities =
+            Capabilities::new(CapabilitySupport::Unsupported, CapabilitySupport::Supported);
+        links::install_host(capabilities, |_, reply| {
+            reply.send(Err(DeviceError::Unsupported));
         });
     }
 
@@ -257,6 +287,11 @@ pub trait DesktopPlatformServices {
     /// Deferred scenes and retriable surface skips have not settled yet.
     #[cfg(target_arch = "wasm32")]
     fn window_render_settled(&self, _window: &Window) {}
+
+    /// An application window could not open: the browser gave it no surface or
+    /// no renderer. The error is in the page's console already.
+    #[cfg(target_arch = "wasm32")]
+    fn window_failed(&self) {}
 
     /// The application changed a window's title.
     fn window_title_changed(&self, _window: &Window, _title: &str) {}
@@ -559,6 +594,19 @@ pub struct DefaultDesktopPlatformServices;
 
 impl DesktopPlatformServices for DefaultDesktopPlatformServices {}
 
+struct NoNotifications;
+
+impl NotificationHost for NoNotifications {
+    fn show(&self, _notification: Notification, reply: DeviceReply<()>) {
+        reply.send(Err(DeviceError::Unsupported));
+    }
+
+    fn cancel(&self, _id: Option<String>, reply: DeviceReply<()>) {
+        // Nothing shows.
+        reply.send(Ok(()));
+    }
+}
+
 /// Application-scoped native resources, independent of window/input services.
 /// Methods run on the desktop event-loop thread. Implementations own native
 /// resource teardown and deliver normalized callbacks through the supplied sinks.
@@ -566,8 +614,7 @@ pub trait DesktopApplicationShellServices {
     /// Publishes application-shell capabilities owned by the OS facade.
     ///
     /// The shared desktop runner only coordinates requests. Native tray/status
-    /// items, notifications, and taskbar/Dock resources stay in the platform
-    /// crate so their lifetime and thread-affinity rules do not leak into
+    /// items and taskbar/Dock resources stay in the platform crate so their lifetime and thread-affinity rules do not leak into
     /// `incular-desktop`.
     fn refine_application_shell_capabilities(
         &self,
@@ -577,10 +624,6 @@ pub trait DesktopApplicationShellServices {
         let unsupported = CapabilitySupport::Unsupported;
         let services = &mut capabilities.application_services;
         services.tray_or_status_item = unsupported;
-        services.notifications = unsupported;
-        services.notification_actions = unsupported;
-        services.notification_update = unsupported;
-        services.notification_dismiss = unsupported;
         services.taskbar_progress = unsupported;
         services.application_badge = unsupported;
         services.taskbar_overlay_icon = unsupported;
@@ -589,16 +632,7 @@ pub trait DesktopApplicationShellServices {
     /// Installs the normalized native-event delivery path for application-shell
     /// resources. OS callbacks must never call runtime-owned callbacks directly;
     /// they emit stable IDs here and the desktop event loop performs dispatch.
-    fn start_application_shell_watch(
-        &self,
-        _deliver: crate::ShellEventSink,
-        _complete: Arc<dyn Fn(NativeApplicationShellCompletion) + Send + Sync>,
-    ) {
-    }
-
-    /// Supplies any installed application identity required by the platform's
-    /// notification system (for example a Windows AppUserModelID).
-    fn set_application_shell_notification_identity(&self, _identity: Option<String>) {}
+    fn start_application_shell_watch(&self, _deliver: crate::ShellEventSink) {}
 
     /// Applies one application-shell request on the native event-loop thread.
     ///
@@ -610,10 +644,10 @@ pub trait DesktopApplicationShellServices {
         _system: NativeWindowSystem,
         request: NativeApplicationShellRequest,
         _target_window: Option<&Window>,
-    ) -> NativeApplicationShellApplyResult {
-        NativeApplicationShellApplyResult::Completed(Err(ApplicationShellError::Unsupported(
+    ) -> Result<(), ApplicationShellError> {
+        Err(ApplicationShellError::Unsupported(
             request.operation.required_feature(),
-        )))
+        ))
     }
 }
 
