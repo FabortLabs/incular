@@ -76,6 +76,8 @@ thread_local! {
     static SOURCE_CHANGES: Cell<u64> = const { Cell::new(1) };
     /// The number of the latest flush.
     static FLUSH: Cell<u64> = const { Cell::new(0) };
+    /// A change runs in [`untracked`].
+    static UNTRACKED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Starts a pass over the queued nodes of one root.
@@ -186,10 +188,28 @@ fn current_node() -> Option<ReactiveNodeId> {
     TRACKING_STACK.with(|stack| stack.borrow().last().map(|scope| scope.node.id()))
 }
 
+/// Runs a change that reads reactive values on its way, so that an effect or
+/// a build that makes the change does not depend on them. Whatever collects
+/// its own reads inside, such as a memo, still does.
+pub(super) fn untracked<R>(change: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNTRACKED.set(self.0);
+        }
+    }
+    let _restore = Restore(UNTRACKED.replace(true));
+    let _sources = incular_core::reactivity::TrackingGuard::untracked();
+    change()
+}
+
 /// Records a source read against either the currently computing graph node or
 /// the current retained element. This is the common hook used by `Signal` and
 /// all derived reactive values.
 pub(super) fn track_dependency(dependency: Rc<dyn Dependency>) {
+    if UNTRACKED.get() && incular_core::reactivity::TrackingGuard::is_untracked() {
+        return;
+    }
     let tracking = TRACKING_STACK.with(|stack| {
         stack.borrow().last().map(|scope| {
             (

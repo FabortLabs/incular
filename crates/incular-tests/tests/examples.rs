@@ -33,6 +33,8 @@ mod environment;
 mod external_texture;
 #[path = "../../../examples/flutter_widgets_gallery/tests/example_tests.rs"]
 mod flutter_widgets_gallery;
+#[path = "../../../examples/forms/tests/example_tests.rs"]
+mod forms;
 #[path = "../../../examples/gesture_gallery/tests/example_tests.rs"]
 mod gesture_gallery;
 #[path = "../../../examples/images/tests/example_tests.rs"]
