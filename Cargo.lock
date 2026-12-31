@@ -2411,8 +2411,8 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows 0.62.2",
- "windows-future 0.3.2",
+ "windows",
+ "windows-future",
  "zune-jpeg",
 ]
 
