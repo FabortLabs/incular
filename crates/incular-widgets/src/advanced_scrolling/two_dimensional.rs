@@ -1432,6 +1432,32 @@ impl<T> TwoDimensionalViewport<T> {
         )
     }
 
+    /// Where a cell of `child_size` is painted in a viewport of `size`.
+    fn paint_offset(&self, vicinity: ChildVicinity, size: Size, child_size: Size) -> Offset {
+        let logical = self.logical_offset(vicinity);
+        Offset::new(
+            if self.horizontal_axis_direction == AxisDirection::Left {
+                size.width - (logical.x + child_size.width)
+            } else {
+                logical.x
+            },
+            if self.vertical_axis_direction == AxisDirection::Up {
+                size.height - (logical.y + child_size.height)
+            } else {
+                logical.y
+            },
+        )
+    }
+
+    /// Where a cell kept alive outside the materialized window belongs.
+    pub(crate) fn parked_offset(&self, vicinity: ChildVicinity, size: Size) -> Offset {
+        let extent = Size::new(
+            extent_at(&self.columns, vicinity.x_index),
+            extent_at(&self.rows, vicinity.y_index),
+        );
+        self.paint_offset(vicinity, size, extent)
+    }
+
     fn controller_offsets(&self) -> Offset {
         Offset::new(
             self.horizontal_controller.offset(),
@@ -1686,23 +1712,8 @@ impl<T> TwoDimensionalViewport<T> {
         let mut children = raw_children
             .into_iter()
             .map(|(vicinity, child, child_size, constraints)| {
-                let logical_offset = Offset::new(
-                    self.columns.offset_for_index(vicinity.x_index)
-                        - self.horizontal_controller.offset(),
-                    self.rows.offset_for_index(vicinity.y_index)
-                        - self.vertical_controller.offset(),
-                );
-                let paint_x = match self.horizontal_axis_direction {
-                    AxisDirection::Right => logical_offset.x,
-                    AxisDirection::Left => size.width - (logical_offset.x + child_size.width),
-                    AxisDirection::Down | AxisDirection::Up => logical_offset.x,
-                };
-                let paint_y = match self.vertical_axis_direction {
-                    AxisDirection::Down => logical_offset.y,
-                    AxisDirection::Up => size.height - (logical_offset.y + child_size.height),
-                    AxisDirection::Left | AxisDirection::Right => logical_offset.y,
-                };
-                let paint_offset = Offset::new(paint_x, paint_y);
+                let logical_offset = self.logical_offset(vicinity);
+                let paint_offset = self.paint_offset(vicinity, size, child_size);
                 let paint_rect = Rect::from_origin_size(paint_offset, child_size);
                 let paint_extent = paint_rect
                     .intersection(viewport_rect)

@@ -1912,6 +1912,7 @@ impl WidgetTree {
                 )
             })
             .collect();
+        let mut parked_offsets = Vec::new();
         for vicinity in keep_alive {
             // Cached cells outside the materialized rectangle retain their
             // elements but don't participate in this layout or paint pass.
@@ -1920,10 +1921,13 @@ impl WidgetTree {
                 && let Some(child) = viewport.cached_child(vicinity)
             {
                 desired.push((AdvancedChildKey::TwoDimensional(vicinity), child.clone()));
+                parked_offsets.push(viewport.parked_offset(vicinity, viewport_size));
             }
         }
         self.reconcile_advanced_children_with_parked(element_id, desired, Some(&layout.children))?;
-        self.two_dimensional_state_live_mut(id).layout = Some(layout);
+        let state = self.two_dimensional_state_live_mut(id);
+        state.layout = Some(layout);
+        state.parked_offsets = parked_offsets;
         if let (Some((was_horizontal, was_vertical, old_horizontal, old_vertical)), Some(mode)) =
             (old_pan_state, drag_mode)
             && let (Some(horizontal_attachment), Some(vertical_attachment)) =

@@ -115,6 +115,8 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_TERM_COLOR: never
       NEXTEST_TEST_THREADS: 4
+      # Without it a test that finds no GPU skips and counts as passed.
+      INCULAR_WGPU_REQUIRE_GPU: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
