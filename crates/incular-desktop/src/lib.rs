@@ -79,8 +79,8 @@ use incular_platform::{
     WindowObservedState, WindowOperation, WindowOptions,
 };
 use incular_runtime::{
-    Application, NativeApplicationShellCompletion, NativeApplicationShellEvent,
-    NativeFileDialogCompletion, NativeWindowCommand, Runtime, RuntimeWake, TransientFallbackReason,
+    Application, NativeApplicationShellEvent, NativeFileDialogCompletion, NativeWindowCommand,
+    Runtime, RuntimeWake, TransientFallbackReason,
 };
 use incular_wgpu::{ReclaimStaleTextures, SharedGpuContext, SharedImageMaintenance};
 use incular_widgets::{PlatformMenuDelegate, ShortcutModifiers, internal::ActionId};
@@ -171,7 +171,8 @@ enum RuntimeWakeEvent {
     ApplicationActivation(ApplicationActivation),
     GlobalShortcut(NativeGlobalShortcutEvent),
     ApplicationShell(NativeApplicationShellEvent),
-    ApplicationShellCompletion(NativeApplicationShellCompletion),
+    /// The user responded to a notification, which may lead to a link.
+    NotificationOpened(Option<Box<incular_platform::links::Url>>),
     SingleInstanceActivation,
     SystemEnvironmentChanged,
     /// The compositor thread finished a frame; settle it on this thread.
@@ -394,11 +395,6 @@ pub fn run_application_with_services(
     let event_loop = event_loop_builder.build().map_err(RunError::EventLoop)?;
     let window_system = event_loop_window_system(&event_loop);
     let global_shortcuts = DesktopGlobalShortcuts::new(window_system);
-    platform_services
-        .application_shell()
-        .set_application_shell_notification_identity(
-            application.application_shell().notification_identity(),
-        );
     let mut capabilities = refine_window_capabilities(
         desktop_platform_capabilities(),
         window_system,
@@ -437,6 +433,12 @@ pub fn run_application_with_services(
     platform_services.install_permissions();
     platform_services.install_clipboard();
     platform_services.install_links(application.declared_links());
+    platform_services.install_notifications(application.declared_app());
+    let notification_proxy = proxy.clone();
+    incular_platform::notifications::install_opener(move |link| {
+        let opened = RuntimeWakeEvent::NotificationOpened(link.map(Box::new));
+        let _ = notification_proxy.send_event(opened);
+    });
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
         let _ = activation_proxy.send_event(RuntimeWakeEvent::ApplicationActivation(activation));
@@ -453,18 +455,11 @@ pub fn run_application_with_services(
             let _ = shortcut_proxy.send_event(RuntimeWakeEvent::GlobalShortcut(event));
         }));
     let shell_proxy = proxy.clone();
-    let shell_completion_proxy = proxy.clone();
     platform_services
         .application_shell()
-        .start_application_shell_watch(
-            Arc::new(move |event| {
-                let _ = shell_proxy.send_event(RuntimeWakeEvent::ApplicationShell(event));
-            }),
-            Arc::new(move |completion| {
-                let _ = shell_completion_proxy
-                    .send_event(RuntimeWakeEvent::ApplicationShellCompletion(completion));
-            }),
-        );
+        .start_application_shell_watch(Arc::new(move |event| {
+            let _ = shell_proxy.send_event(RuntimeWakeEvent::ApplicationShell(event));
+        }));
     #[cfg(feature = "devtools")]
     let devtools_mode = devtools_launch_mode();
     #[cfg(feature = "devtools")]
@@ -792,20 +787,25 @@ impl DesktopHost {
             opened_link |= !activation.urls().is_empty();
             self.application.handle_application_activation(activation);
         }
-        // The user clicked a link in another app and expects this one now.
         if opened_link {
-            let primary = self.native_ids.get(&self.application.primary_window());
-            let window = primary
-                .and_then(|native_id| self.windows.get(native_id))
-                .or_else(|| self.windows.values().next());
-            if let Some(state) = window {
-                bring_to_front(&state.window);
-                // Wayland ignores that, and leaves it to the desktop what to
-                // do for a window that asks for the user.
-                if self.window_system == Some(NativeWindowSystem::Wayland) {
-                    let attention = NativeAttentionType::Informational;
-                    state.window.request_user_attention(Some(attention));
-                }
+            self.show_primary_window();
+        }
+    }
+
+    /// The user clicked a link or a notification and expects this app now.
+    fn show_primary_window(&self) {
+        let primary = self.native_ids.get(&self.application.primary_window());
+        let window = primary
+            .and_then(|native_id| self.windows.get(native_id))
+            .or_else(|| self.windows.values().next());
+        if let Some(state) = window {
+            bring_to_front(&state.window);
+            // Wayland lets no app come forward by itself. The desktop marks the
+            // window, so that the user finds it.
+            if self.window_system == Some(NativeWindowSystem::Wayland) {
+                state
+                    .window
+                    .request_user_attention(Some(winit::window::UserAttentionType::Informational));
             }
         }
     }
@@ -3200,9 +3200,12 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             RuntimeWakeEvent::ApplicationShell(event) => {
                 let _ = self.application.handle_application_shell_event(event);
             }
-            RuntimeWakeEvent::ApplicationShellCompletion(completion) => {
-                self.application
-                    .complete_application_shell_request(completion);
+            RuntimeWakeEvent::NotificationOpened(link) => {
+                if let Some(link) = link {
+                    self.application
+                        .handle_application_activation(ApplicationActivation::open_urls([*link]));
+                }
+                self.show_primary_window();
             }
             RuntimeWakeEvent::SingleInstanceActivation => self.drain_single_instance_activations(),
             RuntimeWakeEvent::SystemEnvironmentChanged => self.refresh_system_environment(true),
