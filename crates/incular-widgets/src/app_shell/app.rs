@@ -539,6 +539,60 @@ impl WidgetsAppController {
         Self::replace_stack(&self.inner, information.into(), true)
     }
 
+    /// Mounts exactly these pages, the last one on show, without telling the
+    /// route provider. Where a page has the same path as the one that was at
+    /// its place, it keeps its state, and also its widget if all of the
+    /// location is the same. Returns whether anything changed.
+    #[doc(hidden)]
+    pub fn set_stack(&self, pages: impl IntoIterator<Item = (RouteInformation, Widget)>) -> bool {
+        let previous = {
+            let mut state = self.inner.borrow_mut();
+            state.initialized = true;
+            state.stack.clone()
+        };
+        let mut old = previous.iter();
+        let mut kept = 0;
+        let stack: Vec<_> = pages
+            .into_iter()
+            .map(|(information, widget)| {
+                let old = old.next();
+                let old = old.filter(|old| {
+                    old.information.as_ref().is_some_and(|old| {
+                        route_path(old.location()) == route_path(information.location())
+                    })
+                });
+                match old {
+                    Some(old) if old.information.as_ref() == Some(&information) => {
+                        kept += 1;
+                        old.clone()
+                    }
+                    Some(old) => AppRouteEntry {
+                        information: Some(information),
+                        generated: Some(widget),
+                        ..old.clone()
+                    },
+                    None => AppRouteEntry::new(Some(information), Some(widget)),
+                }
+            })
+            .collect();
+        if kept == stack.len() && kept == previous.len() {
+            return false;
+        }
+        let route = stack.last().and_then(|entry| entry.information.clone());
+        {
+            let mut state = self.inner.borrow_mut();
+            state.last_reported_location = route.as_ref().map(|route| route.location().to_owned());
+            state.stack = stack;
+            state.bump_revision();
+        }
+        Self::notify(
+            &self.inner,
+            route,
+            NavigationNotificationKind::RouteStackChanged,
+        );
+        true
+    }
+
     /// Dispatches a native system back event through the root dispatcher.
     #[must_use]
     pub fn dispatch_back(&self) -> bool {
