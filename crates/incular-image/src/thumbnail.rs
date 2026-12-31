@@ -4,6 +4,8 @@
 #[cfg(feature = "jpeg")]
 use jpeg_decoder::{Decoder, PixelFormat};
 
+use image::metadata::Orientation;
+
 use crate::{
     DecodedImage, ImageConfiguration, ImageError, ImageHandle, ImageResizeOptions, ImageSource,
     MAX_DECODE_OUTPUT_BYTES, resize,
@@ -201,6 +203,12 @@ fn png_rows(bytes: &[u8], options: ImageResizeOptions) -> Option<Result<DecodedI
     }
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info().ok()?;
+    let exif = reader.info().exif_metadata.as_deref();
+    let orientation = exif.and_then(Orientation::from_exif_chunk);
+    if orientation.is_some_and(|orientation| orientation != Orientation::NoTransforms) {
+        // The normal decoder turns it.
+        return None;
+    }
     if reader.info().animation_control.is_some() || reader.info().frame_control.is_some() {
         return None;
     }

@@ -46,6 +46,16 @@ pub use incular_platform::{clipboard, device, files, links, notifications, permi
 #[doc(inline)]
 pub use incular_biometrics as biometrics;
 
+/// The device's cameras: a preview, photos, and frames to look at.
+#[cfg(feature = "camera")]
+#[doc(inline)]
+pub use incular_camera as camera;
+
+/// Video frames, on the GPU or in memory, and the widget that shows them.
+#[cfg(feature = "video")]
+#[doc(inline)]
+pub use incular_video as video;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration

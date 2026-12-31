@@ -29,6 +29,8 @@ mod incular_animation;
 mod incular_assets;
 #[path = "../../incular-biometrics/tests/mod.rs"]
 mod incular_biometrics;
+#[path = "../../incular-camera/tests/mod.rs"]
+mod incular_camera;
 #[path = "../../incular-config/tests/mod.rs"]
 mod incular_config;
 #[path = "../../incular-controls/tests/mod.rs"]
@@ -77,6 +79,8 @@ mod incular_segmenter;
 mod incular_semantics;
 #[path = "../../incular-text/tests/mod.rs"]
 mod incular_text;
+#[path = "../../incular-video/tests/mod.rs"]
+mod incular_video;
 #[path = "../../incular-web/tests/mod.rs"]
 mod incular_web;
 #[path = "../../incular-wgpu/tests/mod.rs"]
