@@ -72,7 +72,7 @@ fn add_button_counts() {
 ## Common mistakes
 
 - `MissingDirectionality`: the root needs a `Directionality` or a `MaterialApp`.
-- `UnboundedFlex`: no `Expanded` along the scroll axis of a scroll view.
+- Layout errors name the widget, its line and a `fix:`. Apply that first.
 - A `Signal` made inside a build starts over on every rebuild.
 - Write signals in callbacks, effects and actions, never while building.
 - Builders run many times: clone a signal before each `move` closure that uses it.

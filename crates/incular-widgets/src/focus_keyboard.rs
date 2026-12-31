@@ -98,6 +98,7 @@ impl ActionScope {
 }
 
 impl From<ActionScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(scope: ActionScope) -> Self {
         Widget::from_kind(WidgetKind::Gesture {
             behavior: crate::gestures::HitTestBehavior::DeferToChild,
@@ -233,6 +234,7 @@ impl ShortcutScope {
 }
 
 impl From<ShortcutScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(scope: ShortcutScope) -> Self {
         passive_shortcut_boundary(
             scope.child,
@@ -578,6 +580,7 @@ impl Focus {
 }
 
 impl From<Focus> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Focus) -> Self {
         let child = value
             .child
@@ -911,6 +914,7 @@ impl FocusScope {
 }
 
 impl From<FocusScope> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FocusScope) -> Self {
         let properties = value.scope_widget_properties();
         let child = value
@@ -1627,6 +1631,7 @@ impl<C: CommandId> ActionListener<C> {
 }
 
 impl<C: CommandId> From<ActionListener<C>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ActionListener<C>) -> Self {
         let ActionListener {
             action,
@@ -1725,6 +1730,7 @@ impl CallbackShortcuts {
 }
 
 impl From<CallbackShortcuts> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: CallbackShortcuts) -> Self {
         let bindings = value.bindings;
         let callbacks = incular_gestures::GestureCallbacks {
@@ -1883,6 +1889,7 @@ impl FocusableActionDetector {
 }
 
 impl From<FocusableActionDetector> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FocusableActionDetector) -> Self {
         let behavior = FocusBehavior::for_detector(
             value.focus_node.clone(),
@@ -1918,6 +1925,7 @@ impl From<FocusableActionDetector> for Widget {
 }
 
 impl From<KeyboardListener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: KeyboardListener) -> Self {
         let callbacks = value.to_callbacks();
         let child = value
@@ -2002,6 +2010,7 @@ impl RawKeyboardListener {
 }
 
 impl From<RawKeyboardListener> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: RawKeyboardListener) -> Self {
         let mut callbacks = value.listener.to_callbacks();
         callbacks.on_raw_key_observer = value.observer;
@@ -2304,6 +2313,7 @@ impl FocusTraversalGroup {
 }
 
 impl From<FocusTraversalGroup> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FocusTraversalGroup) -> Self {
         let policy = value.policy;
         let child = value
@@ -2386,6 +2396,7 @@ impl FocusTraversalOrder {
 }
 
 impl From<FocusTraversalOrder> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: FocusTraversalOrder) -> Self {
         let order = value.order;
         let child = value
@@ -2422,6 +2433,7 @@ impl ExcludeFocus {
 }
 
 impl From<ExcludeFocus> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ExcludeFocus) -> Self {
         value.child.with_excluded_focus(value.excluding)
     }
@@ -2451,6 +2463,7 @@ impl ExcludeFocusTraversal {
 }
 
 impl From<ExcludeFocusTraversal> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: ExcludeFocusTraversal) -> Self {
         value.child.with_excluded_focus_traversal(value.excluding)
     }

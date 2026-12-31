@@ -1664,6 +1664,7 @@ impl<T: 'static> Router<T> {
 }
 
 impl<T: 'static> From<Router<T>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Router<T>) -> Self {
         value.into_widget()
     }

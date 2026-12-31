@@ -641,6 +641,8 @@ pub use transient::{
     TransientPlacement, TransientPlacementInput, TransientPlacementMode, TransientPlacementResult,
     TransientSide, TransientSurfaceId, TransientSurfaceSnapshot, place_transient,
 };
+#[doc(hidden)]
+pub use tree::CreationSite;
 pub use tree::{
     AffineController, AffineParts, BoxFit, BuildContext, ColorFiltered,
     ConstraintOverflowDiagnostic, DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages,
@@ -657,6 +659,7 @@ pub use tree::{DisposableBuildContext, DisposableBuildContextError, RawGestureLa
 pub use tree::{
     FloatingCaretGeometry, StackParentData, TextEditingCallback, TextEditingCallbackError,
 };
+pub use tree::{LayoutError, WidgetSite};
 pub use tweens::{
     AlignmentDirectionalTween, AlignmentTween, BorderRadiusTween, BorderTween, BoxConstraintsTween,
     DecorationTween, EdgeInsetsDirectionalTween, EdgeInsetsTween, LerpTween,

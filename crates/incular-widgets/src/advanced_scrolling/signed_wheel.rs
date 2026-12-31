@@ -363,6 +363,7 @@ impl<T: Clone> SignedWheelViewport<T> {
 }
 
 impl From<SignedWheelViewport<crate::Widget>> for crate::Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: SignedWheelViewport<crate::Widget>) -> Self {
         ListWheelScrollView::from_signed_parts(
             value.controller,

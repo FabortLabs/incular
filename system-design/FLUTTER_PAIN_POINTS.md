@@ -61,9 +61,6 @@ is a recommendation: impact first, then how well it fits what exists.
     and checks them at compile time, and `AppRouter`, which shows their pages.
     Still missing: transitions between the pages, a result from a pushed page,
     and tabs that each keep a stack.
-13. **Layout errors that explain themselves.** "RenderFlex overflowed" and
-    "unbounded height" are the classic Flutter questions. Name the widget and
-    its source line, show the constraints it received and suggest the fix.
 14. **Translations checked at compile time.** Missing keys and wrong arguments
     should not compile, and one language should load at a time.
 15. **Embedded native views.** Web views and maps are Flutter's slowest and most
@@ -80,4 +77,5 @@ Keep these when working on the list above: chained animation (`animate`),
 responsive values and utility styling, one language for the app and the engine,
 `Keep` for unchanged subtrees, frames that skip unchanged work down to the GPU,
 native windows of every kind, single-instance launch, tray icons and global
-shortcuts without plugins.
+shortcuts without plugins, layout errors that name the widget, its source line,
+its limits and the fix.

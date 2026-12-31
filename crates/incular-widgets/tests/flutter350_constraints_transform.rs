@@ -45,7 +45,7 @@ fn invalid_transformed_constraints_return_the_layout_error_before_measuring_the_
         .unwrap();
     let err = tree.layout(Constraints::default()).unwrap_err();
     assert!(matches!(
-        &err,
+        err.cause(),
         TreeError::InvalidWidgetConfiguration {
             widget: "ConstraintsTransformBox",
             ..

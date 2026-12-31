@@ -133,6 +133,7 @@ impl PreviewGallery {
 }
 
 impl From<PreviewGallery> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(gallery: PreviewGallery) -> Self {
         if gallery.entries.is_empty() {
             return gallery.documentation();

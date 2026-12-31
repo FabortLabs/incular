@@ -948,6 +948,7 @@ impl<T: 'static> TwoDimensionalCellData<T> {
 pub(crate) struct TwoDimensionalCellDataEntry(pub(crate) Box<dyn Any>);
 
 impl<T: 'static> From<TwoDimensionalCellData<T>> for crate::Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(cell: TwoDimensionalCellData<T>) -> Self {
         // The declaration's local key identifies the cell. A global
         // key remains solely on the original child.

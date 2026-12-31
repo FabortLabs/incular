@@ -1247,6 +1247,7 @@ impl<K: Clone + PartialEq + 'static> ReorderItem<K> {
 }
 
 impl<K: Clone + PartialEq + 'static> From<ReorderItem<K>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(item: ReorderItem<K>) -> Self {
         let mut drag = Drag::both().release(Release::Stay);
         drag.handle_only = item.handle;
@@ -1278,6 +1279,7 @@ impl<K: Clone + PartialEq + 'static> Reorderable<K> {
 }
 
 impl<K: Clone + PartialEq + 'static> From<Reorderable<K>> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Reorderable<K>) -> Self {
         list_host(value.group.scope(()), value.child)
     }

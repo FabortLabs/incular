@@ -224,6 +224,7 @@ impl Toggle {
     }
 }
 impl From<Toggle> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Toggle) -> Self {
         let revision = value.revision.clone();
         Widget::stateful_builder(revision, move |context| {
@@ -269,6 +270,7 @@ impl Group {
     }
 }
 impl From<Group> for Widget {
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from(value: Group) -> Self {
         let child = value
             .child

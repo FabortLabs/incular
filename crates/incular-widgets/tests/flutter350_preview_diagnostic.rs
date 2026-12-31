@@ -253,7 +253,7 @@ fn preview_editable_in_row_recovers_after_reassembly_of_same_descriptor() {
     layout(&mut tree);
     let errors = tree.take_preview_layout_errors();
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].original.contains("RenderEditable"));
+    assert!(errors[0].original.contains("it fills its width"));
     layout(&mut tree);
     assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 1);
     assert!(
@@ -316,7 +316,7 @@ fn infinite_custom_paint_preserves_its_header_and_a_finite_preview_still_renders
     layout(&mut tree);
     let errors = tree.take_preview_layout_errors();
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].original.contains("RenderCustomPaint"));
+    assert!(errors[0].original.starts_with("CustomPaint at "));
     layout(&mut tree);
     assert!(tree.take_preview_layout_errors().is_empty());
     assert_eq!(labels_containing(&tree, "unconstrained dimensions"), 1);
