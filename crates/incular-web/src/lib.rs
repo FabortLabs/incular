@@ -202,7 +202,7 @@ fn resolve_canvas(target: CanvasTarget) -> Result<Option<web_sys::HtmlCanvasElem
 /// is re-laid out with them.
 #[cfg(all(target_arch = "wasm32", feature = "default-font"))]
 fn register_default_font() {
-    incular_text::register_application_font(include_bytes!("../fonts/Inter.ttc"));
+    incular_text::register_application_font(incular_assets::INTER);
 }
 
 #[cfg(target_arch = "wasm32")]

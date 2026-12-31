@@ -426,7 +426,7 @@ impl AnimatedCollectionController {
 
     /// Inserts an incoming item using the current time.
     pub fn insert_item(&self, index: usize) -> u64 {
-        self.insert(index, Instant::now())
+        self.insert(index, incular_core::time::now())
     }
 
     /// Starts an outgoing animation for the live item at `index`. Its slot
@@ -442,7 +442,7 @@ impl AnimatedCollectionController {
 
     /// Starts an outgoing animation using the current time.
     pub fn remove_item(&self, index: usize) -> Option<u64> {
-        self.remove(index, Instant::now())
+        self.remove(index, incular_core::time::now())
     }
 
     /// Removes a live item and optionally retains a builder for its outgoing content.

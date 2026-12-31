@@ -116,6 +116,9 @@ permission-microphone = ["incular-ios?/permission-microphone", "incular-macos?/p
 permission-notifications = ["incular-ios?/permission-notifications", "incular-macos?/permission-notifications"]
 controls = ["dep:incular-controls"]
 material = ["controls", "dep:incular-material"]
+# `incular::testing`'s headless `TestApp` and picture tests, for
+# [dev-dependencies]. A desktop feature supplies the renderer.
+testing = ["dep:incular-testing"]
 
 [dependencies]
 incular-accessibility = { workspace = true }
@@ -137,6 +140,7 @@ incular-rendering = { workspace = true }
 incular-camera = { workspace = true, optional = true }
 incular-platform = { workspace = true, optional = true }
 incular-runtime = { workspace = true }
+incular-testing = { workspace = true, optional = true }
 incular-text = { workspace = true }
 incular-video = { workspace = true, optional = true }
 incular-wgpu = { workspace = true, optional = true }

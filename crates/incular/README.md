@@ -83,6 +83,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `permission-camera`, `permission-microphone`, `permission-location`, `permission-notifications` | What `incular::permissions` may ask for on iOS and macOS, where the code needs a text in `Info.plist`. Other systems need no feature. | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |
+| `testing` | Headless `TestApp` and picture tests in `incular::testing`, for `[dev-dependencies]` | No |
 | `devtools` | Diagnostics transport and runtime instrumentation | No |
 | `hot-reload` | Live code patching in debug builds under `dx serve --hot-patch` | No |
 

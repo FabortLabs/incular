@@ -1107,9 +1107,21 @@ thread_local! {
     static APPLICATION_FONTS: std::cell::RefCell<Vec<ApplicationFont>> =
         const { std::cell::RefCell::new(Vec::new()) };
     static SYSTEM_FONT_REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static USES_SYSTEM_FONTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     // The platform fonts of the revision kept beside them.
     static SYSTEM_FONTS: std::cell::RefCell<Option<(u64, SystemFonts)>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// Whether engines that [`TextEngine::new`] makes on the calling (UI) thread
+/// find the platform's fonts, which they do by default. Returns the earlier
+/// answer.
+///
+/// Without them, text uses only the fonts [`register_application_font`] adds,
+/// so it measures and looks the same on every machine. Engines made earlier
+/// keep their fonts.
+pub fn set_system_fonts_enabled(enabled: bool) -> bool {
+    USES_SYSTEM_FONTS.replace(enabled)
 }
 
 /// The platform's fonts, or the thread that is looking for them.
@@ -1284,6 +1296,15 @@ pub fn take_missing_characters() -> Vec<char> {
     MISSING_CHARACTERS.with_borrow_mut(|missing| std::mem::take(&mut missing.pending))
 }
 
+/// Lets this thread's layouts report every missing character anew, for a test
+/// that runs several applications after each other.
+pub fn forget_missing_characters() {
+    MISSING_CHARACTERS.with_borrow_mut(|missing| {
+        missing.reported.clear();
+        missing.pending.clear();
+    });
+}
+
 fn note_missing_characters(text: &str) {
     let listener = MISSING_CHARACTERS.with_borrow_mut(|missing| {
         let before = missing.pending.len();
@@ -1456,7 +1477,7 @@ impl Default for TextEngine {
 impl TextEngine {
     #[must_use]
     pub fn new() -> Self {
-        Self::with_system_fonts(true)
+        Self::with_system_fonts(USES_SYSTEM_FONTS.get())
     }
 
     /// Creates an engine whose fallback may be limited to registered fonts.
@@ -1506,6 +1527,9 @@ impl TextEngine {
         }
         SHARED.with(|shared| match shared.try_borrow_mut() {
             Ok(mut engine) => {
+                if engine.system_fonts != USES_SYSTEM_FONTS.get() {
+                    *engine = Self::new();
+                }
                 engine.sync_system_fonts();
                 f(&mut engine)
             }

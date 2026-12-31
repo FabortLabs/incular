@@ -1742,7 +1742,7 @@ impl SliverAnimatedListController {
 
     /// Inserts one logical item and starts its expansion from zero extent.
     pub fn insert(&self, index: usize) -> bool {
-        self.insert_at(index, Instant::now())
+        self.insert_at(index, incular_core::time::now())
     }
 
     /// Deterministic-clock form of [`Self::insert`], useful for tests.
@@ -1799,7 +1799,7 @@ impl SliverAnimatedListController {
     /// the reverse animation reaches zero, so the retained element and drag
     /// state are not destroyed halfway through the transition.
     pub fn remove(&self, index: usize) -> bool {
-        self.remove_at(index, Instant::now())
+        self.remove_at(index, incular_core::time::now())
     }
 
     /// Deterministic-clock form of [`Self::remove`], useful for tests.

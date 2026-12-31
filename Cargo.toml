@@ -79,6 +79,7 @@ incular-macos = { path = "crates/incular-macos", version = "0.1.6" }
 incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
 incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
 incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
+incular-testing = { path = "crates/incular-testing", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
 incular-camera = { path = "crates/incular-camera", version = "0.1.6" }
 incular-video = { path = "crates/incular-video", version = "0.1.6" }

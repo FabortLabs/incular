@@ -15,7 +15,8 @@ code is plain Rust, with no macros and no `StatefulWidget`.
 
 ```sh
 cargo check                       # fastest feedback
-cargo test                        # headless UI tests, no window needed
+cargo incular test                # headless UI tests; lists the pictures that changed
+cargo incular test --update       # save new and changed pictures, then look at them
 cargo incular run                 # opens a window and blocks until it closes
 cargo incular run android --screenshot shot.png  # or ios: save a picture, then stop
 cargo incular search dialog       # look here before writing a component
@@ -47,20 +48,16 @@ fn counter(count: &Signal<u32>) -> Widget {
 
 #[test]
 fn add_button_counts() {
+    use incular::testing::{TestApp, assert_matches_image};
+
     let count = Signal::new(0);
     let state = count.clone();
-    let mut app = Application::new(move |_cx| {
-        Directionality::new(TextDirection::Ltr, counter(&state)).into()
-    })
-    .unwrap();
-    // Simulated input waits for the app, so send it from another thread.
-    let simulation = app.simulation();
-    let click = std::thread::spawn(move || simulation.click("Add"));
-    while !click.is_finished() {
-        app.process_simulation_requests();
-    }
-    click.join().unwrap().unwrap();
+    let mut app = TestApp::new(move |_cx| counter(&state)).size(200.0, 100.0);
+    app.tap("Add");
     assert_eq!(count.get_untracked(), 1);
+    assert!(app.shows("Count: 1"));
+    // Compares with tests/pictures/counter.png, the same on every system.
+    assert_matches_image(&mut app, "counter");
 }
 ```
 

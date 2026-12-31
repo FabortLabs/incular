@@ -26,9 +26,10 @@ is a recommendation: impact first, then how well it fits what exists.
    missing: a keychain-backed `Secrets`, a database, and seeing changes from
    another tab or process while running.
 4. **Pixel tests that agree everywhere.** Flutter goldens differ per system, so
-   teams run them on one machine in CI. Incular can render offscreen with
-   bundled fonts, and accepts a software adapter. Ship `assert_matches_image` with a
-   perceptual tolerance, a diff picture and a `cargo incular test --update`.
+   teams run them on one machine in CI. Done: `incular::testing` renders
+   offscreen with bundled fonts, a software adapter and a clock the test moves.
+   `assert_matches_image` has a perceptual tolerance and a diff picture, and
+   `cargo incular test --update` saves what changed.
 5. **Point out needless rebuilds.** `Keep` skips a subtree whose inputs are
    unchanged, but nothing says where one is missing. Add a lint in DevTools that
    names builders rebuilding with equal output.

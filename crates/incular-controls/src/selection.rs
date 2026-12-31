@@ -1,7 +1,6 @@
 use crate::icons::ControlIcon;
 use crate::theme::ControlTheme;
 use incular_config::Alignment;
-use incular_core::time::Instant;
 use incular_core::{Color, Offset};
 use incular_semantics::{Role as SemanticRole, SemanticActionKind, SemanticState};
 use incular_widgets::internal::{
@@ -217,9 +216,9 @@ impl Checkbox {
                 self.check_scale.set_scale(target_scale);
             } else {
                 self.check_opacity
-                    .animate_to(target_opacity, duration, Instant::now());
+                    .animate_to(target_opacity, duration, incular_core::time::now());
                 self.check_scale
-                    .animate_to(target_scale, duration, Instant::now());
+                    .animate_to(target_scale, duration, incular_core::time::now());
             }
         }
         let box_color = if is_checked {
@@ -313,7 +312,7 @@ impl Checkbox {
                     check_opacity.set_opacity(target_opacity);
                     check_scale.set_scale(target_scale);
                 } else {
-                    let now = Instant::now();
+                    let now = incular_core::time::now();
                     check_opacity.animate_to(target_opacity, transition, now);
                     check_scale.animate_to(target_scale, transition, now);
                 }
@@ -711,8 +710,11 @@ impl Switch {
             if transition.is_zero() {
                 self.thumb_translation.set_offset(target_offset);
             } else {
-                self.thumb_translation
-                    .animate_to(target_offset, transition, Instant::now());
+                self.thumb_translation.animate_to(
+                    target_offset,
+                    transition,
+                    incular_core::time::now(),
+                );
             }
         }
         let track_color = if is_on {
@@ -789,7 +791,7 @@ impl Switch {
                 if transition.is_zero() {
                     thumb_translation.set_offset(target);
                 } else {
-                    thumb_translation.animate_to(target, transition, Instant::now());
+                    thumb_translation.animate_to(target, transition, incular_core::time::now());
                 }
                 if let Some(cb) = &on_changed {
                     cb(next);

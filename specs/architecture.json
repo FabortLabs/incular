@@ -6,6 +6,10 @@
       "api_class": "backend"
     },
     {
+      "path": "incular_runtime::Application::with_window_runtime",
+      "api_class": "backend"
+    },
+    {
       "path": "incular_core::BuildContext",
       "api_class": "bridge"
     },
@@ -302,6 +306,7 @@
         "incular-runtime",
         "incular-scroll",
         "incular-semantics",
+        "incular-testing",
         "incular-text",
         "incular-video",
         "incular-web",
@@ -734,6 +739,25 @@
       "evidence": "crates/incular-semantics/README.md"
     },
     {
+      "name": "incular-testing",
+      "default_api_class": "application",
+      "owner": "Headless application tests and picture tests that agree on every system.",
+      "support": "Tests run on Windows, macOS and Linux and can show the app as any platform does; elsewhere pictures compare in memory, and browsers cannot read frames back.",
+      "allowed_dependencies": [
+        "incular-assets",
+        "incular-config",
+        "incular-core",
+        "incular-platform",
+        "incular-runtime",
+        "incular-semantics",
+        "incular-text",
+        "incular-wgpu",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-testing",
+      "evidence": "crates/incular-testing/README.md"
+    },
+    {
       "name": "incular-text",
       "default_api_class": "application",
       "owner": "Font selection, shaping, metrics, text layout and editing values.",
@@ -756,6 +780,7 @@
       "support": "Experimental wasm32 canvas host; WebGPU validated in Chromium, WebGL2 is the fallback backend.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-assets",
         "incular-core",
         "incular-desktop",
         "incular-platform",
@@ -914,7 +939,7 @@
       "path": "tools/incular-cli",
       "evidence": "tools/incular-cli/README.md",
       "default_api_class": "application",
-      "owner": "Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
+      "owner": "Developer tool that creates, builds, runs, tests and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`, and copies registry components into them.",
       "support": "Desktop runs, Android APKs and signed app bundles, and iOS simulator runs; signing for iPhones and App Store packaging are not yet supported.",
       "allowed_dependencies": []
     },

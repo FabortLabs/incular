@@ -59,6 +59,8 @@ mod store;
 mod system_assets;
 mod typed_form;
 mod ui_cache;
+#[doc(hidden)]
+pub use incular_animation::frame_request_count;
 pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
 #[doc(hidden)]
@@ -196,7 +198,7 @@ pub use service_extensions::{
     ServiceExtensionError, ServiceExtensionParameters, ServiceExtensionReply,
     ServiceExtensionResult, ServicesServiceExtensions, WidgetsServiceExtensions,
 };
-pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError};
+pub use simulation::{PointSpace, Screenshot, Simulation, SimulationError, simulated_key};
 #[cfg(not(target_arch = "wasm32"))]
 pub use tasks::TokioHandle;
 pub use tasks::{
