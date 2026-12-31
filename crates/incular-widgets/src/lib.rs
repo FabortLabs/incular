@@ -45,6 +45,7 @@ mod clipboard_status;
 mod compositing;
 mod content_insertion;
 mod context_menu;
+mod copy_scope;
 mod custom_layout;
 #[cfg(feature = "devtools")]
 #[doc(hidden)]
@@ -274,6 +275,7 @@ pub use context_menu::{
     EditableTextContextMenuBuilder, TextContextMenu, TextSelectionToolbarAnchors,
     TextSelectionToolbarLayoutDelegate,
 };
+pub use copy_scope::CopyScope;
 pub use custom_layout::{
     CustomMultiChildLayout, CustomSingleChildLayout, Flow, FlowDelegate, FlowPaintError,
     FlowPaintingContext, IgnoreBaseline, LayoutChildError, LayoutChildId, LayoutId, LayoutRelayout,

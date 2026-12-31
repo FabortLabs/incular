@@ -2474,6 +2474,7 @@ name = "incular-controls"
 version = "0.1.6"
 dependencies = [
  "bitflags 2.13.1",
+ "criterion",
  "incular-config",
  "incular-core",
  "incular-rendering",
@@ -2537,6 +2538,13 @@ version = "0.1.6"
 dependencies = [
  "incular",
  "incular-controls",
+]
+
+[[package]]
+name = "incular-data-grid-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]

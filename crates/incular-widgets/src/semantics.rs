@@ -705,6 +705,13 @@ impl Semantics {
         self
     }
 
+    /// Says how large a table is, or where in it a cell stands.
+    #[must_use]
+    pub fn table(mut self, table: incular_semantics::SemanticTableInfo) -> Self {
+        self.state.table = Some(Box::new(table));
+        self
+    }
+
     #[must_use]
     pub fn heading_level(mut self, level: impl TryInto<u8>) -> Self {
         let level = level
