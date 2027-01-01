@@ -5,6 +5,15 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Controls follow the text direction around them. In right-to-left text sliders,
+  progress bars and meters fill from the right, switches turn on to the left,
+  dividers swap their indents, and the `CompositeController` in tabs, toolbars
+  and groups runs from right to left. `slider::Root::rtl` and
+  `CompositeController::rtl` still override it. `drawer::Root` opens at the end
+  of the line by default. `Side::Start` and `Side::End` name the sides for
+  drawers and popups, and `ControlIcon::ChevronStart` and `ChevronEnd` point
+  back and forward. Popups and the arrow keys of menus now follow the nearest
+  `Directionality`; before, they followed the app's language alone.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

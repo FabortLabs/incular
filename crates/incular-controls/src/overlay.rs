@@ -1,7 +1,7 @@
 //! Shared popup/portal descriptors. The rendering layer remains owned by
 //! `incular-widgets`; controls only describe composition and positioning.
 
-use incular_config::EdgeInsets;
+use incular_config::{EdgeInsets, TextDirection};
 use incular_core::Offset;
 use incular_widgets::internal::TransientPlacementOverride;
 use incular_widgets::{
@@ -16,7 +16,25 @@ pub enum Side {
     #[default]
     Bottom,
     Right,
+    /// Where lines start: left, or right in right-to-left text.
+    Start,
+    /// Where lines end: right, or left in right-to-left text.
+    End,
 }
+
+impl Side {
+    /// The side of the screen: [`Self::Start`] and [`Self::End`] become
+    /// [`Self::Left`] and [`Self::Right`] as `direction` says.
+    #[must_use]
+    pub const fn resolve(self, direction: TextDirection) -> Self {
+        match (self, direction) {
+            (Self::Start, TextDirection::Ltr) | (Self::End, TextDirection::Rtl) => Self::Left,
+            (Self::Start, TextDirection::Rtl) | (Self::End, TextDirection::Ltr) => Self::Right,
+            (side, _) => side,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -129,6 +147,8 @@ impl AnchoredPositioner {
         self.side_offset = value;
         self
     }
+    /// Moves the surface along the side it is on: down, or for a surface above
+    /// or below its anchor in the direction of the text.
     #[must_use]
     pub fn align_offset(mut self, value: f32) -> Self {
         self.align_offset = value;
@@ -155,9 +175,9 @@ impl AnchoredPositioner {
     pub fn placement(&self) -> TransientPlacement {
         let side = match self.side {
             Side::Top => TransientSide::Top,
-            Side::Left => TransientSide::Left,
+            Side::Left | Side::Start => TransientSide::Left,
             Side::Bottom => TransientSide::Bottom,
-            Side::Right => TransientSide::Right,
+            Side::Right | Side::End => TransientSide::Right,
         };
         let alignment = match self.align {
             Align::Start => TransientAlignment::Start,
@@ -174,6 +194,7 @@ impl AnchoredPositioner {
             .side_offset(self.side_offset)
             .alignment_offset(alignment_offset)
             .safe_margin(self.collision_padding)
+            .directional(!matches!(self.side, Side::Left | Side::Right))
     }
 }
 impl From<AnchoredPositioner> for Widget {

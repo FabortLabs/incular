@@ -17,6 +17,7 @@ pub mod containers;
 pub mod context_menu;
 pub mod data_grid;
 pub mod dialog;
+mod direction;
 pub mod drawer;
 pub mod field;
 pub mod fieldset;

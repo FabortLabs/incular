@@ -18,6 +18,8 @@ mod document_editor;
 mod migrated_tests;
 #[path = "resize_rebuilds.rs"]
 mod resize_rebuilds;
+#[path = "right_to_left.rs"]
+mod right_to_left;
 #[path = "slider_thumb.rs"]
 mod slider_thumb;
 #[path = "theme_defaults.rs"]

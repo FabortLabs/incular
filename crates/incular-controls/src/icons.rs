@@ -14,6 +14,10 @@ pub enum ControlIcon {
     ChevronUp,
     ChevronLeft,
     ChevronRight,
+    /// Points back: left, or right in right-to-left text.
+    ChevronStart,
+    /// Points forward: right, or left in right-to-left text.
+    ChevronEnd,
     /// The filled triangle of a drop-down button.
     DropDown,
 }
@@ -28,8 +32,12 @@ impl ControlIcon {
             Self::Minus => incular_widgets::internal::icons::minus(),
             Self::ChevronDown => incular_widgets::internal::icons::chevron_down(),
             Self::ChevronUp => incular_widgets::internal::icons::chevron_up(),
-            Self::ChevronLeft => incular_widgets::internal::icons::chevron_left(),
-            Self::ChevronRight => incular_widgets::internal::icons::chevron_right(),
+            Self::ChevronLeft | Self::ChevronStart => {
+                incular_widgets::internal::icons::chevron_left()
+            }
+            Self::ChevronRight | Self::ChevronEnd => {
+                incular_widgets::internal::icons::chevron_right()
+            }
             Self::DropDown => incular_widgets::internal::icons::drop_down(),
         }
     }
@@ -39,7 +47,9 @@ impl ControlIcon {
     /// its own.
     #[must_use]
     pub fn icon(self) -> Icon {
-        Icon::new(self.path()).view_box(Rect::from_origin_size(Offset::ZERO, Size::new(24., 24.)))
+        Icon::new(self.path())
+            .view_box(Rect::from_origin_size(Offset::ZERO, Size::new(24., 24.)))
+            .match_text_direction(matches!(self, Self::ChevronStart | Self::ChevronEnd))
     }
 
     #[must_use]
