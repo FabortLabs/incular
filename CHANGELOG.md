@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- DevTools shows instrumented application HTTP separately from its WebSocket traffic. The authenticated local UI displays bounded paths, query names and app-written tracing messages; automation and diagnostic reports retain the stricter projection. HTTP bodies, URL userinfo/query values/fragments and header values are omitted. Tracing capture uses an app-installed DiagnosticsTracingLayer or explicit subscriber opt-in, never an implicit global subscriber.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
