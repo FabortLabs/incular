@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Glyph masks reuse space in older resident atlas pages before opening or
+  evicting a page, without moving existing placements. Multi-page memory
+  trims scan glyph placements once and preserve their retirement order,
+  avoiding repeated scans while retaining the same page generations and
+  protection rules.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

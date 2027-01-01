@@ -93,6 +93,19 @@ fn packing_measurement() {
             let (count, live, p95) = packing(&mut atlas, sizes.into_iter());
             let m = atlas.memory();
             let c = atlas.counters();
+            if name == "mixed" {
+                match budget {
+                    1 => assert_eq!(c.glyph_page_evictions, 24),
+                    4 => assert!(c.glyph_page_evictions <= 14),
+                    16 => assert!(c.glyph_page_evictions <= 2),
+                    _ => unreachable!(),
+                }
+            } else if name == "homogeneous" {
+                assert_eq!(c.glyph_page_evictions, u64::from(budget == 1));
+            } else {
+                assert_eq!(c.glyph_page_evictions, 0);
+                assert_eq!(m.normal_pages, 1);
+            }
             eprintln!(
                 "packing {name} budget={budget} count={count} live={live} pages={}/{} bytes={} waste={} evictions={} slots={} p95_ns={p95}",
                 m.normal_pages,
@@ -310,6 +323,11 @@ fn trim_measurement() {
             durations.push(start.elapsed().as_nanos());
             assert_eq!(atlas.take_retired_instance_keys(), expected);
             assert_eq!(atlas.live_page_count(), limit);
+            assert_eq!(atlas.trim_probe.sweeps, 1);
+            assert_eq!(
+                before - atlas.memory().normal_bytes,
+                (n - limit) * 1024 * 1024
+            );
             assert_eq!(atlas.eviction_revision(), (n - limit) as u64);
             for (_, i) in victims {
                 assert_eq!(atlas.page_generation(i as u16), None);
@@ -333,4 +351,140 @@ fn trim_measurement() {
         durations.sort_unstable();
         eprintln!("trim {n}->{limit} sparse={sparse} p95_ns={}", durations[4]);
     }
+}
+
+#[test]
+fn full_newest_page_reuses_older_protected_shelf_without_mutating_failed_probe() {
+    let mut atlas = GlyphAtlas::with_max_pages(2);
+    let first = atlas.allocate(900, 250, 0, 0, &Default::default()).unwrap();
+    let mut protected = HashSet::from([first.page]);
+    for _ in 0..5 {
+        let tall = atlas.allocate(200, 1022, 2, -3, &protected).unwrap();
+        assert_eq!(tall.page, 1);
+        protected.insert(tall.page);
+    }
+    let newest = &atlas.pages[1];
+    assert_eq!(newest.row_height, 1024);
+    let cursor = (
+        newest.next_x,
+        newest.next_y,
+        newest.row_height,
+        newest.allocated_area,
+    );
+    let before = atlas.counters();
+    assert!(atlas.prefetch_room());
+    atlas.prefetching = true;
+    let medium = atlas.allocate(800, 130, 5, -4, &protected).unwrap();
+    atlas.prefetching = false;
+    assert_eq!(medium.page, first.page);
+    assert_eq!(medium.generation, first.generation);
+    assert_eq!(medium.allocation_rect(), [0, 252, 802, 132]);
+    assert_eq!((medium.bearing_x, medium.bearing_y), (5, -4));
+    let newest = &atlas.pages[1];
+    assert_eq!(
+        (
+            newest.next_x,
+            newest.next_y,
+            newest.row_height,
+            newest.allocated_area
+        ),
+        cursor
+    );
+    assert_eq!(
+        atlas.counters().glyph_page_evictions,
+        before.glyph_page_evictions
+    );
+    assert_eq!(
+        atlas.counters().glyph_budget_growths,
+        before.glyph_budget_growths
+    );
+    assert_eq!(atlas.page_count(), 2);
+    assert_eq!(atlas.page_generation(first.page), Some(first.generation));
+    // A genuinely oversize mask must never take a normal shelf.
+    let oversize = atlas.allocate(510, 510, 0, 0, &protected);
+    if let Some(entry) = oversize {
+        assert_eq!(entry.atlas_class, GlyphAtlasClass::Oversize);
+        assert!(!protected.contains(&entry.page));
+    }
+    assert_eq!(atlas.page_generation(first.page), Some(first.generation));
+}
+
+#[test]
+fn trim_protected_excess_preserves_pending_drain_and_rejects_old_epochs() {
+    let mut atlas = trim_fixture(16, 32, false);
+    let protect = HashSet::from([0, 3, 7]);
+    let expected = |atlas: &GlyphAtlas, filter: &dyn Fn(usize) -> bool| {
+        let mut victims: Vec<_> = atlas
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| p.resident && filter(*i))
+            .map(|(i, p)| (p.last_use, i))
+            .collect();
+        victims.sort_unstable();
+        victims
+            .into_iter()
+            .flat_map(|(_, i)| {
+                atlas
+                    .entries
+                    .default_instances
+                    .iter()
+                    .filter(move |(_, e)| usize::from(e.page) == i)
+                    .map(|(k, _)| (*k).into())
+                    .chain(
+                        atlas
+                            .entries
+                            .varied_instances
+                            .iter()
+                            .filter(move |(_, e)| usize::from(e.page) == i)
+                            .map(|(k, _)| k.clone()),
+                    )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut drain = expected(&atlas, &|i| !protect.contains(&(i as u16)));
+    atlas.set_max_pages(0, &protect);
+    assert_eq!(atlas.live_page_count(), 3);
+    assert!(atlas.over_budget);
+    assert_eq!(atlas.trim_probe.sweeps, 1);
+    assert_eq!(atlas.eviction_revision(), 13);
+    // Leave the first batch queued. Retiring the remaining protected
+    // pages after presentation must append, not reorder prior keys.
+    drain.extend(expected(&atlas, &|_| true));
+    atlas.release_frame_protection();
+    assert_eq!(atlas.take_retired_instance_keys(), drain);
+    assert_eq!(atlas.trim_probe.sweeps, 2);
+    assert_eq!(atlas.eviction_revision(), 16);
+    assert_eq!(atlas.live_page_count(), 0);
+    assert_eq!(atlas.entries.len(), 0);
+    assert!(!atlas.over_budget);
+    assert!(atlas.take_retired_instance_keys().is_empty());
+    atlas.set_max_pages(2, &Default::default());
+    let replacement = atlas.allocate(10, 10, 0, 0, &Default::default()).unwrap();
+    assert_eq!(replacement.page, 0);
+    assert_eq!(replacement.generation, 6);
+    assert!(!atlas.touch_pages(&[(0, 5)]));
+    assert!(atlas.touch_pages(&[(0, 6)]));
+}
+
+#[test]
+fn earlier_compact_page_is_reused_without_resizing_or_changing_uvs() {
+    let mut atlas = GlyphAtlas::for_shared_renderer();
+    atlas.set_max_pages(2, &Default::default());
+    let first = atlas.allocate(460, 100, 0, 0, &Default::default()).unwrap();
+    assert_eq!(atlas.page_side(first.page, first.generation), Some(512));
+    let mut protect = HashSet::from([first.page]);
+    for _ in 0..5 {
+        let tall = atlas.allocate(200, 900, 0, 0, &protect).unwrap();
+        assert_eq!(tall.page, 1);
+        protect.insert(tall.page);
+    }
+    let entry = atlas.allocate(450, 150, 0, 0, &protect).unwrap();
+    assert_eq!(entry.page, first.page);
+    assert_eq!(entry.generation, first.generation);
+    assert_eq!(entry.allocation_rect(), [0, 102, 452, 152]);
+    assert_eq!(atlas.page_side(entry.page, entry.generation), Some(512));
+    assert_eq!(atlas.memory().normal_bytes, 512 * 512 + 1024 * 1024);
+    assert_eq!(atlas.counters().glyph_page_evictions, 0);
+    assert_eq!(atlas.counters().glyph_budget_growths, 0);
 }

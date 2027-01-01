@@ -425,11 +425,14 @@ fn fragmented_monochrome_atlas_reuse_and_trim_preserve_pixels() {
         assert!(a.as_chunks::<4>().0.iter().any(|p| p[0] < 240));
         assert!(a == b, "glyph {id} size {size} differs on warm atlas");
         if id == 3 {
-            eprintln!("fragmented actual atlas bytes after medium={}", usage(&gpu));
+            let bytes = usage(&gpu);
+            eprintln!("fragmented actual atlas bytes after medium={bytes}");
+            assert_eq!(bytes, 2 * 1024 * 1024);
         }
         expected.push(a);
     }
     let before = usage(&gpu);
+    assert_eq!(before, 3 * 1024 * 1024);
     // All old page generations are retired then rerasterized, including an
     // oversize mask and the first-page glyphs, as the next frame needs them.
     gpu.set_glyph_page_budget(0);
@@ -441,6 +444,7 @@ fn fragmented_monochrome_atlas_reuse_and_trim_preserve_pixels() {
             "glyph {id} size {size} differs after trim"
         );
     }
+    assert_eq!(usage(&gpu), before);
     eprintln!(
         "fragmented actual atlas total bytes={before}, after rewarm={}",
         usage(&gpu)
