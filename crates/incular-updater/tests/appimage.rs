@@ -263,6 +263,13 @@ impl World {
         std::thread::spawn(move || app.wait());
     }
 
+    /// Waits until a version on trial has ended and its lock is free. After a
+    /// crash that takes as long as the system needs to write a core dump.
+    fn wait_for_the_end(&self) {
+        let lock = self.path("data").join(ID).join("updates/trial.lock");
+        File::open(lock).unwrap().lock().unwrap();
+    }
+
     /// Waits for the next lines of the log.
     fn expect(&mut self, lines: &[&str]) {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -362,11 +369,10 @@ fn a_version_that_fails_to_start_twice_makes_room_for_the_last_one() {
         "2.0.0: Updated { from: \"1.0.0\" }",
     ]);
     world.plan("1.0.0", "check");
-    // The lock of the first try is free once its process is gone.
-    std::thread::sleep(Duration::from_millis(500));
+    world.wait_for_the_end();
     world.launch();
     world.expect(&["2.0.0: Normally"]);
-    std::thread::sleep(Duration::from_millis(500));
+    world.wait_for_the_end();
     // The third start is by the old version, without the user's help.
     world.launch();
     world.expect(&[
@@ -540,6 +546,7 @@ fn an_old_copy_elsewhere_leaves_the_new_version_on_trial() {
         "1.0.0: Ok(\"About 2.0.0\")",
         "2.0.0: Updated { from: \"1.0.0\" }",
     ]);
+    world.wait_for_the_end();
     // It has nothing to go back to, and what is saved is not for it.
     world.plan("1.0.0", "back");
     world.launch_file(&downloaded);
@@ -550,7 +557,7 @@ fn an_old_copy_elsewhere_leaves_the_new_version_on_trial() {
     ]);
     world.launch();
     world.expect(&["2.0.0: Normally"]);
-    std::thread::sleep(Duration::from_millis(500));
+    world.wait_for_the_end();
     world.plan("1.0.0", "");
     world.launch();
     world.expect(&["1.0.0: RolledBack { from: \"2.0.0\" }", "1.0.0: done"]);
