@@ -406,7 +406,7 @@ impl UndoHistoryController {
                 }),
                 applying: Cell::new(false),
                 restoration_generation: Cell::new(editor.restoration_generation()),
-                state: Signal::new(UndoHistoryState::default()),
+                state: Signal::new_framework(UndoHistoryState::default()),
                 widget_binding: RefCell::new(None),
                 listener,
             }

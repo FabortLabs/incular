@@ -113,7 +113,7 @@ impl WidgetTree {
         &mut self,
         element: ElementId,
         outer: SemanticNodeId,
-        build: &Collected,
+        build: &Collected<SemanticBuild>,
         children: &mut Vec<SemanticNodeId>,
         detached: &mut Vec<SemanticNodeId>,
     ) {
@@ -187,7 +187,7 @@ impl WidgetTree {
         &mut self,
         element: ElementId,
         outer: SemanticNodeId,
-        build: Collected,
+        build: Collected<SemanticBuild>,
         ordered: (&[SemanticNodeId], &[(u32, u32, ElementId)]),
         changed_children: &FastHashMap<SemanticNodeId, PaneChild>,
         detached: &mut Vec<SemanticNodeId>,

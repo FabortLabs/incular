@@ -1,7 +1,7 @@
 //! The view controller: rotation, system bars, hardware keys and the escape
 //! gesture, after Flutter's `FlutterViewController`.
 
-use super::{environment, view::IncularView, with_shell};
+use super::{content_protection, environment, view::IncularView, with_shell};
 use crate::hardware_keys::{HardwareKey, keyboard_event};
 use block2::RcBlock;
 use incular_config::Brightness;
@@ -167,9 +167,10 @@ impl IncularViewController {
             // iOS knows only shown and hidden.
             SystemChromeCommand::UiMode(SystemUiMode::Manual)
             | SystemChromeCommand::RestoreUiOverlays
-            | SystemChromeCommand::SwitcherDescription(_)
-            // Only Android can keep a view out of screen sharing.
-            | SystemChromeCommand::ContentSensitivity(_) => {}
+            | SystemChromeCommand::SwitcherDescription(_) => {}
+            SystemChromeCommand::ContentSensitivity(sensitivity) => {
+                content_protection::apply(sensitivity);
+            }
             SystemChromeCommand::UiMode(mode) => {
                 let shown = mode == SystemUiMode::EdgeToEdge;
                 self.show_bars(shown, shown);
