@@ -572,6 +572,7 @@ impl WidgetTree {
             .iter()
             .flat_map(|nodes| nodes.keys())
             .chain(self.standalone_focus_geometry.iter().flatten());
+        let mut shared = super::layout::ContentWorlds::new();
         for &id in nodes {
             let Some(element) = self.elements.get(id.0) else {
                 continue;
@@ -580,7 +581,7 @@ impl WidgetTree {
                 continue;
             };
             let render = self.render_live(element.render, "mounted focus render");
-            if let Some(world) = self.focus_affine_world_transform(element.render) {
+            if let Some(world) = self.focus_affine_world_transform(element.render, &mut shared) {
                 node.set_mounted_geometry(render.size, world);
             } else {
                 node.set_mounted_projective_geometry(
