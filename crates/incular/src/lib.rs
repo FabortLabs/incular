@@ -64,11 +64,12 @@ pub use incular_video as video;
 pub mod scroll {
     pub use incular_scroll::{
         BoundaryPhysics, ClampingScrollPhysics, DragStartBehavior, FixedExtentSliverMetrics,
-        PageMetrics, PageMetricsUpdate, RedundantBoundaryRequest, ScrollAnimation,
-        ScrollAnimationCompletion, ScrollController, ScrollControllerError, ScrollDecelerationRate,
-        ScrollDeferredLoadingHeuristic, ScrollDriveMove, ScrollDriveSample, ScrollMetrics,
-        ScrollNotification, ScrollNotificationContext, ScrollNotificationSubscription,
-        ScrollNotificationType, ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,
+        ItemPosition, ItemScrollController, ItemTarget, PageMetrics, PageMetricsUpdate,
+        RedundantBoundaryRequest, ScrollAnimation, ScrollAnimationCompletion, ScrollController,
+        ScrollControllerError, ScrollDecelerationRate, ScrollDeferredLoadingHeuristic,
+        ScrollDriveMove, ScrollDriveSample, ScrollMetrics, ScrollNotification,
+        ScrollNotificationContext, ScrollNotificationSubscription, ScrollNotificationType,
+        ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,
         SliverGeometryValidationError, SnapPhysics, apply_growth_direction_to_axis_direction,
     };
     pub use incular_widgets::{
@@ -472,9 +473,10 @@ pub mod prelude {
         HeroFlightShuttleBuilder, HeroMode, HeroPlaceholderBuilder, HeroRectTween,
         HeroShuttleContext, HeroTag, Icon, IconTheme, IgnoreBaseline, IgnorePointer, Image,
         ImageErrorBuilder, ImageFiltered, ImageFrameBuilder, ImageIcon, ImageLoadingBuilder,
-        ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer,
-        InteractiveViewerViewport, InvalidChildVicinity, Keep, KeepAlive, KeepAliveHandle,
-        KeepAliveNotification, KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
+        ImageRepeat, IndexedSliver, IndexedStack, InheritedModel, InheritedModelData, Intent,
+        InteractiveViewer, InteractiveViewerViewport, InvalidChildVicinity, ItemPosition,
+        ItemScrollController, ItemTarget, Keep, KeepAlive, KeepAliveHandle, KeepAliveNotification,
+        KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
         LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
         ListWheelScrollView, ListWheelViewport, Listener, ListenerCallbacks, Localizations,
         LogicalShortcutKey, LongPressDraggable, LookupBoundary, MatrixTransition, MediaQuery,

@@ -47,6 +47,8 @@ mod interaction_complete;
 mod layout_complete;
 #[path = "../../../examples/layout_gallery/tests/example_tests.rs"]
 mod layout_gallery;
+#[path = "../../../examples/list_jump/tests/example_tests.rs"]
+mod list_jump;
 #[path = "../../../examples/localization/tests/example_tests.rs"]
 mod localization;
 #[path = "../../../examples/material_gallery/tests/example_tests.rs"]

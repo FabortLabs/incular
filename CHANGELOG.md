@@ -5,6 +5,16 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `ItemScrollController` scrolls lists and grids to an item whose height nobody
+  knows yet: `items.jump_to(500)`, `items.animate_to(ItemTarget::centered(500),
+  ..)`, or `ItemScrollController::starting_at(500)` to open there without
+  building the rows before it. `visible_items()` and
+  `on_visible_items_changed` report what is on screen. Pass it to
+  `.item_controller(&items)` on `ListView`, `GridView`, `SliverList`,
+  `SliverGrid` and the lists with known extents.
+- A fling or an `animate_to` no longer stops when a sliver corrects the scroll
+  offset during layout.
+- `ScrollDriveSample` has a new field, `finished`, for its last sample.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

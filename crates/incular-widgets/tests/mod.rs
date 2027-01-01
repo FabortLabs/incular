@@ -1132,6 +1132,8 @@ mod inherited_context_contracts;
 mod inherited_data;
 #[path = "interactive_viewer.rs"]
 mod interactive_viewer;
+#[path = "item_scroll.rs"]
+mod item_scroll;
 #[path = "keep.rs"]
 mod keep;
 #[path = "layout_basic.rs"]
