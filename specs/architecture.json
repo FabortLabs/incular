@@ -288,6 +288,7 @@
         "incular-animation",
         "incular-assets",
         "incular-biometrics",
+        "incular-sensors",
         "incular-bluetooth",
         "incular-camera",
         "incular-config",
@@ -370,6 +371,19 @@
       ],
       "path": "crates/incular-assets",
       "evidence": "crates/incular-assets/README.md"
+    },
+    {
+      "name": "incular-sensors",
+      "default_api_class": "application",
+      "owner": "Motion, heading, ambient pressure and step streams with hardware availability and app visibility.",
+      "support": "Android, iOS, Windows and browser motion/orientation when supported; macOS and Linux return Unsupported.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-core",
+        "incular-platform"
+      ],
+      "path": "crates/incular-sensors",
+      "evidence": "crates/incular-sensors/README.md"
     },
     {
       "name": "incular-biometrics",

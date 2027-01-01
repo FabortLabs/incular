@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Opt-in `incular::sensors` streams for accelerometer, gyroscope, magnetometer, magnetic/absolute heading, pressure and observed steps. Latest-only readings pause on application hide and resume with new epochs; unavailable hardware reports Unsupported.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

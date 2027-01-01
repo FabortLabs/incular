@@ -1,0 +1,52 @@
+[package]
+name = "incular-sensors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Motion and environmental sensors for Incular"
+readme = "README.md"
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-sensors"
+categories = ["gui"]
+include = ["src/**", "android/**", "README.md", "LICENSE"]
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+incular-platform = { workspace = true }
+incular-core = { workspace = true }
+futures-core = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+jni = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSBundle", "NSDate", "NSError", "NSValue", "NSOperation", "NSString"] }
+objc2-core-motion = { version = "0.3.2", default-features = false, features = ["std", "CMMotionManager", "CMLogItem", "CMAccelerometer", "CMGyro", "CMMagnetometer", "CMAltimeter", "CMAltitude", "CMPedometer", "CMAuthorization", "CMError", "block2"] }
+objc2-core-location = { workspace = true, features = ["CLLocationManager", "CLLocationManagerDelegate", "CLHeading", "CLLocation"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = ["Devices_Sensors", "Foundation", "Foundation_Collections", "Win32_System_WinRT"] }
+windows-future = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["Window", "Document", "Event", "EventTarget", "Navigator", "VisibilityState"] }
+
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-ios", "aarch64-linux-android", "x86_64-pc-windows-msvc", "wasm32-unknown-unknown"]

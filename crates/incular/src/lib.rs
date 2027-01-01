@@ -52,6 +52,11 @@ pub use incular_platform::{
 #[doc(inline)]
 pub use incular_biometrics as biometrics;
 
+/// Motion and environmental sensors.
+#[cfg(feature = "sensors")]
+#[doc(inline)]
+pub use incular_sensors as sensors;
+
 /// The device's cameras: a preview, photos, and frames to look at.
 #[cfg(feature = "camera")]
 #[doc(inline)]

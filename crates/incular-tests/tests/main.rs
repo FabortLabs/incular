@@ -81,6 +81,8 @@ mod incular_scroll;
 mod incular_segmenter;
 #[path = "../../incular-semantics/tests/mod.rs"]
 mod incular_semantics;
+#[path = "../../incular-sensors/tests/mod.rs"]
+mod incular_sensors;
 #[path = "../../incular-testing/tests/mod.rs"]
 mod incular_testing;
 #[path = "../../incular-text/tests/mod.rs"]
