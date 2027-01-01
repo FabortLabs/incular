@@ -26,6 +26,8 @@ mod compact_glyphs;
 mod compound_stroke_scan;
 #[path = "convex_clip_coverage.rs"]
 mod convex_clip_coverage;
+#[path = "culling_batching_cost.rs"]
+mod culling_batching_cost;
 #[path = "deferred_pipeline.rs"]
 mod deferred_pipeline;
 #[path = "destination_composition_frames.rs"]

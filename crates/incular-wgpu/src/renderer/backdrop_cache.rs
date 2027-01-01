@@ -167,6 +167,8 @@ impl WgpuRenderer {
             // A later reader must not reuse a signature computed from its
             // previous-frame texture revision.
             let reads_source_group = batches[..end].iter().any(|earlier| {
+                #[cfg(test)]
+                GROUP_INSPECTIONS.with(|count| count.set(count.get() + 1));
                 matches!(earlier, DrawBatch::Backdrop { group: Some(group), .. }
                     if group.bounds.touches(region.input))
             });
@@ -286,6 +288,8 @@ impl WgpuRenderer {
         let mut fits = true;
         for batch in batches {
             self.hash_backdrop_source(batch, source, |signature, bounds| {
+                #[cfg(test)]
+                ACCEPTED_STAMPS.with(|count| count.set(count.get() + 1));
                 signature.hash(hash);
                 // Stop retaining individual stamps for very large pictures.
                 // Their complete signature still drives whole-panel reuse.
@@ -304,6 +308,8 @@ impl WgpuRenderer {
         source: &BackdropSource<'_>,
         mut record: impl FnMut(u64, PixelRect),
     ) {
+        #[cfg(test)]
+        SOURCE_INSPECTIONS.with(|count| count.set(count.get() + 1));
         let hasher = &mut FastHasher::default();
         let mut emit = |hash: &FastHasher, clip, bounds: Option<[f32; 4]>| {
             let scissor = clip_device_region(clip, source.scale, source.width, source.height)
@@ -364,6 +370,8 @@ impl WgpuRenderer {
             } if visible(*clip) => {
                 let mut header = batch_header(0, *clip);
                 for instance in instances {
+                    #[cfg(test)]
+                    RECT_INSPECTIONS.with(|count| count.set(count.get() + 1));
                     let rect = instance.rect;
                     let bounds = [
                         rect.origin.x * source.scale,
@@ -848,3 +856,14 @@ impl EffectFootprint {
             .reduce(PixelRect::union)
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    static SOURCE_INSPECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static RECT_INSPECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static GROUP_INSPECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ACCEPTED_STAMPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+#[cfg(test)]
+#[path = "../../tests/unit/backdrop_index_cost.rs"]
+mod index_cost_tests;
