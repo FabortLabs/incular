@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- On the web, a changed list moves only the accessibility elements that are out
+  of place: adding one to 10,000 makes 1 insertion instead of 10,001. A dropped
+  `sleep` takes its timer from the page at once, and moving the caret at the
+  end of a 1 MB text no longer counts the text before it.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
