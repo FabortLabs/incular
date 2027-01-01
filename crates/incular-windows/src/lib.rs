@@ -2,17 +2,27 @@
 #[cfg(target_os = "windows")]
 mod application_shell;
 #[cfg(target_os = "windows")]
+mod badge;
+#[doc(hidden)]
+pub mod badge_picture;
+#[cfg(target_os = "windows")]
 mod clipboard;
+#[cfg(target_os = "windows")]
+mod content_protection;
 #[cfg(target_os = "windows")]
 mod crash_reporter;
 #[cfg(target_os = "windows")]
 mod environment;
+#[cfg(target_os = "windows")]
+mod jump_list;
 #[doc(hidden)]
 pub mod link_command;
 #[cfg(target_os = "windows")]
 mod links;
 #[cfg(all(feature = "media", target_os = "windows"))]
 mod media;
+#[cfg(target_os = "windows")]
+mod network;
 #[cfg(target_os = "windows")]
 mod notifications;
 #[cfg(target_os = "windows")]
@@ -27,6 +37,12 @@ mod pointer;
 mod power;
 #[cfg(target_os = "windows")]
 mod resize;
+#[cfg(target_os = "windows")]
+mod screen;
+#[cfg(target_os = "windows")]
+mod share;
+#[cfg(target_os = "windows")]
+mod store_review;
 #[cfg(target_os = "windows")]
 mod system_listener;
 #[doc(hidden)]
@@ -92,6 +108,13 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
     }
+    fn content_sensitivity_backend(
+        &self,
+        window: &std::sync::Arc<winit::window::Window>,
+    ) -> Box<dyn incular_platform::ContentSensitivityBackend> {
+        content_protection::backend(window)
+    }
+
     fn window_system_alert(
         &self,
         _window: &std::sync::Arc<winit::window::Window>,
@@ -133,6 +156,28 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_links(&self, declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install(declared);
+        incular_platform::web_auth::install_host(incular_platform::web_auth::loopback::open);
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_share(&self) {
+        share::install();
+    }
+
+    fn install_network(&self) {
+        network::install();
+    }
+
+    fn install_icon_services(&self, application: &incular_runtime::Application) {
+        jump_list::install(
+            application.declared_links(),
+            application.declared_icon_shortcuts(),
+        );
+        badge::install();
+        store_review::install();
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {

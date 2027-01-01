@@ -65,6 +65,17 @@ A link opens the app, whose router follows it. See
 [Links](/docs/api/platform/links) for that and for reading links yourself.
 What `notifications` declares is for [Notifications](/docs/api/platform/notifications).
 
+## Shortcuts
+
+```toml
+[[shortcuts]]
+title = "New note"
+link = "notes://new"
+```
+
+Each is an action behind the app's icon that opens one of its links. The link
+starts with one of `schemes`. See [App icon](/docs/api/platform/app-icon).
+
 ## Background work
 
 ```toml

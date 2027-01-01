@@ -147,6 +147,13 @@ impl WidgetTree {
         }
     }
 
+    /// Whether a visible native presentation surface would be missing from
+    /// an explicit retained screenshot of this boundary.
+    pub fn repaint_boundary_has_native_surface(&self, boundary: ElementId) -> bool {
+        self.render_id(boundary)
+            .is_some_and(|render| self.has_platform_surface_to_snapshot(render))
+    }
+
     fn has_platform_surface_to_snapshot(&self, boundary: RenderObjectId) -> bool {
         self.tracked.platform_views.iter().copied().any(|element| {
             let Some(entry) = self.elements.get(element.0) else {

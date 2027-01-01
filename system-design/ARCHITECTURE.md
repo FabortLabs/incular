@@ -25,6 +25,7 @@ text -> rendering + assets + config + segmenter -> core
 layout -> config -> core
 animation / gestures / scroll -> core/config
 devtools -> runtime + protocol
+incular-cli -> protocol (desktop MCP client; no runtime/renderer dependency)
 testing -> runtime + wgpu + widgets
 ```
 

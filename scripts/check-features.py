@@ -25,7 +25,7 @@ def main():
     check_desktop_backends("aarch64-apple-darwin", {"metal"})
     check_desktop_backends("x86_64-unknown-linux-gnu", {"vulkan"})
     check_desktop_backends("x86_64-pc-windows-msvc", {"d3d11", "vulkan", "gl"}, ("vulkan", "gl"))
-    for features in ("", "desktop", "d3d11", "dx12", "dx12,static-dxc", "metal", "vulkan", "gl", "desktop-host,vulkan,gl", "controls", "material", "devtools", "desktop,controls,material,devtools", "desktop,testing", "desktop-minimal", "desktop-minimal,biometrics", "desktop-minimal,bluetooth", "desktop-minimal,sensors", "desktop-minimal,video", "desktop-minimal,camera", "desktop-minimal,screen-capture", "desktop-minimal,jpeg", "desktop-minimal,webp", "desktop-minimal,gif", "desktop-minimal,chinese-japanese-dictionary"):
+    for features in ("", "desktop", "d3d11", "dx12", "dx12,static-dxc", "metal", "vulkan", "gl", "desktop-host,vulkan,gl", "controls", "material", "devtools", "desktop,controls,material,devtools", "desktop,testing", "desktop-minimal", "desktop-minimal,audio", "desktop-minimal,updater", "desktop-minimal,biometrics", "desktop-minimal,location", "desktop-minimal,markdown", "desktop-minimal,secrets", "desktop-minimal,bluetooth", "desktop-minimal,sensors", "desktop-minimal,video", "desktop-minimal,camera", "desktop-minimal,codec", "desktop-minimal,screen-capture", "desktop-minimal,pdf", "desktop-minimal,printing", "desktop-minimal,pdf,printing", "desktop-minimal,jpeg", "desktop-minimal,webp", "desktop-minimal,gif", "desktop-minimal,network-images", "desktop-minimal,chinese-japanese-dictionary"):
         command = ["cargo", "check", "-p", "incular", "--lib", "--locked", "--no-default-features"]
         if features:
             command += ["--features", features]
