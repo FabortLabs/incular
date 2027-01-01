@@ -273,7 +273,8 @@
       "incular-core"
     ],
     "tungstenite": [
-      "incular-desktop"
+      "incular-desktop",
+      "incular-cli"
     ]
   },
   "packages": [
