@@ -5,14 +5,15 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use crate::{AssetBundle, CachingAssetBundle, MemoryAssetBundle};
+use crate::{AssetBundle, CachingAssetBundle, MemoryAssetBundle, app_asset_bundle};
 
 thread_local! {
     static OVERRIDE: RefCell<Option<Arc<dyn AssetBundle>>> = const { RefCell::new(None) };
 }
 
-/// The root component bundle for this UI thread. A host may supply its
-/// packaged assets explicitly. The default is an empty, cached bundle.
+/// The root component bundle for this UI thread: the one set with
+/// [`replace_root_asset_bundle`], else the files the app ships with, else an
+/// empty, cached bundle.
 #[must_use]
 pub fn root_asset_bundle() -> Arc<dyn AssetBundle> {
     static EMPTY_ROOT: OnceLock<Arc<dyn AssetBundle>> = OnceLock::new();
@@ -23,10 +24,15 @@ pub fn root_asset_bundle() -> Arc<dyn AssetBundle> {
     })
 }
 
-/// The host's configured root bundle, excluding the empty fallback. File
-/// adapters can use this to preserve their behavior without packaged assets.
+/// The root bundle without the empty fallback. File adapters can use this to
+/// preserve their behavior in an app that ships no files.
 #[must_use]
 pub fn configured_root_asset_bundle() -> Option<Arc<dyn AssetBundle>> {
+    replaced_root_asset_bundle().or_else(app_asset_bundle)
+}
+
+/// The bundle [`replace_root_asset_bundle`] set on this thread.
+pub(crate) fn replaced_root_asset_bundle() -> Option<Arc<dyn AssetBundle>> {
     OVERRIDE.with(|slot| slot.borrow().clone())
 }
 

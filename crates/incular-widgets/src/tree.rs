@@ -198,6 +198,8 @@ mod widget;
 pub(crate) use context::LayoutBuilderCallback;
 pub(crate) use context::MediaQueryTextScale;
 pub use context::building_element;
+#[cfg(debug_assertions)]
+pub use context::building_epoch;
 pub use context::{
     BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
     RawGestureLayoutError, debug_check_has_media_query, debug_check_has_table,
@@ -1700,6 +1702,9 @@ enum ScrollTickerMotion {
         move_to: Option<
             Box<dyn Fn(incular_scroll::ScrollDriveSample) -> incular_scroll::ScrollDriveMove>,
         >,
+        /// The motion aims at an item and steers by the live offset, so a
+        /// layout may correct that offset under it.
+        steers: bool,
     },
 }
 
@@ -1811,6 +1816,7 @@ pub struct ScrollbarDragDiagnostics {
     pub thumb_top: f32,
     pub scroll_offset: f32,
 }
+#[derive(Clone)]
 struct SemanticBuild {
     element: ElementId,
     role: SemanticRole,

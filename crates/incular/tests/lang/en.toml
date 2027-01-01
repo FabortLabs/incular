@@ -1,0 +1,10 @@
+title = "Don't panic"
+greeting = "Hello, {name}"
+transfer = "From {from} to {to}"
+rank = "You are {rank, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}"
+invited = "{host, select, female {She} male {He} other {They}} invited {guests, plural, =0 {nobody} one {# guest} other {# guests}}"
+type = "Type"
+
+[cart]
+"@items" = "Under the basket."
+items = "{count, plural, one {# item} other {# items}}"
