@@ -4,7 +4,10 @@ use crate::{
     native::{Imports, NativePicture},
     pixels::{FramePixels, FramePlanes, InvalidFrame, PixelLayout, Tight},
 };
-use incular_platform::{PhysicalSize, device::DeviceFuture};
+use incular_platform::{
+    PhysicalSize,
+    device::{DeviceError, DeviceFuture},
+};
 use incular_wgpu::{GpuDevice, GpuTexture, GpuTextureError, RgbLayout, YuvColor, YuvPlane};
 use std::{fmt, sync::Arc, time::Duration};
 
@@ -237,14 +240,25 @@ impl VideoFrame {
     ///
     /// Frames in a buffer that the CPU reaches are not copied. Browsers have to
     /// copy and convert them. A frame that only the GPU can read answers
-    /// [`Unsupported`](incular_platform::device::DeviceError::Unsupported).
+    /// [`Unsupported`](incular_platform::device::DeviceError::Unsupported), and
+    /// a browser's frame whose camera or capture was closed answers
+    /// [`Unavailable`](incular_platform::device::DeviceError::Unavailable).
     pub fn read(&self) -> DeviceFuture<FramePixels> {
-        let seen = |planes| FramePixels::new(planes, self);
         DeviceFuture::ready(match &*self.picture {
             Picture::Memory { layout, .. } => {
                 Ok(FramePixels::shared(*layout, self.picture.clone(), self))
             }
-            Picture::Native(native) => native.read().map(seen),
+            Picture::Native(native) => native.read().and_then(|read| {
+                // Whoever reads the pixels relies on it.
+                let size = read.size.unwrap_or(self.stored);
+                match read.layout.check(size, &*read.planes) {
+                    Ok(()) => Ok(FramePixels::new(read, self)),
+                    Err(error) => Err(DeviceError::Platform {
+                        code: 0,
+                        message: error.to_string(),
+                    }),
+                }
+            }),
         })
     }
 

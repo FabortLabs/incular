@@ -82,6 +82,7 @@ incular-runtime = { path = "crates/incular-runtime", version = "0.1.6" }
 incular-testing = { path = "crates/incular-testing", version = "0.1.6" }
 incular-text = { path = "crates/incular-text", version = "0.1.6" }
 incular-camera = { path = "crates/incular-camera", version = "0.1.6" }
+incular-screen-capture = { path = "crates/incular-screen-capture", version = "0.1.6" }
 incular-video = { path = "crates/incular-video", version = "0.1.6" }
 incular-wgpu = { path = "crates/incular-wgpu", version = "0.1.6", default-features = false }
 incular-widgets = { path = "crates/incular-widgets", version = "0.1.6" }
@@ -227,7 +228,9 @@ objc2-foundation = { version = "0.3.2", features = ["NSBundle", "NSLocale", "NSN
 objc2-app-kit = { version = "0.3.2", features = ["NSApplication", "NSDockTile", "NSEvent", "NSGraphics", "NSMenu", "NSMenuItem", "NSPasteboard", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "block2"] }
 dispatch2 = "0.3"
 objc2-quartz-core = "0.3.2"
+objc2-replay-kit = { version = "0.3.2", default-features = false, features = ["std", "RPBroadcastExtension", "RPError", "RPScreenRecorder", "block2", "objc2-core-media"] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGWindow"] }
 objc2-background-tasks = { version = "0.3.2", default-features = false, features = ["std", "BGTask", "BGTaskRequest", "BGTaskScheduler", "bitflags", "block2", "dispatch2"] }
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocationManager", "CLLocationManagerDelegate"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime", "CMTimeRange", "objc2"] }

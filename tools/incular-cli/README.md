@@ -328,6 +328,17 @@ feature, or has a feature that turns it on (`hot-reload =
   [package.metadata.incular.plugin.android.features.camera]
   sources = ["android/src/camera/kotlin"]
   ```
+
+  What that Kotlin needs in the manifest goes there too, also under a feature:
+
+  ```toml
+  [package.metadata.incular.plugin.android]
+  permissions = ["android.permission.FOREGROUND_SERVICE"]
+  services = [{ name = "com.example.Sync", foreground-service-type = "dataSync" }]
+  ```
+
+  Every app with the crate gets these. Leave permissions that Android asks the
+  user for to the app's `[permissions]`.
 - The app's binary is linked as a shared object. `incular-android`'s
   `JNI_OnLoad` registers the shell's native methods, and the activity calls
   the binary's C `main` once it starts, so apps keep an ordinary `fn main`.

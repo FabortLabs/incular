@@ -10,12 +10,15 @@ use incular_platform::{
     device::{DeviceError, DeviceReply, post_to_ui_thread},
     permissions::{Permission, PermissionRequest, PermissionStatus, install_host},
 };
+#[cfg(target_os = "macos")]
+use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::{NSBundle, NSString};
 
 type Reply = DeviceReply<PermissionStatus>;
 
 /// Apple's systems ask once. Later only the settings can change the answer.
 #[cfg(any(
+    target_os = "macos",
     feature = "permission-camera",
     feature = "permission-location",
     feature = "permission-microphone",
@@ -42,6 +45,11 @@ pub fn install_permissions(open_settings: fn(Permission, DeviceReply<()>)) {
 /// Replies with the status, after the prompt if `ask` is set and the user has
 /// not answered it before.
 fn answer(permission: Permission, reply: Reply, ask: bool) {
+    if permission == Permission::ScreenCapture {
+        // Needs neither a Cargo feature nor a text in `Info.plist`.
+        reply.send(Ok(screen_capture_status(ask)));
+        return;
+    }
     // iOS asks at the first use itself, and macOS never.
     if matches!(permission, Permission::Biometrics | Permission::Clipboard) {
         reply.send(Ok(PermissionStatus::NotRequired));
@@ -69,6 +77,25 @@ fn answer(permission: Permission, reply: Reply, ask: bool) {
         #[cfg(feature = "permission-notifications")]
         (Permission::Notifications, true) => notifications::prompt(reply),
         _ => reply.send(Err(DeviceError::Unsupported)),
+    }
+}
+
+/// An iPhone's app captures only itself, and the system asks each time.
+#[cfg(target_os = "ios")]
+const fn screen_capture_status(_ask: bool) -> PermissionStatus {
+    PermissionStatus::NotRequired
+}
+
+/// macOS says only whether the app may. Its prompt leads to the settings, and
+/// what the user changes there holds from the app's next start on.
+#[cfg(target_os = "macos")]
+fn screen_capture_status(ask: bool) -> PermissionStatus {
+    if CGPreflightScreenCaptureAccess() || ask && CGRequestScreenCaptureAccess() {
+        PermissionStatus::Granted
+    } else if ask {
+        DENIED
+    } else {
+        PermissionStatus::NotDetermined
     }
 }
 

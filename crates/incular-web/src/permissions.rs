@@ -56,7 +56,10 @@ async fn status(permission: Permission) -> StatusResult {
         Permission::Location => "geolocation",
         Permission::Notifications => return notification_status(),
         Permission::Clipboard => "clipboard-read",
-        Permission::Biometrics => return Ok(PermissionStatus::NotRequired),
+        // The browser's own dialogs ask each time.
+        Permission::Biometrics | Permission::ScreenCapture => {
+            return Ok(PermissionStatus::NotRequired);
+        }
         _ => return Err(DeviceError::Unsupported),
     };
     let navigator = secure_navigator()?;

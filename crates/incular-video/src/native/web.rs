@@ -42,8 +42,9 @@ impl VideoFrame {
     /// in it. `None` while it has no picture, such as while it loads or seeks.
     ///
     /// The frame does not hold on to the picture: it is what the element shows
-    /// when the frame is drawn or read. Make one for each callback of the
-    /// element's `requestVideoFrameCallback`.
+    /// when the frame is drawn or read. Once the element has none any more,
+    /// reading answers [`DeviceError::Unavailable`]. Make a frame for each
+    /// callback of the element's `requestVideoFrameCallback`.
     #[must_use]
     pub fn from_video_element(element: HtmlVideoElement) -> Option<Self> {
         let size = PhysicalSize::new(element.video_width(), element.video_height());
@@ -97,11 +98,19 @@ impl NativePicture {
 
     /// Browsers show pixels only through a canvas, in RGBA.
     pub(crate) fn read(&self) -> Result<ReadPlanes, DeviceError> {
+        if let Self::Element(element) = self
+            && !has_picture(element)
+        {
+            // Its camera or capture was closed. Drawing it would do nothing.
+            return Err(DeviceError::Unavailable);
+        }
         let (width, height) = match self {
             Self::Element(element) => (element.video_width(), element.video_height()),
             Self::Frame(frame) => (frame.0.display_width(), frame.0.display_height()),
         };
         let pixels = with_canvas(width, height, |context| {
+            // The last frame would show through a translucent one.
+            context.clear_rect(0., 0., width.into(), height.into());
             match self {
                 Self::Element(element) => {
                     context.draw_image_with_html_video_element(element, 0., 0.)?;

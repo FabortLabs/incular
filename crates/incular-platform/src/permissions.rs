@@ -22,6 +22,9 @@ pub enum Permission {
     Location,
     /// Showing notifications.
     Notifications,
+    /// Capturing a display that the app names, on macOS. The system's own
+    /// dialog for choosing a screen needs no permission, on any system.
+    ScreenCapture,
     /// Reading the clipboard. Only some browsers have a permission for it.
     /// Elsewhere it is [`NotRequired`](PermissionStatus::NotRequired), though
     /// iOS asks the user at a read of what another app copied.
@@ -40,6 +43,7 @@ impl fmt::Display for Permission {
             Self::Microphone => "microphone",
             Self::Location => "location",
             Self::Notifications => "notifications",
+            Self::ScreenCapture => "screen capture",
             Self::Clipboard => "clipboard",
             Self::Biometrics => "biometrics",
         })
@@ -66,7 +70,8 @@ pub enum PermissionStatus {
     Restricted,
     /// The system has no prompt that an app can open for this. The app may go
     /// on, but using the feature can still ask the user or fail. Linux answers
-    /// this for everything, Windows for notifications.
+    /// this for everything, Windows for notifications, and all but macOS for
+    /// [`Permission::ScreenCapture`].
     NotRequired,
 }
 

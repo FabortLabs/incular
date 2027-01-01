@@ -304,6 +304,7 @@
         "incular-platform",
         "incular-rendering",
         "incular-runtime",
+        "incular-screen-capture",
         "incular-scroll",
         "incular-semantics",
         "incular-testing",
@@ -704,6 +705,21 @@
       ],
       "path": "crates/incular-runtime",
       "evidence": "crates/incular-runtime/README.md"
+    },
+    {
+      "name": "incular-screen-capture",
+      "default_api_class": "application",
+      "owner": "Captures the screen, as frames or a screenshot.",
+      "support": "Android 8+, iOS 16+ (the app itself), macOS 12.3+, Windows 10 1903+, Linux (the ScreenCast portal with PipeWire, or X11) and browsers with `getDisplayMedia`. Any other target answers `Unsupported`.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-image",
+        "incular-ios",
+        "incular-platform",
+        "incular-video"
+      ],
+      "path": "crates/incular-screen-capture",
+      "evidence": "crates/incular-screen-capture/README.md"
     },
     {
       "name": "incular-scroll",

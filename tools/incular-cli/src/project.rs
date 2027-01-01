@@ -170,35 +170,60 @@ struct PluginMetadata {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AndroidPlugin {
+    /// What every app with the crate gets.
+    #[serde(flatten)]
+    pub always: AndroidPluginPart,
+    /// What builds that use a Cargo feature of the crate get as well.
+    pub features: BTreeMap<String, AndroidPluginPart>,
+}
+
+/// The keys of `[package.metadata.incular.plugin.android]` and of its
+/// `features.<name>`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AndroidPluginPart {
     /// Directories of Kotlin and Java, relative to the crate.
     pub sources: Vec<PathBuf>,
     /// Maven artifacts those sources use, as `group:name:version`.
     pub dependencies: Vec<String>,
-    /// The same for builds that use a Cargo feature of the crate.
-    pub features: BTreeMap<String, AndroidPluginFeature>,
+    /// The permissions they need that nobody asks the user for, by full name.
+    pub permissions: Vec<String>,
+    /// The Android services among them.
+    pub services: Vec<AndroidService>,
 }
 
-/// `[package.metadata.incular.plugin.android.features.<name>]`.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct AndroidPluginFeature {
+/// A `<service>` of the manifest. Other apps cannot use it.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
+pub struct AndroidService {
+    /// The class, by full name.
+    pub name: String,
+    /// What it does while it shows a notification, such as `mediaProjection`.
+    pub foreground_service_type: Option<String>,
+}
+
+/// What all the crates in a build add to an Android project.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AndroidPlugins {
+    /// Directories of Kotlin and Java.
     pub sources: Vec<PathBuf>,
-    pub dependencies: Vec<String>,
+    pub dependencies: BTreeSet<String>,
+    pub permissions: BTreeSet<String>,
+    pub services: BTreeSet<AndroidService>,
 }
 
 impl AndroidPlugin {
-    /// The sources and Maven artifacts of a build with `enabled` Cargo
-    /// features.
+    /// The parts of a build with `enabled` Cargo features.
     pub fn parts<'a>(
         &'a self,
         enabled: &'a BTreeSet<&str>,
-    ) -> impl Iterator<Item = (&'a [PathBuf], &'a [String])> {
+    ) -> impl Iterator<Item = &'a AndroidPluginPart> {
         let features = self
             .features
             .iter()
             .filter(|(name, _)| enabled.contains(name.as_str()))
-            .map(|(_, part)| (part.sources.as_slice(), part.dependencies.as_slice()));
-        std::iter::once((self.sources.as_slice(), self.dependencies.as_slice())).chain(features)
+            .map(|(_, part)| part);
+        std::iter::once(&self.always).chain(features)
     }
 }
 
@@ -441,23 +466,25 @@ impl BuildGraph<'_> {
             .map(|(package, _)| package.version.as_str())
     }
 
-    /// The Kotlin directories and Maven artifacts that the crates in the build
-    /// add to an Android project.
+    /// What the crates in the build add to an Android project.
     #[must_use]
-    pub fn android_plugins(&self) -> (Vec<PathBuf>, BTreeSet<String>) {
-        let (mut sources, mut dependencies) = (Vec::new(), BTreeSet::new());
+    pub fn android_plugins(&self) -> AndroidPlugins {
+        let mut plugins = AndroidPlugins::default();
         for (package, features) in &self.packages {
             let (Some(metadata), Some(dir)) = (&package.metadata, package.manifest_path.parent())
             else {
                 continue;
             };
             let enabled = features.iter().map(String::as_str).collect();
-            for (dirs, artifacts) in metadata.incular.plugin.android.parts(&enabled) {
-                sources.extend(dirs.iter().map(|source| dir.join(source)));
-                dependencies.extend(artifacts.iter().cloned());
+            for part in metadata.incular.plugin.android.parts(&enabled) {
+                let sources = part.sources.iter().map(|source| dir.join(source));
+                plugins.sources.extend(sources);
+                plugins.dependencies.extend(part.dependencies.clone());
+                plugins.permissions.extend(part.permissions.clone());
+                plugins.services.extend(part.services.clone());
             }
         }
-        (sources, dependencies)
+        plugins
     }
 }
 

@@ -17,6 +17,7 @@
     "notifications",
     "background",
     "camera",
+    "screen-capture",
     "text-input",
     "shortcuts-tray",
     "capabilities",

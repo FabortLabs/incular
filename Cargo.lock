@@ -288,7 +288,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -2268,6 +2268,7 @@ dependencies = [
  "incular-platform",
  "incular-rendering",
  "incular-runtime",
+ "incular-screen-capture",
  "incular-scroll",
  "incular-semantics",
  "incular-testing",
@@ -2713,6 +2714,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-location 0.3.2",
  "objc2-core-media",
  "objc2-core-video",
@@ -3145,6 +3147,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-screen-capture"
+version = "0.1.6"
+dependencies = [
+ "ashpd",
+ "block2 0.6.2",
+ "dispatch2",
+ "futures-core",
+ "image",
+ "incular-android",
+ "incular-image",
+ "incular-platform",
+ "incular-video",
+ "jni",
+ "js-sys",
+ "libc",
+ "libloading",
+ "ndk",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
+ "objc2-replay-kit",
+ "objc2-ui-kit 0.3.2",
+ "tokio",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows",
+ "windows-future",
+ "x11rb",
+]
+
+[[package]]
+name = "incular-screen-capture-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-scroll"
 version = "0.1.6"
 dependencies = [
@@ -3297,6 +3342,7 @@ dependencies = [
  "incular-platform",
  "incular-rendering",
  "incular-runtime",
+ "incular-screen-capture",
  "incular-scroll",
  "incular-segmenter",
  "incular-semantics",
@@ -3338,6 +3384,7 @@ dependencies = [
  "windows",
  "windows-sys 0.52.0",
  "winit",
+ "x11rb",
 ]
 
 [[package]]
@@ -3413,13 +3460,16 @@ dependencies = [
  "incular-wgpu",
  "incular-widgets",
  "js-sys",
+ "libc",
  "ndk",
  "objc2-core-foundation",
  "objc2-core-video",
  "thiserror 2.0.20",
  "tracing",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
+ "windows",
 ]
 
 [[package]]
@@ -4722,6 +4772,18 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
+]
+
+[[package]]
+name = "objc2-replay-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa486b6d0bb488bfac2bf6a84ebb1d0de1552c95e8f691fc68f04c98dbd8a25b"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

@@ -53,6 +53,11 @@ pub use incular_biometrics as biometrics;
 #[doc(inline)]
 pub use incular_camera as camera;
 
+/// Captures the screen: a stream of frames, or one screenshot.
+#[cfg(feature = "screen-capture")]
+#[doc(inline)]
+pub use incular_screen_capture as screen_capture;
+
 /// Video frames, on the GPU or in memory, and the widget that shows them.
 #[cfg(feature = "video")]
 #[doc(inline)]

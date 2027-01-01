@@ -75,6 +75,8 @@ mod responsive_layout;
 mod restoration;
 #[path = "../../../examples/routes/tests/example_tests.rs"]
 mod routes;
+#[path = "../../../examples/screen_capture/tests/example_tests.rs"]
+mod screen_capture;
 #[path = "../../../examples/scroll/tests/example_tests.rs"]
 mod scroll;
 #[path = "../../../examples/scrolling_complete/tests/example_tests.rs"]
