@@ -34,14 +34,14 @@ mod destination_composition_frames;
 mod draw_breakdown;
 #[path = "driver_workarounds.rs"]
 mod driver_workarounds;
-#[path = "filter_damage_sparse.rs"]
-mod filter_damage_sparse;
 #[path = "effect_sampling.rs"]
 mod effect_sampling;
 #[path = "elliptical_rrect_clip.rs"]
 mod elliptical_rrect_clip;
 #[path = "external_texture.rs"]
 mod external_texture;
+#[path = "filter_damage_sparse.rs"]
+mod filter_damage_sparse;
 #[path = "flutter350_backdrop_source_layer.rs"]
 mod flutter350_backdrop_source_layer;
 #[path = "flutter350_canvas_arc.rs"]

@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Retained Gaussian filters keep two separated damage regions and redraw
+  disjoint scissors in one pass; axis-aligned foreground and single-stage
+  backdrop morphology likewise patch changed texels with exact scratch
+  halos. Complex footprints, intersecting halos and unproven projections
+  retain the conservative full/union paths.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
