@@ -12,6 +12,7 @@ mod device_work;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;
 mod environment;
+mod picture_capture;
 pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
 pub use executor::sleep;

@@ -121,6 +121,9 @@ pub use glyphs::{
 };
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
 pub use present_gate::PresentGate;
+mod picture_capture;
+pub use incular_rendering::PictureCaptureError;
+pub use picture_capture::PictureCapture;
 pub use renderer::{LayerGpuImage, PrefetchBudget, WgpuRenderer};
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 pub use renderer::{ShaderWarmUp, ShaderWarmUpError};

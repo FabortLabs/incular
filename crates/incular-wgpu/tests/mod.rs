@@ -2,6 +2,8 @@
 //! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
 //! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
 
+#[path = "picture_capture.rs"]
+mod picture_capture;
 #[path = "adaptive_cache_budgets.rs"]
 mod adaptive_cache_budgets;
 #[path = "affine_oval_coverage.rs"]
