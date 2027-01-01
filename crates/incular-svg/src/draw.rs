@@ -413,7 +413,7 @@ impl<'t> Painter<'t, '_> {
         // `<use>` asks for the same one often. An outline that depends on
         // where it is used has few crossings at most.
         self.shapes.crossings.extend(count.map(|count| (id, count)));
-        count.is_some_and(|count| self.work.take(count * work::CROSSING))
+        count.is_some_and(|count| self.work.take(count.saturating_mul(work::CROSSING)))
     }
 
     fn declared(&mut self, id: ElementId) -> Declarations<'t> {
@@ -528,7 +528,8 @@ impl<'t> Painter<'t, '_> {
                     stroke,
                 } => {
                     let segments = path.bez_path().elements().len();
-                    if segments > MAX_COMBINED_SEGMENTS || !self.work.take(segments * work::MEASURE)
+                    if segments > MAX_COMBINED_SEGMENTS
+                        || !self.work.take(segments.saturating_mul(work::MEASURE))
                     {
                         return None;
                     }
@@ -561,7 +562,10 @@ impl<'t> Painter<'t, '_> {
             return None;
         }
         let count = crossings(paths, MAX_COMBINED_CROSSINGS, &self.work)?;
-        let cost = (1 + count) * work::COMBINED_CROSSING + segments * work::MEASURE;
+        let cost = count
+            .saturating_add(1)
+            .saturating_mul(work::COMBINED_CROSSING)
+            .saturating_add(segments.saturating_mul(work::MEASURE));
         self.work
             .take_above(work::KEPT_BY_COMBINING, cost)
             .then(|| Path::combine(operation, first, second).ok())?
@@ -1277,7 +1281,10 @@ impl<'t> Painter<'t, '_> {
         };
         let measured = outline.bez_path().elements().len();
         let measured = style.dashes.as_ref().map(|dashes| measured + dashes.len());
-        if !self.work.take(measured.unwrap_or(0) * work::MEASURE) {
+        if !self
+            .work
+            .take(measured.unwrap_or(0).saturating_mul(work::MEASURE))
+        {
             return false;
         }
         let dashed = style.dashes.as_ref().map(|dashes| {
@@ -1287,7 +1294,7 @@ impl<'t> Painter<'t, '_> {
         });
         if let Some(dashed) = &dashed {
             let segments = dashed.bez_path().elements().len();
-            if !self.work.take(segments * work::MEASURE) {
+            if !self.work.take(segments.saturating_mul(work::MEASURE)) {
                 return false;
             }
         }
@@ -1315,13 +1322,14 @@ impl<'t> Painter<'t, '_> {
             // its outline can say.
             _ => {
                 let segments = outline.bez_path().elements().len();
-                if !self.work.take(segments * work::MEASURE) {
+                if !self.work.take(segments.saturating_mul(work::MEASURE)) {
                     return false;
                 }
                 let area = outline.stroked(stroke(style.stroke_width));
                 let crossed = crossings([area.bez_path()], usize::MAX, &self.work);
                 if !self.takes_outline(&area, scale, 0.)
-                    || !crossed.is_some_and(|count| self.work.take(count * work::CROSSING))
+                    || !crossed
+                        .is_some_and(|count| self.work.take(count.saturating_mul(work::CROSSING)))
                 {
                     return false;
                 }
