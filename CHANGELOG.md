@@ -72,6 +72,10 @@ a version and date when publishing.
   `GpuTexture::with_yuv_color` sets matrix and range.
 - **Breaking (`incular-wgpu`):** `DmaBuf` has a list of `planes`. Move `fd`,
   `stride` and `offset` into one `DmaBufPlane`.
+- New crate `incular-location`, as `incular::location` with the feature
+  `location`. `current()` tells where the device is and `positions()` goes on as
+  it moves, on Android, iOS, Windows, macOS, Linux and the web. Both ask the user
+  first, and `Position::is_approximate` says when only the part of town is known.
 - `incular::links` opens addresses in other apps and reports the links that
   open yours, on Android, iOS, Windows, macOS, Linux and the web. The outermost
   `Router` follows incoming links by itself;

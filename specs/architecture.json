@@ -297,6 +297,7 @@
         "incular-ios",
         "incular-layout",
         "incular-linux",
+        "incular-location",
         "incular-macos",
         "incular-macros",
         "incular-material",
@@ -563,6 +564,19 @@
       ],
       "path": "crates/incular-linux",
       "evidence": "crates/incular-linux/README.md"
+    },
+    {
+      "name": "incular-location",
+      "default_api_class": "application",
+      "owner": "The device's position, once and as it moves, with fakes for tests.",
+      "support": "Android 8.0+, iOS, macOS, Windows, and Linux with the desktop portal. The web over HTTPS.",
+      "allowed_dependencies": [
+        "incular-android",
+        "incular-core",
+        "incular-platform"
+      ],
+      "path": "crates/incular-location",
+      "evidence": "crates/incular-location/README.md"
     },
     {
       "name": "incular-macos",

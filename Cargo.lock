@@ -2261,6 +2261,7 @@ dependencies = [
  "incular-ios",
  "incular-layout",
  "incular-linux",
+ "incular-location",
  "incular-macos",
  "incular-macros",
  "incular-material",
@@ -2857,6 +2858,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-location"
+version = "0.1.6"
+dependencies = [
+ "ashpd",
+ "futures-core",
+ "futures-util",
+ "incular-android",
+ "incular-core",
+ "incular-platform",
+ "jni",
+ "objc2 0.6.5",
+ "objc2-core-location 0.3.2",
+ "objc2-foundation 0.3.2",
+ "tokio",
+ "wasm-bindgen",
+ "web-sys",
+ "windows",
+]
+
+[[package]]
+name = "incular-location-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-macos"
 version = "0.1.6"
 dependencies = [
@@ -3334,6 +3362,7 @@ dependencies = [
  "incular-ios",
  "incular-layout",
  "incular-linux",
+ "incular-location",
  "incular-macos",
  "incular-material",
  "incular-material-icons",

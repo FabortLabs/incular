@@ -51,6 +51,8 @@ mod layout_complete;
 mod layout_gallery;
 #[path = "../../../examples/localization/tests/example_tests.rs"]
 mod localization;
+#[path = "../../../examples/location/tests/example_tests.rs"]
+mod location;
 #[path = "../../../examples/material_gallery/tests/example_tests.rs"]
 mod material_gallery;
 #[path = "../../../examples/material_workbench/tests/example_tests.rs"]

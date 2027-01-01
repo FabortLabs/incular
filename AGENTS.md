@@ -97,6 +97,7 @@ plans and audits are input, not authority.
 - `incular-ios`: iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter.
 - `incular-layout`: Layout algorithms over measured sizes; config values are exact re-exports.
 - `incular-linux`: Linux desktop entry and native services over the shared desktop host.
+- `incular-location`: The device's position, once and as it moves, with fakes for tests.
 - `incular-macos`: macOS desktop entry and native services over the shared desktop host.
 - `incular-macros`: Derive macros that expand to the facade's public API.
 - `incular-material`: Material presentation composed from controls and neutral widgets.

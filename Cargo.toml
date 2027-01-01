@@ -75,6 +75,7 @@ incular-desktop = { path = "crates/incular-desktop", version = "0.1.6" }
 incular-host = { path = "crates/incular-host", version = "0.1.6" }
 incular-mobile = { path = "crates/incular-mobile", version = "0.1.6" }
 incular-linux = { path = "crates/incular-linux", version = "0.1.6" }
+incular-location = { path = "crates/incular-location", version = "0.1.6" }
 incular-macos = { path = "crates/incular-macos", version = "0.1.6" }
 incular-rendering = { path = "crates/incular-rendering", version = "0.1.6" }
 incular-platform = { path = "crates/incular-platform", version = "0.1.6" }
