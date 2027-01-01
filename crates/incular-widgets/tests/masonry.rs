@@ -511,3 +511,60 @@ fn a_horizontal_grid_fills_rows_and_rtl_starts_at_the_right() {
     let first = view.bounds(0).expect("first").origin;
     assert!((first.x - (WIDTH - TILE)).abs() < 0.1, "{first:?}");
 }
+
+/// Tiles may have no extent while their content loads, and a window takes any
+/// number of those.
+#[test]
+fn empty_tiles_do_not_build_the_whole_grid() {
+    let (loaded, built) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(0)));
+    let bare = || SliverGridDelegate::fixed_cross_axis_count(3);
+    let tiles = || {
+        let (loaded, built) = (loaded.clone(), built.clone());
+        move |index| {
+            built.set(built.get() + 1);
+            tile_of(index, if loaded.get() { 50. } else { 0. })
+        }
+    };
+    let counted = |scroll: &ScrollController| -> Widget {
+        GridView::builder(1_000_000, bare(), tiles())
+            .controller(scroll.clone())
+            .masonry()
+            .into()
+    };
+    let mut view = Mounted::new(counted);
+    assert!(built.get() < 1_000, "built {}", built.get());
+
+    built.set(0);
+    Mounted::new(|scroll| {
+        let tile = tiles();
+        GridView::builder_unbounded(bare(), move |index| Some(tile(index)))
+            .controller(scroll.clone())
+            .masonry()
+            .into()
+    });
+    assert!(built.get() < 1_000, "built {} without a count", built.get());
+
+    loaded.set(true);
+    let scroll = view.scroll.clone();
+    view.rebuild(counted(&scroll));
+    assert_eq!(view.visible(100).len(), 3 * VIEWPORT as usize / 50);
+}
+
+#[test]
+fn known_extents_of_zero_have_an_end() {
+    let built = Rc::new(Cell::new(0));
+    let count = built.clone();
+    Mounted::new(|scroll| {
+        GridView::builder_unbounded(
+            SliverGridDelegate::fixed_cross_axis_count(3),
+            move |index| {
+                count.set(count.get() + 1);
+                Some(tile(index))
+            },
+        )
+        .controller(scroll.clone())
+        .masonry_extents(|_, _| 0.)
+        .into()
+    });
+    assert!(built.get() < 1_000, "built {}", built.get());
+}

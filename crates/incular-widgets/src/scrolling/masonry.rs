@@ -19,6 +19,13 @@ use incular_core::finite_non_negative;
 /// measured `f32` extent.
 const LEVEL: f64 = 0.01;
 
+/// The least extent assumed of a tile that is not measured.
+const MIN_ESTIMATE: f64 = 1.;
+
+/// How many tiles of known extents one layout places at most. Only tiles
+/// without an extent come that far, and an endless grid of them has no end.
+const MAX_KNOWN_STEP: usize = 100_000;
+
 /// How the tiles of a masonry grid get their main-axis extents.
 #[derive(Clone, Default)]
 pub(super) struct Masonry {
@@ -96,12 +103,17 @@ impl Placement {
         }
     }
 
+    /// What a tile is taken for until it is measured.
     fn estimated_extent(&self) -> f64 {
         let (sum, count) = self.sample;
-        if count == 0 {
-            self.estimate
+        let average = sum / count as f64;
+        // Tiles that are empty, such as those that still load, say nothing
+        // about the others. A window takes any number of them, so going by
+        // them would build the whole grid at once.
+        if average >= MIN_ESTIMATE {
+            average
         } else {
-            sum / count as f64
+            self.estimate.max(MIN_ESTIMATE)
         }
     }
 
@@ -355,6 +367,11 @@ impl Placement {
     }
 
     fn fill_to(&mut self, end: f64, count: usize, known: Option<&dyn Fn(usize) -> f64>) {
+        let count = if known.is_some() {
+            count.min(self.placed.end.saturating_add(MAX_KNOWN_STEP))
+        } else {
+            count
+        };
         while self.placed.end < count && self.shortest_end() < end {
             self.place_after(known);
         }
