@@ -61,7 +61,7 @@ async function openPage(box) {
 }
 
 // The directory of the app's scripts.
-const root = inWorker ? "" : new URL("../../../", import.meta.url).href;
+const root = new URL("../../../", import.meta.url).href;
 const box = `${root}incular-notifications`;
 // What shows without a worker, by its id.
 const shown = new Map();
@@ -83,7 +83,7 @@ const workers = () => {
 };
 
 // Whether notifications can have buttons, and open the page again.
-export const has_actions = () => !!workers() && (globalThis.Notification?.maxActions ?? 0) > 0;
+export const has_actions = () => (inWorker || !!workers()) && (globalThis.Notification?.maxActions ?? 0) > 0;
 export const can_launch = () => !!workers();
 
 // Hands every response to `callback`, also those from before.
@@ -122,6 +122,16 @@ async function registrations() {
   );
 }
 
+// The app's worker for background tasks, which may have shown some. See
+// `background.js`.
+async function tasks() {
+  const file = document.querySelector('meta[name="incular-worker"]')?.content;
+  if (!file) return [];
+  const { href } = new URL("./", new URL(file, document.baseURI));
+  const all = (await workers()?.getRegistrations().catch(() => [])) ?? [];
+  return all.filter(({ scope }) => scope === href);
+}
+
 async function start() {
   const file = new URL("notifications.js", import.meta.url);
   const registration = await workers().register(file, { type: "module" });
@@ -149,6 +159,7 @@ async function start() {
 // A worker that can show, or undefined. The one that started may be gone: a page
 // with a newer version of the app removes it.
 async function active() {
+  if (inWorker) return self.registration;
   if (!workers()) return undefined;
   const known = await worker?.catch(() => undefined);
   if (known?.active) return known;
@@ -169,6 +180,8 @@ async function active() {
 
 // The address that opens the app again.
 function address() {
+  // The worker's file is in the directory of the page.
+  if (inWorker) return registration.scope;
   const base = document.querySelector("base[href]") && document.baseURI;
   return base || location.href.split("#")[0];
 }
@@ -187,7 +200,8 @@ export async function show(id, title, body, silent, tap, actions) {
       responses.push([action, response]);
     }
     await alone(async () => {
-      for (const other of await registrations()) {
+      const others = inWorker ? [] : [...(await registrations()), ...(await tasks())];
+      for (const other of others) {
         if (other.scope !== registration.scope) await close(other, id);
       }
       await registration.showNotification(title, {
@@ -226,6 +240,8 @@ export async function cancel(id) {
     if (id === undefined || name === id) notification.close();
   }
   await alone(async () => {
-    for (const registration of await registrations()) await close(registration, id);
+    // A worker cannot reach the others.
+    const all = inWorker ? [self.registration] : [...(await registrations()), ...(await tasks())];
+    for (const registration of all) await close(registration, id);
   });
 }

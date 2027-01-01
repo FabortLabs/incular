@@ -224,7 +224,8 @@ pub struct FlutterError {
 
 impl FlutterError {
     /// Dispatches a recoverable framework error on the current UI thread.
-    /// A scoped handler takes precedence over the application hook; if neither
+    /// A handler from [Self::set_error_handler] or
+    /// [Self::with_error_handler] takes precedence over the application hook; if neither
     /// handles the report, it goes to [Self::present_error].
     pub fn report_error(details: &FlutterErrorDetails) {
         let handler = FRAMEWORK_ERROR_HANDLER.with(|active| active.borrow().clone());
@@ -256,6 +257,19 @@ impl FlutterError {
                     .dump_error(details, false, |line| crate::console_error!("{line}"));
             });
         }
+    }
+
+    /// Replaces this UI thread's handler until the next replacement, and
+    /// returns the one before (Flutter's assignment to `FlutterError.onError`).
+    /// `None` presents every report. The handler may forward a report to
+    /// [Self::present_error] to keep it on the console.
+    ///
+    /// Call it from the application's `main`, before `run`: every platform runs
+    /// `main` on its UI thread, and on Android and the web `run` returns before
+    /// the first frame, so a handler from [Self::with_error_handler] would be
+    /// gone by then. Inside such a scope the replacement ends with the scope.
+    pub fn set_error_handler(handler: Option<FlutterErrorHandler>) -> Option<FlutterErrorHandler> {
+        FRAMEWORK_ERROR_HANDLER.with(|active| active.replace(handler))
     }
 
     /// Installs a handler during `operation`, restoring its predecessor even

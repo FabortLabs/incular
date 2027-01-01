@@ -3,6 +3,8 @@
 //! listed here; `crates/incular-tests/tests/registration.rs` fails when one is
 //! missing.
 
+#[path = "dma_buf.rs"]
+mod dma_buf;
 #[path = "frames.rs"]
 mod frames;
 #[path = "view.rs"]

@@ -323,8 +323,8 @@ impl Slider {
     }
 
     #[must_use]
-    pub fn divisions(mut self, value: Option<usize>) -> Self {
-        self.divisions = value;
+    pub fn divisions(mut self, value: impl Into<Option<usize>>) -> Self {
+        self.divisions = value.into();
         self
     }
 
@@ -596,8 +596,8 @@ impl RangeSlider {
     }
 
     #[must_use]
-    pub fn divisions(mut self, value: Option<usize>) -> Self {
-        self.divisions = value;
+    pub fn divisions(mut self, value: impl Into<Option<usize>>) -> Self {
+        self.divisions = value.into();
         self
     }
 

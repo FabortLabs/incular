@@ -8,6 +8,7 @@ mod controller;
 mod coordinator;
 mod extent_index;
 mod fixed_extent;
+mod item_scroll;
 mod metrics;
 mod notifications;
 mod physics;
@@ -40,6 +41,9 @@ pub use controller::{
 pub use coordinator::{NestedScrollCoordinator, NestedScrollViewCoordinator, ScrollDriveDelegate};
 pub use extent_index::{ExtentIndexMetrics, MeasuredExtentIndex};
 pub use fixed_extent::FixedExtentSliverMetrics;
+pub use item_scroll::{
+    ItemPosition, ItemRequest, ItemScrollController, ItemTarget, ScrollItemSource,
+};
 pub use metrics::{PageMetrics, PageMetricsUpdate, ScrollMetrics};
 pub use notifications::{
     ScrollDragDetails, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,

@@ -15,6 +15,7 @@ mod application_locale;
 mod application_shell;
 pub mod autofill;
 mod back_gesture;
+pub mod background;
 mod browser_context_menu;
 #[cfg(target_arch = "wasm32")]
 mod browser_tab_handoff;
@@ -250,7 +251,7 @@ pub use system_context_menu::{
 };
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
-    canonicalize_system_locales,
+    canonicalize_system_locales, system_text_scale,
 };
 pub use system_navigator::{RouteInformationUpdate, SystemNavigator};
 pub use system_sound::{SystemSound, SystemSoundType};

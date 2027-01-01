@@ -115,6 +115,9 @@ needs a domain-specific error type. Both provide the small
 `Image` uses decoded intrinsic dimensions for layout and supports explicit
 width/height plus `Fill`, `Contain`, `Cover`, `None`, and `ScaleDown` fits.
 It stores a shared asset handle, not bytes or GPU resources.
+`Svg` shows an SVG picture from `incular-svg` as paint commands. It prepares
+curves at the next half power of two above the size on screen, so that a
+picture that is resized keeps its meshes most of the time.
 Owns declarative built-in `Widget` descriptions and the persistent
 `WidgetTree`. Elements and render objects reside in separate generational
 arenas. Updating an element reconciles only its direct children: matching
@@ -436,6 +439,13 @@ lazy vocabulary for large indexed data. Their retained `SliverViewport`
 implementation builds only the visible range plus a bounded cache and never
 expands `0..item_count` into Widget values.
 
+An `ItemScrollController` scrolls these lists and grids to an item by index and
+reports the items on screen. An indexed render sliver describes its rows
+through `SliverItemExtents`; `ItemRenderSliver` wraps it, and the viewport
+places the requested item between its measuring sweeps. The rows before the
+target keep estimated extents until they scroll into view, and take their real
+place without moving what is on screen.
+
 The fixed path computes content extent as checked/saturating
 `item_count * item_extent`, then derives an exclusive range with direct
 division: `floor((offset-cache)/extent)..ceil((offset+viewport+cache)/extent)`.
@@ -685,3 +695,5 @@ the trait.
 
 `RawImage` accepts `debug_image_label` and `opacity_animation`. The label is
 diagnostic only; animated alpha does not replace or resize the decoded source.
+
+Custom painters can import `CanvasTextExt` to record a styled span with `draw_text` or reuse a laid-out paragraph with `draw_text_painter`.

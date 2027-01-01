@@ -16,6 +16,10 @@ fn a_real_camera_films_until_it_is_dropped() {
         thread::spawn(|| match work {
             BackgroundWork::Future(future) => block_on(future),
             BackgroundWork::Blocking(work) => work(),
+            BackgroundWork::Sleep(duration, reply) => {
+                thread::sleep(duration);
+                reply.send(Ok(()));
+            }
         });
     });
     let cameras = block_on(camera::cameras()).unwrap();

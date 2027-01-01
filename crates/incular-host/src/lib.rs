@@ -44,7 +44,7 @@ pub use media::{MediaEventSender, MediaFile, MediaLink};
 pub use platform_views::{
     NativeViewFactories, NativeViewHost, NativeViewRequest, NativeViewSlot, NativeViews,
 };
-pub use retry::PresentationRetry;
+pub use retry::{HiddenTrim, HiddenTrimStep, PresentationRetry};
 pub use surface::{HostSurface, PresentOutcome, RendererGuard, ResizeOutcome};
 
 use incular_platform::PhysicalSize;
