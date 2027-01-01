@@ -30,7 +30,7 @@ WEB = WORK / "web"
 # Where the app logs what it does and finds what to do next. Not in Windows'
 # directory for temporary files: what a packaged app writes there, only it sees.
 TALK = ROOT / "target/check-updates"
-WAIT_SECONDS = 120
+WAIT_SECONDS = 30
 
 # Two threads: the window's, and one that does what this script writes.
 APP = """
@@ -62,6 +62,7 @@ async fn obey(command: &str) {
 }
 
 fn main() {
+    std::panic::set_hook(Box::new(|panic| log(&panic.to_string())));
     log(&format!("{:?}", updates::start()));
     let version = updates::current_version().unwrap_or_default();
     if Path::new(TALK).join(format!("crash-{version}")).exists() {
@@ -74,12 +75,13 @@ fn main() {
     }
     let app = Application::new(|_| SizedBox::shrink().into()).unwrap();
     app.tokio_handle().spawn(async {
-        let path = Path::new(TALK).join("command");
+        let order = Path::new(TALK).join("command");
+        let mine = Path::new(TALK).join(format!("command-{}", std::process::id()));
         loop {
-            // A rename puts the whole command there.
-            if let Ok(command) = fs::read_to_string(&path) {
-                fs::remove_file(&path).unwrap();
-                obey(&command).await;
+            // A rename put the whole command there, and only one copy can take
+            // it with another.
+            if fs::rename(&order, &mine).is_ok() {
+                obey(&fs::read_to_string(&mine).unwrap()).await;
             }
             incular::runtime::sleep(Duration::from_millis(100)).await;
         }
@@ -87,6 +89,10 @@ fn main() {
     incular::run(app).unwrap();
 }
 """
+
+
+if os.environ["CLAIM"] == "old":
+    APP = APP.replace('        let order = Path::new(TALK).join("command");\n        let mine = Path::new(TALK).join(format!("command-{}", std::process::id()));\n        loop {\n            // A rename put the whole command there, and only one copy can take\n            // it with another.\n            if fs::rename(&order, &mine).is_ok() {\n                obey(&fs::read_to_string(&mine).unwrap()).await;\n            }\n', '        let path = Path::new(TALK).join("command");\n        loop {\n            if let Ok(command) = fs::read_to_string(&path) {\n                fs::remove_file(&path).unwrap();\n                obey(&command).await;\n            }\n')
 
 
 def tell(command):
@@ -98,6 +104,8 @@ def tell(command):
     deadline = time.monotonic() + WAIT_SECONDS
     while order.exists():
         if time.monotonic() > deadline:
+            subprocess.run(["tasklist", "/FI", "IMAGENAME eq package_check.exe"], check=False)
+            print(Log.lines()[-4:])
             raise SystemExit(f"no copy of the app took {command!r}")
         time.sleep(0.05)
 
@@ -234,6 +242,20 @@ def main():
     release(app, "1.1.0")
     log = Log()
 
+    launch(starter)
+    log.expect("1.0.0 Normally")
+    tell("quit")
+    time.sleep(3)
+    for i in range(40):
+        print("pair", i, flush=True)
+        launch(starter)
+        launch(starter)
+        log.expect("1.0.0 Normally", "1.0.0 Normally")
+        time.sleep(1)
+        tell("quit")
+        time.sleep(1)
+        tell("quit")
+        time.sleep(1)
     launch(starter)
     log.expect("1.0.0 Normally")
     tell("install")

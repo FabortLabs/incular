@@ -6,7 +6,7 @@ name: Packages
 
 on:
   push:
-    branches: [master]
+    branches: [claude/project-thread-updater-trial]
     paths: &paths
       - 'tools/incular-cli/**'
       - 'crates/incular-package/**'
@@ -30,11 +30,12 @@ env:
 
 jobs:
   package:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.claim }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [windows-latest]
+        claim: [old, new]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -52,13 +53,15 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
           key: package
       - name: Package, install and start an app
-        if: runner.os != 'Linux'
+        if: false
         run: python scripts/check-package.py
       - name: Package, install and start an app
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- python scripts/check-package.py
       - name: Update an app and go back
         if: runner.os != 'Linux'
+        env:
+          CLAIM: ${{ matrix.claim }}
         run: python scripts/check-updates.py
       - name: Update an app and go back
         if: runner.os == 'Linux'
@@ -66,7 +69,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: packages-${{ matrix.os }}
+          name: packages-${{ matrix.claim }}
           path: |
             target/incular/package_check/package/*
           if-no-files-found: ignore
