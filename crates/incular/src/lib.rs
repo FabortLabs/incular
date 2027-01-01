@@ -163,6 +163,9 @@ pub mod motion {
 
 /// Common application-facing types for the initial native UI slice.
 pub mod prelude {
+    // Canvas text recording is an extension so rendering stays independent of shaping.
+    pub use incular_widgets::CanvasTextExt;
+
     // Motion: the extension traits and the functions every app reaches for.
     pub use incular_animation::{
         AnimationController, AnimationStatus, BoundedFrictionSimulation, ClampedSimulation, Curve,
@@ -365,7 +368,6 @@ pub mod prelude {
         TextScaler, TextSelection, TextShadow, TextSpan, TextStyle, TextStyleApply, TextWidthBasis,
         WidgetSpan, lerp_font_variations,
     };
-    pub use incular_widgets::CanvasTextExt;
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;
     pub use incular_widgets::Property;
     pub use incular_widgets::TextureFrameNotifier;
