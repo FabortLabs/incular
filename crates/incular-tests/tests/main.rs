@@ -57,6 +57,8 @@ mod incular_layout;
 mod incular_linux;
 #[path = "../../incular-macos/tests/mod.rs"]
 mod incular_macos;
+#[path = "../../incular-markdown/tests/mod.rs"]
+mod incular_markdown;
 #[path = "../../incular-material/tests/mod.rs"]
 mod incular_material;
 #[path = "../../incular-material-icons/tests/mod.rs"]

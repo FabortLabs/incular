@@ -4,6 +4,7 @@
   "pages": [
     "text",
     "rich-text",
+    "markdown",
     "text-style",
     "fonts",
     "text-decoration",

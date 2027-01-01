@@ -299,6 +299,7 @@
         "incular-linux",
         "incular-macos",
         "incular-macros",
+        "incular-markdown",
         "incular-material",
         "incular-navigation",
         "incular-platform",
@@ -588,6 +589,21 @@
       "allowed_dependencies": [],
       "path": "crates/incular-macros",
       "evidence": "crates/incular-macros/README.md"
+    },
+    {
+      "name": "incular-markdown",
+      "default_api_class": "application",
+      "owner": "Markdown parsing and the unstyled, selectable widget that shows it while it streams in.",
+      "support": "Every system; no part of it is platform code.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-platform",
+        "incular-text",
+        "incular-widgets"
+      ],
+      "path": "crates/incular-markdown",
+      "evidence": "crates/incular-markdown/README.md"
     },
     {
       "name": "incular-material",
