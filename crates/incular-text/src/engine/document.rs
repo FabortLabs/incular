@@ -4,7 +4,7 @@ use super::{LayoutKey, LineCaretStops, TextEngine, TextLayoutOptions};
 
 use crate::geometry::paragraphs::{ParagraphBuilder, ParagraphRef, ParagraphSlot, Paragraphs};
 use crate::geometry::{TextLineRef, TextLines};
-use crate::rope::{Rope, Source};
+use crate::rope::{Lines, Rope, Source};
 use crate::text_painter::SelectionBoxContext;
 use crate::{
     BoxHeightStyle, BoxWidthStyle, TextCaretPosition, TextGeometry, TextMetrics, TextOverflow,
@@ -85,12 +85,9 @@ impl TextDocumentLayout {
             return Vec::new();
         }
         let widest = (width_style == BoxWidthStyle::Max).then(|| {
-            *self.widest_selection_line.get_or_init(|| {
-                self.paragraphs
-                    .iter_from(0)
-                    .map(|slot| slot.layout.longest_selection_line())
-                    .fold(0., f32::max)
-            })
+            *self
+                .widest_selection_line
+                .get_or_init(|| self.paragraphs.longest_selection_line())
         });
         let (first, _) = self.paragraphs.for_byte(range.start);
         self.paragraphs
@@ -341,6 +338,7 @@ impl TextEngine {
                 suffix = Some((previous, first_suffix, start));
             }
         }
+        let mut lines = Lines::new(&snapshot);
         loop {
             if let Some((previous, first, start)) = &suffix
                 && *start == byte_start
@@ -349,9 +347,9 @@ impl TextEngine {
                 self.diagnostics.paragraphs_carried += (previous.paragraphs.len() - *first) as u64;
                 break;
             }
-            let paragraph_end = snapshot.line_end(byte_start);
-            let fragment = snapshot.slice(byte_start..paragraph_end);
+            let fragment = lines.from(byte_start);
             let paragraph = fragment.as_ref();
+            let paragraph_end = byte_start + paragraph.len();
             self.diagnostics.paragraphs_considered += 1;
             let layout = self.document_paragraph(paragraph, style, paragraph_options);
             let (y, first_line) = (height, line_count);

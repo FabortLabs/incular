@@ -342,6 +342,14 @@ fn browser_ownership_uses_logical_keys_and_does_not_swallow_shift_arrows() {
         Modifiers::CONTROL,
     ));
     assert_eq!(text.text(), "est\ntest");
+    // The same key of a Russian keyboard.
+    assert!(!send_compat(
+        &mut runtime,
+        KeyboardKey::Character("я".into()),
+        Code::KeyZ,
+        Modifiers::CONTROL,
+    ));
+    assert_eq!(text.text(), "est\ntest");
 }
 
 #[test]

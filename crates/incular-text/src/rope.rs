@@ -22,16 +22,34 @@ enum Kind {
 
 impl Rope {
     pub fn new(text: &str) -> Self {
-        if text.len() <= BLOCK {
-            return Self::block(text.into());
+        Self::build([text, "", ""])
+    }
+    /// The rope of the parts one after another. They are copied only into
+    /// its leaves, so a long paste is not in memory once more as a whole.
+    fn build(parts: [&str; 3]) -> Self {
+        let len = parts.iter().map(|part| part.len()).sum();
+        if len <= BLOCK {
+            let mut text = String::with_capacity(len);
+            text.extend(parts);
+            return Self::block(text.into_boxed_str());
         }
-        let mid = text.floor_char_boundary(text.len() / 2);
-        Self::join(Self::new(&text[..mid]), Self::new(&text[mid..]))
+        let mut left = len / 2;
+        let halves = parts.map(|part| {
+            // Every part starts at a scalar, so this is also the boundary
+            // in the whole text.
+            let mid = part.floor_char_boundary(left);
+            left = left.saturating_sub(part.len());
+            part.split_at(mid)
+        });
+        Self::join(
+            Self::build(halves.map(|(head, _)| head)),
+            Self::build(halves.map(|(_, tail)| tail)),
+        )
     }
     fn block(text: Box<str>) -> Self {
         Self(Arc::new(Node {
             len: text.len(),
-            units: text.encode_utf16().count(),
+            units: utf16_len(&text),
             breaks: text.matches('\n').count(),
             height: 1,
             kind: Kind::Leaf(text),
@@ -127,9 +145,14 @@ impl Rope {
             }
         }
     }
+    /// Whether every scalar is one byte, so that bytes are UTF-16 units too.
+    fn is_ascii(&self) -> bool {
+        self.0.units == self.0.len
+    }
     pub fn units_before(&self, byte: usize) -> usize {
         match &self.0.kind {
-            Kind::Leaf(s) => s[..byte].encode_utf16().count(),
+            _ if self.is_ascii() => byte,
+            Kind::Leaf(s) => utf16_len(&s[..byte]),
             Kind::Branch(a, _) if byte <= a.len() => a.units_before(byte),
             Kind::Branch(a, b) => a.0.units + b.units_before(byte - a.len()),
         }
@@ -140,6 +163,7 @@ impl Rope {
         affinity: crate::TextAffinity,
     ) -> Option<(usize, Option<crate::TextRange>)> {
         match &self.0.kind {
+            _ if self.is_ascii() => (units <= self.len()).then_some((units, None)),
             Kind::Leaf(s) => crate::project_flutter_caret(s, units, affinity),
             Kind::Branch(a, _) if units <= a.0.units => a.project(units, affinity),
             Kind::Branch(a, b) => {
@@ -277,25 +301,16 @@ impl Rope {
         let (start, left) = self.leaf(r.start.saturating_sub(1));
         let (right_start, right) = self.leaf(r.end);
         let end = right_start + right.len();
-        let copied = r.start - start + insert.len() + end - r.end;
-        let mut fragment = String::with_capacity(copied);
-        fragment.push_str(&left[..r.start - start]);
-        fragment.push_str(insert);
-        fragment.push_str(&right[r.end - right_start..]);
+        let fragment = [
+            &left[..r.start - start],
+            insert,
+            &right[r.end - right_start..],
+        ];
+        let copied = fragment.iter().map(|part| part.len()).sum();
         let (head, _) = self.split(start);
         let (_, tail) = self.split(end);
         (
-            Self::join(
-                Self::join(
-                    head,
-                    if copied <= BLOCK {
-                        Self::block(fragment.into_boxed_str())
-                    } else {
-                        Self::new(&fragment)
-                    },
-                ),
-                tail,
-            ),
+            Self::join(Self::join(head, Self::build(fragment)), tail),
             copied,
         )
     }
@@ -320,6 +335,50 @@ impl Rope {
             }
         }
     }
+}
+
+/// Reads the lines of a rope in order. It descends once for each leaf, not
+/// for each line.
+pub(crate) struct Lines<'a> {
+    root: &'a Rope,
+    base: usize,
+    leaf: &'a str,
+}
+impl<'a> Lines<'a> {
+    pub fn new(root: &'a Rope) -> Self {
+        Self {
+            root,
+            base: 0,
+            leaf: "",
+        }
+    }
+    /// The line from `start` up to its break or the end of the text.
+    pub fn from(&mut self, start: usize) -> Cow<'a, str> {
+        if !(self.base..self.base + self.leaf.len()).contains(&start) {
+            (self.base, self.leaf) = self.root.leaf(start);
+        }
+        let rest = &self.leaf[start - self.base..];
+        match rest.find('\n') {
+            Some(end) => Cow::Borrowed(&rest[..end]),
+            None => {
+                let next = self.base + self.leaf.len();
+                self.root.slice(start..self.root.line_end(next))
+            }
+        }
+    }
+}
+
+/// The UTF-16 units of `text`: one for each scalar, two for one of four
+/// bytes. Counting the bytes that say so goes many at a time.
+pub(crate) fn utf16_len(text: &str) -> usize {
+    // A chunk is short enough for its count to fit in a byte.
+    text.as_bytes()
+        .chunks(127)
+        .map(|chunk| {
+            let units = |&byte: &u8| u8::from(byte & 0xc0 != 0x80) + u8::from(byte >= 0xf0);
+            usize::from(chunk.iter().map(units).sum::<u8>())
+        })
+        .sum()
 }
 
 /// A borrowed input can be a contiguous paragraph source or a persistent

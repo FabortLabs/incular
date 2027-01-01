@@ -72,12 +72,12 @@ impl<E> Clone for FormLink<E> {
 impl<E: Clone + PartialEq + Send + 'static> FormLink<E> {
     pub(super) fn new() -> Self {
         Self(Rc::new(LinkInner {
-            status: Signal::new(FormStatus {
+            status: Signal::new_framework(FormStatus {
                 check: None,
                 outside: None,
                 shown: false,
             }),
-            phase: Signal::new(Phase::Idle),
+            phase: Signal::new_framework(Phase::Idle),
             show_errors: Cell::default(),
             changed: OnceCell::new(),
             executor: RefCell::new(None),
