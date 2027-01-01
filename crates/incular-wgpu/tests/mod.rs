@@ -210,3 +210,6 @@ mod unsupported_effects;
 mod variable_glyphs;
 #[path = "webgl_shaders.rs"]
 mod webgl_shaders;
+
+#[path = "scroll_reuse.rs"]
+mod scroll_reuse;

@@ -60,6 +60,7 @@ mod semantics;
 mod share;
 #[cfg(target_arch = "wasm32")]
 mod text_input;
+#[cfg(target_arch = "wasm32")]
 mod web_auth;
 
 pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};

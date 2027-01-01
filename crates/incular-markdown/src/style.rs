@@ -12,7 +12,8 @@ use incular_text::{FontFamily, FontStyle, FontWeight, TextDecoration, TextStyle}
 ///
 /// ```
 /// use incular_markdown::{Markdown, MarkdownStyle};
-/// use incular_text::{Color, TextStyle};
+/// use incular_core::Color;
+/// use incular_text::TextStyle;
 ///
 /// let blue = TextStyle::new().color(Color::rgba(30, 90, 220, 255));
 /// let style = MarkdownStyle { link: blue, ..MarkdownStyle::default() };

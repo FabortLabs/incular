@@ -323,7 +323,7 @@ fn trim_measurement() {
             durations.push(start.elapsed().as_nanos());
             assert_eq!(atlas.take_retired_instance_keys(), expected);
             assert_eq!(atlas.live_page_count(), limit);
-            assert_eq!(atlas.trim_probe.sweeps, 1);
+            assert_eq!(atlas.counters().glyph_page_evictions, (n - limit) as u64);
             assert_eq!(
                 before - atlas.memory().normal_bytes,
                 (n - limit) * 1024 * 1024
@@ -338,13 +338,9 @@ fn trim_measurement() {
             }
             if repetition == 0 {
                 eprintln!(
-                    "trim {n}->{limit} sparse={sparse} retired={} bytes={} sweeps={} visits={} capacity_sum={} scratch_peak={}",
+                    "trim {n}->{limit} sparse={sparse} retired={} bytes={}",
                     expected.len(),
-                    before - atlas.memory().normal_bytes,
-                    atlas.trim_probe.sweeps,
-                    atlas.trim_probe.live_visits,
-                    atlas.trim_probe.capacity_sum,
-                    atlas.trim_probe.scratch_bytes
+                    before - atlas.memory().normal_bytes
                 );
             }
         }
@@ -446,14 +442,14 @@ fn trim_protected_excess_preserves_pending_drain_and_rejects_old_epochs() {
     atlas.set_max_pages(0, &protect);
     assert_eq!(atlas.live_page_count(), 3);
     assert!(atlas.over_budget);
-    assert_eq!(atlas.trim_probe.sweeps, 1);
+    assert_eq!(atlas.counters().glyph_page_evictions, 13);
     assert_eq!(atlas.eviction_revision(), 13);
     // Leave the first batch queued. Retiring the remaining protected
     // pages after presentation must append, not reorder prior keys.
     drain.extend(expected(&atlas, &|_| true));
     atlas.release_frame_protection();
     assert_eq!(atlas.take_retired_instance_keys(), drain);
-    assert_eq!(atlas.trim_probe.sweeps, 2);
+    assert_eq!(atlas.counters().glyph_page_evictions, 16);
     assert_eq!(atlas.eviction_revision(), 16);
     assert_eq!(atlas.live_page_count(), 0);
     assert_eq!(atlas.entries.len(), 0);

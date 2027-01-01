@@ -745,17 +745,7 @@ impl FrameState {
             self.texture = kept;
             return self.texture.clone();
         };
-        #[cfg(test)]
-        frame_cost::MAPS.set(frame_cost::MAPS.get() + 1);
-        let uploaded = frame.read(|pixels| {
-            let uploaded = upload(gpu, kept, (frame.width, frame.height), pixels);
-            #[cfg(test)]
-            if uploaded.is_ok() {
-                frame_cost::UPLOAD_BYTES.set(frame_cost::UPLOAD_BYTES.get() + pixels.len());
-                frame_cost::UPLOADS.set(frame_cost::UPLOADS.get() + 1);
-            }
-            uploaded
-        });
+        let uploaded = frame.read(|pixels| upload(gpu, kept, (frame.width, frame.height), pixels));
         match uploaded {
             Some(Ok(texture)) => {
                 self.texture = Some(texture);
@@ -797,4 +787,4 @@ impl GpuTextureSource for Frames {
 
 #[cfg(test)]
 #[path = "../tests/unit/media_frame_cost.rs"]
-mod frame_cost;
+mod tests;

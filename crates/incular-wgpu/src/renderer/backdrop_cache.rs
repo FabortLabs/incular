@@ -77,11 +77,7 @@ impl WgpuRenderer {
         height: u32,
         clear: wgpu::Color,
     ) -> Vec<BackdropPlan> {
-        #[cfg(test)]
-        let allow_index = !FORCE_LINEAR.with(|flag| flag.get());
-        #[cfg(not(test))]
-        let allow_index = true;
-        self.plan_backdrops_inner(batches, scale, width, height, clear, allow_index)
+        self.plan_backdrops_inner(batches, scale, width, height, clear, true)
     }
 
     fn plan_backdrops_inner(
@@ -211,15 +207,10 @@ impl WgpuRenderer {
             // Isolated backdrop groups repaint their texture during execution.
             // A later reader must not reuse a signature computed from its
             // previous-frame texture revision.
-            let reads_source_group =
-                source_groups
-                    .iter()
-                    .take_while(|(i, _)| *i < end)
-                    .any(|(_, bounds)| {
-                        #[cfg(test)]
-                        GROUP_INSPECTIONS.with(|count| count.set(count.get() + 1));
-                        bounds.touches(region.input)
-                    });
+            let reads_source_group = source_groups
+                .iter()
+                .take_while(|(i, _)| *i < end)
+                .any(|(_, bounds)| bounds.touches(region.input));
             let reuse = !reads_source_group
                 && self.effect_cache.get(layer).is_some_and(|entry| {
                     entry.backdrop_signature == Some(signature)
@@ -336,8 +327,6 @@ impl WgpuRenderer {
         draws.clear();
         let mut fits = true;
         let mut record = |signature: u64, bounds| {
-            #[cfg(test)]
-            ACCEPTED_STAMPS.with(|count| count.set(count.get() + 1));
             signature.hash(hash);
             // Stop retaining individual stamps for very large pictures.
             // Their complete signature still drives whole-panel reuse.
@@ -373,8 +362,6 @@ impl WgpuRenderer {
         rects: Option<&[Contributor]>,
         mut record: impl FnMut(u64, PixelRect),
     ) {
-        #[cfg(test)]
-        SOURCE_INSPECTIONS.with(|count| count.set(count.get() + 1));
         let hasher = &mut FastHasher::default();
         let mut emit = |hash: &FastHasher, clip, bounds: Option<[f32; 4]>| {
             let scissor = clip_device_region(clip, source.scale, source.width, source.height)
@@ -439,8 +426,6 @@ impl WgpuRenderer {
                 macro_rules! hash_rectangle {
                     ($instance:expr) => {{
                         let instance = $instance;
-                        #[cfg(test)]
-                        RECT_INSPECTIONS.with(|count| count.set(count.get() + 1));
                         let rect = instance.rect;
                         let bounds = [
                             rect.origin.x * source.scale,
@@ -938,14 +923,5 @@ impl EffectFootprint {
 }
 
 #[cfg(test)]
-thread_local! {
-    static SOURCE_INSPECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static RECT_INSPECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static GROUP_INSPECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static ACCEPTED_STAMPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    static INDEX_SCRATCH_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static FORCE_LINEAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-#[cfg(all(test, not(target_arch = "wasm32"), not(incular_d3d11)))]
 #[path = "../../tests/unit/backdrop_index_cost.rs"]
-mod index_cost_tests;
+mod tests;

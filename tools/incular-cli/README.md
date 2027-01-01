@@ -632,7 +632,7 @@ from the linker's map, so `--file` reads `app.map` beside `app.exe`.
 
 | Contract | Status |
 | --- | --- |
-| Ownership | Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them. |
+| Ownership | Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, copies registry components into them, and serves local desktop app automation over MCP. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
 | Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; of Incular `incular-assets`, which finds an app's files, and `incular-package`, the form of what packages and feeds hold. |
 | Support | Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported. |

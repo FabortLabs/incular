@@ -35,6 +35,8 @@ pub struct WgpuRenderer {
     /// contents are known to be intact. A frame asking for the same scene
     /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
     pub(super) presented_scene: Option<PresentedScene>,
+    #[cfg(not(incular_d3d11))]
+    pub(super) scroll_reuse: super::scroll_reuse::ScrollReuse,
     /// Slots of the scene lowered last; see `slots.rs`.
     pub(super) slots: super::slots::SlotFrame,
     /// The slot draws being lowered belong to: zero outside every slot
@@ -507,7 +509,7 @@ impl WgpuRenderer {
             && capture_format_supported(config.format);
         #[cfg(feature = "gpu-profiling")]
         let gpu_profiler = create_gpu_profiler(&device)?;
-        Ok(Self {
+        let renderer = Self {
             preparing_nested: false,
             #[cfg(not(incular_d3d11))]
             tiles: super::tile_raster::TileRaster::new(&device, &shared.inner.adapter),
@@ -537,6 +539,8 @@ impl WgpuRenderer {
             latest_gpu_timing: None,
             capture_requested: false,
             presented_scene: None,
+            #[cfg(not(incular_d3d11))]
+            scroll_reuse: Default::default(),
             slots: super::slots::SlotFrame::default(),
             lowering_slot: 0,
             slot_buffer: slot_buffer.clone(),
@@ -698,7 +702,16 @@ impl WgpuRenderer {
             lowering_stacks: Vec::new(),
             color_glyph_run: Default::default(),
             draw_sources: None,
-        })
+        };
+        #[cfg(all(not(incular_d3d11), not(target_arch = "wasm32")))]
+        let renderer = {
+            let mut renderer = renderer;
+            if std::env::var("INCULAR_EXPERIMENTAL_SCROLL_REUSE").as_deref() == Ok("1") {
+                renderer.set_experimental_scroll_reuse(true);
+            }
+            renderer
+        };
+        Ok(renderer)
     }
     /// Opts into compute-tiled rasterization for eligible hard-edge fills.
     /// Returns whether the active device supports this experiment. Existing
@@ -713,6 +726,64 @@ impl WgpuRenderer {
         {
             let _ = enabled;
             false
+        }
+    }
+
+    /// Opts into bounded scroll-pixel reuse for eligible direct frames.
+    /// Returns false if disabled or if this backend/surface cannot safely
+    /// copy its frame. The default is always full redraw.
+    pub fn set_experimental_scroll_reuse(&mut self, enabled: bool) -> bool {
+        #[cfg(incular_d3d11)]
+        {
+            let _ = enabled;
+            false
+        }
+        #[cfg(not(incular_d3d11))]
+        {
+            if enabled == self.scroll_reuse.enabled {
+                return enabled;
+            }
+            if enabled
+                && (self.shared.inner.gpu.is_lost()
+                    || cfg!(target_arch = "wasm32")
+                    || self.shared.inner.adapter.get_info().backend != wgpu::Backend::Vulkan
+                    || !matches!(
+                        self.config.format,
+                        wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+                    )
+                    || !self.config.usage.contains(wgpu::TextureUsages::COPY_SRC)
+                    || self.alpha_plan.requires_straight_alpha_conversion()
+                    || self.window_gpu.native.as_ref().is_some_and(|native| {
+                        !native
+                            .surface
+                            .get_capabilities(&self.shared.inner.adapter)
+                            .usages
+                            .contains(wgpu::TextureUsages::COPY_DST)
+                    }))
+            {
+                return false;
+            }
+            let before = self.config.usage;
+            if enabled {
+                self.scroll_reuse.added_copy_dst = !before.contains(wgpu::TextureUsages::COPY_DST);
+                self.config.usage.insert(wgpu::TextureUsages::COPY_DST);
+            } else if self.scroll_reuse.added_copy_dst {
+                self.config.usage.remove(wgpu::TextureUsages::COPY_DST);
+                self.scroll_reuse.added_copy_dst = false;
+            }
+            self.scroll_reuse.enabled = enabled;
+            self.scroll_reuse.invalidate();
+            self.presented_scene = None;
+            if self.window_gpu.presentation.configured
+                && before != self.config.usage
+                && !self.shared.inner.gpu.is_lost()
+            {
+                self.configure_frame_target(PhysicalSize::new(
+                    self.config.width,
+                    self.config.height,
+                ));
+            }
+            enabled
         }
     }
 
@@ -988,18 +1059,37 @@ impl WgpuRenderer {
     pub fn set_scene_origin(&mut self, origin: Offset) {
         if self.scene_origin != origin {
             self.scene_origin = origin;
+            #[cfg(not(incular_d3d11))]
+            self.scroll_reuse.invalidate();
             self.presented_scene = None;
             self.slots.key = None;
         }
     }
 
     pub fn resize(&mut self, size: PhysicalSize) {
+        #[cfg(not(incular_d3d11))]
+        if size != self.physical_size() || size.is_zero() {
+            self.scroll_reuse.invalidate();
+        }
         if !self.window_gpu.presentation.resize(size) {
             return;
         }
         self.config.width = size.width;
         self.config.height = size.height;
         self.presented_scene = None;
+        self.configure_frame_target(size);
+        if self.window_gpu.stencil.take().is_some() {
+            self.counters.stencil_texture_recreations += 1;
+        }
+        self.destination_targets = None;
+        self.presentation_target = None;
+        self.offscreen_stencils.clear();
+        self.clip_stacks = Default::default();
+        self.counters.surface_present_cached_bytes = 0;
+        self.counters.blend_intermediate_cached_bytes = 0;
+    }
+
+    fn configure_frame_target(&mut self, size: PhysicalSize) {
         if let Some(native) = &self.window_gpu.native {
             configure_surface(&native.surface, &self.device, &self.config);
         } else {
@@ -1019,15 +1109,6 @@ impl WgpuRenderer {
                     view_formats: &[],
                 }));
         }
-        if self.window_gpu.stencil.take().is_some() {
-            self.counters.stencil_texture_recreations += 1;
-        }
-        self.destination_targets = None;
-        self.presentation_target = None;
-        self.offscreen_stencils.clear();
-        self.clip_stacks = Default::default();
-        self.counters.surface_present_cached_bytes = 0;
-        self.counters.blend_intermediate_cached_bytes = 0;
     }
 
     pub(super) fn refresh_surface_alpha_plan(&mut self) -> Result<(), RendererError> {
@@ -1043,6 +1124,22 @@ impl WgpuRenderer {
         self.config.usage.remove(wgpu::TextureUsages::COPY_SRC);
         if self.capture_supported {
             self.config.usage.insert(wgpu::TextureUsages::COPY_SRC);
+        }
+        #[cfg(not(incular_d3d11))]
+        {
+            self.scroll_reuse.invalidate();
+            if self.scroll_reuse.enabled
+                && (!capabilities
+                    .usages
+                    .contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST)
+                    || alpha_plan.requires_straight_alpha_conversion())
+            {
+                self.scroll_reuse.enabled = false;
+                if self.scroll_reuse.added_copy_dst {
+                    self.config.usage.remove(wgpu::TextureUsages::COPY_DST);
+                    self.scroll_reuse.added_copy_dst = false;
+                }
+            }
         }
         self.presented_scene = None;
         if self.alpha_plan != alpha_plan {

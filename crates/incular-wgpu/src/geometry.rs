@@ -194,19 +194,26 @@ fn tessellate_outline(
     extend_concave_fringe: bool,
     tolerance: f64,
 ) -> Option<PathMesh> {
-    let even_odd = fill_rule == FillRule::EvenOdd;
     let contours = flatten_contours(outline, tolerance);
+    let index = (boundary != AABoundary::DirectHairline && contours.len() > 1)
+        .then(|| ContourIndex::new(&contours))
+        .flatten();
+    tessellate_contours(contours, fill_rule, boundary, extend_concave_fringe, index)
+}
+
+fn tessellate_contours(
+    contours: Vec<Vec<Point>>,
+    fill_rule: FillRule,
+    boundary: AABoundary,
+    extend_concave_fringe: bool,
+    index: Option<ContourIndex>,
+) -> Option<PathMesh> {
     if contours.is_empty() {
         return None;
     }
+    let even_odd = fill_rule == FillRule::EvenOdd;
     let resolve_boundary = boundary != AABoundary::DirectHairline;
     let compare_two_sides = resolve_boundary && contours.len() > 1;
-    let use_index = compare_two_sides;
-    #[cfg(test)]
-    let use_index = use_index && !contour_winding_cost::FORCE_LINEAR.get();
-    let index = use_index.then(|| ContourIndex::new(&contours)).flatten();
-    #[cfg(test)]
-    contour_winding_cost::SCRATCH_BYTES.set(index.as_ref().map_or(0, ContourIndex::scratch_bytes));
     let needs_resolved_boundary = Cell::new(false);
     let miters: Vec<Vec<[f32; 2]>> = contours
         .iter()
@@ -677,8 +684,6 @@ fn winding_number(point: Point, contours: &[Vec<Point>], index: Option<&ContourI
     let mut winding = 0;
     let mut crossing = |contour: &[Point]| {
         let count = contour.len();
-        #[cfg(test)]
-        contour_winding_cost::EDGE_TESTS.set(contour_winding_cost::EDGE_TESTS.get() + count);
         for index in 0..count {
             let (a, b) = (contour[index], contour[(index + 1) % count]);
             let side = (b - a).cross(point - a);
@@ -715,4 +720,4 @@ fn contour_miters(contour: &[Point], sign: f64) -> Vec<[f32; 2]> {
 
 #[cfg(test)]
 #[path = "../tests/unit/contour_winding_cost.rs"]
-mod contour_winding_cost;
+mod tests;

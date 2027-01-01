@@ -114,6 +114,10 @@ a version and date when publishing.
   layer index instead of rescanning every picture at each render node. First
   owner, missing layers and duplicate positions keep the same meaning.
 
+- Native Vulkan: opt-in experimental scroll viewport pixel reuse for proven
+  opaque, pixel-aligned retained lists. Off by default; unsupported scenes
+  and backends keep full redraw.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
