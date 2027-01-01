@@ -22,6 +22,39 @@ pub struct Page<'a> {
     pub icon: Option<&'a str>,
     /// The file name of the script, without `.js`.
     pub script: &'a str,
+    /// The app's files, if it has any.
+    pub files: Option<&'a SiteFiles>,
+}
+
+/// Where a site keeps the app's files.
+#[derive(Clone, Debug)]
+pub struct SiteFiles {
+    /// The directory beside the page.
+    pub directory: String,
+    /// The keys of those the app waits for before it starts.
+    pub preload: Vec<String>,
+}
+
+impl SiteFiles {
+    /// The element that tells the app where they are, and links with which the
+    /// browser loads the first ones while it compiles the module.
+    fn elements(&self) -> String {
+        let address = |key: &str| {
+            // Like the app's own requests, so that each file is loaded once.
+            let key = key.replace('%', "%25").replace('#', "%23");
+            xml_escape(&format!("./{}/{key}", self.directory))
+        };
+        let mut elements = format!(
+            "\n  <meta name=\"incular-assets\" content=\"{}\">",
+            address("")
+        );
+        for key in &self.preload {
+            let address = address(key);
+            elements +=
+                &format!("\n  <link rel=\"preload\" href=\"{address}\" as=\"fetch\" crossorigin>");
+        }
+        elements
+    }
 }
 
 impl Page<'_> {
@@ -48,7 +81,12 @@ impl Page<'_> {
                     format!("\n  <link rel=\"icon\" href=\"./{icon}\">")
                 }),
             )
-            .replace("{{script}}", self.script);
+            .replace("{{script}}", self.script)
+            // Last: a file's name may look like a placeholder.
+            .replace(
+                "{{files}}",
+                &self.files.map_or_else(String::new, SiteFiles::elements),
+            );
         Ok(template
             .replace("{{name}}", &xml_escape(self.name))
             .replace("{{app}}", &app))

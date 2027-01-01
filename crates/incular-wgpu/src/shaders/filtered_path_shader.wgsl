@@ -17,7 +17,7 @@ fn filter_path_source(color: vec4<f32>) -> vec4<f32> {
 fn filter_path_output(color: vec4<f32>, coverage: f32) -> vec4<f32> {
     let alpha = color.a * coverage;
     if (path_filter_params.stage.w == 6u) {
-        // SrcIn RGB-only pass: alpha drives the destination coverage factor,
+        // SrcIn and SrcOut RGB-only pass: alpha drives the destination coverage factor,
         // while RGB is already premultiplied by source alpha and coverage.
         return vec4<f32>(color.rgb * alpha, coverage);
     }
@@ -26,7 +26,17 @@ fn filter_path_output(color: vec4<f32>, coverage: f32) -> vec4<f32> {
         // the destination. Outside coverage, retain it regardless of As.
         return vec4<f32>(color.rgb * alpha, 1. - coverage + alpha);
     }
-    // Fixed-function DstOver, Src, SrcAtop and Xor use weighted
+    if (path_filter_params.stage.w == 9u) {
+        // Modulate multiplies the destination by this: by the premultiplied
+        // source where covered, by one where not.
+        return vec4<f32>(color.rgb * alpha, alpha) + (1. - coverage);
+    }
+    if (path_filter_params.stage.w == 10u) {
+        // First of the two alpha-only passes of SrcOut. The second scales
+        // the target by 1 - coverage + alpha.
+        return vec4<f32>(0., 0., 0., alpha / max(1. - coverage + alpha, .000001));
+    }
+    // Fixed-function DstOver, Src, SrcAtop, Xor, Plus and Screen use weighted
     // premultiplied source. Coverage already includes the soft clip.
     if (path_filter_params.stage.w == 3u || path_filter_params.stage.w == 5u) {
         return vec4<f32>(color.rgb * alpha, alpha);

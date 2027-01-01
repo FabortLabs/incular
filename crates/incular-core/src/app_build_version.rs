@@ -53,6 +53,7 @@ const fn split_version(version: &'static str) -> (Option<&'static str>, Option<&
 /// Reads build metadata at the application call site, never at framework
 /// compilation or runtime. `INCULAR_BUILD_NAME` and `INCULAR_BUILD_NUMBER`
 /// override their respective parts. Without settings, both are absent.
+/// `cargo incular` sets both, from `version` and `build` in `Incular.toml`.
 ///
 /// An optional argument supplies a manifest version fallback. A Cargo app
 /// can use `const VERSION: AppBuildVersion = app_build_version!(env!("CARGO_PKG_VERSION"));`

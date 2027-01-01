@@ -181,6 +181,9 @@ pub async fn quick_shot() -> Result<Option<Screenshot>, DeviceError> {
   page down further.
 - **Linux** tells only in the call whether the desktop has a dialog, so
   `capabilities()` may say `Unknown`.
+- Windows with [`SensitiveContent`](/docs/api/environment/sensitive-content) are
+  left out where the system can do that, or the app itself on macOS. On iPhones
+  the picture stands still meanwhile.
 - Sound is not captured.
 
 ## Testing

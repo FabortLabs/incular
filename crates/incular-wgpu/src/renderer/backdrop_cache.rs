@@ -893,7 +893,7 @@ impl EffectFootprint {
 
     /// Compare the last successfully filtered input, not the last scene
     /// submitted by the UI. Include old pixels for moves and removals.
-    pub(super) fn damage(&self, previous: &Self) -> Option<PixelRect> {
+    pub(super) fn damage(&self, previous: &Self) -> Option<super::effect_damage::DamageRegions> {
         if self.space != previous.space {
             return None;
         }
@@ -913,12 +913,12 @@ impl EffectFootprint {
                     return None;
                 }
             }
-            return a
-                .iter()
-                .zip(b)
-                .filter(|(a, b)| a != b)
-                .map(|(a, b)| a.1.union(b.1))
-                .reduce(PixelRect::union);
+            return super::effect_damage::DamageRegions::collect(
+                a.iter()
+                    .zip(b)
+                    .filter(|(a, b)| a != b)
+                    .flat_map(|(a, b)| [a.1, b.1]),
+            );
         }
         let prefix = a.iter().zip(b).take_while(|(a, b)| a == b).count();
         let (a, b) = (&a[prefix..], &b[prefix..]);
@@ -928,11 +928,12 @@ impl EffectFootprint {
             .zip(b.iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        a[..a.len() - suffix]
-            .iter()
-            .chain(&b[..b.len() - suffix])
-            .map(|item| item.1)
-            .reduce(PixelRect::union)
+        super::effect_damage::DamageRegions::collect(
+            a[..a.len() - suffix]
+                .iter()
+                .chain(&b[..b.len() - suffix])
+                .map(|item| item.1),
+        )
     }
 }
 

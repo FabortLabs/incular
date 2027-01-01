@@ -48,17 +48,25 @@ mod background;
 mod clipboard;
 mod feedback;
 mod files;
+mod icon;
 mod java;
 mod links;
 #[cfg(feature = "media")]
 mod media;
+mod network;
 mod notifications;
+mod package_files;
 mod permissions;
 mod platform_views;
+mod screen;
+mod share;
+#[cfg(feature = "store-review")]
+mod store_review;
 mod system_chrome;
 mod text_input;
 mod text_services;
 mod ui_work;
+mod web_auth;
 
 use java::method;
 
@@ -451,6 +459,8 @@ extern "system" fn native_create(
         // SAFETY: JNI passes a valid env and a local `Context` reference;
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
+        // SAFETY: as above.
+        unsafe { package_files::install(env, context) };
     });
     let reattached = SHELL.with(|shell| {
         let mut shell = shell.borrow_mut();
@@ -494,7 +504,10 @@ extern "system" fn native_create(
         return 0;
     };
     let Ok((wake_reader, wake_writer)) = UnixStream::pair() else {
-        eprintln!("Incular: cannot create the main-looper wake socket");
+        incular_core::FlutterError::report_unhandled(
+            "Android host",
+            "cannot create the main-looper wake socket",
+        );
         return 0;
     };
     let _ = wake_reader.set_nonblocking(true);
@@ -522,6 +535,17 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    screen::install();
+    feedback::install_haptics();
+    share::install();
+    network::install();
+    icon::install();
+    incular_platform::badge::install_unsupported();
+    #[cfg(feature = "store-review")]
+    store_review::install();
+    #[cfg(not(feature = "store-review"))]
+    incular_platform::store_review::install_unsupported();
+    web_auth::install();
     notifications::install();
     background::install();
     let mut engine = MobileEngine::new(application, wake);
@@ -576,7 +600,10 @@ extern "system" fn native_surface_created(
 ) {
     // SAFETY: `env` and `surface` are the valid JNI arguments of this call.
     let Some(window) = (unsafe { NativeWindow::from_surface(env, surface) }) else {
-        eprintln!("Incular: ANativeWindow_fromSurface failed");
+        incular_core::FlutterError::report_unhandled(
+            "Android host",
+            "ANativeWindow_fromSurface failed",
+        );
         return;
     };
     with_shell(|shell| {
@@ -868,6 +895,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             clipboard::native_changed as *mut c_void,
         ),
         method(
+            c"nativeNetworkChanged",
+            c"(ZIZ)V",
+            network::native_changed as *mut c_void,
+        ),
+        method(
             c"nativeActivityResult",
             c"(IILandroid/content/Intent;)V",
             activities::native_result as *mut c_void,
@@ -876,6 +908,16 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeActivityAbandoned",
             c"(I)V",
             activities::native_abandoned as *mut c_void,
+        ),
+        method(
+            c"nativeWebAuthResult",
+            c"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+            web_auth::native_result as *mut c_void,
+        ),
+        method(
+            c"nativeWebAuthCancelled",
+            c"(Ljava/lang/String;)V",
+            web_auth::native_cancelled as *mut c_void,
         ),
         method(
             c"nativeIntent",
@@ -1000,6 +1042,10 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         }
         #[cfg(feature = "media")]
         if !media::register(env) {
+            return JNI_ERR;
+        }
+        #[cfg(feature = "store-review")]
+        if !store_review::register(env) {
             return JNI_ERR;
         }
     }

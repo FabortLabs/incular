@@ -49,6 +49,7 @@ fn group_repeats(entries: &[ConsoleEntry]) -> Vec<(&ConsoleEntry, usize)> {
             && last.level == entry.level
             && last.target == entry.target
             && last.message == entry.message
+            && last.display_message() == entry.display_message()
         {
             *count += 1;
             *last = entry;
@@ -72,7 +73,7 @@ pub(crate) fn console_text(entries: &[ConsoleEntry]) -> String {
             session_time(entry.time_ms),
             entry.level.to_uppercase(),
             entry.target,
-            entry.message
+            entry.display_message()
         );
     }
     text
@@ -98,7 +99,8 @@ fn row(entry: &ConsoleEntry, repeats: usize) -> Widget {
     };
     let mut message = vec![
         Expanded::new(
-            Text::new(entry.message.clone()).style(super::shared::mono_style(12., text_primary())),
+            Text::new(entry.display_message().to_owned())
+                .style(super::shared::mono_style(12., text_primary())),
         )
         .into(),
     ];
@@ -273,6 +275,7 @@ pub(crate) fn build_console(
                     clear,
                 ]),
                 gap(1., 10.),
+                line_text("Local app messages are untrusted text and may contain private data. Check before copying.", 11., text_muted()),
                 wide_row([
                     levels,
                     spacer(),
