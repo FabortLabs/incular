@@ -54,6 +54,8 @@ pub(crate) struct NativeWindowState {
     /// a move, a resize or a change of the displays asks again.
     pub(crate) transient_bounds_published: bool,
     pub(crate) surface: HostSurface,
+    /// When this window, out of sight, gives back its GPU caches.
+    pub(crate) hidden_trim: incular_host::HiddenTrim,
     /// The error of the last frame, when it failed; it is reported once.
     pub(crate) last_frame_error: Option<String>,
     /// With `background_color`, what the next renderer needs to know if this

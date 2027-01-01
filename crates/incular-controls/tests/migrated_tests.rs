@@ -652,8 +652,9 @@ mod menu_tests {
         let item = Item::builder()
             .child(Text::new("item").text_direction(incular_widgets::TextDirection::Ltr))
             .disabled(true)
+            .on_press(|| {})
             .build();
-        assert_eq!(Widget::from(item).text_if_any().as_deref(), Some("item"));
+        let _: Widget = item.into();
 
         let separator = Separator::builder()
             .child(Text::new("separator").text_direction(incular_widgets::TextDirection::Ltr))

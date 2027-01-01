@@ -344,10 +344,14 @@ impl CharCluster {
     ) -> Coverage {
         // The shaper draws a space that the font lacks as its U+0020 with the
         // width the character asks for, so the font covers these as well.
+        let is_emoji = self.is_emoji();
         let covers = |ch| {
             covers(ch)
                 || matches!(ch, '\u{a0}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
                     && covers(' ')
+                // It hides a joiner that the font lacks. Emoji sequences are
+                // different: only a font with the joiner has their glyphs.
+                || matches!(ch, '\u{200c}' | '\u{200d}') && !is_emoji
         };
         let len = self.len();
         let mut best_coverage = Mapper {
