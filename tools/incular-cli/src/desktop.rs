@@ -29,7 +29,15 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     if bundled {
         features.extend(project.permission_features());
     }
-    let executable = compile(project, profile, &features)?.executable;
+    let original = compile(project, profile, &features)?.executable;
+    let executable = crate::symbols::native_artifact(
+        project,
+        profile,
+        &original,
+        crate::symbols::strip(project, profile),
+        None,
+    )?;
+    crate::symbols::copy_runtime_libraries(&original, &executable)?;
     if bundled {
         let dir = project.generated_dir("macos");
         return bundle(&project.config, project.target.name(), &executable, &dir);
@@ -69,6 +77,7 @@ fn compile(project: &Project, profile: Profile, features: &[String]) -> Result<C
         .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped());
     add_features(&mut command, features);
+    crate::symbols::configure(&mut command, profile, false);
     let mut cargo = command.spawn().context("cannot start cargo")?;
     let output = cargo.stdout.take().context("cargo has no output")?;
     let lines = BufReader::new(output).lines().map_while(Result::ok);

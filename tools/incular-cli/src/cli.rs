@@ -70,6 +70,8 @@ pub enum Command {
     /// Let installed copies of the app update themselves: make the key for it,
     /// and sign the list of packages that they read.
     Release(ReleaseArgs),
+    /// Resolve local, build-ID-qualified crash frames to function names and source locations.
+    Symbolize(SymbolizeArgs),
     /// Copy components from the registry into the app, where they are yours
     /// to change.
     Add(AddArgs),
@@ -94,6 +96,16 @@ pub enum Command {
     Clean(CleanArgs),
     /// Check that the tools each platform's builds need are installed.
     Doctor,
+}
+
+/// Local UTF-8 crash report, with exact build IDs and image-relative PCs.
+/// Supports normalized version/build-id/pc lines, Android tombstones, Apple
+/// .ips JSON and browser wasm-function stacks with incular-build.json's ID.
+#[derive(Debug, Args)]
+pub struct SymbolizeArgs {
+    pub file: PathBuf,
+    #[command(flatten)]
+    pub which: AppSelection,
 }
 
 /// Where the app runs.

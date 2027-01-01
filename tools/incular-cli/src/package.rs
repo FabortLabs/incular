@@ -270,9 +270,16 @@ pub fn run(args: &PackageArgs) -> Result<()> {
             libraries.join(", ")
         );
     }
+    let executable = crate::symbols::native_artifact(
+        &project,
+        profile,
+        &built.executable,
+        crate::symbols::strip(&project, profile),
+        None,
+    )?;
     let packager = Packager {
-        arch: program::arch_for(&built.executable, std::env::consts::OS)?,
-        executable: built.executable,
+        arch: program::arch_for(&executable, std::env::consts::OS)?,
+        executable,
         name: project.target.name(),
         dir: project.generated_dir("package"),
         project: &project,

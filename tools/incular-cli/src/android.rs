@@ -172,9 +172,41 @@ pub fn build(
     let features = features.unwrap_or(&project.config.mobile_features);
     let gradle_project = project.generated_dir("android");
     let jni_libs = gradle_project.join("app").join("jniLibs");
+    let mut symbol_ids = Vec::new();
+    let objcopy = sdk
+        .ndk
+        .join("toolchains/llvm/prebuilt")
+        .join(host_tag())
+        .join("bin")
+        .join(format!("llvm-objcopy{}", std::env::consts::EXE_SUFFIX));
     for &abi in abis {
         let library = build_library(project, sdk, profile, features, abi)?;
-        process::copy_if_changed(&library, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        let shipped = crate::symbols::native_artifact(
+            project,
+            profile,
+            &library,
+            crate::symbols::Strip::Symbols,
+            Some(&objcopy),
+        )?;
+        let source = if crate::symbols::enabled(profile) && package == PackageKind::Bundle {
+            // AGP extracts FULL Play symbols from the original linked library
+            // and strips the copy inside base/lib. Feeding a stripped .so
+            // would silently omit those symbols from the AAB.
+            symbol_ids.push((abi.name().to_owned(), crate::symbols::build_id(&library)?));
+            &library
+        } else {
+            &shipped
+        };
+        if crate::symbols::enabled(profile) {
+            // Cache mtime/length alone is insufficient when a new symbol
+            // policy uses the same generated Gradle directory.
+            crate::symbols::copy_native_if_changed(
+                source,
+                &jni_libs.join(abi.name()).join(LIBRARY),
+            )?;
+        } else {
+            process::copy_if_changed(source, &jni_libs.join(abi.name()).join(LIBRARY))?;
+        }
     }
     remove_other_abis(&jni_libs, abis)?;
     let graph = project.build_graph(abis[0].triple(), features)?;
@@ -264,11 +296,15 @@ pub fn build(
              which `finish` under [background] declares"
         );
     }
-    Ok(gradle_project
+    let built = gradle_project
         .join("app")
         .join("build")
         .join("outputs")
-        .join(output))
+        .join(output);
+    if !symbol_ids.is_empty() {
+        crate::symbols::verify_android_bundle(&built, LIBRARY, &symbol_ids)?;
+    }
+    Ok(built)
 }
 
 /// A release key with its environment variables read.
@@ -395,7 +431,10 @@ fn build_library(
     // Link the binary as a shared object the activity can load, keep the
     // JNI entry point, and leave debug info out of the package. Debug builds
     // keep the symbol table, which names the functions of a backtrace.
-    let strip = if is_release(profile) {
+    let strip = if crate::symbols::enabled(profile) {
+        crate::symbols::configure(&mut command, profile, false);
+        "strip=none"
+    } else if is_release(profile) {
         "strip=symbols"
     } else {
         "strip=debuginfo"
@@ -655,6 +694,7 @@ android {{
         jniLibs.srcDirs("jniLibs")
     }}
 {source_sets}{signing_config}    buildTypes.getByName("release") {{
+        ndk.debugSymbolLevel = "FULL"
         isMinifyEnabled = true
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "incular-rules.pro"{app_rules})

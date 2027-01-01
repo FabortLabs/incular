@@ -49,6 +49,7 @@ pub mod process;
 pub mod project;
 pub mod registry;
 pub mod releases;
+pub mod symbols;
 pub mod test;
 pub mod updates;
 pub mod web;
@@ -96,6 +97,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Test(args) => test::run(&args),
         Command::Package(args) => package::run(&args),
         Command::Release(args) => releases::run(&args),
+        Command::Symbolize(args) => symbols::run(&args),
         Command::Add(args) => Ok(registry::add(
             &Project::find(&args.which.selection())?,
             &args,

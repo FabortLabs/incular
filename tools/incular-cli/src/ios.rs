@@ -60,6 +60,7 @@ pub fn build(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
+    crate::symbols::configure(&mut command, profile, false);
     process::run(&mut command)?;
     let name = project.target.name();
     let executable = project
@@ -67,6 +68,13 @@ pub fn build(
         .join(triple)
         .join(profile.dir())
         .join(project.target.output_path(""));
+    let executable = crate::symbols::native_artifact(
+        project,
+        profile,
+        &executable,
+        crate::symbols::strip(project, profile),
+        None,
+    )?;
     let app = project.generated_dir("ios").join(format!("{name}.app"));
     // Signing seals the whole bundle, so it is rebuilt from scratch.
     if app.exists() {
