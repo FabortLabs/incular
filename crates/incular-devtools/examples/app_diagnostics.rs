@@ -7,8 +7,8 @@ use incular_devtools::{
     spawn,
 };
 use incular_devtools_protocol::{
-    DEVTOOLS_VERSION, Hello, Message, PROTOCOL_VERSION, PeerKind, TargetEvent,
-    http_activity::HTTP_ACTIVITY_EVENT,
+    DEVTOOLS_VERSION, Hello, Message, PROTOCOL_VERSION, PeerKind, RequestMethod, TargetEvent,
+    http_activity::{LOCAL_DIAGNOSTICS, LOCAL_HTTP_ACTIVITY_EVENT, LOCAL_TRACING_EVENT},
 };
 use incular_runtime::http_diagnostics::HttpTrace;
 use std::{sync::Arc, time::Duration};
@@ -20,6 +20,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "diagnostics-example-{}",
         generate_token().ok_or("no entropy")?
     );
+    // Run after application setup; an app with its own subscriber should
+    // compose DiagnosticsTracingLayer instead.
+    assert!(incular_devtools::app_diagnostics::install_default_tracing_subscriber());
     let agent = spawn(
         SessionConfig {
             app_name: name.clone(),
@@ -44,6 +47,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .send(Ws::Text(serde_json::to_string(&hello)?))
         .await?;
     let _ = tokio::time::timeout(Duration::from_secs(3), client.next()).await?;
+    client
+        .send(Ws::Text(serde_json::to_string(&Message::Request {
+            request_id: 1,
+            body: RequestMethod::CallServiceExtension {
+                name: LOCAL_DIAGNOSTICS.into(),
+                parameters: Default::default(),
+            },
+        })?))
+        .await?;
+    let _ = tokio::time::timeout(Duration::from_secs(3), client.next()).await?;
     let mut request = HttpTrace::begin(
         "GET",
         "https://user:never-record@example.test/private?token=never-record",
@@ -52,13 +65,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     request.response(200, ["Set-Cookie"]);
     request.received(1024);
     request.finish(true);
-    tracing::info!(name: "Request finished", target: "example::diagnostics", secret = "never-record", status = 200, "Private dynamic data");
+    tracing::info!(name: "Request finished", target: "example::diagnostics", secret = "never-record", status = 200, "Request finished; {} bytes", 1024);
     tokio::time::timeout(Duration::from_secs(3), async {
         let mut count = 0;
         while let Some(Ok(Ws::Text(text))) = client.next().await {
             match serde_json::from_str::<Message>(&text) {
                 Ok(Message::Event(TargetEvent::ServiceEvent { kind, json }))
-                    if kind == HTTP_ACTIVITY_EVENT =>
+                    if kind == LOCAL_HTTP_ACTIVITY_EVENT || kind == LOCAL_TRACING_EVENT =>
                 {
                     println!("{json}");
                     count += 1;

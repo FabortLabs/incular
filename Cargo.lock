@@ -2601,6 +2601,7 @@ dependencies = [
  "httparse",
  "incular-devtools-protocol",
  "incular-runtime",
+ "incular-widgets",
  "notify",
  "proc-macro2",
  "serde_json",

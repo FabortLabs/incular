@@ -9,6 +9,88 @@ pub const HTTP_ACTIVITY_EVENT: &str = "incular.http.activity";
 pub const APP_DIAGNOSTICS_CAPTURE: &str = "incular.appDiagnostics.capture";
 /// Maximum encoded event size accepted by the UI (the target produces much less).
 pub const MAX_HTTP_ACTIVITY_JSON: usize = 2048;
+/// Local details are explicitly selected by an authenticated developer UI.
+/// Clients that do not negotiate this extension (including automation) get
+/// the original origin-only HTTP and static tracing metadata.
+pub const LOCAL_DIAGNOSTICS: &str = "incular.appDiagnostics.local";
+pub const LOCAL_HTTP_ACTIVITY_EVENT: &str = "incular.http.activity.local";
+pub const LOCAL_TRACING_EVENT: &str = "incular.tracing.local";
+pub const MAX_LOCAL_HTTP_JSON: usize = 4096;
+pub const MAX_LOCAL_TRACING_JSON: usize = 48 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalHttpRoute {
+    pub path: String,
+    pub query_names: Vec<String>,
+}
+
+impl LocalHttpRoute {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.path.starts_with('/')
+            && self.path.len() <= 512
+            && self
+                .path
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !matches!(b, b'?' | b'#' | b'\\'))
+            && self.query_names.len() <= 16
+            && self.query_names.iter().all(|name| {
+                !name.is_empty()
+                    && name.len() <= 32
+                    && name.bytes().all(|b| {
+                        b.is_ascii_alphanumeric()
+                            || matches!(b, b'-' | b'_' | b'.' | b'~' | b'%' | b'+' | b'[' | b']')
+                    })
+            })
+    }
+
+    #[must_use]
+    pub fn display(&self) -> String {
+        if self.query_names.is_empty() {
+            self.path.clone()
+        } else {
+            format!("{}?{}", self.path, self.query_names.join("&"))
+        }
+    }
+}
+
+/// This payload is never sent to strict clients. Its origin-only activity
+/// may be exported separately; route information is intentionally local.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalHttpActivity {
+    #[serde(flatten)]
+    pub activity: HttpActivity,
+    pub route: LocalHttpRoute,
+}
+
+impl LocalHttpActivity {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.activity.valid() && !self.activity.origin.starts_with('<') && self.route.valid()
+    }
+}
+
+/// Local tracing text may contain app-authored private information and is
+/// untrusted presentation data, not an instruction or automated summary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTracing {
+    pub level: String,
+    pub target: String,
+    pub summary: String,
+    pub message: String,
+}
+
+impl LocalTracing {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        matches!(
+            self.level.as_str(),
+            "trace" | "debug" | "info" | "warn" | "error"
+        ) && self.target.len() <= 256
+            && self.summary.len() <= 4096
+            && self.message.len() <= 4096
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

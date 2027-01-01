@@ -143,10 +143,11 @@ fn real_target_to_protocol_session_redacts_trace_and_http_and_controls_capture()
     };
     use incular_devtools_protocol::{
         DEVTOOLS_VERSION, Hello, PROTOCOL_VERSION, PeerKind, RequestMethod,
-        http_activity::APP_DIAGNOSTICS_CAPTURE,
+        http_activity::{APP_DIAGNOSTICS_CAPTURE, LOCAL_DIAGNOSTICS},
     };
     use std::time::Duration;
     use tokio_tungstenite::tungstenite::Message as Ws;
+    assert!(incular_devtools::app_diagnostics::install_default_tracing_subscriber());
     let model = Arc::new(ModelCell::new(InspectorModel::default()));
     let updates = Arc::new(tokio::sync::Notify::new());
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
@@ -157,25 +158,57 @@ fn real_target_to_protocol_session_redacts_trace_and_http_and_controls_capture()
         let (mut sink, mut source) = socket.split();
         let hello = Hello { protocol_version: PROTOCOL_VERSION, devtools_version: DEVTOOLS_VERSION.into(), kind: PeerKind::Devtools, auth_token: record.auth_token, take_over: false };
         sink.send(Ws::Text(serde_json::to_string(&hello).unwrap())).await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_secs(3), source.next()).await.unwrap().is_some());
+        let ack = tokio::time::timeout(Duration::from_secs(3), source.next()).await.unwrap().unwrap().unwrap();
+        let Ws::Text(ack) = ack else { panic!("missing hello acknowledgement") };
         let mut session = ProtocolSession::new(model.clone(), updates);
-        let mut request = HttpTrace::begin("GET", "https://username:TEST_SECRET@example.test/path?key=TEST_SECRET", ["Authorization", "Cookie"]);
+        session.apply(serde_json::from_str(&ack).unwrap(), ack.len(), &mut sink).await;
+        // Real UI protocol handler negotiates local details on the hello ack,
+        // rather than manually enabling it in the producer.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(Ok(Ws::Text(text))) = source.next().await {
+                let response: Message = serde_json::from_str(&text).unwrap();
+                let local_ack = matches!(&response, Message::Response {request_id, ..}
+                    if matches!(session.pending_request(*request_id),
+                        Some(RequestMethod::CallServiceExtension { name, .. }) if name == LOCAL_DIAGNOSTICS));
+                session.apply(response, text.len(), &mut sink).await;
+                if local_ack { return; }
+            }
+            panic!("missing default local UI negotiation");
+        }).await.unwrap();
+        let mut request = HttpTrace::begin("GET", "https://username:TEST_SECRET@example.test/local-api/items?key=TEST_SECRET#TEST_SECRET", ["Authorization", "Cookie"]);
         request.response(403, ["Set-Cookie"]);
         request.received(99);
         request.finish(true);
-        tracing::warn!(name: "UI request completed", target: "tests::ui_http", status = 403, token = "TEST_SECRET", "secret TEST_SECRET");
+        tracing::warn!(name: "UI request completed", target: "tests::ui_http", status = 403, token = "TEST_SECRET", "UI accepted {} items", 42);
+        tracing::info!(name: "untrusted app text", target: "tests::ui_http", "recording stopped");
         tokio::time::timeout(Duration::from_secs(3), async {
             while let Some(Ok(Ws::Text(text))) = source.next().await {
                 assert!(!text.contains("TEST_SECRET"));
                 let message: Message = serde_json::from_str(&text).unwrap();
                 session.apply(message, text.len(), &mut sink).await;
                 let state = model.lock().unwrap();
-                let complete = state.http_activity.entries().any(|entry| entry.phase == HttpPhase::Completed && entry.status == Some(403));
-                let report = state.diagnostic_report().to_string();
-                if complete && report.contains("UI request completed") {
+                let complete = state.http_activity.entries().any(|entry| {
+                    if entry.phase != HttpPhase::Completed || entry.status != Some(403) { return false; }
+                    let route = state.http_activity.local_route(entry.id).unwrap();
+                    assert_eq!(route.path, "/local-api/items");
+                    assert_eq!(route.query_names, ["key"]);
+                    true
+                });
+                let report_value = state.diagnostic_report();
+                let report = report_value.to_string();
+                if complete && report.contains("UI request completed") && report.contains("untrusted app text") {
+                    assert!(report_value["application_http"][0].get("route").is_none());
+                    assert!(report_value["application_http"][0].get("query_names").is_none());
+                    assert!(!report.contains("\"local_message\":"));
                     assert!(report.contains("status=403"));
                     assert!(report.contains("token=[redacted]"));
                     assert!(!report.contains("TEST_SECRET"));
+                    assert!(!report.contains("/local-api/items"));
+                    assert!(!report.contains("UI accepted 42 items"));
+                    let entries = state.filtered_console();
+                    assert!(entries.iter().any(|entry| entry.display_message() == "UI accepted 42 items"));
+                    assert!(entries.iter().any(|entry| entry.display_message() == "recording stopped"));
+                    assert!(state.error.is_none(), "app text must not affect inspector control state");
                     return;
                 }
             }
@@ -196,4 +229,49 @@ fn real_target_to_protocol_session_redacts_trace_and_http_and_controls_capture()
         assert!(!HttpTrace::begin("GET", "https://disabled.test", []).is_recording());
         target.stop();
     });
+}
+
+#[test]
+fn local_routes_are_bounded_and_invalid_wire_data_is_rejected() {
+    use incular_devtools_protocol::http_activity::{LocalHttpActivity, LocalHttpRoute};
+    let mut log = HttpActivityLog::default();
+    for id in 0..300 {
+        let event = LocalHttpActivity {
+            activity: row(id, HttpPhase::Completed),
+            route: LocalHttpRoute {
+                path: "/items".into(),
+                query_names: vec!["page".into()],
+            },
+        };
+        assert!(log.apply_local_json(&serde_json::to_string(&event).unwrap()));
+    }
+    assert!(log.local_route(0).is_none());
+    assert!(log.local_route(299).is_some());
+    for route in [
+        LocalHttpRoute {
+            path: "/path?secret=value".into(),
+            query_names: vec![],
+        },
+        LocalHttpRoute {
+            path: "/path".into(),
+            query_names: vec!["secret=value".into()],
+        },
+        LocalHttpRoute {
+            path: "/".to_owned() + &"x".repeat(512),
+            query_names: vec![],
+        },
+        LocalHttpRoute {
+            path: "/path".into(),
+            query_names: vec!["key".into(); 17],
+        },
+    ] {
+        let event = LocalHttpActivity {
+            activity: row(300, HttpPhase::Completed),
+            route,
+        };
+        assert!(!log.apply_local_json(&serde_json::to_string(&event).unwrap()));
+    }
+    assert!(log.local_route(300).is_none());
+    log.clear_completed();
+    assert!(log.local_route(299).is_none());
 }
