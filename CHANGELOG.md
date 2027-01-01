@@ -1478,6 +1478,10 @@ a version and date when publishing.
   borders and one accent, from phone to desktop width. `examples/ui` holds the
   theme and icons they share, ready to copy into an app. The README pictures
   are new too.
+- Web apps can leave out the bundled Inter font. The new `web-minimal` feature
+  is `web` without it and without the JPEG, WebP and GIF decoders: the counter
+  example is 1.15 MB smaller, 0.5 MB compressed. `web`, `webgpu` and `webgl`
+  keep the font.
 
 ## 0.1.6 — 2026-12-12
 

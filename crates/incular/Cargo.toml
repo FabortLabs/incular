@@ -81,10 +81,15 @@ gl = ["desktop-host", "incular-wgpu/gl"]
 # The browser host over the shared Winit host, with both browser GPU
 # backends. WebGPU is preferred where available; WebGL2 is the fallback.
 # Build for `wasm32-unknown-unknown` with default features disabled.
-web = ["web-host", "webgpu", "webgl", "image-formats"]
+web = ["web-minimal", "webgpu", "webgl", "image-formats"]
+# `web` without the JPEG, WebP and GIF decoders and Inter: same backends,
+# smaller downloads. The app registers its own fonts.
+web-minimal = ["web-host", "incular-wgpu/webgpu", "incular-wgpu/webgl"]
 web-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incular-web"]
-webgpu = ["web-host", "incular-wgpu/webgpu"]
-webgl = ["web-host", "incular-wgpu/webgl"]
+webgpu = ["web-host", "incular-wgpu/webgpu", "web-default-font"]
+webgl = ["web-host", "incular-wgpu/webgl", "web-default-font"]
+# Inter Regular and Bold, 777 KB, because browsers expose no system fonts.
+web-default-font = ["web-host", "incular-web?/default-font"]
 # The Android and iOS embedders. Build for an Android or iOS target with
 # default features disabled; each GPU backend is ignored where it cannot run
 # (Vulkan with a GLES fallback on Android, Metal on iOS).

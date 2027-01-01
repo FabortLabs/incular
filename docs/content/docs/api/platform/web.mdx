@@ -34,9 +34,27 @@ callbacks. Ship the workspace's size-optimized `dist` profile rather than
 | --- | --- |
 | `web` | `web-host` plus both GPU backends |
 | `web-host` | The browser host, without choosing a backend |
-| `webgpu`, `webgl` | Enable one GPU backend |
+| `webgpu`, `webgl` | Enable one GPU backend, with the font below |
+| `web-minimal` | Both GPU backends without the font below and the JPEG, WebP and GIF decoders, for smaller downloads |
 | `runner` | Shared by `desktop-host` and `web-host`, so one source runs in both |
-| `default-font` (on by default in `incular-web`) | Bundles Inter Regular and Bold; browsers expose no system fonts |
+| `web-default-font` (on with `web`, `webgpu` and `webgl`) | Bundles Inter Regular and Bold, 777 kB; browsers expose no system fonts |
+
+An app with its own fonts doesn't need the bundled one. `web-minimal` takes it
+out, which makes the counter example 0.5 MB smaller to download:
+
+```toml
+[dependencies]
+incular = { version = "0.1", default-features = false, features = ["web-minimal", "material"] }
+```
+
+Register the fonts before the app starts. Text shows nothing without one:
+
+```rust
+pub fn register_fonts() {
+    let body = include_bytes!("../fonts/Body.ttf");
+    incular::text::register_application_font(body.as_slice());
+}
+```
 
 ## Portable code
 

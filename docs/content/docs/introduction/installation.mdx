@@ -76,6 +76,8 @@ incular = { version = "0.1", features = ["devtools"] }
 | `hot-reload` | Live code patching in debug builds under `dx serve --hot-patch` | No |
 | `web` | Browser host on `wasm32-unknown-unknown` with WebGPU and WebGL2 ([Web](/docs/api/platform/web)) | No |
 | `web-host`, `webgpu`, `webgl` | Browser host, and each browser GPU backend on its own | Via `web` |
+| `web-minimal` | `web` without the JPEG, WebP and GIF decoders and the bundled Inter font, for smaller downloads. The app registers its own fonts | No |
+| `web-default-font` | Inter Regular and Bold, 777 kB, because browsers expose no system fonts | Via `web`, `webgpu` and `webgl` |
 | `runner` | Enabled by `desktop-host` and `web-host`; gate code that calls `incular::run` on it | Via either host |
 
 `default-features = false` selects the neutral surface; it does not promise

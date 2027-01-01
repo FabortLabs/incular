@@ -636,8 +636,11 @@ compile_error!(
     "`desktop-host` needs at least one GPU backend feature: d3d11, dx12, metal, vulkan or gl"
 );
 
-#[cfg(all(feature = "web-host", not(any(feature = "webgpu", feature = "webgl"))))]
-compile_error!("`web-host` needs at least one browser GPU backend feature: webgpu or webgl");
+#[cfg(all(
+    feature = "web-host",
+    not(any(feature = "webgpu", feature = "webgl", feature = "web-minimal"))
+))]
+compile_error!("`web-host` needs a browser GPU backend feature: webgpu, webgl or web-minimal");
 
 /// Browser entry over the shared Winit host (`wasm32` targets).
 #[cfg(feature = "web-host")]

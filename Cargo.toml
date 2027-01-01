@@ -90,7 +90,7 @@ incular-widgets = { path = "crates/incular-widgets", version = "0.1.6" }
 incular-devtools-protocol = { path = "crates/incular-devtools-protocol", version = "0.1.6" }
 incular-devtools = { path = "crates/incular-devtools", version = "0.1.6" }
 incular-windows = { path = "crates/incular-windows", version = "0.1.6" }
-incular-web = { path = "crates/incular-web", version = "0.1.6" }
+incular-web = { path = "crates/incular-web", version = "0.1.6", default-features = false }
 
 wgpu = { version = "=30.0.0", default-features = false, features = ["std", "parking_lot", "naga-ir"] }
 wgpu-profiler = "0.28"
