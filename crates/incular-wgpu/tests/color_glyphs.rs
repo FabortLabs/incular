@@ -63,6 +63,14 @@ fn font(id: u64, color_tables: Vec<(&[u8; 4], Vec<u8>)>) -> FontHandle {
         Some([0, 0, 1000, 1000]),
         Some([0, 0, 1000, 1000]),
     ];
+    font_with_boxes(id, boxes, color_tables)
+}
+
+fn font_with_boxes(
+    id: u64,
+    boxes: [Option<[u16; 4]>; 6],
+    color_tables: Vec<(&[u8; 4], Vec<u8>)>,
+) -> FontHandle {
     let mut glyf = Vec::new();
     let mut loca = vec![0_u32];
     for outline in boxes {
@@ -354,4 +362,87 @@ fn erasing_with_a_color_glyph_erases_its_shape() {
     let picture = draw(&mut gpu, vec![PaintCommand::ClearGlyphRun { run }]);
     assert_eq!(picture.at(20, 40), [0; 3]);
     assert_eq!(picture.at(60, 40), [255; 3]);
+}
+
+// A deterministic outline fixture that fills the newest page while an
+// earlier page still has ample rows. All masks use the renderer's real
+// rasterizer, uploads, R8 texture atlas and generation-checked bindings.
+#[test]
+fn fragmented_monochrome_atlas_reuse_and_trim_preserve_pixels() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut fresh = renderer().unwrap();
+    fresh.set_glyph_page_budget(1);
+    gpu.set_glyph_page_budget(4);
+    let face = font_with_boxes(
+        710,
+        [
+            None,
+            Some([0, 0, 900, 250]),
+            Some([0, 0, 200, 900]),
+            Some([0, 0, 800, 130]),
+            Some([0, 0, 30, 18]),
+            Some([0, 0, 520, 520]),
+        ],
+        vec![],
+    );
+    let usage = |renderer: &WgpuRenderer| {
+        renderer
+            .shared_context()
+            .shared_memory_usage()
+            .into_iter()
+            .find(|e| e.name == "Glyph atlas pages")
+            .map_or(0, |e| e.bytes)
+    };
+    let draw_one = |renderer: &mut WgpuRenderer, id: u16, size: f32| {
+        draw(
+            renderer,
+            text(
+                run(&face, size, Offset::new(30.25, 102.5), &[id]),
+                Color::rgba(12, 25, 80, 187),
+            ),
+        )
+        .0
+    };
+    let cases = [
+        (1, 1000.),
+        (2, 1000.),
+        (2, 999.),
+        (2, 998.),
+        (2, 997.),
+        (2, 996.),
+        (3, 1000.),
+        (4, 1000.),
+        (5, 1000.),
+    ];
+    let mut expected = Vec::new();
+    for (id, size) in cases {
+        // Recreate the cold reference atlas for this glyph, independent of
+        // packing placement. Reuse the device and pipeline for the probe.
+        fresh.set_glyph_page_budget(0);
+        fresh.set_glyph_page_budget(1);
+        let a = draw_one(&mut fresh, id, size);
+        let b = draw_one(&mut gpu, id, size);
+        assert!(a.as_chunks::<4>().0.iter().any(|p| p[0] < 240));
+        assert!(a == b, "glyph {id} size {size} differs on warm atlas");
+        if id == 3 {
+            eprintln!("fragmented actual atlas bytes after medium={}", usage(&gpu));
+        }
+        expected.push(a);
+    }
+    let before = usage(&gpu);
+    // All old page generations are retired then rerasterized, including an
+    // oversize mask and the first-page glyphs, as the next frame needs them.
+    gpu.set_glyph_page_budget(0);
+    assert_eq!(usage(&gpu), 0);
+    gpu.set_glyph_page_budget(4);
+    for ((id, size), a) in cases.into_iter().zip(expected) {
+        assert!(
+            draw_one(&mut gpu, id, size) == a,
+            "glyph {id} size {size} differs after trim"
+        );
+    }
+    eprintln!(
+        "fragmented actual atlas total bytes={before}, after rewarm={}",
+        usage(&gpu)
+    );
 }
