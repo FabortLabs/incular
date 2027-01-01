@@ -12,7 +12,6 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use std::{
-    borrow::Cow,
     collections::BTreeSet,
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -124,17 +123,17 @@ pub fn ndk_dir(sdk: &Path) -> Option<PathBuf> {
     {
         return Some(PathBuf::from(ndk));
     }
-    newest_version_dir(&sdk.join("ndk"))
+    newest_version_dir(&sdk.join("ndk"), |_| true)
 }
 
 /// The subdirectory with the highest dotted version number. Version
 /// directories sort numerically only segment by segment.
-fn newest_version_dir(parent: &Path) -> Option<PathBuf> {
+pub(crate) fn newest_version_dir(parent: &Path, usable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     std::fs::read_dir(parent)
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.is_dir() && usable(path))
         .max_by_key(|path| {
             path.file_name().and_then(|name| name.to_str()).map(|name| {
                 name.split('.')
@@ -283,7 +282,10 @@ impl Signing {
     /// Reads `signing`'s variables and checks that its keystore, beside
     /// `Incular.toml` in `dir`, and the password exist.
     fn resolve(signing: &AndroidSigning, dir: &Path) -> Result<Self> {
-        let keystore = dir.join(&*expand_variable(&signing.keystore)?);
+        let keystore = dir.join(&*process::expand_variable(
+            &signing.keystore,
+            "android.signing",
+        )?);
         if !keystore.is_file() {
             bail!(
                 "android.signing: there is no keystore {}; make one with `keytool -genkeypair \
@@ -296,19 +298,9 @@ impl Signing {
         }
         Ok(Self {
             keystore,
-            alias: expand_variable(&signing.alias)?.into_owned(),
+            alias: process::expand_variable(&signing.alias, "android.signing")?.into_owned(),
         })
     }
-}
-
-/// `value`, or the environment variable it names as `$NAME`.
-fn expand_variable(value: &str) -> Result<Cow<'_, str>> {
-    let Some(name) = value.strip_prefix('$') else {
-        return Ok(value.into());
-    };
-    std::env::var(name)
-        .map(Cow::Owned)
-        .with_context(|| format!("android.signing: cannot read the environment variable {name}"))
 }
 
 /// Adds the packages of the Kotlin and Java files under `dir`.
@@ -448,7 +440,7 @@ fn cmake_env(command: &mut Command, sdk: &Path, min_sdk: u32) {
         return;
     }
     let exe = std::env::consts::EXE_SUFFIX;
-    let Some(bin) = newest_version_dir(&sdk.join("cmake"))
+    let Some(bin) = newest_version_dir(&sdk.join("cmake"), |_| true)
         .map(|version| version.join("bin"))
         .filter(|bin| bin.join(format!("ninja{exe}")).is_file())
     else {

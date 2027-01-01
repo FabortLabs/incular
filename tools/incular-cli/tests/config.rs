@@ -8,6 +8,7 @@ use incular_cli::{
 const DEFAULTS: Defaults<'static> = Defaults {
     target: "my-app",
     version: "0.3.0",
+    description: None,
     has_mobile_feature: true,
 };
 
