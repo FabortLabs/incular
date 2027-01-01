@@ -33,7 +33,13 @@ async function respond(data, action) {
     // Fails if the user took too long. The page has the response anyway.
     await page.focus().catch(() => {});
   } else {
-    await clients.openWindow(data.open);
+    // The browser may refuse, such as when the user took too long. An open page
+    // that was too busy to answer then takes the response once it can.
+    await clients.openWindow(data.open).catch(async () => {
+      for (const page of await clients.matchAll({ type: "window", includeUncontrolled: true })) {
+        page.postMessage({ incularCollect: data.box });
+      }
+    });
   }
 }
 
@@ -61,6 +67,11 @@ const box = `${root}incular-notifications`;
 const shown = new Map();
 let deliver;
 let worker;
+
+// Runs `work` while no other tab of the app shows or lists notifications.
+// Chrome keeps a notification before it displays it, and forgets one that is not
+// on the screen when any tab or worker asks for the list: a click on it is lost.
+const alone = (work) => (navigator.locks ? navigator.locks.request(box, work) : work());
 
 const workers = () => {
   try {
@@ -135,11 +146,13 @@ async function start() {
       check();
     });
   }
-  for (const old of await registrations()) {
-    if (old.scope !== registration.scope && (await old.getNotifications()).length === 0) {
-      old.unregister();
+  await alone(async () => {
+    for (const old of await registrations()) {
+      if (old.scope !== registration.scope && (await old.getNotifications()).length === 0) {
+        old.unregister();
+      }
     }
-  }
+  });
   return registration;
 }
 
@@ -179,10 +192,6 @@ export async function show(id, title, body, silent, tap, actions) {
   const options = { body, tag: id, ...(silent ? { silent } : { renotify: true }) };
   const registration = await active();
   if (registration) {
-    const others = inWorker ? [] : [...(await registrations()), ...(await tasks())];
-    for (const other of others) {
-      if (other.scope !== registration.scope) await close(other, id);
-    }
     const buttons = [];
     const responses = [];
     for (let index = 0; index < actions.length; index += 3) {
@@ -190,10 +199,16 @@ export async function show(id, title, body, silent, tap, actions) {
       buttons.push({ action, title });
       responses.push([action, response]);
     }
-    await registration.showNotification(title, {
-      ...options,
-      actions: buttons,
-      data: { tap, actions: responses, box, open: address() },
+    await alone(async () => {
+      const others = inWorker ? [] : [...(await registrations()), ...(await tasks())];
+      for (const other of others) {
+        if (other.scope !== registration.scope) await close(other, id);
+      }
+      await registration.showNotification(title, {
+        ...options,
+        actions: buttons,
+        data: { tap, actions: responses, box, open: address() },
+      });
     });
     return;
   }
@@ -224,7 +239,9 @@ export async function cancel(id) {
   for (const [name, notification] of shown) {
     if (id === undefined || name === id) notification.close();
   }
-  // A worker cannot reach the others.
-  const all = inWorker ? [self.registration] : [...(await registrations()), ...(await tasks())];
-  for (const registration of all) await close(registration, id);
+  await alone(async () => {
+    // A worker cannot reach the others.
+    const all = inWorker ? [self.registration] : [...(await registrations()), ...(await tasks())];
+    for (const registration of all) await close(registration, id);
+  });
 }

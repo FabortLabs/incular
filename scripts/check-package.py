@@ -182,15 +182,16 @@ def macos_certificate():
     if keychain.exists():
         run("security", "delete-keychain", keychain)
     run("security", "create-keychain", "-p", PASSWORD, keychain)
+    # It would lock itself after five minutes, while the app is still built.
+    run("security", "set-keychain-settings", keychain)
     run("security", "unlock-keychain", "-p", PASSWORD, keychain)
     run("security", "import", bundle, "-k", keychain, "-P", PASSWORD, "-T", "/usr/bin/codesign")
     run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", PASSWORD,
         keychain, stdout=subprocess.DEVNULL)  # fmt: skip
     others = output("security", "list-keychains", "-d", "user").replace('"', "").split()
     run("security", "list-keychains", "-d", "user", "-s", keychain, *others)
-    run("sudo", "security", "authorizationdb", "write", "com.apple.trust-settings.admin", "allow")
-    run("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign",
-        "-k", "/Library/Keychains/System.keychain", certificate)  # fmt: skip
+    # It stays untrusted: signing does not need trust, and macOS 26 gives it
+    # only to someone who answers a dialog.
     return name
 
 
