@@ -24,11 +24,11 @@ fn async_transport_task_cannot_feed_its_own_tracing_back_into_telemetry() {
             .build()
             .unwrap();
         runtime.block_on(without_trace_capture(async {
-            tracing::info!(name: "transport packet", target: "tests::dependency");
+            tracing::info!(name: "transport packet", target: "tests::dependency", status = 200, "test packet");
             tokio::task::yield_now().await;
-            tracing::info!(name: "transport packet after yield", target: "tests::dependency");
+            tracing::info!(name: "transport packet after yield", target: "tests::dependency", status = 200, "test packet");
         }));
-        tracing::info!(name: "ordinary app event", target: "tests::application");
+        tracing::info!(name: "ordinary app event", target: "tests::application", status = 200, "test packet");
     });
     let entry = receiver.try_recv().unwrap();
     let TargetEvent::Log {
