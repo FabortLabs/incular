@@ -154,7 +154,7 @@ fn run_options_parse() {
 #[test]
 fn options_of_another_platform_are_refused_before_any_build() {
     for (arguments, message) in [
-        (&["run", "--screenshot", "a.png"][..], "--screenshot"),
+        (&["run", "--no-logs"][..], "--no-logs"),
         (&["run", "web", "--no-logs"], "--no-logs"),
         (&["run", "web", "--", "x"], "desktop"),
         (&["run", "web", "--device", "x"], "Android"),
@@ -377,7 +377,7 @@ fn init_creates_an_app_around_the_files_there() {
     );
     assert_eq!(
         std::fs::read_to_string(app.join(".gitignore")).unwrap(),
-        "*.log\n/target\n"
+        "*.log\n/target\n*.key\n"
     );
     assert_eq!(
         std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),

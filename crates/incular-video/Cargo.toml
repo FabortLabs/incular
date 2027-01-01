@@ -60,7 +60,7 @@ js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "CanvasRenderingContext2d", "Document", "Element", "HtmlCanvasElement", "HtmlMediaElement",
-    "HtmlVideoElement", "ImageData", "VideoFrame", "Window",
+    "HtmlVideoElement", "ImageData", "VideoFrame", "VideoFrameInit", "Window",
 ] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

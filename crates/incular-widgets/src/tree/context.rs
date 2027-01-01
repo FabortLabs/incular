@@ -57,6 +57,8 @@ struct RuntimeLocales(Vec<Locale>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RuntimeReducedMotion(bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RuntimeDisableAnimations(bool);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RuntimeHighContrast(bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RuntimeInputCapabilities(InputCapabilities);
@@ -311,7 +313,8 @@ pub(super) fn publish_host_media_query(
         MediaQueryDevicePixelRatio => |d: &RuntimeEnvironment| d.scale_factor,
         MediaQueryTextScale => |d: &RuntimeEnvironment| incular_text::TextScaler::system(d.text_scale),
         MediaQueryPlatformBrightness => |d: &RuntimeEnvironment| d.brightness,
-        MediaQueryDisableAnimations => |d: &RuntimeEnvironment| d.reduced_motion,
+        MediaQueryDisableAnimations => |d: &RuntimeEnvironment| d.animations_disabled(),
+        MediaQueryReduceMotion => |d: &RuntimeEnvironment| d.reduced_motion,
         MediaQueryNavigationMode => |d: &RuntimeEnvironment| d.navigation_mode,
         MediaQueryPadding => |d: &RuntimeEnvironment| d.safe_insets,
         MediaQueryViewPadding => |d: &RuntimeEnvironment| d.view_padding,
@@ -455,6 +458,32 @@ impl WidgetTree {
         let scope = context.read_shared::<(Locale, Rc<dyn LocalizationCatalog>)>()?;
         LocaleResolver::resolve_message(std::slice::from_ref(&scope.0), scope.1.as_ref(), key)
             .map(|message| message.value.to_owned())
+    }
+
+    /// The application's translation of a text menu button at a mounted
+    /// element: from the nearest [`Localizations`](crate::Localizations)
+    /// catalog, else from [`WidgetsLocalizations`](crate::WidgetsLocalizations).
+    /// It introduces no retained build dependency.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn context_menu_label_at(
+        &self,
+        id: ElementId,
+        button: crate::ContextMenuButtonType,
+    ) -> Option<String> {
+        let keys = button.message_keys()?;
+        keys.into_iter()
+            .find_map(|key| self.localized_text_at(id, key))
+            .or_else(|| {
+                let widgets = self
+                    .elements
+                    .get(id.0)?
+                    .build_context
+                    .read_shared::<crate::WidgetsLocalizations>()?;
+                keys.into_iter()
+                    .find_map(|key| widgets.message(key))
+                    .map(str::to_owned)
+            })
     }
 }
 
@@ -1470,12 +1499,16 @@ impl<'a> BuildContext<'a> {
             .and_then(|value| value.0)
     }
 
-    /// Reads the scoped disable-animations preference, with the runtime's
-    /// reduced-motion setting as the fallback outside any MediaQuery.
+    /// Reads the scoped disable-animations preference, or the window's own
+    /// outside any MediaQuery. Reduced motion alone does not disable
+    /// animations on a platform that tells the two apart, such as iOS.
     #[must_use]
     pub fn disable_animations(&self) -> bool {
-        self.media_query_disable_animations()
-            .unwrap_or_else(|| self.reduced_motion())
+        self.media_query_disable_animations().unwrap_or_else(|| {
+            self.inner
+                .depend::<RuntimeDisableAnimations>()
+                .is_some_and(|value| value.0)
+        })
     }
 
     pub(crate) fn host_view_environment(&self) -> RuntimeEnvironment {
@@ -1627,9 +1660,9 @@ pub(super) fn install_runtime_environment(
     context: &DependencyContext,
     environment: &RuntimeEnvironment,
 ) {
-    // Flutter reads `disableAnimations` from the platform's accessibility
-    // features; here it follows the window's reduced-motion preference.
-    incular_animation::set_disable_animations(environment.reduced_motion);
+    // Flutter's controllers read `disableAnimations` from the platform's
+    // accessibility features, never `reduceMotion`.
+    incular_animation::set_disable_animations(environment.animations_disabled());
     context.set_erased(
         TypeId::of::<RuntimeEnvironmentSnapshot>(),
         Rc::new(RuntimeEnvironmentSnapshot(environment.clone())),
@@ -1669,6 +1702,10 @@ pub(super) fn install_runtime_environment(
     context.set_erased(
         TypeId::of::<RuntimeReducedMotion>(),
         Rc::new(RuntimeReducedMotion(environment.reduced_motion)),
+    );
+    context.set_erased(
+        TypeId::of::<RuntimeDisableAnimations>(),
+        Rc::new(RuntimeDisableAnimations(environment.animations_disabled())),
     );
     context.set_erased(
         TypeId::of::<RuntimeHighContrast>(),
@@ -1795,8 +1832,13 @@ pub(super) fn update_runtime_environment(
     replace_if_changed!(view_insets, RuntimeViewInsets);
     replace_if_changed!(locales, RuntimeLocales);
     replace_if_changed!(reduced_motion, RuntimeReducedMotion);
-    if previous.reduced_motion != next.reduced_motion {
-        incular_animation::set_disable_animations(next.reduced_motion);
+    let animations_disabled = next.animations_disabled();
+    if previous.animations_disabled() != animations_disabled {
+        incular_animation::set_disable_animations(animations_disabled);
+        context.set_erased(
+            TypeId::of::<RuntimeDisableAnimations>(),
+            Rc::new(RuntimeDisableAnimations(animations_disabled)),
+        );
     }
     replace_if_changed!(high_contrast, RuntimeHighContrast);
     replace_if_changed!(input, RuntimeInputCapabilities);

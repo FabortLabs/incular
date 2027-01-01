@@ -1,0 +1,171 @@
+---
+title: Microphone and generated sound
+description: Record from the microphone, and play sound that the app makes as it plays, on every platform.
+icon: Mic
+---
+
+`incular::audio` hears and makes sound sample by sample. Turn on the `audio`
+feature of `incular`. To play a file or a stream, use
+[`AudioPlayer`](/docs/api/content/audio).
+
+| Call | Answer |
+| --- | --- |
+| `microphone()`, `microphone_with(options)` | The microphone, turned on |
+| `microphones()` | The microphones there are; never shows a prompt |
+| `play(fill)`, `play_with(options, fill)` | Plays what a closure makes |
+| `capabilities()` | What the platform can do, at once |
+
+```rust
+use incular::audio;
+use incular::device::DeviceError;
+use incular::prelude::*;
+use incular::reactive::{Action, ActionError, ActionState};
+use std::time::Duration;
+
+/// Records five seconds and plays them back.
+async fn echo() -> Result<(), DeviceError> {
+    let recording = audio::microphone().await?.record();
+    incular::runtime::sleep(Duration::from_secs(5)).await;
+    let recorded = recording.finish();
+    audio::play(recorded.source()).await?.finished().await
+}
+
+fn main() {
+    let action = Action::new(|()| echo());
+    let app = Application::new(move |_context| {
+        let label = match action.state() {
+            ActionState::Loading => "Say something, then listen".to_string(),
+            ActionState::Error(ActionError::Operation(error)) => error.to_string(),
+            ActionState::Error(ActionError::Runtime(_)) => "Echo stopped".to_string(),
+            ActionState::Idle | ActionState::Ready(()) => "Echo".to_string(),
+        };
+        let start = action.clone();
+        // Fails only when the window is closing.
+        let button = GestureDetector::new(Text::new(label)).on_tap(move || _ = start.dispatch(()));
+        Directionality::new(TextDirection::Ltr, button).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+- `microphone` asks the user for permission if that is still needed. A refusal
+  is `DeviceError::PermissionDenied`, and
+  [`permissions::open_settings`](/docs/api/platform/permissions) is the way out.
+- Handles can be cloned. Dropping the last one turns the microphone off or stops
+  the sound: there is nothing to dispose of.
+- Samples are `f32` from -1 to 1, 48,000 a second. Another rate is an option,
+  and the system converts what its hardware has.
+
+## Listening
+
+| `Microphone` | |
+| --- | --- |
+| `samples()` | What it hears from now on, in pieces of 20 ms. Ten seconds wait for a slow reader |
+| `record()` | A `Recording` that keeps all in memory until `finish()`: 11 MB a minute |
+| `level()` | How loud it is now, for a meter |
+| `stopped()` | Answers when it stops by itself, such as when its plug is pulled |
+| `info()`, `sample_rate()`, `channels()` | What it is |
+
+`MicrophoneOptions` has `microphone(id)`, `sample_rate(rate)` and `stereo()`.
+Speech recognition often wants 16,000:
+
+```rust
+use incular::audio::{self, MicrophoneOptions};
+use incular::device::DeviceError;
+
+pub async fn transcribe(mut send: impl FnMut(Vec<i16>)) -> Result<(), DeviceError> {
+    let options = MicrophoneOptions::new().sample_rate(16_000);
+    let microphone = audio::microphone_with(options).await?;
+    let mut pieces = microphone.samples();
+    while let Some(piece) = pieces.try_next().await? {
+        send(piece.to_i16());
+    }
+    Ok(())
+}
+```
+
+## Making sound
+
+The closure fills one stretch after the other, a little ahead of what is heard.
+
+```rust
+use incular::audio::{self, Playback};
+use incular::device::DeviceFuture;
+use std::f32::consts::TAU;
+
+/// A second of the note A.
+pub fn beep() -> DeviceFuture<Playback> {
+    let mut frame_number = 0;
+    audio::play(move |sound| {
+        let rate = sound.sample_rate();
+        for index in 0..sound.frame_count() {
+            if frame_number == rate {
+                return sound.end(index);
+            }
+            let time = frame_number as f32 / rate as f32;
+            sound.frame(index).fill((time * 440.0 * TAU).sin() * 0.2);
+            frame_number += 1;
+        }
+    })
+}
+```
+
+It runs on a thread for sound, so it should only compute. Share what the user
+changes, such as a pitch, through an atomic. `Playback` has `pause()`,
+`resume()`, `set_volume(volume)`, `position()` and `finished()`.
+
+`PlayOptions` has `mono()`, `sample_rate(rate)` and `latency(time)`: 60 ms by
+default, less for an instrument, more for a source that is slow at times.
+
+## Declaring it
+
+```toml
+[permissions]
+microphone = "Record voice notes."
+```
+
+[Declared in `Incular.toml`](/docs/api/platform/declarations), it reaches
+Android's manifest and Apple's `Info.plist`. Playing needs no permission.
+
+## What differs
+
+- **Browsers** want HTTPS or `localhost`. They play and record only after the
+  first click or key press on the page, and answer `NeedsUserGesture` before.
+  Safari wants `play` called while the app handles a click, every time. The closure runs
+  on the page's thread there, so the latency is at least 100 ms.
+- **Phones** silence the microphone when the user leaves the app, unless it
+  declares that it records in the background.
+- **Linux** needs PulseAudio or PipeWire, as desktops have.
+- **iPhones** ignore the silent switch while a microphone is open, and Bluetooth
+  headphones play in the quality of a telephone meanwhile.
+- **A microphone that is unplugged** ends with `Unavailable` if the app chose it
+  by its id. Without one, Linux, Android and iOS go on with the next microphone.
+- **Android** leaves Bluetooth headsets out of `microphones()`.
+
+## Testing
+
+`TestAudio` is the only device there is until it is dropped. Time passes for the
+app's sound only while the test listens.
+
+```rust
+use incular::audio::{self, AudioSamples, Playback, TestAudio};
+use incular::device::DeviceFuture;
+use std::time::Duration;
+
+pub fn replay(recorded: &AudioSamples) -> DeviceFuture<Playback> {
+    audio::play(recorded.source())
+}
+
+#[tokio::test]
+async fn a_recording_plays_back() {
+    let test = TestAudio::new();
+    let recording = audio::microphone().await.unwrap().record();
+    test.say(&[0.5; 4_800]);
+    let _playback = replay(&recording.finish()).await.unwrap();
+    assert!(!test.is_listening());
+    let heard = test.hear(Duration::from_millis(200));
+    assert_eq!(heard.samples()[0], 0.5);
+    assert_eq!(heard.samples()[9_600], 0.0);
+}
+```

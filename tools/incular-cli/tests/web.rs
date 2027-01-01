@@ -2,9 +2,10 @@
 
 use incular_cli::web::{
     self, Purpose, bindgen, browser, log_line,
-    page::{self, Page},
+    page::{self, Page, SiteFiles},
     server::{Options, Report, Server, Site, site_file},
     watch::{self, Inputs, Watch},
+    write_files,
 };
 use std::{
     fs,
@@ -19,6 +20,7 @@ const PAGE: Page<'static> = Page {
     base: None,
     icon: None,
     script: "app-1a2b",
+    files: None,
 };
 
 #[test]
@@ -29,6 +31,7 @@ fn the_default_page_loads_the_script_from_any_folder() {
     assert!(html.contains("href=\"./app-1a2b_bg.wasm\""));
     assert!(!html.contains("<base"));
     assert!(!html.contains("rel=\"icon\""));
+    assert!(!html.contains("incular-assets"));
     assert!(!html.contains("{{"), "{html}");
 }
 
@@ -51,6 +54,75 @@ fn a_page_of_the_app_needs_the_placeholder_once() {
         let error = PAGE.render(template).unwrap_err().to_string();
         assert!(error.contains("{{app}}"), "{error}");
     }
+}
+
+#[test]
+fn a_page_names_the_apps_files_and_loads_the_first_ones() {
+    let files = SiteFiles {
+        directory: "incular_assets-0a".to_owned(),
+        preload: vec!["assets/{{name}} 100%#1.ttf".to_owned()],
+    };
+    let page = Page {
+        files: Some(&files),
+        ..PAGE
+    };
+    let html = page.render(page::DEFAULT).unwrap();
+    assert!(html.contains("<meta name=\"incular-assets\" content=\"./incular_assets-0a/\">"));
+    let link = "<link rel=\"preload\" \
+                href=\"./incular_assets-0a/assets/{{name}} 100%25%231.ttf\" as=\"fetch\" crossorigin>";
+    assert!(html.contains(link), "{html}");
+}
+
+/// The files of an app with `config` in its `Incular.toml`.
+fn app_files(app: &Path, config: &str) -> incular_assets::AppFiles {
+    fs::write(app.join("Incular.toml"), config).unwrap();
+    incular_assets::AppFiles::read(app).unwrap().unwrap()
+}
+
+#[test]
+fn a_site_has_the_files_under_a_name_of_their_own() {
+    let app = tempfile::tempdir().unwrap();
+    let assets = app.path().join("assets");
+    fs::create_dir_all(assets.join("fonts")).unwrap();
+    for (name, text) in [("a.json", "1"), ("b.png", "2"), ("fonts/c.ttf", "OTTO")] {
+        fs::write(assets.join(name), text).unwrap();
+    }
+    let config = "[assets]\npreload = [\"assets/a.json\"]\n[fonts]\nC = \"assets/fonts/c.ttf\"\n";
+    let site = || {
+        let site = tempfile::tempdir().unwrap();
+        let written = write_files(&app_files(app.path(), config), site.path()).unwrap();
+        (site, written.unwrap())
+    };
+    let (first, files) = site();
+    let directory = first.path().join(&files.directory);
+    assert_eq!(fs::read(directory.join("assets/b.png")).unwrap(), b"2");
+    // What the app asks for before it starts, and nothing else.
+    assert_eq!(
+        files.preload,
+        [
+            "IncularAssets.json",
+            "AssetManifest.bin.json",
+            "assets/a.json",
+            "assets/fonts/c.ttf"
+        ]
+    );
+    for key in &files.preload {
+        assert!(directory.join(key).is_file(), "{key}");
+    }
+    assert_eq!(fs::read_dir(first.path()).unwrap().count(), 1);
+
+    assert_eq!(site().1.directory, files.directory);
+    fs::write(assets.join("b.png"), "4").unwrap();
+    assert_ne!(site().1.directory, files.directory);
+}
+
+#[test]
+fn a_site_of_an_app_without_files_has_no_directory_for_them() {
+    let app = tempfile::tempdir().unwrap();
+    let site = tempfile::tempdir().unwrap();
+    let written = write_files(&app_files(app.path(), ""), site.path()).unwrap();
+    assert!(written.is_none());
+    assert_eq!(fs::read_dir(site.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -343,7 +415,7 @@ fn app() -> (tempfile::TempDir, Inputs) {
         files: [dir.path().join("src/main.rs")].into(),
         sources: [dir.path().join("src")].into(),
         crates: [dir.path().to_path_buf()].into(),
-        overlay: dir.path().join("platform/web"),
+        whole: [dir.path().join("platform/web"), dir.path().join("assets")].into(),
         ignored: dir.path().join("target"),
     };
     (dir, inputs)
@@ -402,9 +474,14 @@ fn a_file_that_a_build_lacked_may_appear_anywhere_in_the_app() {
         fs::write(file, "changed").unwrap();
         assert!(!watch.changed(), "{unrelated}");
     }
-    // `include_bytes!("../assets/icon.png")`, and the picture comes while the
+    // One that ships with the app, in a directory that was not there.
+    fs::create_dir_all(dir.path().join("assets/icons")).unwrap();
+    assert!(!watch.changed());
+    fs::write(dir.path().join("assets/icons/a.png"), "new").unwrap();
+    assert!(watch.changed());
+    // `include_bytes!("../art/icon.png")`, and the picture comes while the
     // build is failing for the want of it.
-    let icon = dir.path().join("assets/icon.png");
+    let icon = dir.path().join("art/icon.png");
     fs::create_dir(icon.parent().unwrap()).unwrap();
     fs::write(&icon, "half").unwrap();
     watch.set(inputs.clone(), true);

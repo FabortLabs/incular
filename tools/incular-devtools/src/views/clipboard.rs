@@ -56,7 +56,7 @@ impl Clipboard {
     }
 
     /// Starts the UI-thread writer; call once from the root build.
-    pub(crate) fn start(&self, cx: &BuildContext) {
+    pub(crate) fn start(&self, cx: &AppContext) {
         let scope = cx.task_scope();
         let receiver = Arc::clone(&self.receiver);
         let next = Arc::clone(&self.receiver);
