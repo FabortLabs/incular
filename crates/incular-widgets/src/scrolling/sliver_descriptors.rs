@@ -1,4 +1,5 @@
 use super::layout::{SliverSafePadding, fill_viewport_extent};
+use super::masonry::{Masonry, MasonryRenderSliver};
 use super::*;
 use incular_config::AxisDirection;
 use incular_core::finite_non_negative;
@@ -417,6 +418,7 @@ pub struct SliverGrid {
 #[derive(Clone)]
 enum GridLayoutPolicy {
     Regular(SliverGridDelegate),
+    Masonry(SliverGridDelegate, Masonry),
     Custom(SliverGridLayoutFactory),
 }
 
@@ -477,6 +479,31 @@ impl SliverGrid {
             builder,
             find_child_index,
         }
+    }
+
+    /// Places tiles of different heights in columns. See
+    /// [`GridView::masonry`]. A [`custom_layout`](Self::custom_layout) places
+    /// its own tiles and ignores this.
+    #[must_use]
+    pub fn masonry(self) -> Self {
+        self.with_masonry(Masonry::default())
+    }
+
+    /// A masonry grid whose tile heights are known before they are built.
+    /// See [`GridView::masonry_extents`].
+    #[must_use]
+    pub fn masonry_extents(self, extent: impl Fn(usize, f32) -> f32 + 'static) -> Self {
+        self.with_masonry(Masonry::with_extents(extent))
+    }
+
+    fn with_masonry(mut self, masonry: Masonry) -> Self {
+        self.layout = match self.layout {
+            GridLayoutPolicy::Regular(delegate) | GridLayoutPolicy::Masonry(delegate, _) => {
+                GridLayoutPolicy::Masonry(delegate, masonry)
+            }
+            custom => custom,
+        };
+        self
     }
 
     /// Resolves the current slot of an existing keyed child on rebuild.
@@ -557,6 +584,14 @@ impl Sliver for SliverGrid {
                 grid.find_child_index = find_child_index;
                 Box::new(grid)
             }
+            GridLayoutPolicy::Masonry(delegate, masonry) => Box::new(MasonryRenderSliver::new(
+                self.item_count,
+                self.unbounded,
+                delegate.clone(),
+                masonry.clone(),
+                self.builder.clone(),
+                find_child_index,
+            )),
             GridLayoutPolicy::Custom(layout) => Box::new(super::layout::CustomGridRenderSliver {
                 item_count: self.item_count,
                 open_end_lower_bound: self.unbounded.then_some(0),

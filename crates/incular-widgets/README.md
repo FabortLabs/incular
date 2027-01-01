@@ -436,6 +436,12 @@ lazy vocabulary for large indexed data. Their retained `SliverViewport`
 implementation builds only the visible range plus a bounded cache and never
 expands `0..item_count` into Widget values.
 
+A masonry grid (`.masonry()` on `GridView` and `SliverGrid`) keeps the place of
+every tile between the first and the last one it has seen, 16 bytes each. A
+jump far away starts a new run of places there, which grows upwards as well as
+downwards. When it reaches the first tile, the grid is placed once more from
+its real heights.
+
 The fixed path computes content extent as checked/saturating
 `item_count * item_extent`, then derives an exclusive range with direct
 division: `floor((offset-cache)/extent)..ceil((offset+viewport+cache)/extent)`.

@@ -2878,6 +2878,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-masonry-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-material"
 version = "0.1.6"
 dependencies = [
