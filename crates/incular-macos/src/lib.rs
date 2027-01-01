@@ -170,15 +170,15 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         let native = appkit_window(window)?;
         let view = native.contentView()?;
         let point = native.mouseLocationOutsideOfEventStream();
+        // Winit's view is flipped, so this counts from the top already.
         let local = view.convertPoint_fromView(point, None);
-        let bounds = view.bounds();
         let scale = window.scale_factor();
         if !scale.is_finite() || scale <= 0.0 {
             return None;
         }
         Some(winit::dpi::PhysicalPosition::new(
             local.x * scale,
-            (bounds.size.height - local.y) * scale,
+            local.y * scale,
         ))
     }
 
