@@ -1382,6 +1382,7 @@ impl DevToolsState {
                 InputEvent::Pointer { phase, position } => (Some((0, 0)), None, *phase, *position),
                 InputEvent::Scroll { .. }
                 | InputEvent::ScrollAt { .. }
+                | InputEvent::PointerScroll(_)
                 | InputEvent::TrackpadGesture(_)
                 | InputEvent::PointerPanZoom(_) => {
                     consumed |= self.is_selecting(window);

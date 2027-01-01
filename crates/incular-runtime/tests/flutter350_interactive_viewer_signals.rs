@@ -1117,3 +1117,66 @@ fn cloned_immutable_viewer_descriptors_own_independent_transforms() {
     wheel(&mut scene, 300., 100.);
     near(scale_of(transform(&scene, right())), 1.5163267);
 }
+
+#[test]
+fn shared_pointer_scroll_routes_pan_scale_and_wheel_exactly_once() {
+    use incular_core::{InputEvent, PointerScrollEvent};
+
+    let controller = TransformationController::new();
+    let records = Rc::new(RefCell::new(Vec::new()));
+    let observed = records.clone();
+    let child = Listener::new(viewer(&controller)).on_pointer_signal(move |event| {
+        observed.borrow_mut().push(event);
+    });
+    let mut scene = Scene::new(controller, child);
+    let send = |scene: &mut Scene, sample| {
+        let _ = scene
+            .runtime
+            .handle_input(InputEvent::PointerScroll(sample));
+        scene.frame();
+    };
+    send(
+        &mut scene,
+        PointerScrollEvent::new(CENTER, Offset::new(0., -200.), Device::Mouse),
+    );
+    assert_eq!(scene.state(), (2.5, Offset::new(-150., -150.)));
+    // Browser-delivered inertia is ordinary additional discrete scroll.
+    // There is no synthetic gesture/inertia for either the first or later sample.
+    for delta in [
+        Offset::new(13.25, -6.5),
+        Offset::new(4.5, 2.25),
+        Offset::new(0.75, -0.25),
+    ] {
+        send(
+            &mut scene,
+            PointerScrollEvent::new(CENTER, delta, Device::Trackpad),
+        );
+    }
+    near(scene.state().0, 2.5);
+    near(scene.state().1.x, -168.5);
+    near(scene.state().1.y, -145.5);
+    let before = scene.state();
+    let mut pinch = PointerScrollEvent::new(CENTER, Offset::new(99., -40.), Device::Trackpad);
+    pinch.scale = Some(0.8);
+    pinch.device = 9;
+    send(&mut scene, pinch);
+    near(scene.state().0, before.0 * 0.8);
+    let after_pinch = scene.state();
+    for _ in 0..10 {
+        scene.frame();
+    }
+    assert_eq!(scene.state(), after_pinch, "no extra synthesized inertia");
+    let trace = records.borrow();
+    assert_eq!(trace.len(), 5);
+    assert_eq!(trace[1].kind, Device::Trackpad);
+    assert_eq!(trace[1].scroll_delta, Offset::new(13.25, -6.5));
+    assert_eq!(trace[4].device, 9);
+    assert_eq!(trace[4].scale_signal, Some(0.8));
+    assert_eq!(trace[4].scroll_delta, Offset::ZERO);
+    drop(trace);
+    let settled = scene.state();
+    pinch.scale = Some(f32::NAN);
+    send(&mut scene, pinch);
+    assert_eq!(scene.state(), settled);
+    assert_eq!(records.borrow().len(), 5);
+}

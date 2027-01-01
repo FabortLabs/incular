@@ -189,6 +189,7 @@ pub mod motion {
 
 /// Common application-facing types for the initial native UI slice.
 pub mod prelude {
+    pub use incular_core::PointerScrollEvent;
     // Motion: the extension traits and the functions every app reaches for.
     pub use incular_animation::{
         AnimationController, AnimationStatus, BoundedFrictionSimulation, ClampedSimulation, Curve,
