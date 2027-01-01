@@ -3,6 +3,7 @@
   "icon": "Paintbrush",
   "pages": [
     "canvas",
+    "picture-capture",
     "paint",
     "path",
     "brush",

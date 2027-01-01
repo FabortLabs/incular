@@ -107,6 +107,14 @@ impl SystemEnvironmentProvider for MemorySystemEnvironmentProvider {
     }
 }
 
+/// A text size factor from the system as a text scale. `None` for a value
+/// that cannot be one, which leaves the default scale.
+#[must_use]
+pub fn system_text_scale(factor: f64) -> Option<f32> {
+    let scale = factor as f32;
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
 /// Parses OS-provided BCP-47 locale strings through ICU4X, preserving order
 /// while dropping malformed and duplicate canonical locales.
 #[must_use]

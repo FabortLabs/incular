@@ -35,8 +35,15 @@ fn artistic(mode: u32, s: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
   else if (mode == 13u) { out = select(2. * s * d, 1. - 2. * (1. - s) * (1. - d), d > vec3<f32>(.5)); }
   else if (mode == 14u) { out = min(s, d); }
   else if (mode == 15u) { out = max(s, d); }
-  else if (mode == 16u) { out = select(min(d / max(1. - s, vec3<f32>(.000001)), vec3<f32>(1.)), vec3<f32>(1.), s >= vec3<f32>(1.)); }
-  else if (mode == 17u) { out = select(max(1. - (1. - d) / max(s, vec3<f32>(.000001)), vec3<f32>(0.)), vec3<f32>(0.), s <= vec3<f32>(0.)); }
+  // Dodge keeps a black destination and burn a white one for any source.
+  else if (mode == 16u) {
+    out = select(min(d / max(1. - s, vec3<f32>(.000001)), vec3<f32>(1.)), vec3<f32>(1.), s >= vec3<f32>(1.));
+    out = select(out, vec3<f32>(0.), d <= vec3<f32>(0.));
+  }
+  else if (mode == 17u) {
+    out = select(max(1. - (1. - d) / max(s, vec3<f32>(.000001)), vec3<f32>(0.)), vec3<f32>(0.), s <= vec3<f32>(0.));
+    out = select(out, vec3<f32>(1.), d >= vec3<f32>(1.));
+  }
   else if (mode == 18u) { out = select(2. * s * d, 1. - 2. * (1. - s) * (1. - d), s > vec3<f32>(.5)); }
   else if (mode == 19u) {
     let low = d - (1. - 2. * s) * d * (1. - d);

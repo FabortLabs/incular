@@ -52,7 +52,9 @@ fn answer(permission: Permission, reply: Reply, ask: bool) {
         return;
     }
     // iOS asks at the first use itself, and macOS never.
-    if matches!(permission, Permission::Biometrics | Permission::Clipboard) {
+    if matches!(permission, Permission::Biometrics | Permission::Clipboard)
+        || (cfg!(target_os = "ios") && permission == Permission::Motion)
+    {
         reply.send(Ok(PermissionStatus::NotRequired));
         return;
     }

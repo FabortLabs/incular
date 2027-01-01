@@ -7,7 +7,7 @@ use incular_core::{
 };
 use incular_runtime::{Runtime, TextShortcutPlatform};
 use incular_text::{TextEditingController, TextSelection};
-use incular_widgets::{EditableText, TextDirection};
+use incular_widgets::{Column, Directionality, EditableText, TextDirection, Widget};
 use std::time::{Duration, Instant};
 
 struct Editor {
@@ -682,4 +682,43 @@ fn a_pending_plain_edit_before_composition_is_not_lost_on_non_android_targets() 
             ],
         );
     }
+}
+
+/// Editors without focus group their edits too. A frame is due for the
+/// group that closes first, and for none once all are closed.
+#[test]
+fn groups_of_several_editors_close_in_the_order_they_opened() {
+    let fields: Vec<_> = (0..3)
+        .map(|_| TextEditingController::with_text("abc"))
+        .collect();
+    let editors: Vec<_> = fields
+        .iter()
+        .map(|field| EditableText::new(field.clone()).size(Size::new(180., 20.)))
+        .map(Widget::from)
+        .collect();
+    let page = |editors| Directionality::new(TextDirection::Ltr, Column::new(editors)).into();
+    let mut runtime = Runtime::new(page(editors)).unwrap();
+    let start = Instant::now() + Duration::from_secs(1);
+    let at = |millis| start + Duration::from_millis(millis);
+    let frame = |runtime: &mut Runtime, millis| {
+        let constraints = Constraints::tight(Size::new(180., 90.));
+        runtime.run_frame_at(constraints, at(millis)).unwrap();
+        runtime.next_frame_deadline()
+    };
+    assert_eq!(frame(&mut runtime, 0), None);
+    fields[2].insert("d");
+    assert_eq!(frame(&mut runtime, 100), Some(at(500)));
+    fields[0].insert("d");
+    fields[2].insert("e");
+    assert_eq!(frame(&mut runtime, 200), Some(at(500)));
+    assert_eq!(frame(&mut runtime, 500), Some(at(600)));
+    fields[1].insert("d");
+    assert_eq!(frame(&mut runtime, 650), Some(at(1_000)));
+    // One frame after all of them closes each.
+    assert_eq!(frame(&mut runtime, 5_000), None);
+    fields[1].insert("e");
+    assert_eq!(frame(&mut runtime, 5_010), Some(at(5_500)));
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, page(Vec::new())).unwrap();
+    assert_eq!(frame(&mut runtime, 5_020), None);
 }

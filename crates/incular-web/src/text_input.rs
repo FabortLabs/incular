@@ -11,7 +11,8 @@
 //!   and commit events.
 //! - On-screen keyboards, which often report every key as "Unidentified"
 //!   (key code 229), deliver text through `input` events, which become
-//!   commits; deletions and line breaks become Backspace, Delete and Enter.
+//!   commits; deletions and line breaks become Backspace, Delete and Enter,
+//!   with the modifiers that delete a word or a line where the edit does.
 //!
 //! The element keeps one placeholder character so a Backspace on an
 //! otherwise empty field still produces an `input` event to translate.
@@ -25,6 +26,7 @@ use incular_platform::{
     PlatformEvent, TextCapitalization, TextInputClientId, TextInputCommand, TextInputState,
     TextInputType,
 };
+use incular_runtime::TextShortcutPlatform;
 use wasm_bindgen::{JsCast, closure::Closure};
 use winit::{platform::web::WindowExtWebSys as _, window::WindowId};
 
@@ -658,20 +660,28 @@ fn listen(element: &web_sys::HtmlTextAreaElement) -> Vec<EditorListener> {
             if composing || event.is_composing() {
                 return;
             }
+            let platform = TextShortcutPlatform::current();
+            let word = platform.delete_word_modifiers();
+            let line = platform.delete_line_modifiers();
+            let backspace =
+                |modifiers| press(&client, NamedKey::Backspace, Code::Backspace, modifiers);
+            let delete = |modifiers| press(&client, NamedKey::Delete, Code::Delete, modifiers);
             match event.input_type().as_str() {
+                // The element never holds a word that the browser could correct,
+                // so a replacement is new text like the others.
                 "insertText" | "insertReplacementText" | "insertFromPaste" => {
                     if let Some(text) = event.data().filter(|text| !text.is_empty()) {
                         push(&client, InputEvent::Ime(ImeEvent::Commit(text)));
                     }
                 }
-                "deleteContentBackward" | "deleteWordBackward" => {
-                    press(&client, NamedKey::Backspace, Code::Backspace);
-                }
-                "deleteContentForward" | "deleteWordForward" => {
-                    press(&client, NamedKey::Delete, Code::Delete);
-                }
+                "deleteContentBackward" => backspace(Modifiers::empty()),
+                "deleteWordBackward" => backspace(word),
+                "deleteSoftLineBackward" | "deleteHardLineBackward" => backspace(line),
+                "deleteContentForward" => delete(Modifiers::empty()),
+                "deleteWordForward" => delete(word),
+                "deleteSoftLineForward" | "deleteHardLineForward" => delete(line),
                 "insertLineBreak" | "insertParagraph" => {
-                    press(&client, NamedKey::Enter, Code::Enter)
+                    press(&client, NamedKey::Enter, Code::Enter, Modifiers::empty());
                 }
                 _ => {}
             }
@@ -749,7 +759,7 @@ pub(crate) fn dispatch_key_copy(
 /// A key press synthesized for an on-screen keyboard edit. It is queued
 /// behind the commits before it rather than handed to Winit, which would
 /// deliver it first.
-fn press(client: &Client, key: NamedKey, code: Code) {
+fn press(client: &Client, key: NamedKey, code: Code, modifiers: Modifiers) {
     for state in [KeyState::Down, KeyState::Up] {
         push(
             client,
@@ -758,7 +768,7 @@ fn press(client: &Client, key: NamedKey, code: Code) {
                 key: KeyboardKey::Named(key),
                 code,
                 location: Location::Standard,
-                modifiers: Modifiers::empty(),
+                modifiers,
                 repeat: false,
                 is_composing: false,
             }),

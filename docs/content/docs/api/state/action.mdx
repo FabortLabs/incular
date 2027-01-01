@@ -13,7 +13,6 @@ the active task.
 
 ```rust
 use incular::prelude::*;
-use incular::reactive::{Action, ActionState};
 
 fn main() {
     let request = Action::<u32, String, ()>::new(|value| async move {

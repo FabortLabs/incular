@@ -1,0 +1,25 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "App icon"
+id = "dev.incular.examples.app_icon"
+
+[links]
+schemes = ["incular-icon"]
+
+# A long press on the icon shows these, or a right click in the taskbar.
+[[shortcuts]]
+title = "New note"
+link = "incular-icon://new"
+
+[[shortcuts]]
+title = "Search"
+link = "incular-icon://search"
+
+[permissions]
+# iOS shows a number on the icon only with it.
+notifications = {}
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]

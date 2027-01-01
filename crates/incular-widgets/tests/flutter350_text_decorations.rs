@@ -176,3 +176,62 @@ fn dashes_start_over_where_the_text_changes_direction() {
         .count();
     assert_eq!(breaks, 1, "{steps:?}");
 }
+
+/// Every decoration bar of a line of `words`, those with an odd index
+/// underlined unless `only` names a single one of them.
+fn word_bars(words: &[String], only: Option<usize>) -> Vec<[f32; 4]> {
+    let plain = TextStyle::default().font_size(14.);
+    let link = plain
+        .clone()
+        .decoration(TextDecoration::UNDERLINE)
+        .decoration_color(BLUE);
+    let content = TextSpan::empty().children(words.iter().enumerate().map(|(index, word)| {
+        let decorated = index % 2 == 1 && only.is_none_or(|only| only == index);
+        // The same sizes either way, so the glyph runs are the same.
+        let style = if decorated { &link } else { &plain };
+        let size = if index % 5 == 0 { 18. } else { 14. };
+        TextSpan::new(word.clone()).style(style.clone().font_size(size))
+    }));
+    let mut tree = WidgetTree::new();
+    let text = Text::rich(content)
+        .soft_wrap(false)
+        .text_direction(TextDirection::Ltr);
+    tree.mount(text.into()).unwrap();
+    tree.layout(Constraints::loose(Size::new(100_000., 100.)))
+        .unwrap();
+    tree.try_paint()
+        .unwrap()
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|cmd| match cmd {
+            PaintCommand::Rect { rect, color } if *color == BLUE => Some([
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+            ]),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_line_of_many_decorations_paints_each_as_if_it_were_alone() {
+    let samples = [
+        ["alpha ", "beta", " ", "gamma ", "delta"],
+        ["אלף ", "בית", " ", "גימל ", "דלת"],
+        ["left ", "ימין", " ", "right ", "e\u{301}te\u{301}"],
+        ["a", "\u{200d}", "x\u{200c}y", " ", "ffi"],
+    ];
+    for sample in samples {
+        let words: Vec<String> = sample.iter().cycle().take(60).map(|&w| w.into()).collect();
+        let all = word_bars(&words, None);
+        let one_by_one: Vec<_> = (1..words.len())
+            .step_by(2)
+            .flat_map(|index| word_bars(&words, Some(index)))
+            .collect();
+        assert!(!all.is_empty(), "{sample:?}");
+        assert_eq!(all, one_by_one, "{sample:?}");
+    }
+}

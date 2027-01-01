@@ -3,7 +3,7 @@
 
 use incular::material::{FilledButton, OutlinedButton};
 use incular::prelude::*;
-use incular::reactive::{Action, ActionState, Effect, Memo};
+use incular::reactive::{Effect, Memo};
 use incular::text::TextEditingController;
 use ui::Ui;
 
