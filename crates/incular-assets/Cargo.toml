@@ -34,7 +34,16 @@ flate2 = { workspace = true }
 futures-channel = { workspace = true }
 futures-core = { workspace = true }
 incular-core = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+
+# Packaged fonts are mapped, not copied, as Fontique does with the system's.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+memmap2 = { workspace = true }
+
+# `Incular.toml`, for `cargo incular` and for apps started with `cargo run`.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
+toml = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

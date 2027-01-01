@@ -93,13 +93,14 @@ pub fn register_license_notices(
 struct RootNoticeCollector;
 
 /// Installs the default application notice collector once per UI thread.
-/// The configured root bundle is resolved when collection begins; with no
-/// configured bundle, no notice is loaded. Explicit collectors are untouched.
+/// The bundle set with [`replace_root_asset_bundle`](crate::replace_root_asset_bundle)
+/// is resolved when collection begins; without one, no notice is loaded. Explicit collectors are untouched.
 pub fn register_root_license_notices(on_error: impl Fn(AssetError) + 'static) {
     let on_error = Rc::new(on_error);
     LicenseRegistry::add_license_once::<RootNoticeCollector, _>(move || {
         NoticeStream::new(
-            crate::configured_root_asset_bundle(),
+            // The files an app ships with hold no notices.
+            crate::root_bundle::replaced_root_asset_bundle(),
             LicenseNoticeFormat::current_platform(),
             on_error.clone(),
         )
