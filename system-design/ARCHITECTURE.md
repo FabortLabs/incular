@@ -25,6 +25,7 @@ text -> rendering + assets + config + segmenter -> core
 layout -> config -> core
 animation / gestures / scroll -> core/config
 devtools -> runtime + protocol
+incular-cli -> protocol (desktop MCP client; no runtime/renderer dependency)
 testing -> runtime + wgpu + widgets
 ```
 
@@ -54,6 +55,7 @@ Re-exporting a type never transfers ownership.
   It also decides what windows mean to each other: parents, modal dialogs,
   shared activation, and which popups close. Hosts only carry that out.
 - **platform**: portable native IDs, capabilities, operations and errors.
+- **sensors**: optional native/wasm sensor adapters and latest-only foreground streams over platform device lifecycle; no renderer dependency.
 - **host**: the shell-independent core every shell drives: per-window
   presentation, retry pacing, renderer creation and GPU diagnostics.
 - **desktop**: the single Winit host (native windows and browser canvases) and

@@ -45,7 +45,7 @@ fn main() {
     incular::run(app).expect("native updater application");
 }
 
-pub(crate) fn page(cx: &BuildContext, started: &Started) -> Widget {
+pub(crate) fn page(cx: &AppContext, started: &Started) -> Widget {
     let ui = Ui::new(cx);
     let version = updates::current_version().unwrap_or_else(|| "a build without a package".into());
     let mut about = vec![ui.fact("This is", version)];

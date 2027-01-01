@@ -301,6 +301,27 @@ fn extended_bench(c: &mut Criterion) {
         });
     });
 
+    // Paragraphs of a pane whose edge is dragged: 40 px out and back, so
+    // most steps move no word of a short paragraph to another line. The
+    // steps are thirds of a pixel off each time around, so no width repeats
+    // until long after the last layout for it is gone.
+    for sentences in [1, 4, 16] {
+        let sample = "The quick brown fox jumps over the lazy dog. ".repeat(sentences);
+        for (case, align) in [("start", TextAlign::Start), ("center", TextAlign::Center)] {
+            let id = BenchmarkId::new(format!("drag_width_{case}"), sentences);
+            group.bench_function(id, |b| {
+                let mut engine = TextEngine::new();
+                let mut step = 0_u32;
+                b.iter(|| {
+                    step = step.wrapping_add(1);
+                    let (round, at) = (step / 80 % 997, step % 80);
+                    let width = 240. + at.min(80 - at) as f32 + round as f32 / 1000.;
+                    engine.layout(std::hint::black_box(&sample), &style, Some(width), align)
+                })
+            });
+        }
+    }
+
     // Color-only mutation must be a pure cache hit.
     group.bench_function("color_only_change", |b| {
         let plain = style.clone();

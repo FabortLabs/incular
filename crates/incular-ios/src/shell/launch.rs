@@ -18,15 +18,20 @@ thread_local! {
 /// Shows the app's launch screen in front of what `window` holds.
 pub(super) fn cover(window: &UIWindow, mtm: MainThreadMarker) {
     let cover = launch_screen(mtm);
+    lay_over(&cover, window);
+    cover.setUserInteractionEnabled(false);
+    if let Some(earlier) = COVER.replace(Some(cover)) {
+        earlier.removeFromSuperview();
+    }
+}
+
+/// Puts `cover` in front of all that `window` holds.
+pub(super) fn lay_over(cover: &UIView, window: &UIWindow) {
     cover.setFrame(window.bounds());
     cover.setAutoresizingMask(
         UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
     );
-    cover.setUserInteractionEnabled(false);
-    window.addSubview(&cover);
-    if let Some(earlier) = COVER.replace(Some(cover)) {
-        earlier.removeFromSuperview();
-    }
+    window.addSubview(cover);
 }
 
 /// The app has something to show.
@@ -38,7 +43,7 @@ pub(super) fn uncover() {
 
 /// The launch screen `UILaunchScreen` describes: a color, and maybe an image
 /// in the middle.
-fn launch_screen(mtm: MainThreadMarker) -> Retained<UIView> {
+pub(super) fn launch_screen(mtm: MainThreadMarker) -> Retained<UIView> {
     let screen = NSBundle::mainBundle()
         .objectForInfoDictionaryKey(ns_string!("UILaunchScreen"))
         .and_then(|value| value.downcast::<NSDictionary>().ok());

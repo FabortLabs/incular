@@ -89,7 +89,7 @@ if (BACKEND === "webgl") {
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>{name}</title>
-<meta name="incular-worker" content="incular-worker.js"></head>
+<meta name="incular-worker" content="incular-worker.js">{head}</head>
 <body style="margin:0;background:#000">
 <script type="module">import init from "./app.js"; await init();</script>
 </body></html>
@@ -202,7 +202,12 @@ def build(profile, only, out):
         page.mkdir(parents=True, exist_ok=True)
         subprocess.run(["wasm-bindgen", "--target", "web", "--no-typescript", "--out-dir", str(page),
                         "--out-name", "app", str(built / f"{name}.wasm")], check=True)
-        (page / "index.html").write_text(PAGE.format(name=name), encoding="utf-8")
+        head = ""
+        if (ROOT / "examples" / name / "assets").is_dir():
+            package = f"incular-{name.replace('_', '-')}-example"
+            subprocess.run(["cargo", "run", "--locked", "-p", "incular-cli", "--",
+                            "assets", "-p", package, "--out", str(page)], cwd=ROOT, check=True)
+            head = '<meta name="incular-assets" content="incular_assets/">'
         (page / "incular-worker.js").write_text(WORKER, encoding="utf-8")
     return names
 
