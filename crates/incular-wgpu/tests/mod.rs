@@ -40,6 +40,8 @@ mod effect_sampling;
 mod elliptical_rrect_clip;
 #[path = "external_texture.rs"]
 mod external_texture;
+#[path = "filter_damage_sparse.rs"]
+mod filter_damage_sparse;
 #[path = "flutter350_backdrop_source_layer.rs"]
 mod flutter350_backdrop_source_layer;
 #[path = "flutter350_canvas_arc.rs"]
