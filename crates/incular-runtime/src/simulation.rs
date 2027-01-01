@@ -1092,6 +1092,11 @@ impl Application {
                 valid_offset(*position)?;
                 valid_offset(*delta)?;
             }
+            InputEvent::PointerScroll(scroll) if !scroll.is_valid() => {
+                return Err(SimulationError::InvalidInput(
+                    "invalid pointer scroll signal".into(),
+                ));
+            }
             _ => {}
         }
         if !self.contains_window(window_id) {

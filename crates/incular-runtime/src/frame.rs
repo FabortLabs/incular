@@ -3797,6 +3797,7 @@ impl Runtime {
                 self.handle_wheel(position, delta);
             }
             InputEvent::ScrollAt { position, delta } => self.handle_wheel(position, delta),
+            InputEvent::PointerScroll(scroll) => self.handle_pointer_scroll(scroll),
             InputEvent::Key(key) => {
                 let down = key.state.is_down();
                 self.key_press_handled = self.dispatch_keyboard_event(key) && down;
@@ -3846,19 +3847,40 @@ impl Runtime {
     }
 
     fn handle_wheel(&mut self, position: Offset, delta: Offset) {
-        let event = RawPointerEvent::scroll(
-            0,
-            0,
-            PointerDeviceKind::Mouse,
+        self.handle_pointer_scroll(incular_core::PointerScrollEvent::new(
             position,
             delta,
+            PointerDeviceKind::Mouse,
+        ));
+    }
+
+    fn handle_pointer_scroll(&mut self, scroll: incular_core::PointerScrollEvent) {
+        if !scroll.is_valid() {
+            return;
+        }
+        let event = RawPointerEvent::scroll(
+            0,
+            scroll.device,
+            scroll.kind,
+            scroll.position,
+            if scroll.scale.is_some() {
+                Offset::ZERO
+            } else {
+                scroll.delta
+            },
             incular_core::time::now(),
         );
-        self.frame_requested |= self.tree.scroll_signal_with_keyboard(
-            event,
-            &self.hardware_keyboard,
-            self.keyboard_modifiers.shift(),
-        );
+        if let Some(scale) = scroll.scale {
+            self.frame_requested |= self.tree.scale_signal_at(event, scale);
+        } else {
+            self.frame_requested |= self.tree.scroll_signal_with_keyboard(
+                event,
+                &self.hardware_keyboard,
+                scroll
+                    .modifiers
+                    .map_or(self.keyboard_modifiers.shift(), |m| m.shift()),
+            );
+        }
     }
 
     /// Handles a wheel sample from a host that can perform a default scroll
