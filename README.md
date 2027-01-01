@@ -221,6 +221,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular package` | Makes an installer for this system: MSIX, DMG, AppImage or Flatpak; see [Installers](docs/content/docs/api/platform/packaging.mdx) |
 | `cargo incular devices` | Lists connected Android devices, booted iOS simulators and the browser |
 | `cargo incular release` | Makes the key and the signed feed with which installed apps [update themselves](docs/content/docs/api/platform/updates.mdx) |
+| `cargo incular size` | Says what makes the built app big, by section, crate, function and file, and compares two builds; see [App size](docs/content/docs/api/platform/app-size.mdx) |
 | `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
 | `cargo incular search` | Lists the components in [Incular UI](#components-and-icons); `view <name>` prints one |
 | `cargo incular icons house` | Finds icons in Incular UI; without words, lists the icon libraries |

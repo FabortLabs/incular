@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `cargo incular size` says what makes a built app big: its sections, crates,
+  functions and embedded files such as fonts, and the Cargo features of
+  `incular` that take out large parts. `size android`, `size ios`, `size web`
+  and `--file` list the files of the package or site too, raw and compressed.
+  `--json` writes a report and `--compare` shows what changed since one.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

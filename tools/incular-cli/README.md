@@ -39,6 +39,7 @@ cargo incular update                # update the components you haven't changed
 cargo incular package               # an installer: MSIX, DMG, AppImage or Flatpak
 cargo incular release keygen        # the key that signs the app's updates, once
 cargo incular release sign FILE…    # the signed feed that offers packages to installed copies
+cargo incular size --dist           # what makes the built app big; also `size android`, `ios` and `web`
 cargo incular clean                 # remove the app's generated projects and installers; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
@@ -485,6 +486,26 @@ INCULAR_UPDATE_KEY=incular-update.key cargo incular release sign \
 
 The command uploads nothing. It refuses a key that is not in `public-keys`, and
 files that are not of the version and build in `Incular.toml`, going by their names.
+
+## App size
+
+`cargo incular size` builds the app with `--release` (or `--dist`) and lists
+its sections, crates, functions and embedded files, 20 rows each, largest
+first. Below them stand the Cargo features of `incular` that bring in a large
+part. `size android`, `size ios` and `size web` list the files of the package or
+site too, raw and compressed; they build the program a second time, with names.
+
+- `--json <file>` writes the whole report, with the 500 largest functions.
+- `--compare <file>` shows what changed since such a report.
+- `--file <path>` looks into a program, an `.apk`, `.aab` or `.ipa`, or the
+  folder of a web app, and builds nothing. Without function names in it, it
+  says nothing about crates.
+
+Function names and debug info are never counted. A generic function counts for
+the crate that wrote it, so much of `std` is code for the app's own types.
+Only programs for Linux, Android and the web say how long a static is;
+elsewhere, statics are part of what has no name. On Windows the names come
+from the linker's map, so `--file` reads `app.map` beside `app.exe`.
 
 ## Contract
 

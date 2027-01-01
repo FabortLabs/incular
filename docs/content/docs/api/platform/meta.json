@@ -8,6 +8,7 @@
     "window-events",
     "declarations",
     "packaging",
+    "app-size",
     "file-dialogs",
     "clipboard",
     "device-apis",

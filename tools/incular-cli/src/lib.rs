@@ -13,6 +13,7 @@
 //! cargo incular build web           # a site for any static web server
 //! cargo incular test --update        # run the tests, saving changed pictures
 //! cargo incular package             # an installer for this system
+//! cargo incular size                # what makes the built app big
 //! cargo incular info                # the app and config resolved here
 //! cargo incular devices             # phones, emulators, simulators, browser
 //! cargo incular release sign        # the feed that updates installed copies
@@ -49,6 +50,7 @@ pub mod process;
 pub mod project;
 pub mod registry;
 pub mod releases;
+pub mod size;
 pub mod test;
 pub mod updates;
 pub mod web;
@@ -96,6 +98,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Test(args) => test::run(&args),
         Command::Package(args) => package::run(&args),
         Command::Release(args) => releases::run(&args),
+        Command::Size(args) => size::run(&args),
         Command::Add(args) => Ok(registry::add(
             &Project::find(&args.which.selection())?,
             &args,

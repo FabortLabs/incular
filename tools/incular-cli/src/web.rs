@@ -63,6 +63,32 @@ pub fn build(
     features: Option<&[String]>,
     purpose: Purpose,
 ) -> Result<PathBuf> {
+    let bindgen = compile(project, profile, features, &[])?;
+    package(project, profile, &bindgen, purpose.directory())
+}
+
+/// Builds the app's module as it is in the site, but with its function names,
+/// and returns it. [`build`] makes the one in the site.
+pub(crate) fn program_with_names(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+) -> Result<PathBuf> {
+    let bindgen = compile(project, profile, features, &["-C", "strip=none"])?;
+    let dir = project.generated_dir("size");
+    clear(&dir)?;
+    bind(&bindgen, &module(project, profile), "app", &dir, &[])?;
+    Ok(dir.join("app_bg.wasm"))
+}
+
+/// Compiles the app, with arguments for `rustc` if any, and returns the
+/// `wasm-bindgen` that reads the module.
+fn compile(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    rustc: &[&str],
+) -> Result<PathBuf> {
     let configured = project.web_features();
     let features = features.unwrap_or(&configured);
     if !has_target() {
@@ -78,7 +104,7 @@ pub fn build(
         );
     };
     let bindgen = bindgen::find(bindgen, project.is_offline())?;
-    let mut command = project.cargo("build");
+    let mut command = project.cargo(if rustc.is_empty() { "build" } else { "rustc" });
     command
         .args(["--target", TRIPLE, "--no-default-features"])
         .args(profile.cargo_args());
@@ -92,12 +118,28 @@ pub fn build(
     if !features.is_empty() {
         command.arg("--features").arg(features.join(","));
     }
+    if !rustc.is_empty() {
+        command.arg("--").args(rustc);
+    }
     process::run(&mut command)?;
-    package(project, profile, &bindgen, purpose.directory())
+    Ok(bindgen)
+}
+
+/// Writes `module` and the script that loads it into `dir`, as `<name>_bg.wasm`
+/// and `<name>.js`.
+fn bind(bindgen: &Path, module: &Path, name: &str, dir: &Path, options: &[&str]) -> Result<()> {
+    process::run(
+        Command::new(bindgen)
+            .args(["--target", "web", "--no-typescript"])
+            .args(options)
+            .args(["--out-name", name, "--out-dir"])
+            .arg(dir)
+            .arg(module),
+    )
 }
 
 /// The module Cargo writes.
-fn module(project: &Project, profile: Profile) -> PathBuf {
+pub(crate) fn module(project: &Project, profile: Profile) -> PathBuf {
     project
         .target_dir
         .join(TRIPLE)
@@ -166,15 +208,11 @@ fn write_site(project: &Project, profile: Profile, bindgen: &Path, staging: &Pat
     }
     // A browser that kept an older version's files must not mix the two.
     let script = format!("{}-{}", project.target.name(), digest(&module)?);
-    let mut command = Command::new(bindgen);
-    command
-        .args(["--target", "web", "--no-typescript"])
-        .args(["--out-name", &script, "--out-dir"])
-        .arg(staging);
-    if profile != Profile::Debug {
-        command.args(["--remove-name-section", "--remove-producers-section"]);
-    }
-    process::run(command.arg(&module))?;
+    let options: &[&str] = match profile {
+        Profile::Debug => &[],
+        _ => &["--remove-name-section", "--remove-producers-section"],
+    };
+    bind(bindgen, &module, &script, staging, options)?;
 
     let custom = overlay.join("index.html");
     let template = match std::fs::read_to_string(&custom) {

@@ -15,6 +15,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
+    ffi::OsString,
     fmt::Write as _,
     io::{BufRead as _, BufReader},
     path::{Path, PathBuf},
@@ -29,7 +30,7 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
     if bundled {
         features.extend(project.permission_features());
     }
-    let executable = compile(project, profile, &features)?.executable;
+    let executable = compile(project, profile, &features, &[])?.executable;
     if bundled {
         let dir = project.generated_dir("macos");
         return bundle(&project.config, project.target.name(), &executable, &dir);
@@ -60,15 +61,24 @@ pub struct Compiled {
 }
 
 /// Compiles the app. Cargo says where the executable is: a target in its
-/// settings puts it in a directory of its own.
-fn compile(project: &Project, profile: Profile, features: &[String]) -> Result<Compiled> {
-    let mut command = cargo(project, "build");
+/// settings puts it in a directory of its own. `rustc` gets the arguments of
+/// that name.
+fn compile(
+    project: &Project,
+    profile: Profile,
+    features: &[String],
+    rustc: &[OsString],
+) -> Result<Compiled> {
+    let mut command = cargo(project, if rustc.is_empty() { "build" } else { "rustc" });
     command
         .args(profile.cargo_args())
         // Warnings and errors still go to the terminal.
         .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped());
     add_features(&mut command, features);
+    if !rustc.is_empty() {
+        command.arg("--").args(rustc);
+    }
     let mut cargo = command.spawn().context("cannot start cargo")?;
     let output = cargo.stdout.take().context("cargo has no output")?;
     let lines = BufReader::new(output).lines().map_while(Result::ok);
@@ -122,11 +132,21 @@ pub(crate) fn compile_for_package(
     profile: Profile,
     features: Option<&[String]>,
 ) -> Result<Compiled> {
+    compile_with(project, profile, features, &[])
+}
+
+/// [`compile_for_package`] with arguments for `rustc`.
+pub(crate) fn compile_with(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    rustc: &[OsString],
+) -> Result<Compiled> {
     let mut features = features.unwrap_or_default().to_vec();
     if cfg!(target_os = "macos") {
         features.extend(project.permission_features());
     }
-    compile(project, profile, &features)
+    compile(project, profile, &features, rustc)
 }
 
 /// Whether this computer needs an `.app` to see what the app declares.

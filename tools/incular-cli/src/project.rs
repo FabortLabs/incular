@@ -127,6 +127,9 @@ struct Metadata {
     packages: Vec<Package>,
     workspace_members: Vec<String>,
     target_directory: PathBuf,
+    /// Where Cargo keeps what it makes on the way, when that is elsewhere.
+    build_directory: Option<PathBuf>,
+    workspace_root: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -461,6 +464,25 @@ impl Project {
         self.cargo_flags
             .iter()
             .any(|flag| ["--offline", "--frozen"].contains(flag))
+    }
+
+    /// The directory of the workspace's `Cargo.toml` and `Cargo.lock`.
+    #[must_use]
+    pub fn workspace_root(&self) -> &Path {
+        &self.metadata.workspace_root
+    }
+
+    /// Where Cargo keeps the libraries it links into `program`, a file it made
+    /// under the target directory.
+    #[must_use]
+    pub fn libraries_of(&self, program: &Path) -> Option<PathBuf> {
+        let mut dir = program.parent()?;
+        if dir.file_name().is_some_and(|name| name == "examples") {
+            dir = dir.parent()?;
+        }
+        let dir = dir.strip_prefix(&self.target_dir).ok()?;
+        let root = self.metadata.build_directory.as_ref();
+        Some(root.unwrap_or(&self.target_dir).join(dir))
     }
 
     /// `cargo add` for this app's package; the crates come after it.
