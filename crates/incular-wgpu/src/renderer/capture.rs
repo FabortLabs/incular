@@ -208,8 +208,18 @@ impl WgpuRenderer {
         // the clip table and caches the frame's recorded passes may read.
         self.flush_commands();
         if scene.display_list().has_layer_images() {
-            self.prepare_retained_layer_images(scene.display_list().commands())
-                .map_err(|error| error.to_string())?;
+            self.prepare_retained_layer_images(
+                scene.display_list().commands(),
+                scene.display_list().slot_table().is_none().then_some(
+                    super::layer_images::LayerImageVisibility {
+                        transform: Transform::IDENTITY,
+                        scale,
+                        width,
+                        height,
+                    },
+                ),
+            )
+            .map_err(|error| error.to_string())?;
         }
         let saved_target = (self.target_width, self.target_height, self.target_origin);
         let saved_scope = self.backdrop_scope;

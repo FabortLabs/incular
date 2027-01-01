@@ -5,6 +5,14 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Sparse backdrop panels look up nearby static rectangle contributors in
+  original paint order rather than repeatedly scanning every rectangle.
+  Adjacent hard-clipped rectangle batches share a scissor only when no
+  primitive reaches its previous scissor edge. A proven first opaque
+  full-surface fill in a direct pass uses the attachment clear. Provably
+  invisible placements of simple retained layer-image recordings defer
+  their GPU raster until a visible occurrence needs it; uncertain effects,
+  transforms, formats, and invalid capture preconditions keep the old path.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
