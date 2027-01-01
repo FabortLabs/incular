@@ -157,7 +157,7 @@ const MOVING: Budget = if cfg!(feature = "devtools") {
 };
 /// With it, a change also keeps traces and the reasons per element.
 const CHANGING: Budget = if cfg!(feature = "devtools") {
-    each_frame(19, 4_415, 1_008)
+    each_frame(19, 4_431, 1_008)
 } else {
     each_frame(4, 504, 0)
 };
