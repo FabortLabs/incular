@@ -13,7 +13,9 @@
 //! cargo incular build web           # a site for any static web server
 //! cargo incular test --update        # run the tests, saving changed pictures
 //! cargo incular package             # an installer for this system
+//! cargo incular size                # what makes the built app big
 //! cargo incular info                # the app and config resolved here
+//! cargo incular assets              # the files and fonts that ship with it
 //! cargo incular devices             # phones, emulators, simulators, browser
 //! cargo incular release sign        # the feed that updates installed copies
 //! cargo incular add button          # copy components in from the registry
@@ -33,6 +35,7 @@
 //! §14 and §15 for the design.
 
 pub mod android;
+pub mod assets;
 pub mod background;
 pub mod cli;
 pub mod config;
@@ -41,6 +44,7 @@ pub mod devices;
 pub mod doctor;
 pub mod ios;
 pub mod links;
+pub mod mcp;
 pub mod new;
 pub mod package;
 pub mod permissions;
@@ -49,6 +53,8 @@ pub mod process;
 pub mod project;
 pub mod registry;
 pub mod releases;
+pub mod shortcuts;
+pub mod size;
 pub mod test;
 pub mod updates;
 pub mod web;
@@ -92,14 +98,20 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Init(args) => new::init(&args),
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
+        Command::Mcp(args) => mcp::serve(&args),
         Command::HotRun(args) => hot_run(&args),
         Command::Test(args) => test::run(&args),
         Command::Package(args) => package::run(&args),
         Command::Release(args) => releases::run(&args),
+        Command::Size(args) => size::run(&args),
         Command::Add(args) => Ok(registry::add(
             &Project::find(&args.which.selection())?,
             &args,
         )?),
+        Command::Api => {
+            print!("{}", new::API_MD);
+            Ok(())
+        }
         Command::Search(args) => Ok(registry::search(&args)?),
         Command::Icons(args) => Ok(registry::icons(&args)?),
         Command::View(args) => Ok(registry::view(&args)?),
@@ -112,6 +124,7 @@ pub fn run(cli: Cli) -> Result<()> {
             &args,
         )?),
         Command::Info(args) => info(&args),
+        Command::Assets(args) => assets::run(&args),
         Command::Devices => devices::list(),
         Command::Clean(args) => clean(&args),
         Command::Doctor => {
@@ -169,9 +182,6 @@ fn build(args: &BuildArgs) -> Result<()> {
 
 fn run_app(args: &RunArgs) -> Result<()> {
     let mobile = [Platform::Android, Platform::Ios].contains(&args.platform);
-    if args.screenshot.is_some() && args.platform == Platform::Desktop {
-        bail!("--screenshot is for Android, iOS and the web");
-    }
     if args.no_logs && !mobile {
         bail!("--no-logs is for Android and iOS");
     }
@@ -184,11 +194,26 @@ fn run_app(args: &RunArgs) -> Result<()> {
     if args.platform != Platform::Android && (args.device.is_some() || args.abi.is_some()) {
         bail!("--device and --abi are for Android");
     }
+    if args.platform == Platform::Desktop
+        && let Some(path) = &args.screenshot
+    {
+        return mcp::desktop_screenshot(
+            &args.app,
+            &args.args,
+            path,
+            Duration::from_secs(args.wait),
+        );
+    }
     let project = Project::find(&args.app.selection())?;
     let profile = args.app.profile();
     let features = args.app.features.as_deref();
     match args.platform {
-        Platform::Desktop => desktop::run(&project, profile, features, &args.args),
+        Platform::Desktop => {
+            // The app reads its files in place, and reports a mistake in
+            // their list. Here one stops the run.
+            assets::collect(&project)?;
+            desktop::run(&project, profile, features, &args.args)
+        }
         Platform::Android => {
             let sdk = android::Sdk::find()?;
             // Find the device first: there is no point building without
@@ -226,7 +251,9 @@ fn hot_run(args: &HotRunArgs) -> Result<()> {
             if args.serve.is_set() {
                 bail!("--port and --no-open are for `hot-run web`");
             }
-            desktop::hot_run(&Project::find(&selection)?, features, &args.args)
+            let project = Project::find(&selection)?;
+            assets::collect(&project)?;
+            desktop::hot_run(&project, features, &args.args)
         }
         HotPlatform::Web => {
             if !args.args.is_empty() {
@@ -261,6 +288,8 @@ fn info(args: &InfoArgs) -> Result<()> {
         .map(|scheme| format!("{scheme}:"))
         .chain(config.links.domains.iter().cloned())
         .collect();
+    let shortcuts = config.shortcuts.iter();
+    let shortcuts: Vec<_> = shortcuts.map(|shortcut| shortcut.title.as_str()).collect();
     let rows = [
         (
             "Package",
@@ -278,9 +307,11 @@ fn info(args: &InfoArgs) -> Result<()> {
             format!("{} build {}", config.version, config.build),
         ),
         ("Mobile features", config.mobile_features.join(", ")),
+        ("Files", assets::summary(&assets::collect(&project)?)),
         ("Hot reload", hot_reload),
         ("Permissions", list_or_none(&config.permissions.names())),
         ("Links", list_or_none(&links)),
+        ("Shortcuts", list_or_none(&shortcuts)),
         ("Background", list_or_none(&config.background.names())),
         (
             "Android",

@@ -4,15 +4,15 @@
 //! selection and clipboard allow, and each button runs its action and closes
 //! the menu.
 
-use incular_config::Constraints;
+use incular_config::{Constraints, Locale, LocalizationCatalog};
 use incular_core::{
     InputEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
     SECONDARY_POINTER_BUTTON, Size,
 };
 use incular_runtime::{Application, Runtime, TextShortcutPlatform};
 use incular_widgets::{
-    ContextMenuButtonType, EditableText, IgnorePointer, SizedBox, TextContextMenu, TextDirection,
-    Widget,
+    ContextMenuButtonType, EditableText, IgnorePointer, Localizations, SizedBox, TextContextMenu,
+    TextDirection, Widget, WidgetsLocalizations,
     internal::{TextEditingController, TextSelection},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -32,9 +32,17 @@ fn mount_with(
     platform: TextShortcutPlatform,
     configure: impl FnOnce(EditableText) -> EditableText,
 ) -> (Runtime, TextEditingController, Shown) {
+    mount_in(text, platform, |field| configure(field).into())
+}
+
+fn mount_in(
+    text: &str,
+    platform: TextShortcutPlatform,
+    configure: impl FnOnce(EditableText) -> Widget,
+) -> (Runtime, TextEditingController, Shown) {
     let controller = TextEditingController::with_text(text);
     let shown: Shown = Rc::default();
-    let field = configure(EditableText::new(controller.clone()))
+    let field = EditableText::new(controller.clone())
         .text_direction(TextDirection::Ltr)
         .size(Size::new(300., 32.))
         .context_menu_builder({
@@ -46,7 +54,7 @@ fn mount_with(
                 IgnorePointer::new(SizedBox::shrink()).into()
             }
         });
-    let mut runtime = Runtime::new(Widget::from(field)).unwrap();
+    let mut runtime = Runtime::new(configure(field)).unwrap();
     runtime.set_text_shortcut_platform(platform);
     runtime.run_frame(bounds()).unwrap();
     (runtime, controller, shown)
@@ -185,6 +193,14 @@ fn mount_area(
     text: &str,
     platform: TextShortcutPlatform,
 ) -> (Runtime, Shown, incular_widgets::internal::ElementId) {
+    mount_area_in(text, platform, |area| area)
+}
+
+fn mount_area_in(
+    text: &str,
+    platform: TextShortcutPlatform,
+    configure: impl FnOnce(Widget) -> Widget,
+) -> (Runtime, Shown, incular_widgets::internal::ElementId) {
     let shown: Shown = Rc::default();
     let builder: incular_widgets::EditableTextContextMenuBuilder = Rc::new({
         let shown = shown.clone();
@@ -193,7 +209,7 @@ fn mount_area(
             IgnorePointer::new(SizedBox::shrink()).into()
         }
     });
-    let mut runtime = Runtime::new(Widget::selection_area_with_context_menu(
+    let mut runtime = Runtime::new(configure(Widget::selection_area_with_context_menu(
         incular_widgets::internal::SelectionAreaController::new(),
         Widget::selectable_text_styled(
             text,
@@ -201,7 +217,7 @@ fn mount_area(
             incular_text::TextAlign::Start,
         ),
         builder,
-    ))
+    )))
     .unwrap();
     runtime.set_text_shortcut_platform(platform);
     runtime.run_frame(bounds()).unwrap();
@@ -248,6 +264,73 @@ fn selection_area_right_click_on_macos_selects_the_word_to_copy() {
             ContextMenuButtonType::SelectAll
         ]
     );
+}
+
+/// Translates three buttons, one of them under its older key.
+struct French([Locale; 1]);
+
+impl LocalizationCatalog for French {
+    fn supported_locales(&self) -> &[Locale] {
+        &self.0
+    }
+
+    fn message(&self, _: &Locale, key: &str) -> Option<&str> {
+        Some(match key {
+            "cutButtonLabel" => "Couper",
+            "copyButtonLabel" => "Copier",
+            "widgets.paste_button_label" => "Coller",
+            _ => return None,
+        })
+    }
+}
+
+/// The two scopes that can hold an application's translations.
+fn french_scopes() -> [fn(Widget) -> Widget; 2] {
+    fn locale() -> Locale {
+        "fr".parse().unwrap()
+    }
+    [
+        |child| Localizations::new(locale(), French([locale()]), child).into(),
+        |child| WidgetsLocalizations::new(locale(), French([locale()])).wrap(child),
+    ]
+}
+
+fn labels(menu: &TextContextMenu) -> Vec<String> {
+    menu.button_items
+        .iter()
+        .map(|item| item.resolved_label())
+        .collect()
+}
+
+#[test]
+fn the_editor_menu_uses_the_translations_of_the_application() {
+    let open = |configure: fn(Widget) -> Widget| {
+        let (mut runtime, controller, shown) =
+            mount_in("hello world", TextShortcutPlatform::Linux, |field| {
+                configure(field.into())
+            });
+        runtime.set_clipboard_text("pasted");
+        secondary_click(&mut runtime, Offset::new(12., 10.));
+        controller.set_selection(TextSelection::new(0, 5));
+        // Closes the menu, then opens it for the selection.
+        secondary_click(&mut runtime, Offset::new(12., 10.));
+        secondary_click(&mut runtime, Offset::new(12., 10.));
+        labels(&last(&shown))
+    };
+    assert_eq!(open(|child| child), ["Cut", "Copy", "Paste", "Select all"]);
+    for scope in french_scopes() {
+        assert_eq!(open(scope), ["Couper", "Copier", "Coller", "Select all"]);
+    }
+}
+
+#[test]
+fn the_selection_area_menu_uses_the_translations_of_the_application() {
+    for scope in french_scopes() {
+        let (mut runtime, shown, _) =
+            mount_area_in("hello world", TextShortcutPlatform::MacOs, scope);
+        secondary_click(&mut runtime, Offset::new(12., 8.));
+        assert_eq!(labels(&last(&shown)), ["Copier", "Select all"]);
+    }
 }
 
 #[test]

@@ -14,6 +14,8 @@ mod alpha_shadow_targets;
 mod batch_reordering_readback;
 #[path = "built_in_shaders.rs"]
 mod built_in_shaders;
+#[path = "canvas_blend_modes.rs"]
+mod canvas_blend_modes;
 #[path = "clip_geometry.rs"]
 mod clip_geometry;
 #[path = "color_filter_stage.rs"]
@@ -26,6 +28,8 @@ mod compact_glyphs;
 mod compound_stroke_scan;
 #[path = "convex_clip_coverage.rs"]
 mod convex_clip_coverage;
+#[path = "culling_batching_cost.rs"]
+mod culling_batching_cost;
 #[path = "deferred_pipeline.rs"]
 mod deferred_pipeline;
 #[path = "destination_composition_frames.rs"]
@@ -40,6 +44,8 @@ mod effect_sampling;
 mod elliptical_rrect_clip;
 #[path = "external_texture.rs"]
 mod external_texture;
+#[path = "filter_damage_sparse.rs"]
+mod filter_damage_sparse;
 #[path = "flutter350_backdrop_source_layer.rs"]
 mod flutter350_backdrop_source_layer;
 #[path = "flutter350_canvas_arc.rs"]
@@ -152,6 +158,8 @@ mod path_meshes;
 mod path_placement_readback;
 #[path = "picture_batches.rs"]
 mod picture_batches;
+#[path = "picture_capture.rs"]
+mod picture_capture;
 #[path = "picture_destination_clip.rs"]
 mod picture_destination_clip;
 #[path = "pipeline_contracts.rs"]

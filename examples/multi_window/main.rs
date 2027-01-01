@@ -98,7 +98,7 @@ fn counter_window(ui: &Ui, count: &Signal<u32>) -> Widget {
     ))
 }
 
-fn inspector_window(cx: &BuildContext, count: &Signal<u32>) -> Widget {
+fn inspector_window(cx: &AppContext, count: &Signal<u32>) -> Widget {
     let ui = Ui::new(cx);
     let size = cx.viewport();
     ui.app(Padding::all(

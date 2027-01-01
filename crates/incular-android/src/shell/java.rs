@@ -116,7 +116,7 @@ impl JavaClass {
         true
     }
 
-    #[cfg(feature = "media")]
+    #[cfg(any(feature = "media", feature = "store-review"))]
     pub(super) fn call_void(&self, name: &CStr, signature: &CStr, args: &[Arg<'_>]) {
         let _ = call(self, name, signature, args, Returns::Void);
     }

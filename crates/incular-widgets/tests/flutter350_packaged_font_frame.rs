@@ -3,7 +3,8 @@
 use incular_config::{Constraints, TextDirection};
 use incular_core::Size;
 use incular_text::{FontFamily, TextStyle, register_application_font_as};
-use incular_widgets::{Text, internal::WidgetTree};
+use incular_widgets::{LayoutBuilder, SizedBox, Text, Widget, internal::WidgetTree};
+use std::{cell::Cell, rc::Rc};
 
 const INTER: &[u8] = include_bytes!("../../../harness/flutter/fonts/Inter-Regular.ttf");
 
@@ -78,4 +79,28 @@ fn changing_only_the_fallback_family_reselects_the_font_in_place() {
     tree.layout(bounds).unwrap();
     assert_eq!(tree.render_id(root), Some(render));
     assert_eq!(bytes(&tree).as_ref(), two);
+}
+
+#[test]
+fn a_layout_builder_runs_again_with_a_new_font() {
+    let runs = Rc::new(Cell::new(0));
+    let counted = runs.clone();
+    // It may measure text itself, as a chart does for its labels.
+    let builder = LayoutBuilder::new(move |_, _| -> Widget {
+        counted.set(counted.get() + 1);
+        SizedBox::square(20.).into()
+    });
+    let mut tree = WidgetTree::new();
+    tree.mount(builder.into()).unwrap();
+    let bounds = Constraints::loose(Size::new(800., 600.));
+    tree.layout(bounds).unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(runs.get(), 1);
+    let mut distinctive = INTER.to_vec();
+    distinctive.extend_from_slice(b"incular layout builder fixture");
+    register_application_font_as("audit_layout_builder", distinctive);
+    tree.layout(bounds).unwrap();
+    assert_eq!(runs.get(), 2);
+    tree.layout(bounds).unwrap();
+    assert_eq!(runs.get(), 2);
 }

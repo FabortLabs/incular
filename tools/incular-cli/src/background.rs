@@ -27,9 +27,8 @@ impl Background {
     /// The `<uses-permission>`s these need. The user is asked for none.
     pub(crate) fn android_permissions(self) -> impl Iterator<Item = String> {
         let tasks: &[_] = if self.tasks {
-            // To keep the tasks when the device restarts, and to wait for a
-            // network.
-            &["RECEIVE_BOOT_COMPLETED", "ACCESS_NETWORK_STATE"]
+            // To keep the tasks when the device restarts.
+            &["RECEIVE_BOOT_COMPLETED"]
         } else {
             &[]
         };

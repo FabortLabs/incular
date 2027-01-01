@@ -60,7 +60,7 @@ fn main() {
     }
 }
 
-fn build_studio(cx: &BuildContext, state: &Rc<StudioState>) -> Widget {
+fn build_studio(cx: &AppContext, state: &Rc<StudioState>) -> Widget {
     let locale = state.locale.get();
     let width = cx.viewport().width;
     let view = View {

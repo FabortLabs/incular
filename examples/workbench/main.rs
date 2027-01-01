@@ -121,7 +121,7 @@ impl Workbench {
     }
 
     /// Restores the draft and starts the task, once, in the first build.
-    fn start(&self, cx: &mut BuildContext) {
+    fn start(&self, cx: &mut AppContext) {
         if self.started.replace(true) {
             return;
         }
@@ -145,7 +145,7 @@ impl Workbench {
         );
     }
 
-    fn build(&self, cx: &mut BuildContext) -> Widget {
+    fn build(&self, cx: &mut AppContext) -> Widget {
         self.start(cx);
         let look = Plain::new(cx);
         let left = [
@@ -396,7 +396,7 @@ impl Workbench {
         )
     }
 
-    fn environment(&self, look: Plain, cx: &BuildContext) -> Widget {
+    fn environment(&self, look: Plain, cx: &AppContext) -> Widget {
         let viewport = cx.viewport();
         let locale_now = self.locale.get();
         let greeting = Localizations::new(
