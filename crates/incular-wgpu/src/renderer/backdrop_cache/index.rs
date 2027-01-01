@@ -168,8 +168,6 @@ impl SourceIndex {
         // A scene concentrated in one cell (or with mostly global inputs)
         // can't win. Keep its old streaming signature path instead.
         let largest = index.grid.iter().map(Vec::len).max().unwrap_or(0);
-        #[cfg(test)]
-        INDEX_SCRATCH_BYTES.with(|m| m.set(m.get().max(index.scratch_bytes())));
         if (largest + index.global.len()).saturating_mul(4) >= count.saturating_mul(3) {
             return None;
         }
@@ -218,27 +216,7 @@ impl SourceIndex {
         }
         out.sort_unstable();
         out.dedup();
-        #[cfg(test)]
-        INDEX_SCRATCH_BYTES.with(|m| {
-            m.set(
-                m.get().max(
-                    self.scratch_bytes() + out.capacity() * std::mem::size_of::<Contributor>(),
-                ),
-            )
-        });
         true
-    }
-
-    #[cfg(test)]
-    fn scratch_bytes(&self) -> usize {
-        self.grid.capacity() * std::mem::size_of::<Vec<Contributor>>()
-            + self
-                .grid
-                .iter()
-                .map(|v| v.capacity() * std::mem::size_of::<Contributor>())
-                .sum::<usize>()
-            + self.global.capacity() * std::mem::size_of::<Contributor>()
-            + self.prefix.capacity() * std::mem::size_of::<usize>()
     }
 }
 
