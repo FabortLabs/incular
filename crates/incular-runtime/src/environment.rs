@@ -470,8 +470,11 @@ fn reactive_mutation_in_build() -> bool {
             RunningBuilder::Element(id) => format!("element {id:?}"),
         };
         tracing::error!(owner = %owner, "reactive state was mutated while building");
-        incular_core::console_error!(
-            "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
+        incular_core::FlutterError::report_unhandled(
+            "incular-runtime",
+            format!(
+                "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
+            ),
         );
     }
     true

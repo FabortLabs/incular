@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `Application::on_error` retains a UI-thread error callback for the lifetime of the application, including after non-blocking mobile and web startup.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

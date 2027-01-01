@@ -745,7 +745,10 @@ impl MobileEngine {
             Ok(Some((list, _))) => {
                 let outcome = surface.present_at(&mut self.application, list, now);
                 if let PresentOutcome::Failed(error) = &outcome {
-                    tracing::error!("Incular renderer error: {error}");
+                    incular_core::FlutterError::report_unhandled(
+                        "incular-mobile",
+                        format!("Incular renderer error: {error}"),
+                    );
                 }
                 // A launch screen must not hide an app that cannot draw.
                 if self.first_frame == FirstFrame::Awaited
@@ -759,7 +762,10 @@ impl MobileEngine {
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
-                tracing::error!("Incular runtime error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-mobile",
+                    format!("Incular runtime error: {error}"),
+                );
                 self.application
                     .fail_simulation_frame(id, error.to_string());
             }
@@ -899,7 +905,10 @@ impl MobileEngine {
             .as_ref()
             .is_some_and(|shared| shared.gpu().is_lost());
         if lost {
-            tracing::error!("Incular lost the GPU device and makes a new one");
+            incular_core::FlutterError::report_unhandled(
+                "incular-mobile",
+                "Incular lost the GPU device and makes a new one",
+            );
             if let Some(window) = self.window.as_mut() {
                 window.surface = None;
             }
@@ -932,7 +941,10 @@ impl MobileEngine {
         let (renderer, shared) = match created {
             Ok(created) => created,
             Err(error) => {
-                tracing::error!("Incular renderer initialization failed: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-mobile",
+                    format!("Incular renderer initialization failed: {error}"),
+                );
                 // A driver that restarts may need a moment.
                 let delay = Duration::from_millis(100 << self.renderer_failures.min(6));
                 self.renderer_retry_at = Some(Instant::now() + delay);
