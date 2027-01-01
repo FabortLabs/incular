@@ -3233,6 +3233,13 @@ impl Runtime {
         if !self.tree.element_exists(id) {
             return Err(TreeError::MissingElement(id));
         }
+        #[cfg(debug_assertions)]
+        if self.builders.contains_key(&id) {
+            self.reactive
+                .borrow_mut()
+                .build_warnings
+                .forget_registered(id);
+        }
         self.builders.insert(id, Box::new(builder));
         Ok(())
     }
@@ -3243,6 +3250,8 @@ impl Runtime {
     ) {
         let initial_dependencies = std::mem::take(&mut *initial_dependencies.borrow_mut());
         let queue = self.reactive.clone();
+        #[cfg(debug_assertions)]
+        queue.borrow_mut().build_warnings.bind_root(id);
         let root = queue.borrow().root;
         let queue_weak = Rc::downgrade(&queue);
         let signals = initial_dependencies.signals;
@@ -3260,6 +3269,9 @@ impl Runtime {
         }
         // A memo only the first build held ends here. It hands what it read
         // to the root, as it would at the end of a later build.
+        #[cfg(debug_assertions)]
+        let _build_scope = BuildScopeGuard::enter_cleanup(self.builder_scope(id));
+        #[cfg(not(debug_assertions))]
         let _build_scope = BuildScopeGuard::enter(self.builder_scope(id));
         drop(signals);
     }

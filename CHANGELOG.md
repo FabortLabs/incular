@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- New apps include Clippy warnings for UI-blocking or browser-incompatible
+  calls. Debug builds also identify a builder that repeatedly creates retained
+  signal state at the same Rust source line, without release overhead.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

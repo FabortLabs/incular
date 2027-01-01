@@ -188,6 +188,8 @@ pub(crate) trait Dependency {
 
 pub(crate) struct ReactiveQueue {
     pub(crate) root: ReactiveRootId,
+    #[cfg(debug_assertions)]
+    pub(super) build_warnings: super::build_warnings::Warnings,
     pub(crate) queued: FastHashSet<ElementId>,
     pub(crate) order: VecDeque<ElementId>,
     pub(crate) queued_nodes: FastHashSet<ReactiveNodeId>,
@@ -222,6 +224,8 @@ impl ReactiveQueue {
     pub(crate) fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             root: NEXT_REACTIVE_ROOT.next(),
+            #[cfg(debug_assertions)]
+            build_warnings: Default::default(),
             queued: FastHashSet::default(),
             order: VecDeque::new(),
             queued_nodes: FastHashSet::default(),
@@ -339,6 +343,8 @@ impl ReactiveQueue {
         self.focus_scopes.entry(id).or_default().push(subscription);
     }
     pub(crate) fn forget(&mut self, id: ElementId) {
+        #[cfg(debug_assertions)]
+        self.build_warnings.forget(id);
         self.refresh(id);
         if let Some(owned) = remove_rare(&mut self.owned_nodes, &id) {
             for node_id in owned {
@@ -363,6 +369,8 @@ impl ReactiveQueue {
     }
 
     pub(crate) fn clear(&mut self) {
+        #[cfg(debug_assertions)]
+        self.build_warnings.clear();
         // Clearing both maps wholesale drops every subscription token,
         // including focus-only owners that have no dependency entry.
         self.dependencies.clear();
@@ -423,6 +431,8 @@ thread_local! { pub(crate) static BUILD_SCOPE: RefCell<Option<BuildScope>> = con
 /// Restores the previous builder scope even when user code panics.
 pub(crate) struct BuildScopeGuard {
     previous: Option<BuildScope>,
+    #[cfg(debug_assertions)]
+    _warning_scope: super::build_warnings::RegisteredBuild,
     _tracking: incular_core::reactivity::TrackingGuard,
 }
 
@@ -431,8 +441,17 @@ impl BuildScopeGuard {
         let previous = BUILD_SCOPE.with(|scope| scope.replace(Some(next)));
         Self {
             previous,
+            #[cfg(debug_assertions)]
+            _warning_scope: super::build_warnings::RegisteredBuild::enter(),
             _tracking: incular_core::reactivity::TrackingGuard::enter(reactive::track_source),
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn enter_cleanup(next: BuildScope) -> Self {
+        let guard = Self::enter(next);
+        guard._warning_scope.suppress();
+        guard
     }
 }
 
@@ -504,6 +523,8 @@ pub(crate) fn flush_deferred_invalidations() {
 thread_local! { pub(crate) static DEV_TASK_COMPLETION: Cell<bool> = const { Cell::new(false) }; }
 struct SignalInner<T> {
     value: incular_core::reactivity::ReactiveCell<T>,
+    #[cfg(debug_assertions)]
+    _creation: Option<super::build_warnings::CreationToken>,
     /// DevTools write counter; always present, only read under the feature.
     dev_write_count: std::cell::Cell<u64>,
     #[cfg(feature = "devtools")]
@@ -599,11 +620,39 @@ impl<T: 'static> Signal<T> {
     /// Creates single-threaded application state. It attaches to the runtime
     /// that reads it during a build. Clones may be explicitly shared between
     /// windows or independent applications on the same UI thread.
+    /// Keep state outside a repeatedly executing builder or initialize it once
+    /// as mounted local state; debug builds warn when retained state is recreated.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(value: T) -> Self {
+        Self::new_inner(
+            value,
+            #[cfg(debug_assertions)]
+            super::build_warnings::signal_created(std::panic::Location::caller()),
+        )
+    }
+
+    /// Internal state of an abstraction, not an application-authored Signal
+    /// declaration. Its owner determines its initialization lifetime.
+    #[inline]
+    pub(crate) fn new_framework(value: T) -> Self {
+        Self::new_inner(
+            value,
+            #[cfg(debug_assertions)]
+            None,
+        )
+    }
+
+    #[inline]
+    fn new_inner(
+        value: T,
+        #[cfg(debug_assertions)] creation: Option<super::build_warnings::CreationToken>,
+    ) -> Self {
         Self {
             inner: Rc::new(SignalInner {
                 value: incular_core::reactivity::ReactiveCell::new(value),
+                #[cfg(debug_assertions)]
+                _creation: creation,
                 dev_write_count: std::cell::Cell::new(0),
                 #[cfg(feature = "devtools")]
                 dev_signal_id: std::cell::Cell::new(None),

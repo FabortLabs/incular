@@ -1712,6 +1712,8 @@ mod selectable_text_shortcuts;
 mod semantic_action_dispatch;
 #[path = "semantic_set_text_user_edit.rs"]
 mod semantic_set_text_user_edit;
+#[path = "signal_creation_warnings.rs"]
+mod signal_creation_warnings;
 #[path = "simulation.rs"]
 mod simulation;
 #[path = "stack_over_scroll_hits.rs"]

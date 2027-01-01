@@ -42,13 +42,18 @@ cargo incular doctor                # what each platform still needs
 ```
 
 A new app has an `AGENTS.md`: the layout, commands, patterns and common mistakes,
-kept short because coding agents load it into every session.
+kept short because coding agents load it into every session. It also has a
+`clippy.toml` and enables `clippy::disallowed_methods`: run `cargo clippy`
+for hints about blocking UI calls and clocks or threads unavailable on the web.
+These are warnings, not a thread detector; narrowly allow a call in intentional
+native-only worker code.
 
 `new` and `init` take `--name`, `--id`, `--package-name` and `--incular-path`.
 `init` keeps the files already in the directory. With a `Cargo.toml` there, it
 writes only `Incular.toml` and lists the dependency and feature lines the
 manifest still needs; without one, it writes the manifest too, keeps an
-existing `src/main.rs` and `AGENTS.md`, and adds `/target` to an existing
+existing `src/main.rs`, `AGENTS.md`, and either spelling of the Clippy
+configuration, and adds `/target` to an existing
 `.gitignore`. In a workspace, both say how to add the app to its members.
 
 `run`, `hot-run` and `build` take:

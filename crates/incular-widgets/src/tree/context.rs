@@ -615,20 +615,42 @@ pub enum RawGestureLayoutError {
 
 thread_local! {
     static BUILDING_ELEMENT: Cell<Option<(ConsumerId, ElementId)>> = const { Cell::new(None) };
+    #[cfg(debug_assertions)]
+    static BUILDING_EPOCH: Cell<Option<u64>> = const { Cell::new(None) };
+    #[cfg(debug_assertions)]
+    static NEXT_BUILDING_EPOCH: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Names the element whose callback runs until the guard drops.
-pub(super) struct BuildingElement(Option<(ConsumerId, ElementId)>);
+pub(super) struct BuildingElement(
+    Option<(ConsumerId, ElementId)>,
+    #[cfg(debug_assertions)] Option<u64>,
+);
 
 impl BuildingElement {
     pub(super) fn enter(context: &DependencyContext, element: ElementId) -> Self {
-        Self(BUILDING_ELEMENT.replace(Some((context.consumer_id(), element))))
+        Self(
+            BUILDING_ELEMENT.replace(Some((context.consumer_id(), element))),
+            #[cfg(debug_assertions)]
+            BUILDING_EPOCH.replace(None),
+        )
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn enter_builder(context: &DependencyContext, element: ElementId) -> Self {
+        let guard = Self::enter(context, element);
+        let next = NEXT_BUILDING_EPOCH.get().wrapping_add(1);
+        NEXT_BUILDING_EPOCH.set(next);
+        BUILDING_EPOCH.set(Some(next));
+        guard
     }
 }
 
 impl Drop for BuildingElement {
     fn drop(&mut self) {
         BUILDING_ELEMENT.set(self.0);
+        #[cfg(debug_assertions)]
+        BUILDING_EPOCH.set(self.1);
     }
 }
 
@@ -639,6 +661,14 @@ pub fn building_element(consumer: ConsumerId) -> Option<ElementId> {
     BUILDING_ELEMENT
         .get()
         .and_then(|(building, element)| (building == consumer).then_some(element))
+}
+
+/// Actual nested builder evaluation, not a dependency effect or a nested
+/// temporary context scope. Exists only in debug builds.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn building_epoch(consumer: ConsumerId) -> Option<(ElementId, u64)> {
+    Some((building_element(consumer)?, BUILDING_EPOCH.get()?))
 }
 
 pub(super) struct RawGestureLayoutReplacement {

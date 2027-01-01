@@ -128,6 +128,55 @@ pub(super) fn running_builder() -> Option<RunningBuilder> {
     building_element().map(RunningBuilder::Element)
 }
 
+/// Debug-only identity of an actual builder evaluation, excluding dependency
+/// effects, painter callbacks, and memo/effect computations.
+#[cfg(debug_assertions)]
+pub(super) fn signal_creation_scope()
+-> Option<(Rc<ReactiveBinding>, super::build_warnings::Owner, u64)> {
+    use super::build_warnings::{Owner, registered_build};
+    if TRACKING_STACK
+        .try_with(|stack| {
+            stack
+                .try_borrow()
+                .ok()
+                .is_none_or(|stack| !stack.is_empty())
+        })
+        .ok()?
+        || UNTRACKED.try_with(Cell::get).ok()?
+    {
+        return None;
+    }
+    let registered = registered_build().and_then(|epoch| {
+        super::BUILD_SCOPE
+            .try_with(|scope| {
+                let scope = scope.try_borrow().ok()?;
+                let scope = scope.as_ref()?;
+                Some((
+                    scope.binding.clone(),
+                    scope.element.map_or(Owner::InitialRoot, Owner::Registered),
+                    epoch,
+                ))
+            })
+            .ok()
+            .flatten()
+    });
+    if let Some((consumer, host)) = incular_core::active_build() {
+        let nested = host.and_then(|host| host.downcast::<ReactiveBinding>().ok());
+        // An independently constructed application can run its root while
+        // an outer application's widget context is active.
+        if registered.as_ref().is_some_and(|(binding, _, _)| {
+            nested
+                .as_ref()
+                .is_none_or(|inner| inner.root != binding.root)
+        }) {
+            return registered;
+        }
+        let (element, epoch) = incular_widgets::internal::building_epoch(consumer)?;
+        return Some((nested?, Owner::Nested(element), epoch));
+    }
+    registered
+}
+
 fn current_element() -> Option<ElementId> {
     super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().and_then(|scope| scope.element))
 }
@@ -1396,7 +1445,7 @@ where
         Self {
             inner: Rc::new(ActionInner {
                 operation,
-                state: Signal::new(ActionState::Idle),
+                state: Signal::new_framework(ActionState::Idle),
                 bindings: RefCell::default(),
                 active: RefCell::new(None),
                 generation: Cell::new(0),
