@@ -10,6 +10,8 @@ mod application_activation;
 mod application_shell;
 #[path = "back_gesture.rs"]
 mod back_gesture;
+#[path = "background.rs"]
+mod background;
 #[path = "clipboard.rs"]
 mod clipboard;
 #[path = "data_root.rs"]

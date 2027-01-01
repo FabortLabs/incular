@@ -322,6 +322,61 @@ fn nested_reporting_scopes_restore_the_handler_even_after_unwind() {
 }
 
 #[test]
+fn a_set_handler_outlives_the_call_that_installs_it() {
+    use std::cell::RefCell;
+
+    use incular_core::FlutterErrorHandler;
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let handler = |name: &'static str| -> FlutterErrorHandler {
+        let seen = seen.clone();
+        Rc::new(move |details| {
+            seen.borrow_mut()
+                .push(format!("{name} {}", details.summary().as_str()));
+        })
+    };
+    let report = |message| FlutterError::report_error(&FlutterErrorDetails::new(message));
+
+    // `main` returns before the first frame on Android and the web.
+    let main = || assert!(FlutterError::set_error_handler(Some(handler("app"))).is_none());
+    main();
+    report("frame");
+
+    let inner = handler("inner");
+    FlutterError::with_error_handler(
+        move |details| inner(details),
+        || {
+            report("nested");
+            let scoped = FlutterError::set_error_handler(Some(handler("replaced")));
+            assert!(scoped.is_some());
+            report("nested");
+        },
+    );
+    report("after the scope");
+
+    let app = FlutterError::set_error_handler(None).expect("the application's handler");
+    FlutterError::with_error_presenter(
+        {
+            let present = handler("presenter");
+            move |details| present(details)
+        },
+        || report("unhandled"),
+    );
+    app(&FlutterErrorDetails::new("called directly"));
+    assert_eq!(
+        *seen.borrow(),
+        [
+            "app frame",
+            "inner nested",
+            "replaced nested",
+            "app after the scope",
+            "presenter unhandled",
+            "app called directly",
+        ]
+    );
+}
+
+#[test]
 fn malformed_construction_formats_all_four_complete_assertion_reports() {
     use incular_core::ErrorDiagnostic;
 

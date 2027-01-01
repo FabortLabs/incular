@@ -26,6 +26,8 @@ mod animate;
 mod animated_builders;
 #[path = "animated_cross_fade.rs"]
 mod animated_cross_fade;
+#[path = "animated_list_edits.rs"]
+mod animated_list_edits;
 #[path = "animated_size.rs"]
 mod animated_size;
 #[path = "animated_switcher.rs"]
@@ -1102,6 +1104,8 @@ mod focus_traversal_group;
 mod force_press;
 #[path = "forms.rs"]
 mod forms;
+#[path = "frame_budgets.rs"]
+mod frame_budgets;
 #[path = "generated_subtree_keys.rs"]
 mod generated_subtree_keys;
 #[path = "gesture_buttons.rs"]
@@ -1186,6 +1190,8 @@ mod mouse_region_enter_order;
 mod navigation_platform_scopes;
 #[path = "navigation_scopes.rs"]
 mod navigation_scopes;
+#[path = "network_image.rs"]
+mod network_image;
 #[path = "neutral_defaults.rs"]
 mod neutral_defaults;
 #[path = "notification_retention.rs"]
@@ -1296,6 +1302,8 @@ mod semantics;
 mod semantics_flutter_parity;
 #[path = "semantics_leaf_updates.rs"]
 mod semantics_leaf_updates;
+#[path = "semantics_memory.rs"]
+mod semantics_memory;
 #[path = "shader_backdrop.rs"]
 mod shader_backdrop;
 #[path = "shape_borders.rs"]
@@ -1332,6 +1340,8 @@ mod stretch_overscroll;
 mod subtree_skipping;
 #[path = "subtree_validation_cache.rs"]
 mod subtree_validation_cache;
+#[path = "svg.rs"]
+mod svg;
 #[path = "tap_cancel_arena.rs"]
 mod tap_cancel_arena;
 #[path = "text_color.rs"]

@@ -212,6 +212,7 @@ pub struct Application {
     single_instance_policy: Option<SingleInstancePolicy>,
     declared_links: Option<DeclaredLinks>,
     declared_app: Option<DeclaredApp>,
+    declared_id: Option<&'static str>,
     link_routing: Cell<bool>,
     display_catalog: Arc<RwLock<DisplayCatalog>>,
     pub(crate) simulation_receiver: mpsc::Receiver<simulation::SimulationRequest>,
@@ -530,6 +531,7 @@ impl Application {
             single_instance_policy: None,
             declared_links: None,
             declared_app: None,
+            declared_id: None,
             link_routing: Cell::new(true),
             display_catalog,
             simulation_receiver,
@@ -858,6 +860,18 @@ impl Application {
     #[must_use]
     pub const fn declared_app(&self) -> Option<&DeclaredApp> {
         self.declared_app.as_ref()
+    }
+
+    /// Tells the app's id, under which desktops keep its data.
+    #[doc(hidden)]
+    pub const fn declare_id(&mut self, id: Option<&'static str>) {
+        self.declared_id = id;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared_id(&self) -> Option<&'static str> {
+        self.declared_id
     }
 
     /// Whether the outermost mounted `Router` follows the links that open the
@@ -3673,6 +3687,19 @@ impl Application {
         self.fail_simulation_window(window_id);
         self.fail_native_requests_for_window(window_id, PlatformOperationError::stale_resource());
         self.fail_file_dialog_requests_for_window(window_id, FileDialogError::ParentClosed);
+        let slot = self
+            .registry
+            .borrow()
+            .shared(window_id)
+            .map(|shared| shared.delegate.clone());
+        if let Some(slot) = slot {
+            let mut delegate = slot.take();
+            let closing = delegate.take_closing();
+            slot.replace(delegate);
+            if let Some(closing) = closing {
+                closing();
+            }
+        }
         let record = self.registry.borrow_mut().close(window_id);
         let Some(mut record) = record else {
             self.registry.borrow_mut().stale_window_commands += 1;

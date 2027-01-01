@@ -126,3 +126,7 @@ An app that declares link schemes runs once per link on Windows and Linux. The
 process that a link started hands it to the one that already runs
 (`acquire_for_links`) and ends; a process without a link opens its own window. A
 `SingleInstancePolicy` of the app takes the place of that.
+
+Desktops start no app for a background task, so `install_background_host` keeps the
+schedules in the app's data directory and lets the scheduler of
+`incular-platform` run them while the app is open.

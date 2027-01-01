@@ -277,7 +277,9 @@ impl WidgetTree {
                     offsets.push(offset);
                 }
                 // Retained cells after the active layout are parked, not
-                // laid out or painted. Keep child-offset indexing aligned.
+                // laid out or painted. They keep their place in the grid, so
+                // copied text stays in reading order.
+                offsets.extend(&self.two_dimensional_state_live(id).parked_offsets);
                 offsets.resize(children.len(), Offset::ZERO);
                 (constraints.constrain(layout_size), offsets.into())
             }

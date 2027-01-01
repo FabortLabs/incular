@@ -15,6 +15,9 @@ mod notifications;
 #[cfg(target_os = "linux")]
 mod owned_windows;
 
+#[doc(hidden)]
+pub mod power;
+
 pub use incular_desktop::RunError;
 #[doc(hidden)]
 #[cfg(all(feature = "media", target_os = "linux"))]
@@ -85,6 +88,10 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
         notifications::install(app);
+    }
+
+    fn install_background(&self, id: Option<&str>) {
+        incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 
     fn take_system_environment_change(&self) -> bool {
@@ -254,6 +261,8 @@ impl incular_desktop::DesktopApplicationShellServices for LinuxDesktopPlatformSe
         system: incular_platform::NativeWindowSystem,
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
+        // The shell names the window system here, before it starts the watch.
+        self.environment.set_window_system(system);
         self.application_shell
             .refine_capabilities(system, capabilities);
     }
