@@ -177,6 +177,16 @@ fn loopback_actual_http_rejects_wrong_host_path_state_and_releases_listener() {
     assert!(response.starts_with("HTTP/1.1 200"));
     assert!(!response.contains("private"));
     assert!(matches!(wait(future), Ok(Outcome::Redirect(_))));
+    #[cfg(target_os = "linux")]
+    {
+        // A successful server-close leaves accepted sockets in TIME_WAIT.
+        // Retry immediately on the same address without picking a new port.
+        let mut second = web_auth::open("https://issuer.example/?state=next", &redirect);
+        assert!(send("/callback?state=fresh", &host).starts_with("HTTP/1.1 400"));
+        assert!(poll(&mut second).is_pending());
+        assert!(send("/callback?state=next&code=second", &host).starts_with("HTTP/1.1 200"));
+        assert!(matches!(wait(second), Ok(Outcome::Redirect(_))));
+    }
     let end = Instant::now() + Duration::from_secs(2);
     while TcpStream::connect(("127.0.0.1", port)).is_ok() {
         assert!(Instant::now() < end);
@@ -205,6 +215,25 @@ fn loopback_cancel_closes_listener_and_rejects_external_binding() {
     assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
     attempt.cancel();
     assert_eq!(wait(attempt), Ok(Outcome::Cancelled));
+    #[cfg(target_os = "linux")]
+    {
+        let mut retry = web_auth::open(
+            "https://issuer.example/?state=retry",
+            format!("http://127.0.0.1:{port}/callback"),
+        );
+        match poll(&mut retry) {
+            Poll::Ready(Err(DeviceError::Busy)) => {}
+            Poll::Pending => {
+                retry.cancel();
+                assert_eq!(wait(retry), Ok(Outcome::Cancelled));
+            }
+            other => {
+                panic!(
+                    "a cancelled listener is Busy during cleanup, not a binding error: {other:?}"
+                )
+            }
+        }
+    }
     let end = Instant::now() + Duration::from_secs(2);
     while TcpStream::connect(("127.0.0.1", port)).is_ok() {
         assert!(Instant::now() < end);

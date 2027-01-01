@@ -414,7 +414,7 @@ fn start_engine(mtm: MainThreadMarker) {
             let window = CONTROLLER.with_borrow(|controller| {
                 controller
                     .as_ref()
-                    .and_then(|controller| controller.view().window())
+                    .and_then(|controller| controller.view()?.window())
             });
             if let Some(window) = window {
                 incular_platform::web_auth::apple::open(

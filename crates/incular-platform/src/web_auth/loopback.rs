@@ -4,12 +4,33 @@ use crate::{
     device::{DeviceError, spawn},
     links,
 };
+use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
+use url::Url;
+
+// Cancellation returns to the caller immediately, while a bounded read may
+// still be unwinding. Keep the listener lease until the socket really closes.
+static LISTENER_ACTIVE: AtomicBool = AtomicBool::new(false);
+struct ListenerLease;
+impl ListenerLease {
+    fn acquire() -> Result<Self, DeviceError> {
+        LISTENER_ACTIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self)
+            .map_err(|_| DeviceError::Busy)
+    }
+}
+impl Drop for ListenerLease {
+    fn drop(&mut self) {
+        LISTENER_ACTIVE.store(false, Ordering::Release);
+    }
+}
 
 /// Starts listening before opening the user's default browser.
 pub fn open(session: Session) {
@@ -40,14 +61,12 @@ pub fn listen(session: Session) -> Result<(), DeviceError> {
     let Some(port) = redirect.port() else {
         return Err(DeviceError::Unsupported);
     };
-    let listener = match TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)) {
-        Ok(listener) if listener.set_nonblocking(true).is_ok() => listener,
-        _ => return Err(DeviceError::Unavailable),
-    };
+    let lease = ListenerLease::acquire()?;
+    let listener = bind_listener(port).map_err(|_| DeviceError::Unavailable)?;
     let worker = session.clone();
     if thread::Builder::new()
         .name("incular-web-auth".into())
-        .spawn(move || serve(listener, worker))
+        .spawn(move || serve(listener, worker, lease))
         .is_err()
     {
         return Err(DeviceError::Unavailable);
@@ -55,28 +74,89 @@ pub fn listen(session: Session) -> Result<(), DeviceError> {
     Ok(())
 }
 
-fn serve(listener: TcpListener, session: Session) {
+fn bind_listener(port: u16) -> std::io::Result<TcpListener> {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
+    // TIME_WAIT from an earlier completed callback must not block a retry
+    // on the same registered Linux port. Never set SO_REUSEPORT.
+    #[cfg(target_os = "linux")]
+    socket.set_reuse_address(true)?;
+    // Windows SO_REUSEADDR can permit another process to intercept callbacks.
+    #[cfg(target_os = "windows")]
+    exclusive_address(&socket)?;
+    socket.bind(&SocketAddrV4::new(Ipv4Addr::LOCALHOST, port).into())?;
+    socket.listen(16)?;
+    socket.set_nonblocking(true)?;
+    Ok(socket.into())
+}
+
+#[cfg(target_os = "windows")]
+fn exclusive_address(socket: &Socket) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        SO_REUSEADDR, SOL_SOCKET, WSAGetLastError, setsockopt,
+    };
+    // winsock2.h defines SO_EXCLUSIVEADDRUSE as ~SO_REUSEADDR; the
+    // workspace's windows-sys 0.52 bindings expose only SO_REUSEADDR.
+    let exclusive_option = !SO_REUSEADDR;
+    let enabled = 1_i32;
+    // SAFETY: a live WinSock socket and correctly sized option value. Setting
+    // exclusive use before bind prevents another listener taking the address.
+    let status = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as usize,
+            SOL_SOCKET,
+            exclusive_option,
+            (&enabled as *const i32).cast(),
+            std::mem::size_of::<i32>() as i32,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        // SAFETY: obtains the calling thread's last WinSock error.
+        Err(std::io::Error::from_raw_os_error(unsafe {
+            WSAGetLastError()
+        }))
+    }
+}
+
+fn serve(listener: TcpListener, session: Session, lease: ListenerLease) {
     let deadline = Instant::now() + TIMEOUT;
     while !session.is_finished() && Instant::now() < deadline {
         match listener.accept() {
             Ok((mut stream, peer)) if peer.ip().is_loopback() => {
-                let _ = handle(&mut stream, &session);
+                if let Ok(Some(callback)) = handle(&mut stream, &session) {
+                    // Release the port before waking the app, which may start
+                    // another transaction on this exact registered address.
+                    drop(stream);
+                    drop(listener);
+                    drop(lease);
+                    session.finish(Ok(Outcome::Redirect(callback)));
+                    return;
+                }
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(20))
             }
             Err(_) => {
+                drop(listener);
+                drop(lease);
                 session.finish(Err(DeviceError::Unavailable));
                 return;
             }
         }
     }
+    drop(listener);
+    drop(lease);
     session.finish(Ok(Outcome::Cancelled));
 }
 
-fn handle(stream: &mut TcpStream, session: &Session) -> std::io::Result<()> {
+fn handle(stream: &mut TcpStream, session: &Session) -> std::io::Result<Option<Url>> {
     let timeout = Duration::from_millis(250);
+    // Windows accept can inherit nonblocking mode from the listener; use
+    // explicitly bounded blocking I/O for the accepted connection.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     let deadline = Instant::now() + timeout;
@@ -95,39 +175,40 @@ fn handle(stream: &mut TcpStream, session: &Session) -> std::io::Result<()> {
     let accepted = if request.len() <= MAX_ADDRESS {
         callback(&request, session)
     } else {
-        false
+        None
     };
-    let (status, body) = if accepted {
-        ("200 OK", "Authorization complete. You may close this tab.")
+    let (status, body) = if accepted.is_some() {
+        (
+            "200 OK",
+            "Authorization callback received. You may close this tab.",
+        )
     } else {
         (
             "400 Bad Request",
             "This is not the requested authorization callback.",
         )
     };
-    write!(
+    let _ = write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
         body.len()
-    )
+    );
+    Ok(accepted)
 }
 
-fn callback(request: &[u8], session: &Session) -> bool {
-    let Ok(request) = std::str::from_utf8(request) else {
-        return false;
-    };
-    let Some((headers, _)) = request.split_once("\r\n\r\n") else {
-        return false;
-    };
+fn callback(request: &[u8], session: &Session) -> Option<Url> {
+    if session.is_finished() {
+        return None;
+    }
+    let request = std::str::from_utf8(request).ok()?;
+    let (headers, _) = request.split_once("\r\n\r\n")?;
     let mut lines = headers.split("\r\n");
-    let Some(line) = lines.next() else {
-        return false;
-    };
+    let line = lines.next()?;
     let mut parts = line.split(' ');
     let (Some("GET"), Some(target), Some("HTTP/1.1" | "HTTP/1.0"), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return false;
+        return None;
     };
     let redirect = session.request().redirect();
     if !target.starts_with('/')
@@ -135,7 +216,7 @@ fn callback(request: &[u8], session: &Session) -> bool {
         || target.contains(['#', '\\'])
         || target.split('?').next() != Some(redirect.path())
     {
-        return false;
+        return None;
     }
     let host = format!("127.0.0.1:{}", redirect.port().unwrap_or_default());
     let mut hosts = lines.filter_map(|line| {
@@ -143,7 +224,7 @@ fn callback(request: &[u8], session: &Session) -> bool {
         key.eq_ignore_ascii_case("host").then_some(value.trim())
     });
     if hosts.next() != Some(host.as_str()) || hosts.next().is_some() {
-        return false;
+        return None;
     }
-    session.redirect(&format!("http://{host}{target}"))
+    session.request().accepts(&format!("http://{host}{target}"))
 }

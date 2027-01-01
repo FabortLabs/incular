@@ -3093,11 +3093,13 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
+ "socket2",
  "subtle",
  "thiserror 2.0.20",
  "url",
  "wasm-bindgen",
  "web-sys",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
