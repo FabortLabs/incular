@@ -1,8 +1,8 @@
 //! The application and scene delegates.
 
 use super::{
-    CONTROLLER, background, controller::IncularViewController, environment, launch, links,
-    view::IncularView, with_shell,
+    CONTROLLER, background, content_protection, controller::IncularViewController, environment,
+    launch, links, view::IncularView, with_shell,
 };
 use incular_platform::AppLifecycleState;
 use objc2::{
@@ -154,6 +154,7 @@ define_class!(
             if super::controller().is_some_and(|shown| std::ptr::eq(&*shown, &*controller)) {
                 launch::cover(&window, mtm);
             }
+            content_protection::update();
             environment::refresh();
         }
 
@@ -169,11 +170,13 @@ define_class!(
 
         #[unsafe(method(sceneDidBecomeActive:))]
         fn did_become_active(&self, _scene: &UIScene) {
+            content_protection::set_active(true);
             lifecycle(AppLifecycleState::Resumed);
         }
 
         #[unsafe(method(sceneWillResignActive:))]
         fn will_resign_active(&self, _scene: &UIScene) {
+            content_protection::set_active(false);
             lifecycle(AppLifecycleState::Inactive);
         }
 

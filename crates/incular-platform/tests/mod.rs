@@ -14,6 +14,8 @@ mod back_gesture;
 mod background;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "content_sensitivity.rs"]
+mod content_sensitivity;
 #[path = "data_root.rs"]
 mod data_root;
 #[path = "data_transfer.rs"]

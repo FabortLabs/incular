@@ -5,6 +5,7 @@ mod auxiliary_positioning;
 mod background;
 #[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
+mod content_protection;
 #[cfg(not(target_arch = "wasm32"))]
 mod device_files;
 mod display;
@@ -40,6 +41,8 @@ pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_e
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 #[cfg(not(target_arch = "wasm32"))]
 pub use background::install as install_background_host;
+#[doc(hidden)]
+pub use content_protection::ContentProtection;
 pub use external_drag::ExternalFileDragState;
 pub use gpu_recovery::GpuContextChange;
 pub use incular_host::PresentGate;
@@ -73,14 +76,13 @@ use incular_core::Offset;
 use incular_core::WindowResizeDirection;
 use incular_core::time::Instant;
 use incular_platform::{
-    ApplicationActivation, Assertiveness, CapabilitySupport, ContentSensitivityBackend,
-    ContentSensitivityNoOpReason, ContentSensitivityOutcome, CursorGrabMode, Fullscreen,
-    NativeOperationCompletion, NativeWindowSystem, NoopContentSensitivityBackend,
-    PhysicalScreenPosition, PhysicalSize, PlatformCapabilities, PlatformEvent, PlatformLifecycle,
-    PlatformOperationError, PlatformOperationErrorKind, SemanticsAnnouncement, SemanticsEvent,
-    UserAttentionType, WindowCommand, WindowEvent as IncularWindowEvent, WindowIcon,
-    WindowId as IncularWindowId, WindowKind, WindowLevel, WindowLifecycle, WindowMetrics,
-    WindowObservedState, WindowOperation, WindowOptions,
+    ApplicationActivation, Assertiveness, CapabilitySupport, CursorGrabMode, Fullscreen,
+    NativeOperationCompletion, NativeWindowSystem, PhysicalScreenPosition, PhysicalSize,
+    PlatformCapabilities, PlatformEvent, PlatformLifecycle, PlatformOperationError,
+    PlatformOperationErrorKind, SemanticsAnnouncement, SemanticsEvent, UserAttentionType,
+    WindowCommand, WindowEvent as IncularWindowEvent, WindowIcon, WindowId as IncularWindowId,
+    WindowKind, WindowLevel, WindowLifecycle, WindowMetrics, WindowObservedState, WindowOperation,
+    WindowOptions,
 };
 use incular_runtime::{
     Application, NativeApplicationShellEvent, NativeFileDialogCompletion, NativeWindowCommand,
@@ -1163,6 +1165,9 @@ impl DesktopHost {
             system,
             self.platform_services.as_ref(),
         );
+        let content_sensitivity = self.platform_services.content_sensitivity_backend(&window);
+        capabilities.window.content_sensitivity = content_sensitivity.capability().into();
+        let protection = content_protection::ContentProtection::new(content_sensitivity);
         capabilities.data_transfer.clipboard_text = clipboard_format_bidirectional_support(
             clipboard_capabilities,
             &incular_platform::TransferFormat::PlainText,
@@ -1288,7 +1293,7 @@ impl DesktopHost {
                 environment,
                 external_file_drag: ExternalFileDragState::default(),
                 accessibility,
-                content_sensitivity: NoopContentSensitivityBackend,
+                protection,
                 #[cfg(feature = "devtools")]
                 pending_frames: std::collections::VecDeque::new(),
                 reveal_deadline: reveal_after_first_frame
@@ -1528,17 +1533,7 @@ impl DesktopHost {
                             .map_err(map_external_error);
                     }
                     WindowOperation::SetContentSensitivity(sensitivity) => {
-                        operation_result = match state.content_sensitivity.apply(sensitivity) {
-                            ContentSensitivityOutcome::Applied { .. }
-                            | ContentSensitivityOutcome::NoOp {
-                                reason: ContentSensitivityNoOpReason::Unchanged,
-                                ..
-                            } => Ok(()),
-                            ContentSensitivityOutcome::NoOp {
-                                reason: ContentSensitivityNoOpReason::Unsupported,
-                                ..
-                            } => Err(PlatformOperationError::unsupported()),
-                        };
+                        relation = Some(RelationChange::ContentSensitivity(sensitivity));
                     }
                     WindowOperation::SetParent(_) => relation = Some(RelationChange::Parent),
                     WindowOperation::SetPlacement(_) => relation = Some(RelationChange::Placement),
@@ -1573,6 +1568,9 @@ impl DesktopHost {
             }
             Some(RelationChange::Parent) => operation_result = self.attach_to_parent(window_id),
             Some(RelationChange::Decorations) => operation_result = self.style_if_dialog(window_id),
+            Some(RelationChange::ContentSensitivity(sensitivity)) => {
+                operation_result = self.set_content_sensitivity(native_id, sensitivity);
+            }
             Some(RelationChange::Placement) => self.reposition_native_auxiliary(window_id),
             Some(RelationChange::Enabled(enabled)) => {
                 if !enabled {
@@ -2355,9 +2353,7 @@ fn desktop_platform_capabilities() -> PlatformCapabilities {
     capabilities.window.request_focus = CapabilitySupport::Supported;
     capabilities.window.request_redraw = CapabilitySupport::Supported;
     capabilities.window.close = CapabilitySupport::Supported;
-    // The current shared desktop adapter deliberately uses the explicit no-op
-    // sensitivity backend. OS-specific enforcement can publish Supported when
-    // a real adapter is installed.
+    // Each window asks the backend that the platform made for it.
     capabilities.window.content_sensitivity = CapabilitySupport::Unsupported;
     capabilities.display.enumerate_displays = CapabilitySupport::Supported;
     capabilities.display.query_current_display = CapabilitySupport::Supported;
@@ -3291,6 +3287,7 @@ fn platform_menu_modifiers(modifiers: winit::keyboard::ModifiersState) -> Shortc
 
 /// A change that needs the window's parent or the whole host.
 enum RelationChange {
+    ContentSensitivity(incular_config::ContentSensitivity),
     Decorations,
     Visible(bool),
     Parent,

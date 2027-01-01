@@ -57,6 +57,8 @@ The API-focused examples demonstrate both construction styles:
   `Container::builder()` and explicit defaults.
 - `widget_basics` shows a generic `Container` child containing `Text`, a
   feature-gated Controls button, and a feature-gated Material action surface.
+- `private_screen` hides its window from screenshots and recordings while it
+  shows a card number.
 - `counter` builds its button from Material, from Incular's own controls, or
   from a plain gesture detector, depending on the enabled features.
 

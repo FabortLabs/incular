@@ -1,6 +1,7 @@
 //! Native transient presentation hosts for the shared desktop event loop.
 
 use crate::DesktopPlatformServices;
+use crate::content_protection::ContentProtection;
 use crate::input::WindowInputState;
 use crate::pointer::{NativeCursorCoordinator, PointerDeviceRegistry};
 use crate::transient_input::offset_transient_platform_event;
@@ -70,6 +71,7 @@ pub(super) struct NativeTransientState {
     requested_position: Option<PhysicalPosition<i32>>,
     visible: bool,
     occluded: bool,
+    pub(crate) protection: ContentProtection,
     /// The renderer also owns this window through its surface target. Keeping
     /// the host reference last preserves renderer-before-window teardown.
     window: Arc<Window>,
@@ -85,6 +87,10 @@ impl NativeTransientState {
         now: incular_core::time::Instant,
     ) -> (bool, Option<incular_core::time::Instant>) {
         self.retry.poll(now, true)
+    }
+
+    pub(crate) const fn owner(&self) -> IncularWindowId {
+        self.key.owner
     }
 
     /// Dispatches an owed paced retry redraw.
@@ -455,6 +461,17 @@ impl TransientContext<'_> {
             self.track_native_window_drop(native_id);
             return false;
         };
+        let mut protection =
+            ContentProtection::new(self.platform_services.content_sensitivity_backend(&window));
+        let of_owner = parent.protection.applied();
+        if of_owner != protection.applied()
+            && let Err(error) = protection.settle(of_owner)
+        {
+            // Inside the window it stays hidden.
+            incular_core::console_error!("Incular transient protection failed: {error}");
+            self.track_native_window_drop(native_id);
+            return false;
+        }
         if let Err(error) =
             self.platform_services
                 .attach_transient(system, &parent.window, &window, snapshot.role)
@@ -483,6 +500,7 @@ impl TransientContext<'_> {
                 requested_position: Some(position),
                 visible: false,
                 occluded: false,
+                protection,
             },
         );
         true

@@ -1478,6 +1478,14 @@ a version and date when publishing.
   borders and one accent, from phone to desktop width. `examples/ui` holds the
   theme and icons they share, ready to copy into an app. The README pictures
   are new too.
+- `SensitiveContent` hides its window from screenshots, recordings and shared
+  screens on every Android version, Windows and macOS, together with the popups
+  and dialogs of the window. On iOS it covers the app while the screen is
+  recorded or mirrored and in the app switcher. Before, it worked only from
+  Android 15 on, and not for screenshots. macOS 15.4 and later may ignore it,
+  and say `Unknown`; Linux and browsers say `Unsupported`.
+  `ContentSensitivityCapability::Unknown` and
+  `ContentSensitivityNoOpReason::Refused` are new.
 
 ## 0.1.6 — 2026-12-12
 

@@ -6,7 +6,7 @@ use crate::{
 use accesskit_winit::Adapter as AccessKitAdapter;
 use incular_accessibility::{AccessKitProjection, MobileAccessibilityProjection};
 use incular_host::HostSurface;
-use incular_platform::{NoopContentSensitivityBackend, WindowId};
+use incular_platform::WindowId;
 use incular_runtime::{Application, SemanticsHandle};
 use std::sync::Arc;
 use winit::window::Window;
@@ -68,7 +68,7 @@ pub(crate) struct NativeWindowState {
     pub(crate) environment: DesktopEnvironmentProvider,
     pub(crate) external_file_drag: ExternalFileDragState,
     pub(crate) accessibility: NativeAccessibilityState,
-    pub(crate) content_sensitivity: NoopContentSensitivityBackend,
+    pub(crate) protection: crate::content_protection::ContentProtection,
     /// Runtime stats of frames queued on the compositor thread, oldest
     /// first, recorded to DevTools as each one settles.
     #[cfg(feature = "devtools")]
