@@ -38,6 +38,7 @@ pub mod devices;
 pub mod doctor;
 pub mod ios;
 pub mod links;
+pub mod mcp;
 pub mod new;
 pub mod package;
 pub mod permissions;
@@ -85,6 +86,7 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Init(args) => new::init(&args),
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
+        Command::Mcp(args) => mcp::serve(&args),
         Command::HotRun(args) => hot_run(&args),
         Command::Test(args) => test::run(&args),
         Command::Package(args) => package::run(&args),
@@ -160,14 +162,22 @@ fn build(args: &BuildArgs) -> Result<()> {
 
 fn run_app(args: &RunArgs) -> Result<()> {
     let mobile = args.platform != Platform::Desktop;
-    if !mobile && (args.screenshot.is_some() || args.no_logs) {
-        bail!("--screenshot and --no-logs are for Android and iOS");
+    if !mobile && args.no_logs {
+        bail!("--no-logs is for Android and iOS");
     }
     if mobile && !args.args.is_empty() {
         bail!("arguments after -- are for desktop runs");
     }
     if args.platform != Platform::Android && (args.device.is_some() || args.abi.is_some()) {
         bail!("--device and --abi are for Android");
+    }
+    if !mobile && let Some(path) = &args.screenshot {
+        return mcp::desktop_screenshot(
+            &args.app,
+            &args.args,
+            path,
+            Duration::from_secs(args.wait),
+        );
     }
     let project = Project::find(&args.app.selection())?;
     let profile = args.app.profile();

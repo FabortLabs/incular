@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod automation;
 pub mod http_activity;
 
 /// Oldest wire protocol that remains compatible with this implementation.

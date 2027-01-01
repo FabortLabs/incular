@@ -315,6 +315,15 @@ impl Project {
         })
     }
 
+    /// Enable the app-local DevTools target, including aliased dependencies.
+    pub(crate) fn automation_feature(&self) -> Result<String> {
+        let name = self
+            .incular_name
+            .as_deref()
+            .context("the selected app has no Incular dependency")?;
+        Ok(format!("{name}/devtools"))
+    }
+
     /// The Cargo features of `incular` that hold Apple's code for the declared
     /// permissions, such as `incular/permission-camera`. Apple refuses apps
     /// with that code but no reason in `Info.plist`, so only `[permissions]`

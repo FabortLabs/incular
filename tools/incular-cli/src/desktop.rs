@@ -143,7 +143,8 @@ pub fn bundle(config: &AppConfig, name: &str, executable: &Path, dir: &Path) -> 
     process::run(
         Command::new("codesign")
             .args(["--force", "--sign", "-"])
-            .arg(&app),
+            .arg(&app)
+            .stdout(Stdio::null()),
     )?;
     Ok(app)
 }
@@ -244,6 +245,34 @@ pub fn run(
         command.arg("--").args(app_args);
     }
     process::run(&mut command)
+}
+
+/// Build and launch exactly the selected app, using the authenticated
+/// DevTools service. The MCP stream owns stdout, never the child.
+pub(crate) fn automation_command(
+    project: &Project,
+    profile: Profile,
+    features: Option<&[String]>,
+    app_args: &[String],
+) -> Result<Command> {
+    let mut features = features.unwrap_or_default().to_vec();
+    features.push(project.automation_feature()?);
+    let built = build(project, profile, Some(&features))?;
+    let executable = if needs_bundle(&project.config) {
+        built.join("Contents/MacOS").join(project.target.name())
+    } else {
+        built
+    };
+    let mut command = Command::new(executable);
+    command
+        .args(app_args)
+        .env("CARGO_MANIFEST_DIR", &project.dir)
+        .env("INCULAR_DEVTOOLS", "1")
+        .current_dir(&project.dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(command)
 }
 
 /// Tells macOS about the bundle's links, which it otherwise learns when the

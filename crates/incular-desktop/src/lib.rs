@@ -221,6 +221,8 @@ impl RuntimeWake for DesktopWake {
         let _ = self.0.send_event(RuntimeWakeEvent::Runtime);
     }
 }
+#[cfg(feature = "devtools")]
+mod devtools_automation;
 /// Runs an application built with Incular's declarative root API. Button
 /// callbacks are dispatched by `Runtime`; the legacy action callback is empty.
 #[cfg(feature = "devtools")]

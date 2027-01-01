@@ -92,7 +92,14 @@ impl<S: Subscriber> Layer<S> for DiagnosticsTracingLayer {
                 tracing::Level::WARN => "warn",
                 tracing::Level::ERROR => "error",
             };
-            let _ = sink.try_push(TargetEvent::Log {
+            if level == "error" && !incular_runtime::error_diagnostics::is_duplicate_trace() {
+                sink.record_automation_error(&format!(
+                    "{}: {}",
+                    bounded(metadata.target(), 128),
+                    bounded(&message, 360)
+                ));
+            }
+            let _ = sink.try_push_unobserved(TargetEvent::Log {
                 level: level.into(),
                 target: bounded(metadata.target(), 256).into(),
                 message: bounded(&message, 4096).into(),

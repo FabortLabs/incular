@@ -2473,7 +2473,10 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "directories",
+ "getrandom 0.3.4",
  "image",
+ "incular-devtools-protocol",
  "semver",
  "serde",
  "serde_json",
@@ -2482,6 +2485,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "toml",
+ "tungstenite",
  "ureq",
 ]
 
@@ -2592,6 +2596,7 @@ dependencies = [
  "accesskit_winit",
  "arboard",
  "ashpd",
+ "base64 0.22.1",
  "fs4",
  "getrandom 0.3.4",
  "global-hotkey",

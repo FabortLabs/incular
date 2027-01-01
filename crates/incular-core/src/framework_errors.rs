@@ -51,7 +51,15 @@ impl ApplicationErrorHook {
 
     /// Dispatches only to an application hook; indicates whether one handled
     /// the error. Used by paths with existing specialized notification APIs.
+    #[cfg_attr(feature = "error-diagnostics", track_caller)]
     pub fn dispatch(details: &FlutterErrorDetails) -> bool {
+        #[cfg(feature = "error-diagnostics")]
+        crate::error_diagnostics::report(std::panic::Location::caller());
+        Self::dispatch_inner(details)
+    }
+
+    // A regular FlutterError report already notified the passive observer.
+    fn dispatch_inner(details: &FlutterErrorDetails) -> bool {
         let callback = APPLICATION_ERROR_HANDLERS.with(|hooks| {
             let mut hooks = hooks.borrow_mut();
             hooks.retain(|hook| hook.strong_count() != 0);
@@ -225,8 +233,11 @@ pub struct FlutterError {
 impl FlutterError {
     /// Dispatches a recoverable framework error on the current UI thread.
     /// Without a scoped handler it goes to [Self::present_error].
+    #[cfg_attr(feature = "error-diagnostics", track_caller)]
     pub fn report_error(details: &FlutterErrorDetails) {
-        if ApplicationErrorHook::dispatch(details) {
+        #[cfg(feature = "error-diagnostics")]
+        crate::error_diagnostics::report(std::panic::Location::caller());
+        if ApplicationErrorHook::dispatch_inner(details) {
             return;
         }
         let handler = FRAMEWORK_ERROR_HANDLER.with(|active| active.borrow().clone());
@@ -240,6 +251,7 @@ impl FlutterError {
     /// Reports an unhandled failure at a recovered host/callback boundary.
     /// Do not use for errors returned to an API caller for handling.
     #[doc(hidden)]
+    #[cfg_attr(feature = "error-diagnostics", track_caller)]
     pub fn report_unhandled(library: &str, message: impl Into<String>) {
         Self::report_error(&FlutterErrorDetails::new(message).library(library));
     }

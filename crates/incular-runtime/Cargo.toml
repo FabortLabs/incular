@@ -62,7 +62,7 @@ web-sys = { workspace = true, features = ["Storage", "Window"] }
 
 [features]
 default = []
-devtools = ["incular-widgets/devtools", "dep:incular-devtools-protocol", "incular-core/http-diagnostics"]
+devtools = ["incular-core/error-diagnostics", "incular-widgets/devtools", "dep:incular-devtools-protocol", "incular-core/http-diagnostics"]
 # Development-only: root builders resolve patched code and windows can be
 # reassembled after a patch. Has no effect without debug assertions.
 hot-reload = ["incular-core/hot-reload"]

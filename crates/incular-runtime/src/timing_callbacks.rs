@@ -199,7 +199,7 @@ impl FrameTimingCallbacks {
         if let Some(handler) = handler {
             handler(&failure);
         } else if !reported {
-            tracing::error!(target: "incular::frame", error = %failure, "frame timing observer");
+            framework_fallback_error!(target: "incular::frame", error = %failure, "frame timing observer");
         }
     }
 }

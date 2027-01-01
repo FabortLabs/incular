@@ -51,6 +51,7 @@ wasm-bindgen-futures = { workspace = true }
 default = []
 hot-reload = ["dep:subsecond"]
 http-diagnostics = []
+error-diagnostics = []
 
 [package.metadata.docs.rs]
 all-features = true

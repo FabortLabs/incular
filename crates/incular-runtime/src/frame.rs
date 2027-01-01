@@ -2302,7 +2302,7 @@ impl Runtime {
                 )),
         );
         if !reported && self.editor_clipboard_error_observers.is_empty() {
-            tracing::error!(operation = ?report.operation, error = %report.error, "{}", report.operation.context());
+            framework_fallback_error!(operation = ?report.operation, error = %report.error, "{}", report.operation.context());
         }
         for observer in &self.editor_clipboard_error_observers {
             observer(&report);
@@ -6207,7 +6207,7 @@ impl Runtime {
         if let Some(handler) = &self.raw_keyboard_error_handler {
             handler(error);
         } else if !reported {
-            tracing::error!(message = %error.message(), "raw keyboard listener failed");
+            framework_fallback_error!(message = %error.message(), "raw keyboard listener failed");
         }
     }
 
@@ -6473,7 +6473,7 @@ impl Runtime {
                     payload: failure,
                 });
             } else if !reported {
-                tracing::error!(?event, %message, "hardware key handler failed");
+                framework_fallback_error!(?event, %message, "hardware key handler failed");
             }
         }
         hardware.handled
@@ -6526,7 +6526,7 @@ impl Runtime {
                 if let Some(report) = &self.key_message_error_handler {
                     report(KeyMessageHandlerError { message, payload });
                 } else if !reported {
-                    tracing::error!(?message, %detail, "key message handler failed");
+                    framework_fallback_error!(?message, %detail, "key message handler failed");
                 }
                 false
             }
@@ -7376,7 +7376,7 @@ impl Runtime {
                 )),
         );
         if !reported && self.editing_error_observers.is_empty() {
-            tracing::error!(callback = ?error.callback, message = %error.message, "editable text callback failed");
+            framework_fallback_error!(callback = ?error.callback, message = %error.message, "editable text callback failed");
         }
         for observer in &self.editing_error_observers {
             observer(&error);
@@ -8591,7 +8591,7 @@ impl Runtime {
                     && !reported
                     && self.platform_view_creation_error_observers.is_empty()
                 {
-                    tracing::error!(?id, error = %report.error, "platform view creation failed");
+                    framework_fallback_error!(?id, error = %report.error, "platform view creation failed");
                 }
                 for observer in &self.platform_view_creation_error_observers {
                     observer(&report);
@@ -8648,7 +8648,7 @@ impl Runtime {
                         )),
                 );
                 if !reported && self.platform_view_focus_error_observers.is_empty() {
-                    tracing::error!(?id, ?operation, %error, "{context}");
+                    framework_fallback_error!(?id, ?operation, %error, "{context}");
                 }
                 let report = PlatformViewFocusError {
                     id,

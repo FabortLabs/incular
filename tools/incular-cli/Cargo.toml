@@ -30,6 +30,10 @@ doc = false
 test = false
 
 [dependencies]
+incular-devtools-protocol = { workspace = true }
+directories = { workspace = true }
+getrandom = { workspace = true }
+tungstenite = { workspace = true }
 anyhow = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true }
