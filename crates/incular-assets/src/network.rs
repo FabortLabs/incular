@@ -128,7 +128,15 @@ fn asset_from_response(
 
 impl AssetBundle for NetworkAssetBundle {
     fn load(&self, key: &str) -> Result<Arc<[u8]>, AssetError> {
-        match self.fetcher.fetch_blocking(&self.url_for(key)) {
+        let url = self.url_for(key);
+        let trace = incular_core::http_diagnostics::HttpTrace::begin_adapter("GET", &url, []);
+        let response = self.fetcher.fetch_blocking(&url);
+        if let Some(response) = &response {
+            finish_observation(trace, response);
+        } else {
+            trace.finish(false);
+        }
+        match response {
             Some(response) => asset_from_response(key, response),
             None => Err(AssetError::Io {
                 key: key.to_owned(),
@@ -139,10 +147,28 @@ impl AssetBundle for NetworkAssetBundle {
 
     fn load_async(&self, key: &str, done: AssetLoadCallback) {
         let owned = key.to_owned();
+        let url = self.url_for(key);
+        let trace = incular_core::http_diagnostics::HttpTrace::begin_adapter("GET", &url, []);
         self.fetcher.fetch(
-            &self.url_for(key),
-            Box::new(move |response| done(asset_from_response(&owned, response))),
+            &url,
+            Box::new(move |response| {
+                finish_observation(trace, &response);
+                done(asset_from_response(&owned, response));
+            }),
         );
+    }
+}
+
+fn finish_observation(
+    mut trace: incular_core::http_diagnostics::HttpTrace,
+    response: &Result<AssetResponse, String>,
+) {
+    if trace.is_recording() {
+        if let Ok(response) = response {
+            trace.response(response.status, []);
+            trace.received(response.bytes.len() as u64);
+        }
+        trace.finish(response.is_ok());
     }
 }
 

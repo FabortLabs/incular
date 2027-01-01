@@ -223,6 +223,8 @@ impl RuntimeWake for DesktopWake {
         let _ = self.0.send_event(RuntimeWakeEvent::Runtime);
     }
 }
+#[cfg(feature = "devtools")]
+mod devtools_automation;
 /// Runs an application built with Incular's declarative root API. Button
 /// callbacks are dispatched by `Runtime`; the legacy action callback is empty.
 #[cfg(feature = "devtools")]
@@ -368,6 +370,11 @@ pub fn run_application_with_services(
     // observe it and later subscribers can drain it from the activation buffer.
     application.handle_application_activation(launch_activation);
     let platform_menu_delegate = platform_services.platform_menu_delegate();
+    // Loading Vulkan and OpenGL drivers takes about as long as connecting to
+    // the display server and opening the window, and needs neither.
+    #[cfg(target_os = "linux")]
+    let gpu_preload =
+        (!application.active_window_ids().is_empty()).then(incular_wgpu::GpuPreload::start);
     let mut event_loop_builder = EventLoop::<RuntimeWakeEvent>::with_user_event();
     // Windows and Linux run an event loop on whichever thread creates it.
     // Winit refuses anything but the main thread by default, which rules out
@@ -451,6 +458,10 @@ pub fn run_application_with_services(
     platform_services.install_permissions();
     platform_services.install_clipboard();
     platform_services.install_links(application.declared_links());
+    platform_services.install_screen();
+    platform_services.install_haptics();
+    platform_services.install_share();
+    platform_services.install_network();
     platform_services.install_icon_services(&application);
     platform_services.install_notifications(application.declared_app());
     platform_services.install_background(application.declared_id());
@@ -550,6 +561,8 @@ pub fn run_application_with_services(
             })
         },
         shared_gpu: None,
+        #[cfg(target_os = "linux")]
+        gpu_preload,
         gpu_recovery: gpu_recovery::GpuRecovery::default(),
         shared_image_maintenance: SharedImageMaintenance::new(),
         frame_timestamp: Instant::now(),
@@ -606,6 +619,9 @@ struct DesktopHost {
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<incular_host::Compositor>,
     shared_gpu: Option<SharedGpuContext>,
+    /// The drivers the first window starts the GPU with.
+    #[cfg(target_os = "linux")]
+    gpu_preload: Option<incular_wgpu::GpuPreload>,
     gpu_recovery: gpu_recovery::GpuRecovery,
     /// Revision gate for shared image-texture reclamation. Compared against
     /// the device-owned eviction revision once per event-loop pass; only an
@@ -759,6 +775,52 @@ impl DesktopHost {
         for native_id in changed {
             self.publish_window_environment(native_id);
         }
+    }
+
+    /// Releases the GPU caches of windows minimized or covered for a while,
+    /// and the shared ones once no window or popup can be seen. Returns when
+    /// to look again. A window that the application itself hides may still be
+    /// drawn, so it keeps its caches.
+    fn trim_hidden_windows(
+        &mut self,
+        now: incular_core::time::Instant,
+    ) -> Option<incular_core::time::Instant> {
+        use incular_host::HiddenTrimStep;
+        let mut wake: Option<incular_core::time::Instant> = None;
+        let mut due = false;
+        for state in self.windows.values_mut() {
+            match state
+                .hidden_trim
+                .poll(state.environment.is_out_of_sight(), now)
+            {
+                HiddenTrimStep::Wait(at) => wake = Some(wake.map_or(at, |wake| wake.min(at))),
+                // A frame still on its way settles on a later turn.
+                HiddenTrimStep::Due => due |= state.surface.idle_renderer().is_some(),
+                HiddenTrimStep::Visible | HiddenTrimStep::Trimmed => {}
+            }
+        }
+        if due && let Some(shared) = &self.shared_gpu {
+            // Windows trimmed earlier come along: the shared caches only go
+            // when every renderer of the device is here.
+            let (mut trims, mut renderers): (Vec<_>, Vec<_>) = self
+                .windows
+                .values_mut()
+                .filter_map(|state| {
+                    let step = state
+                        .hidden_trim
+                        .poll(state.environment.is_out_of_sight(), now);
+                    if !matches!(step, HiddenTrimStep::Due | HiddenTrimStep::Trimmed) {
+                        return None;
+                    }
+                    Some((&mut state.hidden_trim, state.surface.idle_renderer()?))
+                })
+                .unzip();
+            shared.trim_hidden(renderers.iter_mut().map(|renderer| &mut **renderer));
+            for trim in &mut trims {
+                trim.note_trimmed();
+            }
+        }
+        wake
     }
 
     fn drain_application_lifecycle(&mut self) {
@@ -1063,7 +1125,10 @@ impl DesktopHost {
         let window = match target.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                incular_core::console_error!("Incular window error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular window error: {error}"),
+                );
                 #[cfg(target_arch = "wasm32")]
                 self.platform_services.window_failed();
                 self.fail_window(id);
@@ -1092,9 +1157,24 @@ impl DesktopHost {
 
     /// Makes a renderer for `pending`. A browser takes a while for it.
     fn start_renderer(&mut self, target: &ActiveEventLoop, pending: PendingWindow) {
+        let surface_target = incular_wgpu::WindowSurfaceTarget::new(pending.window.clone());
+        let shared = self.shared_gpu.clone();
+        #[cfg(target_os = "linux")]
+        let shared = match self.gpu_preload.take() {
+            // After an error, starting over below reports it or recovers.
+            Some(preload) if shared.is_none() => {
+                pollster::block_on(incular_wgpu::SharedGpuContext::new_preloaded(
+                    preload,
+                    surface_target.clone(),
+                    pending.options.transparency_mode,
+                ))
+                .ok()
+            }
+            _ => shared,
+        };
         let create = incular_host::create_renderer(
-            self.shared_gpu.clone(),
-            incular_wgpu::WindowSurfaceTarget::new(pending.window.clone()),
+            shared,
+            surface_target,
             pending.metrics.physical_size,
             pending.options.transparency_mode,
             pending.options.background_color,
@@ -1148,7 +1228,10 @@ impl DesktopHost {
                 renderer
             }
             Err(error) => {
-                incular_core::console_error!("Incular renderer initialization failed: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular renderer initialization failed: {error}"),
+                );
                 #[cfg(target_arch = "wasm32")]
                 self.platform_services.window_failed();
                 self.track_native_window_drop(window.id());
@@ -1306,6 +1389,7 @@ impl DesktopHost {
                 transient_bounds_published: false,
                 scene_beside_popups: incular_rendering::DisplayList::default(),
                 surface,
+                hidden_trim: incular_host::HiddenTrim::default(),
                 window,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
@@ -1648,7 +1732,10 @@ impl DesktopHost {
             return;
         };
         let mut observed = observed_window_state(&state.window, &self.displays, system);
-        observed.offset_from_parent = self.offset_from_parent(id, &state.window);
+        (
+            observed.offset_from_parent,
+            observed.client_offset_from_parent,
+        ) = self.offsets_from_parent(id, &state.window).unzip();
         if state.reveal_deadline.is_some() {
             // Hidden only until its first frame: report what it will be.
             observed.visible = Some(true);
@@ -2014,7 +2101,10 @@ impl DesktopHost {
                     state.last_frame_error.replace(summary.clone()) == Some(summary)
                 });
                 if !repeated {
-                    incular_core::console_error!("Incular runtime error: {message}");
+                    incular_core::FlutterError::report_unhandled(
+                        "incular-desktop",
+                        format!("Incular runtime error: {message}"),
+                    );
                     #[cfg(feature = "devtools")]
                     let _ = self.devtools_state.push_frame(
                         incular_devtools_protocol::TargetEvent::Log {
@@ -2707,6 +2797,7 @@ fn observed_window_state(
         outer_position,
         outer_size: Some(PhysicalSize::new(outer_size.width, outer_size.height)),
         offset_from_parent: None,
+        client_offset_from_parent: None,
         current_display: window
             .current_monitor()
             .as_ref()
@@ -3146,6 +3237,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
         }
+        take_wake(self.trim_hidden_windows(now));
         for state in self.transient_windows.values_mut() {
             let (dispatch, wake) = state.poll_retry(now);
             take_wake(wake);
@@ -3296,8 +3388,12 @@ fn logical_cursor_position(cursor: PhysicalPosition<f64>, metrics: WindowMetrics
 
 fn platform_menu_key(event: &winit::event::KeyEvent) -> Option<std::borrow::Cow<'_, str>> {
     match &event.logical_key {
+        // A Cyrillic keyboard types no letter that a menu shortcut names.
         winit::keyboard::Key::Character(value) if !value.is_empty() => {
-            Some(std::borrow::Cow::Borrowed(value.as_str()))
+            Some(match winit_adapter::shortcut_letter(event) {
+                Some(letter) => std::borrow::Cow::Owned(letter.to_string()),
+                None => std::borrow::Cow::Borrowed(value.as_str()),
+            })
         }
         winit::keyboard::Key::Named(value) => Some(std::borrow::Cow::Owned(format!("{value:?}"))),
         _ => None,

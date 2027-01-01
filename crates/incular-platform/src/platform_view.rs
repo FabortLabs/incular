@@ -21,6 +21,7 @@
 //! macOS and browser hosts place views this way. Windows and Linux report
 //! [`PlatformViewCompositing::Unsupported`].
 
+use crate::{PlatformOperationError, PlatformOperationErrorKind};
 use incular_config::TextDirection;
 use incular_core::{IdGenerator, Offset, PointerDeviceKind, PointerPhase, Rect};
 
@@ -41,8 +42,9 @@ pub fn next_platform_view_id() -> PlatformViewId {
 /// How a host can composite platform views with the Incular surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PlatformViewCompositing {
-    /// The host shows no native views. It drops platform view commands, and
-    /// the view's area stays empty. Windows and Linux do this.
+    /// The host shows no native views. It answers each creation with an
+    /// error ([`PlatformViewCommand::unsupported_on`]), and the view's area
+    /// stays empty. Windows and Linux do this.
     #[default]
     Unsupported,
     /// The host places each native view above the Incular surface at its
@@ -82,14 +84,14 @@ pub struct PlatformViewFocusError {
     pub id: PlatformViewId,
     pub operation: PlatformViewFocusOperation,
     pub context: &'static str,
-    pub error: crate::PlatformOperationError,
+    pub error: PlatformOperationError,
 }
 
 /// A native host rejected creation before installing a view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlatformViewCreationError {
     pub id: PlatformViewId,
-    pub error: crate::PlatformOperationError,
+    pub error: PlatformOperationError,
 }
 
 /// Events reported by a host that embeds native platform views.
@@ -106,7 +108,7 @@ pub enum PlatformViewHostEvent {
     FocusFailed {
         id: PlatformViewId,
         operation: PlatformViewFocusOperation,
-        error: crate::PlatformOperationError,
+        error: PlatformOperationError,
     },
 }
 
@@ -193,5 +195,29 @@ impl PlatformViewCommand {
             | Self::ClearFocus { id }
             | Self::Dispose { id } => *id,
         }
+    }
+
+    /// The answer of a host on `system` that shows no native views
+    /// ([`PlatformViewCompositing::Unsupported`]): each `Create` fails with
+    /// an error for the app, and the commands after it need no answer.
+    /// `system` is the name a reader knows, such as `"Linux"`.
+    #[must_use]
+    pub fn unsupported_on(&self, system: &str) -> Option<PlatformViewHostEvent> {
+        let Self::Create { id, view_type, .. } = self else {
+            return None;
+        };
+        let context = format!(
+            "Incular shows no native views on {system}, so the view of type \"{view_type}\" \
+             was not made"
+        );
+        Some(PlatformViewHostEvent::CreationFailed(
+            PlatformViewCreationError {
+                id: *id,
+                error: PlatformOperationError::with_context(
+                    PlatformOperationErrorKind::Unsupported,
+                    context,
+                ),
+            },
+        ))
     }
 }

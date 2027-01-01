@@ -4,6 +4,7 @@
   "pages": [
     "text",
     "rich-text",
+    "markdown",
     "text-style",
     "fonts",
     "text-decoration",
@@ -12,8 +13,10 @@
     "text-selection",
     "selectable-region",
     "text-layout",
+    "app-files",
     "image",
     "image-providers",
+    "svg",
     "texture",
     "video",
     "audio",

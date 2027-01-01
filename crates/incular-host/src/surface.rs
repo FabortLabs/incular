@@ -166,6 +166,8 @@ pub(crate) struct Rendered {
     pub(crate) result: Result<FrameOutcome, RendererError>,
     gpu: Option<GpuFrameTimings>,
     capture: Option<Result<CapturedFrame, String>>,
+    #[cfg(feature = "devtools")]
+    automation_capture: Option<u64>,
     sources: Vec<DrawSource>,
 }
 
@@ -176,6 +178,8 @@ pub(crate) struct FrameRequests {
     deadline: Option<Instant>,
     resize: Option<PhysicalSize>,
     capture: bool,
+    #[cfg(feature = "devtools")]
+    automation_capture: Option<u64>,
     present_unchanged: bool,
     draw_attribution: bool,
 }
@@ -219,6 +223,8 @@ pub(crate) fn render_frame(
         gpu: presented.then(|| renderer.gpu_frame_timings()).flatten(),
         // Only a frame asked for a capture answers capture waiters: one already
         // in flight when the request came must leave them pending.
+        #[cfg(feature = "devtools")]
+        automation_capture: requests.automation_capture,
         capture: (presented && requests.capture).then(|| {
             renderer
                 .take_capture()
@@ -551,6 +557,14 @@ impl HostSurface {
         #[cfg(target_arch = "wasm32")]
         let _ = cadence;
         requests.deadline = deadline;
+        #[cfg(feature = "devtools")]
+        if requests.capture && application.automation_capture_pending(self.id) {
+            // The retained display list has been built. Capture authorization
+            // must travel with this precise submission through the pipeline.
+            requests.automation_capture = application.prepare_automation_capture(self.id);
+            requests.capture = requests.automation_capture.is_some()
+                || application.local_simulation_capture_pending(self.id);
+        }
         if requests.capture {
             // Host simulation waiters should receive the readback promptly.
             requests.deadline = None;
@@ -677,6 +691,14 @@ impl HostSurface {
                             .map_err(|error| error.to_string())
                     })
                 });
+                #[cfg(feature = "devtools")]
+                application.complete_simulation_capture_frame(
+                    id,
+                    true,
+                    capture,
+                    rendered.automation_capture,
+                );
+                #[cfg(not(feature = "devtools"))]
                 application.complete_simulation_frame(id, true, capture);
                 // Presented frames never re-request: the next frame comes from
                 // normal application demand.
