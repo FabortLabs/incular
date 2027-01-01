@@ -2,7 +2,7 @@
 
 use incular_cli::{
     android,
-    cli::{Cli, Command, InitArgs, NewArgs, Platform, TemplateArgs},
+    cli::{Cli, Command, HotPlatform, InitArgs, NewArgs, Platform, TemplateArgs},
     config::{Abi, AppConfig, Defaults, RawConfig},
     new::{ExistingPackage, NewApp},
     project::Profile,
@@ -82,6 +82,15 @@ fn hot_run_and_the_new_commands_parse() {
     // Hot patching needs a debug build and this computer.
     assert!(parse(&["hot-run", "--release"]).is_err());
     assert!(parse(&["hot-run", "android"]).is_err());
+    assert_eq!(args.platform, HotPlatform::Desktop);
+    let Command::HotRun(args) = parse(&["hot-run", "web", "--port", "9000"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected hot-run");
+    };
+    assert_eq!(args.platform, HotPlatform::Web);
+    assert_eq!(args.serve.port, Some(9000));
 
     let Command::Init(args) = parse(&["init"]).unwrap().command else {
         panic!("expected init");
@@ -143,6 +152,30 @@ fn run_options_parse() {
 }
 
 #[test]
+fn options_of_another_platform_are_refused_before_any_build() {
+    for (arguments, message) in [
+        (&["run", "--screenshot", "a.png"][..], "--screenshot"),
+        (&["run", "web", "--no-logs"], "--no-logs"),
+        (&["run", "web", "--", "x"], "desktop"),
+        (&["run", "web", "--device", "x"], "Android"),
+        (&["run", "android", "--port", "80"], "run web"),
+        (
+            &["run", "web", "--no-open", "--screenshot", "a.png"],
+            "--no-open",
+        ),
+        (&["hot-run", "--no-open"], "hot-run web"),
+        (&["hot-run", "web", "--", "x"], "desktop"),
+        (&["build", "web", "--bundle"], "Android"),
+    ] {
+        let error = incular_cli::run(parse(arguments).unwrap()).unwrap_err();
+        assert!(
+            error.to_string().contains(message),
+            "{arguments:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn conflicting_options_are_rejected() {
     for arguments in [
         &["run", "--bin", "a", "--example", "b"][..],
@@ -182,7 +215,7 @@ fn new_app_files_are_valid() {
     let incular = &manifest["dependencies"]["incular"];
     assert_eq!(incular["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(incular["default-features"].as_bool(), Some(false));
-    for feature in ["desktop", "mobile", "hot-reload"] {
+    for feature in ["desktop", "mobile", "web", "hot-reload"] {
         assert!(manifest["features"].get(feature).is_some(), "{feature}");
     }
     let dist = &manifest["profile"]["dist"];
@@ -194,6 +227,7 @@ fn new_app_files_are_valid() {
     let defaults = Defaults {
         target: "weather_app",
         version: "0.1.0",
+        description: None,
         has_mobile_feature: true,
     };
     let config = AppConfig::resolve(
@@ -240,6 +274,30 @@ fn agents_guide_names_real_commands() {
     for command in commands {
         assert!(parse(&command).is_ok(), "{command:?} does not parse");
     }
+}
+
+#[test]
+fn a_checkout_is_named_by_a_path_cargo_takes() {
+    let checkout = tempfile::tempdir().unwrap();
+    let template = TemplateArgs {
+        incular_path: Some(checkout.path().to_owned()),
+        ..TemplateArgs::default()
+    };
+    let app = NewApp::with_package("demo".to_owned(), &template).unwrap();
+    let (_, manifest) = &app.files().unwrap()[0];
+    let manifest: toml::Table = toml::from_str(manifest).unwrap();
+    let path = manifest["dependencies"]["incular"]["path"]
+        .as_str()
+        .unwrap();
+    assert!(std::path::Path::new(path).is_absolute(), "{path}");
+    // What `canonicalize` puts before every path on Windows.
+    assert!(!path.starts_with("//?/"), "{path}");
+
+    let missing = TemplateArgs {
+        incular_path: Some(checkout.path().join("missing")),
+        ..TemplateArgs::default()
+    };
+    NewApp::with_package("demo".to_owned(), &missing).unwrap_err();
 }
 
 #[test]
@@ -296,7 +354,7 @@ fn init_creates_an_app_around_the_files_there() {
     );
     assert_eq!(
         std::fs::read_to_string(app.join(".gitignore")).unwrap(),
-        "*.log\n/target\n"
+        "*.log\n/target\n*.key\n"
     );
     assert_eq!(
         std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),
@@ -322,6 +380,7 @@ fn init_adds_only_the_config_to_an_existing_package() {
     let defaults = Defaults {
         target: "shop",
         version: "0.2.0",
+        description: None,
         has_mobile_feature: false,
     };
     let config = AppConfig::resolve(config, defaults, true).unwrap();
@@ -347,13 +406,14 @@ fn init_lists_what_an_existing_manifest_lacks() {
         "[dependencies]",
         "incular = {",
         "mobile = [\"incular/mobile\"]",
+        "web = [\"incular/web\"]",
         "hot-reload",
     ] {
         assert!(missing.contains(line), "{line} in {missing}");
     }
     let ready = ExistingPackage::parse(
         "[package]\nname = \"a\"\n[dependencies]\nui = { package = \"incular\", version = \"0.1\" }\n\
-         [features]\ndefault = []\ndesktop = []\nmobile = []\nhot-reload = []\n",
+         [features]\ndefault = []\ndesktop = []\nmobile = []\nweb = []\nhot-reload = []\n",
     )
     .unwrap();
     assert!(ready.missing().is_empty(), "{:?}", ready.missing());

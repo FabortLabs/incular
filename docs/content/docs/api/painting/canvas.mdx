@@ -12,7 +12,7 @@ Immediate recorder producing a [`DisplayList`](/docs/api/painting/canvas). `rest
 | Shapes | `rect`, `rrect`, `border` |
 | Paths | `fill_path`, `stroke_path`, `draw_path`, `draw_solid_vertices` |
 | Images | `draw_image`, `draw_image_rect`, `draw_image_nine`, `draw_atlas`, `draw_raw_atlas`, `image`, `image_with_sampling` |
-| Text | `glyph_run` |
+| Text | `draw_text`, `draw_text_painter`, `glyph_run` |
 | Clips | `save_clip`, `save_clip_rect`, `save_clip_rrect`, `save_clip_oval`, `save_clip_path` |
 | Transforms | `save_transform` |
 | Stack | `save_layer`, `save_opacity_layer`, `restore`, `finish` |
@@ -128,3 +128,25 @@ child)` and `RepaintBoundary::new(child)` cover the one-liner cases.
 
 Related: [`Paint`](/docs/api/painting/paint), [`Path`](/docs/api/painting/path),
 [`Text`](/docs/api/content/text).
+
+## Draw a label without a widget
+
+Import `incular::prelude::*` to enable the canvas text methods. In a custom
+painter, use `draw_text` for a one-off span or lay out a
+`incular::text::TextPainter` once and pass it to `draw_text_painter` for
+repeated drawing. Both record the same styled glyph runs and decorations as
+`Text`. The paragraph origin is in the current canvas coordinate system.
+Inline widget placeholders reserve space; the canvas does not mount children.
+As with widget text, glyph coverage depends on the available fonts. On web,
+register the fonts your paragraph needs, including emoji coverage.
+
+```rust
+use incular::prelude::*;
+use incular::text::TextPainterError;
+
+fn label(canvas: &mut Canvas, width: f32) -> Result<(), TextPainterError> {
+    canvas.draw_text(
+        TextSpan::new("שלום 🙂"), TextDirection::Rtl, width, Offset::new(8., 12.),
+    )
+}
+```

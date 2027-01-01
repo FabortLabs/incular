@@ -1,0 +1,30 @@
+[package]
+name = "incular-package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "What an Incular installer says about itself, and the signed feed that updates it"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-package"
+keywords = ["updater", "installer", "ed25519", "incular"]
+categories = ["cryptography", "parser-implementations"]
+include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+base64 = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

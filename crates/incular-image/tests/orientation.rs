@@ -36,17 +36,17 @@ fn is_white(image: &ImageHandle, x: u32, y: u32) -> bool {
 
 #[test]
 fn photos_are_shown_upright() {
-    let stored = ImageHandle::from_bytes(&photo(32, 16, 1)).unwrap();
+    let stored = ImageHandle::from_bytes(photo(32, 16, 1)).unwrap();
     assert_eq!(size(&stored), (32, 16));
     assert!(!is_white(&stored, 2, 8) && is_white(&stored, 30, 8));
 
     // To be turned a quarter clockwise: what was right is now below.
-    let upright = ImageHandle::from_bytes(&photo(32, 16, 6)).unwrap();
+    let upright = ImageHandle::from_bytes(photo(32, 16, 6)).unwrap();
     assert_eq!(size(&upright), (16, 32));
     assert!(!is_white(&upright, 8, 2) && is_white(&upright, 8, 30));
 
     // The other way round.
-    let upright = ImageHandle::from_bytes(&photo(32, 16, 8)).unwrap();
+    let upright = ImageHandle::from_bytes(photo(32, 16, 8)).unwrap();
     assert!(is_white(&upright, 8, 2) && !is_white(&upright, 8, 30));
 }
 

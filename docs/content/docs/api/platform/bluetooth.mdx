@@ -1,0 +1,183 @@
+---
+title: Bluetooth
+description: Find, connect to and talk with Bluetooth Low Energy devices on every platform.
+icon: Bluetooth
+---
+
+`incular::bluetooth` talks to Bluetooth Low Energy devices, such as sensors,
+watches and lamps. Turn on the `bluetooth` feature of `incular`.
+
+| Call | Answer |
+| --- | --- |
+| `scan(filter)` | The devices nearby, as a stream; dropping it turns the radio off |
+| `choose(filter)` | The device the user picked in the browser's dialog |
+| `connect(&id)` | A `Connection`; dropping it disconnects |
+| `capabilities()` | Whether this system scans or lets the user choose |
+
+## Finding a device
+
+Browsers never tell a page what is nearby. They show a dialog instead, and the
+page gets the one device the user picks. Every other system scans.
+
+```rust
+use incular::bluetooth::{self, DeviceId, ScanFilter, Uuid};
+use incular::device::DeviceError;
+use incular::platform::CapabilitySupport;
+
+const HEART_RATE: Uuid = Uuid::short(0x180D);
+
+/// Call it in a click handler, because browsers open their dialog only then.
+pub async fn find_monitor() -> Result<Option<DeviceId>, DeviceError> {
+    let monitors = ScanFilter::new().service(HEART_RATE);
+    if bluetooth::capabilities().choose == CapabilitySupport::Supported {
+        let chosen = bluetooth::choose(monitors).await?;
+        return Ok(chosen.map(|device| device.id));
+    }
+    let found = bluetooth::scan(monitors).try_next().await?;
+    Ok(found.map(|device| device.id))
+}
+```
+
+This takes the first device it hears. To show a list, keep reading the stream.
+Each `Advertisement` has everything the device has said since the scan began:
+its name, the strength of its signal, its services and its data.
+
+| `ScanFilter` | Finds |
+| --- | --- |
+| `service(uuid)` | Devices that name the service; with several, any of them |
+| `name_prefix(text)` | Devices whose name starts so |
+| `manufacturer(company)` | Devices that send data of this company |
+| `also_uses(uuid)` | The same devices. A browser hides services from the page that the filter does not name |
+| `every_advertisement()` | The same devices, reported several times a second instead of only when they say something new |
+
+Set a service if you can. It saves power, and iOS scans in the background only
+with it. In the background iOS reports each device once.
+
+A browser refuses to connect to a device when the filter named none of the
+services it has.
+
+## Talking to it
+
+```rust
+use incular::bluetooth::{self, DeviceId, Uuid};
+use incular::device::DeviceError;
+
+const HEART_RATE: Uuid = Uuid::short(0x180D);
+const MEASUREMENT: Uuid = Uuid::short(0x2A37);
+const CONTROL: Uuid = Uuid::short(0x2A39);
+
+pub async fn print_heart_rate(monitor: &DeviceId) -> Result<(), DeviceError> {
+    let monitor = bluetooth::connect(monitor).await?;
+    let mut changes = monitor.subscribe(monitor.characteristic(HEART_RATE, MEASUREMENT)?);
+    // Starts the count of the used energy from zero.
+    let control = monitor.characteristic(HEART_RATE, CONTROL)?;
+    monitor.write(control, [1]).await?;
+    while let Some(value) = changes.try_next().await? {
+        println!("{:?}", value.get(1));
+    }
+    Ok(())
+}
+```
+
+| `Connection` | |
+| --- | --- |
+| `characteristics()` | Everything the device offers |
+| `characteristic(service, uuid)` | One of them, or an error that names it |
+| `read(characteristic)` | Its value |
+| `write(characteristic, value)` | Up to 512 bytes; answers when the device has them |
+| `write_without_response(characteristic, value)` | Several times faster, up to `max_write_without_response()` bytes |
+| `subscribe(characteristic)` | A stream of its changes |
+| `disconnected()` | Answers when the device is gone |
+
+Operations run one after another in the order of the calls, so you need not
+wait for one before you start the next.
+
+Dropping the `Connection` disconnects at once, without waiting for them. End
+with a `write` that you await when its value must arrive:
+`write_without_response` answers before the device has it. You may call
+`connect` again right after dropping one. It begins when the device is
+disconnected.
+
+When the device goes out of range, subscriptions end with
+`DeviceError::Unavailable` and `disconnected()` answers. Call `connect` again
+with the same id. The id's text can be saved for the next start of the app,
+except in browsers.
+
+## Errors
+
+| `DeviceError` | Meaning here |
+| --- | --- |
+| `Unavailable` | No Bluetooth, it is off, or the device did not answer within 30 seconds |
+| `PermissionDenied` | The user refused, on Android perhaps the location; `permissions::open_settings(Permission::Bluetooth)` leads to the switch |
+| `NotDeclared` | `Incular.toml` lacks the lines below |
+| `NeedsUserGesture` | `choose` was not called in a click handler |
+| `Busy` | The app is connected to this device already, or on Linux another program is subscribed to the value |
+| `Unsupported` | `scan` in a browser, `choose` elsewhere, or a browser without Bluetooth |
+| `Platform` | The device or the system refused, and the message says why. The numbers in `code` differ by system. It is 0 for a mistake that never reached the device, such as a value that is too long |
+
+## What each system does
+
+| System | Finds devices with | Asks the user |
+| --- | --- | --- |
+| Android 12 and later | `scan` | once, for nearby devices |
+| Android 8 to 11 | `scan` | once, for the location, which must also be turned on; `connect` does not ask |
+| iOS, macOS | `scan` | once |
+| Windows, Linux with BlueZ | `scan` | no |
+| Chrome, Edge and others based on Chromium | `choose`, over HTTPS or on `localhost` | in the dialog, for each device |
+| Safari, Firefox | `Unsupported` | |
+
+`scan` and `connect` ask by themselves. A later refusal answers
+`PermissionDenied` without a prompt.
+
+## Declaring it
+
+Android, iOS and macOS want the reason in `Incular.toml`:
+
+```toml
+[permissions]
+bluetooth = "Shows your heart rate"
+```
+
+An app that finds the user's place by beacons needs
+[`finds-location`](/docs/api/platform/declarations) too, or Android leaves the
+beacons out. `scan` then asks for the precise location as well, which must be
+turned on.
+
+## Testing
+
+```rust
+use incular::bluetooth::{
+    self, BluetoothRequest, Characteristic, ConnectionRequest, DeviceId, Properties, Uuid,
+};
+use incular::device::DeviceError;
+
+const BATTERY: Uuid = Uuid::short(0x180F);
+const LEVEL: Uuid = Uuid::short(0x2A19);
+
+pub async fn battery_level(device: &DeviceId) -> Result<Option<u8>, DeviceError> {
+    let device = bluetooth::connect(device).await?;
+    let level = device.read(device.characteristic(BATTERY, LEVEL)?).await?;
+    Ok(level.first().copied())
+}
+
+#[tokio::test]
+async fn reads_the_battery_level() {
+    let _lamp = bluetooth::fake(|request| {
+        if let BluetoothRequest::Connect { reply, .. } = request {
+            let level = Characteristic::new(BATTERY, LEVEL, Properties::READ);
+            reply.connected([level], 20, |_link| {
+                |request| {
+                    if let ConnectionRequest::Read { reply, .. } = request {
+                        reply.send(Ok(vec![80]));
+                    }
+                }
+            });
+        }
+    });
+    let level = battery_level(&DeviceId::new("lamp")).await;
+    assert_eq!(level, Ok(Some(80)));
+}
+```
+
+The `_link` reports what the device does by itself: `changed` for a new value
+and `disconnected`.

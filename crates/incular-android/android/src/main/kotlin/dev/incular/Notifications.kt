@@ -240,7 +240,7 @@ internal object Notifications {
         return id
     }
 
-    private fun smallIcon(context: Context, name: String?): Icon {
+    fun smallIcon(context: Context, name: String?): Icon {
         // Only the app's code knows the name.
         @Suppress("DiscouragedApi")
         val drawable = context.resources.getIdentifier(name ?: DEFAULT_ICON, "drawable", context.packageName)

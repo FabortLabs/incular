@@ -134,6 +134,7 @@ struct Package {
     id: String,
     name: String,
     version: String,
+    description: Option<String>,
     manifest_path: PathBuf,
     targets: Vec<CargoTarget>,
     #[serde(default)]
@@ -170,35 +171,60 @@ struct PluginMetadata {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct AndroidPlugin {
+    /// What every app with the crate gets.
+    #[serde(flatten)]
+    pub always: AndroidPluginPart,
+    /// What builds that use a Cargo feature of the crate get as well.
+    pub features: BTreeMap<String, AndroidPluginPart>,
+}
+
+/// The keys of `[package.metadata.incular.plugin.android]` and of its
+/// `features.<name>`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct AndroidPluginPart {
     /// Directories of Kotlin and Java, relative to the crate.
     pub sources: Vec<PathBuf>,
     /// Maven artifacts those sources use, as `group:name:version`.
     pub dependencies: Vec<String>,
-    /// The same for builds that use a Cargo feature of the crate.
-    pub features: BTreeMap<String, AndroidPluginFeature>,
+    /// The permissions they need that nobody asks the user for, by full name.
+    pub permissions: Vec<String>,
+    /// The Android services among them.
+    pub services: Vec<AndroidService>,
 }
 
-/// `[package.metadata.incular.plugin.android.features.<name>]`.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct AndroidPluginFeature {
+/// A `<service>` of the manifest. Other apps cannot use it.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
+pub struct AndroidService {
+    /// The class, by full name.
+    pub name: String,
+    /// What it does while it shows a notification, such as `mediaProjection`.
+    pub foreground_service_type: Option<String>,
+}
+
+/// What all the crates in a build add to an Android project.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AndroidPlugins {
+    /// Directories of Kotlin and Java.
     pub sources: Vec<PathBuf>,
-    pub dependencies: Vec<String>,
+    pub dependencies: BTreeSet<String>,
+    pub permissions: BTreeSet<String>,
+    pub services: BTreeSet<AndroidService>,
 }
 
 impl AndroidPlugin {
-    /// The sources and Maven artifacts of a build with `enabled` Cargo
-    /// features.
+    /// The parts of a build with `enabled` Cargo features.
     pub fn parts<'a>(
         &'a self,
         enabled: &'a BTreeSet<&str>,
-    ) -> impl Iterator<Item = (&'a [PathBuf], &'a [String])> {
+    ) -> impl Iterator<Item = &'a AndroidPluginPart> {
         let features = self
             .features
             .iter()
             .filter(|(name, _)| enabled.contains(name.as_str()))
-            .map(|(_, part)| (part.sources.as_slice(), part.dependencies.as_slice()));
-        std::iter::once((self.sources.as_slice(), self.dependencies.as_slice())).chain(features)
+            .map(|(_, part)| part);
+        std::iter::once(&self.always).chain(features)
     }
 }
 
@@ -216,6 +242,8 @@ struct Dependency {
     #[serde(default)]
     features: Vec<String>,
     kind: Option<String>,
+    /// The directory of a local crate.
+    path: Option<PathBuf>,
 }
 
 impl Dependency {
@@ -248,10 +276,15 @@ impl Project {
         let explicit = raw.is_some();
         let config_file = explicit.then(|| dir.join(FILE_NAME));
         let config = AppConfig::resolve(
-            raw.unwrap_or_default(),
+            raw.unwrap_or_default()
+                .with_build_variables(|name| std::env::var(name).ok())?,
             Defaults {
                 target: target.name(),
                 version: &package.version,
+                description: package
+                    .description
+                    .as_deref()
+                    .filter(|text| !text.trim().is_empty()),
                 has_mobile_feature: package.features.contains_key("mobile"),
             },
             explicit,
@@ -362,6 +395,42 @@ impl Project {
         Ok(BuildGraph { packages })
     }
 
+    /// The directories of the app and of the local crates it depends on,
+    /// directly or through another one.
+    #[must_use]
+    pub fn local_crates(&self) -> BTreeSet<PathBuf> {
+        let mut found = BTreeSet::new();
+        let mut next = vec![self.dir.clone()];
+        while let Some(directory) = next.pop() {
+            let package = self
+                .metadata
+                .packages
+                .iter()
+                .find(|package| package.manifest_path.parent() == Some(&directory));
+            if found.insert(directory)
+                && let Some(package) = package
+            {
+                next.extend(
+                    package
+                        .dependencies
+                        .iter()
+                        .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
+                        .filter_map(|dependency| dependency.path.clone()),
+                );
+            }
+        }
+        found
+    }
+
+    /// The Cargo features of web builds; see [`AppConfig::web_features`].
+    #[must_use]
+    pub fn web_features(&self) -> Vec<String> {
+        self.config
+            .web_features(self.metadata.packages.iter().any(|package| {
+                package.manifest_path == self.manifest && package.features.contains_key("web")
+            }))
+    }
+
     /// The resolved version of a package in the dependency graph.
     #[must_use]
     pub fn dependency_version(&self, name: &str) -> Option<&str> {
@@ -417,6 +486,7 @@ impl Project {
             .arg(subcommand)
             .arg("--manifest-path")
             .arg(&self.manifest)
+            .envs(self.config.build_variables())
             .args(self.target.cargo_args())
             .args(&self.cargo_flags)
             .current_dir(&self.dir);
@@ -441,23 +511,25 @@ impl BuildGraph<'_> {
             .map(|(package, _)| package.version.as_str())
     }
 
-    /// The Kotlin directories and Maven artifacts that the crates in the build
-    /// add to an Android project.
+    /// What the crates in the build add to an Android project.
     #[must_use]
-    pub fn android_plugins(&self) -> (Vec<PathBuf>, BTreeSet<String>) {
-        let (mut sources, mut dependencies) = (Vec::new(), BTreeSet::new());
+    pub fn android_plugins(&self) -> AndroidPlugins {
+        let mut plugins = AndroidPlugins::default();
         for (package, features) in &self.packages {
             let (Some(metadata), Some(dir)) = (&package.metadata, package.manifest_path.parent())
             else {
                 continue;
             };
             let enabled = features.iter().map(String::as_str).collect();
-            for (dirs, artifacts) in metadata.incular.plugin.android.parts(&enabled) {
-                sources.extend(dirs.iter().map(|source| dir.join(source)));
-                dependencies.extend(artifacts.iter().cloned());
+            for part in metadata.incular.plugin.android.parts(&enabled) {
+                let sources = part.sources.iter().map(|source| dir.join(source));
+                plugins.sources.extend(sources);
+                plugins.dependencies.extend(part.dependencies.clone());
+                plugins.permissions.extend(part.permissions.clone());
+                plugins.services.extend(part.services.clone());
             }
         }
-        (sources, dependencies)
+        plugins
     }
 }
 
@@ -480,7 +552,7 @@ pub fn target_directory(dir: &Path, cargo_flags: &[&str]) -> Result<PathBuf> {
 
 /// The `cargo` that started us, so `cargo +nightly incular` stays on
 /// nightly.
-fn cargo_program() -> std::ffi::OsString {
+pub(crate) fn cargo_program() -> std::ffi::OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 

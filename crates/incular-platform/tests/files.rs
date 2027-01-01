@@ -27,6 +27,10 @@ fn wait<T>(work: impl Future<Output = T>) -> T {
     install_background(|work| match work {
         BackgroundWork::Future(future) => drop(RUNTIME.spawn(future)),
         BackgroundWork::Blocking(work) => drop(RUNTIME.spawn_blocking(work)),
+        BackgroundWork::Sleep(duration, reply) => drop(RUNTIME.spawn(async move {
+            tokio::time::sleep(duration).await;
+            reply.send(Ok(()));
+        })),
     });
     RUNTIME.block_on(async {
         tokio::time::timeout(Duration::from_secs(20), work)

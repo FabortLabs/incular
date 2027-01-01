@@ -28,6 +28,10 @@ iOS platform integration for Incular.
   input view lies over its field on an iPad for it, and answers UIKit's
   questions about carets and selections from the laid out characters.
 
+- Under a mouse or trackpad an iPad shows a beam over text and hides the
+  pointer for `MouseCursor::Hidden`. iPadOS has no shapes for the other
+  cursors, which leave the system's round pointer.
+
 - iOS fills and saves a form with a password as a whole, so each field of its
   `AutofillGroup` has a hidden input view while the form is open.
 
@@ -59,5 +63,10 @@ iOS platform integration for Incular.
 - `incular::notifications` goes through the notification center
   (`incular_host::install_notifications`, shared with macOS), with the
   `permission-notifications` feature.
+- `incular::background` runs tasks while the app does and asks
+  `BGTaskScheduler` to start the app for them later. `finish` uses a
+  `BGContinuedProcessingTask` from iOS 26 on and the half minute of
+  `beginBackgroundTask` before. Both need what `[background]` in `Incular.toml`
+  puts into the `Info.plist`; without it, tasks still run while the app does.
 
 See `system-design/MOBILE.md` for the full design.
