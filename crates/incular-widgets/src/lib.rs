@@ -105,6 +105,7 @@ pub use inspector_objects::{
 };
 pub use inspector_project_roots::FlutterInspectorProjectRoots;
 pub use inspector_scope::{DisableWidgetInspectorScope, EnableWidgetInspectorScope};
+mod canvas_text;
 mod feedback;
 mod interactive_viewer;
 #[doc(hidden)]
@@ -115,6 +116,8 @@ mod navigation;
 mod navigation_scopes;
 mod notification;
 mod overscroll_indicator;
+pub use canvas_text::CanvasTextExt;
+
 mod painting_effects;
 mod platform_view;
 mod platform_widgets;

@@ -11,6 +11,28 @@ use incular_text::{
 };
 
 impl WidgetTree {
+    // Shared paragraph paint order for retained widgets and custom canvases.
+    pub(crate) fn record_paragraph(
+        cache: &mut DisplayList,
+        layout: &TextLayout,
+        text: &str,
+        style: &TextStyle,
+        spans: Option<&[incular_text::StyledTextRun]>,
+        layered: bool,
+    ) {
+        push_text_backgrounds(cache, layout, style.effective_background_color());
+        push_text_shadows(cache, layout, &style.shadows, layered);
+        push_styled_layout_runs(cache, layout, style, spans);
+        if let Some(spans) =
+            spans.filter(|runs| runs.iter().any(|run| has_text_decoration(&run.style)))
+        {
+            let mut metrics = DecorationMetricsCache::default();
+            for line in layout.lines() {
+                push_line_decorations(cache, line, text, spans, &mut metrics);
+            }
+        }
+    }
+
     pub(super) fn paint_content_kind(
         &mut self,
         id: RenderObjectId,
@@ -40,23 +62,15 @@ impl WidgetTree {
                     {
                         self.paint_paragraph_selection(id, &layout, cache);
                     }
-                    push_text_backgrounds(cache, &layout, style.effective_background_color());
                     let layered = self
                         .render_live(id, "retained render must remain live")
                         .object
                         .layers
                         .shadow()
                         .is_some();
-                    push_text_shadows(cache, &layout, &style.shadows, layered);
-                    push_styled_layout_runs(cache, &layout, style, spans.as_deref());
-                    let mut metrics = DecorationMetricsCache::default();
-                    if let Some(spans) = spans {
-                        if spans.iter().any(|span| has_text_decoration(&span.style)) {
-                            for line in layout.lines() {
-                                push_line_decorations(cache, line, text, spans, &mut metrics);
-                            }
-                        }
-                    } else if has_text_decoration(style) {
+                    Self::record_paragraph(cache, &layout, text, style, spans.as_deref(), layered);
+                    if spans.is_none() && has_text_decoration(style) {
+                        let mut metrics = DecorationMetricsCache::default();
                         for line in layout.lines() {
                             let end = line.decoration_end(text);
                             push_text_decoration(cache, line, 0..end, style, &mut metrics);

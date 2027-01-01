@@ -365,6 +365,7 @@ pub mod prelude {
         TextScaler, TextSelection, TextShadow, TextSpan, TextStyle, TextStyleApply, TextWidthBasis,
         WidgetSpan, lerp_font_variations,
     };
+    pub use incular_widgets::CanvasTextExt;
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;
     pub use incular_widgets::Property;
     pub use incular_widgets::TextureFrameNotifier;

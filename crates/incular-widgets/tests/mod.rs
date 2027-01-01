@@ -2,6 +2,8 @@
 //! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
 //! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
 
+#[path = "canvas_text.rs"]
+mod canvas_text;
 #[path = "action_focus.rs"]
 mod action_focus;
 #[path = "action_owner_index.rs"]
