@@ -34,6 +34,8 @@ windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 image = { workspace = true }
+incular-devtools = { workspace = true }
+tracing = { workspace = true }
 
 [[example]]
 name = "devtools_visual_review"

@@ -60,6 +60,7 @@ pub(crate) struct ServeArgs {
     pub session_cleanup_pending: Arc<AtomicBool>,
     pub stopped: Arc<AtomicBool>,
     pub stopped_notify: Arc<tokio::sync::Notify>,
+    pub diagnostics: Arc<crate::app_diagnostics::CaptureControl>,
 }
 
 struct SessionState {
@@ -73,6 +74,7 @@ struct SessionState {
     shutdown: Arc<AtomicBool>,
     shutdown_notify: Arc<tokio::sync::Notify>,
     session_cleanup_pending: Arc<AtomicBool>,
+    diagnostics: Arc<crate::app_diagnostics::CaptureControl>,
 }
 
 struct StopCompletion {
@@ -150,6 +152,7 @@ pub(crate) async fn serve(args: ServeArgs) {
         session_cleanup_pending,
         stopped,
         stopped_notify,
+        diagnostics,
     } = args;
     let _completion = StopCompletion {
         stopped,
@@ -173,6 +176,7 @@ pub(crate) async fn serve(args: ServeArgs) {
         shutdown: shutdown.clone(),
         shutdown_notify: shutdown_notify.clone(),
         session_cleanup_pending,
+        diagnostics,
     });
     let takeover = Arc::new(tokio::sync::Notify::new());
     let mut active: Option<SessionFuture> = None;
@@ -265,6 +269,9 @@ async fn run_session_owned(
     takeover: Arc<tokio::sync::Notify>,
 ) -> SessionState {
     let _ = run_session(websocket, &mut state, &takeover).await;
+    // A disconnected or superseded UI must not leave local-detail capture
+    // enabled for the next authenticated (possibly automation) client.
+    state.diagnostics.set_local(false);
     state
 }
 
@@ -389,6 +396,7 @@ where
     .await?;
 
     // ---- Main loop ----
+    let mut local_details = false;
     let mut last_dropped = state.dropped.load(Ordering::Relaxed);
     let mut outstanding = std::collections::HashSet::new();
     let mut completions = FuturesUnordered::new();
@@ -442,6 +450,40 @@ where
                                     .await;
                                     continue;
                                 };
+                                // Only the native developer UI negotiates this
+                                // extension. Strict and older peers receive no
+                                // route or app message, including after takeover.
+                                if let incular_devtools_protocol::RequestMethod::CallServiceExtension { name, parameters } = &body
+                                    && name == incular_devtools_protocol::http_activity::LOCAL_DIAGNOSTICS
+                                {
+                                    let payload = if parameters.is_empty() {
+                                        local_details = true;
+                                        state.diagnostics.set_local(true);
+                                        Ok(ResponsePayload::ServiceExtension { json: "{\"local\":true}".into() })
+                                    } else {
+                                        Err(ErrorCode::InvalidRequest)
+                                    };
+                                    send_message(&mut sink, &Message::Response { request_id, payload }).await?;
+                                    continue;
+                                }
+                                // This extension controls the transport-side capture,
+                                // not retained UI state. The client is authenticated; no
+                                // UI command or window wake is needed.
+                                if let incular_devtools_protocol::RequestMethod::CallServiceExtension { name, parameters } = &body
+                                    && name == incular_devtools_protocol::http_activity::APP_DIAGNOSTICS_CAPTURE
+                                {
+                                    let enabled = match (parameters.len(), parameters.get("enabled").map(String::as_str)) {
+                                        (0, None) => Some(state.diagnostics.enabled()),
+                                        (1, Some("true")) => Some(state.diagnostics.set_enabled(true)),
+                                        (1, Some("false")) => Some(state.diagnostics.set_enabled(false)),
+                                        _ => None,
+                                    };
+                                    let payload = enabled.map(|enabled| ResponsePayload::ServiceExtension {
+                                        json: format!("{{\"enabled\":{enabled}}}"),
+                                    }).ok_or(ErrorCode::InvalidRequest);
+                                    send_message(&mut sink, &Message::Response { request_id, payload }).await?;
+                                    continue;
+                                }
                                 let kind = request_kind(&body);
                                 let (sender, receiver) = tokio::sync::oneshot::channel();
                                 let command = commands::UiCommand {
@@ -520,6 +562,14 @@ where
             }
             event = state.telemetry_receiver.recv() => {
                 let Some(event) = event else { break };
+                if !local_details && matches!(
+                    &event.event,
+                    TargetEvent::ServiceEvent { kind, .. }
+                        if kind == incular_devtools_protocol::http_activity::LOCAL_HTTP_ACTIVITY_EVENT
+                            || kind == incular_devtools_protocol::http_activity::LOCAL_TRACING_EVENT
+                ) {
+                    continue;
+                }
                 let dropped_total = state.dropped.load(Ordering::Relaxed);
                 if dropped_total > last_dropped {
                     send_message(&mut sink, &Message::Event(TargetEvent::DroppedTelemetry {

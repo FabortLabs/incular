@@ -497,7 +497,8 @@ pub enum RendererError {
     AdapterNameNotFound(String),
     #[error("unable to acquire GPU device: {0}")]
     Device(wgpu::RequestDeviceError),
-    /// A bounded native driver initialization workaround failed.
+    /// The driver refused to configure the first surface, or a bounded
+    /// workaround for one that needs help failed.
     #[error("GPU driver initialization failed: {0}")]
     DriverInitialization(String),
     #[error("unable to create GPU surface: {0}")]

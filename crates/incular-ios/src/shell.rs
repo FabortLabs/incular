@@ -14,6 +14,7 @@ mod accessibility;
 mod background;
 mod clipboard;
 mod controller;
+mod cursor;
 mod environment;
 mod feedback;
 mod files;
@@ -24,13 +25,15 @@ mod permissions;
 mod platform_views;
 mod pointers;
 mod scene;
+mod screen;
 mod selection;
+mod share;
 mod spelling;
 mod text_input;
 mod undo;
 mod view;
 
-use crate::accessibility::ElementChanges;
+use crate::{accessibility::ElementChanges, pointer_shape::PointerShape};
 use block2::RcBlock;
 use controller::IncularViewController;
 use incular_core::time::Instant;
@@ -99,6 +102,11 @@ impl IosShell {
         );
         effects.extend(
             engine
+                .take_mouse_cursor()
+                .map(|cursor| Effect::Cursor(cursor.into())),
+        );
+        effects.extend(
+            engine
                 .take_system_chrome_commands()
                 .into_iter()
                 .map(Effect::Chrome),
@@ -136,6 +144,7 @@ enum Effect {
     Undo(UndoManagerCommand),
     Feedback(MobileFeedback),
     OverlayStyle(SystemUiOverlayStyle),
+    Cursor(PointerShape),
     Chrome(SystemChromeCommand),
     Selection(TextSelectionActionRequest),
     TextMenu(SystemContextMenuRequest),
@@ -161,6 +170,7 @@ impl Effect {
                     controller.set_overlay_style(style);
                 }
             }
+            Self::Cursor(shape) => cursor::show(shape),
             Self::Chrome(command) => {
                 if let Some(controller) = controller() {
                     controller.apply(command);
@@ -405,6 +415,10 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    screen::install();
+    feedback::install_haptics(mtm);
+    share::install();
+    incular_host::install_network();
     incular_host::install_notifications();
     background::install();
     incular_platform::notifications::install_opener(|link| {

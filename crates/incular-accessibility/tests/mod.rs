@@ -12,5 +12,7 @@ mod custom_action_projection;
 mod forest;
 #[path = "incremental_projection.rs"]
 mod incremental_projection;
+#[path = "moved_nodes.rs"]
+mod moved_nodes;
 #[path = "semantics_flags.rs"]
 mod semantics_flags;

@@ -4,7 +4,9 @@
 //! (`responsive_framework`).
 
 pub(crate) mod animate;
+pub(crate) mod compose;
 pub(crate) mod drag;
+pub(crate) mod modal;
 pub mod motion;
 pub(crate) mod responsive;
 pub(crate) mod styled;

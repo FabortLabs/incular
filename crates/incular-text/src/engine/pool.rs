@@ -9,6 +9,7 @@ use std::{
     hash::{Hash, Hasher},
     mem::size_of,
     num::NonZeroUsize,
+    ops::Range,
     sync::Arc,
 };
 
@@ -85,6 +86,74 @@ pub(super) struct WidthFreeLayout {
 impl RetainedBytes for WidthFreeLayout {
     fn retained_bytes(&self, key: &LayoutKey<'_>) -> usize {
         size_of::<Option<u32>>() + self.layout.retained_bytes(key)
+    }
+}
+
+/// The layouts of one text retained under one key: one for the width in the
+/// key, or without one, some that each hold for a range of widths.
+#[derive(Default)]
+pub(super) struct WidthLayouts(smallvec::SmallVec<[WidthLayout; 1]>);
+
+struct WidthLayout {
+    layout: Arc<TextLayout>,
+    /// The width it was last requested at.
+    width: Option<f32>,
+    /// The widths it holds for besides.
+    same: Range<f32>,
+}
+
+impl WidthLayouts {
+    /// Layouts of one text kept with different breaks, for a paragraph that
+    /// is measured at some widths in turn.
+    const MAX: usize = 8;
+
+    /// The layout that holds at `width`, and whether it was last requested
+    /// at that width.
+    pub(super) fn find(&mut self, width: Option<f32>) -> Option<(Arc<TextLayout>, bool)> {
+        let index = self.0.iter().position(|retained| {
+            same_bits(retained.width, width)
+                || width.is_some_and(|width| retained.same.contains(&width))
+        })?;
+        self.0[..=index].rotate_right(1);
+        let retained = &mut self.0[0];
+        let same = same_bits(std::mem::replace(&mut retained.width, width), width);
+        Some((retained.layout.clone(), same))
+    }
+
+    /// Adds a layout, in place of the least recently used one if need be.
+    pub(super) fn insert(
+        &mut self,
+        layout: Arc<TextLayout>,
+        width: Option<f32>,
+        same: Option<Range<f32>>,
+    ) {
+        self.0.truncate(Self::MAX - 1);
+        let retained = WidthLayout {
+            layout,
+            width,
+            same: same.unwrap_or(0. ..0.),
+        };
+        self.0.insert(0, retained);
+    }
+}
+
+/// Whether two widths are one key.
+fn same_bits(left: Option<f32>, right: Option<f32>) -> bool {
+    left.map(f32::to_bits) == right.map(f32::to_bits)
+}
+
+impl RetainedBytes for WidthLayouts {
+    fn retained_bytes(&self, key: &LayoutKey<'_>) -> usize {
+        let spilled = if self.0.spilled() {
+            self.0.capacity() * size_of::<WidthLayout>()
+        } else {
+            0
+        };
+        self.0
+            .iter()
+            .map(|retained| retained.layout.retained_bytes(key))
+            .sum::<usize>()
+            + spilled
     }
 }
 
@@ -179,14 +248,6 @@ impl<V: RetainedBytes> LayoutPool<V> {
             window_touched: 0,
             grew_this_window: false,
         }
-    }
-
-    /// Clones the entry; see [`Self::get_with`].
-    pub(super) fn get(&mut self, key: &LayoutKey<'_>, digest: u64) -> Option<V>
-    where
-        V: Clone,
-    {
-        self.get_with(key, digest, |value| value.clone())
     }
 
     /// Reads the entry in place, marking it most recently used. `digest` is
@@ -405,6 +466,12 @@ impl<V: RetainedBytes> LayoutPool<V> {
 
     pub(super) const fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Whether a value of `bytes`, just taken out, fits the budget twice, and
+    /// pinned entries don't already hold more than it.
+    pub(super) const fn has_room_beside(&self, bytes: usize) -> bool {
+        self.bytes <= self.byte_budget && bytes <= self.byte_budget / 2
     }
 
     pub(super) fn set_byte_budget(&mut self, bytes: usize) {
