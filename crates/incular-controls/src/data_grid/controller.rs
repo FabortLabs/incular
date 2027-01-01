@@ -361,7 +361,7 @@ impl DataGridController {
             let active = CellIndex::new(row.unwrap_or(active.row), active.column);
             self.set_selection(Some(CellRange::new(active, active)));
         }
-        self.0.sort.source().notify();
+        self.0.sort.notify();
         if let Some(grid) = grid {
             grid.sort_changed(&sort);
         }
@@ -417,7 +417,7 @@ impl DataGridController {
             return;
         }
         if self.0.widths.borrow_mut().insert(column, width) != Some(width) {
-            self.0.widths.source().notify();
+            self.0.widths.notify();
         }
     }
 
@@ -425,7 +425,7 @@ impl DataGridController {
     pub fn reset_column_width(&self, column: usize) {
         let removed = self.0.widths.borrow_mut().remove(&column);
         if removed.is_some() {
-            self.0.widths.source().notify();
+            self.0.widths.notify();
         }
     }
 
@@ -620,7 +620,7 @@ impl DataGridController {
     fn set_edit(&self, edit: Option<Edit>) {
         *self.0.edit.borrow_mut() = edit;
         self.refresh_cells();
-        self.0.edit.source().notify();
+        self.0.edit.notify();
     }
 
     // The mounted grid's side.
@@ -771,7 +771,7 @@ impl DataGridController {
         if old != selection {
             let controller = self.clone();
             after_frame(move || {
-                controller.0.selection.source().notify();
+                controller.0.selection.notify();
                 if let Some(grid) = controller.grid() {
                     grid.selection_changed(controller.current());
                 }
@@ -786,7 +786,7 @@ impl DataGridController {
         // The editor takes the focus with it when it goes.
         let had_focus = self.0.focused.get();
         after_frame(move || {
-            controller.0.edit.source().notify();
+            controller.0.edit.notify();
             if had_focus && controller.current_edit().is_none() {
                 controller.0.focus.request_focus();
             }
@@ -909,7 +909,7 @@ impl DataGridController {
         self.0.wanted.set(None);
         self.refresh_cells();
         if changed {
-            self.0.selection.source().notify();
+            self.0.selection.notify();
             if let Some(grid) = self.grid() {
                 grid.selection_changed(selection);
             }

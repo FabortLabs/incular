@@ -128,10 +128,12 @@ mod native {
 #[cfg(target_arch = "wasm32")]
 mod web {
     use std::{
+        cell::RefCell,
+        collections::HashMap,
         pin::Pin,
         sync::{
             Arc,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicU64, Ordering},
         },
         task::{Context, Poll, Waker},
     };
@@ -221,7 +223,9 @@ mod web {
     #[wasm_bindgen]
     extern "C" {
         #[wasm_bindgen(js_name = setTimeout)]
-        fn set_timeout(handler: &js_sys::Function, timeout: i32) -> JsValue;
+        fn set_timeout(handler: &js_sys::Function, timeout: i32, token: f64) -> JsValue;
+        #[wasm_bindgen(js_name = clearTimeout)]
+        fn clear_timeout(id: &JsValue);
     }
 
     #[derive(Default)]
@@ -230,12 +234,39 @@ mod web {
         waker: Option<Waker>,
     }
 
+    /// A timer that the page still holds.
+    struct Armed {
+        id: JsValue,
+        state: Arc<std::sync::Mutex<TimerState>>,
+    }
+
+    /// Tells the timers of every thread apart. A number in JavaScript counts
+    /// this far without a gap.
+    static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
+
+    thread_local! {
+        static ARMED: RefCell<HashMap<u64, Armed>> = RefCell::default();
+        /// Called with the token of each timer that is due.
+        static FIRE: Closure<dyn Fn(f64)> = Closure::new(|token: f64| {
+            let armed = ARMED.with_borrow_mut(|armed| armed.remove(&(token as u64)));
+            let waker = armed.and_then(|armed| {
+                let mut state = armed.state.lock().expect("timer state mutex");
+                state.fired = true;
+                state.waker.take()
+            });
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        });
+    }
+
     /// A `setTimeout` future. It holds no JavaScript values, so it stays
     /// `Send` like the Tokio timer it replaces, and it uses the global scope
-    /// so it also works in workers, where there is no `window`.
+    /// so it also works in workers, where there is no `window`. Dropping it
+    /// on the thread that armed it takes the timer from the page.
     struct Sleep {
         millis: i32,
-        armed: bool,
+        token: Option<u64>,
         state: Arc<std::sync::Mutex<TimerState>>,
     }
 
@@ -249,26 +280,35 @@ mod web {
             }
             state.waker = Some(cx.waker().clone());
             drop(state);
-            if !self.armed {
-                self.armed = true;
-                let shared = self.state.clone();
-                let fire = Closure::once_into_js(move || {
-                    let mut state = shared.lock().expect("timer state mutex");
-                    state.fired = true;
-                    if let Some(waker) = state.waker.take() {
-                        waker.wake();
-                    }
+            if self.token.is_none() {
+                let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+                self.token = Some(token);
+                let id = FIRE.with(|fire| {
+                    set_timeout(fire.as_ref().unchecked_ref(), self.millis, token as f64)
                 });
-                let _ = set_timeout(fire.unchecked_ref(), self.millis);
+                let state = self.state.clone();
+                ARMED.with_borrow_mut(|armed| armed.insert(token, Armed { id, state }));
             }
             Poll::Pending
+        }
+    }
+
+    impl Drop for Sleep {
+        fn drop(&mut self) {
+            let Some(token) = self.token else {
+                return;
+            };
+            let armed = ARMED.try_with(|armed| armed.borrow_mut().remove(&token));
+            if let Ok(Some(armed)) = armed {
+                clear_timeout(&armed.id);
+            }
         }
     }
 
     pub(super) async fn sleep(duration: Duration) {
         Sleep {
             millis: i32::try_from(duration.as_millis()).unwrap_or(i32::MAX),
-            armed: false,
+            token: None,
             state: Arc::default(),
         }
         .await;

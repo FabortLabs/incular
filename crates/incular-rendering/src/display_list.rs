@@ -112,8 +112,10 @@ pub struct BlurSampleBounds {
     pub stage: Arc<Transform>,
 }
 
-/// Direct path blend modes whose destination factor can be expressed
-/// using the path coverage and sampled source alpha.
+/// Blend modes a path applies to the target directly: the fixed-function
+/// hardware blend can express them for a partly covered pixel, in one or
+/// more passes. [`Canvas`] draws the other [`BlendMode`]s through a layer
+/// ([`PaintCommand::PushCanvasLayer`]) around the path.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PathCoverageBlend {
     #[default]
@@ -127,6 +129,11 @@ pub enum PathCoverageBlend {
     SourceAtop,
     DestinationAtop,
     Xor,
+    SourceOut,
+    /// Adds the covered source and clamps the sum, like Skia.
+    Plus,
+    Screen,
+    Modulate,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1234,6 +1241,11 @@ impl DisplayList {
             | PaintCommand::CanvasColor { .. }
             | PaintCommand::CanvasShader { .. }
             | PaintCommand::PushBackdropFilter { .. } => DESTINATION_COMMAND,
+            PaintCommand::PushCanvasLayer { paint, .. }
+                if paint.blend_mode != BlendMode::SrcOver =>
+            {
+                DESTINATION_COMMAND
+            }
             PaintCommand::Picture { picture } => picture.list.flags_as_picture(),
             _ => 0,
         };
@@ -1251,8 +1263,8 @@ impl DisplayList {
     }
 
     /// Whether this list, or a picture it shares, holds a command that can
-    /// read what is already drawn: a blend group, a color or shader drawn
-    /// with a blend mode, or a backdrop filter. `false` is exact, so a
+    /// read what is already drawn: a blend group or layer, a color or shader
+    /// drawn with a blend mode, or a backdrop filter. `false` is exact, so a
     /// renderer need not look through the commands; `true` is conservative.
     #[must_use]
     pub fn may_read_destination(&self) -> bool {
@@ -1775,13 +1787,27 @@ fn canvas_shader_filter(paint: &Paint) -> Option<ColorFilter> {
     }
 }
 
+/// What a shape's paint asks for beyond a plain source-over brush.
 struct CanvasPathEffect {
-    filter: Arc<ColorFilter>,
+    /// Always set when `blend` is not source-over: only
+    /// [`PaintCommand::FilteredPath`] carries a blend.
+    filter: Option<Arc<ColorFilter>>,
     blend: PathCoverageBlend,
+    /// The layer around a shape whose mode has no [`PathCoverageBlend`].
+    layer: Option<Arc<CanvasLayerPaint>>,
 }
 
-fn canvas_coverage_blend(paint: &Paint) -> PathCoverageBlend {
-    match paint.blend_mode_value() {
+/// The direct blend of a mode, or `None` for a mode that computes with the
+/// destination color and so needs the shape in a layer of its own.
+///
+/// Blending a layer that holds the shape source-over is exact for those
+/// modes, partly covered pixels included: with premultiplied colors, each is
+/// the destination plus a term that scales with the source, so scaling the
+/// source by the coverage scales the change, and a transparent source changes
+/// nothing. `SrcOut` and `Modulate` do not have that property.
+const fn canvas_coverage_blend(mode: BlendMode) -> Option<PathCoverageBlend> {
+    Some(match mode {
+        BlendMode::SrcOver => PathCoverageBlend::SourceOver,
         BlendMode::DstOut => PathCoverageBlend::DestinationOut,
         BlendMode::DstIn => PathCoverageBlend::DestinationIn,
         BlendMode::Clear => PathCoverageBlend::Clear,
@@ -1791,27 +1817,55 @@ fn canvas_coverage_blend(paint: &Paint) -> PathCoverageBlend {
         BlendMode::SrcAtop => PathCoverageBlend::SourceAtop,
         BlendMode::DstAtop => PathCoverageBlend::DestinationAtop,
         BlendMode::Xor => PathCoverageBlend::Xor,
-        _ => PathCoverageBlend::SourceOver,
-    }
+        BlendMode::SrcOut => PathCoverageBlend::SourceOut,
+        BlendMode::Plus => PathCoverageBlend::Plus,
+        BlendMode::Screen => PathCoverageBlend::Screen,
+        BlendMode::Modulate => PathCoverageBlend::Modulate,
+        BlendMode::Multiply
+        | BlendMode::Overlay
+        | BlendMode::Darken
+        | BlendMode::Lighten
+        | BlendMode::ColorDodge
+        | BlendMode::ColorBurn
+        | BlendMode::HardLight
+        | BlendMode::SoftLight
+        | BlendMode::Difference
+        | BlendMode::Exclusion
+        | BlendMode::Hue
+        | BlendMode::Saturation
+        | BlendMode::Color
+        | BlendMode::Luminosity
+        // Every draw returns early for `Dst`, whose layer draws nothing too.
+        | BlendMode::Dst => return None,
+    })
 }
 
 fn canvas_path_effect(paint: &Paint) -> Option<CanvasPathEffect> {
-    let blend = canvas_coverage_blend(paint);
-    let filter = if blend == PathCoverageBlend::Clear {
-        ColorFilter::identity()
-    } else {
-        canvas_shader_filter(paint)
-            .or_else(|| (blend != PathCoverageBlend::SourceOver).then(ColorFilter::identity))?
+    let mode = paint.blend_mode_value();
+    let direct = canvas_coverage_blend(mode);
+    let blend = direct.unwrap_or_default();
+    let filter = match blend {
+        PathCoverageBlend::Clear => Some(ColorFilter::identity()),
+        PathCoverageBlend::SourceOver => canvas_shader_filter(paint),
+        _ => Some(canvas_shader_filter(paint).unwrap_or_else(ColorFilter::identity)),
     };
+    if direct.is_some() && filter.is_none() {
+        return None;
+    }
     Some(CanvasPathEffect {
-        filter: Arc::new(filter),
+        filter: filter.map(Arc::new),
         blend,
+        layer: direct.is_none().then(|| {
+            Arc::new(CanvasLayerPaint {
+                blend_mode: mode,
+                ..CanvasLayerPaint::default()
+            })
+        }),
     })
 }
 
 fn canvas_needs_path_effect(paint: &Paint) -> bool {
-    canvas_coverage_blend(paint) != PathCoverageBlend::SourceOver
-        || canvas_shader_filter(paint).is_some()
+    paint.blend_mode_value() != BlendMode::SrcOver || canvas_shader_filter(paint).is_some()
 }
 
 fn sorted_canvas_rect(rect: Rect) -> Option<Rect> {
@@ -1930,8 +1984,13 @@ impl Canvas {
     }
     /// Lowers a [`Paint`] to the existing renderer-neutral path command.
     ///
-    /// Color filtering happens before geometric coverage. Supported
-    /// Canvas blend modes affect only the path's covered pixels.
+    /// Color filtering happens before geometric coverage. Every blend mode
+    /// affects only the path's covered pixels, in proportion to their
+    /// coverage. The modes that compute with the destination color, from
+    /// `Multiply` to `Luminosity` but not `Screen` and `Modulate`, record the
+    /// path in a layer of its own, which costs an offscreen pass per shape:
+    /// to blend many shapes at once, draw them inside one [`Self::save_layer`]
+    /// with that mode.
     pub fn draw_path(&mut self, path: Arc<Path>, paint: &Paint, fill_rule: FillRule) {
         if paint.blend_mode_value() == BlendMode::Dst {
             return;
@@ -1956,14 +2015,25 @@ impl Canvas {
         effect: Option<&CanvasPathEffect>,
         is_anti_alias: bool,
     ) {
-        if let Some(effect) = effect {
+        let layer = effect.and_then(|effect| effect.layer.as_ref());
+        if let Some(paint) = layer {
+            // The renderer bounds the layer to the shape: only it knows how
+            // far a hairline or an antialiased edge reaches in device pixels.
+            self.list.push(PaintCommand::PushCanvasLayer {
+                bounds: None,
+                paint: Arc::clone(paint),
+            });
+        }
+        if let Some((filter, blend)) =
+            effect.and_then(|effect| Some((effect.filter.as_ref()?, effect.blend)))
+        {
             self.list.push(PaintCommand::FilteredPath {
                 path,
                 brush,
-                filter: Arc::clone(&effect.filter),
+                filter: Arc::clone(filter),
                 fill_rule,
                 stroke,
-                blend: effect.blend,
+                blend,
                 is_anti_alias,
             });
         } else if !is_anti_alias {
@@ -1977,6 +2047,9 @@ impl Canvas {
             self.stroke_path(path, brush, stroke);
         } else {
             self.fill_path(path, brush, fill_rule);
+        }
+        if layer.is_some() {
+            self.list.push(PaintCommand::PopEffect);
         }
     }
 
