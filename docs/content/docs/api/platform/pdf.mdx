@@ -1,0 +1,86 @@
+---
+title: PDF
+description: Write widgets to a PDF file, with text that stays text.
+icon: FileText
+---
+
+`incular::pdf` lays widgets out on paper and writes them to a file. Turn on
+the `pdf` feature of `incular`. It calls nothing of the system, so it works the
+same everywhere.
+
+```rust
+use incular::pdf::{Document, PageFormat, Pdf, PdfError};
+use incular::prelude::*;
+
+pub fn invoice(lines: &[String]) -> Result<Pdf, PdfError> {
+    Document::new("Invoice 42")
+        .footer(|page| Text::new(format!("{} of {}", page.number, page.total)))
+        .flow(PageFormat::A4, lines.iter().map(|line| Text::new(line.clone())))
+        .build()
+}
+```
+
+The [`Pdf`](https://docs.rs/incular-pdf) has the file's `bytes()`. Give them to
+[`files::save`](/docs/api/platform/files), send them, or
+[print](/docs/api/platform/printing) the `Pdf`.
+
+| Call | Adds |
+| --- | --- |
+| `page(format, widget)` | One page. The widget gets the size that the margins leave. |
+| `flow(format, blocks)` | As many pages as the blocks need, one below the other. A block that does not fit moves to the next page; one taller than a page is cut and goes on. |
+| `scene(format, display_list)` | One page of [canvas](/docs/api/painting/canvas) commands |
+| `header(build)`, `footer(build)` | A widget at the top or bottom of every page, given its number and the total. Its height may differ from page to page. |
+| `wrap(build)` | Something around every widget, such as a theme |
+| `author(name)`, `language(tag)` | What the file says about itself |
+
+`PageFormat` has `A3`, `A4`, `A5`, `LETTER` and `LEGAL`, or
+`millimeters(width, height)` and `inches(width, height)`, with `.landscape()`
+and `.margin(insets)`. Sizes are in logical pixels, 96 to the inch: text of 16
+pixels is 12 points high. For a receipt printer's roll, give `flow` a page of
+endless height, `PageFormat::millimeters(80.0, f32::INFINITY)`: it ends after the
+last block.
+
+## What widgets see
+
+A page is not part of a window. Its text is black and reads from left to right,
+and it sees no theme of the app until `wrap` gives it one:
+
+```rust
+use incular::material::{Theme, ThemeData};
+use incular::pdf::Document;
+
+pub fn themed(title: &str) -> Document {
+    Document::new(title).wrap(|page| Theme::new(ThemeData::light(), page))
+}
+```
+
+- **Images** must be in memory when `build` runs. One that still loads is left
+  out.
+- **Animations** are written as they start.
+- **`build`** runs on the UI thread and takes a moment for a long document.
+
+## What stays sharp
+
+Text is written as text, with only the glyphs it uses, so readers can select,
+search and copy it. Shapes, borders, linear and radial gradients, clips, opacity
+and most blend modes are written as such, and stay sharp at any size. A color
+filter that is a plain matrix changes the colors themselves.
+
+PDF has no words for some effects. Just that part of the page becomes a picture
+with 300 dots to the inch:
+
+- blurs and shadows, though what casts the shadow stays as it is
+- backdrop filters, and blend modes that erase, such as `Clear` and `DstOut`
+- sweep gradients, and radial gradients that repeat
+- gamma color filters, shader masks other than `DstIn`, and perspective
+
+Text inside such a part can't be selected. Text drawn with a gradient is written
+as shapes, and so is a font whose maker forbids embedding it. A backdrop filter
+reaches no further than its block of a `flow`. Color emoji are left out of a part that becomes a picture, and so is
+[video](/docs/api/content/video) everywhere, because its frames are on the GPU.
+
+Links can't be clicked in the file yet, and it has no structure for screen
+readers.
+
+Images are reduced to 300 dots to the inch and compressed without loss, so a
+page full of photos makes a large file.

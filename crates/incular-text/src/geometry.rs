@@ -1,6 +1,7 @@
 //! Line geometry shared by whole-text layouts and per-paragraph document
 //! layouts, so editing code reads either through one interface.
 
+use crate::engine::ClusterOrder;
 use crate::{TextCaretPosition, TextClusterSpan, TextLayout, TextLine, TextMetrics};
 use incular_core::Offset;
 use incular_rendering::{GlyphPosition, GlyphRun};
@@ -273,10 +274,54 @@ impl<'a> TextLineRef<'a> {
         )
     }
 
+    /// Reads the selection spans of many ranges on this line.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn selection_reader(&self) -> LineSelectionReader<'a> {
+        LineSelectionReader {
+            line: self.line,
+            byte: self.byte,
+            read: 0,
+            order: ClusterOrder::Unsorted,
+            spans: Vec::new(),
+        }
+    }
+
     /// The shaped line in the coordinates of the text it was shaped from.
     #[must_use]
     pub const fn shaped(&self) -> &'a TextLine {
         self.line
+    }
+}
+
+/// [`TextLineRef::selection_spans`] for one range after another, which share
+/// a buffer and skip the clusters outside each range where the line's order
+/// tells which those are. Finding that order takes a pass over the line, so
+/// it waits for a second range.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct LineSelectionReader<'a> {
+    line: &'a TextLine,
+    byte: usize,
+    read: usize,
+    order: ClusterOrder,
+    spans: Vec<(f32, f32)>,
+}
+
+impl LineSelectionReader<'_> {
+    /// The visual intervals from left to right, each clear of the next.
+    pub fn spans(&mut self, start: usize, end: usize) -> &[(f32, f32)] {
+        self.read += 1;
+        if self.read == 2 {
+            self.order = ClusterOrder::of(&self.line.clusters);
+        }
+        if end < self.byte {
+            return &[];
+        }
+        let range = start.saturating_sub(self.byte)..end - self.byte;
+        self.line
+            .selection_spans_into(self.order, range, &mut self.spans);
+        &self.spans
     }
 }
 

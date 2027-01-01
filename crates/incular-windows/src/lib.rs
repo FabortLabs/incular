@@ -30,6 +30,10 @@ mod power;
 #[cfg(target_os = "windows")]
 mod resize;
 #[cfg(target_os = "windows")]
+mod screen;
+#[cfg(target_os = "windows")]
+mod share;
+#[cfg(target_os = "windows")]
 mod system_listener;
 #[doc(hidden)]
 pub mod toast;
@@ -135,6 +139,14 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_links(&self, declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install(declared);
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_share(&self) {
+        share::install();
     }
 
     fn install_network(&self) {

@@ -75,6 +75,8 @@ Android platform integration for Incular.
   (`SystemClipboard`, on a background thread). Images and files cross between
   apps as `content:` addresses: `ClipboardProvider` serves what the app copied,
   and what it pastes is copied into its cache directory.
+- `incular::share` opens the chooser (`ShareSheet`). `ClipboardProvider` serves the
+  files too, without a copy of those that have a path.
 - `incular::network` follows the default network (`NetworkWatcher`). It needs
   `ACCESS_NETWORK_STATE`, which `cargo incular` declares.
 - Password managers see each field of the focused `AutofillGroup` as a virtual

@@ -73,9 +73,11 @@ mod selection_overlay;
 mod slotted_layout;
 mod stateful_builder;
 mod status_transition;
+mod svg;
 mod system_context_menu;
 mod text_selection_gestures;
 mod text_selection_handles;
+pub use dx::compose::{WidgetListItem, local};
 pub use dx::motion;
 pub use dx::transition::{TransitionExt, Transitionable};
 mod external_drop;
@@ -105,6 +107,7 @@ pub use inspector_objects::{
 };
 pub use inspector_project_roots::FlutterInspectorProjectRoots;
 pub use inspector_scope::{DisableWidgetInspectorScope, EnableWidgetInspectorScope};
+mod canvas_text;
 mod feedback;
 mod interactive_viewer;
 #[doc(hidden)]
@@ -115,6 +118,8 @@ mod navigation;
 mod navigation_scopes;
 mod notification;
 mod overscroll_indicator;
+pub use canvas_text::CanvasTextExt;
+
 mod painting_effects;
 mod platform_view;
 mod platform_widgets;
@@ -286,7 +291,7 @@ pub use dismissible::{DismissDirection, DismissUpdateDetails, Dismissible};
 pub use display_feature_sub_screen::DisplayFeatureSubScreen;
 pub use drag_boundary::{DragBoundary, DragBoundaryDelegate, RectDragBoundary};
 pub use drag_drop::{
-    DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, Draggable,
+    DragAnchorStrategy, DragDropContext, DragTarget, DragTargetDetails, DragTargetMove, Draggable,
     DraggableDetails, LongPressDraggable,
 };
 #[doc(hidden)]
@@ -399,11 +404,11 @@ pub use incular_image::{
     ImageResizeOptions, ImageStream, ImageStreamCompleter, MemoryImage, ResizeImage,
     ResizeImageKey, ResizeImagePolicy,
 };
-#[cfg(not(target_arch = "wasm32"))]
 pub use incular_image::{
-    NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader, NetworkImageRequest,
-    NetworkImageResponse,
+    NetworkImage, NetworkImageLoader, NetworkImageOptions, NetworkImageRequest,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use incular_image::{NetworkImageHttpClient, NetworkImageJob, NetworkImageResponse};
 pub use incular_layout::position_dependent_box;
 pub use incular_platform::autofill::AutofillContextAction;
 pub use incular_platform::{
@@ -419,10 +424,10 @@ pub use incular_rendering::{
 };
 pub use incular_rendering::{SelectionResult, SelectionUtils};
 pub use incular_scroll::{
-    ClampingScrollPhysics, FixedExtentSliverMetrics, PageMetrics, PageMetricsUpdate,
-    ScrollAnimation, ScrollAnimationCompletion, ScrollController, ScrollControllerError,
-    ScrollDragDetails, ScrollDriveMove, ScrollDriveSample, ScrollMetrics,
-    ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
+    ClampingScrollPhysics, FixedExtentSliverMetrics, ItemPosition, ItemScrollController,
+    ItemTarget, PageMetrics, PageMetricsUpdate, ScrollAnimation, ScrollAnimationCompletion,
+    ScrollController, ScrollControllerError, ScrollDragDetails, ScrollDriveMove, ScrollDriveSample,
+    ScrollMetrics, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
     ScrollNotificationSubscription, ScrollNotificationType, ScrollPhysics,
     ScrollViewKeyboardDismissBehavior, SliverConstraints, SliverGrowthDirection,
     SliverLayoutDimensions, SliverUserScrollDirection, TrackingScrollController, ViewportOffset,
@@ -430,6 +435,7 @@ pub use incular_scroll::{
 pub use incular_semantics::{
     AccessibilityFocusBlockType, SemanticValidationResult, SemanticsInputType,
 };
+pub use incular_svg::{SkippedFeature, SvgColors, SvgError, SvgFeature, SvgPicture};
 pub use incular_text::{
     BoxHeightStyle, BoxWidthStyle, FontFeature, FontVariation, FontWeight, Hyphens, IconData,
     IconDataProperty, RichText, StrutStyle, TextAlign, TextBaseline, TextEditingController,
@@ -560,8 +566,8 @@ pub use scrolling::SliverPaddingExtents;
 pub use scrolling::{ClipOverlapBehavior, SliverClipRRect, SliverClipRect};
 pub use scrolling::{
     CustomScrollView, DecoratedSliver, EdgeDragScrollError, EdgeDragViewport,
-    EdgeDraggingAutoScroller, EnsureVisible, FloatingHeaderSnapMode, GridView, KeyedSliver,
-    ListBody, ListView, NestedScrollView, NotificationListener,
+    EdgeDraggingAutoScroller, EnsureVisible, FloatingHeaderSnapMode, GridView, IndexedSliver,
+    KeyedSliver, ListBody, ListView, NestedScrollView, NotificationListener,
     OverScrollHeaderStretchConfiguration, PageController, PageControllerError, PageReadError,
     PageView, PersistentHeaderBuilder, PersistentHeaderLayoutSettings,
     PersistentHeaderShowOnScreenConfiguration, PinnedHeaderSliver, ReorderItemProxyDecorator,
@@ -621,6 +627,7 @@ pub use stateful_builder::{
     DependencyEffect, MountedState, StateSetter, StateSetterError, StatefulBuilder,
 };
 pub use status_transition::StatusTransitionWidget;
+pub use svg::{Svg, SvgLoadError};
 pub use system_context_menu::SystemContextMenu;
 #[doc(hidden)]
 pub use system_context_menu::SystemContextMenuRequest;

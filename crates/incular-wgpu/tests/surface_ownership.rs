@@ -59,3 +59,22 @@ fn pending_adapter_selection_owns_the_window_and_cancellation_releases_it() {
     drop(initialization);
     assert!(weak.upgrade().is_none());
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_preloaded_start_that_fails_releases_the_window() {
+    use incular_wgpu::GpuPreload;
+    // A window that closed before it needed the drivers.
+    drop(GpuPreload::start());
+
+    let window = Arc::new(UnavailableWindow);
+    let weak = Arc::downgrade(&window);
+    let started = pollster::block_on(SharedGpuContext::new_preloaded(
+        GpuPreload::start(),
+        WindowSurfaceTarget::new(window),
+        TransparencyMode::Opaque,
+    ));
+    // The host then starts over with `SharedGpuContext::new`.
+    assert!(started.is_err());
+    assert!(weak.upgrade().is_none());
+}

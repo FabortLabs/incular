@@ -242,6 +242,8 @@ struct Dependency {
     #[serde(default)]
     features: Vec<String>,
     kind: Option<String>,
+    /// The directory of a local crate.
+    path: Option<PathBuf>,
 }
 
 impl Dependency {
@@ -274,7 +276,8 @@ impl Project {
         let explicit = raw.is_some();
         let config_file = explicit.then(|| dir.join(FILE_NAME));
         let config = AppConfig::resolve(
-            raw.unwrap_or_default(),
+            raw.unwrap_or_default()
+                .with_build_variables(|name| std::env::var(name).ok())?,
             Defaults {
                 target: target.name(),
                 version: &package.version,
@@ -392,6 +395,42 @@ impl Project {
         Ok(BuildGraph { packages })
     }
 
+    /// The directories of the app and of the local crates it depends on,
+    /// directly or through another one.
+    #[must_use]
+    pub fn local_crates(&self) -> BTreeSet<PathBuf> {
+        let mut found = BTreeSet::new();
+        let mut next = vec![self.dir.clone()];
+        while let Some(directory) = next.pop() {
+            let package = self
+                .metadata
+                .packages
+                .iter()
+                .find(|package| package.manifest_path.parent() == Some(&directory));
+            if found.insert(directory)
+                && let Some(package) = package
+            {
+                next.extend(
+                    package
+                        .dependencies
+                        .iter()
+                        .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
+                        .filter_map(|dependency| dependency.path.clone()),
+                );
+            }
+        }
+        found
+    }
+
+    /// The Cargo features of web builds; see [`AppConfig::web_features`].
+    #[must_use]
+    pub fn web_features(&self) -> Vec<String> {
+        self.config
+            .web_features(self.metadata.packages.iter().any(|package| {
+                package.manifest_path == self.manifest && package.features.contains_key("web")
+            }))
+    }
+
     /// The resolved version of a package in the dependency graph.
     #[must_use]
     pub fn dependency_version(&self, name: &str) -> Option<&str> {
@@ -447,6 +486,7 @@ impl Project {
             .arg(subcommand)
             .arg("--manifest-path")
             .arg(&self.manifest)
+            .envs(self.config.build_variables())
             .args(self.target.cargo_args())
             .args(&self.cargo_flags)
             .current_dir(&self.dir);
@@ -512,7 +552,7 @@ pub fn target_directory(dir: &Path, cargo_flags: &[&str]) -> Result<PathBuf> {
 
 /// The `cargo` that started us, so `cargo +nightly incular` stays on
 /// nightly.
-fn cargo_program() -> std::ffi::OsString {
+pub(crate) fn cargo_program() -> std::ffi::OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
