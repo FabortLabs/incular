@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Capture a keyed painted repaint boundary or display list with `PictureCapture`, and asynchronously encode its straight-alpha pixels as PNG on native and web hosts.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

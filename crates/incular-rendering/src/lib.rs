@@ -17,6 +17,7 @@ mod image_filter_config;
 mod paint;
 mod painting_context;
 mod paths;
+mod picture_capture;
 mod rsuperellipse;
 mod selection;
 mod slots;
@@ -69,6 +70,7 @@ pub use paint::{
     Border, Decoration, FillRule, LineCap, LineJoin, Paint, PaintStyle, Shadow, Stroke,
 };
 pub use painting_context::{InvalidPaintingContainer, PaintingContext};
+pub use picture_capture::PictureCaptureError;
 mod path_boolean;
 pub use path_boolean::{PathBooleanError, PathOperation};
 pub use paths::{
