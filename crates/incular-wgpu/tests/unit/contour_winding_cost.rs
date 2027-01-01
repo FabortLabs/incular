@@ -1,14 +1,7 @@
-//! Measure the actual longest-edge orientation probes before Lyon tessellation.
+//! Exercise the real contour index, winding numbers and exact mesh output.
 use super::*;
-use std::cell::Cell;
 use std::hint::black_box;
 use std::time::Instant;
-
-thread_local! {
-    pub(super) static EDGE_TESTS: Cell<usize> = const { Cell::new(0) };
-    pub(super) static SCRATCH_BYTES: Cell<usize> = const { Cell::new(0) };
-    pub(super) static FORCE_LINEAR: Cell<bool> = const { Cell::new(false) };
-}
 
 fn outline(count: usize, distribution: &str) -> BezPath {
     let mut path = BezPath::new();
@@ -41,7 +34,6 @@ fn count_cold_winding_probes() {
             let path = outline(count, distribution);
             let mut times = Vec::new();
             for _ in 0..5 {
-                EDGE_TESTS.set(0);
                 let start = Instant::now();
                 let mesh = black_box(tessellate_outline(
                     &path,
@@ -56,11 +48,8 @@ fn count_cold_winding_probes() {
             }
             times.sort_unstable();
             eprintln!(
-                "{distribution} {count} contours, {} edge tests, {} scratch bytes, p50/max {} / {} us",
-                EDGE_TESTS.get(),
-                SCRATCH_BYTES.get(),
-                times[2],
-                times[4]
+                "{distribution} {count} contours, p50/max {} / {} us",
+                times[2], times[4]
             );
         }
     }
@@ -130,9 +119,7 @@ fn exact_indexed_winding_and_meshes_match_linear() {
                 AABoundary::CenteredStroke,
                 AABoundary::DirectHairline,
             ] {
-                FORCE_LINEAR.set(true);
-                let a = tessellate_outline(&path, rule, aa, true, FLATTEN_TOLERANCE);
-                FORCE_LINEAR.set(false);
+                let a = tessellate_contours(contours.clone(), rule, aa, true, None);
                 let b = tessellate_outline(&path, rule, aa, true, FLATTEN_TOLERANCE);
                 assert_mesh_equal(a, b);
             }
@@ -144,23 +131,52 @@ fn exact_indexed_winding_and_meshes_match_linear() {
 fn index_reduces_sparse_work_and_has_dense_fallback() {
     for distribution in ["row", "grid"] {
         let path = outline(256, distribution);
-        let run = |force| {
-            FORCE_LINEAR.set(force);
-            EDGE_TESTS.set(0);
-            let mesh = tessellate_outline(
-                &path,
-                FillRule::NonZero,
-                AABoundary::OutsetFill,
-                false,
-                FLATTEN_TOLERANCE,
-            );
-            (mesh, EDGE_TESTS.get(), SCRATCH_BYTES.get())
-        };
-        let (reference, before, _) = run(true);
-        let (actual, after, scratch) = run(false);
+        let contours = flatten_contours(&path, FLATTEN_TOLERANCE);
+        let index = ContourIndex::new(&contours).expect("sparse contours index");
+        let before = 2 * contours.len() * contours.iter().map(Vec::len).sum::<usize>();
+        let mut after = 0;
+        // Use the same two normal-offset samples per contour as the
+        // orientation calculation. Count actual candidates returned by
+        // the index, not a counter or thread-local in renderer code.
+        for contour in &contours {
+            let (start, end) = (0..contour.len())
+                .map(|i| (contour[i], contour[(i + 1) % contour.len()]))
+                .max_by(|(a0, a1), (b0, b1)| a0.distance(*a1).total_cmp(&b0.distance(*b1)))
+                .unwrap();
+            let delta = end - start;
+            let length = delta.hypot();
+            let left = kurbo::Vec2::new(-delta.y, delta.x) / length;
+            let displacement = left * (length * 1e-3).clamp(1e-5, 1e-2);
+            for point in [
+                start.midpoint(end) + displacement,
+                start.midpoint(end) - displacement,
+            ] {
+                index.visit(point, |i| after += contours[i].len());
+                assert_eq!(
+                    winding_number(point, &contours, Some(&index)),
+                    winding_number(point, &contours, None)
+                );
+            }
+        }
+        let scratch = index.scratch_bytes();
+        let reference = tessellate_contours(
+            contours,
+            FillRule::NonZero,
+            AABoundary::OutsetFill,
+            false,
+            None,
+        );
+        let actual = tessellate_outline(
+            &path,
+            FillRule::NonZero,
+            AABoundary::OutsetFill,
+            false,
+            FLATTEN_TOLERANCE,
+        );
         assert_mesh_equal(reference, actual);
         assert!(after * 8 < before, "{distribution}: {before} -> {after}");
         assert!(scratch > 0 && scratch < 64 * 1024);
+        eprintln!("{distribution}: candidate edges {before} -> {after}, {scratch} scratch bytes");
     }
     for distribution in ["nested", "overlap"] {
         assert!(
