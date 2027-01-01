@@ -194,6 +194,10 @@ similar = "3"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tar = { version = "0.4", default-features = false }
+# `cargo incular size`: sections, symbols and embedded files of built apps.
+memchr = "2.8"
+object = { version = "0.37", default-features = false, features = ["coff", "elf", "macho", "pe", "read_core", "std", "unaligned", "wasm"] }
+rustc-demangle = "0.1"
 ureq = { version = "3", features = ["platform-verifier"] }
 base64 = "0.22.1"
 stacker = "0.1.25"

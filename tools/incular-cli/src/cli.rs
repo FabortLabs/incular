@@ -70,6 +70,9 @@ pub enum Command {
     /// Let installed copies of the app update themselves: make the key for it,
     /// and sign the list of packages that they read.
     Release(ReleaseArgs),
+    /// Say what makes the built app big: its sections, crates, functions and
+    /// files, and the features that take out large parts.
+    Size(SizeArgs),
     /// Copy components from the registry into the app, where they are yours
     /// to change.
     Add(AddArgs),
@@ -357,6 +360,36 @@ pub struct PackageArgs {
     /// [profile.dist] in the Cargo workspace; new apps have one).
     #[arg(long)]
     pub dist: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SizeArgs {
+    /// What to build, with optimizations [default: desktop].
+    #[arg(value_enum, conflicts_with = "file")]
+    pub platform: Option<Platform>,
+    /// Look into this instead of building: a program, an .apk, .aab or .ipa,
+    /// or the folder of a web app.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["app", "package", "bin", "example", "features", "dist", "abi"])]
+    pub file: Option<PathBuf>,
+    /// Write the whole report as JSON.
+    #[arg(long, value_name = "FILE")]
+    pub json: Option<PathBuf>,
+    /// Show what changed since this report, which --json wrote.
+    #[arg(long, value_name = "FILE")]
+    pub compare: Option<PathBuf>,
+    #[command(flatten)]
+    pub which: AppSelection,
+    /// Cargo features. On Android and iOS they replace build.mobile-features,
+    /// on the web build.web-features.
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    pub features: Option<Vec<String>>,
+    /// Smaller distribution build in place of a release build (requires a
+    /// [profile.dist] in the Cargo workspace; new apps have one).
+    #[arg(long)]
+    pub dist: bool,
+    /// Android: the ABI to build [default: the first in android.abis].
+    #[arg(long)]
+    pub abi: Option<Abi>,
 }
 
 #[derive(Debug, Args)]
