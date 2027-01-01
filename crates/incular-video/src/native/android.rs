@@ -19,13 +19,16 @@ use ndk::{
 };
 use std::{
     fmt,
-    sync::{Arc, OnceLock, Weak},
-    time::Duration,
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
+    time::{Duration, Instant},
 };
 
 /// Images in use at once: one on screen, two the GPU still reads, one that the
 /// app keeps, and the two that taking the newest one needs.
 const IMAGES: i32 = 6;
+
+/// The same for a [`FrameQueue`], whose pictures may also wait for the app.
+const QUEUED_IMAGES: i32 = 8;
 
 /// A surface whose pictures become [`VideoFrame`]s. Give [`Self::window`] to the
 /// camera, a virtual display or a decoder. The GPU shows the frames without
@@ -39,6 +42,42 @@ struct Reader {
     images: ImageReader,
     /// What the pictures' samples stand for; Android hides what it knows.
     color: Option<YuvColor>,
+    places: Arc<Places>,
+}
+
+impl Reader {
+    fn window(&self) -> Result<NativeWindow, DeviceError> {
+        self.images.window().map_err(media_error)
+    }
+}
+
+/// How many images are out, as frames.
+#[derive(Default)]
+struct Places {
+    taken: Mutex<usize>,
+    /// An image arrived or came back.
+    changed: Condvar,
+}
+
+impl Places {
+    /// Nothing panics under the lock.
+    fn lock(&self) -> MutexGuard<'_, usize> {
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for a change, or until `end`. `None` if that is over.
+    fn wait<'a>(
+        &self,
+        taken: MutexGuard<'a, usize>,
+        end: Instant,
+    ) -> Option<MutexGuard<'a, usize>> {
+        let left = end.checked_duration_since(Instant::now())?;
+        let (taken, _) = self
+            .changed
+            .wait_timeout(taken, left)
+            .unwrap_or_else(PoisonError::into_inner);
+        Some(taken)
+    }
 }
 
 // SAFETY: every function of `AImageReader` takes its lock.
@@ -102,18 +141,12 @@ impl FrameReader {
         color: Option<YuvColor>,
         mut show: impl FnMut(VideoFrame) + Send + 'static,
     ) -> Result<Self, DeviceError> {
-        let side = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
-        // The CPU reads for apps that look at the pixels, and for renderers
-        // on OpenGL.
-        let usage = HardwareBufferUsage::GPU_SAMPLED_IMAGE | HardwareBufferUsage::CPU_READ_OFTEN;
-        let mut reader =
-            ImageReader::new_with_usage(side(size.width), side(size.height), format, usage, IMAGES)
-                .map_err(media_error)?;
+        let mut images = open(size, format, IMAGES)?;
         // The frames keep the reader, which has this listener: weakly, or
         // neither would ever go.
         let this = Arc::new(OnceLock::<Weak<Reader>>::new());
         let listens = this.clone();
-        reader
+        images
             .set_image_listener(Box::new(move |_| {
                 let Some(reader) = listens.get().and_then(Weak::upgrade) else {
                     return;
@@ -128,8 +161,9 @@ impl FrameReader {
             }))
             .map_err(media_error)?;
         let reader = Arc::new(Reader {
-            images: reader,
+            images,
             color,
+            places: Arc::default(),
         });
         let _ = this.set(Arc::downgrade(&reader));
         Ok(Self(reader))
@@ -141,7 +175,7 @@ impl FrameReader {
     ///
     /// Android has none, which does not happen to a reader that was made.
     pub fn window(&self) -> Result<NativeWindow, DeviceError> {
-        self.0.images.window().map_err(media_error)
+        self.0.window()
     }
 }
 
@@ -151,12 +185,112 @@ impl fmt::Debug for FrameReader {
     }
 }
 
+/// Such a surface whose pictures wait to be fetched with [`Self::next`], in
+/// their order, for producers that can be held back. [`FrameReader`] misses
+/// pictures instead.
+pub struct FrameQueue(Arc<Reader>);
+
+impl FrameQueue {
+    /// A queue of YUV pictures.
+    ///
+    /// # Errors
+    ///
+    /// Android cannot make a surface of this size.
+    pub fn yuv(size: PhysicalSize) -> Result<Self, DeviceError> {
+        let mut images = open(size, ImageFormat::YUV_420_888, QUEUED_IMAGES)?;
+        let places = Arc::<Places>::default();
+        let arrived = places.clone();
+        images
+            .set_image_listener(Box::new(move |_| {
+                // Under the lock, or it could fall between a look and a wait.
+                let _taken = arrived.lock();
+                arrived.changed.notify_all();
+            }))
+            .map_err(media_error)?;
+        Ok(Self(Arc::new(Reader {
+            images,
+            color: None,
+            places,
+        })))
+    }
+
+    /// The surface to draw to.
+    ///
+    /// # Errors
+    ///
+    /// Android has none, which does not happen to a queue that was made.
+    pub fn window(&self) -> Result<NativeWindow, DeviceError> {
+        self.0.window()
+    }
+
+    /// The next picture. Waits for it, but not longer than `patience`, and
+    /// gives `None` then. There is also none while no buffer is free; see
+    /// [`Self::wait_for_buffers`].
+    ///
+    /// # Errors
+    ///
+    /// The picture has a format that Android cannot hand out.
+    pub fn next(&self, patience: Duration) -> Result<Option<VideoFrame>, DeviceError> {
+        let end = Instant::now() + patience;
+        let mut taken = self.0.places.lock();
+        loop {
+            let acquired = self.0.images.acquire_next_image();
+            if let AcquireResult::Image(image) = acquired.map_err(media_error)? {
+                drop(taken);
+                return frame(&self.0, image)
+                    .ok_or(DeviceError::Unsupported)
+                    .map(Some);
+            }
+            match self.0.places.wait(taken, end) {
+                Some(woken) => taken = woken,
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// Waits until the app has let go of so many frames that `count` more can
+    /// be out at once, but not longer than `patience`. Whether it has.
+    #[must_use]
+    pub fn wait_for_buffers(&self, count: usize, patience: Duration) -> bool {
+        let end = Instant::now() + patience;
+        let mut taken = self.0.places.lock();
+        loop {
+            if *taken + count <= QUEUED_IMAGES as usize {
+                return true;
+            }
+            match self.0.places.wait(taken, end) {
+                Some(woken) => taken = woken,
+                None => return false,
+            }
+        }
+    }
+}
+
+impl fmt::Debug for FrameQueue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("FrameQueue")
+    }
+}
+
+fn open(size: PhysicalSize, format: ImageFormat, count: i32) -> Result<ImageReader, DeviceError> {
+    let side = |length: u32| i32::try_from(length).unwrap_or(i32::MAX);
+    // The CPU reads for apps that look at the pixels, and for renderers on
+    // OpenGL.
+    let usage = HardwareBufferUsage::GPU_SAMPLED_IMAGE | HardwareBufferUsage::CPU_READ_OFTEN;
+    let (width, height) = (side(size.width), side(size.height));
+    ImageReader::new_with_usage(width, height, format, usage, count).map_err(media_error)
+}
+
 /// The newest picture. Waits until its producer has finished it. `None` when
 /// the app holds on to too many.
 fn take(reader: &Arc<Reader>) -> Option<VideoFrame> {
-    let Ok(AcquireResult::Image(image)) = reader.images.acquire_latest_image() else {
-        return None;
-    };
+    match reader.images.acquire_latest_image() {
+        Ok(AcquireResult::Image(image)) => frame(reader, image),
+        _ => None,
+    }
+}
+
+fn frame(reader: &Arc<Reader>, image: Image) -> Option<VideoFrame> {
     let side = |length: i32| u32::try_from(length).ok();
     let size = PhysicalSize::new(side(image.width().ok()?)?, side(image.height().ok()?)?);
     let time = u64::try_from(image.timestamp().unwrap_or(0)).unwrap_or(0);
@@ -164,7 +298,7 @@ fn take(reader: &Arc<Reader>) -> Option<VideoFrame> {
     let picture = NativePicture(Arc::new(Held {
         spans: OnceLock::new(),
         image,
-        reader: reader.clone(),
+        place: Place::take(reader),
     }));
     let frame =
         VideoFrame::new(Picture::Native(picture), size).with_timestamp(Duration::from_nanos(time));
@@ -185,7 +319,24 @@ struct Held {
     /// which Android leaves to one thread.
     spans: OnceLock<Result<(PixelLayout, [Span; 3]), DeviceError>>,
     image: Image,
-    reader: Arc<Reader>,
+    place: Place,
+}
+
+/// One of the images of a reader.
+struct Place(Arc<Reader>);
+
+impl Place {
+    fn take(reader: &Arc<Reader>) -> Self {
+        *reader.places.lock() += 1;
+        Self(reader.clone())
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *self.0.places.lock() -= 1;
+        self.0.places.changed.notify_all();
+    }
 }
 
 // SAFETY: an image has no thread of its own, `spans` lets one thread read it
@@ -258,7 +409,7 @@ impl NativePicture {
                 planes,
                 _held: self.0.clone(),
             }),
-            color: self.0.reader.color,
+            color: self.0.place.0.color,
             size: None,
         })
     }

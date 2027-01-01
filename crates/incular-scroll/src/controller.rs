@@ -1413,6 +1413,16 @@ impl ScrollController {
         moved
     }
 
+    /// Saves the present offset for restoration after a layout corrected it
+    /// without a scroll event.
+    pub(crate) fn persist_offset(&self) {
+        let (restoration, offset) = {
+            let mut state = self.state.borrow_mut();
+            (state.restoration_for_motion(), state.offset)
+        };
+        persist_scroll_offset(restoration, offset);
+    }
+
     /// Flutter's implicit reveal jumps to the target, then starts the
     /// snap position's zero-velocity ballistic if the target is between
     /// pages or fixed items. It does not change an explicit Rust jump.
@@ -1555,7 +1565,7 @@ impl ScrollController {
         &self,
         simulation: impl incular_animation::Simulation + 'static,
     ) -> ScrollAnimationCompletion {
-        self.queue_simulation_drive(Box::new(simulation), None)
+        self.queue_simulation_drive(Box::new(simulation), None, None)
     }
 
     /// Like [`animate_with_simulation`](Self::animate_with_simulation), but
@@ -1566,13 +1576,24 @@ impl ScrollController {
         simulation: impl incular_animation::Simulation + 'static,
         move_to: impl Fn(ScrollDriveSample) -> ScrollDriveMove + 'static,
     ) -> ScrollAnimationCompletion {
-        self.queue_simulation_drive(Box::new(simulation), Some(Box::new(move_to)))
+        self.queue_simulation_drive(Box::new(simulation), Some(Box::new(move_to)), None)
+    }
+
+    /// A drive towards an item, which knows where reduced motion lands.
+    pub(crate) fn queue_item_drive(
+        &self,
+        progress: Box<dyn incular_animation::Simulation>,
+        move_to: ScrollDriveMoveCallback,
+        land: Box<dyn FnOnce()>,
+    ) -> ScrollAnimationCompletion {
+        self.queue_simulation_drive(progress, Some(move_to), Some(land))
     }
 
     fn queue_simulation_drive(
         &self,
         simulation: Box<dyn incular_animation::Simulation>,
         move_to: Option<ScrollDriveMoveCallback>,
+        land: Option<Box<dyn FnOnce()>>,
     ) -> ScrollAnimationCompletion {
         if self.state.borrow().metric_attachment.is_none() {
             return ScrollAnimationCompletion::ready();
@@ -1582,6 +1603,7 @@ impl ScrollController {
             ScrollDriveRequest::Simulation {
                 simulation,
                 move_to,
+                land,
             },
             Some(signal),
             false,

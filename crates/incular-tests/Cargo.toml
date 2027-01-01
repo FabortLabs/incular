@@ -49,9 +49,11 @@ ignored = [
     "incular-android",
     "incular-animation",
     "incular-assets",
+    "incular-audio",
     "incular-biometrics",
     "incular-bluetooth",
     "incular-camera",
+    "incular-codec",
     "incular-config",
     "incular-controls",
     "incular-desktop",
@@ -63,20 +65,29 @@ ignored = [
     "incular-ios",
     "incular-layout",
     "incular-linux",
+    "incular-location",
     "incular-macos",
+    "incular-markdown",
     "incular-material",
     "incular-material-icons",
+    "incular-messages",
     "incular-mobile",
     "incular-navigation",
+    "incular-package",
     "incular-platform",
+    "incular-pdf",
+    "incular-printing",
     "incular-rendering",
     "incular-runtime",
     "incular-screen-capture",
     "incular-scroll",
+    "incular-secrets",
     "incular-segmenter",
     "incular-semantics",
     "incular-testing",
+    "incular-svg",
     "incular-text",
+    "incular-updater",
     "incular-video",
     "incular-web",
     "incular-wgpu",
@@ -158,38 +169,49 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["camera", "runner", "screen-capture", "testing"] }
+incular = { workspace = true, features = ["audio", "camera", "codec", "location", "markdown", "pdf", "printing", "runner", "screen-capture", "secrets", "testing", "updater"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
+incular-audio = { workspace = true }
 incular-biometrics = { workspace = true }
 incular-bluetooth = { workspace = true }
 incular-camera = { workspace = true }
+incular-codec = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true }
 incular-desktop = { workspace = true }
 incular-devtools-protocol = { workspace = true }
 incular-gestures = { workspace = true }
 incular-host = { workspace = true }
-incular-image = { workspace = true, features = ["jpeg", "webp", "gif"] }
+incular-image = { workspace = true, features = ["jpeg", "webp", "gif", "network"] }
 incular-ios = { workspace = true }
 incular-layout = { workspace = true }
 incular-linux = { workspace = true, features = ["media", "tray"] }
+incular-location = { workspace = true }
 incular-macos = { workspace = true }
+incular-markdown = { workspace = true }
 incular-material = { workspace = true }
 incular-material-icons = { workspace = true }
+incular-messages = { workspace = true }
 incular-mobile = { workspace = true }
 incular-navigation = { workspace = true }
+incular-package = { workspace = true }
 incular-platform = { workspace = true }
+incular-pdf = { workspace = true }
+incular-printing = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-screen-capture = { workspace = true }
 incular-scroll = { workspace = true }
+incular-secrets = { workspace = true }
 incular-segmenter = { workspace = true, features = ["chinese-japanese-dictionary"] }
 incular-semantics = { workspace = true }
 incular-testing = { workspace = true }
+incular-svg = { workspace = true }
 incular-text = { workspace = true }
+incular-updater = { workspace = true }
 incular-video = { workspace = true }
 incular-web = { workspace = true, features = ["default-font"] }
 incular-widgets = { workspace = true }

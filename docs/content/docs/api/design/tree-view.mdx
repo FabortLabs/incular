@@ -1,0 +1,148 @@
+---
+title: Tree View
+description: Rows that open and close, with selection, keyboard, lazy branches and drag and drop.
+icon: ListTree
+---
+
+A `TreeController` holds the nodes, what is open and what is selected. A
+`TreeView` shows it. Only the rows on screen are widgets, so a tree with
+100,000 open rows scrolls like a short one, and a change to one row rebuilds
+that row alone.
+
+```rust
+use incular::prelude::*;
+use incular::controls_prelude::{TreeController, TreeNode, TreeSelection, TreeView};
+
+fn main() {
+    let files = TreeController::new([
+        TreeNode::new("src", "src").expanded(true).children([
+            TreeNode::new("src/main.rs", "main.rs"),
+            TreeNode::new("src/ui.rs", "ui.rs"),
+        ]),
+        TreeNode::new("Cargo.toml", "Cargo.toml"),
+    ])
+    .selection_mode(TreeSelection::Multiple);
+    let app = Application::new(move |_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            TreeView::new(&files)
+                .on_activate(|path| println!("open {path}"))
+                .on_move(|moved| println!("moved {:?}", moved.keys)),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+The first argument of `TreeNode::new` is the node's key, which no other node in
+the tree may have. The second is its value. `TreeView::new` shows a value
+with its `Display`. `TreeView::labeled(&tree, |value| …)` takes the text from
+elsewhere. The tree scrolls, so give it a bounded height.
+
+| `TreeView` | Default | |
+| --- | --- | --- |
+| `row` | The label | Builds what a row shows, from a `TreeRow` |
+| `on_activate` | — | Double click, Enter, or a tap on a touch screen |
+| `on_selection_change` | — | The keys the user selected |
+| `reorderable` | Off | Lets the user move nodes |
+| `can_drop` | Anywhere | Decides about each `TreeMove`; turns moving on |
+| `on_move` | — | Reports a finished `TreeMove`; turns moving on |
+| `drag_group` | This tree | Moves nodes between trees; turns moving on |
+| `row_height` | `theme.tree.row_height` | At least 44 px on Android and iOS by default |
+| `semantic_label` | — | What screen readers call the tree |
+| `autofocus` | `false` | |
+
+## Change the tree
+
+Every method works on a clone of the controller, from any callback. Reading
+`selected`, `len`, `value` and the like in a build follows later changes.
+
+| `TreeController` | |
+| --- | --- |
+| `insert`, `insert_all`, `remove`, `remove_all`, `move_to` | Change the nodes. A `TreePlace` says where: `Before`, `After`, `Inside` or `End` |
+| `set_children`, `set_nodes` | Replace the children of one node, or the whole tree. Nodes whose keys return stay selected and open |
+| `sort_children` | Sorts one level |
+| `set_value`, `value` | One node's value |
+| `expand`, `collapse`, `toggle`, `expand_all`, `collapse_all` | Open and close |
+| `select`, `toggle_selected`, `selected`, `is_selected`, `clear_selection`, `active` | The selection, and the row the keyboard acts on |
+| `reveal` | Opens the parents of a node and scrolls to it |
+| `focus` | Gives a row the keyboard |
+
+So to follow a folder on disk, pass its new listing to `set_children` each time.
+
+Edits return a `TreeError` for a key the tree doesn't have, a key it already
+has, or a move of a node into itself, and then change nothing.
+
+## Load branches when they open
+
+`TreeNode::lazy` makes a branch whose children are not known yet. The first time
+it opens, `on_load` runs and the row shows that it waits. Answer with
+`set_children`, at once or from a task. `load_failed` closes the branch, and
+opening it again asks again.
+
+```rust
+use incular::controls_prelude::{TreeController, TreeNode};
+
+fn main() {
+    let tree = TreeController::new([TreeNode::lazy(1, "Photos")]).on_load(|tree, key| {
+        let _ = tree.set_children(key, [TreeNode::new(2, "Beach.jpg")]);
+    });
+    tree.expand(&1);
+    assert_eq!(tree.row_keys(), [1, 2]);
+}
+```
+
+`expand_all` leaves lazy branches closed.
+
+## Move nodes
+
+A drop on the upper or lower edge of a row puts the nodes beside it, and one on
+its middle puts them inside. Holding still over a closed branch opens it, and
+holding near the top or bottom scrolls. Dragging a selected row takes the whole
+selection along. On a touch screen a drag starts after a long press.
+
+The tree changes itself, so `on_move` only has to save the result. Trees with a
+clone of one `TreeDragGroup` exchange nodes. `TreeDrag` is the payload,
+for a `DragTarget` of your own such as a trash can.
+
+## Keyboard
+
+| Key | |
+| --- | --- |
+| Up, Down, Page Up, Page Down, Home, End | Move |
+| Right | Open, then go to the first child |
+| Left | Close, then go to the parent |
+| Enter | Activate |
+| Space | Select, or add and remove with `TreeSelection::Multiple` |
+| Shift with a move or a click | Select a range |
+| Ctrl or Command with a click | Add or remove one row |
+| Ctrl+A or Command+A | Select all rows |
+| `*` | Open all branches on this level |
+| Letters | Jump to the next row that starts with them |
+| Alt+Up, Alt+Down | Move the selection past its neighbor |
+| Alt+Right, Alt+Left | Move it into the branch above, or out of its parent |
+
+Left and Right swap in right-to-left layouts. The keys act while the tree itself
+has the focus, so a text field or a button in a row keeps its own.
+
+A touch screen has no Ctrl key, so a tap selects one row there and activates it.
+To let people select several, put a checkbox in `row` that calls
+`toggle_selected`.
+
+## Accessibility
+
+Screen readers get a tree of items with their level, their position among their
+siblings, whether they are open and selected, and actions to open, close, select
+and activate them. Windows, macOS, Linux and browsers announce the level.
+Android and iOS have no tree of their own, so there the rows read without it.
+A custom `row` is not read out: the label is.
+
+The sizes are in `theme.tree`, a `TreeTheme`: `row_height`, `indent`,
+`arrow_size`, `gap` and `radius`. Rows deep in the tree stop indenting at half of
+the tree's width, so that their text stays in view.
+
+Related: [`Draggable`](/docs/api/input/gesture-detector),
+[`Scrollbar`](/docs/api/design/scrollbar),
+[`Theme`](/docs/api/design/theme).

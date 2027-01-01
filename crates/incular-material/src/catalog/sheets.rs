@@ -6,8 +6,8 @@ use std::{cell::Cell, rc::Rc};
 use incular_config::{CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use incular_core::Color;
 use incular_widgets::{
-    Align, Alignment, BorderRadius, Column, ConstrainedBox, Container, GestureDetector,
-    OverlayPortal, Positioned, Radius, SizedBox, Stack, Widget,
+    Align, Alignment, BorderRadius, Column, ConstrainedBox, Container, GestureDetector, Radius,
+    SizedBox, Widget, internal::Modal,
 };
 
 use super::{Revision, theme_of};
@@ -138,26 +138,13 @@ impl ModalBottomSheet {
         .into();
         // Taps on the sheet itself must not reach the dismissing scrim.
         let sheet: Widget = GestureDetector::new(sheet).on_tap(|| {}).into();
-        let dismiss = self.clone();
-        let barrier: Widget = GestureDetector::new(
-            Container::new().color(self.barrier_color.unwrap_or(Color::rgba(0, 0, 0, 138))),
+        Align::new(
+            Alignment::BOTTOM_CENTER,
+            ConstrainedBox::new(
+                incular_config::Constraints::new(0., self.max_width, 0., f32::INFINITY),
+                Container::new().padding(EdgeInsets::zero()).child(sheet),
+            ),
         )
-        .on_tap(move || {
-            if dismiss.is_dismissible {
-                dismiss.close();
-            }
-        })
-        .into();
-        Stack::new([
-            Widget::from(Positioned::fill(barrier)),
-            Widget::from(Positioned::fill(Align::new(
-                Alignment::BOTTOM_CENTER,
-                ConstrainedBox::new(
-                    incular_config::Constraints::new(0., self.max_width, 0., f32::INFINITY),
-                    Container::new().padding(EdgeInsets::zero()).child(sheet),
-                ),
-            ))),
-        ])
         .into()
     }
 
@@ -167,17 +154,16 @@ impl ModalBottomSheet {
         let child = child.into();
         let sheet = self.clone();
         Widget::stateful_builder(self.revision.cell(), move |context| {
-            let open = sheet.is_open();
-            let mut portal = OverlayPortal::new(child.clone()).show(open);
-            if open {
-                portal = portal.overlay_child(sheet.sheet(context));
-            }
-            let widget: Widget = portal.into();
-            if open {
-                widget.block_semantics()
-            } else {
-                widget
-            }
+            let modal = sheet.is_open().then(|| {
+                let close = sheet.clone();
+                Modal {
+                    content: sheet.sheet(context),
+                    barrier_color: sheet.barrier_color.unwrap_or(Color::rgba(0, 0, 0, 138)),
+                    barrier_dismissible: sheet.is_dismissible,
+                    close: Rc::new(move || close.close()),
+                }
+            });
+            Modal::over(child.clone(), modal)
         })
     }
 }

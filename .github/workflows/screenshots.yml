@@ -84,7 +84,7 @@ jobs:
           CHANGED_APPS: ${{ needs.changes.outputs.examples }}
         run: echo "EXAMPLES=$CHANGED_APPS" >> "$GITHUB_ENV"
       - name: Native dependencies, Xvfb and software Vulkan
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb xdotool imagemagick mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb xdotool imagemagick mesa-vulkan-drivers gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ env.SAVE_RUST_CACHE }}
@@ -206,6 +206,13 @@ jobs:
       - name: Check background tasks
         if: ${{ !cancelled() && (env.EXAMPLES == '' || contains(env.EXAMPLES, 'background')) }}
         run: python3 scripts/web-background.py target/incular/screenshots/web/background
+      - name: Run an app through cargo incular
+        # The same build as above, so only the tool, its page and its server
+        # are new here. The page may fall back to SwiftShader.
+        run: cargo run -p incular-cli --locked -- run web -p incular-counter-example --release --locked --wait 15 --screenshot target/incular/screenshots/web/cargo-incular/counter.png
+      - name: Show the app's log
+        if: failure()
+        run: cat target/incular/screenshots/web/cargo-incular/counter.log || true
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
