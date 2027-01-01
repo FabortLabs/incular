@@ -12,6 +12,7 @@ mod environment;
 mod insets;
 mod insets_geometry;
 mod localization;
+mod messages;
 mod transient;
 mod view_configuration;
 
@@ -38,6 +39,7 @@ pub use localization::{
     LocaleResolver, LocalizationCatalog, LocalizationError, LocalizedMessage, PluralCategory,
     PluralForms,
 };
+pub use messages::{MessageArgument, MessageLanguage, MessageNumber, MessageSet};
 pub use transient::{TransientPresentation, TransientRole};
 pub use view_configuration::{ViewConfiguration, ViewConfigurationError};
 

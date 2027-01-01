@@ -12,29 +12,14 @@ pub(crate) mod simulations;
 #[path = "../ui/mod.rs"]
 mod ui;
 
-/// The texts of the app, in the languages it is translated to.
-struct Catalog {
-    supported: Vec<Locale>,
-}
-
-impl LocalizationCatalog for Catalog {
-    fn supported_locales(&self) -> &[Locale] {
-        &self.supported
-    }
-
-    fn message(&self, locale: &Locale, key: &str) -> Option<&str> {
-        match (locale.to_string().as_str(), key) {
-            ("en", "greeting") => Some("Welcome back"),
-            ("fr", "greeting") => Some("Bon retour"),
-            ("ar", "greeting") => Some("مرحبًا بعودتك"),
-            _ => None,
-        }
-    }
+incular::translations! {
+    /// The texts of the app. It does not compile when a language lacks one.
+    Texts, "lang", ["en", "fr", "ar"]
 }
 
 /// What a user may have set. The app has no text for the Canadian and
 /// Egyptian variants, so ICU falls back to French and Arabic. Of Japanese it
-/// has nothing, and the first supported language steps in.
+/// has nothing, and the first language steps in.
 const PREFERRED: [(&str, &str); 4] = [
     ("fr-CA", "Français (Canada)"),
     ("ar-EG", "العربية (مصر)"),
@@ -51,9 +36,6 @@ const FORMATTED: [(&str, &str); 5] = [
 ];
 
 fn main() {
-    let catalog = Catalog {
-        supported: ["en", "fr", "ar"].map(locale).to_vec(),
-    };
     let choice = Signal::new(0_usize);
 
     let mut options = WindowOptions::new("Localization");
@@ -63,7 +45,7 @@ fn main() {
         ui.page(
             "Localization",
             "Texts, reading direction, numbers and dates that follow the language of the user.",
-            [messages(&ui, &catalog, &choice), formats(&ui)],
+            [messages(&ui, &choice), formats(&ui)],
         )
     })
     .expect("valid localization application");
@@ -71,7 +53,7 @@ fn main() {
     incular::run(app).expect("native localization application");
 }
 
-fn messages(ui: &Ui, catalog: &Catalog, choice: &Signal<usize>) -> Widget {
+fn messages(ui: &Ui, choice: &Signal<usize>) -> Widget {
     let selected = choice.get();
     let chips = PREFERRED.iter().enumerate().map(|(index, (_, name))| {
         let choice = choice.clone();
@@ -83,26 +65,27 @@ fn messages(ui: &Ui, catalog: &Catalog, choice: &Signal<usize>) -> Widget {
     });
 
     let (tag, _) = PREFERRED[selected];
-    let preferred = [locale(tag)];
-    let resolved = LocaleResolver::resolve(&preferred, catalog.supported_locales())
-        .expect("the catalog supports a language");
-    let greeting = LocaleResolver::resolve_message(&preferred, catalog, "greeting")
-        .expect("every supported language has the text")
-        .value
-        .to_owned();
-    let direction = LocaleResolver::text_direction(&resolved);
-    let greeting = Directionality::new(
-        direction,
-        Align::new(AlignmentDirectional::CENTER_START, ui.heading(greeting)).height_factor(1.0),
-    );
+    let texts = Texts::for_locale(&locale(tag));
+    let shown = Texts::localize(Some(locale(tag)), {
+        let ui = ui.clone();
+        Builder::new(move |cx| {
+            let texts = Texts::of(cx);
+            let carts = [0, 1, 2, 5, 12].map(|count| ui.muted(texts.cart(count)).into());
+            let lines = [ui.heading(texts.greeting("Ada")).into(), ui.stack(carts)];
+            Align::new(AlignmentDirectional::CENTER_START, ui.stack(lines))
+                .height_factor(1.0)
+                .into()
+        })
+    });
+    let direction = LocaleResolver::text_direction(texts.locale());
     ui.section(
         "Messages",
         "The app is translated to English, French and Arabic. Pick what the user prefers.",
         ui.stack([
             ui.flow(chips),
-            ui.well(greeting),
+            ui.well(shown),
             ui.fact("Preferred", tag),
-            ui.fact("Shown", resolved.to_string()),
+            ui.fact("Shown", texts.locale().to_string()),
             ui.fact("Reading direction", reading(direction)),
         ]),
     )

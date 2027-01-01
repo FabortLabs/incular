@@ -2,16 +2,10 @@ use incular_core::Color;
 use incular_platform::{PhysicalSize, TransparencyMode};
 use incular_wgpu::WgpuRenderer;
 
-#[derive(Clone, Copy)]
-struct RawWindowHandles { window: raw_window_handle::RawWindowHandle }
+struct RawWindowHandles(raw_window_handle::RawWindowHandle);
 
-fn from_detached(handles: RawWindowHandles) {
-    drop(WgpuRenderer::new(
-        handles,
-        PhysicalSize::new(64, 64),
-        TransparencyMode::Opaque,
-        Color::BLACK,
-    ));
-}
+// A function item, not a call: the compiler quotes the constructor's
+// definition under a wrong call, and how much of it changes between versions.
+const NEW: fn(RawWindowHandles, PhysicalSize, TransparencyMode, Color) = WgpuRenderer::new;
 
 fn main() {}

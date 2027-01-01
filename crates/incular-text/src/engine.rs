@@ -32,7 +32,8 @@ use inline::{
 };
 pub use inline::{TextPlaceholder, TextPlaceholderBox, TextStrut};
 use pool::{
-    DEFAULT_CACHE_BYTE_BUDGET, LAYOUT_CACHE_CAPACITY, LayoutPool, ShapedParagraph, WidthFreeLayout,
+    DEFAULT_CACHE_BYTE_BUDGET, LAYOUT_CACHE_CAPACITY, LayoutPool, RetainedBytes, ShapedParagraph,
+    WidthFreeLayout, WidthLayouts,
 };
 
 use std::{
@@ -154,6 +155,18 @@ impl TextLine {
         let mut spans = Vec::new();
         self.collect_selection_spans(&self.clusters, start..end, &mut spans);
         spans
+    }
+
+    /// [`Self::selection_spans`] into a buffer, visiting only the clusters
+    /// that `order`, the one this line's clusters are in, leaves in question.
+    pub(crate) fn selection_spans_into(
+        &self,
+        order: ClusterOrder,
+        range: Range<usize>,
+        spans: &mut Vec<(f32, f32)>,
+    ) {
+        let clusters = order.overlapping(&self.clusters, range.start, range.end);
+        self.collect_selection_spans(clusters, range, spans);
     }
 
     fn collect_selection_spans(
@@ -946,7 +959,8 @@ pub struct TextDiagnostics {
     pub document_snapshot_bytes_copied: u64,
     /// Multi-paragraph documents returned whole from the cache.
     pub documents_reused: u64,
-    /// Layouts served from a single-line layout shaped at another width.
+    /// Layouts served from one laid out at another width: a single line that
+    /// fits both, or a paragraph that breaks at the same places at both.
     pub width_reuses: u64,
     /// Times a layout pool doubled because its working set did not fit.
     pub cache_growths: u64,
@@ -1100,16 +1114,21 @@ impl<'a> LayoutKey<'a> {
 struct ApplicationFont {
     blob: parley::fontique::Blob<u8>,
     alias: Option<Arc<str>>,
+    /// Goes when another font of its family comes.
+    gives_way: bool,
 }
 
 // Fonts every engine on this thread registers, in registration order.
 thread_local! {
     static APPLICATION_FONTS: std::cell::RefCell<Vec<ApplicationFont>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+        std::cell::RefCell::new(fonts_of_the_app());
     static SYSTEM_FONT_REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static USES_SYSTEM_FONTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     // The platform fonts of the revision kept beside them.
     static SYSTEM_FONTS: std::cell::RefCell<Option<(u64, SystemFonts)>> =
+        const { std::cell::RefCell::new(None) };
+    // The files of the same revision's fonts that something still uses.
+    static SYSTEM_FONT_FILES: std::cell::RefCell<Option<(u64, parley::fontique::SourceCache)>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1122,6 +1141,36 @@ thread_local! {
 /// keep their fonts.
 pub fn set_system_fonts_enabled(enabled: bool) -> bool {
     USES_SYSTEM_FONTS.replace(enabled)
+}
+
+/// The fonts in the app's `Incular.toml`, which every thread's engines start
+/// with. A page loads them after this list may have been used, so its host
+/// calls [`register_app_font`] instead.
+fn fonts_of_the_app() -> Vec<ApplicationFont> {
+    if cfg!(target_arch = "wasm32") {
+        Vec::new()
+    } else {
+        let fonts = incular_assets::app_fonts().iter().cloned();
+        fonts.map(ApplicationFont::from).collect()
+    }
+}
+
+impl From<incular_assets::AppFont> for ApplicationFont {
+    /// Shares the bytes, which may be a file mapping.
+    fn from(font: incular_assets::AppFont) -> Self {
+        Self {
+            blob: parley::fontique::Blob::new(Arc::new(font.bytes)),
+            alias: Some(font.family),
+            gives_way: false,
+        }
+    }
+}
+
+/// Registers a font of the app's `Incular.toml` on the current UI thread.
+/// Only a browser host calls this, once it has loaded the font: elsewhere
+/// engines have them from the start.
+pub fn register_app_font(font: incular_assets::AppFont) {
+    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(font.into()));
 }
 
 /// The platform's fonts, or the thread that is looking for them.
@@ -1200,6 +1249,27 @@ fn system_font_collection() -> parley::fontique::Collection {
     })
 }
 
+/// The platform's font files that this thread's engines have open, as of its
+/// current discovery revision.
+///
+/// It only knows the files that an engine, a layout or a renderer still
+/// holds, so it keeps none open. With a list of its own, each engine mapped
+/// the same files again. So did one engine: Fontique lets go of a font that
+/// the last 128 paragraphs did not use, while the engine's font handle held
+/// on to the file, and the next paragraph in that font opened it once more.
+///
+/// A font notice starts another list, because a file may have changed.
+fn system_font_files() -> parley::fontique::SourceCache {
+    let revision = SYSTEM_FONT_REVISION.get();
+    SYSTEM_FONT_FILES.with_borrow_mut(|files| {
+        let current = files.take().filter(|(opened_at, _)| *opened_at == revision);
+        let (_, files) = files.insert(
+            current.unwrap_or_else(|| (revision, parley::fontique::SourceCache::new_shared())),
+        );
+        files.clone()
+    })
+}
+
 /// The fonts of an engine, which wait for the platform's until one is needed.
 fn font_context(context: &mut Option<FontContext>, system_fonts: bool) -> &mut FontContext {
     use parley::fontique::{Collection, CollectionOptions};
@@ -1213,7 +1283,11 @@ fn font_context(context: &mut Option<FontContext>, system_fonts: bool) -> &mut F
                 ..Default::default()
             })
         },
-        source_cache: Default::default(),
+        source_cache: if system_fonts {
+            system_font_files()
+        } else {
+            Default::default()
+        },
     })
 }
 
@@ -1259,9 +1333,25 @@ pub fn register_application_font_as(family: impl Into<Arc<str>>, bytes: impl Int
     enqueue_application_font(bytes.into(), Some(family.into()));
 }
 
+/// Registers the font that a host without system fonts brings, on the current
+/// UI thread. A font of the same family that is registered later takes its
+/// place instead of joining the family, where the two would mix.
+pub fn register_default_font(family: impl Into<Arc<str>>, bytes: &'static [u8]) {
+    let font = ApplicationFont {
+        blob: parley::fontique::Blob::new(Arc::new(bytes)),
+        alias: Some(family.into()),
+        gives_way: true,
+    };
+    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(font));
+}
+
 fn enqueue_application_font(bytes: Vec<u8>, alias: Option<Arc<str>>) {
-    let blob = parley::fontique::Blob::from(bytes);
-    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(ApplicationFont { blob, alias }));
+    let font = ApplicationFont {
+        blob: parley::fontique::Blob::from(bytes),
+        alias,
+        gives_way: false,
+    };
+    APPLICATION_FONTS.with(|fonts| fonts.borrow_mut().push(font));
 }
 
 #[derive(Default)]
@@ -1352,8 +1442,10 @@ pub struct TextEngine {
     generation: u64,
     /// Count of thread application fonts already registered here.
     application_fonts: usize,
-    /// Layouts that hold only for the width they were laid out at.
-    cache: LayoutPool,
+    /// Layouts that hold for the width they were laid out at, keyed with it,
+    /// and wrapped ones that hold for a range of widths, keyed without; see
+    /// `retained_layout`.
+    cache: LayoutPool<WidthLayouts>,
     /// Width-independent single-line layouts keyed without their width; see
     /// `retained_layout`.
     unwrapped: LayoutPool<WidthFreeLayout>,
@@ -1371,6 +1463,9 @@ pub struct TextEngine {
     /// Recent document layouts, most recent first; see `layout_paragraphs`.
     retained_documents: Vec<document::RetainedDocument>,
     diagnostics: TextDiagnostics,
+    /// The widths at which the paragraph `shape_raw` broke last breaks the
+    /// same way, if they are known.
+    same_breaks: Option<Range<f32>>,
     /// Inline boxes of the rich paragraph being laid out by
     /// `layout_rich_with_options`; empty otherwise.
     placeholders: Vec<TextPlaceholder>,
@@ -1509,6 +1604,7 @@ impl TextEngine {
             documents: Vec::new(),
             retained_documents: Vec::new(),
             diagnostics: TextDiagnostics::default(),
+            same_breaks: None,
             placeholders: Vec::new(),
         }
     }
@@ -1599,6 +1695,12 @@ impl TextEngine {
             return false;
         }
         self.system_font_revision = SYSTEM_FONT_REVISION.get();
+        self.rebuild_fonts();
+        true
+    }
+
+    /// Finds the system's fonts again and restores the registered ones.
+    fn rebuild_fonts(&mut self) {
         self.font_context = None;
         self.layout_context = LayoutContext::new();
         self.font_handles.clear();
@@ -1611,7 +1713,6 @@ impl TextEngine {
             );
         }
         self.clear_layouts_for_font_change();
-        true
     }
 
     /// Whether fonts were registered with [`register_application_font`]
@@ -1635,7 +1736,7 @@ impl TextEngine {
         self.application_fonts += pending.len();
         let registered = !pending.is_empty();
         for font in pending {
-            self.register_font_blob(font.blob, font.alias.as_deref());
+            self.register_or_replace(font);
         }
         registered
     }
@@ -1674,16 +1775,46 @@ impl TextEngine {
         blob: parley::fontique::Blob<u8>,
         alias: Option<&str>,
     ) -> bool {
+        self.register_font(ApplicationFont {
+            blob,
+            alias: alias.map(Arc::from),
+            gives_way: false,
+        })
+    }
+
+    /// Registers `font`, in the place of a default font of its family if there
+    /// is one.
+    fn register_or_replace(&mut self, font: ApplicationFont) {
+        let family = font.alias.clone();
+        // One that can't be read replaces nothing.
+        if !self.register_font(font) {
+            return;
+        }
+        let default = self.registered_fonts.iter().position(|registered| {
+            registered.gives_way
+                && registered
+                    .alias
+                    .as_deref()
+                    .zip(family.as_deref())
+                    .is_some_and(|(default, family)| default.eq_ignore_ascii_case(family))
+        });
+        let last = self.registered_fonts.len() - 1;
+        if let Some(default) = default.filter(|&default| default != last) {
+            // Its place too: the first font is the one for text without a
+            // family.
+            self.registered_fonts.swap_remove(default);
+            self.rebuild_fonts();
+        }
+    }
+
+    fn register_font(&mut self, font: ApplicationFont) -> bool {
         let inserted = Self::insert_font(
             font_context(&mut self.font_context, self.system_fonts),
-            blob.clone(),
-            alias,
+            font.blob.clone(),
+            font.alias.as_deref(),
         );
         if inserted {
-            self.registered_fonts.push(ApplicationFont {
-                blob,
-                alias: alias.map(Arc::from),
-            });
+            self.registered_fonts.push(font);
         }
         self.clear_layouts_for_font_change();
         inserted
@@ -2072,6 +2203,11 @@ impl TextEngine {
     /// frame; without the width-free pool each such change reshaped every
     /// label. Such a layout is retained there only: a second entry under its
     /// width copied every label's text and key.
+    ///
+    /// A wrapped paragraph aligned to its left edge only changes once a word
+    /// moves to another line, so it is retained with the range of widths
+    /// between those points. Dragging a pane or window edge gives a paragraph
+    /// a new width every frame, and most of them move no word.
     fn retained_layout(
         &mut self,
         text: &str,
@@ -2105,12 +2241,31 @@ impl TextEngine {
             }
             key.width = width;
         }
-        if let Some(layout) = self.cache.get(&key, digest) {
-            self.diagnostics.cache_hits += 1;
-            return (layout, true);
+        // The widths of one text share an entry where its breaks can outlive
+        // one, so each request looks in this pool once.
+        let may_keep_breaks = may_keep_breaks(options);
+        if may_keep_breaks {
+            key.width = None;
+        }
+        let retained = self
+            .cache
+            .get_with(&key, digest, |retained| retained.find(options.max_width));
+        if let Some((layout, same)) = retained.flatten() {
+            if same {
+                self.diagnostics.cache_hits += 1;
+            } else {
+                self.diagnostics.cache_misses += 1;
+                self.diagnostics.width_reuses += 1;
+            }
+            return (layout, same);
         }
         self.diagnostics.cache_misses += 1;
+        self.same_breaks = None;
         let layout = Arc::new(self.shape_and_wrap(text, style, options, &[]));
+        // An ellipsis goes where the width lets it, not where a line breaks.
+        let same_breaks = self.same_breaks.take().filter(|_| {
+            may_keep_breaks && !(layout.overflowed && options.overflow == TextOverflow::Ellipsis)
+        });
         // An overflowing line would fail `fits` on the next request too, so it
         // is kept under its width instead.
         if width_independent(&layout, options) && fits(&layout) {
@@ -2123,7 +2278,15 @@ impl TextEngine {
                 },
             );
         } else {
-            self.cache.put(key, layout.clone());
+            // A document's paragraphs stay retained past the budget, and one
+            // text alone can fill it: neither keeps its earlier widths then.
+            let mut layouts = may_keep_breaks
+                .then(|| self.cache.take(&mut key))
+                .flatten()
+                .filter(|kept| self.cache.has_room_beside(kept.retained_bytes(&key)))
+                .unwrap_or_default();
+            layouts.insert(layout.clone(), options.max_width, same_breaks);
+            self.cache.put(key, layouts);
         }
         (layout, false)
     }
@@ -2856,6 +3019,16 @@ impl TextEngine {
         translated.overflowed = layout.len() > line_limit;
         let several = layout.len() > 1;
         let wraps = wrap_width.is_some() && several;
+        self.same_breaks = wrap_width
+            .filter(|_| wraps && runs.is_empty() && may_keep_breaks(options))
+            .and_then(|width| {
+                // Negative spacing can move a line's end back over a word.
+                let grows = style.letter_spacing >= 0. && effective_word_spacing(style) >= 0.;
+                grows
+                    .then(|| same_breaks(&layout, text))
+                    .flatten()
+                    .filter(|widths| widths.contains(&width))
+            });
         translated.natural_width = match natural_width {
             Some(width) if wraps => width,
             // Shaping measures the empty paragraph's font with a space.
@@ -3587,8 +3760,8 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
 // A highlighted line can have thousands of background ranges. Check
 // the order of both edges once so each range only visits the clusters
 // that can contribute to it. Never reorder clusters for selection.
-#[derive(Clone, Copy)]
-enum ClusterOrder {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ClusterOrder {
     Forward,
     Reverse,
     Visual,
@@ -3596,7 +3769,7 @@ enum ClusterOrder {
 }
 
 impl ClusterOrder {
-    fn of(clusters: &[TextClusterSpan]) -> Self {
+    pub(crate) fn of(clusters: &[TextClusterSpan]) -> Self {
         let before =
             |a: &TextClusterSpan, b: &TextClusterSpan| a.start <= b.start && a.end() <= b.end();
         if clusters.len() < 32 {
@@ -3762,6 +3935,79 @@ fn may_be_width_independent(options: TextLayoutOptions) -> bool {
         options.align,
         TextAlign::Start | TextAlign::Left | TextAlign::Justify
     ) && options.text_direction != Some(TextDirection::Rtl)
+}
+
+/// Whether text laid out with `options` stays as it is while its lines break
+/// at the same places: only its left edge is aligned.
+fn may_keep_breaks(options: TextLayoutOptions) -> bool {
+    options.wrap_width().is_some()
+        && options.align != TextAlign::Justify
+        && may_be_width_independent(options)
+}
+
+/// The widths at which Parley breaks `layout`, just wrapped, as it did.
+///
+/// Parley fills each line greedily: it goes back to the last break
+/// opportunity when a cluster that isn't hanging whitespace ends past the
+/// width. So the lines stay as they are from the width the longest one needs
+/// up to the first at which one of them has room for the next line's first
+/// word. The range is a little narrower than that, to stay clear of the
+/// order in which Parley adds the advances up.
+///
+/// `None` with right-to-left text, whose place depends on the width.
+fn same_breaks(layout: &Layout<()>, text: &str) -> Option<Range<f32>> {
+    use parley::layout::BreakReason;
+
+    if layout.is_rtl() {
+        return None;
+    }
+    let (mut from, mut to) = (0_f32, f32::INFINITY);
+    let mut lines = layout.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.runs().any(|run| run.is_rtl()) {
+            return None;
+        }
+        let metrics = line.metrics();
+        let slack = |width: f32| 1. / 64. + width * line.text_range().len() as f32 * f32::EPSILON;
+        let needed = metrics.advance - metrics.hanging_advance;
+        from = from.max(needed + slack(needed));
+        let Some(next) = lines.peek() else {
+            break;
+        };
+        let mut room = metrics.advance;
+        // Parley doesn't tell where else it could have broken the text, so
+        // this follows the next word while it plainly couldn't.
+        let mut before = None;
+        for cluster in next.runs().next()?.clusters() {
+            let word = text.get(cluster.text_range())?;
+            let first = word.chars().next()?;
+            if before.is_some_and(|before| !joins_word(before, first)) {
+                break;
+            }
+            room += cluster.advance();
+            before = word.chars().next_back();
+            // Broken inside a word, one more cluster would do.
+            if line.break_reason() != BreakReason::Regular {
+                break;
+            }
+        }
+        if line.break_reason() != BreakReason::Explicit {
+            to = to.min(room - slack(room));
+        }
+    }
+    (from < to).then_some(from..to)
+}
+
+/// Whether a line never breaks between these characters. It answers for the
+/// letters of alphabetic scripts, digits, and the punctuation that ends a
+/// word (Unicode line breaking rules 13, 15d, 23 and 25 to 28), and says no
+/// where it doesn't know.
+fn joins_word(before: char, after: char) -> bool {
+    let in_word = |c: char| {
+        c.is_ascii_alphanumeric()
+            || (matches!(c, '\u{c0}'..='\u{2af}' | '\u{370}'..='\u{52f}') && c.is_alphabetic())
+    };
+    in_word(before) && (in_word(after) || matches!(after, ',' | '.' | ':' | ';' | '!' | '?' | ')'))
 }
 
 /// Whether `layout` lays out identically at every width it fits: one
