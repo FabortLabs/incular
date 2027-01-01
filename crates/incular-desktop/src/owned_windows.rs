@@ -248,8 +248,9 @@ impl DesktopHost {
             kind,
             visible,
         ) {
-            incular_core::console_error!(
-                "Incular could not show a window beside its parent: {error}"
+            incular_core::FlutterError::report_unhandled(
+                "desktop host",
+                format!("could not show a window beside its parent: {error}"),
             );
         }
     }

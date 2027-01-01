@@ -82,6 +82,7 @@ pub use diagnostic_tree::{
 pub use documentation_annotations::{Category, DocumentationIcon, Summary};
 pub use float_color::{ColorSpace, FloatColor};
 pub use flutter_version::FlutterVersion;
+pub use framework_errors::ApplicationErrorHook;
 pub use framework_errors::{
     ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorConsole, FlutterErrorDetails,
     FlutterErrorHandler, FlutterStructuredErrorReporter, MalformedFlutterError,
