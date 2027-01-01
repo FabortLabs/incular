@@ -113,10 +113,14 @@ screen-capture = ["video", "dep:incular-screen-capture"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
+permission-bluetooth = ["incular-ios?/permission-bluetooth", "incular-macos?/permission-bluetooth"]
 permission-camera = ["incular-ios?/permission-camera", "incular-macos?/permission-camera"]
 permission-location = ["incular-ios?/permission-location", "incular-macos?/permission-location"]
 permission-microphone = ["incular-ios?/permission-microphone", "incular-macos?/permission-microphone"]
 permission-notifications = ["incular-ios?/permission-notifications", "incular-macos?/permission-notifications"]
+# Bluetooth Low Energy devices (`incular::bluetooth`). iOS, macOS and Android
+# want `bluetooth` in `[permissions]` of `Incular.toml` for it.
+bluetooth = ["dep:incular-platform", "dep:incular-bluetooth", "permission-bluetooth"]
 controls = ["dep:incular-controls"]
 material = ["controls", "dep:incular-material"]
 # `incular::testing`'s headless `TestApp` and picture tests, for
@@ -129,6 +133,7 @@ incular-semantics = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
 incular-biometrics = { workspace = true, optional = true }
+incular-bluetooth = { workspace = true, optional = true }
 incular-image = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }

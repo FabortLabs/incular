@@ -54,6 +54,7 @@ broken_intra_doc_links = "deny"
 incular = { path = "crates/incular", version = "0.1.6", default-features = false }
 incular-android = { path = "crates/incular-android", version = "0.1.6" }
 incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.6" }
+incular-bluetooth = { path = "crates/incular-bluetooth", version = "0.1.6" }
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
 incular-biometrics = { path = "crates/incular-biometrics", version = "0.1.6" }
@@ -230,6 +231,7 @@ dispatch2 = "0.3"
 objc2-quartz-core = "0.3.2"
 objc2-replay-kit = { version = "0.3.2", default-features = false, features = ["std", "RPBroadcastExtension", "RPError", "RPScreenRecorder", "block2", "objc2-core-media"] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAsset", "AVAssetTrack", "AVMediaFormat", "AVPlayer", "AVPlayerItem", "AVPlayerItemOutput", "AVTime", "AVVideoComposition", "objc2-core-foundation", "objc2-core-media", "objc2-core-video"] }
+objc2-core-bluetooth = { version = "0.3.2", default-features = false, features = ["std", "CBAdvertisementData", "CBAttribute", "CBCentralManager", "CBCentralManagerConstants", "CBCharacteristic", "CBManager", "CBPeer", "CBPeripheral", "CBService", "CBUUID", "bitflags", "dispatch2"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGWindow"] }
 objc2-background-tasks = { version = "0.3.2", default-features = false, features = ["std", "BGTask", "BGTaskRequest", "BGTaskScheduler", "bitflags", "block2", "dispatch2"] }
 objc2-core-location = { version = "0.3.2", default-features = false, features = ["std", "CLLocationManager", "CLLocationManagerDelegate"] }

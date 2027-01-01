@@ -84,6 +84,7 @@ plans and audits are input, not authority.
 - `incular-animation`: Curves, interpolation, tweens and animation physics.
 - `incular-assets`: Font identities, shared font bytes, asset bundles and manifest metadata.
 - `incular-biometrics`: Fingerprint and face checks by the system, with fakes for tests.
+- `incular-bluetooth`: Finding, connecting to and talking with Bluetooth Low Energy devices, with fakes for tests.
 - `incular-camera`: The device's cameras: preview, photos and frames.
 - `incular-config`: Shared constraints, alignment, insets, localization and application policies.
 - `incular-controls`: Themed Incular controls and visual slots over neutral widgets.

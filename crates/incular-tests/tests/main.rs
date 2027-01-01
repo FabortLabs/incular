@@ -29,6 +29,8 @@ mod incular_animation;
 mod incular_assets;
 #[path = "../../incular-biometrics/tests/mod.rs"]
 mod incular_biometrics;
+#[path = "../../incular-bluetooth/tests/mod.rs"]
+mod incular_bluetooth;
 #[path = "../../incular-camera/tests/mod.rs"]
 mod incular_camera;
 #[path = "../../incular-config/tests/mod.rs"]

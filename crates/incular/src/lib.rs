@@ -3,6 +3,10 @@
 pub use incular_accessibility as accessibility;
 pub use incular_animation as animation;
 pub use incular_assets as assets;
+/// Finds Bluetooth Low Energy devices and talks to them.
+#[cfg(feature = "bluetooth")]
+#[doc(inline)]
+pub use incular_bluetooth as bluetooth;
 pub use incular_config as config;
 #[cfg(feature = "controls")]
 pub use incular_controls as controls;
