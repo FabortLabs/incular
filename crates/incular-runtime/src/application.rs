@@ -263,7 +263,8 @@ impl Application {
     /// Installs the app's recoverable error hook on its UI thread. It remains
     /// active while the application is owned by the host (including Android
     /// and web after run returns), and is released when the application drops.
-    /// Replacing it releases the old hook. Typed failure observers remain active.
+    /// Replacing it releases the old hook. Scoped FlutterError handlers take
+    /// precedence for framework reports. Typed failure observers remain active.
     /// Errors returned before this call are still ordinary Rust Results.
     #[must_use]
     pub fn on_error(

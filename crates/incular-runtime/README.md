@@ -404,9 +404,9 @@ budget owned by `SharedGpuContext`.
 Use `Application::on_error` to collect recoverable framework errors for the
 lifetime of the UI-thread host, including after the Android/web run wrapper
 returns. `Application::with_error_handler` covers constructor-time reports.
-The latest installed live application hook handles reports; dropping it removes
-it and restores the next live hook. Without an app hook, existing scoped
-FlutterError handlers and presenters work as before. Ordinary returned Results
-and uncaught process panics are not automatically reported. Typed local
+For `FlutterError::report_error`, a temporary scoped FlutterError handler takes
+precedence over the latest live application hook, then the presenter is the
+fallback. Dropping an application hook restores the next live hook. Ordinary
+returned Results and uncaught process panics are not automatically reported. Typed local
 observers remain available; the app callback is invoked once at the recovery
 boundary, not at panic initiation.

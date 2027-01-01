@@ -224,15 +224,13 @@ pub struct FlutterError {
 
 impl FlutterError {
     /// Dispatches a recoverable framework error on the current UI thread.
-    /// Without a scoped handler it goes to [Self::present_error].
+    /// A scoped handler takes precedence over the application hook; if neither
+    /// handles the report, it goes to [Self::present_error].
     pub fn report_error(details: &FlutterErrorDetails) {
-        if ApplicationErrorHook::dispatch(details) {
-            return;
-        }
         let handler = FRAMEWORK_ERROR_HANDLER.with(|active| active.borrow().clone());
         if let Some(handler) = handler {
             handler(details);
-        } else {
+        } else if !ApplicationErrorHook::dispatch(details) {
             Self::present_error(details);
         }
     }

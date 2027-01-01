@@ -50,9 +50,11 @@ let app = Application::new(|_| SizedBox::shrink().into())?
 ```
 
 Use `Application::with_error_handler(handler, || Application::new(...))`
-to handle reports during construction as well. This is a UI-thread recovery
-hook, not Rust's process-wide panic hook. Ordinary fallible API results are
-still returned to their callers. Recoverable callback failures, unhandled
+to handle reports during construction as well. For `FlutterError::report_error`,
+a scoped `FlutterError::with_error_handler` collector wins, then the app hook,
+then the presenter. This is a UI-thread recovery hook, not Rust's process-wide
+panic hook. Ordinary fallible API results are still returned to their callers.
+Recoverable callback failures, unhandled
 framework reports, and native host rendering failures are dispatched once
 at their respective recovery boundaries; typed observers still receive
 their notifications. A callback can forward via `FlutterError::present_error`
