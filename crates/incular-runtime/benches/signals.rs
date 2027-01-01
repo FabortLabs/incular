@@ -56,6 +56,30 @@ fn bench(c: &mut Criterion) {
             },
         );
     }
+    for reads in [1, 16, 256] {
+        group.bench_function(BenchmarkId::new("one_read_often_in_a_build", reads), |b| {
+            let signal = Signal::new(0_u64);
+            let read = signal.clone();
+            let root = incular_widgets::SizedBox::new();
+            let mut app = Runtime::new(root.into()).expect("runtime");
+            let root = app.tree().root().expect("root");
+            app.register_builder(root, move || {
+                let sum: u64 = (0..reads).map(|_| read.get()).sum();
+                let side = (sum % 2) as f32;
+                incular_widgets::SizedBox::new().width(side).into()
+            })
+            .expect("builder");
+            let mut generation = 0_u64;
+            b.iter(|| {
+                generation += 1;
+                signal.set(generation);
+                app.run_frame(frame()).expect("frame");
+            });
+        });
+    }
+    group.bench_function("create_1k_unobserved", |b| {
+        b.iter(|| (0..1_000_u32).map(Signal::new).collect::<Vec<_>>());
+    });
     group.finish();
 }
 

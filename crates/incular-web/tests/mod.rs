@@ -4,6 +4,8 @@
 
 #[path = "base_path.rs"]
 mod base_path;
+#[path = "child_order.rs"]
+mod child_order;
 #[path = "native_html_view.rs"]
 mod native_html_view;
 #[path = "page_services.rs"]

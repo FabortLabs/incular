@@ -42,6 +42,7 @@ raw-window-handle = { workspace = true }
 pollster = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+base64 = { workspace = true, optional = true }
 url = { workspace = true }
 tungstenite = { workspace = true, optional = true }
 
@@ -75,7 +76,7 @@ dx12 = ["incular-wgpu/dx12"]
 metal = ["incular-wgpu/metal"]
 vulkan = ["incular-wgpu/vulkan"]
 default = []
-devtools = ["dep:incular-devtools", "dep:incular-devtools-protocol", "incular-runtime/devtools", "incular-widgets/devtools", "incular-wgpu/gpu-profiling"]
+devtools = ["incular-host/devtools", "dep:base64", "dep:incular-devtools", "dep:incular-devtools-protocol", "incular-runtime/devtools", "incular-widgets/devtools", "incular-wgpu/gpu-profiling"]
 # Development-only: applies patches published by `dx serve --hot-patch`.
 hot-reload = ["incular-runtime/hot-reload", "dep:tungstenite"]
 

@@ -436,3 +436,75 @@ fn idle_reclaims_oversized_gpu_stream_and_restores_pixels_on_resume() {
     assert_eq!(retained(&gpu), high);
     eprintln!("GPU instance streams: {high} active -> {idle} idle bytes");
 }
+
+/// A photo, text and a blurred group: shared textures, glyphs, layer textures.
+fn photo_scene(seed: u8) -> DisplayList {
+    let photo =
+        ImageHandle::from_rgba8(1024, 1024, [seed, 90, 160, 255].repeat(1024 * 1024)).unwrap();
+    let mut list = text();
+    list.push(PaintCommand::Image {
+        image: photo,
+        source: rect(0., 0., 1024., 1024.),
+        destination: rect(120., 0., 128., 128.),
+        sampling: ImageSampling::Linear,
+        is_anti_alias: false,
+        opacity: 1.,
+    });
+    let bounds = rect(0., 0., 256., 128.);
+    let mut tree = LayerTree::new();
+    let sharp = tree.create_picture(list.clone(), bounds);
+    let soft = tree.create_picture(list, bounds);
+    let blur = tree.create_blur(GaussianBlur::uniform(4.));
+    tree.set_children(blur, vec![soft]);
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![blur, sharp]);
+    tree.set_root(root);
+    tree.flatten()
+}
+
+#[test]
+fn hidden_windows_release_their_caches_and_draw_the_same_picture_again() {
+    let Some(mut front) = renderer() else { return };
+    let shared = front.shared_context();
+    let mut back = pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone()))
+        .expect("second window");
+    back.resize(PhysicalSize::new(256, 128));
+    let (front_scene, back_scene) = (photo_scene(10), photo_scene(200));
+    let front_pixels = frame(&mut front, &front_scene);
+    let back_pixels = frame(&mut back, &back_scene);
+    assert_ne!(front_pixels, back_pixels);
+
+    // The idle trim keeps what the last frame drew, for a window in view.
+    back.trim_idle();
+    let layers = |gpu: &WgpuRenderer| gpu.counters().offscreen_cached_bytes;
+    let kept = layers(&back);
+    assert!(kept > 0);
+
+    // One window hidden: its own caches go, nothing the other draws from.
+    let before = shared.cache_usage();
+    assert!(!shared.trim_hidden([&mut back]));
+    assert_eq!(layers(&back), 0);
+    assert_eq!(shared.cache_usage().shared_bytes, before.shared_bytes);
+    let uploads = front.counters().texture_upload_bytes;
+    assert_eq!(frame(&mut front, &front_scene), front_pixels);
+    assert_eq!(front.counters().texture_upload_bytes, uploads);
+
+    // Both hidden: the device caches go too, and really leave the allocator.
+    let reserved = || shared.allocator_report().map(|r| r.total_reserved_bytes);
+    let reserved_before = reserved();
+    assert!(shared.trim_hidden([&mut front, &mut back]));
+    let after = shared.cache_usage();
+    assert_eq!((after.shared_bytes, after.view_bytes), ([0; 4], 0));
+    if let (Some(before), Some(after)) = (reserved_before, reserved()) {
+        eprintln!("reserved {before} -> {after}");
+        // The two photos alone, without waiting for another frame.
+        assert!(before - after >= 2 * 4 * 1024 * 1024, "{before} -> {after}");
+    }
+    // Being hidden is not pressure: the budget stays.
+    assert_eq!(after.available, before.available);
+
+    assert_eq!(frame(&mut back, &back_scene), back_pixels);
+    assert_eq!(frame(&mut front, &front_scene), front_pixels);
+    assert!(shared.trim_memory_pressure([&mut front, &mut back]));
+    assert!(shared.cache_usage().available < before.available);
+}

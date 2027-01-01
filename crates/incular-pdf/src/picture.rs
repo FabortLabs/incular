@@ -165,6 +165,10 @@ const fn coverage_blend(blend: PathCoverageBlend) -> BlendMode {
         PathCoverageBlend::SourceAtop => BlendMode::SrcAtop,
         PathCoverageBlend::DestinationAtop => BlendMode::DstAtop,
         PathCoverageBlend::Xor => BlendMode::Xor,
+        PathCoverageBlend::SourceOut => BlendMode::SrcOut,
+        PathCoverageBlend::Plus => BlendMode::Plus,
+        PathCoverageBlend::Screen => BlendMode::Screen,
+        PathCoverageBlend::Modulate => BlendMode::Modulate,
     }
 }
 

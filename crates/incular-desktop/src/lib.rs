@@ -5,6 +5,7 @@ mod auxiliary_positioning;
 mod background;
 #[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
+mod content_protection;
 #[cfg(not(target_arch = "wasm32"))]
 mod device_files;
 mod display;
@@ -40,6 +41,8 @@ pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_e
 pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 #[cfg(not(target_arch = "wasm32"))]
 pub use background::install as install_background_host;
+#[doc(hidden)]
+pub use content_protection::ContentProtection;
 pub use external_drag::ExternalFileDragState;
 pub use gpu_recovery::GpuContextChange;
 pub use incular_host::PresentGate;
@@ -73,14 +76,13 @@ use incular_core::Offset;
 use incular_core::WindowResizeDirection;
 use incular_core::time::Instant;
 use incular_platform::{
-    ApplicationActivation, Assertiveness, CapabilitySupport, ContentSensitivityBackend,
-    ContentSensitivityNoOpReason, ContentSensitivityOutcome, CursorGrabMode, Fullscreen,
-    NativeOperationCompletion, NativeWindowSystem, NoopContentSensitivityBackend,
-    PhysicalScreenPosition, PhysicalSize, PlatformCapabilities, PlatformEvent, PlatformLifecycle,
-    PlatformOperationError, PlatformOperationErrorKind, SemanticsAnnouncement, SemanticsEvent,
-    UserAttentionType, WindowCommand, WindowEvent as IncularWindowEvent, WindowIcon,
-    WindowId as IncularWindowId, WindowKind, WindowLevel, WindowLifecycle, WindowMetrics,
-    WindowObservedState, WindowOperation, WindowOptions,
+    ApplicationActivation, Assertiveness, CapabilitySupport, CursorGrabMode, Fullscreen,
+    NativeOperationCompletion, NativeWindowSystem, PhysicalScreenPosition, PhysicalSize,
+    PlatformCapabilities, PlatformEvent, PlatformLifecycle, PlatformOperationError,
+    PlatformOperationErrorKind, SemanticsAnnouncement, SemanticsEvent, UserAttentionType,
+    WindowCommand, WindowEvent as IncularWindowEvent, WindowIcon, WindowId as IncularWindowId,
+    WindowKind, WindowLevel, WindowLifecycle, WindowMetrics, WindowObservedState, WindowOperation,
+    WindowOptions,
 };
 use incular_runtime::{
     Application, NativeApplicationShellEvent, NativeFileDialogCompletion, NativeWindowCommand,
@@ -223,6 +225,8 @@ impl RuntimeWake for DesktopWake {
         let _ = self.0.send_event(RuntimeWakeEvent::Runtime);
     }
 }
+#[cfg(feature = "devtools")]
+mod devtools_automation;
 /// Runs an application built with Incular's declarative root API. Button
 /// callbacks are dispatched by `Runtime`; the legacy action callback is empty.
 #[cfg(feature = "devtools")]
@@ -368,6 +372,11 @@ pub fn run_application_with_services(
     // observe it and later subscribers can drain it from the activation buffer.
     application.handle_application_activation(launch_activation);
     let platform_menu_delegate = platform_services.platform_menu_delegate();
+    // Loading Vulkan and OpenGL drivers takes about as long as connecting to
+    // the display server and opening the window, and needs neither.
+    #[cfg(target_os = "linux")]
+    let gpu_preload =
+        (!application.active_window_ids().is_empty()).then(incular_wgpu::GpuPreload::start);
     let mut event_loop_builder = EventLoop::<RuntimeWakeEvent>::with_user_event();
     // Windows and Linux run an event loop on whichever thread creates it.
     // Winit refuses anything but the main thread by default, which rules out
@@ -451,6 +460,11 @@ pub fn run_application_with_services(
     platform_services.install_permissions();
     platform_services.install_clipboard();
     platform_services.install_links(application.declared_links());
+    platform_services.install_screen();
+    platform_services.install_haptics();
+    platform_services.install_share();
+    platform_services.install_network();
+    platform_services.install_icon_services(&application);
     platform_services.install_notifications(application.declared_app());
     platform_services.install_background(application.declared_id());
     let notification_proxy = proxy.clone();
@@ -549,6 +563,8 @@ pub fn run_application_with_services(
             })
         },
         shared_gpu: None,
+        #[cfg(target_os = "linux")]
+        gpu_preload,
         gpu_recovery: gpu_recovery::GpuRecovery::default(),
         shared_image_maintenance: SharedImageMaintenance::new(),
         frame_timestamp: Instant::now(),
@@ -605,6 +621,9 @@ struct DesktopHost {
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<incular_host::Compositor>,
     shared_gpu: Option<SharedGpuContext>,
+    /// The drivers the first window starts the GPU with.
+    #[cfg(target_os = "linux")]
+    gpu_preload: Option<incular_wgpu::GpuPreload>,
     gpu_recovery: gpu_recovery::GpuRecovery,
     /// Revision gate for shared image-texture reclamation. Compared against
     /// the device-owned eviction revision once per event-loop pass; only an
@@ -758,6 +777,52 @@ impl DesktopHost {
         for native_id in changed {
             self.publish_window_environment(native_id);
         }
+    }
+
+    /// Releases the GPU caches of windows minimized or covered for a while,
+    /// and the shared ones once no window or popup can be seen. Returns when
+    /// to look again. A window that the application itself hides may still be
+    /// drawn, so it keeps its caches.
+    fn trim_hidden_windows(
+        &mut self,
+        now: incular_core::time::Instant,
+    ) -> Option<incular_core::time::Instant> {
+        use incular_host::HiddenTrimStep;
+        let mut wake: Option<incular_core::time::Instant> = None;
+        let mut due = false;
+        for state in self.windows.values_mut() {
+            match state
+                .hidden_trim
+                .poll(state.environment.is_out_of_sight(), now)
+            {
+                HiddenTrimStep::Wait(at) => wake = Some(wake.map_or(at, |wake| wake.min(at))),
+                // A frame still on its way settles on a later turn.
+                HiddenTrimStep::Due => due |= state.surface.idle_renderer().is_some(),
+                HiddenTrimStep::Visible | HiddenTrimStep::Trimmed => {}
+            }
+        }
+        if due && let Some(shared) = &self.shared_gpu {
+            // Windows trimmed earlier come along: the shared caches only go
+            // when every renderer of the device is here.
+            let (mut trims, mut renderers): (Vec<_>, Vec<_>) = self
+                .windows
+                .values_mut()
+                .filter_map(|state| {
+                    let step = state
+                        .hidden_trim
+                        .poll(state.environment.is_out_of_sight(), now);
+                    if !matches!(step, HiddenTrimStep::Due | HiddenTrimStep::Trimmed) {
+                        return None;
+                    }
+                    Some((&mut state.hidden_trim, state.surface.idle_renderer()?))
+                })
+                .unzip();
+            shared.trim_hidden(renderers.iter_mut().map(|renderer| &mut **renderer));
+            for trim in &mut trims {
+                trim.note_trimmed();
+            }
+        }
+        wake
     }
 
     fn drain_application_lifecycle(&mut self) {
@@ -1062,7 +1127,10 @@ impl DesktopHost {
         let window = match target.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                incular_core::console_error!("Incular window error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular window error: {error}"),
+                );
                 #[cfg(target_arch = "wasm32")]
                 self.platform_services.window_failed();
                 self.fail_window(id);
@@ -1091,9 +1159,24 @@ impl DesktopHost {
 
     /// Makes a renderer for `pending`. A browser takes a while for it.
     fn start_renderer(&mut self, target: &ActiveEventLoop, pending: PendingWindow) {
+        let surface_target = incular_wgpu::WindowSurfaceTarget::new(pending.window.clone());
+        let shared = self.shared_gpu.clone();
+        #[cfg(target_os = "linux")]
+        let shared = match self.gpu_preload.take() {
+            // After an error, starting over below reports it or recovers.
+            Some(preload) if shared.is_none() => {
+                pollster::block_on(incular_wgpu::SharedGpuContext::new_preloaded(
+                    preload,
+                    surface_target.clone(),
+                    pending.options.transparency_mode,
+                ))
+                .ok()
+            }
+            _ => shared,
+        };
         let create = incular_host::create_renderer(
-            self.shared_gpu.clone(),
-            incular_wgpu::WindowSurfaceTarget::new(pending.window.clone()),
+            shared,
+            surface_target,
             pending.metrics.physical_size,
             pending.options.transparency_mode,
             pending.options.background_color,
@@ -1147,7 +1230,10 @@ impl DesktopHost {
                 renderer
             }
             Err(error) => {
-                incular_core::console_error!("Incular renderer initialization failed: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular renderer initialization failed: {error}"),
+                );
                 #[cfg(target_arch = "wasm32")]
                 self.platform_services.window_failed();
                 self.track_native_window_drop(window.id());
@@ -1185,6 +1271,9 @@ impl DesktopHost {
             system,
             self.platform_services.as_ref(),
         );
+        let content_sensitivity = self.platform_services.content_sensitivity_backend(&window);
+        capabilities.window.content_sensitivity = content_sensitivity.capability().into();
+        let protection = content_protection::ContentProtection::new(content_sensitivity);
         capabilities.data_transfer.clipboard_text = clipboard_format_bidirectional_support(
             clipboard_capabilities,
             &incular_platform::TransferFormat::PlainText,
@@ -1305,13 +1394,14 @@ impl DesktopHost {
                 transient_bounds_published: false,
                 scene_beside_popups: incular_rendering::DisplayList::default(),
                 surface,
+                hidden_trim: incular_host::HiddenTrim::default(),
                 window,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
                 environment,
                 external_file_drag: ExternalFileDragState::default(),
                 accessibility,
-                content_sensitivity: NoopContentSensitivityBackend,
+                protection,
                 #[cfg(feature = "devtools")]
                 pending_frames: std::collections::VecDeque::new(),
                 reveal_deadline: reveal_after_first_frame
@@ -1551,17 +1641,7 @@ impl DesktopHost {
                             .map_err(map_external_error);
                     }
                     WindowOperation::SetContentSensitivity(sensitivity) => {
-                        operation_result = match state.content_sensitivity.apply(sensitivity) {
-                            ContentSensitivityOutcome::Applied { .. }
-                            | ContentSensitivityOutcome::NoOp {
-                                reason: ContentSensitivityNoOpReason::Unchanged,
-                                ..
-                            } => Ok(()),
-                            ContentSensitivityOutcome::NoOp {
-                                reason: ContentSensitivityNoOpReason::Unsupported,
-                                ..
-                            } => Err(PlatformOperationError::unsupported()),
-                        };
+                        relation = Some(RelationChange::ContentSensitivity(sensitivity));
                     }
                     WindowOperation::SetParent(_) => relation = Some(RelationChange::Parent),
                     WindowOperation::SetPlacement(_) => relation = Some(RelationChange::Placement),
@@ -1596,6 +1676,9 @@ impl DesktopHost {
             }
             Some(RelationChange::Parent) => operation_result = self.attach_to_parent(window_id),
             Some(RelationChange::Decorations) => operation_result = self.style_if_dialog(window_id),
+            Some(RelationChange::ContentSensitivity(sensitivity)) => {
+                operation_result = self.set_content_sensitivity(native_id, sensitivity);
+            }
             Some(RelationChange::Placement) => self.reposition_native_auxiliary(window_id),
             Some(RelationChange::Enabled(enabled)) => {
                 if !enabled {
@@ -1647,7 +1730,10 @@ impl DesktopHost {
             return;
         };
         let mut observed = observed_window_state(&state.window, &self.displays, system);
-        observed.offset_from_parent = self.offset_from_parent(id, &state.window);
+        (
+            observed.offset_from_parent,
+            observed.client_offset_from_parent,
+        ) = self.offsets_from_parent(id, &state.window).unzip();
         if state.reveal_deadline.is_some() {
             // Hidden only until its first frame: report what it will be.
             observed.visible = Some(true);
@@ -2013,7 +2099,10 @@ impl DesktopHost {
                     state.last_frame_error.replace(summary.clone()) == Some(summary)
                 });
                 if !repeated {
-                    incular_core::console_error!("Incular runtime error: {message}");
+                    incular_core::FlutterError::report_unhandled(
+                        "incular-desktop",
+                        format!("Incular runtime error: {message}"),
+                    );
                     #[cfg(feature = "devtools")]
                     let _ = self.devtools_state.push_frame(
                         incular_devtools_protocol::TargetEvent::Log {
@@ -2411,9 +2500,7 @@ fn desktop_platform_capabilities() -> PlatformCapabilities {
     capabilities.window.request_focus = CapabilitySupport::Supported;
     capabilities.window.request_redraw = CapabilitySupport::Supported;
     capabilities.window.close = CapabilitySupport::Supported;
-    // The current shared desktop adapter deliberately uses the explicit no-op
-    // sensitivity backend. OS-specific enforcement can publish Supported when
-    // a real adapter is installed.
+    // Each window asks the backend that the platform made for it.
     capabilities.window.content_sensitivity = CapabilitySupport::Unsupported;
     capabilities.display.enumerate_displays = CapabilitySupport::Supported;
     capabilities.display.query_current_display = CapabilitySupport::Supported;
@@ -2739,6 +2826,7 @@ fn observed_window_state(
         outer_position,
         outer_size: Some(PhysicalSize::new(outer_size.width, outer_size.height)),
         offset_from_parent: None,
+        client_offset_from_parent: None,
         current_display: window
             .current_monitor()
             .as_ref()
@@ -3181,6 +3269,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
         }
+        take_wake(self.trim_hidden_windows(now));
         for state in self.transient_windows.values_mut() {
             let (dispatch, wake) = state.poll_retry(now);
             take_wake(wake);
@@ -3331,8 +3420,12 @@ fn logical_cursor_position(cursor: PhysicalPosition<f64>, metrics: WindowMetrics
 
 fn platform_menu_key(event: &winit::event::KeyEvent) -> Option<std::borrow::Cow<'_, str>> {
     match &event.logical_key {
+        // A Cyrillic keyboard types no letter that a menu shortcut names.
         winit::keyboard::Key::Character(value) if !value.is_empty() => {
-            Some(std::borrow::Cow::Borrowed(value.as_str()))
+            Some(match winit_adapter::shortcut_letter(event) {
+                Some(letter) => std::borrow::Cow::Owned(letter.to_string()),
+                None => std::borrow::Cow::Borrowed(value.as_str()),
+            })
         }
         winit::keyboard::Key::Named(value) => Some(std::borrow::Cow::Owned(format!("{value:?}"))),
         _ => None,
@@ -3358,6 +3451,7 @@ fn platform_menu_modifiers(modifiers: winit::keyboard::ModifiersState) -> Shortc
 
 /// A change that needs the window's parent or the whole host.
 enum RelationChange {
+    ContentSensitivity(incular_config::ContentSensitivity),
     Decorations,
     Visible(bool),
     Parent,

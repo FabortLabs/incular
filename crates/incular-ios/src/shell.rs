@@ -13,10 +13,13 @@
 mod accessibility;
 mod background;
 mod clipboard;
+mod content_protection;
 mod controller;
+mod cursor;
 mod environment;
 mod feedback;
 mod files;
+mod icon;
 mod keyboard;
 mod launch;
 mod links;
@@ -24,15 +27,18 @@ mod permissions;
 mod platform_views;
 mod pointers;
 mod scene;
+mod screen;
 mod selection;
+mod share;
 mod spelling;
 mod text_input;
 mod undo;
 mod view;
 
-use crate::accessibility::ElementChanges;
+use crate::{accessibility::ElementChanges, pointer_shape::PointerShape};
 use block2::RcBlock;
 use controller::IncularViewController;
+use incular_config::ContentSensitivity;
 use incular_core::time::Instant;
 use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, SystemChromeCommand};
 use incular_platform::{
@@ -99,6 +105,11 @@ impl IosShell {
         );
         effects.extend(
             engine
+                .take_mouse_cursor()
+                .map(|cursor| Effect::Cursor(cursor.into())),
+        );
+        effects.extend(
+            engine
                 .take_system_chrome_commands()
                 .into_iter()
                 .map(Effect::Chrome),
@@ -136,6 +147,7 @@ enum Effect {
     Undo(UndoManagerCommand),
     Feedback(MobileFeedback),
     OverlayStyle(SystemUiOverlayStyle),
+    Cursor(PointerShape),
     Chrome(SystemChromeCommand),
     Selection(TextSelectionActionRequest),
     TextMenu(SystemContextMenuRequest),
@@ -161,6 +173,7 @@ impl Effect {
                     controller.set_overlay_style(style);
                 }
             }
+            Self::Cursor(shape) => cursor::show(shape),
             Self::Chrome(command) => {
                 if let Some(controller) = controller() {
                     controller.apply(command);
@@ -405,6 +418,35 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    screen::install();
+    feedback::install_haptics(mtm);
+    share::install();
+    incular_host::install_network();
+    icon::install();
+    incular_platform::web_auth::install_host(|session| {
+        incular_platform::device::post_to_ui_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+                return;
+            };
+            let window = CONTROLLER.with_borrow(|controller| {
+                controller
+                    .as_ref()
+                    .and_then(|controller| controller.view()?.window())
+            });
+            if let Some(window) = window {
+                incular_platform::web_auth::apple::open(
+                    session,
+                    objc2::rc::Retained::into_super(window)
+                        .into_super()
+                        .into_super(),
+                    mtm,
+                );
+            } else {
+                session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+            }
+        });
+    });
     incular_host::install_notifications();
     background::install();
     incular_platform::notifications::install_opener(|link| {
@@ -418,6 +460,8 @@ fn start_engine(mtm: MainThreadMarker) {
     engine.set_live_text_input_handler(|_client| push_effect(Effect::LiveText));
     keyboard::observe(target);
     environment::observe(target);
+    content_protection::observe();
+    engine.set_content_sensitivity(ContentSensitivity::NotSensitive);
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(IosShell {
             engine,

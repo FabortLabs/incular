@@ -1,5 +1,5 @@
 use crate::{
-    activity::ActivityLog,
+    activity::{ActivityLog, HttpActivityLog},
     diagnostics::{DiagnosticsHistory, INSPECTION_PROTOCOL_VERSION, TreeView},
     performance::TraceRange,
 };
@@ -121,8 +121,17 @@ pub struct ConsoleEntry {
     pub level: String,
     pub target: String,
     pub message: String,
+    /// Local developer presentation only; never included in diagnostic reports.
+    #[serde(skip)]
+    local_message: Option<String>,
     /// When DevTools received the entry, in Unix milliseconds.
     pub time_ms: u64,
+}
+
+impl ConsoleEntry {
+    pub fn display_message(&self) -> &str {
+        self.local_message.as_deref().unwrap_or(&self.message)
+    }
 }
 
 /// Live console entries per severity, for filter chips and navigation badges.
@@ -260,6 +269,10 @@ pub struct InspectorModel {
     pub(crate) console_level: ConsoleLevel,
     pub(crate) console_frozen: Option<Vec<ConsoleEntry>>,
     pub(crate) activity: ActivityLog,
+    /// Redacted HTTP observations from the connected application.
+    pub http_activity: HttpActivityLog,
+    /// Most recent authenticated capture-control response; absent on old targets.
+    pub app_capture_enabled: Option<bool>,
     pub(crate) notice: Option<String>,
     pub(crate) frame_arrivals: HashMap<DevWindowId, VecDeque<Instant>>,
     pub(crate) signals: Vec<SignalSummary>,
@@ -357,6 +370,7 @@ impl InspectorModel {
         note: Option<String>,
         retry_in: Option<Duration>,
     ) {
+        let was_connected = self.connected;
         self.connection = next;
         self.connected = next == ConnectionState::Connected;
         self.retry_at = retry_in.map(|delay| Instant::now() + delay);
@@ -364,6 +378,10 @@ impl InspectorModel {
             ConnectionState::Connected => {
                 self.error = None;
                 self.last_connection_note = None;
+                if !was_connected {
+                    self.http_activity.clear();
+                    self.app_capture_enabled = None;
+                }
             }
             ConnectionState::Discovering
             | ConnectionState::Connecting
@@ -379,6 +397,8 @@ impl InspectorModel {
                     self.recording = false;
                     self.tree_resync_pending = false;
                     self.diagnostics.clear();
+                    self.http_activity.clear();
+                    self.app_capture_enabled = None;
                     self.work_counts.clear();
                     self.highlight = None;
                 }
@@ -542,12 +562,29 @@ impl InspectorModel {
         target: impl Into<String>,
         message: impl Into<String>,
     ) {
-        let mut entry = ConsoleEntry {
+        self.push_console_entry(ConsoleEntry {
             level: level.into(),
             target: target.into(),
             message: message.into(),
+            local_message: None,
             time_ms: unix_millis(),
-        };
+        });
+    }
+
+    pub(crate) fn push_local_trace(
+        &mut self,
+        trace: incular_devtools_protocol::http_activity::LocalTracing,
+    ) {
+        self.push_console_entry(ConsoleEntry {
+            level: trace.level,
+            target: trace.target,
+            message: trace.summary,
+            local_message: Some(trace.message),
+            time_ms: unix_millis(),
+        });
+    }
+
+    fn push_console_entry(&mut self, mut entry: ConsoleEntry) {
         truncate_utf8(&mut entry.level, 64);
         truncate_utf8(&mut entry.target, 512);
         truncate_utf8(
@@ -556,6 +593,15 @@ impl InspectorModel {
                 .saturating_sub(entry.level.len())
                 .saturating_sub(entry.target.len()),
         );
+        if let Some(local) = &mut entry.local_message {
+            truncate_utf8(
+                local,
+                Self::MAX_CONSOLE_ENTRY_BYTES
+                    .saturating_sub(entry.level.len())
+                    .saturating_sub(entry.target.len())
+                    .saturating_sub(entry.message.len()),
+            );
+        }
         let bytes = console_entry_bytes(&entry);
         while self.console.len() >= Self::CONSOLE_HISTORY
             || self.console_payload_bytes.saturating_add(bytes) > Self::MAX_CONSOLE_PAYLOAD_BYTES
@@ -872,6 +918,10 @@ impl InspectorModel {
                 query.is_empty()
                     || entry.level.to_ascii_lowercase().contains(&query)
                     || entry.target.to_ascii_lowercase().contains(&query)
+                    || entry
+                        .local_message
+                        .as_ref()
+                        .is_some_and(|message| message.to_ascii_lowercase().contains(&query))
                     || entry.message.to_ascii_lowercase().contains(&query)
             })
             .cloned()
@@ -886,6 +936,7 @@ impl InspectorModel {
             "frames": self.frames, "deep_traces": self.deep_traces,
             "memory": self.memory, "baseline": self.memory_a, "comparison": self.memory_b,
             "console": self.console, "transport": self.activity.entries().collect::<Vec<_>>(),
+            "application_http": self.http_activity.entries().collect::<Vec<_>>(),
             "selected_widget": self.details,
         })
     }
@@ -1687,6 +1738,7 @@ fn console_entry_bytes(entry: &ConsoleEntry) -> usize {
         .len()
         .saturating_add(entry.target.len())
         .saturating_add(entry.message.len())
+        .saturating_add(entry.local_message.as_ref().map_or(0, String::len))
 }
 
 pub(crate) fn layout_detail_lines(details: &LayoutDetails) -> Vec<String> {
