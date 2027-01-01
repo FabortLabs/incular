@@ -137,6 +137,9 @@ desktop = ["incular/desktop"]
 # The Android and iOS embedders: `cargo incular` builds mobile targets with
 # default features off and these on (build.mobile-features in Incular.toml).
 mobile = ["incular/mobile"]
+# The browser: `cargo incular` builds the web with default features off and
+# this on (build.web-features in Incular.toml).
+web = ["incular/web"]
 # Live code patching while `cargo incular run` serves a debug desktop build.
 hot-reload = ["incular/hot-reload"]
 
@@ -386,6 +389,7 @@ fn place(path: &Path, dir: &Path) -> String {
 const NEXT_STEPS: &str = "    cargo incular run          # on this computer, like cargo run
     cargo incular hot-run      # the same, patching code edits into the running app
     cargo incular run android  # on a phone or emulator
+    cargo incular run web      # in the browser
     cargo incular doctor       # what each platform still needs";
 
 /// Says how to add the app to the workspace around it, which Cargo
@@ -480,6 +484,7 @@ impl ExistingPackage {
             ("default", "default = [\"desktop\"]"),
             ("desktop", "desktop = [\"incular/desktop\"]"),
             ("mobile", "mobile = [\"incular/mobile\"]"),
+            ("web", "web = [\"incular/web\"]"),
             ("hot-reload", "hot-reload = [\"incular/hot-reload\"]"),
         ];
         let absent: Vec<&str> = wanted

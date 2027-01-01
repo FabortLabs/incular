@@ -288,6 +288,11 @@ pub trait DesktopPlatformServices {
     #[cfg(target_arch = "wasm32")]
     fn window_render_settled(&self, _window: &Window) {}
 
+    /// An application window could not open: the browser gave it no surface or
+    /// no renderer. The error is in the page's console already.
+    #[cfg(target_arch = "wasm32")]
+    fn window_failed(&self) {}
+
     /// The application changed a window's title.
     fn window_title_changed(&self, _window: &Window, _title: &str) {}
 

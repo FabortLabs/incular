@@ -18,8 +18,16 @@ or source-include the shared host.
 
 ## Building
 
-Enable the facade's `web` feature with default features disabled and build
-for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli)
+builds the module, its JavaScript and a page, and serves them:
+
+```text
+cargo incular run web -p incular-counter-example
+cargo incular build web -p incular-counter-example --dist
+```
+
+By hand, enable the facade's `web` feature with default features disabled and
+build for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
 `wasm-bindgen-cli` matching the locked `wasm-bindgen` version:
 
 ```text
@@ -37,8 +45,8 @@ this module 6 to 7% smaller but its download 1 to 1.7% larger. The default
 Inter Regular and Bold fonts share identical tables in one 776,900-byte
 TrueType collection (see `default-font` below).
 
-Load the generated module from a page (`import init from "./counter.js";
-await init();`) served over HTTP. `incular::run` returns as soon as the host is
+A page of your own loads the module with `import init from "./counter.js";
+await init();`, served over HTTP. `incular::run` returns as soon as the host is
 installed: the page owns the event loop and the application keeps running in
 browser callbacks.
 
@@ -74,6 +82,9 @@ on the browser target.
   launch. The browser host emits it once on an animation frame after the
   first primary-canvas render settles. Deferred initial renders and retriable
   surface skips do not trigger it.
+- `incular-start-failed` on `window` says that the application cannot start: the
+  host refused to run it, or its first window got no renderer. The console has
+  the reason.
 - The first window's title is the document title, and it takes keyboard
   focus at launch without scrolling the page that contains it. Canvases set `touch-action: none` so touches reach gesture
   recognizers instead of panning or zooming the page, and file drops on them

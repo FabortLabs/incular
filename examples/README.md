@@ -10,13 +10,14 @@ Every example is its own app, made the way `cargo incular init` makes one: a
 package named `incular-<example>-example` with an `Incular.toml` beside its
 `Cargo.toml`, and a binary named after the example. The directory also holds
 `main.rs`, a `tests/simulations.rs` scenario and a `tests/example_tests.rs`
-contract test. Run one with Cargo, or with `cargo incular` to reach phones and
-simulators too:
+contract test. Run one with Cargo, or with `cargo incular` to reach phones,
+simulators and the browser too:
 
 ```text
 cargo run -p incular-counter-example
 cargo incular run android -p incular-counter-example
 cd examples/counter && cargo incular run ios
+cargo incular run web -p incular-counter-example
 ```
 
 `hot_reload` is the example for live patching. Run it with `cargo incular
