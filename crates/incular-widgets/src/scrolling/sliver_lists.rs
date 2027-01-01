@@ -1650,7 +1650,11 @@ impl Sliver for SliverReorderableList {
 
 struct AnimatedListEntry {
     id: u64,
-    animation: AnimationController,
+    /// `None` while the entry rests at its full size and nobody else holds its
+    /// animation, as nearly all entries of a long list do.
+    animation: Option<AnimationController>,
+    /// Whether the application got the animation and may drive it itself.
+    handed_out: bool,
     removing: bool,
     outgoing_index: usize,
     removed_builder: Option<AnimatedRemovedItemBuilder>,
@@ -1664,6 +1668,28 @@ struct AnimatedListEntrySnapshot {
     incoming: bool,
     logical_index: usize,
     builder_controls_size: bool,
+}
+
+impl AnimatedListEntry {
+    fn is_active(&self) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(AnimationController::is_active)
+    }
+
+    fn value(&self) -> f32 {
+        self.animation
+            .as_ref()
+            .map_or(1., AnimationController::value)
+    }
+
+    fn animation(&mut self, duration: Duration) -> &AnimationController {
+        self.animation.get_or_insert_with(|| {
+            let animation = AnimationController::new(duration);
+            animation.set_value(1.);
+            animation
+        })
+    }
 }
 
 struct SliverAnimatedListState {
@@ -1691,16 +1717,13 @@ impl SliverAnimatedListController {
     #[must_use]
     pub fn with_duration(item_count: usize, duration: Duration) -> Self {
         let entries = (0..item_count)
-            .map(|id| {
-                let animation = AnimationController::new(duration);
-                animation.set_value(1.);
-                AnimatedListEntry {
-                    id: id as u64,
-                    animation,
-                    removing: false,
-                    outgoing_index: 0,
-                    removed_builder: None,
-                }
+            .map(|id| AnimatedListEntry {
+                id: id as u64,
+                animation: None,
+                handed_out: false,
+                removing: false,
+                outgoing_index: 0,
+                removed_builder: None,
             })
             .collect();
         Self {
@@ -1780,7 +1803,8 @@ impl SliverAnimatedListController {
                 animation.forward(now);
                 AnimatedListEntry {
                     id: first_id + relative as u64,
-                    animation,
+                    animation: Some(animation),
+                    handed_out: false,
                     removing: false,
                     outgoing_index: 0,
                     removed_builder: None,
@@ -1857,6 +1881,7 @@ impl SliverAnimatedListController {
     ) -> bool {
         let (animation, already_animating) = {
             let mut state = self.state.borrow_mut();
+            let default_duration = state.duration;
             let Some(entry) = state
                 .entries
                 .iter_mut()
@@ -1868,7 +1893,7 @@ impl SliverAnimatedListController {
             entry.removing = true;
             entry.outgoing_index = index;
             entry.removed_builder = builder;
-            let animation = entry.animation.clone();
+            let animation = entry.animation(default_duration).clone();
             let already_animating = animation.is_active();
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             state.structure_revision = state
@@ -1898,13 +1923,27 @@ impl SliverAnimatedListController {
     pub fn tick(&self, now: Instant) -> bool {
         let mut state = self.state.borrow_mut();
         let mut changed = false;
-        for entry in &state.entries {
-            changed |= entry.animation.tick(now);
+        let mut finished = false;
+        for entry in &mut state.entries {
+            let Some(animation) = &entry.animation else {
+                continue;
+            };
+            changed |= animation.tick(now);
+            if animation.is_active() {
+                continue;
+            }
+            if entry.removing {
+                finished |= animation.value() <= 0.;
+            } else if !entry.handed_out && animation.value() == 1. {
+                entry.animation = None;
+            }
         }
         let before = state.entries.len();
-        state.entries.retain(|entry| {
-            !(entry.removing && !entry.animation.is_active() && entry.animation.value() <= 0.)
-        });
+        if finished {
+            state
+                .entries
+                .retain(|entry| !(entry.removing && !entry.is_active() && entry.value() <= 0.));
+        }
         if state.entries.len() != before {
             changed = true;
             state.structure_revision = state
@@ -1924,7 +1963,7 @@ impl SliverAnimatedListController {
             .borrow()
             .entries
             .iter()
-            .any(|entry| entry.animation.is_active())
+            .any(AnimatedListEntry::is_active)
     }
 
     fn structure_revision(&self) -> u64 {
@@ -1944,9 +1983,9 @@ impl SliverAnimatedListController {
             };
             AnimatedListEntrySnapshot {
                 id: entry.id,
-                value: entry.animation.value().clamp(0., 1.),
+                value: entry.value().clamp(0., 1.),
                 removing: entry.removing,
-                incoming: !entry.removing && entry.animation.is_active(),
+                incoming: !entry.removing && entry.is_active(),
                 logical_index,
                 builder_controls_size: entry.removed_builder.is_some(),
             }
@@ -1956,22 +1995,34 @@ impl SliverAnimatedListController {
     /// The animation driving the entry with stable identity `id`.
     #[must_use]
     pub fn animation_for_id(&self, id: u64) -> Option<AnimationController> {
-        self.state
-            .borrow()
-            .entries
-            .iter()
-            .find(|entry| entry.id == id)
-            .map(|entry| entry.animation.clone())
+        self.hand_out(|entries| entries.iter_mut().find(|entry| entry.id == id))
     }
 
     /// The animation driving the entry currently at `index`.
     #[must_use]
     pub fn animation_for_index(&self, index: usize) -> Option<AnimationController> {
-        self.state
-            .borrow()
-            .entries
-            .get(index)
-            .map(|entry| entry.animation.clone())
+        self.hand_out(|entries| entries.get_mut(index))
+    }
+
+    fn hand_out(
+        &self,
+        find: impl FnOnce(&mut Vec<AnimatedListEntry>) -> Option<&mut AnimatedListEntry>,
+    ) -> Option<AnimationController> {
+        let mut state = self.state.borrow_mut();
+        let duration = state.duration;
+        let entry = find(&mut state.entries)?;
+        entry.handed_out = true;
+        Some(entry.animation(duration).clone())
+    }
+}
+
+impl AnimatedListEntrySnapshot {
+    /// Whether both are laid out alike. The index is no part of that.
+    fn rests_like(&self, other: &Self) -> bool {
+        self.value == other.value
+            && self.removing == other.removing
+            && self.incoming == other.incoming
+            && self.builder_controls_size == other.builder_controls_size
     }
 }
 
@@ -1982,11 +2033,19 @@ pub(super) struct AnimatedExtentRenderSliver {
     remapped_positions: Vec<usize>,
     builder: SliverAnimatedItemBuilder,
     index: MeasuredExtentIndex,
+    /// Revisions of the indexes that `index` replaced: a new one counts from
+    /// zero, and the revision of the sliver must not come back to an old value.
+    past_revisions: u64,
     entries: Vec<AnimatedListEntrySnapshot>,
     spare_entries: Vec<AnimatedListEntrySnapshot>,
-    position_by_id: FastHashMap<u64, usize>,
+    /// The entries laid out last, in order.
     positions: Vec<usize>,
+    /// Where in `positions` the last reported child was: children report
+    /// their extents in order.
+    reported: usize,
     base_extents: FastHashMap<u64, f32>,
+    /// Entries whose animation moved since the structure changed last.
+    moved: FastHashSet<u64>,
     widgets: FastHashMap<u64, (AnimatedItem, Widget)>,
     structure_revision: u64,
     estimated_extent: f32,
@@ -1999,15 +2058,12 @@ impl AnimatedExtentRenderSliver {
         estimated_extent: f32,
         find_child_index: Option<FindChildIndex>,
     ) -> Self {
+        let estimated_extent = estimated_extent.max(1.);
         let mut entries = Vec::new();
         controller.snapshot_into(&mut entries);
         Self {
             index: MeasuredExtentIndex::new(entries.len(), estimated_extent),
-            position_by_id: entries
-                .iter()
-                .enumerate()
-                .map(|(position, entry)| (entry.id, position))
-                .collect(),
+            past_revisions: 0,
             controller,
             find_child_index,
             previous_keyed_rows: Vec::new(),
@@ -2016,10 +2072,12 @@ impl AnimatedExtentRenderSliver {
             entries,
             spare_entries: Vec::new(),
             positions: Vec::new(),
+            reported: 0,
             base_extents: FastHashMap::default(),
+            moved: FastHashSet::default(),
             widgets: FastHashMap::default(),
             structure_revision: u64::MAX,
-            estimated_extent: estimated_extent.max(1.),
+            estimated_extent,
         }
     }
 
@@ -2078,30 +2136,23 @@ impl AnimatedExtentRenderSliver {
         self.controller.snapshot_into(&mut next);
         let structure_revision = self.controller.structure_revision();
         if structure_revision != self.structure_revision {
-            self.remap_keyed_rows(&next);
-            self.index = MeasuredExtentIndex::new(next.len(), self.estimated_extent);
-            let live: FastHashSet<u64> = next.iter().map(|entry| entry.id).collect();
-            self.base_extents.retain(|id, _| live.contains(id));
-            self.widgets.retain(|id, _| live.contains(id));
-            self.position_by_id.clear();
-            self.position_by_id.extend(
-                next.iter()
-                    .enumerate()
-                    .map(|(position, entry)| (entry.id, position)),
-            );
-            for (position, entry) in next.iter().enumerate() {
-                let measured = self.base_extents.get(&entry.id).copied();
-                let extent = if self.builder.animated || entry.builder_controls_size {
-                    measured.unwrap_or(self.estimated_extent * entry.value)
-                } else {
-                    measured.unwrap_or(self.estimated_extent) * entry.value
-                };
-                let _ = self.index.set_measured_extent(position, extent);
+            if self.find_child_index.is_some() {
+                self.replace_entries(&next);
+            } else {
+                self.edit_entries(&next);
             }
             self.structure_revision = structure_revision;
-        } else if !self.builder.animated {
+            self.moved.clear();
+        } else {
             for (position, (old, next)) in self.entries.iter().zip(&next).enumerate() {
-                if !next.builder_controls_size && (old.value - next.value).abs() > f32::EPSILON {
+                if old.value == next.value {
+                    continue;
+                }
+                self.moved.insert(next.id);
+                if !self.builder.animated
+                    && !next.builder_controls_size
+                    && (old.value - next.value).abs() > f32::EPSILON
+                {
                     let base = self
                         .base_extents
                         .get(&next.id)
@@ -2112,6 +2163,97 @@ impl AnimatedExtentRenderSliver {
             }
         }
         self.spare_entries = std::mem::replace(&mut self.entries, next);
+    }
+
+    /// The position of entry `id`. Children of the last layout report in order.
+    fn position_of(&mut self, id: u64) -> Option<usize> {
+        let is_at = |&position: &usize| {
+            self.entries
+                .get(position)
+                .is_some_and(|entry| entry.id == id)
+        };
+        let laid_out = [self.reported, self.reported + 1]
+            .into_iter()
+            .find(|&at| self.positions.get(at).is_some_and(is_at))
+            .or_else(|| self.positions.iter().position(is_at));
+        if let Some(at) = laid_out {
+            self.reported = at;
+            return Some(self.positions[at]);
+        }
+        self.entries.iter().position(|entry| entry.id == id)
+    }
+
+    /// Starts over with `next`, whose rows can be the same as before under
+    /// other identities.
+    fn replace_entries(&mut self, next: &[AnimatedListEntrySnapshot]) {
+        self.remap_keyed_rows(next);
+        self.past_revisions += self.index.revision();
+        self.index = MeasuredExtentIndex::new(next.len(), self.estimated_extent);
+        let live: FastHashSet<u64> = next.iter().map(|entry| entry.id).collect();
+        self.base_extents.retain(|id, _| live.contains(id));
+        self.widgets.retain(|id, _| live.contains(id));
+        for (position, entry) in next.iter().enumerate() {
+            if let Some(extent) = self.known_extent(entry) {
+                let _ = self.index.set_measured_extent(position, extent);
+            }
+        }
+    }
+
+    /// Replaces only the entries between the first and the last difference: a
+    /// row added to a long list leaves the others as they are.
+    fn edit_entries(&mut self, next: &[AnimatedListEntrySnapshot]) {
+        let previous = std::mem::take(&mut self.entries);
+        let same = |(old, new): &(&AnimatedListEntrySnapshot, &AnimatedListEntrySnapshot)| {
+            old.id == new.id
+        };
+        let start = previous.iter().zip(next).take_while(same).count();
+        let tail = previous[start..]
+            .iter()
+            .rev()
+            .zip(next[start..].iter().rev())
+            .take_while(same)
+            .count();
+        let removed = start..previous.len() - tail;
+        let added = start..next.len() - tail;
+        let staying: FastHashSet<u64> = next[added.clone()].iter().map(|entry| entry.id).collect();
+        for entry in &previous[removed.clone()] {
+            if !staying.contains(&entry.id) {
+                self.base_extents.remove(&entry.id);
+                self.widgets.remove(&entry.id);
+            }
+        }
+        self.index.remove(removed.clone());
+        self.index.insert(start, added.len());
+        for position in added.clone() {
+            if let Some(extent) = self.known_extent(&next[position]) {
+                let _ = self.index.set_measured_extent(position, extent);
+            }
+        }
+        let kept = previous[..start].iter().zip(&next[..start]).enumerate();
+        let kept_tail = previous[removed.end..].iter().zip(&next[added.end..]);
+        for (position, (old, new)) in kept.chain((added.end..).zip(kept_tail)) {
+            // A resting row still has the extent it was given last.
+            if new.value < 1. || !new.rests_like(old) || self.moved.contains(&new.id) {
+                let _ = match self.known_extent(new) {
+                    Some(extent) => self.index.set_measured_extent(position, extent),
+                    None => self.index.invalidate_extent(position),
+                };
+            }
+        }
+        self.entries = previous;
+    }
+
+    /// The extent of an entry, unless it is the estimate of the index.
+    fn known_extent(&self, entry: &AnimatedListEntrySnapshot) -> Option<f32> {
+        let measured = self.base_extents.get(&entry.id).copied();
+        if measured.is_none() && entry.value == 1. {
+            return None;
+        }
+        Some(if self.builder.animated || entry.builder_controls_size {
+            measured.unwrap_or(self.estimated_extent * entry.value)
+        } else {
+            measured.unwrap_or(self.estimated_extent) * entry.value
+        })
     }
 
     fn child_widget(&mut self, entry: AnimatedListEntrySnapshot) -> Widget {
@@ -2214,7 +2356,7 @@ impl RenderSliver for AnimatedExtentRenderSliver {
         let Some(id) = child.0.checked_sub(1) else {
             return false;
         };
-        let Some(position) = self.position_by_id.get(&id).copied() else {
+        let Some(position) = self.position_of(id) else {
             return false;
         };
         let entry = self.entries[position];
@@ -2238,7 +2380,7 @@ impl RenderSliver for AnimatedExtentRenderSliver {
     fn revision(&self) -> u64 {
         self.controller
             .revision()
-            .checked_add(self.index.revision())
+            .checked_add(self.past_revisions + self.index.revision())
             .expect("animated list composite revision exhausted")
     }
 

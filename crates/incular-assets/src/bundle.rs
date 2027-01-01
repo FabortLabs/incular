@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::{
-    AssetManifest, AssetManifestFormat, AssetManifestLoadCallback,
+    AssetManifest, AssetManifestFormat, AssetManifestLoadCallback, FontBytes,
     pending_asset_parse::{ParsedAsset, PendingAssetParse},
 };
 
@@ -78,6 +78,16 @@ pub trait AssetBundle: Send + Sync + 'static {
     /// possibly on another thread, and never blocks.
     fn load_async(&self, key: &str, done: crate::AssetLoadCallback) {
         done(self.load(key));
+    }
+
+    /// A font file's bytes, which text engines keep for as long as the app
+    /// runs. A bundle that can map its files instead of copying them returns
+    /// the mapping.
+    ///
+    /// # Errors
+    /// As [`Self::load`].
+    fn load_font(&self, key: &str) -> Result<FontBytes, AssetError> {
+        self.load(key).map(Into::into)
     }
 
     /// Returns only an already cached manifest, without fetching or parsing.
@@ -528,6 +538,10 @@ impl<B: AssetBundle> AssetBundle for CachingAssetBundle<B> {
 
     fn load_async(&self, key: &str, done: crate::AssetLoadCallback) {
         self.inner.load_async(key, done);
+    }
+
+    fn load_font(&self, key: &str) -> Result<FontBytes, AssetError> {
+        self.inner.load_font(key)
     }
 
     fn load_parsed_asset(

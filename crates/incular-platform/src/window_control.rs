@@ -231,6 +231,9 @@ pub struct WindowObservedState {
     /// pixels. `None` without a parent or where the window system does not
     /// tell positions.
     pub offset_from_parent: Option<incular_core::Offset>,
+    /// The same for the top-left corner of the window's own client area,
+    /// inside its decorations.
+    pub client_offset_from_parent: Option<incular_core::Offset>,
     pub current_display: Option<DisplayId>,
 }
 

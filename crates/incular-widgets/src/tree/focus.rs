@@ -3414,6 +3414,31 @@ impl WidgetTree {
         selected
     }
 
+    /// The modal scope whose anchor is `id`, while nothing in it has the focus.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_unfocused_modal_scope(&self, id: ElementId) -> bool {
+        self.modal_scope_at(id)
+            .is_some_and(|scope| scope.focused_child().is_none())
+    }
+
+    /// The scope of a dialog or a sheet whose anchor is `id`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn modal_scope_at(&self, id: ElementId) -> Option<crate::FocusScopeNode> {
+        self.focus_boundary_at(id)?
+            .scope_owner()
+            .filter(crate::FocusScopeNode::is_modal)
+    }
+
+    /// Leaves only the mount-time autofocus requests below `scope`.
+    #[doc(hidden)]
+    pub fn keep_mounted_autofocus_in(&mut self, scope: ElementId) {
+        let mut requests = std::mem::take(&mut self.mounted_autofocus);
+        requests.retain(|&id| self.is_descendant_or_self(id, scope));
+        self.mounted_autofocus = requests;
+    }
+
     /// Drains mount-time autofocus requests; detached, hidden or otherwise
     /// ineligible requests do not survive to a later frame.
     #[doc(hidden)]
@@ -3691,7 +3716,10 @@ impl WidgetTree {
         delivery: incular_gestures::RawKeyDelivery<'_>,
     ) {
         self.notify_raw_keyboard_observers_with_report(focused, event, delivery, |error| {
-            incular_core::console_error!("raw keyboard listener failed: {}", error.message());
+            incular_core::FlutterError::report_unhandled(
+                "incular-widgets",
+                format!("raw keyboard listener failed: {}", error.message()),
+            );
         });
     }
 

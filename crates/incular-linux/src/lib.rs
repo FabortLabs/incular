@@ -267,6 +267,8 @@ impl incular_desktop::DesktopApplicationShellServices for LinuxDesktopPlatformSe
         system: incular_platform::NativeWindowSystem,
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
+        // The shell names the window system here, before it starts the watch.
+        self.environment.set_window_system(system);
         self.application_shell
             .refine_capabilities(system, capabilities);
     }

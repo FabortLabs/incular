@@ -1,0 +1,201 @@
+---
+title: Updates
+description: Let an installed desktop app update itself, and go back when a new version fails.
+icon: RefreshCw
+---
+
+An app that [`cargo incular package`](/docs/api/platform/packaging) made can
+bring its own updates on Windows, macOS and Linux. Turn on the `updater`
+feature of `incular`:
+
+```rust
+use incular::{prelude::*, updates};
+
+fn main() {
+    // First, so that it runs even when the rest of the app cannot.
+    updates::start();
+    let app = Application::new(|_| {
+        Directionality::new(TextDirection::Ltr, Text::new("Version 1")).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+```rust
+use incular::updates::{self, UpdateError};
+
+pub async fn update() -> Result<(), UpdateError> {
+    if let Some(update) = updates::check().await? {
+        println!("{} is out: {}", update.version(), update.notes());
+        update.install().await?;
+        updates::restart();
+    }
+    Ok(())
+}
+```
+
+Nothing is asked or shown for you: call `check` when it suits the app, and let
+the user decide. The [`updater`](/docs/api/examples) example has the buttons.
+
+## Set it up
+
+1. Make a key once, and add what it prints to `Incular.toml`:
+
+   ```sh
+   cargo incular release keygen
+   ```
+
+   ```toml
+   [updates]
+   url = "https://example.com/updates.json"
+   public-keys = ["…"]
+   ```
+
+   Keep the private key out of Git, and keep a copy. Without it, installed
+   copies take no more updates. `keygen` writes no key that Git would take along;
+   new apps ignore `*.key`. On Windows the file can be read by whoever may read
+   its directory.
+
+2. For each release, raise the version, make the packages and sign the feed:
+
+   ```sh
+   cargo incular package
+   INCULAR_UPDATE_KEY=incular-update.key cargo incular release sign \
+     Notes-1.2.0-x86_64.AppImage --feed updates.json --notes "Faster search."
+   ```
+
+3. Upload the packages, then `updates.json` to the address from step 1. Any web
+   host will do.
+
+`--feed` takes the feed as it is now, so that the packages of other systems and
+earlier releases stay in it. Packages are looked for beside the feed; `--url-base`
+names another place, such as a GitHub release. macOS updates from the
+`.app.tar.gz`, not from the disk image.
+
+Raise `version` for every release: Windows takes no second package of the same
+one. Elsewhere a higher `build` is enough.
+
+To take a release back, sign the feed without it:
+
+```sh
+cargo incular release sign --feed updates.json --withdraw 1.2.0
+```
+
+Nobody gets 1.2.0 any more. Copies that have it stay there until a later version is
+out.
+
+## Show the progress
+
+```rust
+use incular::updates::{Update, UpdateError};
+
+pub async fn install(update: Update) -> Result<(), UpdateError> {
+    let mut installation = update.install();
+    while let Some(progress) = installation.progress().await {
+        println!("{:.0} %", progress.fraction() * 100.0);
+    }
+    installation.await
+}
+```
+
+Dropping the installation stops the download. The running version goes on until
+`restart`, or until the user closes it: the next start is the new one either way.
+`restart` quits as the user would, so an app that asks about unsaved work still
+does.
+
+Windows installs a package only while the app does not run. With several copies
+open, the new version comes once the last one is closed: no copy is ever closed for
+it. The installation takes some seconds in which nothing shows, then the app opens.
+
+## When a version fails
+
+The version before is kept. When the new one crashes, cannot open its window, or is
+ended from outside, within ten seconds twice in a row, the next start puts the old one back and runs
+that. Quitting the app early is no failure. For this, `start` must be the first line
+of `main`: a program that fails before it, for example because a library is missing,
+cannot be helped. A program that sometimes ends without a window, as for
+`--version`, does that before `start`.
+
+**The old version then opens what the new one saved.** Keep files and databases
+readable by the version before, or change their format only after `confirm()`.
+
+- `confirm()` says earlier that the version works, for example after the first
+  sync.
+- `roll_back()` followed by `restart()` goes back at the user's wish.
+- `check` does not offer a version that failed or was left. It waits for a later
+  one.
+
+`start` returns what happened, so that the app can tell the user:
+
+| `Started` | Meaning |
+| --- | --- |
+| `Normally` | Nothing new |
+| `Updated { from }` | The first start of a new version |
+| `RolledBack { from }` | Version `from` failed or was left |
+| `UpdateFailed { reason }` | Windows refused the package; the app is as it was |
+
+On Windows the way back needs the running version in the feed, which `--feed`
+sees to: Windows keeps no package that could be installed again. Without it the
+update is installed all the same, and cannot be undone.
+
+One copy of an AppImage or a macOS app is looked after: the one that was updated
+last. Another copy elsewhere updates itself, but does not touch the first one.
+
+## Who updates what
+
+`updated_by()` says at once who brings new versions, so that the app can leave out
+the button. `check` finds updates only for the first:
+
+| Copy of the app | `UpdatedBy` | New versions |
+| --- | --- | --- |
+| AppImage, macOS app, MSIX | `App` | With this API |
+| Flatpak | `Flatpak` | From the remote it was installed from |
+| Android, iOS, MSIX from the Microsoft Store | `Store` | From the store, which allows no other way |
+| Web | `Browser` | With the next load of the page |
+| `cargo incular run`, or a package without `[updates]` | `Nobody` | None |
+
+## What it protects against
+
+Every feed carries an Ed25519 signature, and the public key is inside the app.
+Someone who controls the web host, the network or a certificate authority can
+therefore keep updates away, or offer a release that you signed and that is later
+than the copy's own, but nothing else. The app refuses a feed that is signed by
+another key, made for another app, or older than one it has seen; a version that is
+not later than its own; and a package whose size or SHA-256 differs from the signed
+feed. A copy that has not looked since you withdrew a release can still be offered it
+by an old feed.
+Addresses must be `https`. macOS packages must also carry the developer's code
+signature that the app has, if it has one, and Windows checks the certificate of an
+MSIX.
+
+It does not protect against someone who has the private key, or who can already
+write to the user's files.
+
+To change keys, list the old and the new one in `public-keys`, and sign with both
+until every copy has the new list: `INCULAR_UPDATE_KEY=old.key,new.key`.
+
+## Testing
+
+`fake` answers in place of the feed and the system:
+
+```rust
+use incular::updates::{self, Update, UpdateRequest};
+
+pub async fn shows_the_button() -> bool {
+    updates::check().await.is_ok_and(|update| update.is_some())
+}
+
+#[tokio::test]
+async fn an_update_is_found() {
+    let _newer = updates::fake(|request| {
+        if let UpdateRequest::Check { reply } = request {
+            reply.send(Ok(Some(Update::new("2.0.0", "Faster.", 4_000_000))));
+        }
+    });
+    assert!(shows_the_button().await);
+}
+```
+
+To try real packages, `url` may be `http://127.0.0.1:8000/updates.json`, the only
+address without `https` that is taken.

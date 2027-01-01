@@ -63,6 +63,28 @@ rule; `path.transformed(transform)` returns a copy with a fresh id.
 
 [`FillRule`](/docs/api/painting/paint): `NonZero` / `EvenOdd` (winding for `contains` and fills).
 
+## SVG path data, dashes and outlines
+
+`Path::from_svg` reads the `d` attribute of an SVG path, with every command.
+A mistake is an error that says where it is; `into_drawn()` on that error gives
+the part before it, which is what browsers draw.
+
+`path.dashed(&[dash, gap], phase)` returns the pieces a dashed line draws, and
+`path.stroked(stroke)` the area a stroke covers, to fill, clip with or combine
+with other paths.
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let heart = Path::from_svg("M12 21 4 13a5 5 0 0 1 8-6 5 5 0 0 1 8 6z")?;
+    let dotted = heart.dashed(&[0.0, 2.0], 0.0);
+    let area = heart.stroked(Stroke { width: 2.0, ..Stroke::default() });
+    println!("{:?} {:?}", dotted.bounds(), area.tight_bounds());
+    Ok(())
+}
+```
+
 ## Decoration geometry
 
 ```rust
