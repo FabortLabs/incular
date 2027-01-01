@@ -22,7 +22,7 @@ use crate::tasks::{
     TaskScope, UiDispatcher,
 };
 use crate::text_shortcuts::{TextIntent, TextShortcutPlatform};
-use crate::undo::{UndoHistoryController, UndoHistoryState};
+use crate::undo::{UndoGroups, UndoHistoryController, UndoHistoryState};
 use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
 use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfiguration};
@@ -502,7 +502,7 @@ pub struct Runtime {
     /// [`Self::key_press_handled`].
     key_press_handled: bool,
     pub(crate) text_histories: FastHashMap<ElementId, UndoHistoryController>,
-    text_history_time: Option<Instant>,
+    undo_groups: Rc<UndoGroups>,
     text_history_epoch: Option<(u64, u64)>,
     pub(crate) text_input_commands: VecDeque<TextInputCommand>,
     mounted_system_context_menu: Option<Box<text_gestures::MountedSystemContextMenu>>,
@@ -932,7 +932,7 @@ impl Runtime {
             browser_text_input: cfg!(target_arch = "wasm32"),
             key_press_handled: false,
             text_histories: FastHashMap::default(),
-            text_history_time: None,
+            undo_groups: Rc::default(),
             text_history_epoch: None,
             text_input_commands: VecDeque::new(),
             mounted_system_context_menu: None,
@@ -3369,9 +3369,9 @@ impl Runtime {
         if !self.flutter_lifecycle_allows_frames() {
             return None;
         }
-        self.text_histories
-            .values()
-            .filter_map(UndoHistoryController::next_deadline)
+        self.undo_groups
+            .next_deadline()
+            .into_iter()
             .chain(self.touch_resampling.deadline)
             .chain(self.cursor_blink_deadline)
             .chain(self.scrollbar_fade_deadline)
@@ -3615,7 +3615,7 @@ impl Runtime {
                     delta: event.scroll_delta,
                 };
                 self.tree.set_diagnostic_input_trigger(None, &diagnostic);
-                self.advance_text_history_clock(event.time);
+                self.undo_groups.advance_to(event.time);
                 self.frame_requested |= self.tree.scroll_signal_with_keyboard(
                     event,
                     &self.hardware_keyboard,
@@ -3628,7 +3628,7 @@ impl Runtime {
             }
             ConvertedPointerKind::PanZoom { event, pan_delta } => {
                 let traced_at = Instant::now();
-                self.advance_text_history_clock(event.time);
+                self.undo_groups.advance_to(event.time);
                 let window = self.gesture_window();
                 let target =
                     self.tree
@@ -3640,7 +3640,7 @@ impl Runtime {
             }
             ConvertedPointerKind::Scale { event, scale } => {
                 let started = Instant::now();
-                self.advance_text_history_clock(event.time);
+                self.undo_groups.advance_to(event.time);
                 self.frame_requested |= self.tree.scale_signal_at(event, scale);
                 self.pending_event_processing_us = self
                     .pending_event_processing_us
@@ -3740,7 +3740,7 @@ impl Runtime {
 
     pub(crate) fn handle_input_timed(&mut self, event: InputEvent) -> Option<EventTarget> {
         let started = incular_core::time::Instant::now();
-        self.advance_text_history_clock(self.input_now());
+        self.undo_groups.advance_to(self.input_now());
         let target = self.handle_input_inner(event);
         self.dispatch_semantics_debugger_actions();
         self.settle_drag_keyboard_dismissal();
@@ -5447,41 +5447,30 @@ impl Runtime {
         }
     }
 
-    fn advance_text_history_clock(&mut self, now: Instant) {
-        let now = self.text_history_time.map_or(now, |last| last.max(now));
-        self.text_history_time = Some(now);
-        for history in self.text_histories.values() {
-            history.advance_to(now);
-        }
-    }
-
     fn sync_mounted_text_histories(&mut self) {
         let epoch = self.tree.text_field_history_epoch();
         if self.text_history_epoch == Some(epoch) {
             return;
         }
         self.text_history_epoch = Some(epoch);
-        let clock = self.text_history_time.unwrap_or_else(|| self.input_now());
-        let android = self.text_history_keeps_composing_edits;
-        for field in self.tree.text_field_elements() {
-            Self::mounted_text_history(&self.tree, &mut self.text_histories, field, clock, android);
+        let clock = self.undo_groups.now().unwrap_or_else(|| self.input_now());
+        let fields: Vec<_> = self.tree.text_field_elements().collect();
+        for field in fields {
+            self.mount_text_history(field, clock);
         }
     }
 
     fn ensure_text_history(&mut self, field: ElementId) -> Option<UndoHistoryController> {
-        let clock = self.text_history_time.unwrap_or_else(|| self.input_now());
-        let android = self.text_history_keeps_composing_edits;
-        Self::mounted_text_history(&self.tree, &mut self.text_histories, field, clock, android)
-            .cloned()
+        let clock = self.undo_groups.now().unwrap_or_else(|| self.input_now());
+        self.mount_text_history(field, clock).cloned()
     }
 
-    fn mounted_text_history<'histories>(
-        tree: &WidgetTree,
-        histories: &'histories mut FastHashMap<ElementId, UndoHistoryController>,
+    fn mount_text_history(
+        &mut self,
         field: ElementId,
         clock: Instant,
-        android: bool,
-    ) -> Option<&'histories UndoHistoryController> {
+    ) -> Option<&UndoHistoryController> {
+        let (tree, histories) = (&self.tree, &mut self.text_histories);
         let editor = tree.text_controller(field)?;
         let replace = histories
             .get(&field)
@@ -5489,7 +5478,12 @@ impl Runtime {
         if replace {
             histories.insert(
                 field,
-                UndoHistoryController::new_flutter(editor, clock, android),
+                UndoHistoryController::new_flutter(
+                    editor,
+                    &self.undo_groups,
+                    clock,
+                    self.text_history_keeps_composing_edits,
+                ),
             );
         }
         let history = histories.get(&field)?;
@@ -6972,7 +6966,7 @@ impl Runtime {
     /// resolved before dispatch, even when no frame has been drawn.
     pub fn handle_platform_undo(&mut self, direction: UndoDirection) -> bool {
         self.adopt_external_focus_change();
-        self.advance_text_history_clock(self.input_now());
+        self.undo_groups.advance_to(self.input_now());
         let Some(field) = self.focused else {
             return false;
         };
@@ -7374,7 +7368,7 @@ impl Runtime {
                     self.frame_requested |= overridden == KeyEventResult::Handled;
                     return;
                 }
-                self.advance_text_history_clock(self.input_now());
+                self.undo_groups.advance_to(self.input_now());
                 let Some(controller) = self.tree.text_controller(field) else {
                     return;
                 };
@@ -8007,7 +8001,7 @@ impl Runtime {
         // Writes made during the previous build invalidate their dependents
         // now, so they rebuild in this frame.
         crate::environment::flush_deferred_invalidations();
-        self.advance_text_history_clock(now);
+        self.undo_groups.advance_to(now);
         self.sync_mounted_text_histories();
         if !warm_up {
             self.tree.set_scroll_drag_frame_time(now);

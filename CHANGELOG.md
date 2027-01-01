@@ -5,6 +5,15 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Long texts cost less. A scrolled frame of a page with 5,000 selectable
+  paragraphs took 1.25 ms and now takes 0.2 ms, as a layout no longer repaints
+  a selection area that has no selection. Editors without an edit to group
+  cost a frame nothing, so finding the next deadline of 10,000 takes 0.01 µs
+  instead of 90. A paste of 16 MB needs half the memory and less than half the
+  time. Caret positions in a long text convert to UTF-16 three to ten times
+  faster, and an obscured editor no longer copies its text while an input
+  method composes (`crates/incular-text/benches/long_documents.rs`,
+  `crates/incular-runtime/benches/text_pages.rs`).
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

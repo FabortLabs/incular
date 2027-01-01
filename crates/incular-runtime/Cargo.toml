@@ -93,3 +93,7 @@ harness = false
 [[bench]]
 name = "frame_phases"
 harness = false
+
+[[bench]]
+name = "text_pages"
+harness = false
