@@ -46,6 +46,7 @@ mod segmentation;
 mod semantics;
 #[cfg(target_arch = "wasm32")]
 mod text_input;
+mod web_auth;
 
 pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};
 pub use history::{BrowserRouteInformationProvider, UrlStrategy};
@@ -451,6 +452,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+        web_auth::install();
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {

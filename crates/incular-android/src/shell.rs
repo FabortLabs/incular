@@ -59,6 +59,7 @@ mod system_chrome;
 mod text_input;
 mod text_services;
 mod ui_work;
+mod web_auth;
 
 use java::method;
 
@@ -522,6 +523,7 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    web_auth::install();
     notifications::install();
     background::install();
     let mut engine = MobileEngine::new(application, wake);
@@ -876,6 +878,16 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeActivityAbandoned",
             c"(I)V",
             activities::native_abandoned as *mut c_void,
+        ),
+        method(
+            c"nativeWebAuthResult",
+            c"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+            web_auth::native_result as *mut c_void,
+        ),
+        method(
+            c"nativeWebAuthCancelled",
+            c"(Ljava/lang/String;)V",
+            web_auth::native_cancelled as *mut c_void,
         ),
         method(
             c"nativeIntent",

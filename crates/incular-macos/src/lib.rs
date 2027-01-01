@@ -119,6 +119,24 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+        incular_platform::web_auth::install_host(|session| {
+            incular_platform::device::post_to_ui_thread(move || {
+                let Some(mtm) = objc2_foundation::MainThreadMarker::new() else {
+                    session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+                    return;
+                };
+                let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                if let Some(window) = app.keyWindow().or_else(|| app.mainWindow()) {
+                    incular_platform::web_auth::apple::open(
+                        session,
+                        objc2::rc::Retained::into_super(window).into_super(),
+                        mtm,
+                    );
+                } else {
+                    session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+                }
+            });
+        });
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {

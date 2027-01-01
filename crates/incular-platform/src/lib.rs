@@ -92,6 +92,7 @@ mod system_navigator;
 mod system_sound;
 mod system_ui_overlay_style;
 mod undo_manager;
+pub mod web_auth;
 mod window_control;
 mod window_placement;
 

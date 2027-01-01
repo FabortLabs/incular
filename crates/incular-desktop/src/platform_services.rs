@@ -132,6 +132,9 @@ pub trait DesktopPlatformServices {
         links::install_host(capabilities, |_, reply| {
             reply.send(Err(DeviceError::Unsupported));
         });
+        incular_platform::web_auth::install_host(|session| {
+            session.finish(Err(DeviceError::Unsupported));
+        });
     }
 
     /// Adjusts attributes for an application window before it is created,

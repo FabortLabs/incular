@@ -84,6 +84,7 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+        incular_platform::web_auth::install_host(incular_platform::web_auth::loopback::open);
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {

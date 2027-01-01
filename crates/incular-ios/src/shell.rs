@@ -405,6 +405,30 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    incular_platform::web_auth::install_host(|session| {
+        incular_platform::device::post_to_ui_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+                return;
+            };
+            let window = CONTROLLER.with_borrow(|controller| {
+                controller
+                    .as_ref()
+                    .and_then(|controller| controller.view()?.window())
+            });
+            if let Some(window) = window {
+                incular_platform::web_auth::apple::open(
+                    session,
+                    objc2::rc::Retained::into_super(window)
+                        .into_super()
+                        .into_super(),
+                    mtm,
+                );
+            } else {
+                session.finish(Err(incular_platform::device::DeviceError::Unavailable));
+            }
+        });
+    });
     incular_host::install_notifications();
     background::install();
     incular_platform::notifications::install_opener(|link| {

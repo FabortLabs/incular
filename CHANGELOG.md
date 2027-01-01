@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `incular::web_auth::open(url, redirect)` opens an external browser for OAuth
+  sign-in and returns an exact state-bound callback or cancellation. Supports
+  native Apple sessions, Android Custom Tabs (including cold-start callback
+  recovery), IPv4 loopback on Windows/Linux and same-origin web popups;
+  never embeds a web view or exchanges tokens.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

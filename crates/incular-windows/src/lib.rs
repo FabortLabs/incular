@@ -133,6 +133,7 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_links(&self, declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install(declared);
+        incular_platform::web_auth::install_host(incular_platform::web_auth::loopback::open);
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
