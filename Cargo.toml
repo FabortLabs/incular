@@ -219,6 +219,8 @@ windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphic
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 windows-future = "0.3"
 windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Makes the lists that WinRT takes.
+windows-collections = "0.3"
 # `windows::core::implement` names it.
 windows-core = "0.62"
 objc2 = "0.6.5"

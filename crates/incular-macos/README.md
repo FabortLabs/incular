@@ -33,7 +33,8 @@ The `permission-*` features answer `incular::permissions` with the code shared
 with iOS. macOS shows prompts only to an app bundle whose `Info.plist` has the
 text; settings open at the page of the permission.
 
-`links::open` goes through `NSWorkspace`.
+`links::open` goes through `NSWorkspace`. `incular::share` opens the share menu at
+the pointer.
 
 `incular::notifications` needs `permission-notifications` and an app bundle. It
 shares its code with iOS (`incular_host::install_notifications`).

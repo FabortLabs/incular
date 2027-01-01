@@ -160,6 +160,8 @@ on the browser target.
   Safari before version 26 writes there only from a worker, which the crate then
   starts from a `blob:` address; a page with a content security policy has to
   allow it (`worker-src blob:`).
+- `incular::share` opens `navigator.share`. What is in memory goes along within the
+  click; other files are read first, for which browsers wait a few seconds.
 - `incular::links` opens web addresses in a new tab without access to the page, and
   reports the address the page was opened with.
 - `incular::notifications` shows them through a service worker, `notifications.js`,

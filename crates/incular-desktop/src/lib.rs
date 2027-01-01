@@ -445,6 +445,7 @@ pub fn run_application_with_services(
     platform_services.install_permissions();
     platform_services.install_clipboard();
     platform_services.install_links(application.declared_links());
+    platform_services.install_share();
     platform_services.install_notifications(application.declared_app());
     platform_services.install_background(application.declared_id());
     let notification_proxy = proxy.clone();

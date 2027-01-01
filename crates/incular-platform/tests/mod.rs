@@ -120,6 +120,8 @@ mod permissions;
 mod platform;
 #[path = "platform_view.rs"]
 mod platform_view;
+#[path = "share.rs"]
+mod share;
 #[path = "spell_check.rs"]
 mod spell_check;
 #[path = "system_environment.rs"]

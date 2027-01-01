@@ -21,6 +21,8 @@ mod permissions;
 #[cfg(target_os = "macos")]
 mod platform_menus;
 #[cfg(target_os = "macos")]
+mod share;
+#[cfg(target_os = "macos")]
 mod termination;
 
 pub use incular_desktop::RunError;
@@ -119,6 +121,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_share(&self) {
+        share::install();
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {

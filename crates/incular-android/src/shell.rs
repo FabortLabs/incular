@@ -55,6 +55,7 @@ mod media;
 mod notifications;
 mod permissions;
 mod platform_views;
+mod share;
 mod system_chrome;
 mod text_input;
 mod text_services;
@@ -522,6 +523,7 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    share::install();
     notifications::install();
     background::install();
     let mut engine = MobileEngine::new(application, wake);

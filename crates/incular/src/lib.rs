@@ -40,7 +40,7 @@ pub use incular_widgets::widget_previews;
 ))]
 #[doc(inline)]
 pub use incular_platform::{
-    background, clipboard, device, files, links, notifications, permissions,
+    background, clipboard, device, files, links, notifications, permissions, share,
 };
 
 /// Checks the user by fingerprint or face.
