@@ -338,11 +338,12 @@ def run_desktop(
                 captured, windows = capture_window(platform, process.pid, screenshot, env)
             # With a cold shader cache the software renderer may still be
             # compiling after the usual wait, most of all while the other
-            # workers compile too. Give the live window up to 20s more before
-            # the existing blank-image retry launches a fresh app.
+            # workers compile too. The first app on a new machine may not even
+            # have its window yet. Give a live app up to 20s more before it
+            # fails, or the existing blank-image retry launches a fresh one.
             if platform in ("linux", "windows"):
                 for _ in range(10):
-                    if not captured or not is_blank(platform, screenshot):
+                    if not running or (captured and not is_blank(platform, screenshot)):
                         break
                     time.sleep(2)
                     running = process.poll() is None
