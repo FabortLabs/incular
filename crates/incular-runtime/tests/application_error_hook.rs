@@ -100,3 +100,28 @@ fn reentrant_report_uses_fallback_instead_of_calling_the_app_hook_twice() {
     assert_eq!(*seen.borrow(), 1);
     assert_eq!(*fallback.borrow(), 1);
 }
+
+#[test]
+fn direct_back_gesture_dispatch_reports_the_caught_panic_once() {
+    use incular_widgets::{
+        BackGestureEvent, BackGestureObserver, PredictiveBackEvent, SwipeEdge,
+        add_shared_back_gesture_observer, dispatch_back_gesture,
+    };
+    struct Panics;
+    impl BackGestureObserver for Panics {
+        fn handle_start_back_gesture(&self, _: &PredictiveBackEvent) -> bool {
+            panic!("back gesture observer failed");
+        }
+    }
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let reports = seen.clone();
+    let _app = Application::new(|_| SizedBox::shrink().into())
+        .unwrap()
+        .on_error(move |details| reports.borrow_mut().push(details.summary().to_string()));
+    let _observer = add_shared_back_gesture_observer(Rc::new(Panics));
+    assert!(!dispatch_back_gesture(&BackGestureEvent::Start(
+        PredictiveBackEvent::new(None, 0., SwipeEdge::Left)
+    )));
+    assert_eq!(seen.borrow().len(), 1);
+    assert!(seen.borrow()[0].contains("back gesture observer failed"));
+}
