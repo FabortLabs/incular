@@ -431,7 +431,15 @@ pub fn run_application_with_services(
         crate::device_files::install(proxy.clone());
     }
     #[cfg(target_arch = "wasm32")]
-    incular_platform::device::install_ui_thread(|work| work());
+    {
+        let work_wake = wake.clone();
+        incular_platform::device::install_ui_thread(move |work| {
+            work();
+            // The work runs at once, outside the event loop, which has to draw
+            // what it changed.
+            work_wake.wake();
+        });
+    }
     application.install_background_work();
     platform_services.install_media_player(application.dispatcher());
     platform_services.install_permissions();
