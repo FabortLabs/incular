@@ -34,6 +34,8 @@ pub struct Badge {
     foreground_color: Option<Color>,
     #[builder(default, setter(transform = |value: EdgeInsets| Some(value)))]
     padding: Option<EdgeInsets>,
+    #[builder(default = true)]
+    label_visible: bool,
 }
 
 impl Badge {
@@ -45,7 +47,15 @@ impl Badge {
             background_color: None,
             foreground_color: None,
             padding: None,
+            label_visible: true,
         }
+    }
+
+    /// Flutter's `isLabelVisible`: false shows only the child.
+    #[must_use]
+    pub fn label_visible(mut self, visible: bool) -> Self {
+        self.label_visible = visible;
+        self
     }
 
     #[must_use]
@@ -85,6 +95,12 @@ impl Badge {
         inherited: Option<&ComponentThemeData>,
         direction: TextDirection,
     ) -> Widget {
+        if !self.label_visible {
+            return self
+                .child
+                .clone()
+                .unwrap_or_else(|| SizedBox::shrink().into());
+        }
         let inherited = inherited.cloned().unwrap_or_default();
         let badge: Widget = Container::new()
             .padding(

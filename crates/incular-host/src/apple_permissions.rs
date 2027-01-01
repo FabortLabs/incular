@@ -19,6 +19,7 @@ type Reply = DeviceReply<PermissionStatus>;
 /// Apple's systems ask once. Later only the settings can change the answer.
 #[cfg(any(
     target_os = "macos",
+    feature = "permission-bluetooth",
     feature = "permission-camera",
     feature = "permission-location",
     feature = "permission-microphone",
@@ -76,6 +77,10 @@ fn answer(permission: Permission, reply: Reply, ask: bool) {
         (Permission::Notifications, false) => notifications::status(reply),
         #[cfg(feature = "permission-notifications")]
         (Permission::Notifications, true) => notifications::prompt(reply),
+        #[cfg(feature = "permission-bluetooth")]
+        (Permission::Bluetooth, false) => reply.send(Ok(bluetooth::status())),
+        #[cfg(feature = "permission-bluetooth")]
+        (Permission::Bluetooth, true) => bluetooth::prompt(reply),
         _ => reply.send(Err(DeviceError::Unsupported)),
     }
 }
@@ -137,6 +142,13 @@ pub(crate) fn check_declared(permission: Permission) -> Result<(), DeviceError> 
             "the `permission-notifications` feature of `incular` in Cargo.toml",
             "CFBundleIdentifier",
             "CFBundleIdentifier to the app's Info.plist, and run the app from its bundle",
+        ),
+        Permission::Bluetooth => (
+            cfg!(feature = "permission-bluetooth"),
+            "the `permission-bluetooth` feature of `incular` in Cargo.toml",
+            "NSBluetoothAlwaysUsageDescription",
+            "`bluetooth`, with the reason to show the user, to [permissions] in Incular.toml, and \
+             run the app with `cargo incular`",
         ),
         _ => return Err(DeviceError::Unsupported),
     };
@@ -418,6 +430,96 @@ mod location {
             manager.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             manager.requestWhenInUseAuthorization();
         }
+    }
+}
+
+/// The first `CBCentralManager` of an app opens the prompt.
+#[cfg(feature = "permission-bluetooth")]
+mod bluetooth {
+    use super::{DENIED, PermissionStatus, Reply};
+    use objc2::{
+        AnyThread, define_class, msg_send,
+        rc::Retained,
+        runtime::{NSObject, NSObjectProtocol, ProtocolObject},
+    };
+    use objc2_core_bluetooth::{
+        CBCentralManager, CBCentralManagerDelegate, CBManager, CBManagerAuthorization,
+    };
+    use std::cell::RefCell;
+
+    /// The manager must live as long as its prompt, and holds its delegate
+    /// weakly.
+    struct Prompt {
+        _manager: Retained<CBCentralManager>,
+        _delegate: Retained<Delegate>,
+    }
+
+    thread_local! {
+        static PROMPT: RefCell<Option<Prompt>> = const { RefCell::new(None) };
+        static REPLIES: RefCell<Vec<Reply>> = const { RefCell::new(Vec::new()) };
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "IncularBluetoothPermissionDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl CBCentralManagerDelegate for Delegate {
+            /// May also come before the user answered.
+            #[unsafe(method(centralManagerDidUpdateState:))]
+            fn changed(&self, _manager: &CBCentralManager) {
+                let status = status();
+                if status != PermissionStatus::NotDetermined {
+                    // Released only at the end: this call still uses both.
+                    let _prompt = PROMPT.take();
+                    for reply in REPLIES.take() {
+                        reply.send(Ok(status));
+                    }
+                }
+            }
+        }
+    );
+
+    pub(super) fn status() -> PermissionStatus {
+        // Older systems do not ask.
+        if !objc2::available!(ios = 13.1, macos = 10.15) {
+            return PermissionStatus::NotRequired;
+        }
+        // SAFETY: a plain getter, there since the versions above.
+        match unsafe { CBManager::authorization_class() } {
+            CBManagerAuthorization::NotDetermined => PermissionStatus::NotDetermined,
+            CBManagerAuthorization::AllowedAlways => PermissionStatus::Granted,
+            CBManagerAuthorization::Restricted => PermissionStatus::Restricted,
+            _ => DENIED,
+        }
+    }
+
+    pub(super) fn prompt(reply: Reply) {
+        let status = status();
+        if status != PermissionStatus::NotDetermined {
+            return reply.send(Ok(status));
+        }
+        REPLIES.with_borrow_mut(|replies| replies.push(reply));
+        if PROMPT.with_borrow(Option::is_some) {
+            return;
+        }
+        // SAFETY: a plain `NSObject` subclass without ivars.
+        let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
+        // SAFETY: `PROMPT` keeps the delegate for as long as the manager.
+        // Without a queue the calls come on the main thread.
+        let manager = unsafe {
+            CBCentralManager::initWithDelegate_queue(
+                CBCentralManager::alloc(),
+                Some(ProtocolObject::from_ref(&*delegate)),
+                None,
+            )
+        };
+        PROMPT.set(Some(Prompt {
+            _manager: manager,
+            _delegate: delegate,
+        }));
     }
 }
 

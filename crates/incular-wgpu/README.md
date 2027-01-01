@@ -72,6 +72,8 @@ register layout fails the test instead of binding wrong resources.
 Metal builds do the same with Metal libraries (`metallib.rs`): the build
 writes the MSL wgpu would generate for each pipeline's slots and, on a
 macOS build host with Xcode, compiles it for MSL 2.3 with `xcrun metal`.
+Xcode 26 downloads that compiler separately:
+`xcodebuild -downloadComponent MetalToolchain`.
 Vertex stages read their attributes as stage inputs, so the libraries do
 not depend on vertex buffer layouts. macOS 11 and iOS 14 or newer load
 them; older systems, and builds made without Xcode, compile at runtime.
@@ -92,7 +94,10 @@ continue to grow with demand. This is a driver-dependent hint, not a memory cap.
 WGPU backend selection honors `WGPU_BACKEND` (for example `vulkan`, `dx12`, or `gl`).
 Without an explicit override, Windows tries DX12 first to avoid loading unused
 graphics backends, retrying the broader set if DX12 cannot meet the surface
-contract or finds only a CPU adapter. The device reserves 8,192 live non-sampler
+contract or finds only a CPU adapter. Android uses Vulkan alone. A host whose
+renderer fails to start, or keeps losing its device, calls
+`SharedGpuContext::give_up_backend`, and OpenGL ES has the next turn. After it
+failed as well, Vulkan is tried again. The device reserves 8,192 live non-sampler
 bindings instead of WGPU's million-entry default DX12 heap. This shared-device
 capacity is finite; exceptionally large applications can set
 `INCULAR_GPU_MAX_NON_SAMPLER_BINDINGS=65536` (or another positive `u32` value)
