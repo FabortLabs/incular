@@ -1,4 +1,5 @@
 //! The Secret Service, played by a keyring in this process.
+#![cfg(target_os = "linux")]
 
 use crate::{Secrets, system::Keyring};
 use incular_platform::device::DeviceError;
