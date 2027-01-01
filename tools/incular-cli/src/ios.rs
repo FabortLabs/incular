@@ -3,13 +3,14 @@
 //! the booted simulator.
 
 use crate::{
-    Attach,
+    Attach, assets,
     config::AppConfig,
     permissions::{Location, Precision},
     plist, process,
     project::{Profile, Project},
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::AssetManifestFormat;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -49,6 +50,7 @@ pub fn build(
     destination: Destination,
 ) -> Result<PathBuf> {
     let config = &project.config;
+    let files = assets::collect(project)?;
     let mut features = features.unwrap_or(&config.mobile_features).to_vec();
     features.extend(project.permission_features());
     let triple = destination.triple();
@@ -77,6 +79,7 @@ pub fn build(
         &app.join("Info.plist"),
         info_plist(config, name, destination),
     )?;
+    assets::package(&files, &app, &[AssetManifestFormat::Binary])?;
     let mut sign = Command::new("codesign");
     sign.args(["--force", "--sign", "-"]);
     // Entitlements count only with a provisioning profile, which an ad hoc

@@ -7,7 +7,8 @@
 //! compiles the source when the pipeline is created. This module assigns
 //! the same slots for Incular's layouts (`src/bind_layouts.rs`), writes the
 //! MSL with the same naga version and options, and compiles it with Xcode's
-//! `metal` and `metallib` for MSL 2.3 (macOS 11, iOS 14). The renderer
+//! `metal` and `metallib` for MSL 2.3 and the systems that brought it
+//! (macOS 11, iOS 14), whatever system the SDK is for. The renderer
 //! passes the libraries through to wgpu. `incular_wgpu::metal_shaders` (a
 //! test, on Apple hosts) checks the MSL against what wgpu itself generates.
 //!
@@ -18,7 +19,8 @@
 //! buffer layouts.
 //!
 //! The MSL is always written; compiling needs a macOS build host with Xcode
-//! (`xcrun`). Elsewhere the table is empty and Metal compiles at runtime.
+//! (`xcrun`), and since Xcode 26 its separately downloaded Metal toolchain.
+//! Elsewhere the table is empty and Metal compiles at runtime.
 
 use crate::bind_layouts::{BindingKind, Layout};
 use crate::precompile::{self, Table};
@@ -35,9 +37,10 @@ pub const LANGUAGE_VERSION: (u8, u8) = (2, 3);
 /// shaders.
 pub struct Precompiler {
     table: Table,
-    /// The `xcrun` SDK and `metal -std` for the target, when it is an Apple
-    /// platform and the build host has Xcode.
-    sdk: Option<(&'static str, &'static str)>,
+    /// The `xcrun` SDK for the target and the `metal` flags that name the
+    /// language and the oldest system, when it is an Apple platform and the
+    /// build host has Xcode's Metal compiler.
+    sdk: Option<(&'static str, [String; 2])>,
 }
 
 impl Precompiler {
@@ -45,26 +48,38 @@ impl Precompiler {
         let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
         let simulator = env::var("CARGO_CFG_TARGET_ABI").as_deref() == Ok("sim")
             || (os == "ios" && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64"));
-        let (major, minor) = LANGUAGE_VERSION;
+        // Without the oldest system `metal` compiles for the SDK's own, and
+        // older ones refuse the library. `precompiled_shaders.rs` checks for
+        // these versions at runtime.
         let sdk = match os.as_str() {
-            "macos" => Some(("macosx", "macos")),
-            "ios" if simulator => Some(("iphonesimulator", "ios")),
-            "ios" => Some(("iphoneos", "ios")),
+            "macos" => Some(("macosx", "macos", "-mmacos-version-min=11.0")),
+            "ios" if simulator => Some((
+                "iphonesimulator",
+                "ios",
+                "-miphonesimulator-version-min=14.0",
+            )),
+            "ios" => Some(("iphoneos", "ios", "-mios-version-min=14.0")),
             _ => None,
         };
-        let has_xcode = cfg!(target_os = "macos")
-            && Command::new("xcrun")
-                .args(["--find", "metal"])
-                .output()
-                .is_ok_and(|output| output.status.success());
-        if sdk.is_some() && !has_xcode {
+        // Runs it: without the Metal toolchain Xcode 26 still has a `metal`
+        // for `xcrun --find`, which only prints how to get the toolchain.
+        let compiles = |sdk: &str| {
+            cfg!(target_os = "macos")
+                && Command::new("xcrun")
+                    .args(["-sdk", sdk, "metal", "--version"])
+                    .output()
+                    .is_ok_and(|output| output.status.success())
+        };
+        let (major, minor) = LANGUAGE_VERSION;
+        let sdk = sdk.and_then(|(sdk, platform, oldest)| {
+            if compiles(sdk) {
+                let std = format!("-std={platform}-metal{major}.{minor}");
+                return Some((sdk, [std, oldest.to_owned()]));
+            }
             println!(
-                "cargo::warning=no Xcode Metal compiler found: Metal will compile shaders at runtime"
+                "cargo::warning=no Xcode Metal compiler found (Xcode 26 gets it with `xcodebuild -downloadComponent MetalToolchain`): Metal will compile shaders at runtime"
             );
-        }
-        let sdk = sdk.filter(|_| has_xcode).map(|(sdk, platform)| {
-            let std: &'static str = format!("-std={platform}-metal{major}.{minor}").leak();
-            (sdk, std)
+            None
         });
         Self {
             table: Table::default(),
@@ -111,13 +126,15 @@ impl Precompiler {
                 let metal = output.join(format!("{stem}.metal"));
                 fs::write(&metal, &source).expect("write MSL");
                 self.table.stage(stem, source, &msl_entry, suffix, || {
-                    let Some((sdk, std)) = self.sdk else {
+                    let Some((sdk, ref flags)) = self.sdk else {
                         return Vec::new();
                     };
                     let air = metal.with_extension("air");
                     let mut compile = Command::new("xcrun");
                     compile
-                        .args(["-sdk", sdk, "metal", std, "-fpreserve-invariance", "-c"])
+                        .args(["-sdk", sdk, "metal", "-fpreserve-invariance"])
+                        .args(flags)
+                        .arg("-c")
                         .arg(&metal)
                         .arg("-o")
                         .arg(&air);

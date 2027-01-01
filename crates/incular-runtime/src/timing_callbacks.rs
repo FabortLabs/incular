@@ -188,10 +188,17 @@ impl FrameTimingCallbacks {
                 .unwrap_or("frame timing callback panicked")
                 .to_owned(),
         };
+        let reported = incular_core::ApplicationErrorHook::dispatch(
+            &incular_core::FlutterErrorDetails::new(failure.message.clone())
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while invoking a frame timing observer",
+                )),
+        );
         let handler = self.0.borrow().on_error.clone();
         if let Some(handler) = handler {
             handler(&failure);
-        } else {
+        } else if !reported {
             tracing::error!(target: "incular::frame", error = %failure, "frame timing observer");
         }
     }

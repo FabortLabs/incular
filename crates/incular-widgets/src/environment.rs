@@ -657,7 +657,8 @@ impl Localizations {
             .expect("Localizations::locale_of requires a Localizations ancestor")
     }
 
-    pub(crate) fn with_shared_catalog(
+    #[doc(hidden)]
+    pub fn with_shared_catalog(
         locale: Locale,
         catalog: Rc<dyn LocalizationCatalog>,
         child: Widget,
@@ -720,9 +721,16 @@ impl From<Localizations> for Widget {
         let direction = value.text_direction();
         let locale = value.locale.clone();
         let application_level = value.application_level;
-        let scope = Widget::environment_scope(
+        let child = Directionality::new(direction, value.child).into();
+        // Whoever follows only the language finds it as below an application
+        // shell without a catalog.
+        let child = Widget::compared_environment_scope(Rc::new(value.locale.clone()), child);
+        let scope = Widget::environment_scope_with_notification(
             (value.locale, value.catalog),
-            Directionality::new(direction, value.child).into(),
+            child,
+            |(locale, catalog), (old_locale, old_catalog)| {
+                locale != old_locale || !Rc::ptr_eq(catalog, old_catalog)
+            },
         );
         if application_level {
             Builder::new(move |context| {

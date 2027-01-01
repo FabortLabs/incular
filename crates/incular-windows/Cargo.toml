@@ -35,13 +35,14 @@ minidump-writer = { workspace = true }
 incular-config = { workspace = true }
 incular-core = { workspace = true }
 winit = { workspace = true }
-windows-sys = { workspace = true, features = ["Win32_Graphics_Dwm", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Power", "Win32_System_Registry", "Win32_UI_Shell"] }
-windows = { workspace = true, features = ["Data_Xml_Dom", "Foundation_Collections", "Networking_Connectivity", "Security_Authorization_AppCapabilityAccess", "UI_Notifications", "Win32_UI_Notifications"] }
+windows-sys = { workspace = true, features = ["Win32_Graphics_Dwm", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Diagnostics_Debug", "Win32_System_Power", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
+windows = { workspace = true, features = ["ApplicationModel_DataTransfer", "Data_Xml_Dom", "Foundation_Collections", "Networking_Connectivity", "Security_Authorization_AppCapabilityAccess", "Storage_Streams", "UI_Notifications", "Win32_UI_Notifications"] }
 incular-host = { workspace = true, optional = true }
 incular-wgpu = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 raw-window-handle = { workspace = true }
 sys-locale = { workspace = true }
+windows-collections = { workspace = true }
 windows-core = { workspace = true }
 
 [features]

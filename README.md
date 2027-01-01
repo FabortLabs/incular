@@ -115,7 +115,7 @@ hot-reload = ["incular/hot-reload"]
 
 `cargo incular hot-run` turns that feature on while it serves the app (by hand: `dx serve --hot-patch --linux --features hot-reload`). When `dx` is missing it says how to install it. `cargo incular run` never hot reloads: it runs the app the way `cargo run` does.
 
-Hot reload only patches debug builds started by `dx`; `cargo run` and release builds are unaffected. It works on desktop only. Root builders and everything they build pick up new code immediately. Changes to struct fields, closure captures, or `main` need a restart. The [hot reload guide](https://fabortlabs.github.io/incular/docs/api/platform/hot-reload/) has the details.
+Hot reload only patches debug builds started by `dx`; `cargo run` and release builds are unaffected. It works on desktop only; `cargo incular hot-run web` reloads the page instead. Root builders and everything they build pick up new code immediately. Changes to struct fields, closure captures, or `main` need a restart. The [hot reload guide](https://fabortlabs.github.io/incular/docs/api/platform/hot-reload/) has the details.
 
 ## Start your own app
 
@@ -200,7 +200,7 @@ cargo incular add icons/lucide/house     # only this icon goes in your app
 
 ## cargo incular
 
-`cargo incular` (the [`incular-cli`](tools/incular-cli/README.md) crate) creates, builds and runs Incular apps on desktop, Android and iOS. It drives Cargo, the Dioxus CLI, Gradle, the Android SDK and Xcode for you.
+`cargo incular` (the [`incular-cli`](tools/incular-cli/README.md) crate) creates, builds and runs Incular apps on desktop, Android, iOS and the web. It drives Cargo, the Dioxus CLI, Gradle, the Android SDK and Xcode for you.
 
 ```sh
 cargo install --git https://github.com/FabortLabs/incular incular-cli
@@ -214,19 +214,22 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular hot-run` | Runs on this computer with hot reload, served by `dx` |
 | `cargo incular run android` | Builds for the connected phone or emulator's ABI, installs, launches and shows the app's log |
 | `cargo incular run ios` | Builds, installs and launches on the booted simulator (macOS) |
+| `cargo incular run web` | Serves the app on this computer, opens the browser and shows the page's log; `hot-run web` also reloads it on every save |
 | `cargo incular build android` | Builds an APK with every ABI in `Incular.toml` |
 | `cargo incular build ios` | Builds a simulator app; `--device` builds for an iPhone |
+| `cargo incular build web --dist` | Writes a site for any static web server |
 | `cargo incular package` | Makes an installer for this system: MSIX, DMG, AppImage or Flatpak; see [Installers](docs/content/docs/api/platform/packaging.mdx) |
-| `cargo incular devices` | Lists connected Android devices and booted iOS simulators |
+| `cargo incular devices` | Lists connected Android devices, booted iOS simulators and the browser |
+| `cargo incular release` | Makes the key and the signed feed with which installed apps [update themselves](docs/content/docs/api/platform/updates.mdx) |
 | `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
 | `cargo incular search` | Lists the components in [Incular UI](#components-and-icons); `view <name>` prints one |
 | `cargo incular icons house` | Finds icons in Incular UI; without words, lists the icon libraries |
 | `cargo incular add button dialog` | Copies components into `src/ui`, where the code is yours to change |
 | `cargo incular update` | Updates the components you have not changed; `diff` shows how yours differ |
-| `cargo incular clean` | Removes the app's generated Android and iOS projects; `--all` removes every app's |
+| `cargo incular clean` | Removes the app's generated Android, iOS and web builds; `--all` removes every app's |
 | `cargo incular doctor` | Checks the tools each platform needs and says how to install the missing ones |
 
-`run` and `build` take `--release` (or `-r`), `--dist` (uses the workspace’s size-focused `[profile.dist]`, which apps from `cargo incular new` and `init` have, instead of `--release`), `--features a,b`, `--bin` or `--example`, `--app <dir>` or `-p <package>` to pick the app, and `--locked`, `--offline` or `--frozen`, which go to every Cargo command. `run android` takes `--device <serial>` when several are connected, and `run android` or `run ios` take `--screenshot shot.png` to save a screenshot and the log, then stop. Every example in this repository is such an app: `cargo incular run android -p incular-counter-example`.
+`run` and `build` take `--release` (or `-r`), `--dist` (uses the workspace’s size-focused `[profile.dist]`, which apps from `cargo incular new` and `init` have, instead of `--release`), `--features a,b`, `--bin` or `--example`, `--app <dir>` or `-p <package>` to pick the app, and `--locked`, `--offline` or `--frozen`, which go to every Cargo command. `run android` takes `--device <serial>` when several are connected, and `run android`, `run ios` or `run web` take `--screenshot shot.png` to save a screenshot and the log, then stop. Every example in this repository is such an app: `cargo incular run android -p incular-counter-example`.
 
 ### Incular.toml
 
@@ -258,7 +261,7 @@ domains = ["example.com"]      # so do its https addresses, on Android and iOS
 tasks = true                   # scheduled tasks run after the app has closed, on Android and iOS
 ```
 
-`[permissions]`, `[links]` and `[background]` write the Android manifest, `Info.plist` and desktop entry for you; see [Permissions and Links](docs/content/docs/api/platform/declarations.mdx). `[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
+`[permissions]`, `[links]` and `[background]` write the Android manifest, `Info.plist` and desktop entry for you; see [Permissions and Links](docs/content/docs/api/platform/declarations.mdx). `[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`) and web builds (`web-features`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
 
 ### Android and iOS setup
 
@@ -271,6 +274,7 @@ Run `cargo incular doctor` to see what is missing. In short:
 
 - **Reactive interfaces:** `Signal`, `Store`, `Preferences`, `Query`, `Memo`, `Effect`, and `Action` for local, shared, saved and server state, derived values, side effects, and asynchronous operations.
 - **Typed forms:** `#[derive(TypedForm)]` for typed values and errors, checks that wait on a server, unsaved changes, and focus on the first error.
+- **Translations:** `translations!` turns one file of texts per language into typed methods. Missing texts, wrong arguments and missing plural cases do not compile.
 - **Rich desktop UI:** flexible layout, text and text editing, images, scrolling lists, forms, and custom canvas painting.
 - **Interactive experiences:** pointer gestures, keyboard input, focus management, transitions, and animation.
 - **Accessible applications:** platform-neutral semantics projected into native accessibility systems.
@@ -282,7 +286,7 @@ Run `cargo incular doctor` to see what is missing. In short:
 
 Desktop is the main target. The other hosts run the same widgets and are experimental:
 
-- **Browser:** build with `--no-default-features --features web,controls,material` for `wasm32-unknown-unknown` and generate bindings with `wasm-bindgen`. See the [web guide](https://fabortlabs.github.io/incular/docs/api/platform/web/).
+- **Browser:** [`cargo incular run web`](#cargo-incular) builds an app for WebAssembly and opens it; `build web` writes the site to host. See the [web guide](https://fabortlabs.github.io/incular/docs/api/platform/web/).
 - **Android and iOS:** [`cargo incular run android` or `run ios`](#cargo-incular) builds an app from its `Incular.toml`, installs it on a device, emulator or simulator, and shows its log. Device signing and store packaging are not supported yet.
 
 ## Feature flags

@@ -27,13 +27,19 @@ or of the AppKit class its type names. One transparent layer per window holds
 them above the Metal layer and clips each to its slot. AppKit gives them the
 mouse and the keyboard.
 
+Text from the emoji viewer and from dictation arrives without a key press, and
+Winit's view drops it unless an input method composes. `text_input` wraps the
+view's `keyDown:` and `insertText:replacementRange:` and delivers that text as
+an input method's commit.
+
 The `media` feature plays videos and sounds with `AVPlayer`.
 
 The `permission-*` features answer `incular::permissions` with the code shared
 with iOS. macOS shows prompts only to an app bundle whose `Info.plist` has the
 text; settings open at the page of the permission.
 
-`links::open` goes through `NSWorkspace`.
+`links::open` goes through `NSWorkspace`. `incular::share` opens the share menu at
+the pointer.
 
 `incular::network` shares its code with iOS (`incular_host::install_network`).
 

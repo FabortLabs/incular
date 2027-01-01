@@ -35,7 +35,9 @@ sends the same events to several listeners.
 
 Shells install where work runs: `install_ui_thread` for `on_ui_thread`, and
 `Application::install_background_work` for `spawn` and `spawn_blocking`. This
-crate has no executor of its own.
+crate has no executor of its own. Desktop shells also install what
+`request_quit` does (`install_quit`), and call `run_at_quit` on their way out for
+what `at_quit` got.
 
 `permissions` is the first such API: `permissions::install_host` is for shells
 and `permissions::fake` for tests.
@@ -51,6 +53,12 @@ what opens them (`links::install_host`). Incoming ones arrive through
 `Application::handle_application_activation`, which passes them to
 `links::deliver` and to the outermost mounted router; a host never does so
 itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
+
+`screen` keeps the screen on while an app holds a `KeepOn`. It counts them, so a
+host only turns its one setting on and off. `haptics` plays one effect.
+
+`share` opens the share sheet. It checks what the app passes, and
+`Content::paths_in` gives a native host files that other apps can read.
 
 `network` tells how the device is connected. Shells install what starts to watch the
 system (`network::install_host`) and call `network::report` for each change, also

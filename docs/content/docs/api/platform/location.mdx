@@ -1,0 +1,161 @@
+---
+title: Location
+description: Where the device is, once or as it moves, and how exact that is, on every platform.
+icon: MapPin
+---
+
+`incular::location` tells where the device is. Turn on the `location` feature of
+`incular`, and declare the permission in `Incular.toml`:
+
+```toml
+[permissions]
+location = "Shows shops near you."
+```
+
+| Call | Answer |
+| --- | --- |
+| `current()` | One position |
+| `positions()` | Positions as the device moves, until you drop the stream |
+| `current_with(options)`, `positions_with(options)` | The same with `LocationOptions` |
+| `capabilities()` | Whether the platform can tell a position |
+
+Both ask the user first if they never answered, so there is no need to request the
+permission yourself. They work while the app is in use, not in the background.
+
+```rust
+use incular::location;
+use incular::prelude::*;
+use incular::reactive::{Action, ActionState};
+
+fn main() {
+    let find = Action::new(|()| location::current());
+    let app = Application::new(move |_context| {
+        let text = match find.state() {
+            ActionState::Idle => "Where am I?".to_owned(),
+            ActionState::Loading => "Looking for you".to_owned(),
+            ActionState::Ready(position) if position.is_approximate => {
+                format!("Somewhere within {:.0} km", position.accuracy / 1_000.0)
+            }
+            ActionState::Ready(position) => {
+                format!("{:.5}, {:.5}", position.latitude, position.longitude)
+            }
+            ActionState::Error(error) => format!("{error:?}"),
+        };
+        let start = find.clone();
+        Directionality::new(
+            TextDirection::Ltr,
+            // Fails only when the window is closing.
+            GestureDetector::new(Text::new(text)).on_tap(move || _ = start.dispatch(())),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+## The position
+
+| Field | Meaning |
+| --- | --- |
+| `latitude`, `longitude` | Degrees north and east |
+| `accuracy` | The radius in meters of the circle the device is probably in |
+| `is_approximate` | Only the part of town is known |
+| `altitude`, `altitude_accuracy` | Meters, where the device knows them |
+| `heading` | Where it moves, in degrees clockwise from north. `None` while it stands still |
+| `speed` | Meters a second |
+| `time` | When it was measured |
+
+`distance_to` gives the meters between two positions.
+
+### Approximate positions
+
+Android and iOS let the user allow only the approximate location. A computer without
+satellites may not know better either. In both cases `is_approximate` is set: say so
+to the user, show the circle and not a pin, and don't measure a way with it. To
+find out whether the user can change it, ask for the
+[permission's status](/docs/api/platform/permissions), which is `Limited` then. Windows
+and browsers don't tell which one it is.
+
+If the part of town is enough for you, as for the weather, ask for no more. It answers
+sooner and saves battery:
+
+```rust
+use incular::device::DeviceError;
+use incular::location::{self, LocationOptions};
+
+pub async fn city() -> Result<(f64, f64), DeviceError> {
+    let position = location::current_with(LocationOptions::new().approximate()).await?;
+    Ok((position.latitude, position.longitude))
+}
+```
+
+## Following the device
+
+```rust
+use incular::device::DeviceError;
+use incular::location::{self, LocationOptions};
+
+pub async fn walk() -> Result<f64, DeviceError> {
+    let mut positions = location::positions_with(LocationOptions::new().every_meters(10.0));
+    let (mut last, mut meters) = (None, 0.0);
+    while let Some(position) = positions.try_next().await? {
+        if let Some(last) = last.replace(position) {
+            meters += position.distance_to(&last);
+        }
+        if meters > 1_000.0 {
+            break;
+        }
+    }
+    // Dropping the stream stops the search, and the battery use with it.
+    Ok(meters)
+}
+```
+
+Run it in an [`Action`](/docs/api/state/action): `cancel` stops it. The stream holds 32
+positions, and drops the oldest when the app reads too slowly.
+
+## When there is no position
+
+| `DeviceError` | Meaning |
+| --- | --- |
+| `PermissionDenied` | The user said no |
+| `NotDeclared` | `Incular.toml` lacks the permission |
+| `Unavailable` | The location is turned off for the whole device, or nothing can tell it |
+| `Unsupported` | A page that came neither over HTTPS nor from localhost |
+
+Finding satellites can take a minute, and indoors it may never work. Drop `current()` to
+give up.
+
+## What each system does
+
+- **Android** uses the system's own services and needs no Google Play. From Android 12 on
+  that is its fused provider; before, satellites and the network.
+- **iOS and macOS** use Core Location.
+- **Windows** uses its location service.
+- **Linux** asks the desktop portal, which gets the position from GeoClue. Without
+  either the answer is `Unavailable`.
+- **Browsers** ask in their own prompt. Some hold it back until the user clicks.
+
+## Testing
+
+```rust
+use incular::location::{self, LocationOptions, Position};
+
+pub async fn is_near_paris() -> bool {
+    let paris = Position::new(48.858, 2.294, 5.0);
+    location::current_with(LocationOptions::new().approximate())
+        .await
+        .is_ok_and(|position| position.distance_to(&paris) < 30_000.0)
+}
+
+#[tokio::test]
+async fn versailles_is_near_paris() {
+    let _versailles = location::fake(|request| {
+        request.positions.send(Position::new(48.805, 2.120, 20.0));
+    });
+    assert!(is_near_paris().await);
+}
+```
+
+A fake answers in place of the user too, so the test needs no permission.

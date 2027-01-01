@@ -122,6 +122,10 @@ mod permissions;
 mod platform;
 #[path = "platform_view.rs"]
 mod platform_view;
+#[path = "screen_and_haptics.rs"]
+mod screen_and_haptics;
+#[path = "share.rs"]
+mod share;
 #[path = "spell_check.rs"]
 mod spell_check;
 #[path = "system_environment.rs"]

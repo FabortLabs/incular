@@ -142,6 +142,14 @@ impl super::layout::SingleInnerSliver for SemanticsRenderSliver {
 }
 
 impl RenderSliver for SemanticsRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        self.inner.borrow().visit_item_slivers(place, visit);
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         self.inner.borrow().packed_grids(out);
     }
