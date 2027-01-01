@@ -140,9 +140,9 @@ impl<T: Clone + PartialEq + 'static, E: Clone + PartialEq + Send + 'static> Fiel
     pub fn new(value: T, form: &FormLink<E>) -> Self {
         Self(Rc::new(FieldInner {
             form: form.clone(),
-            initial: Signal::new(value.clone()),
-            value: Signal::new(value),
-            status: Signal::new(FieldStatus::new(None)),
+            initial: Signal::new_framework(value.clone()),
+            value: Signal::new_framework(value),
+            status: Signal::new_framework(FieldStatus::new(None)),
             checks: RefCell::default(),
             async_check: RefCell::default(),
             task: RefCell::default(),

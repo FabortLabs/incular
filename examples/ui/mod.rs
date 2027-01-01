@@ -53,17 +53,17 @@ pub struct Ui {
 impl Ui {
     /// Reads the brightness and the window width; the calling builder runs
     /// again when either changes.
-    pub fn new(cx: &BuildContext) -> Self {
+    pub fn new(cx: &AppContext) -> Self {
         Self::with_brightness(cx, brightness(cx))
     }
 
     /// The look for a brightness the example chooses itself.
-    pub fn with_brightness(cx: &BuildContext, brightness: Brightness) -> Self {
+    pub fn with_brightness(cx: &AppContext, brightness: Brightness) -> Self {
         Self::with_theme(cx, theme(brightness))
     }
 
     /// The look for another theme, such as [`material`].
-    pub fn with_theme(cx: &BuildContext, theme: Rc<ThemeData>) -> Self {
+    pub fn with_theme(cx: &AppContext, theme: Rc<ThemeData>) -> Self {
         Self::of(theme, cx.viewport().width < COMPACT_WIDTH)
     }
 

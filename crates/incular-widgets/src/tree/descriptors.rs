@@ -319,15 +319,29 @@ impl Image {
         Self::provider(crate::FileImage::new(path))
     }
 
-    /// Loads a URL using the native application's shared HTTP transport and cache.
-    /// The request can specify extra headers or an intrinsic image scale.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Downloads the picture at a web address, on every platform, and keeps
+    /// it in memory and on disk for the next time:
+    ///
+    /// ```no_run
+    /// # use incular_widgets::{Image, ProviderImage, SizedBox};
+    /// # fn avatar(url: &str) -> ProviderImage {
+    /// Image::network(url)
+    ///     .width(48.0)
+    ///     .height(48.0)
+    ///     .placeholder(SizedBox::new())
+    ///     .error_builder(|_, _| SizedBox::new())
+    /// # }
+    /// ```
+    ///
+    /// Pass a [`NetworkImageRequest`](crate::NetworkImageRequest) for extra
+    /// headers or another pixel scale. The limits on size, memory and disk
+    /// are in [`NetworkImageOptions`](crate::NetworkImageOptions). For an
+    /// HTTP client of your own, show
+    /// `Image::provider(loader.image(request))` or make its loader
+    /// [shared](crate::NetworkImageLoader::make_shared).
     #[must_use]
-    pub fn network(
-        loader: &crate::NetworkImageLoader,
-        request: crate::NetworkImageRequest,
-    ) -> crate::ProviderImage {
-        Self::provider(loader.image(request))
+    pub fn network(request: impl Into<crate::NetworkImageRequest>) -> crate::ProviderImage {
+        Self::provider(crate::NetworkImage::new(request))
     }
 
     /// Decodes encoded image bytes through a memory image provider.
@@ -1004,6 +1018,27 @@ impl Text {
         *style = std::mem::take(style).color(color);
         self
     }
+    /// Sets the font size, which then wins over the nearest
+    /// [`DefaultTextStyle`](crate::DefaultTextStyle)'s.
+    #[must_use]
+    pub fn font_size(mut self, size: f32) -> Self {
+        let style = Arc::make_mut(&mut self.style);
+        *style = std::mem::take(style).font_size(size);
+        self
+    }
+    /// Sets the font weight, which then wins over the nearest
+    /// [`DefaultTextStyle`](crate::DefaultTextStyle)'s.
+    #[must_use]
+    pub fn font_weight(mut self, weight: incular_text::FontWeight) -> Self {
+        let style = Arc::make_mut(&mut self.style);
+        *style = std::mem::take(style).font_weight(weight);
+        self
+    }
+    /// `font_weight(FontWeight::BOLD)`.
+    #[must_use]
+    pub fn bold(self) -> Self {
+        self.font_weight(incular_text::FontWeight::BOLD)
+    }
     /// Sets the highlight for a selected range in this paragraph. When
     /// omitted, the nearest DefaultSelectionStyle supplies the color.
     #[must_use]
@@ -1038,8 +1073,8 @@ impl Text {
     /// [`DefaultTextStyle`](crate::DefaultTextStyle) cap, else no cap
     /// (Flutter's null `maxLines`).
     #[must_use]
-    pub fn max_lines(mut self, max_lines: Option<usize>) -> Self {
-        self.max_lines = max_lines.map(Some);
+    pub fn max_lines(mut self, max_lines: impl Into<Option<usize>>) -> Self {
+        self.max_lines = max_lines.into().map(Some);
         self
     }
     /// Sets the overflow policy. Without it the nearest
@@ -2287,8 +2322,8 @@ impl EditableText {
     }
 
     #[must_use]
-    pub fn max_lines(mut self, lines: Option<usize>) -> Self {
-        self.max_lines = lines.map(|value| value.max(1));
+    pub fn max_lines(mut self, lines: impl Into<Option<usize>>) -> Self {
+        self.max_lines = lines.into().map(|value| value.max(1));
         self.multiline = !matches!(self.max_lines, Some(1));
         self
     }
