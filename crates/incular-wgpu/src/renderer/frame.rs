@@ -796,7 +796,13 @@ impl WgpuRenderer {
         scale_factor: f64,
         budget: PrefetchBudget<'_>,
     ) -> Result<FrameOutcome, RendererError> {
+        #[cfg(not(incular_d3d11))]
+        if self.scroll_reuse.enabled {
+            self.scroll_reuse.begin();
+        }
         if self.shared.inner.gpu.is_lost() {
+            #[cfg(not(incular_d3d11))]
+            self.scroll_reuse.invalidate();
             // Recording on it would only collect validation errors.
             return Err(RendererError::DeviceLost);
         }
@@ -825,7 +831,18 @@ impl WgpuRenderer {
         ) && self.shared.inner.gpu.is_lost()
         {
             // Whatever went wrong, only a new device helps.
+            #[cfg(not(incular_d3d11))]
+            self.scroll_reuse.invalidate();
             return Err(RendererError::DeviceLost);
+        }
+        #[cfg(not(incular_d3d11))]
+        if self.scroll_reuse.enabled {
+            match &result {
+                Ok(outcome) => self.scroll_reuse.finish(outcome),
+                Err(_) => {
+                    self.scroll_reuse.invalidate();
+                }
+            }
         }
         let outcome = result?;
         match &outcome {
@@ -939,7 +956,11 @@ impl WgpuRenderer {
         // The scene only moved or faded slots since the last lowering: draw
         // its batches again with a new slot table.
         let reuse = same_lowering && self.slots.prepare(slots, scale, prepare_started);
-        let batches = if reuse {
+        #[allow(
+            unused_mut,
+            reason = "only the wgpu scroll experiment temporarily changes batch clips"
+        )]
+        let mut batches = if reuse {
             self.counters.slot_table_frames += 1;
             std::mem::take(&mut self.slots.batches)
         } else {
@@ -1166,6 +1187,44 @@ impl WgpuRenderer {
             (draws + present_draw, text)
         } else {
             let mut encoder = self.command_encoder();
+            #[cfg(not(incular_d3d11))]
+            let result = if self.scroll_reuse.enabled
+                && slots.is_some()
+                && retained.is_none()
+                && scene_stencil.is_none()
+                && presentation_target.is_none()
+                && !reconfigure_after_present
+                && target_origin == self.scene_origin
+            {
+                self.encode_scroll_frame(
+                    &mut encoder,
+                    frame.texture(),
+                    &scene_view,
+                    &mut batches,
+                    list,
+                    lowered,
+                    reuse,
+                    scale,
+                    target_width,
+                    target_height,
+                    frame_bases,
+                )?
+            } else {
+                self.encode_batches(
+                    &mut encoder,
+                    &scene_view,
+                    scene_stencil.as_ref(),
+                    frame_batches,
+                    target_width,
+                    target_height,
+                    scale,
+                    self.scene_background_clear(),
+                    None,
+                    false,
+                    frame_bases,
+                )?
+            };
+            #[cfg(incular_d3d11)]
             let result = self.encode_batches(
                 &mut encoder,
                 &scene_view,
@@ -1219,6 +1278,8 @@ impl WgpuRenderer {
         }
         let present_us = us_since(present_started);
         if reconfigure_after_present {
+            #[cfg(not(incular_d3d11))]
+            self.scroll_reuse.invalidate();
             if let Some(native) = &self.window_gpu.native {
                 configure_surface(&native.surface, &self.device, &self.config);
             }
@@ -1311,6 +1372,7 @@ impl WgpuRenderer {
             rounded_rect_instances: rounded as u32 + stencil_masks as u32,
             path_draws: path_draws_this_frame as u32,
             render_passes: 1
+                + (after.scroll_extra_passes - before.scroll_extra_passes) as u32
                 + (after.clip_stack_extra_passes - before.clip_stack_extra_passes) as u32
                 + (after.offscreen_render_passes - before.offscreen_render_passes) as u32
                 + (after.surface_present_conversion_passes
