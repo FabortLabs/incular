@@ -513,3 +513,40 @@ fn caret_stops_of_long_documents_match_in_any_access_order() {
         assert!(document.line_caret_positions(count).is_empty());
     }
 }
+
+/// An edited document takes the widest line of unchanged blocks from the
+/// version before it, also when the edit removes the widest of all.
+#[test]
+fn the_widest_line_follows_edits() {
+    use incular_text::{BoxHeightStyle, BoxWidthStyle, TextRange};
+
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let editor = TextEditingController::with_text(document(600));
+    let wide = "the widest line of them all, by a long way\n";
+    let middle = editor.text().len() / 2;
+    let start = editor.text()[middle..].find('\n').unwrap() + middle + 1;
+    let edits = [
+        (0, 0, ""),
+        (start, 0, wide),
+        (start, wide.len(), ""),
+        (0, 0, wide),
+        (0, 5, ""),
+    ];
+    for (start, removed, insert) in edits {
+        editor
+            .replace_range_as_user_edit(TextRange::new(start, start + removed), insert)
+            .unwrap();
+        let edited = engine.layout_editor(&editor, &style, options(None));
+        let fresh = TextEngine::new().layout_paragraphs(&editor.text(), &style, options(None));
+        let end = editor.text().len();
+        let boxes = |doc: &incular_text::TextDocumentLayout| {
+            doc.boxes_for_selection(
+                TextRange::new(end - 20, end),
+                BoxHeightStyle::Tight,
+                BoxWidthStyle::Max,
+            )
+        };
+        assert_eq!(boxes(&edited), boxes(&fresh));
+    }
+}

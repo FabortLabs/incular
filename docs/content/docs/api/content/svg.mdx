@@ -1,0 +1,111 @@
+---
+title: Svg
+description: SVG pictures that stay sharp at any size, in their own colors or the app's.
+icon: Shapes
+---
+
+`Svg` shows an SVG file. It is drawn as shapes, like everything else in
+Incular, so it is sharp at any size and looks the same on Android, iOS,
+Windows, Linux, macOS and the web. Nothing is turned into pixels first, and no
+extra package is needed.
+
+```rust
+use incular::prelude::*;
+
+// In an app: `const PLUS: &str = include_str!("plus.svg");`
+const PLUS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <path d="M5 12h14M12 5v14"/>
+</svg>"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = Application::new(|_cx| {
+        let icons = Row::new([
+            Svg::text(PLUS),
+            Svg::text(PLUS).size(48.0).label("Add"),
+        ]);
+        Center::new(IconTheme::new(icons).color(Color::rgba(51, 102, 204, 255))).into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+| Constructor | Source |
+| --- | --- |
+| `Svg::text(text)` | The text of a file, usually `include_str!("logo.svg")` |
+| `Svg::asset(name)` | A file from the nearest `DefaultAssetBundle` |
+| `Svg::new(picture)` | An `SvgPicture` read before |
+
+Widgets with the same text share one picture, so `Svg::text` in a build
+function doesn't read the file again while it is on screen. It compares the
+text on each build, though: for a large drawing, call `SvgPicture::parse` once
+and give the picture to `Svg::new`.
+
+## Size
+
+A picture takes the size its file asks for, less where there isn't room, and
+keeps its proportions. Set `width` or `height` and the other follows. Set both,
+or `size` for a square, and `fit` (`Contain` unless set) and `alignment` place
+the picture in that box. `f32::INFINITY` fills the room there is on that side.
+
+## Color
+
+| Method | Effect |
+| --- | --- |
+| none | `currentColor` in the file is the color of the nearest [`IconTheme`](/docs/api/content/icon) |
+| `current_color(color)` | `currentColor` is this color |
+| `color(color)` | The whole picture in this one color; parts stay as opaque as they are |
+
+`match_text_direction(true)` mirrors arrows and the like in right-to-left text.
+
+## Loading, errors and labels
+
+- `placeholder(widget)` shows while an asset loads.
+- `on_error(|context, error| ..)` shows what takes the place of a file that is
+  missing or broken. The `SvgLoadError` says what is wrong and on which line.
+  Without it, debug builds show the error and release builds an empty box.
+- `label(text)` describes the picture to screen readers. The file's `<title>`
+  does so by itself, and a picture with neither is decoration.
+
+## What is drawn
+
+Shapes, paths, strokes with dashes, `use` and `symbol`, gradients, `clip-path`,
+`mask`, `opacity`, `mix-blend-mode`, transforms, `style` attributes and simple
+`<style>` sheets.
+
+Text, embedded images, patterns, filters, markers, animation and
+`foreignObject` are left out. Turn text into outlines when you export a file.
+Debug builds log which of them a file uses and on which line, along with values
+that aren't read, such as a size in a `style`, and references to nothing.
+`SvgPicture::skipped` lists the same, for a test of the files you ship.
+
+Files need no trust: nothing outside the file is loaded, scripts are ignored,
+and a file has one budget for all the time and memory it asks for, enough for
+about 15,000 detailed shapes. A picture that asks for more is drawn up to there.
+
+## Drawing it yourself
+
+`SvgPicture::draw` gives the commands for a [`Canvas`](/docs/api/painting/canvas):
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let picture = SvgPicture::parse(
+        r#"<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="tomato"/></svg>"#,
+    )?;
+    let mut canvas = Canvas::default();
+    canvas.draw_picture(&picture.draw(8.0, SvgColors::default()));
+    let dot = canvas.finish();
+    let app = Application::new(move |_cx| {
+        Center::new(CustomPaint::new(Size::new(80.0, 80.0), dot.clone())).into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+For a single outline, [`Path::from_svg`](/docs/api/painting/path) reads the data
+of a `<path>` element.
+
+Related: [`Icon`](/docs/api/content/icon), [`Image`](/docs/api/content/image).

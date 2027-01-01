@@ -20,6 +20,10 @@ runtime. API design must follow the ownership rules in
 - Optional configuration uses fluent builders.
 - Builders and generated builders must produce the same validated descriptor.
 - Use `From<T> for Widget` for composition where conversion is lossless and clear.
+- The common form is the short one. An application should not convert, clone or
+  wrap to say something ordinary: accept `impl Into<Widget>` in every slot, take a
+  signal by reference, and name an optional setter `maybe_*` when it takes an
+  `Option`. [benchmarks/tokens](../benchmarks/tokens/README.md) measures it.
 - Public configuration must not silently accept an option that has no effect.
   Implement it, reject it, or remove it.
 

@@ -108,7 +108,10 @@ fn settle_window(
                 RendererError::OutOfMemory => "renderer stopped: out of GPU memory".to_owned(),
                 error => format!("renderer error: {error}"),
             };
-            incular_core::console_error!("Incular {message}");
+            incular_core::FlutterError::report_unhandled(
+                "incular-desktop",
+                format!("Incular {message}"),
+            );
             #[cfg(feature = "devtools")]
             let _ = devtools.push_frame(incular_devtools_protocol::TargetEvent::Log {
                 level: "error".into(),

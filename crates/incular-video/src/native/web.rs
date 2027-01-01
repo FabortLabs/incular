@@ -67,6 +67,37 @@ impl VideoFrame {
         )
         .with_timestamp(time)
     }
+
+    /// The picture as a WebCodecs frame of its own, for browser APIs that take
+    /// one. It has the timestamp of this frame, but its crop and its rotation
+    /// are left to you, and you have to close it. `None` for a frame in CPU
+    /// memory.
+    ///
+    /// # Errors
+    ///
+    /// The browser does not give the picture out, for example that of a video
+    /// from another site.
+    pub fn to_browser_frame(&self) -> Result<Option<web_sys::VideoFrame>, DeviceError> {
+        let Picture::Native(native) = &*self.picture else {
+            return Ok(None);
+        };
+        let init = web_sys::VideoFrameInit::new();
+        init.set_timestamp_f64(self.timestamp().as_micros() as f64);
+        let copy = match native {
+            NativePicture::Element(element) => {
+                web_sys::VideoFrame::new_with_html_video_element_and_video_frame_init(
+                    element, &init,
+                )
+            }
+            NativePicture::Frame(frame) => {
+                web_sys::VideoFrame::new_with_video_frame_and_video_frame_init(&frame.0, &init)
+            }
+        };
+        copy.map(Some).map_err(|error| DeviceError::Platform {
+            code: 0,
+            message: format!("the browser does not give the frame out: {error:?}"),
+        })
+    }
 }
 
 /// Browsers refuse to draw it otherwise. It knows its size before that.

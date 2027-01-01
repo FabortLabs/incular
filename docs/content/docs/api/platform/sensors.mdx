@@ -1,0 +1,86 @@
+---
+title: Motion sensors
+description: Bounded foreground-only motion, heading, pressure and step data.
+---
+
+Enable `sensors` in the `incular` Cargo features. Subscribe from a user's
+action, not a widget builder that runs every frame:
+
+```rust
+use incular::sensors::{self, Sensor, SensorStream};
+
+fn start_motion() -> SensorStream {
+    sensors::subscribe(Sensor::Accelerometer)
+}
+
+async fn next_motion(readings: &mut SensorStream) {
+    if let Ok(Some(reading)) = readings.try_next().await {
+        // Update an application-owned signal with reading.value.
+        let _ = reading;
+    }
+}
+```
+
+Keep the subscription in your app's task or state, and drop it when no longer
+needed. One subscription per sensor kind (another returns `Busy`); share its values with other widgets.
+A slow reader receives the latest reading, and `lost()` counts overwritten
+ones. Nonfinite measurements and invalid pressures/headings are discarded.
+
+The stream pauses (native registration removed and pending sample discarded)
+while the application is hidden, suspended or detached, then starts a fresh
+epoch when visible. Old callbacks cannot enter a new epoch. The app retains
+permission consent; an OS revocation can still end the stream. There is no
+background collection. Accelerometer and heading values are device-relative,
+not reoriented when your UI rotates.
+
+## Permissions and availability
+
+```toml
+[permissions]
+motion = "Show motion and step measurements while this screen is open."
+```
+
+`cargo incular` writes the appropriate iOS motion usage description and Android
+activity recognition declaration. Android's step sensor requests its runtime
+permission on Android 10+. iOS asks when the protected CoreMotion service starts;
+magnetic heading uses CoreLocation's heading-only API, not location updates.
+On Safari/iPhone, call directly from a click/key event so the browser's motion
+or orientation permission prompt can open. A blocked prompt returns
+`NeedsUserGesture`, denial returns `PermissionDenied`, unavailable hardware
+returns `Unsupported` or a temporary `Unavailable`.
+
+| Sensor | Android | iOS | Windows | Web |
+| --- | --- | --- | --- | --- |
+| Accelerometer | SensorManager | CoreMotion | WinRT | devicemotion |
+| Gyroscope | SensorManager | CoreMotion | WinRT | devicemotion rotationRate |
+| Magnetometer | SensorManager | CoreMotion | WinRT | Unsupported |
+| Compass | rotation vector (magnetic north) | CLHeading | WinRT magnetic heading | absolute orientation / Safari magnetic heading |
+| Barometer | SensorManager | CMAltimeter | WinRT | Unsupported |
+| Steps | hardware step counter | CMPedometer | WinRT Pedometer | Unsupported |
+
+No measurements are invented for unsupported devices; Linux and macOS return
+Unsupported. The web returns `Unsupported` after five visible seconds without any valid
+readings, rather than emitting a zero substitute.
+
+## Units and axes
+
+Use device-native right-handed axes: +X toward the right, +Y toward the top,
++Z outward from the display. The native reference may be portrait or landscape
+depending on the hardware; UI rotation is not applied. Acceleration is proper
+acceleration including gravity, m/s² (+9.80665 along Z on a flat face-up device);
+Apple/Windows report negative g face-up, so Incular reverses sign and converts.
+Gyroscope is radians/s; web and Windows degree rates are converted.
+Magnetic field is microtesla, pressure hectopascals (iOS kPa converted).
+Heading is clockwise from the indicated north reference, degrees [0, 360);
+web's absolute orientation does not promise magnetic or true north, so it is
+labelled AbsoluteUnspecified. When the top-edge horizontal projection vanishes,
+the heading is undefined and skipped. Steps are differences of actual cumulative
+hardware counters after the first sample of each visible epoch, accumulated
+across the subscription; hidden steps and counter resets are not counted.
+Timestamps use monotonic receipt time since subscription, not hardware clock
+or wall clock.
+
+Platform references: [Android sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview),
+[Apple CoreMotion](https://developer.apple.com/documentation/coremotion),
+[Windows sensors](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/sensors),
+and [W3C device motion/orientation](https://www.w3.org/TR/orientation-event/).

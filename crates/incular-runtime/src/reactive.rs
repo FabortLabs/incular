@@ -128,6 +128,69 @@ pub(super) fn running_builder() -> Option<RunningBuilder> {
     building_element().map(RunningBuilder::Element)
 }
 
+/// Where a builder that runs now starts the work it owns.
+pub(crate) fn current_task_owner() -> Option<(
+    ReactiveRootId,
+    super::tasks::RuntimeSpawner,
+    super::tasks::TaskScope,
+)> {
+    let binding = current_binding()?;
+    Some((
+        binding.root,
+        binding.spawner.clone(),
+        binding.owner_scope.clone(),
+    ))
+}
+
+/// Debug-only identity of an actual builder evaluation, excluding dependency
+/// effects, painter callbacks, and memo/effect computations.
+#[cfg(debug_assertions)]
+pub(super) fn signal_creation_scope()
+-> Option<(Rc<ReactiveBinding>, super::build_warnings::Owner, u64)> {
+    use super::build_warnings::{Owner, registered_build};
+    if TRACKING_STACK
+        .try_with(|stack| {
+            stack
+                .try_borrow()
+                .ok()
+                .is_none_or(|stack| !stack.is_empty())
+        })
+        .ok()?
+        || UNTRACKED.try_with(Cell::get).ok()?
+    {
+        return None;
+    }
+    let registered = registered_build().and_then(|epoch| {
+        super::BUILD_SCOPE
+            .try_with(|scope| {
+                let scope = scope.try_borrow().ok()?;
+                let scope = scope.as_ref()?;
+                Some((
+                    scope.binding.clone(),
+                    scope.element.map_or(Owner::InitialRoot, Owner::Registered),
+                    epoch,
+                ))
+            })
+            .ok()
+            .flatten()
+    });
+    if let Some((consumer, host)) = incular_core::active_build() {
+        let nested = host.and_then(|host| host.downcast::<ReactiveBinding>().ok());
+        // An independently constructed application can run its root while
+        // an outer application's widget context is active.
+        if registered.as_ref().is_some_and(|(binding, _, _)| {
+            nested
+                .as_ref()
+                .is_none_or(|inner| inner.root != binding.root)
+        }) {
+            return registered;
+        }
+        let (element, epoch) = incular_widgets::internal::building_epoch(consumer)?;
+        return Some((nested?, Owner::Nested(element), epoch));
+    }
+    registered
+}
+
 fn current_element() -> Option<ElementId> {
     super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().and_then(|scope| scope.element))
 }
@@ -1242,9 +1305,12 @@ impl Effect {
     pub fn mount(&self) -> bool {
         let Some(binding) = current_binding() else {
             if cfg!(debug_assertions) && !self.inner.reported.replace(true) {
-                incular_core::console_error!(
-                    "Incular error: the effect created at {} was mounted outside a build and does not run. Mount it in the closure of `Application::new` or in a `Builder`; the item builder of a list runs during layout, so wrap the item in a `Builder`.",
-                    self.inner.created
+                incular_core::FlutterError::report_unhandled(
+                    "incular-runtime",
+                    format!(
+                        "Incular error: the effect created at {} was mounted outside a build and does not run. Mount it in the closure of `Application::new` or in a `Builder`; the item builder of a list runs during layout, so wrap the item in a `Builder`.",
+                        self.inner.created
+                    ),
                 );
             }
             return false;
@@ -1396,7 +1462,7 @@ where
         Self {
             inner: Rc::new(ActionInner {
                 operation,
-                state: Signal::new(ActionState::Idle),
+                state: Signal::new_framework(ActionState::Idle),
                 bindings: RefCell::default(),
                 active: RefCell::new(None),
                 generation: Cell::new(0),

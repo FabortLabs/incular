@@ -4,7 +4,7 @@ This is `parley_engine` 0.12.0 from crates.io, archive SHA-256
 `b74c0d373e462e504ad4436710a39f099e18e848e1ee711f70cd2dcd5a69b290`.
 The upstream dual-license texts are retained.
 
-There are four source changes.
+There are five source changes.
 
 The first is the classification in `shape/cluster.rs` that routes
 Flutter's breakable Unicode space separators through Parley's hanging-space
@@ -36,3 +36,8 @@ a non-breaking space, or without another of the spaces that HarfBuzz
 replaces with U+0020, still counts as covering it. Otherwise the character
 came from a fallback font and got that font's width, while Flutter keeps
 the first font. Drop the patch if upstream does the same.
+
+The fifth is in the same function: a font without the zero-width joiner or
+non-joiner still counts as covering it, except in an emoji sequence. HarfBuzz
+hides a joiner that the font lacks. Otherwise the letter before the joiner
+came from a fallback font. Drop the patch if upstream does the same.

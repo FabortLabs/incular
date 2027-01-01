@@ -1,44 +1,82 @@
 ---
 title: SensitiveContent
-description: Window-sharing and recording obscure policy for subtrees.
+description: Keeps private content out of screenshots, recordings and shared screens.
 icon: EyeOff
 ---
 
-[`SensitiveContent`](/docs/api/environment/sensitive-content) marks a subtree for the capture-protection policy;
-[`SensitiveContentHost`](/docs/api/environment/sensitive-content) resolves priority (`Sensitive` > `AutoSensitive` >
-`NotSensitive`) snapshotted at the window boundary.
-
-On a host that reports capture-protection support, the subtree's child is
-replaced by a zero-size placeholder while a required policy change awaits
-native acknowledgement. A host without this capability can still show
-the child, but does not provide capture protection.
-
-On supporting hosts, a manual window setting establishes the fallback only
-after the native host applies it. It cannot replace a mounted widget policy
-or bypass an earlier policy request awaiting acknowledgement.
+While a [`SensitiveContent`](/docs/api/environment/sensitive-content) is on the
+screen, the system keeps the app's window out of what others get to see. Put it
+around a card number, a recovery phrase or a patient's file:
 
 ```rust
 use incular::prelude::*;
 
-fn main() {
-    let sensitive = SensitiveContent::new(Text::new("Secret"));
-    println!("sensitivity: {:?}", sensitive.sensitivity());
-    let relaxed = SensitiveContent::with_sensitivity(
-        ContentSensitivity::NotSensitive,
-        Text::new("Public"),
-    )
-    .sensitive(false);
-    println!("relaxed: {:?}", relaxed.sensitivity());
-    let app = Application::new(|_cx| {
-        Directionality::new(TextDirection::Ltr, SensitiveContent::new(Text::new("Secret"))).into()
-    })
-    .expect("valid application");
-    incular::run(app).expect("run application");
+pub fn card_number(number: &str) -> Widget {
+    SensitiveContent::new(Text::new(number)).into()
 }
 ```
 
-[`SensitiveContentHost`](/docs/api/environment/sensitive-content): `new()` / `with_fallback(s)` / `register(s)` /
+It hides the whole window, and the menus, popups and dialogs that the window
+opens. Once the widget is gone, the window shows again.
+
+| | Screenshots | Recordings and shared screens | App switcher | `content_sensitivity` |
+| --- | --- | --- | --- | --- |
+| Android | Blocked | Black | Blank | `Supported` |
+| iOS | **Shown** | Covered | Covered | `Supported` |
+| Windows | Left out | Left out | Shown | `Supported` |
+| macOS before 15.4 | Left out | Left out | Shown | `Supported` |
+| macOS 15.4 and later | May be shown | May be shown | Shown | `Unknown` |
+| Linux, web | Shown | Shown | Shown | `Unsupported` |
+
+- **iOS** has no way to keep an app out of a recording, so the app's launch
+  screen covers the window while the screen is recorded or mirrored, for the
+  user too, and while the app is not active.
+- **Windows** before 10 version 2004 shows a black window instead of none.
+- **macOS** has shown such windows to apps that use ScreenCaptureKit since 15.4,
+  and Apple offers nothing else. The window asks all the same.
+- **Linux** and **browsers** have nothing like it, and the content shows.
+
+None of this stops a camera in front of the screen, nor software with the rights
+to read the app's memory. Where the content must not show on a system that can't
+hide it, ask first:
+
+```rust
+use incular::prelude::*;
+
+pub fn is_private(window: &WindowHandle) -> bool {
+    window.capabilities().window.content_sensitivity.is_supported()
+}
+```
+
+The app's own [screen capture](/docs/api/platform/screen-capture) leaves the
+window out too, on macOS 15.4 as well.
+
+## Before it shows
+
+Where support is `Supported`, the child shows only after the system has confirmed
+that the window is hidden. Until then there is a placeholder without a size in its
+place. Elsewhere it shows at once.
+
+## Other policies
+
+`SensitiveContent::with_sensitivity(policy, child)` takes one of three. The
+strictest one in the window wins:
+
+- `Sensitive`, the default, hides the window.
+- `AutoSensitive` lets Android 15 and later look for passwords and the like by
+  itself. It changes nothing on other systems.
+- `NotSensitive` asks for nothing.
+
+`window.set_content_sensitivity(policy)` sets what holds while no widget asks for
+anything. It can't replace what a mounted widget asks for, nor get ahead of a
+request that still waits.
+
+[`SensitiveContentHost`](/docs/api/environment/sensitive-content) holds the
+policies of a window: `new()` / `with_fallback(s)` / `register(s)` /
 `unregister(s)` / `calculated_content_sensitivity()` /
 `effective_content_sensitivity()` / `has_widgets()` / `count(s)`.
 
-Related: [`WindowHandle`](/docs/api/application/window).
+The `private_screen` [example](/docs/api/examples) shows and hides a card number.
+
+Related: [`WindowHandle`](/docs/api/application/window),
+[capabilities](/docs/api/platform/capabilities).
