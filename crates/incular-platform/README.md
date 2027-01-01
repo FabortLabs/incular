@@ -78,6 +78,17 @@ and then takes its place. A `Turn` keeps the calls for one file in order.
 `FileDialogService` in the runtime stays for desktop apps that need a title, a
 first folder or a certain window; the desktop shell opens its dialogs through it.
 
+## Browser authorization
+
+`web_auth::open(url, redirect)` starts one system browser authorization and
+returns a validated callback or `Cancelled`. Exact redirect and OAuth state
+matching, one-shot bounded loopback HTTP on Windows/Linux, native Apple
+authentication sessions, Android Custom Tabs and same-origin browser popups;
+no embedded web view or token exchange. Dropping the future cancels. Android
+can deliver a cold-start callback once through `take_resumed(redirect, state)`.
+See [browser sign-in](../../docs/content/docs/api/platform/web-auth.mdx) for the
+worked OAuth2/PKCE example, restart handling and platform limitations.
+
 ## Window contract
 
 `WindowId` is an Incular-owned `(slot, generation)` identity, never a Winit

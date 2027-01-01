@@ -170,6 +170,15 @@ internal object IncularNative {
         }
     }
 
+    @JvmStatic fun openWebAuth(address: String, redirect: String, state: String): Boolean =
+        activity?.let { WebAuth.open(it, address, redirect, state) } ?: false
+    @JvmStatic fun cancelWebAuth(state: String): Boolean {
+        activity?.let { WebAuth.cancel(it, state) } ?: return false
+        return true
+    }
+    @JvmStatic external fun nativeWebAuthResult(address: String, redirect: String, state: String): Boolean
+    @JvmStatic external fun nativeWebAuthCancelled(state: String)
+
     @JvmStatic external fun nativeSpellCheckerAvailable(available: Boolean)
 
     /** The misspelled words of the last checked text, as [TextServices] encodes them. */

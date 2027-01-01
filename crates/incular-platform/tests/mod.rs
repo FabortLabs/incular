@@ -126,3 +126,5 @@ mod spell_check;
 mod system_environment;
 #[path = "system_ui_overlay_style.rs"]
 mod system_ui_overlay_style;
+#[path = "web_auth.rs"]
+mod web_auth;

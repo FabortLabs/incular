@@ -3083,12 +3083,17 @@ dependencies = [
 name = "incular-platform"
 version = "0.1.6"
 dependencies = [
+ "block2 0.6.2",
  "directories",
  "futures-core",
  "incular-config",
  "incular-core",
+ "objc2 0.6.5",
+ "objc2-authentication-services",
+ "objc2-foundation 0.3.2",
  "serde",
  "serde_json",
+ "subtle",
  "thiserror 2.0.20",
  "url",
  "wasm-bindgen",
@@ -4435,6 +4440,18 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+]
+
+[[package]]
+name = "objc2-authentication-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6d6f7dab884a28adaec1012eb3889257a49cc145724e35f93ece2d209f8b25"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

@@ -31,6 +31,7 @@ incular-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+subtle = { version = "2.6", default-features = false }
 url = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -44,3 +45,9 @@ web-sys = { workspace = true, features = [
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
 targets = []
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+objc2 = { workspace = true }
+block2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSError", "NSURL"] }
+objc2-authentication-services = { version = "0.3.2", default-features = false, features = ["std", "ASFoundation", "ASWebAuthenticationSession", "ASWebAuthenticationSessionCallback", "block2"] }
