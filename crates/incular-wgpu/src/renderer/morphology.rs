@@ -351,6 +351,10 @@ impl WgpuRenderer {
         let [dx, dy] = source_origin;
         let result = if radii[0] != 0 && radii[1] != 0 {
             let first = self.take_effect_temp(filter_width, source_target.height);
+            self.counters.morphology_horizontal_texels +=
+                u64::from(filter_width) * u64::from(source_target.height);
+            self.counters.morphology_vertical_texels +=
+                u64::from(filter_width) * u64::from(filter_height);
             let result = self
                 .record_effect_pass(
                     &mut passes,
@@ -372,6 +376,12 @@ impl WgpuRenderer {
             result
         } else {
             let axis = usize::from(radii[0] == 0);
+            let texels = u64::from(filter_width) * u64::from(filter_height);
+            if axis == 0 {
+                self.counters.morphology_horizontal_texels += texels;
+            } else {
+                self.counters.morphology_vertical_texels += texels;
+            }
             self.record_effect_pass(
                 &mut passes,
                 &source_target.color_view,

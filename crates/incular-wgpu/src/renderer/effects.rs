@@ -1453,6 +1453,10 @@ impl WgpuRenderer {
         let low_size = [low_width as f32, low_height as f32];
         let downsample = self.take_pass_temp(passes, low_width, low_height);
         passes.scissor = patch.as_ref().map(|p| p.downsample);
+        self.counters.blur_downsample_texels += passes.scissor.map_or(
+            u64::from(low_width) * u64::from(low_height),
+            PixelRect::area,
+        );
 
         self.record_effect_pass(
             passes,
@@ -1925,6 +1929,7 @@ impl WgpuRenderer {
             pass.set_vertex_buffer(0, self.mesh.slice(..));
             pass.draw(0..6, 0..1);
         }
+        self.counters.filter_raster_draws += 1;
         self.counters.offscreen_render_passes += 1;
         Ok(())
     }
