@@ -312,12 +312,12 @@ pub fn catalog(context: &CatalogContext) -> Vec<Command> {
         )
         .words("clipboard logs"),
         command(
-            "Transport",
+            "Network",
             "Clear completed requests",
             IconName::Trash,
             CommandAction::ClearTransport,
         )
-        .words("network"),
+        .words("transport"),
         command(
             "Appearance",
             match context.theme {

@@ -1,0 +1,16 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Updater"
+id = "dev.incular.examples.updater"
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]
+
+# A package needs these to update itself. `cargo incular release keygen` makes
+# the key.
+#
+# [updates]
+# url = "https://example.com/updates.json"
+# public-keys = ["…"]

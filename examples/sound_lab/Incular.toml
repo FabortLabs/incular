@@ -1,0 +1,12 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Sound lab"
+id = "dev.incular.examples.sound-lab"
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]
+
+[permissions]
+microphone = "Records your voice, to play it back to you."

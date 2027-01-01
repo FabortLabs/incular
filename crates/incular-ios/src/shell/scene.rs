@@ -1,20 +1,21 @@
 //! The application and scene delegates.
 
 use super::{
-    CONTROLLER, background, controller::IncularViewController, environment, launch, links,
-    view::IncularView, with_shell,
+    CONTROLLER, background, content_protection, controller::IncularViewController, environment,
+    icon, launch, links, view::IncularView, with_shell,
 };
+use block2::DynBlock;
 use incular_platform::AppLifecycleState;
 use objc2::{
     DefinedClass, MainThreadOnly, Message, define_class, msg_send,
     rc::{Allocated, Retained},
-    runtime::{AnyObject, NSObject, NSObjectProtocol},
+    runtime::{AnyObject, Bool, NSObject, NSObjectProtocol},
 };
 use objc2_foundation::{MainThreadMarker, NSDictionary, NSNumber, NSSet, NSString, NSUserActivity};
 use objc2_ui_kit::{
-    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIOpenURLContext,
-    UIResponder, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIWindow,
-    UIWindowScene, UIWindowSceneDelegate,
+    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIApplicationShortcutItem,
+    UIOpenURLContext, UIResponder, UIScene, UISceneConnectionOptions, UISceneDelegate,
+    UISceneSession, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use std::cell::RefCell;
 
@@ -126,6 +127,9 @@ define_class!(
             for activity in activities.into_iter().flatten() {
                 links::follow_activity(&activity);
             }
+            if let Some(item) = options.shortcutItem() {
+                icon::follow(&item);
+            }
             let window = UIWindow::initWithWindowScene(mtm.alloc(), scene);
             // The controller of a scene that iOS took apart is shown again. It
             // still holds the native views and what the app asked of UIKit.
@@ -154,6 +158,7 @@ define_class!(
             if super::controller().is_some_and(|shown| std::ptr::eq(&*shown, &*controller)) {
                 launch::cover(&window, mtm);
             }
+            content_protection::update();
             environment::refresh();
         }
 
@@ -169,11 +174,13 @@ define_class!(
 
         #[unsafe(method(sceneDidBecomeActive:))]
         fn did_become_active(&self, _scene: &UIScene) {
+            content_protection::set_active(true);
             lifecycle(AppLifecycleState::Resumed);
         }
 
         #[unsafe(method(sceneWillResignActive:))]
         fn will_resign_active(&self, _scene: &UIScene) {
+            content_protection::set_active(false);
             lifecycle(AppLifecycleState::Inactive);
         }
 
@@ -221,6 +228,16 @@ define_class!(
     }
 
     unsafe impl UIWindowSceneDelegate for IncularSceneDelegate {
+        #[unsafe(method(windowScene:performActionForShortcutItem:completionHandler:))]
+        fn perform_shortcut(
+            &self,
+            _scene: &UIWindowScene,
+            item: &UIApplicationShortcutItem,
+            done: &DynBlock<dyn Fn(Bool)>,
+        ) {
+            done.call((icon::follow(item).into(),));
+        }
+
         #[unsafe(method_id(window))]
         fn window(&self) -> Option<Retained<UIWindow>> {
             self.ivars().borrow().clone()

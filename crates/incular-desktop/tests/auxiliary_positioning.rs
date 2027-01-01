@@ -95,6 +95,26 @@ fn placement_without_an_anchor_uses_the_owners_whole_frame_and_scales_the_offset
 }
 
 #[test]
+fn a_window_at_a_point_may_leave_its_parent_but_not_the_display() {
+    let origin = |point: Offset| {
+        let geometry = AuxiliaryWindowGeometry {
+            owner_origin: PhysicalScreenPosition::new(110, 130),
+            owner_inner: PhysicalSize::new(400, 300),
+            owner_frame: PhysicalScreenRect::new(100, 100, 420, 340),
+            owner_scale: 2.,
+            child_outer: PhysicalSize::new(120, 80),
+            child_inner: PhysicalSize::new(100, 60),
+            work_area: PhysicalScreenRect::new(0, 0, 1920, 1040),
+        };
+        plan_auxiliary_window(WindowPlacement::at_point(point), geometry)
+            .map(|placed| (placed.origin.x, placed.origin.y))
+    };
+    assert_eq!(origin(Offset::new(500., 40.)), Some((1110, 210)));
+    assert_eq!(origin(Offset::new(-30., -20.)), Some((50, 90)));
+    assert_eq!(origin(Offset::new(5000., 40.)), Some((1800, 210)));
+}
+
+#[test]
 fn a_satellite_keeps_its_logical_offset_across_scales() {
     let parent = PhysicalScreenPosition::new(100, 100);
     let offset =

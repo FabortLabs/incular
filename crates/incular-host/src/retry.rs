@@ -1,6 +1,10 @@
-//! Host-owned pacing of presentation retries.
+//! Host-owned pacing of a window's presentation: when to retry a skipped
+//! frame, and when a window nobody can see gives back its GPU caches.
 
+use incular_core::time::Instant;
 use incular_wgpu::FrameOutcome;
+use std::time::Duration;
+
 /// Delay before the next attempt after this many consecutive retryable
 /// skips. The first retry is immediate: a single transient timeout or an
 /// inline surface recovery usually succeeds at once. Further consecutive
@@ -170,5 +174,57 @@ impl PresentationRetry {
                 (false, None)
             }
         }
+    }
+}
+
+/// How long a window stays hidden before its caches go. Covering a window
+/// for a moment, or minimizing and restoring it, must not cost a rebuild.
+const HIDDEN_TRIM_DELAY: Duration = Duration::from_secs(30);
+
+/// What [`HiddenTrim::poll`] asks of the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HiddenTrimStep {
+    /// The window can be seen.
+    Visible,
+    /// Hidden, but not for long: look again at this time.
+    Wait(Instant),
+    /// Hidden for long enough. Stays until [`HiddenTrim::note_trimmed`], so
+    /// a host that cannot trim yet simply asks again on its next turn.
+    Due,
+    /// Trimmed already since the window was hidden.
+    Trimmed,
+}
+
+/// Decides when a hidden window's caches are worth releasing: once per
+/// stretch out of sight, after 30 seconds of it. Pure over the injected
+/// clock; the host owns the wakeup and calls
+/// [`incular_wgpu::SharedGpuContext::trim_hidden`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HiddenTrim {
+    hidden_since: Option<Instant>,
+    trimmed: bool,
+}
+
+impl HiddenTrim {
+    /// Advances the policy. Pass `hidden` only for what the window system
+    /// states (minimized, fully covered); report an unknown state as `false`.
+    pub fn poll(&mut self, hidden: bool, now: Instant) -> HiddenTrimStep {
+        if !hidden {
+            *self = Self::default();
+            return HiddenTrimStep::Visible;
+        }
+        let deadline = *self.hidden_since.get_or_insert(now) + HIDDEN_TRIM_DELAY;
+        if self.trimmed {
+            HiddenTrimStep::Trimmed
+        } else if now < deadline {
+            HiddenTrimStep::Wait(deadline)
+        } else {
+            HiddenTrimStep::Due
+        }
+    }
+
+    /// The caches are gone; nothing more until the window was seen again.
+    pub fn note_trimmed(&mut self) {
+        self.trimmed = true;
     }
 }

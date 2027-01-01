@@ -1,0 +1,135 @@
+---
+title: Markdown
+description: Show Markdown, also while it streams in, with your own look.
+icon: FileText
+---
+
+`incular::markdown` shows CommonMark with tables, task lists, strikethrough and
+bare web addresses. Turn on the feature `markdown`:
+
+```toml
+incular = { version = "0.1", features = ["markdown"] }
+```
+
+```rust
+use incular::markdown::Markdown;
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            SingleChildScrollView::new(Markdown::new("# Hello\n\nThis is *Markdown*.")),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+People can select text across blocks and copy it, one block to a line. Inside a
+selection area of your app, use `.selectable(false)`, and that area selects it.
+
+## Text that streams in
+
+Give the widget the whole text each time it grows. It sees that the text goes
+on, and parses and builds only the last block again:
+
+```rust
+use incular::markdown::Markdown;
+use incular::prelude::*;
+
+fn main() {
+    let answer = Signal::new(String::new());
+    let app = Application::new(move |_cx| {
+        Directionality::new(TextDirection::Ltr, Markdown::new(answer.get())).into()
+    })
+    .expect("valid application");
+    // For each piece that arrives: answer.update(|text| text.push_str(piece));
+    incular::run(app).expect("run application");
+}
+```
+
+For long texts, keep a `MarkdownDocument`. `push` adds a piece without copying
+the text, and rebuilds only the widget that shows it, not the component around
+it:
+
+```rust
+use incular::markdown::{Markdown, MarkdownDocument};
+use incular::prelude::*;
+
+fn main() {
+    let answer = MarkdownDocument::new();
+    let shown = answer.clone();
+    let app = Application::new(move |_cx| {
+        Directionality::new(TextDirection::Ltr, Markdown::document(&shown)).into()
+    })
+    .expect("valid application");
+    answer.push("The answer is ");
+    answer.push("**42**.");
+    incular::run(app).expect("run application");
+}
+```
+
+| `MarkdownDocument` | |
+| --- | --- |
+| `push(piece)` | Adds text. Pieces may break anywhere, also within a word or a marker |
+| `set(text)`, `clear()` | Replaces the text |
+| `text()`, `blocks()` | The text, and the parsed blocks for a view of your own |
+
+## Its look
+
+The text takes the [`DefaultTextStyle`](/docs/api/content/text-style) around it.
+`MarkdownStyle` says how headings, code, links and emphasis differ from that,
+and sets the spacing. `wrap` puts your own widgets around blocks:
+
+```rust
+use incular::markdown::{Block, Markdown, MarkdownStyle};
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_cx| {
+        let style = MarkdownStyle {
+            link: TextStyle::new().color(Color::rgba(30, 90, 220, 255)),
+            ..MarkdownStyle::default()
+        };
+        let text = "See [the site](https://example.com):\n\n~~~\nlet x = 1;\n~~~";
+        Directionality::new(
+            TextDirection::Ltr,
+            Markdown::new(text).style(style).wrap(|block, child| match block {
+                Block::Code { .. } => Container::builder()
+                    .color(Color::rgba(240, 240, 244, 255))
+                    .padding(EdgeInsets::all(12.0))
+                    .child(child)
+                    .build()
+                    .into(),
+                _ => child,
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+`Block::Code` has the language, for a highlighter or a copy button. A block that
+stays the same is not built again, so what `wrap` captures must stay the same
+too, as with [`Keep`](/docs/api/state/keep). Read a theme or other changing
+values in a `Builder` inside it.
+
+## Links, HTML and images
+
+Text from a model or another person is safe to show:
+
+- **Links** open through [`links::open`](/docs/api/platform/links), or go to
+  `.on_link(|address| ..)`. Only `http`, `https` and `mailto` links can be
+  followed. Others, such as `javascript:`, `file:` and your app's own scheme, are
+  plain text.
+- **HTML** is shown as it is written.
+- **Images** load nothing, so a text cannot tell a server that someone read it.
+  Their description links to the picture.
+
+Related: [`RichText`](/docs/api/content/rich-text),
+[`SelectableRegion`](/docs/api/content/selectable-region).
