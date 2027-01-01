@@ -30,10 +30,13 @@ fn main() {
 ```
 
 [`ContentSensitivityOutcome`](/docs/api/platform/capabilities): `Applied { sensitivity }` /
-`NoOp { requested, reason }` (`Unsupported` / `Unchanged`).
+`NoOp { requested, reason }`.
 [`ContentSensitivityBackend`](/docs/api/platform/capabilities) trait: `capability()` + `apply()`.
-[`ContentSensitivityCapability`](/docs/api/platform/capabilities): whether the backend can enforce;
-[`ContentSensitivityNoOpReason`](/docs/api/platform/capabilities): `Unsupported` / `Unchanged`.
+[`ContentSensitivityCapability`](/docs/api/platform/capabilities): whether the backend can enforce it
+(`Supported` / `Unknown` / `Unsupported`);
+[`ContentSensitivityNoOpReason`](/docs/api/platform/capabilities): `Unsupported` / `Unchanged` / `Refused`.
+`HidingContentSensitivityBackend::new(capability, set_hidden)` serves systems that only know
+hidden and shown.
 
 Related: [`SensitiveContent`](/docs/api/environment/sensitive-content),
 [`Desktop`](/docs/api/platform/desktop).

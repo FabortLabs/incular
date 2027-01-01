@@ -243,6 +243,14 @@ impl AnimatedOpacityRenderSliver {
 }
 
 impl RenderSliver for AnimatedOpacityRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        self.inner.borrow().visit_item_slivers(place, visit);
+    }
+
     fn has_open_trailing_extent(&self) -> bool {
         self.inner.borrow().has_open_trailing_extent()
     }

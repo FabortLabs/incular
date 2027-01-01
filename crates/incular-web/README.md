@@ -18,8 +18,16 @@ or source-include the shared host.
 
 ## Building
 
-Enable the facade's `web` feature with default features disabled and build
-for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli)
+builds the module, its JavaScript and a page, and serves them:
+
+```text
+cargo incular run web -p incular-counter-example
+cargo incular build web -p incular-counter-example --dist
+```
+
+By hand, enable the facade's `web` feature with default features disabled and
+build for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
 `wasm-bindgen-cli` matching the locked `wasm-bindgen` version:
 
 ```text
@@ -37,8 +45,8 @@ this module 6 to 7% smaller but its download 1 to 1.7% larger. The default
 Inter Regular and Bold fonts share identical tables in one 776,900-byte
 TrueType collection (see `default-font` below).
 
-Load the generated module from a page (`import init from "./counter.js";
-await init();`) served over HTTP. `incular::run` returns as soon as the host is
+A page of your own loads the module with `import init from "./counter.js";
+await init();`, served over HTTP. `incular::run` returns as soon as the host is
 installed: the page owns the event loop and the application keeps running in
 browser callbacks.
 
@@ -74,6 +82,9 @@ on the browser target.
   launch. The browser host emits it once on an animation frame after the
   first primary-canvas render settles. Deferred initial renders and retriable
   surface skips do not trigger it.
+- `incular-start-failed` on `window` says that the application cannot start: the
+  host refused to run it, or its first window got no renderer. The console has
+  the reason.
 - The first window's title is the document title, and it takes keyboard
   focus at launch without scrolling the page that contains it. Canvases set `touch-action: none` so touches reach gesture
   recognizers instead of panning or zooming the page, and file drops on them
@@ -119,7 +130,11 @@ on the browser target.
   and the back and forward buttons deliver the entry they reach. Routes live in
   the URL fragment (`UrlStrategy::Hash`, any static host) or the path
   (`UrlStrategy::Path`, which needs the server to answer every route with the
-  page). Off the browser the provider is an in-memory one starting at `/`.
+  page). Paths start at the site root. If the application is served from a
+  directory, name it in the page's head with `<base href="/app/">`, ending in a
+  slash: the route `/settings` is then `/app/settings`. The same tag keeps
+  relative addresses, such as `./counter.js`, working on every route. Off the
+  browser the provider is an in-memory one starting at `/`.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
   `incular::clipboard` reads and writes the browser's directly, and reports
@@ -143,7 +158,9 @@ on the browser target.
   own dictionaries are left out of browser builds.
 - `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
-  `localStorage` (`BrowserRestorationStore`).
+  `localStorage` (`BrowserRestorationStore`), where a new tab finds the latest
+  one, and each tab's own in its `sessionStorage`, which it restores when it
+  reloads.
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
   `forced-colors` feed the runtime environment and are observed for changes.
   Winit reports the color scheme per window. A hidden page is `Suspended`
@@ -161,8 +178,13 @@ on the browser target.
   Safari before version 26 writes there only from a worker, which the crate then
   starts from a `blob:` address; a page with a content security policy has to
   allow it (`worker-src blob:`).
+- `incular::share` opens `navigator.share`. What is in memory goes along within the
+  click; other files are read first, for which browsers wait a few seconds.
+- `incular::network` goes by `navigator.onLine`, and by `navigator.connection`
+  for the kind where the browser has it.
 - `incular::links` opens web addresses in a new tab without access to the page, and
   reports the address the page was opened with.
+- `incular::badge` needs the page to be installed as an app.
 - `incular::notifications` shows them through a service worker, `notifications.js`,
   which `wasm-bindgen` writes to `snippets/`. Only a worker can do so in Chrome for
   Android, add buttons, and open a page that was closed. It keeps a response in the

@@ -85,6 +85,13 @@ trigger, modifiers, include_repeats }` (`new`, `with_repeats`, `accepts`),
 (`matches(event)`). [`ActionInvocationPhase`](/docs/api/input/keyboard): `Start` / `End`;
 [`ActionResult`](/docs/api/input/keyboard): `Handled` / `Ignored` (with `From<bool>`).
 
+A letter in a `SingleActivator` or `LogicalShortcutKey` names the key that types
+it, so Ctrl+Z is on the Z of a French or German keyboard, and `s` and `S` mean
+the same key. A Russian, Greek or Arabic keyboard has no such letter; there it
+is the key in the same place as on a US keyboard. The shortcuts of text fields
+work the same way, with Caps Lock on or off. `ShortcutKey` always means the
+place, whatever the key types.
+
 `LogicalKeySet::new(keys)` is Flutter's chord of logical keys, such as
 Control plus S. Its `activator()` returns the equivalent `SingleActivator`
 when the set has exactly one non-modifier key. A set converts into a
@@ -97,8 +104,8 @@ below a `ShortcutRegistrar` add while they are mounted, such as menu
 accelerators. `WidgetsApp` and `MaterialApp` include a registrar. Find the
 registry with `ShortcutRegistry::maybe_of(context)`. A shortcut stays active
 while its `ShortcutRegistryEntry` lives, and dropping the entry removes it.
-`CharacterActivator` matches the character a key produces, which suits
-layouts where the physical key differs.
+`CharacterActivator` matches the character a key produces, such as `?`,
+whichever key and Shift state that takes.
 
 ```rust
 use incular::prelude::*;

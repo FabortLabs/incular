@@ -34,7 +34,6 @@ fn main() {
 
 `GridView::count`, `GridView::extent`, and
 `SliverGridDelegate::max_cross_axis_extent` share the same shapes.
-```
 
 | Constructor | Layout |
 | --- | --- |
@@ -43,6 +42,68 @@ fn main() {
 | `builder(n, delegate, f)` | Lazy cells |
 | `fixed_cross_axis_count(n)` | Delegate; count clamps `>= 1` |
 | `max_cross_axis_extent(px)` | Delegate; extent-driven columns |
+
+## Masonry
+
+`.masonry()` gives each tile its natural height. The next tile goes to the
+column that ends first. It works with every constructor above, and with
+`SliverGrid`.
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            GridView::builder(
+                10_000,
+                SliverGridDelegate::max_cross_axis_extent(240.0)
+                    .main_axis_spacing(8.0)
+                    .cross_axis_spacing(8.0),
+                |i| Text::new(format!("note {i} ").repeat(i % 9 + 1)),
+            )
+            .masonry(),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Only tiles near the viewport are built. A tile keeps its column once it has
+been measured, so one that grows pushes only the tiles below it.
+
+After a jump over tiles that were never measured, those at the start of the
+grid may change columns once when they come into view. If you know the heights,
+as for photos, pass them and every tile has its final place at once:
+
+```rust
+use incular::prelude::*;
+
+fn main() {
+    // Width and height of each photo in pixels.
+    let photos = [(800.0, 600.0), (600.0, 900.0), (1200.0, 500.0)];
+    let app = Application::new(move |_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            GridView::builder(
+                photos.len(),
+                SliverGridDelegate::fixed_cross_axis_count(2),
+                |i| Text::new(format!("photo {i}")),
+            )
+            .masonry_extents(move |i, width| {
+                let (w, h): (f32, f32) = photos[i];
+                width * h / w
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
 
 For lazy grids see [`SliverGrid`](/docs/api/navigation/sliver-grid).
 
