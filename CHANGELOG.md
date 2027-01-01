@@ -72,6 +72,9 @@ a version and date when publishing.
   `GpuTexture::with_yuv_color` sets matrix and range.
 - **Breaking (`incular-wgpu`):** `DmaBuf` has a list of `planes`. Move `fd`,
   `stride` and `offset` into one `DmaBufPlane`.
+- `incular::screen::keep_on()` keeps the screen on until its result is dropped,
+  and `incular::haptics::play(..)` plays a haptic effect, on every system that
+  can. The others answer `Unsupported`.
 - `incular::links` opens addresses in other apps and reports the links that
   open yours, on Android, iOS, Windows, macOS, Linux and the web. The outermost
   `Router` follows incoming links by itself;

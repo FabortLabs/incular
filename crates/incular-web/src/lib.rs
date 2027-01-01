@@ -28,6 +28,8 @@ mod files;
 mod fonts;
 #[cfg(target_arch = "wasm32")]
 mod gpu_context;
+#[cfg(target_arch = "wasm32")]
+mod haptics;
 mod history;
 mod html_element_view;
 #[cfg(target_arch = "wasm32")]
@@ -40,6 +42,8 @@ mod notifications;
 mod page_events;
 #[cfg(target_arch = "wasm32")]
 mod permissions;
+#[cfg(target_arch = "wasm32")]
+mod screen;
 #[cfg(target_arch = "wasm32")]
 mod segmentation;
 #[cfg(target_arch = "wasm32")]
@@ -451,6 +455,14 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_haptics(&self) {
+        haptics::install();
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {

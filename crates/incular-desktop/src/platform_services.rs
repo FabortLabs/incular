@@ -6,9 +6,11 @@ use incular_platform::{
     PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
     SystemEnvironmentPreferences, WindowKind,
     device::{DeviceError, DeviceReply},
+    haptics,
     links::{self, Capabilities, DeclaredLinks},
     notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
+    screen,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
@@ -130,6 +132,26 @@ pub trait DesktopPlatformServices {
         let capabilities =
             Capabilities::new(CapabilitySupport::Unsupported, CapabilitySupport::Supported);
         links::install_host(capabilities, |_, reply| {
+            reply.send(Err(DeviceError::Unsupported));
+        });
+    }
+
+    /// Installs what answers `incular_platform::screen`, before the first
+    /// window opens.
+    fn install_screen(&self) {
+        let capabilities = screen::Capabilities::new(CapabilitySupport::Unsupported);
+        screen::install_host(
+            capabilities,
+            |reply| reply.send(Err(DeviceError::Unsupported)),
+            || {},
+        );
+    }
+
+    /// Installs what answers `incular_platform::haptics`, before the first
+    /// window opens. Windows and Linux have no such feedback for apps.
+    fn install_haptics(&self) {
+        let capabilities = haptics::Capabilities::new(CapabilitySupport::Unsupported);
+        haptics::install_host(capabilities, |_, reply| {
             reply.send(Err(DeviceError::Unsupported));
         });
     }

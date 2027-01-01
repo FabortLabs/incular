@@ -14,6 +14,8 @@ mod media;
 mod notifications;
 #[cfg(target_os = "linux")]
 mod owned_windows;
+#[cfg(target_os = "linux")]
+mod screen;
 
 #[doc(hidden)]
 pub mod power;
@@ -84,6 +86,10 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_screen(&self) {
+        screen::install();
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {

@@ -3145,6 +3145,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-screen-and-haptics-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-scroll"
 version = "0.1.6"
 dependencies = [

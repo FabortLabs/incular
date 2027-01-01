@@ -84,6 +84,8 @@ The newer visual integration galleries are:
 - `notifications` — a tea timer whose notification comes now or in ten seconds,
   with a button, on every system. Run it with `cargo incular run`: macOS shows
   notifications only of an app bundle.
+- `screen_and_haptics` — keeps the screen on until you let it turn off, and plays
+  each haptic effect, which takes a phone or a Mac's trackpad.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.

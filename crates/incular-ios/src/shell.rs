@@ -24,6 +24,7 @@ mod permissions;
 mod platform_views;
 mod pointers;
 mod scene;
+mod screen;
 mod selection;
 mod spelling;
 mod text_input;
@@ -404,6 +405,8 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    screen::install();
+    feedback::install_haptics(mtm);
     incular_host::install_notifications();
     background::install();
     incular_platform::notifications::install_opener(|link| {

@@ -311,7 +311,7 @@ The rest of its list, and what to do with it:
 | Item | Plan |
 | --- | --- |
 | Audio and video playback, menus, global shortcuts, dialogs, locale | Incular has them. Audio recording is on the roadmap. |
-| Haptics | Exists on phones. Patterns, and `navigator.vibrate`, are a small later addition. |
+| Haptics | Built: `haptics::play`, next to `screen::keep_on`. Patterns of an app's own are a small later addition. |
 | Location, sensors, share sheet, secure storage | Worth doing next, to the same rules. Secure storage pairs with biometrics. |
 | System state (network, battery, heat), speech, contacts, calendar, NFC, passkeys | Later, on demand. |
 | Store purchases, wallet, health, one-time codes, translation, vision, desktop automation | Out of scope for now: tied to one vendor or a narrow need. |

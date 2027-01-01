@@ -17,6 +17,8 @@
     "notifications",
     "background",
     "camera",
+    "screen",
+    "haptics",
     "text-input",
     "shortcuts-tray",
     "capabilities",

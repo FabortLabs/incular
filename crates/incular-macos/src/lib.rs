@@ -11,6 +11,8 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod environment;
 #[cfg(target_os = "macos")]
+mod haptics;
+#[cfg(target_os = "macos")]
 mod links;
 #[cfg(target_os = "macos")]
 pub mod native_views;
@@ -20,6 +22,8 @@ mod owned_windows;
 mod permissions;
 #[cfg(target_os = "macos")]
 mod platform_menus;
+#[cfg(target_os = "macos")]
+mod screen;
 #[cfg(target_os = "macos")]
 mod termination;
 
@@ -119,6 +123,14 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_haptics(&self) {
+        haptics::install();
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
