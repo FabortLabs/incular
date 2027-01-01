@@ -260,6 +260,27 @@ pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
     })
 }
 
+/// Whether `commands` are only shapes drawn source-over, whose device
+/// bounds [`display_list_composition_bounds`] knows. A Canvas layer of them
+/// needs a target no larger than those bounds.
+pub(crate) fn commands_are_bounded_shapes(commands: &[PaintCommand]) -> bool {
+    incular_rendering::expand_pictures(commands).all(|command| {
+        matches!(
+            command,
+            PaintCommand::Rect { .. }
+                | PaintCommand::CanvasRect { .. }
+                | PaintCommand::HardEdgeRect { .. }
+                | PaintCommand::FillPath { .. }
+                | PaintCommand::StrokePath { .. }
+                | PaintCommand::HardEdgePath { .. }
+                | PaintCommand::FilteredPath {
+                    blend: incular_painting::PathCoverageBlend::SourceOver,
+                    ..
+                }
+        )
+    })
+}
+
 pub(crate) fn canvas_color_needs_layer(color: Color, blend_mode: BlendMode) -> bool {
     !matches!(blend_mode, BlendMode::SrcOver | BlendMode::Dst)
         && !(blend_mode == BlendMode::Src && color.alpha == u8::MAX)
@@ -270,6 +291,7 @@ pub(crate) fn canvas_color_needs_layer(color: Color, blend_mode: BlendMode) -> b
 pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool {
     incular_rendering::expand_pictures(commands).any(|command| match command {
         PaintCommand::PushBlend { mode, .. } => mode.requires_destination_read(),
+        PaintCommand::PushCanvasLayer { paint, .. } => paint.blend_mode.requires_destination_read(),
         // Source and Clear may still read the destination under a soft clip.
         PaintCommand::CanvasColor { color, blend_mode } => {
             canvas_color_needs_layer(*color, *blend_mode)

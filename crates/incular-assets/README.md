@@ -21,6 +21,24 @@ the bundle, lists logical keys, and materializes resolution variants on demand.
 `CachingAssetBundle` shares the decoded manifest among simultaneous callers
 and evicts it with the corresponding structured asset.
 
+## The files of an app
+
+`app_asset_bundle` is what an app ships with: the files and fonts that
+`Incular.toml` lists under `[assets]` and `[fonts]`, by default all of
+`assets/`. It is also the root bundle, unless the app sets another.
+
+- `AppFiles` finds the files in the app's source directory. `cargo incular`
+  packages them, and an app started with `cargo run` reads them in place
+  through `AppFiles::into_bundle`, by the same rules.
+- A package holds each file under its key in `incular_assets/`, with
+  `AssetManifest.bin` and `IncularAssets.json`, the list of fonts and preloaded
+  files. `open_packaged` finds it from the executable.
+- The Android and browser hosts read their packages themselves and call
+  `set_app_asset_bundle`.
+
+`load_font` keeps a font's bytes for as long as the app runs. Packages map the
+file, so only the parts in use take memory.
+
 ## Typed assets and alternate paths
 
 Use `load_typed::<FontBytes>(key)` on a `&dyn AssetBundle` to retain the

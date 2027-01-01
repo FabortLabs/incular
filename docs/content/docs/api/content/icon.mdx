@@ -56,7 +56,6 @@ itself. An application contains only the icons it names, and no icon font.
 
 ```rust
 use incular::material_prelude::*;
-use incular::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Application::new(|_cx| {
@@ -92,6 +91,8 @@ fn main() {
     incular::run(app).expect("run application");
 }
 ```
+
+Icons that come as SVG files are shown by [`Svg`](/docs/api/content/svg).
 
 Related: [`Image`](/docs/api/content/image),
 [`Text`](/docs/api/content/text).

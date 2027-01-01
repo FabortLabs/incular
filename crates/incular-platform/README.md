@@ -35,7 +35,9 @@ sends the same events to several listeners.
 
 Shells install where work runs: `install_ui_thread` for `on_ui_thread`, and
 `Application::install_background_work` for `spawn` and `spawn_blocking`. This
-crate has no executor of its own.
+crate has no executor of its own. Desktop shells also install what
+`request_quit` does (`install_quit`), and call `run_at_quit` on their way out for
+what `at_quit` got.
 
 `permissions` is the first such API: `permissions::install_host` is for shells
 and `permissions::fake` for tests.
@@ -57,6 +59,13 @@ the app passes, asks for the permission and makes one call after the other, so a
 host only shows and cancels. A host keeps `Notification::response` with each
 notification and hands it to `notifications::deliver` for a tap; the shell's
 `install_opener` then brings the app to the front and follows the link.
+
+`background` keeps the schedules of an app's tasks and runs them, in one place
+for every system. A `BackgroundHost` only stores a record for each task, says
+whether there is a network and a charger, and has the system start the app when
+a task is due. With `Clock::App` the scheduler starts tasks itself while the app
+runs; with `Clock::System` the host calls `run_task` or `run_due`. `finish`
+gives the host a `Work` to keep the app going for and to show.
 
 ## Files
 

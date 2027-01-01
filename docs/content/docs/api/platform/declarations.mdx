@@ -5,7 +5,7 @@ icon: ShieldCheck
 ---
 
 Android wants permissions in a manifest, Apple wants a reason for each in
-`Info.plist`, and links are declared differently everywhere. With
+`Info.plist`, and links and background work are declared differently everywhere. With
 [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli),
 write them once in `Incular.toml`, and every build generates the rest.
 
@@ -32,8 +32,10 @@ notifications = {}
 | `local-network` | `services`: the Bonjour services the app looks for |
 | `notifications` | no reason |
 
-Windows, Linux and browsers have nothing to declare. For anything without a
-name here, use `permissions` under `[android]` and `info` under `[ios]`.
+Windows, Linux and browsers have nothing to declare, with one exception: the
+sandbox of a [Flatpak](/docs/api/platform/packaging) opens the camera,
+Bluetooth and the fingerprint reader only for apps that declare `camera`,
+`bluetooth` and `biometrics`. For anything without a name here, use `permissions` under `[android]` and `info` under `[ios]`.
 
 Declaring a permission doesn't ask for it: the prompt appears when the app
 first needs the camera, for example.
@@ -55,14 +57,26 @@ of the browser.
 | Android | Yes | Once the site has [`assetlinks.json`](https://developer.android.com/training/app-links/verify-android-applinks) |
 | iOS | Yes | Once the site has [`apple-app-site-association`](https://developer.apple.com/documentation/xcode/supporting-associated-domains) and the app a provisioning profile |
 | macOS | Yes | No |
-| Linux | Once the desktop entry from `cargo incular build desktop` is installed | No |
-| Windows | Once the app has started for the first time | No |
+| Linux | Once the app is installed from its [Flatpak](/docs/api/platform/packaging), or the desktop entry from `cargo incular build desktop` is | No |
+| Windows | Once the app is installed from its [MSIX](/docs/api/platform/packaging), or has started for the first time | No |
 | Web | The page has its own address | The page has its own address |
 
 A link opens the app, whose router follows it. See
 [Links](/docs/api/platform/links) for that and for reading links yourself.
 What `notifications` declares is for [Notifications](/docs/api/platform/notifications).
 
-On macOS, both tables need an app bundle, so `cargo incular run` and `build`
+## Background work
+
+```toml
+[background]
+tasks = true
+finish = true
+```
+
+`tasks` lets phones start the app for its scheduled tasks, and `finish` keeps it
+going for work the user began. See
+[Background work](/docs/api/platform/background).
+
+On macOS, these tables need an app bundle, so `cargo incular run` and `build`
 make one for an app that uses them. `cargo run` and `cargo incular hot-run`
 don't.

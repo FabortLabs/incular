@@ -1,0 +1,127 @@
+---
+title: Installers
+description: Make signed MSIX, DMG, AppImage and Flatpak files with one command.
+icon: Package
+---
+
+Flutter stops at a folder of files on desktop. With
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli),
+one command builds the app and makes what people install:
+
+```sh
+cargo incular package
+```
+
+It prints the path of each file it made, in `target/incular/<binary>/package`, such
+as `Notes-1.2.0-x86_64.msix`. A higher `build` than 1 is in the name too:
+`Notes-1.2.0-build6-x86_64.msix`.
+Each system makes its own formats, so use a CI job for each:
+
+| System | Formats | Tools |
+| --- | --- | --- |
+| Windows | `msix` | [Windows SDK](https://learn.microsoft.com/windows/apps/windows-sdk/downloads) |
+| macOS | `dmg` | Xcode or its command line tools |
+| Linux | `appimage` (default) and `flatpak` | `squashfs-tools`; `flatpak` |
+
+`cargo incular doctor` says which tools are missing. Phones and browsers need
+none of this: `cargo incular build android --release --bundle` makes the file
+for Google Play, `cargo incular build ios --device` makes the app that Xcode
+signs and uploads, and a web app is its page on a web host.
+
+## Describe the app
+
+Every key is optional:
+
+```toml
+[package]
+icon = "icon.png"              # a square PNG of 512 pixels or more
+description = "Keeps notes."   # default: the package's description
+publisher = "Example Ltd"      # default: the app's name
+category = "Office"            # default: Utility
+```
+
+Only the executable is packaged. Embed images, fonts and other files with
+`include_bytes!`: one that the app reads from its project directory is missing
+once it is installed. The tool names the shared libraries that a dependency's
+build left beside the executable, since the app may need those too.
+
+The name, id and version come from `[app]`, and what the app may use from
+[`[permissions]` and `[links]`](/docs/api/platform/declarations). `category` is
+a [main category](https://specifications.freedesktop.org/menu/latest/category-registry.html)
+of Linux menus; macOS gets the nearest of its own.
+
+The [files and fonts](/docs/api/content/app-files) in `assets/` come along, in
+the installer and in updates.
+
+An installed app knows its links on every system. An AppImage is the
+exception: nothing installs it, so its links work only on desktops with a tool
+that integrates AppImages.
+
+## Sign it
+
+Without a certificate the package is still made, with a note on who can
+install it. When signing fails there is no package, so an unsigned one never
+passes for the real one. A value that starts with `$` is read from that environment
+variable, so secrets stay out of the file.
+
+### Windows
+
+```toml
+[package.windows]
+publisher = "CN=Example Ltd"   # the certificate's subject, exactly
+signing = { certificate = "$WINDOWS_CERTIFICATE" } # the path of a .pfx file
+```
+
+The password comes from `INCULAR_WINDOWS_CERTIFICATE_PASSWORD`. Windows'
+`signtool` takes it only on its command line, which other programs on the
+computer can read while it signs; on a shared one, use a thumbprint. Two other
+ways to sign:
+
+- `{ thumbprint = "…" }` uses a certificate in your Windows store, such as one
+  on a hardware token.
+- `{ command = ["AzureSignTool", "sign", …, "{file}"] }` runs another tool, for
+  a key in the cloud.
+
+The Microsoft Store signs packages itself. Set `publisher` and `identity` to
+the values it gives you, and leave `signing` out. It refuses versions that
+start with 0, and does not look at `app.build`: give every package that you
+send there a new `app.version`.
+
+### macOS
+
+```toml
+[package.macos]
+identity = "Developer ID Application: Example Ltd (AB12CD34EF)"
+notary-profile = "example"
+minimum-version = "11.0"
+entitlements = {}              # beside those [permissions] needs
+```
+
+Create the profile once with
+[`xcrun notarytool store-credentials example`](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+The tool signs with the hardened runtime, sends the image to Apple and attaches
+the ticket. The file is for the processor of the Mac that makes it.
+
+### Linux
+
+Neither format needs a signature. A Flatpak may draw, play sound, use the
+network and show notifications and a tray icon. The camera, Bluetooth and the
+fingerprint reader it gets when `[permissions]` declares them. Add what else it
+needs:
+
+```toml
+[package.linux]
+flatpak-permissions = ["--filesystem=xdg-documents"]
+flatpak-runtime = "25.08"      # of org.freedesktop.Platform
+```
+
+An AppImage uses the system's libraries, so it runs on distributions as old as
+the one that built it. The tool says which glibc it needs; build on an older
+distribution to reach more. A Flatpak is built with this computer's compiler
+and libraries too, so its runtime must have that glibc as well.
+
+## Updates
+
+With `[updates]` in `Incular.toml`, every package but the Flatpak can
+[update itself](/docs/api/platform/updates). `cargo incular release sign` offers
+the packages to installed copies.

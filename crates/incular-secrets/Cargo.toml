@@ -1,0 +1,63 @@
+[package]
+name = "incular-secrets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Small secrets in the system's own store for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-secrets"
+keywords = ["keychain", "secrets", "ui", "incular"]
+categories = ["gui", "authentication"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "android/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+incular-platform = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+# Its macros need the crate itself, not only `incular_android::native::jni`.
+jni = { workspace = true }
+ndk-context = { workspace = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+core-foundation = { workspace = true }
+security-framework = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = { workspace = true }
+tokio = { workspace = true, features = ["macros"] }
+zbus = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+
+# The unit tests talk to a keyring of their own, without a bus.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { workspace = true, features = ["p2p"] }
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]
+
+# The Kotlin half, which `cargo incular` compiles into Android apps.
+[package.metadata.incular.plugin.android]
+sources = ["android/src/main/kotlin"]
