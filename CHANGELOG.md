@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A `Signal` or `ValueNotifier` that nothing observes takes half the memory, 55
+  bytes instead of 110 for a number, and is made in half the time. Reading the
+  same signal many times in one build subscribes once.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

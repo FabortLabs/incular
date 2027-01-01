@@ -227,11 +227,15 @@ pub(super) fn track_dependency(dependency: Rc<dyn Dependency>) {
         };
         if let Some(element) = scope.element {
             let binding = &scope.binding;
+            let Some(queue) = binding.queue.upgrade() else {
+                return;
+            };
+            if queue.borrow().follows(element, dependency.source().id()) {
+                return;
+            }
             let tracked =
                 subscribe_element(dependency, binding.root, element, binding.queue.clone());
-            if let Some(queue) = binding.queue.upgrade() {
-                queue.borrow_mut().record(element, tracked);
-            }
+            queue.borrow_mut().record(element, tracked);
         } else if let Some(initial_dependencies) = &scope.initial_dependencies {
             initial_dependencies.borrow_mut().record_signal(dependency);
         }

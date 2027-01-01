@@ -321,14 +321,17 @@ impl ReactiveQueue {
         remove_rare(&mut self.dependencies, &id);
         remove_rare(&mut self.focus_scopes, &id);
     }
+    /// Keeps the subscription to a source that `id` does not follow yet.
     pub(crate) fn record(&mut self, id: ElementId, dep: TrackedDependency) {
-        let entries = self.dependencies.entry(id).or_default();
-        if !entries
-            .iter()
-            .any(|current| current.source_id == dep.source_id)
-        {
-            entries.push(dep);
-        }
+        self.dependencies.entry(id).or_default().push(dep);
+    }
+
+    /// Whether `id` follows the source already, so that reading it once more
+    /// needs no subscription.
+    pub(crate) fn follows(&self, id: ElementId, source_id: u64) -> bool {
+        self.dependencies
+            .get(&id)
+            .is_some_and(|entries| entries.iter().any(|known| known.source_id == source_id))
     }
 
     pub(crate) fn watch_focus_scope(
@@ -794,7 +797,7 @@ impl<T: 'static> Signal<T> {
         true
     }
     pub fn dependent_count(&self) -> usize {
-        self.inner.source().subscriber_count()
+        self.inner.value.subscriber_count()
     }
     /// Reads the value without registering a dependency.
     #[track_caller]
@@ -893,7 +896,7 @@ impl<T: 'static> Signal<T> {
             .dev_write_count
             .set(self.inner.dev_write_count.get() + 1);
         scheduler_counters::SIGNAL_WRITES.fetch_add(1, Ordering::Relaxed);
-        self.inner.source().notify();
+        self.inner.value.notify();
     }
 }
 
