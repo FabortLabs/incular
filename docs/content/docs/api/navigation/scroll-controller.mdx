@@ -53,6 +53,68 @@ fn main() {
 
 `PageController = ScrollController` (see [`PageView`](/docs/api/navigation/page-view)).
 
+## ItemScrollController
+
+Scrolls to an item by its index, whatever its height. The list measures the
+rows around the target in the same frame, so the item lands exactly in place
+and the rows before it are never built.
+
+```rust
+use std::time::Duration;
+
+use incular::prelude::*;
+
+fn main() {
+    // Opens at row 500. Use `new()` to open at the top.
+    let items = ItemScrollController::starting_at(500);
+    let app = Application::new(move |_cx| {
+        let jump = items.clone();
+        Directionality::new(
+            TextDirection::Ltr,
+            Column::builder()
+                .children(vec![
+                    Widget::from(
+                        GestureDetector::new(Text::new("Go to row 20")).on_tap(move || {
+                            jump.animate_to(
+                                ItemTarget::centered(20),
+                                Duration::from_millis(300),
+                                Curve::EaseInOut,
+                            );
+                        }),
+                    ),
+                    Expanded::new(
+                        ListView::builder(10_000, |i| Text::new(format!("row {i}")))
+                            .item_controller(&items),
+                    )
+                    .into(),
+                ])
+                .build(),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+| Member | Notes |
+| --- | --- |
+| `starting_at(target)` | Opens the list at an item. A restored scroll position wins |
+| `jump_to(target)` | Shows the item in the next frame |
+| `animate_to(target, dur, curve)` | Bends towards the item while rows on the way are measured. `animate_to_completion` returns a future |
+| `visible_items()` | The range of items on screen. A builder that reads it rebuilds when it changes |
+| `on_visible_items_changed(f)` | Calls `f` with each new range until the subscription is dropped |
+| `item_position(index)` | The item's edges in the viewport, in logical pixels |
+
+A target is an index, which goes to the leading edge, or
+`ItemTarget::centered(index)` or `ItemTarget::trailing(index)`. Near the ends
+of the list an item stays as close as the content allows.
+
+`ListView` and `GridView` take `.item_controller(&items)`. In a
+`CustomScrollView`, give it to the sliver: `SliverList::builder(..)
+.item_controller(&items)`. Indices count that sliver's items only, and items
+land below pinned headers. Animated and reorderable lists do not take one yet.
+
 ## ScrollPhysics
 
 Use `apply_to` (or the `parent` builder) to compose with another policy.

@@ -92,7 +92,10 @@ fn a_pulled_plug_reaches_everyone() {
 fn options_find_the_camera() {
     let front = CameraInfo::new("7", "Selfie").with_facing(Facing::Front);
     let _test = TestCamera::with_info(front.clone());
-    assert_eq!(block_on(camera::cameras()).unwrap(), [front.clone()]);
+    assert_eq!(
+        block_on(camera::cameras()).unwrap(),
+        std::slice::from_ref(&front)
+    );
     let open = |options| block_on(camera::open_with(options)).map(|camera| camera.info().clone());
     assert_eq!(open(CameraOptions::new()), Ok(front.clone()));
     assert_eq!(open(CameraOptions::new().front()), Ok(front.clone()));

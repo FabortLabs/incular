@@ -8,6 +8,8 @@
 #![warn(missing_docs)]
 
 pub mod app_diagnostics;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_memory;
 pub mod commands;
 pub mod discovery;
 #[cfg(feature = "preview-discovery")]
@@ -453,12 +455,12 @@ pub fn process_rss_mb() -> usize {
 /// Private, resident and peak resident bytes of this process, read from the
 /// operating system without sampling other processes. Heap and GPU fields
 /// stay unset: the caller fills them from its allocator and renderer.
-/// Platforms without an implementation here (macOS, the BSDs) report zeros.
+/// Platforms without an implementation here (the BSDs) report zeros.
 #[must_use]
 pub fn process_memory() -> incular_devtools_protocol::ProcessMemory {
     #[allow(unused_mut)]
     let mut memory = incular_devtools_protocol::ProcessMemory::default();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         let field = |name: &str| {
             status
@@ -471,6 +473,10 @@ pub fn process_memory() -> incular_devtools_protocol::ProcessMemory {
         memory.resident_bytes = field("VmRSS:");
         memory.peak_resident_bytes = field("VmHWM:");
         memory.private_bytes = field("RssAnon:") + field("VmSwap:");
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if let Some(measured) = apple_memory::process_memory() {
+        memory = measured;
     }
     #[cfg(windows)]
     {
