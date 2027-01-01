@@ -5,6 +5,20 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Custom painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.
+
+- `ItemScrollController` scrolls lists and grids to an item whose height nobody
+  knows yet: `items.jump_to(500)`, `items.animate_to(ItemTarget::centered(500),
+  ..)`, or `ItemScrollController::starting_at(500)` to open there without
+  building the rows before it. `visible_items()` and
+  `on_visible_items_changed` report what is on screen. Pass it to
+  `.item_controller(&items)` on `ListView`, `GridView`, `SliverList`,
+  `SliverGrid` and the lists with known extents.
+- A fling or an `animate_to` no longer stops when a sliver corrects the scroll
+  offset during layout.
+- `ScrollDriveSample` has a new field, `finished`, for its last sample.
+- `Application::on_error` retains a UI-thread error callback for the lifetime of the application, including after non-blocking mobile and web startup.
+
 - `.masonry()` on a `GridView` or `SliverGrid` gives each tile its own height
   and puts it in the column that ends first. It builds only the tiles near the
   viewport, also after a jump. `.masonry_extents(|index, width| ..)` does the

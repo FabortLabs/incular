@@ -3,6 +3,10 @@
 pub use incular_accessibility as accessibility;
 pub use incular_animation as animation;
 pub use incular_assets as assets;
+/// Finds Bluetooth Low Energy devices and talks to them.
+#[cfg(feature = "bluetooth")]
+#[doc(inline)]
+pub use incular_bluetooth as bluetooth;
 pub use incular_config as config;
 #[cfg(feature = "controls")]
 pub use incular_controls as controls;
@@ -15,13 +19,15 @@ pub use incular_core::{ComputeError, ComputeOptions, ComputeTask, IS_WEB, comput
 pub mod foundation {
     pub use incular_core::{
         Category, DebugPrintBuffer, DocumentationIcon, ErrorDescription, ErrorDiagnostic,
-        FlutterError, FlutterErrorConsole, FlutterErrorDetails, FlutterStructuredErrorReporter,
-        MalformedFlutterError, MalformedFlutterErrorKind, Summary, debug_print_current_stack,
+        FlutterError, FlutterErrorConsole, FlutterErrorDetails, FlutterErrorHandler,
+        FlutterStructuredErrorReporter, MalformedFlutterError, MalformedFlutterErrorKind, Summary,
+        debug_print_current_stack,
     };
 }
 pub use incular_gestures as gestures;
 pub use incular_image as image;
 pub use incular_layout as layout;
+pub use incular_macros::asset;
 #[cfg(feature = "material")]
 pub use incular_material as material;
 pub use incular_navigation as navigation;
@@ -29,6 +35,7 @@ pub use incular_rendering as painting;
 pub use incular_rendering as rendering;
 pub use incular_runtime as runtime;
 pub use incular_semantics as semantics;
+pub use incular_svg as svg;
 pub use incular_text as text;
 pub use incular_widgets as widgets;
 pub use incular_widgets::widget_previews;
@@ -39,22 +46,59 @@ pub use incular_widgets::widget_previews;
     feature = "mobile-host"
 ))]
 #[doc(inline)]
-pub use incular_platform::{clipboard, device, files, links, notifications, permissions};
+pub use incular_platform::{
+    background, clipboard, device, files, links, notifications, permissions,
+};
 
 /// Checks the user by fingerprint or face.
 #[cfg(feature = "biometrics")]
 #[doc(inline)]
 pub use incular_biometrics as biometrics;
 
+/// The device's microphones, and sound that the app makes as it plays.
+#[cfg(feature = "audio")]
+#[doc(inline)]
+pub use incular_audio as audio;
+
 /// The device's cameras: a preview, photos, and frames to look at.
 #[cfg(feature = "camera")]
 #[doc(inline)]
 pub use incular_camera as camera;
 
+/// The system's video and audio encoders and decoders, as streams.
+#[cfg(feature = "codec")]
+#[doc(inline)]
+pub use incular_codec as codec;
+
+/// Captures the screen: a stream of frames, or one screenshot.
+#[cfg(feature = "screen-capture")]
+#[doc(inline)]
+pub use incular_screen_capture as screen_capture;
+
 /// Video frames, on the GPU or in memory, and the widget that shows them.
 #[cfg(feature = "video")]
 #[doc(inline)]
 pub use incular_video as video;
+
+/// Lets an installed desktop app update itself.
+#[cfg(feature = "updater")]
+#[doc(inline)]
+pub use incular_updater as updates;
+
+/// Writes widgets to PDF files.
+#[cfg(feature = "pdf")]
+#[doc(inline)]
+pub use incular_pdf as pdf;
+
+/// Prints PDFs through the system's print window.
+#[cfg(feature = "printing")]
+#[doc(inline)]
+pub use incular_printing as printing;
+
+/// Keeps small secrets in the system's own store.
+#[cfg(feature = "secrets")]
+#[doc(inline)]
+pub use incular_secrets as secrets;
 
 /// Public scrolling policies and notifications.
 ///
@@ -64,11 +108,12 @@ pub use incular_video as video;
 pub mod scroll {
     pub use incular_scroll::{
         BoundaryPhysics, ClampingScrollPhysics, DragStartBehavior, FixedExtentSliverMetrics,
-        PageMetrics, PageMetricsUpdate, RedundantBoundaryRequest, ScrollAnimation,
-        ScrollAnimationCompletion, ScrollController, ScrollControllerError, ScrollDecelerationRate,
-        ScrollDeferredLoadingHeuristic, ScrollDriveMove, ScrollDriveSample, ScrollMetrics,
-        ScrollNotification, ScrollNotificationContext, ScrollNotificationSubscription,
-        ScrollNotificationType, ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,
+        ItemPosition, ItemScrollController, ItemTarget, PageMetrics, PageMetricsUpdate,
+        RedundantBoundaryRequest, ScrollAnimation, ScrollAnimationCompletion, ScrollController,
+        ScrollControllerError, ScrollDecelerationRate, ScrollDeferredLoadingHeuristic,
+        ScrollDriveMove, ScrollDriveSample, ScrollMetrics, ScrollNotification,
+        ScrollNotificationContext, ScrollNotificationSubscription, ScrollNotificationType,
+        ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,
         SliverGeometryValidationError, SnapPhysics, apply_growth_direction_to_axis_direction,
     };
     pub use incular_widgets::{
@@ -83,11 +128,14 @@ pub mod scroll {
 pub mod reactive {
     pub use incular_macros::{Store, TypedForm};
     pub use incular_runtime::{
-        Action, ActionDispatchError, ActionError, ActionState, Effect, Field, Memo, Preferences,
-        PreferencesError, Query, QueryCache, QueryError, QueryHandle, QueryPages, QueryState,
-        ShowErrors, Store, StoreState, TextValue, TypedForm, TypedFormState,
+        Action, ActionDispatchError, ActionError, ActionState, Effect, Field, LatestTasks,
+        LatestTasksError, Memo, Preferences, PreferencesError, Query, QueryCache, QueryError,
+        QueryHandle, QueryPages, QueryState, ShowErrors, Store, StoreState, TextValue, TypedForm,
+        TypedFormState,
     };
 }
+
+pub use incular_macros::translations;
 
 /// Opts a public, zero-argument widget factory into native preview discovery.
 ///
@@ -163,6 +211,9 @@ pub mod motion {
 
 /// Common application-facing types for the initial native UI slice.
 pub mod prelude {
+    // Canvas text recording is an extension so rendering stays independent of shaping.
+    pub use incular_widgets::CanvasTextExt;
+
     // Motion: the extension traits and the functions every app reaches for.
     pub use incular_animation::{
         AnimationController, AnimationStatus, BoundedFrictionSimulation, ClampedSimulation, Curve,
@@ -231,11 +282,12 @@ pub mod prelude {
         ImageStreamSubscription, MemoryImage, ResizeImage, ResizeImageKey, ResizeImagePolicy,
         WeakImagePlayback, decode_image_from_list,
     };
-    #[cfg(not(target_arch = "wasm32"))]
     pub use incular_image::{
-        NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
-        NetworkImageRequest, NetworkImageResponse,
+        NetworkImage, NetworkImageLoader, NetworkImageOptions, NetworkImageRequest,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use incular_image::{NetworkImageHttpClient, NetworkImageJob, NetworkImageResponse};
+    pub use incular_macros::asset;
     /// `#[derive(Routes)]` and `#[derive(RouteParam)]`, next to the traits.
     pub use incular_macros::{RouteParam, Routes};
     /// `#[derive(Store)]` and `#[derive(TypedForm)]`, next to the
@@ -307,23 +359,28 @@ pub mod prelude {
     pub use incular_rendering::{PathBooleanError, PathOperation};
     pub use incular_rendering::{PathMetric, PathMetrics, PathTangent};
     pub use incular_rendering::{VertexMode, Vertices, VerticesError};
-    /// `localStorage` persistence, the browser default for restoration.
+    /// `localStorage` persistence, which all tabs of a site share.
     #[cfg(target_arch = "wasm32")]
     pub use incular_runtime::BrowserRestorationStore;
+    /// The context of an application's root builder, which can also start
+    /// tasks and open windows. Everything below the root builds with a
+    /// [`BuildContext`].
+    pub use incular_runtime::BuildContext as AppContext;
     /// Browser targets have no Tokio runtime.
     #[cfg(not(target_arch = "wasm32"))]
     pub use incular_runtime::TokioHandle;
     pub use incular_runtime::{
         AccessibilityDiagnostics, Application, ApplicationDiagnostics, ApplicationLifecycle,
-        AsyncState, AsyncValue, BudgetStatistics, BuildContext, ClaimedRestorationScope,
-        EditingDiagnostics, FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord,
-        FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
-        KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
-        NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
-        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot, Preferences,
-        PreferencesError, ProfilerMode, Query, QueryCache, QueryError, QueryHandle, QueryPages,
-        QueryState, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
-        RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
+        AsyncState, AsyncValue, BudgetStatistics, ClaimedRestorationScope, EditingDiagnostics,
+        FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord, FrameStatistics,
+        GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
+        KeyMessageHandlerError, LastWindowPolicy, LatestTasks, LatestTasksError, Memo,
+        NativeOperationCompletionStatus, NativeOperationRequest, NativeWindowCommand,
+        OutletAttachError, OutletError, OutletId, OutletPlacement, PendingRestorationScope,
+        PerformanceHub, PerformanceSnapshot, Preferences, PreferencesError, ProfilerMode, Query,
+        QueryCache, QueryError, QueryHandle, QueryPages, QueryState, RenderFrameMetrics,
+        Restorable, RestorableWindowFactory, RestorationConfig, RestorationDiagnostics,
+        RestorationHandle, RestorationHandoffError, RestorationMigration,
         RestorationOwnershipConflict, RestorationRelocationError, RestorationStore,
         RestorationStoreError, RouteFocusOwner, RouteFocusState, RouteOutlet, RouteOutletObservers,
         RouteTaskBinding, Runtime, RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters,
@@ -332,6 +389,7 @@ pub mod prelude {
         WindowDiagnostics, WindowError, WindowFocusSubscription, WindowHandle, WindowOpener,
         WindowPlacementError, WindowRestorationId,
     };
+    pub use incular_runtime::{Action, ActionDispatchError, ActionError, ActionState};
     #[cfg(any(
         feature = "desktop-host",
         feature = "web-host",
@@ -365,6 +423,7 @@ pub mod prelude {
         TextScaler, TextSelection, TextShadow, TextSpan, TextStyle, TextStyleApply, TextWidthBasis,
         WidgetSpan, lerp_font_variations,
     };
+    pub use incular_widgets::BuildContext;
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;
     pub use incular_widgets::Property;
     pub use incular_widgets::TextureFrameNotifier;
@@ -407,6 +466,7 @@ pub mod prelude {
     };
     pub use incular_widgets::{RadioClient, RadioGroupRegistry, RawRadioState};
     pub use incular_widgets::{RedoTextIntent, SelectAllTextIntent, UndoTextIntent};
+    pub use incular_widgets::{local, widgets};
     // Developer-experience layers: chainable modifiers, effect chains and
     // responsive breakpoints.
     pub use incular_widgets::extensions::{
@@ -417,7 +477,7 @@ pub mod prelude {
     // Explicit animation builders, the transition controllers and Flutter's
     // `RelativeRect`.
     pub use incular_widgets::{
-        AbsorbPointer, Action, ActionContext, ActionDispatchInvocation, ActionDispatcher,
+        AbsorbPointer, ActionContext, ActionDispatchInvocation, ActionDispatcher,
         ActionInvocationPhase, ActionListener, ActionLookupError, ActionOutput,
         ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, ActionScope, Actions,
         ActivateIntent, Align, AlignTransition, AnimatedAlign, AnimatedContainer,
@@ -472,9 +532,10 @@ pub mod prelude {
         HeroFlightShuttleBuilder, HeroMode, HeroPlaceholderBuilder, HeroRectTween,
         HeroShuttleContext, HeroTag, Icon, IconTheme, IgnoreBaseline, IgnorePointer, Image,
         ImageErrorBuilder, ImageFiltered, ImageFrameBuilder, ImageIcon, ImageLoadingBuilder,
-        ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer,
-        InteractiveViewerViewport, InvalidChildVicinity, Keep, KeepAlive, KeepAliveHandle,
-        KeepAliveNotification, KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
+        ImageRepeat, IndexedSliver, IndexedStack, InheritedModel, InheritedModelData, Intent,
+        InteractiveViewer, InteractiveViewerViewport, InvalidChildVicinity, ItemPosition,
+        ItemScrollController, ItemTarget, Keep, KeepAlive, KeepAliveHandle, KeepAliveNotification,
+        KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
         LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
         ListWheelScrollView, ListWheelViewport, Listener, ListenerCallbacks, Localizations,
         LogicalShortcutKey, LongPressDraggable, LookupBoundary, MatrixTransition, MediaQuery,
@@ -537,32 +598,32 @@ pub mod prelude {
         SparseTableError, Stack, StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate,
         StatusTransitionWidget, StreamAlreadyListened, StreamBuilder, StreamBuilderBase,
         StreamEvent, StretchEffect, StretchingOverscrollIndicator, StringRouteInformationParser,
-        SystemContextMenu, Table, TableBorder, TableCell, TableCellVerticalAlignment,
-        TableColumnWidth, TableRow, TableRowLengthError, TapRegion, TapRegionCallbacks,
-        TapRegionGroupId, TapRegionSurface, Text, TextFieldTapRegion, TextInputActionHint,
-        TextInputTypeHint, Texture, TextureAlreadyRegistered, TextureRegistration, TextureRegistry,
-        TickerMode, TickerModeData, TickerModeEnabledNotifier, TickerModeValuesNotifier, TileMode,
-        Title, TitleController, TitleData, TitleError, ToolbarOptions, TooltipAnimationBuilder,
-        TooltipComponentBuilder, TooltipDurations, TooltipPositionContext, TooltipPositionDelegate,
-        TooltipTriggerMode, TooltipVisibility, Transform, TransformationController,
-        TraversalDirection, TraversalEdgeBehavior, TreeRowAnimation, TreeSliver,
-        TreeSliverController, TreeSliverIndentation, TreeSliverNode, TreeSliverNodeId,
-        TweenAnimation, TweenAnimationBuilder, TweenAnimationWidgetBuilder,
-        TwoDimensionalChildDelegate, TwoDimensionalChildLayout, TwoDimensionalConstraints,
-        TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
-        TwoDimensionalViewport, TwoDimensionalViewportLayout, TwoDimensionalViewportParentData,
-        UiCompleter, UiFuture, UiStream, UiStreamController, UiStreamSubscription,
-        UnconstrainedBox, UndoHistory, UndoHistoryOptions, UndoHistoryValue,
-        UnmanagedRestorationScope, View, ViewAnchor, ViewAnchorController, ViewAnchorData,
-        ViewAnchorSubscription, ViewCollection, ViewController, ViewData, ViewEvent, ViewId,
-        ViewLifecycle, ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction,
-        VoidCallbackIntent, WheelChildDelegate, WheelChildLayout, WheelLayout, WheelMatrix,
-        WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp, WidgetsAppController,
-        WidgetsAppData, WidgetsAppRouterOptions, WillPopScope, WindowChromeSink, WindowController,
-        WindowDelegate, WindowDragRegion, WindowOpenError, WindowPositioner,
-        WindowPositionerAnchor, WindowPositionerConstraintAdjustment, WindowRegistry,
-        WindowResizeRegion, WindowScope, WindowScopeData, Wrap, lerp_outlined_border,
-        normalize_route_location,
+        Svg, SvgColors, SvgPicture, SystemContextMenu, Table, TableBorder, TableCell,
+        TableCellVerticalAlignment, TableColumnWidth, TableRow, TableRowLengthError, TapRegion,
+        TapRegionCallbacks, TapRegionGroupId, TapRegionSurface, Text, TextFieldTapRegion,
+        TextInputActionHint, TextInputTypeHint, Texture, TextureAlreadyRegistered,
+        TextureRegistration, TextureRegistry, TickerMode, TickerModeData,
+        TickerModeEnabledNotifier, TickerModeValuesNotifier, TileMode, Title, TitleController,
+        TitleData, TitleError, ToolbarOptions, TooltipAnimationBuilder, TooltipComponentBuilder,
+        TooltipDurations, TooltipPositionContext, TooltipPositionDelegate, TooltipTriggerMode,
+        TooltipVisibility, Transform, TransformationController, TraversalDirection,
+        TraversalEdgeBehavior, TreeRowAnimation, TreeSliver, TreeSliverController,
+        TreeSliverIndentation, TreeSliverNode, TreeSliverNodeId, TweenAnimation,
+        TweenAnimationBuilder, TweenAnimationWidgetBuilder, TwoDimensionalChildDelegate,
+        TwoDimensionalChildLayout, TwoDimensionalConstraints, TwoDimensionalScrollDelta,
+        TwoDimensionalScrollView, TwoDimensionalScrollable, TwoDimensionalViewport,
+        TwoDimensionalViewportLayout, TwoDimensionalViewportParentData, UiCompleter, UiFuture,
+        UiStream, UiStreamController, UiStreamSubscription, UnconstrainedBox, UndoHistory,
+        UndoHistoryOptions, UndoHistoryValue, UnmanagedRestorationScope, View, ViewAnchor,
+        ViewAnchorController, ViewAnchorData, ViewAnchorSubscription, ViewCollection,
+        ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle, ViewMetrics, ViewSubscription,
+        Viewport, Visibility, VoidCallbackAction, VoidCallbackIntent, WheelChildDelegate,
+        WheelChildLayout, WheelLayout, WheelMatrix, WheelProjection, Widget,
+        WidgetOrderTraversalPolicy, WidgetsApp, WidgetsAppController, WidgetsAppData,
+        WidgetsAppRouterOptions, WillPopScope, WindowChromeSink, WindowController, WindowDelegate,
+        WindowDragRegion, WindowOpenError, WindowPositioner, WindowPositionerAnchor,
+        WindowPositionerConstraintAdjustment, WindowRegistry, WindowResizeRegion, WindowScope,
+        WindowScopeData, Wrap, lerp_outlined_border, normalize_route_location,
     };
     pub use incular_widgets::{
         AnimatedBuilder, Listenable, ListenableBuilder, OpacityController, RelativeRect,
@@ -578,21 +639,27 @@ pub mod prelude {
     };
 }
 
-/// Opt-in Controls convenience imports. Controls stay separate from the base
+/// Opt-in Controls convenience imports, with the base [`prelude`]. Controls stay separate from the base
 /// prelude so applications without the optional `controls` feature keep the
 /// renderer-neutral API surface.
 #[cfg(feature = "controls")]
 pub mod controls_prelude {
+    pub use crate::prelude::*;
     pub use incular_controls::prelude::*;
 }
 
-/// Opt-in Material convenience imports. Material is intentionally not part of
+/// Opt-in Material convenience imports, with the base [`prelude`]. Material is intentionally not part of
 /// [`prelude`] so a base Widgets application cannot accidentally depend on a
 /// design system. Enable the `material` feature and import this module when
 /// using Material components.
 #[cfg(feature = "material")]
 pub mod material_prelude {
+    pub use crate::prelude::*;
     pub use incular_material::prelude::*;
+    // Material's own types win over the neutral ones of the same name.
+    pub use incular_material::prelude::{
+        Dialog, MenuController, RadioGroup, TextInputAction, TextInputType, TooltipTriggerMode,
+    };
 }
 
 pub use incular_core::app_build_version;
@@ -655,10 +722,19 @@ const DECLARED_LINKS: Option<&str> = option_env!("INCULAR_LINKS");
 ))]
 const DECLARED_APP: Option<&str> = option_env!("INCULAR_APP");
 
+/// The app's id, under which its background tasks are kept; set like the
+/// others.
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+const DECLARED_ID: Option<&str> = option_env!("INCULAR_APP_ID");
+
 /// Runs an application on the native backend selected by the compilation target.
 #[cfg(all(feature = "desktop-host", target_os = "linux"))]
 pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_linux::RunError> {
     application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_id(DECLARED_ID);
     application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_linux::run_application(application)
 }
@@ -667,13 +743,15 @@ pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_
 #[cfg(all(feature = "desktop-host", target_os = "windows"))]
 pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_windows::RunError> {
     application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
+    application.declare_id(DECLARED_ID);
     application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
     incular_windows::run_application(application)
 }
 /// Runs the native macOS event loop on the calling main thread.
 /// Returns typed backend errors.
 #[cfg(all(feature = "desktop-host", target_os = "macos"))]
-pub fn run(application: incular_runtime::Application) -> Result<(), incular_macos::RunError> {
+pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_macos::RunError> {
+    application.declare_id(DECLARED_ID);
     incular_macos::run_application(application)
 }
 

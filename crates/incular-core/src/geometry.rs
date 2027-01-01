@@ -164,6 +164,20 @@ impl Color {
         }
     }
 
+    /// An opaque color.
+    #[must_use]
+    pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self::rgba(red, green, blue, 255)
+    }
+
+    /// An opaque color written as on the web: `Color::hex(0x2B62E3)`.
+    /// Panics above `0xFFFFFF`; [`Self::from_argb32`] takes an alpha byte.
+    #[must_use]
+    pub const fn hex(rgb: u32) -> Self {
+        assert!(rgb <= 0xFF_FFFF, "Color::hex takes 0xRRGGBB, without alpha");
+        Self::from_argb32(0xFF00_0000 | rgb)
+    }
+
     /// Decodes a packed alpha/red/green/blue value in that byte order.
     #[must_use]
     pub const fn from_argb32(value: u32) -> Self {

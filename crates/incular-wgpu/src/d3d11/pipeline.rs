@@ -28,6 +28,8 @@ fn factor(f: BlendFactor) -> D3D11_BLEND {
     match f {
         BlendFactor::One => D3D11_BLEND_ONE,
         BlendFactor::Zero => D3D11_BLEND_ZERO,
+        BlendFactor::Src => D3D11_BLEND_SRC_COLOR,
+        BlendFactor::OneMinusSrc => D3D11_BLEND_INV_SRC_COLOR,
         BlendFactor::SrcAlpha => D3D11_BLEND_SRC_ALPHA,
         BlendFactor::OneMinusSrcAlpha => D3D11_BLEND_INV_SRC_ALPHA,
         BlendFactor::DstAlpha => D3D11_BLEND_DEST_ALPHA,

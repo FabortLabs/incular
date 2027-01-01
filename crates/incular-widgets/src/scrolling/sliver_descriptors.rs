@@ -310,6 +310,10 @@ impl SliverList {
         )
     }
 
+    pub(super) const fn slots_per_item(&self) -> usize {
+        if self.separated { 2 } else { 1 }
+    }
+
     /// Adds an offset to the accessibility index of each logical item.
     /// Separator slots remain unindexed.
     #[must_use]
@@ -325,7 +329,7 @@ impl SliverList {
         mut self,
         callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
     ) -> Self {
-        let stride = if self.separated { 2 } else { 1 };
+        let stride = self.slots_per_item();
         self.find_child_index = Some(Rc::new(move |key| callback(key)?.checked_mul(stride)));
         self
     }
@@ -2965,6 +2969,16 @@ impl CrossAxisGroupRenderSliver {
 }
 
 impl RenderSliver for CrossAxisGroupRenderSliver {
+    fn visit_item_slivers(
+        &self,
+        place: super::ItemSliverPlace,
+        visit: &mut dyn FnMut(&Rc<super::ItemSliver>, super::ItemSliverPlace),
+    ) {
+        for (sliver, _) in &self.children {
+            sliver.visit_item_slivers(place, visit);
+        }
+    }
+
     fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
         for (lane, (sliver, _)) in self.children.iter().enumerate() {
             super::geometry::append_scoped_packed_grids(&**sliver, lane, out);

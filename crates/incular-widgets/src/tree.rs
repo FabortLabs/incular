@@ -1700,6 +1700,9 @@ enum ScrollTickerMotion {
         move_to: Option<
             Box<dyn Fn(incular_scroll::ScrollDriveSample) -> incular_scroll::ScrollDriveMove>,
         >,
+        /// The motion aims at an item and steers by the live offset, so a
+        /// layout may correct that offset under it.
+        steers: bool,
     },
 }
 
@@ -1811,6 +1814,7 @@ pub struct ScrollbarDragDiagnostics {
     pub thumb_top: f32,
     pub scroll_offset: f32,
 }
+#[derive(Clone)]
 struct SemanticBuild {
     element: ElementId,
     role: SemanticRole,

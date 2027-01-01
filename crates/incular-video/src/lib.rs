@@ -26,11 +26,13 @@ mod view;
 
 pub use frame::{Rotation, VideoFrame};
 pub use incular_platform::PhysicalSize;
+#[cfg(target_os = "linux")]
+pub use incular_wgpu::{DmaBuf, DmaBufPlane};
 pub use incular_wgpu::{RgbLayout, YuvColor, YuvLayout, YuvMatrix, YuvRange};
-#[cfg(target_os = "android")]
-pub use native::FrameReader;
 #[cfg(target_os = "windows")]
 pub use native::SharedTexture;
+#[cfg(target_os = "android")]
+pub use native::{FrameQueue, FrameReader};
 pub use pixels::{FramePixels, FramePlanes, InvalidFrame, PixelLayout, PixelPlane};
 pub use texture::VideoTexture;
 pub use view::VideoView;
