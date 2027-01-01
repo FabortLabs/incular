@@ -748,6 +748,52 @@ impl DesktopHost {
         }
     }
 
+    /// Releases the GPU caches of windows minimized or covered for a while,
+    /// and the shared ones once no window or popup can be seen. Returns when
+    /// to look again. A window that the application itself hides may still be
+    /// drawn, so it keeps its caches.
+    fn trim_hidden_windows(
+        &mut self,
+        now: incular_core::time::Instant,
+    ) -> Option<incular_core::time::Instant> {
+        use incular_host::HiddenTrimStep;
+        let mut wake: Option<incular_core::time::Instant> = None;
+        let mut due = false;
+        for state in self.windows.values_mut() {
+            match state
+                .hidden_trim
+                .poll(state.environment.is_out_of_sight(), now)
+            {
+                HiddenTrimStep::Wait(at) => wake = Some(wake.map_or(at, |wake| wake.min(at))),
+                // A frame still on its way settles on a later turn.
+                HiddenTrimStep::Due => due |= state.surface.idle_renderer().is_some(),
+                HiddenTrimStep::Visible | HiddenTrimStep::Trimmed => {}
+            }
+        }
+        if due && let Some(shared) = &self.shared_gpu {
+            // Windows trimmed earlier come along: the shared caches only go
+            // when every renderer of the device is here.
+            let (mut trims, mut renderers): (Vec<_>, Vec<_>) = self
+                .windows
+                .values_mut()
+                .filter_map(|state| {
+                    let step = state
+                        .hidden_trim
+                        .poll(state.environment.is_out_of_sight(), now);
+                    if !matches!(step, HiddenTrimStep::Due | HiddenTrimStep::Trimmed) {
+                        return None;
+                    }
+                    Some((&mut state.hidden_trim, state.surface.idle_renderer()?))
+                })
+                .unzip();
+            shared.trim_hidden(renderers.iter_mut().map(|renderer| &mut **renderer));
+            for trim in &mut trims {
+                trim.note_trimmed();
+            }
+        }
+        wake
+    }
+
     fn drain_application_lifecycle(&mut self) {
         for lifecycle in self.platform_services.take_application_lifecycle_events() {
             self.application.handle_application_lifecycle(lifecycle);
@@ -1282,6 +1328,7 @@ impl DesktopHost {
                 transient_bounds_published: false,
                 scene_beside_popups: incular_rendering::DisplayList::default(),
                 surface,
+                hidden_trim: incular_host::HiddenTrim::default(),
                 window,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
@@ -3116,6 +3163,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
         }
+        take_wake(self.trim_hidden_windows(now));
         for state in self.transient_windows.values_mut() {
             let (dispatch, wake) = state.poll_retry(now);
             take_wake(wake);
