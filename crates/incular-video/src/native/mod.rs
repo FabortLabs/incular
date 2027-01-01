@@ -24,7 +24,7 @@ mod web;
 mod windows;
 
 #[cfg(target_os = "android")]
-pub use android::FrameReader;
+pub use android::{FrameQueue, FrameReader};
 #[cfg(target_os = "android")]
 pub(crate) use android::{Imports, NativePicture};
 #[cfg(any(target_os = "ios", target_os = "macos"))]

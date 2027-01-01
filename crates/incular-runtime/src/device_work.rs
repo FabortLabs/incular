@@ -16,6 +16,10 @@ impl Application {
             match work {
                 BackgroundWork::Future(future) => drop(tokio.spawn(future)),
                 BackgroundWork::Blocking(work) => drop(tokio.spawn_blocking(work)),
+                BackgroundWork::Sleep(duration, reply) => drop(tokio.spawn(async move {
+                    crate::sleep(duration).await;
+                    reply.send(Ok(()));
+                })),
             }
         }
 
@@ -42,6 +46,10 @@ impl Application {
                 match work {
                     BackgroundWork::Future(future) => future.await,
                     BackgroundWork::Blocking(work) => work(),
+                    BackgroundWork::Sleep(duration, reply) => {
+                        crate::sleep(duration).await;
+                        reply.send(Ok(()));
+                    }
                 }
             });
         });

@@ -7,7 +7,7 @@
 //! shaping actually emits.
 
 use incular_text::{
-    TextAlign, TextClusterSpan, TextEngine, TextLayoutOptions, TextLine, TextStyle,
+    TextAlign, TextClusterSpan, TextEngine, TextGeometry, TextLayoutOptions, TextLine, TextStyle,
 };
 use std::sync::Arc;
 
@@ -278,5 +278,43 @@ fn a_cluster_keeps_its_direction_and_source_apart() {
         let moved = cluster.with_source(10..12);
         assert_eq!((moved.range(), moved.is_rtl()), (10..12, rtl));
         assert_eq!((moved.left, moved.right), (1., 2.));
+    }
+}
+
+#[test]
+fn reading_many_ranges_of_a_line_matches_asking_for_each() {
+    let mut engine = TextEngine::new();
+    // In logical, reverse and mixed order, short and long, with an offset.
+    let lines = [
+        "short",
+        &"plain words and e\u{301} marks ".repeat(12),
+        &"\u{5d0}\u{5d1}\u{5d2} \u{5d3}\u{5d4} ".repeat(20),
+        &"left \u{5d0}\u{5d1}\u{5d2} 12 right ".repeat(12),
+        &"f\u{200c}i \u{1f468}\u{200d}\u{1f469} ".repeat(12),
+        "",
+    ];
+    let text = lines.join("\n");
+    let layout = engine.layout(&text, &TextStyle::default(), None, TextAlign::Start);
+    let document = layout.lines.iter().zip(TextGeometry::lines(&*layout));
+    let mut state = 7_u64;
+    let mut random = |below: usize| {
+        // SplitMix64: ranges that nest, overlap, touch and are empty.
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((mixed ^ (mixed >> 31)) % below as u64) as usize
+    };
+    for (line, placed) in document {
+        let mut reader = placed.selection_reader();
+        for round in 0..400 {
+            let start = line.start.saturating_sub(3) + random(line.end - line.start + 6);
+            let end = match round % 4 {
+                0 => start + random(4),
+                1 => line.end,
+                _ => random(text.len()),
+            };
+            let expected = line.selection_spans(start, end);
+            assert_eq!(reader.spans(start, end), expected, "{start}..{end}");
+        }
     }
 }

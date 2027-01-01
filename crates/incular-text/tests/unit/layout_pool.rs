@@ -2,7 +2,7 @@ use super::*;
 use crate::{TextLayoutOptions, TextStyle};
 
 fn get(pool: &mut LayoutPool<Layout<()>>, key: &LayoutKey<'_>) -> Option<Layout<()>> {
-    pool.get(key, digest(key))
+    pool.get_with(key, digest(key), |layout| layout.clone())
 }
 
 #[test]

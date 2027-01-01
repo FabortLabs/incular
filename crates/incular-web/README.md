@@ -18,8 +18,16 @@ or source-include the shared host.
 
 ## Building
 
-Enable the facade's `web` feature with default features disabled and build
-for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
+[`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli)
+builds the module, its JavaScript and a page, and serves them:
+
+```text
+cargo incular run web -p incular-counter-example
+cargo incular build web -p incular-counter-example --dist
+```
+
+By hand, enable the facade's `web` feature with default features disabled and
+build for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
 `wasm-bindgen-cli` matching the locked `wasm-bindgen` version:
 
 ```text
@@ -37,8 +45,8 @@ this module 6 to 7% smaller but its download 1 to 1.7% larger. The default
 Inter Regular and Bold fonts share identical tables in one 776,900-byte
 TrueType collection (see `default-font` below).
 
-Load the generated module from a page (`import init from "./counter.js";
-await init();`) served over HTTP. `incular::run` returns as soon as the host is
+A page of your own loads the module with `import init from "./counter.js";
+await init();`, served over HTTP. `incular::run` returns as soon as the host is
 installed: the page owns the event loop and the application keeps running in
 browser callbacks.
 
@@ -74,6 +82,9 @@ on the browser target.
   launch. The browser host emits it once on an animation frame after the
   first primary-canvas render settles. Deferred initial renders and retriable
   surface skips do not trigger it.
+- `incular-start-failed` on `window` says that the application cannot start: the
+  host refused to run it, or its first window got no renderer. The console has
+  the reason.
 - The first window's title is the document title, and it takes keyboard
   focus at launch without scrolling the page that contains it. Canvases set `touch-action: none` so touches reach gesture
   recognizers instead of panning or zooming the page, and file drops on them
@@ -106,12 +117,24 @@ on the browser target.
   `HtmlElementView::new("registered-type")`. The factory gets the view ID
   and optional JSON creation parameters. Use a fresh, detached element
   per mounted view; a duplicate registration keeps the prior factory.
+- Background tasks (`incular::background`) run while a page is open. Chromium
+  also runs them after it was closed, once the network returns or, for an
+  installed app, now and then, if the page names a worker file of the app's:
+  `<meta name="incular-worker" content="incular-worker.js">`. Next to the
+  page, that file holds `import init from "./app.js"; self.incular = init;`
+  with the name of your generated module. The app's `main` then runs in a
+  service worker, without `window` or `document`, and `run` returns without
+  drawing.
 - Browser history: give a `Router` a `BrowserRouteInformationProvider`. The
   router starts at the route in the URL, its navigations add history entries,
   and the back and forward buttons deliver the entry they reach. Routes live in
   the URL fragment (`UrlStrategy::Hash`, any static host) or the path
   (`UrlStrategy::Path`, which needs the server to answer every route with the
-  page). Off the browser the provider is an in-memory one starting at `/`.
+  page). Paths start at the site root. If the application is served from a
+  directory, name it in the page's head with `<base href="/app/">`, ending in a
+  slash: the route `/settings` is then `/app/settings`. The same tag keeps
+  relative addresses, such as `./counter.js`, working on every route. Off the
+  browser the provider is an in-memory one starting at `/`.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
   `incular::clipboard` reads and writes the browser's directly, and reports
@@ -134,7 +157,9 @@ on the browser target.
   own dictionaries are left out of browser builds.
 - `Preferences::open` keeps settings in the origin's `localStorage`.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
-  `localStorage` (`BrowserRestorationStore`).
+  `localStorage` (`BrowserRestorationStore`), where a new tab finds the latest
+  one, and each tab's own in its `sessionStorage`, which it restores when it
+  reloads.
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
   `forced-colors` feed the runtime environment and are observed for changes.
   Winit reports the color scheme per window. A hidden page is `Suspended`
@@ -182,7 +207,8 @@ failing on console errors, a missing context, no presented frame or a blank
 screenshot. `--examples`, `--backends`, `--profile` and `--software`
 (SwiftShader, for machines without a GPU) narrow or adapt the run. The
 `Screenshots` workflow runs the WebGL2 pass on every push.
-`scripts/web-notifications.py` then tries the `notifications` example's service worker. Firefox and Safari are not covered by it.
+`scripts/web-notifications.py` then tries the `notifications` example's service worker,
+and `scripts/web-background.py` the `background` example's. Firefox and Safari are not covered by it.
 
 ## Updating bundled Inter
 

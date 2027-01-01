@@ -111,6 +111,18 @@ pub trait DesktopPlatformServices {
         notifications::install_host(capabilities, NoNotifications);
     }
 
+    /// Installs what answers `incular_platform::background`, before the first
+    /// window opens. Tasks are kept under `id`, the app's in `Incular.toml`, and
+    /// run while the application does. Without an id they are forgotten when it
+    /// ends.
+    fn install_background(&self, id: Option<&str>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::background::install(id, None);
+        // A page has no files. `incular-web` brings its own.
+        #[cfg(target_arch = "wasm32")]
+        let _ = id;
+    }
+
     /// Installs what answers `incular_platform::links`, before the first window
     /// opens. `declared` holds the schemes of the app on systems that need to
     /// be told at run time.
@@ -276,6 +288,11 @@ pub trait DesktopPlatformServices {
     #[cfg(target_arch = "wasm32")]
     fn window_render_settled(&self, _window: &Window) {}
 
+    /// An application window could not open: the browser gave it no surface or
+    /// no renderer. The error is in the page's console already.
+    #[cfg(target_arch = "wasm32")]
+    fn window_failed(&self) {}
+
     /// The application changed a window's title.
     fn window_title_changed(&self, _window: &Window, _title: &str) {}
 
@@ -314,7 +331,7 @@ pub trait DesktopPlatformServices {
     /// channel) for `window`: creates, places, forwards pointers to or
     /// disposes a native view. A WGPU surface cannot composite native views
     /// into its own output, so a host that supports them places them above
-    /// it. The default drops every command and the view's area stays empty.
+    /// it. The default drops every command.
     fn apply_platform_view_command(
         &self,
         _window: &Window,
@@ -324,13 +341,26 @@ pub trait DesktopPlatformServices {
 
     /// Applies a platform view command, optionally returning a synchronous
     /// host acknowledgement. Existing adapters can keep the one-way hook.
+    ///
+    /// The default of a host whose [`Self::platform_view_compositing`] is
+    /// [`incular_platform::PlatformViewCompositing::Unsupported`] refuses
+    /// every creation, so the app learns why the view's area stays empty.
     fn apply_platform_view_command_with_reply(
         &self,
         window: &Window,
         command: &incular_platform::PlatformViewCommand,
     ) -> Option<incular_platform::PlatformViewHostEvent> {
         self.apply_platform_view_command(window, command);
-        None
+        match self.platform_view_compositing() {
+            incular_platform::PlatformViewCompositing::Unsupported => {
+                command.unsupported_on(match std::env::consts::OS {
+                    "windows" => "Windows",
+                    "linux" => "Linux",
+                    other => other,
+                })
+            }
+            incular_platform::PlatformViewCompositing::AboveSurface => None,
+        }
     }
 
     /// Text input that arrived outside Winit, in order, for the windows it
