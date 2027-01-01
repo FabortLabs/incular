@@ -11,6 +11,7 @@ use crate::{
     config::AppConfig,
     plist, process,
     project::{HotReload, Profile, Project, Target},
+    shortcuts::shortcuts_variable,
 };
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -182,18 +183,22 @@ pub(crate) fn plist_entries(config: &AppConfig, executable: &str) -> plist::Entr
 pub fn desktop_entry(config: &AppConfig, executable: &Path, window_class: &str) -> String {
     // The format's own escapes apply on top of the quoting of `Exec`.
     let escape = |text: &str| text.replace('\\', r"\\");
-    let mut exec = String::new();
-    for character in executable.to_string_lossy().chars() {
-        match character {
-            '"' | '`' | '$' | '\\' => exec.extend(['\\', character]),
-            '%' => exec.push_str("%%"),
-            other => exec.push(other),
+    let quote = |text: &str| {
+        let mut quoted = String::from("\"");
+        for character in text.chars() {
+            match character {
+                '"' | '`' | '$' | '\\' => quoted.extend(['\\', character]),
+                '%' => quoted.push_str("%%"),
+                other => quoted.push(other),
+            }
         }
-    }
+        quoted.push('"');
+        escape(&quoted)
+    };
+    let program = quote(&executable.to_string_lossy());
     let mut entry = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" %u\nTerminal=false\n",
+        "[Desktop Entry]\nType=Application\nName={}\nExec={program} %u\nTerminal=false\n",
         escape(&config.name),
-        escape(&exec)
     );
     let mut add = |key: &str, value: &str| {
         // Writing to a `String` can't fail.
@@ -212,6 +217,19 @@ pub fn desktop_entry(config: &AppConfig, executable: &Path, window_class: &str) 
             .map(|scheme| format!("x-scheme-handler/{scheme};"))
             .collect();
         add("MimeType", &types);
+    }
+    if !config.shortcuts.is_empty() {
+        let ids = (0..config.shortcuts.len()).map(|index| format!("shortcut{index};"));
+        add("Actions", &ids.collect::<String>());
+    }
+    // Each has a group of its own after the entry's keys.
+    for (index, shortcut) in config.shortcuts.iter().enumerate() {
+        let _ = write!(
+            entry,
+            "\n[Desktop Action shortcut{index}]\nName={}\nExec={program} {}\n",
+            escape(&shortcut.title),
+            quote(&shortcut.link)
+        );
     }
     entry
 }
@@ -280,6 +298,9 @@ fn declare(command: &mut Command, config: &AppConfig) {
     command.env("INCULAR_APP_ID", &config.id);
     if let Some(app) = app_variable(config) {
         command.env("INCULAR_APP", app);
+    }
+    if let Some(shortcuts) = shortcuts_variable(config) {
+        command.env("INCULAR_SHORTCUTS", shortcuts);
     }
     // They hand a link over as an argument.
     if let Some(links) = links_variable(config) {

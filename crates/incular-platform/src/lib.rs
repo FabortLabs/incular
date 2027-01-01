@@ -16,6 +16,7 @@ mod application_shell;
 pub mod autofill;
 mod back_gesture;
 pub mod background;
+pub mod badge;
 mod browser_context_menu;
 #[cfg(target_arch = "wasm32")]
 mod browser_tab_handoff;
@@ -73,6 +74,7 @@ pub use flutter_text_input_style::{
 pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
 pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
 mod android_view_motion;
+pub mod icon_shortcuts;
 pub mod links;
 pub mod message_codecs;
 pub mod notifications;
@@ -85,6 +87,7 @@ mod scribe;
 mod semantics_messages;
 mod sensitive_content_service;
 mod spell_check;
+pub mod store_review;
 mod system_chrome;
 mod system_context_menu;
 mod system_environment;

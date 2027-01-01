@@ -16,6 +16,8 @@ mod announcements;
 #[cfg(target_arch = "wasm32")]
 mod background;
 #[cfg(target_arch = "wasm32")]
+mod badge;
+#[cfg(target_arch = "wasm32")]
 mod base_path;
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
@@ -477,6 +479,12 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_icon_services(&self, _application: &incular_runtime::Application) {
+        badge::install();
+        incular_platform::icon_shortcuts::install_unsupported();
+        incular_platform::store_review::install_unsupported();
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {

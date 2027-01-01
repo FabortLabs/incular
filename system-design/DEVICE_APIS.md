@@ -100,7 +100,7 @@ The same rules hold for every API, so knowing one is knowing all:
 | Kind | Home | Which |
 | --- | --- | --- |
 | Shared types: `DeviceError`, `DeviceFuture`, `DeviceEvents` | `incular-platform`, module `device` | — |
-| Services tied to the event loop, launch or activity | contract in `incular-platform`, native half in each shell crate | permissions, clipboard, links, notifications, files |
+| Services tied to the event loop, launch or activity | contract in `incular-platform`, native half in each shell crate | permissions, clipboard, links, icon shortcuts, badge, store review, notifications, files |
 | Hardware with large dependencies | a crate of its own, behind a facade feature | `incular-biometrics`, `incular-bluetooth`, `incular-camera`, `incular-screen-capture`, `incular-codec` |
 | Background work | contract in `incular-platform`, entry points in the mobile shells | background |
 

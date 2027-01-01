@@ -249,6 +249,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = ["std", 
 # The version wgpu-hal uses, whose Vulkan objects are its types.
 ash = { version = "0.38", default-features = false }
 objc2-ui-kit = "0.3.2"
+objc2-store-kit = { version = "0.3.2", default-features = false, features = ["std", "SKStoreReviewController"] }
 objc2-photos-ui = { version = "0.3.2", default-features = false, features = ["std", "PHPicker"] }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 

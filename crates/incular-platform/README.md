@@ -54,6 +54,10 @@ what opens them (`links::install_host`). Incoming ones arrive through
 `links::deliver` and to the outermost mounted router; a host never does so
 itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
 
+`icon_shortcuts`, `badge` and `store_review` are about the app's icon and its
+store. Shortcuts open links, so a host hands them over like any other. A shell
+without one of the three calls its `install_unsupported`.
+
 `notifications` shows notifications through a `NotificationHost`. It checks what
 the app passes, asks for the permission and makes one call after the other, so a
 host only shows and cancels. A host keeps `Notification::response` with each

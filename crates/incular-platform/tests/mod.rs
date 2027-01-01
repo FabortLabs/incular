@@ -110,6 +110,8 @@ mod flutter350_text_input_wire_errors;
 mod flutter350_undo_channel;
 #[path = "flutter350_window_positioner.rs"]
 mod flutter350_window_positioner;
+#[path = "icon.rs"]
+mod icon;
 #[path = "links.rs"]
 mod links;
 #[path = "notifications.rs"]

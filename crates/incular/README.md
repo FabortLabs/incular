@@ -78,6 +78,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Without it, Windows uses its system ICU (Windows 10 version 1903 or later), macOS and iOS use `CFStringTokenizer`, and Android uses `android.icu` (Android 7.0 or later). | No |
 | `media` | The system's player behind `VideoPlayerController` and `AudioPlayer`: Media3 on Android (0.9 MB of the APK), AVPlayer on iOS and macOS, `MediaPlayer` on Windows, GStreamer on Linux (loaded when used) and `<video>` on the web | No |
 | `biometrics` | `incular::biometrics`: checks the user by fingerprint or face, on the web through passkeys. | No |
+| `store-review` | Google Play's review prompt behind `incular::store_review` on Android, with Play's library. Other systems need no feature | No |
 | `bluetooth` | `incular::bluetooth`: finds and talks to Bluetooth Low Energy devices, on the web in browsers based on Chromium. | No |
 | `video` | `incular::video`: shows video frames of your own, and lets you read those of a camera. | No |
 | `camera` | `incular::camera`: the device's cameras, with preview, photos and frames. Enables `video` and `permission-camera`. | No |

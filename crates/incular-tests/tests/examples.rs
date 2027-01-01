@@ -3,6 +3,8 @@
 
 #[path = "../../../examples/animation/tests/example_tests.rs"]
 mod animation;
+#[path = "../../../examples/app_icon/tests/example_tests.rs"]
+mod app_icon;
 #[path = "../../../examples/async_runtime/tests/example_tests.rs"]
 mod async_runtime;
 #[path = "../../../examples/audio/tests/example_tests.rs"]

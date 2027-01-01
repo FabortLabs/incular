@@ -9,6 +9,7 @@ use crate::{
     links::Links,
     process,
     project::{AndroidPlugins, AndroidService, Profile, Project},
+    shortcuts,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -536,6 +537,12 @@ fn gradle_files(project: &GradleProject<'_>) -> Vec<(PathBuf, String)> {
     let version = process::kotlin_string(version);
     let permissions = uses_permissions(config, project.permissions);
     let link_filters = link_filters(&config.links);
+    let shortcut_resources = shortcuts::android_resources(config);
+    let shortcuts = if shortcut_resources.is_some() {
+        "            <meta-data android:name=\"android.app.shortcuts\" android:resource=\"@xml/incular_shortcuts\" />\n"
+    } else {
+        ""
+    };
     let notifies = config.permissions.notifications.is_some();
     let receiver = if notifies { NOTIFICATION_RECEIVER } else { "" };
     let label = process::xml_escape(&config.name);
@@ -704,7 +711,7 @@ android {{
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-{link_filters}        </activity>
+{link_filters}{shortcuts}        </activity>
 {receiver}{services}        <!-- Images and files that the app copied, for the app they are pasted into. -->
         <provider
             android:name="dev.incular.ClipboardProvider"
@@ -726,6 +733,13 @@ android {{
     if let Some(xml) = network_security {
         let path = resources.join("xml").join("incular_network_security.xml");
         files.push((path, xml));
+    }
+    if let Some((list, strings)) = shortcut_resources {
+        files.push((resources.join("xml").join("incular_shortcuts.xml"), list));
+        files.push((
+            resources.join("values").join("incular_shortcuts.xml"),
+            strings,
+        ));
     }
     if notifies {
         let path = resources.join("raw").join("incular_keep.xml");

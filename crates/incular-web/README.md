@@ -173,6 +173,7 @@ on the browser target.
   allow it (`worker-src blob:`).
 - `incular::links` opens web addresses in a new tab without access to the page, and
   reports the address the page was opened with.
+- `incular::badge` needs the page to be installed as an app.
 - `incular::notifications` shows them through a service worker, `notifications.js`,
   which `wasm-bindgen` writes to `snippets/`. Only a worker can do so in Chrome for
   Android, add buttons, and open a page that was closed. It keeps a response in the

@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 mod application_shell;
 #[cfg(target_os = "linux")]
+mod badge;
+#[cfg(target_os = "linux")]
 mod clipboard;
 #[cfg(target_os = "linux")]
 mod environment;
@@ -84,6 +86,12 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_icon_services(&self, application: &incular_runtime::Application) {
+        badge::install(application.declared_id());
+        incular_platform::icon_shortcuts::install_unsupported();
+        incular_platform::store_review::install_unsupported();
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {

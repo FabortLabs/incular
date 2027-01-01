@@ -48,6 +48,7 @@ mod background;
 mod clipboard;
 mod feedback;
 mod files;
+mod icon;
 mod java;
 mod links;
 #[cfg(feature = "media")]
@@ -55,6 +56,8 @@ mod media;
 mod notifications;
 mod permissions;
 mod platform_views;
+#[cfg(feature = "store-review")]
+mod store_review;
 mod system_chrome;
 mod text_input;
 mod text_services;
@@ -522,6 +525,12 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    icon::install();
+    incular_platform::badge::install_unsupported();
+    #[cfg(feature = "store-review")]
+    store_review::install();
+    #[cfg(not(feature = "store-review"))]
+    incular_platform::store_review::install_unsupported();
     notifications::install();
     background::install();
     let mut engine = MobileEngine::new(application, wake);
@@ -1000,6 +1009,10 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         }
         #[cfg(feature = "media")]
         if !media::register(env) {
+            return JNI_ERR;
+        }
+        #[cfg(feature = "store-review")]
+        if !store_review::register(env) {
             return JNI_ERR;
         }
     }
