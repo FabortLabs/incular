@@ -28,6 +28,10 @@ iOS platform integration for Incular.
   input view lies over its field on an iPad for it, and answers UIKit's
   questions about carets and selections from the laid out characters.
 
+- Under a mouse or trackpad an iPad shows a beam over text and hides the
+  pointer for `MouseCursor::Hidden`. iPadOS has no shapes for the other
+  cursors, which leave the system's round pointer.
+
 - iOS fills and saves a form with a password as a whole, so each field of its
   `AutofillGroup` has a hidden input view while the form is open.
 
@@ -56,6 +60,10 @@ iOS platform integration for Incular.
 - Links arrive at the scene, when it connects and later: own schemes as URL
   contexts, web addresses as user activities. `links::open` answers
   `Unavailable` when no app takes the address.
+- `incular::share` shows a `UIActivityViewController`, on an iPad in the middle of
+  the screen.
+- `incular::network` goes through `NWPathMonitor`
+  (`incular_host::install_network`, shared with macOS).
 - `incular::notifications` goes through the notification center
   (`incular_host::install_notifications`, shared with macOS), with the
   `permission-notifications` feature.

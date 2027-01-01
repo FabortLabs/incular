@@ -86,3 +86,68 @@ fn browser_routes_start_at_the_root_off_the_browser() {
         .expect("implicit route reports succeed");
     assert_eq!(provider.value().location(), "/implicit");
 }
+
+#[test]
+fn path_routes_live_below_the_base_the_page_names() {
+    let path = UrlStrategy::Path;
+    let base = Some("https://example.com/app/");
+    for (url, route) in [
+        ("https://example.com/app/", "/"),
+        ("https://example.com/app", "/"),
+        (
+            "https://example.com/app/settings?tab=2#top",
+            "/settings?tab=2#top",
+        ),
+        ("https://example.com/app?tab=2", "/?tab=2"),
+        // Outside the base.
+        ("https://example.com/apple/pie", "/apple/pie"),
+        ("https://example.com/", "/"),
+    ] {
+        assert_eq!(path.route_at(url, base), route, "{url}");
+    }
+    let page = "https://example.com/app/settings?tab=2#top";
+    for (route, url) in [
+        ("/", "https://example.com/app/"),
+        ("/users/7?all=1", "https://example.com/app/users/7?all=1"),
+        ("users", "https://example.com/app/users"),
+    ] {
+        assert_eq!(path.url_for(route, page, base), url);
+    }
+}
+
+#[test]
+fn path_routes_start_at_the_site_root_without_a_usable_base() {
+    let path = UrlStrategy::Path;
+    let page = "http://localhost:8080/users/7?all=1";
+    for base in [
+        None,
+        Some("http://localhost:8080/"),
+        // A file is in the directory before it.
+        Some("http://localhost:8080/index.html?v=2/3"),
+        // Another origin holds the page's files, not its routes.
+        Some("https://cdn.example.com/users/"),
+        Some("http://localhost:80801/users/"),
+    ] {
+        assert_eq!(path.route_at(page, base), "/users/7?all=1", "{base:?}");
+        assert_eq!(
+            path.url_for("/settings", page, base),
+            "http://localhost:8080/settings",
+            "{base:?}"
+        );
+    }
+}
+
+#[test]
+fn hash_routes_stay_on_the_page_whatever_its_base() {
+    let hash = UrlStrategy::Hash;
+    let page = "https://example.com/app/index.html?lang=en";
+    let base = Some("https://example.com/");
+    assert_eq!(hash.route_at(page, base), "");
+    let shown = hash.url_for("/settings", page, base);
+    assert_eq!(shown, format!("{page}#/settings"));
+    assert_eq!(hash.route_at(&shown, base), "/settings");
+    assert_eq!(
+        hash.url_for("/users#top", &shown, base),
+        format!("{page}#/users#top")
+    );
+}

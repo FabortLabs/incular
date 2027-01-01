@@ -210,6 +210,23 @@ impl WindowSurfaceTarget {
     }
 }
 
+/// Configures the surface of a new renderer. A driver that refuses is an
+/// error the host can act on, for example with another backend.
+pub(crate) fn configure_new_surface(
+    surface: &wgpu::Surface<'_>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Result<(), crate::RendererError> {
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    try_configure(surface, device, config)
+        .map_err(|error| crate::RendererError::DriverInitialization(error.to_string()))?;
+    #[cfg(any(incular_d3d11, target_arch = "wasm32"))]
+    configure_surface(surface, device, config);
+    #[cfg(incular_d3d11)]
+    surface.check_configuration()?;
+    Ok(())
+}
+
 /// Configures `surface`, which waits for the GPU to finish earlier work.
 ///
 /// wgpu counts it as a failure when another thread submits meanwhile, as the
@@ -223,14 +240,30 @@ pub(crate) fn configure_surface(
     // Direct3D 11 waits for nothing, and a browser's page thread cannot wait
     // for the outcome.
     #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
-    for _ in 0..8 {
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        surface.configure(device, config);
-        // Native error scopes resolve at once.
-        if pollster::block_on(scope.pop()).is_none() {
-            return;
-        }
+    if try_configure(surface, device, config).is_ok() {
+        return;
     }
     // By now it is another error, which goes the usual way.
     surface.configure(device, config);
+}
+
+#[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+fn try_configure(
+    surface: &wgpu::Surface<'_>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Result<(), wgpu::Error> {
+    let mut attempts = 8;
+    loop {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        surface.configure(device, config);
+        // Native error scopes resolve at once.
+        let Some(error) = pollster::block_on(scope.pop()) else {
+            return Ok(());
+        };
+        attempts -= 1;
+        if attempts == 0 {
+            return Err(error);
+        }
+    }
 }

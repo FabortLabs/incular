@@ -507,8 +507,10 @@ const AGENTS_FILE: &str = "AGENTS.md";
 /// `agents_guide` test runs its Rust example.
 const AGENTS_MD: &str = include_str!("templates/AGENTS.md");
 
-const MAIN_RS: &str = r#"use incular::controls_prelude::PrimaryButton;
-use incular::prelude::*;
+/// What `cargo incular api` prints.
+pub(crate) const API_MD: &str = include_str!("templates/API.md");
+
+const MAIN_RS: &str = r#"use incular::material_prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // State lives outside the build closure and survives every rebuild and
@@ -516,29 +518,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let count = Signal::new(0_u32);
 
     let app = Application::new(move |_cx| {
-        let increment = count.clone();
-        let rows: Vec<Widget> = vec![
-            // Reading the signal subscribes this build to it.
-            Text::new(format!("Clicked {} times", count.get())).into(),
-            PrimaryButton::builder()
-                .label("Click me")
-                .on_click(move || increment.update(|n| *n += 1))
-                .build()
-                .into(),
-        ];
-        Directionality::new(
-            TextDirection::Ltr,
-            Container::builder()
-                .alignment(Alignment::CENTER)
-                .child(
-                    Column::builder()
-                        .main_axis_size(MainAxisSize::Min)
-                        .spacing(12.0)
-                        .children(rows)
-                        .build(),
-                )
-                .build(),
-        )
+        MaterialApp::new(Scaffold::new(
+            Column::new(widgets![
+                // Only this text rebuilds when the signal changes.
+                count.watch(|n| Text::new(format!("Clicked {n} times"))),
+                FilledButton::new("Click me").on_pressed(count.update_with(|n| *n += 1)),
+            ])
+            .main_min()
+            .spacing(12.0)
+            .centered(),
+        ))
         .into()
     })?;
 
