@@ -16,8 +16,8 @@ use incular_gestures::PointerEvent;
 use incular_scroll::{ItemScrollController, ItemTarget, ScrollController};
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::{
-    CustomScrollView, GridView, IndexedSliver, ListView, PinnedHeaderSliver, SizedBox, Sliver, SliverGrid,
-    SliverGridDelegate, SliverList, SliverPadding, SliverToBoxAdapter, Widget,
+    CustomScrollView, GridView, IndexedSliver, ListView, PinnedHeaderSliver, SizedBox, Sliver,
+    SliverGrid, SliverGridDelegate, SliverList, SliverPadding, SliverToBoxAdapter, Widget,
 };
 
 const VIEWPORT: f32 = 400.;
@@ -575,7 +575,11 @@ fn lists_with_known_extents_need_no_measuring() {
         view.assert_leading(640, 0.);
         items.jump_to(ItemTarget::centered(12));
         view.layout();
-        let extent = if matches!(kind, 1 | 2) { height(12) } else { 50. };
+        let extent = if matches!(kind, 1 | 2) {
+            height(12)
+        } else {
+            50.
+        };
         view.assert_leading(12, (VIEWPORT - extent) / 2.);
     }
 }
