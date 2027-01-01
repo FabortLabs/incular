@@ -56,6 +56,8 @@ iOS platform integration for Incular.
 - Links arrive at the scene, when it connects and later: own schemes as URL
   contexts, web addresses as user activities. `links::open` answers
   `Unavailable` when no app takes the address.
+- `incular::network` goes through `NWPathMonitor`
+  (`incular_host::install_network`, shared with macOS).
 - `incular::notifications` goes through the notification center
   (`incular_host::install_notifications`, shared with macOS), with the
   `permission-notifications` feature.

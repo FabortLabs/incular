@@ -52,6 +52,7 @@ mod java;
 mod links;
 #[cfg(feature = "media")]
 mod media;
+mod network;
 mod notifications;
 mod permissions;
 mod platform_views;
@@ -522,6 +523,7 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    network::install();
     notifications::install();
     background::install();
     let mut engine = MobileEngine::new(application, wake);
@@ -866,6 +868,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeClipboardChanged",
             c"()V",
             clipboard::native_changed as *mut c_void,
+        ),
+        method(
+            c"nativeNetworkChanged",
+            c"(ZIZ)V",
+            network::native_changed as *mut c_void,
         ),
         method(
             c"nativeActivityResult",

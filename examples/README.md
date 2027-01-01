@@ -79,6 +79,8 @@ The newer visual integration galleries are:
   light. It asks for the camera when it is turned on.
 - `screen_capture` — a live view of what the user chooses to capture, screenshots,
   and a button for each display where the app may name one.
+- `network` — how the device is connected, and a query that loads again by itself
+  when the network is back.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
 - `background` — a task that runs every 15 minutes, on phones also after the app

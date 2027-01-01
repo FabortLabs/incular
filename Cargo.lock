@@ -2733,6 +2733,7 @@ name = "incular-host"
 version = "0.1.6"
 dependencies = [
  "block2 0.6.2",
+ "dispatch2",
  "incular-config",
  "incular-core",
  "incular-platform",
@@ -3011,6 +3012,13 @@ dependencies = [
 
 [[package]]
 name = "incular-navigation-showcase-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-network-example"
 version = "0.1.6"
 dependencies = [
  "incular",

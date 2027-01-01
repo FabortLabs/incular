@@ -408,4 +408,7 @@ internal object IncularNative {
 
     /** The clipboard has new contents; see [SystemClipboard.watch]. */
     @JvmStatic external fun nativeClipboardChanged()
+
+    /** The device uses another network, or none; see [NetworkWatcher]. */
+    @JvmStatic external fun nativeNetworkChanged(isOnline: Boolean, kind: Int, isMetered: Boolean)
 }

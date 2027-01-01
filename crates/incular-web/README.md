@@ -160,6 +160,8 @@ on the browser target.
   Safari before version 26 writes there only from a worker, which the crate then
   starts from a `blob:` address; a page with a content security policy has to
   allow it (`worker-src blob:`).
+- `incular::network` goes by `navigator.onLine`, and by `navigator.connection`
+  for the kind where the browser has it.
 - `incular::links` opens web addresses in a new tab without access to the page, and
   reports the address the page was opened with.
 - `incular::notifications` shows them through a service worker, `notifications.js`,

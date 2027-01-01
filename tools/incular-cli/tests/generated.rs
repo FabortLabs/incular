@@ -411,8 +411,9 @@ fn permission<'a>(manifest: &'a str, name: &str) -> &'a str {
 #[test]
 fn an_app_that_declares_nothing_asks_for_nothing() {
     let manifest = manifest("");
-    assert_eq!(manifest.matches("<uses-permission").count(), 1);
+    assert_eq!(manifest.matches("<uses-permission").count(), 2);
     assert_eq!(permission(&manifest, "INTERNET"), "");
+    assert_eq!(permission(&manifest, "ACCESS_NETWORK_STATE"), "");
     assert!(!manifest.contains("uses-feature"), "{manifest}");
     assert!(!manifest.contains("BROWSABLE"), "{manifest}");
     let config = config(APP);

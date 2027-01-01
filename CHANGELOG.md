@@ -72,6 +72,10 @@ a version and date when publishing.
   `GpuTexture::with_yuv_color` sets matrix and range.
 - **Breaking (`incular-wgpu`):** `DmaBuf` has a list of `planes`. Move `fd`,
   `stride` and `offset` into one `DmaBufPlane`.
+- `incular::network` tells whether the device is connected to a network, how, and
+  when that changes, on Android, iOS, macOS, Windows, Linux and the web. Queries on
+  screen that are stale or failed load again when the network is back. Android
+  apps now declare `ACCESS_NETWORK_STATE`, which asks the user nothing.
 - `incular::links` opens addresses in other apps and reports the links that
   open yours, on Android, iOS, Windows, macOS, Linux and the web. The outermost
   `Router` follows incoming links by itself;
