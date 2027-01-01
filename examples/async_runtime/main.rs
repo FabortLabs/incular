@@ -61,7 +61,7 @@ fn main() {
     incular::run(app).expect("native async runtime application");
 }
 
-fn start_timer(cx: &BuildContext, state: &Signal<AsyncValue<String>>) {
+fn start_timer(cx: &AppContext, state: &Signal<AsyncValue<String>>) {
     let state = state.clone();
     cx.spawn_into(
         async {
@@ -74,7 +74,7 @@ fn start_timer(cx: &BuildContext, state: &Signal<AsyncValue<String>>) {
     );
 }
 
-fn start_sum(cx: &BuildContext, state: &Signal<AsyncValue<String>>) {
+fn start_sum(cx: &AppContext, state: &Signal<AsyncValue<String>>) {
     let state = state.clone();
     cx.spawn_blocking(
         || (1_u64..=25_000).sum::<u64>(),
@@ -92,7 +92,7 @@ fn finished(result: Result<String, TaskFailure>) -> AsyncValue<String> {
 
 /// Closing a scope cancels the tasks in it, so none of them can write to a
 /// component that is gone.
-fn cancel_with_scope(cx: &BuildContext) -> Task<()> {
+fn cancel_with_scope(cx: &AppContext) -> Task<()> {
     let scope = cx.task_scope();
     let task = cx.spawn_in(&scope, async {
         incular::runtime::sleep(Duration::from_secs(30)).await;

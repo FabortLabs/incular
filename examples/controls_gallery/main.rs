@@ -6,7 +6,7 @@
 //! between the light and the dark theme.
 
 use incular::prelude::{
-    Application, BorderRadius, BoxDecoration, Brightness, BuildContext, Color, Column,
+    AppContext, Application, BorderRadius, BoxDecoration, Brightness, Color, Column,
     ConstrainedBox, Constraints, Container, CrossAxisAlignment, DefaultTextStyle, Directionality,
     EdgeInsets, Expanded, FontWeight, MainAxisAlignment, MainAxisSize, Padding, Row, SafeArea,
     Signal, SingleChildScrollView, Size, SizedBox, Spacer, Text, TextDirection, TextStyle, Widget,
@@ -126,7 +126,7 @@ fn main() {
 }
 
 /// The system brightness, unless `INCULAR_EXAMPLE_THEME` overrides it.
-fn system_is_dark(cx: &BuildContext) -> bool {
+fn system_is_dark(cx: &AppContext) -> bool {
     match std::env::var("INCULAR_EXAMPLE_THEME").as_deref() {
         Ok(theme) => theme == "dark",
         Err(_) => cx.brightness() == Brightness::Dark,

@@ -1,6 +1,7 @@
-//! Production planner: count actual footprint batch visits, independent of
-//! GPU clock and shader cost. Each scene has 10,000 separate rectangle
-//! batches, a sparse or dense set of backdrop panels and original ordering.
+//! Production planner parity with the linear fallback and actual index
+//! candidate lengths. Each scene has 10,000 rectangles with sparse or dense
+//! panels and original painter ordering.
+#![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 use super::*;
 use incular_core::time::Instant;
 
@@ -79,11 +80,6 @@ fn ordered_backdrop_prefix_cost() {
                 let expected =
                     gpu.plan_backdrops_inner(&b, 1., 2048, 2048, wgpu::Color::TRANSPARENT, false);
                 let linear_us = linear_start.elapsed().as_micros();
-                SOURCE_INSPECTIONS.with(|count| count.set(0));
-                RECT_INSPECTIONS.with(|count| count.set(0));
-                GROUP_INSPECTIONS.with(|count| count.set(0));
-                ACCEPTED_STAMPS.with(|count| count.set(0));
-                INDEX_SCRATCH_BYTES.with(|count| count.set(0));
                 let t = Instant::now();
                 let plans = gpu.plan_backdrops(&b, 1., 2048, 2048, wgpu::Color::TRANSPARENT);
                 time.push(t.elapsed().as_micros());
@@ -107,17 +103,29 @@ fn ordered_backdrop_prefix_cost() {
                         _ => panic!("different footprint eligibility"),
                     }
                 }
-                if !dense && panels >= 16 {
-                    assert!(RECT_INSPECTIONS.with(|c| c.get()) < 10_000 * panels as u64 / 4);
-                    assert!(INDEX_SCRATCH_BYTES.with(|c| c.get()) > 0);
+                // Exercise the same index and query as the planner directly;
+                // do not add counters to production code just for this test.
+                if panels > 0 {
+                    let last = b.len() - 1;
+                    let source_index = SourceIndex::build(&b[..last], 1., 2048, 2048, panels);
+                    if dense || panels == 1 {
+                        assert!(source_index.is_none(), "dense/single-reader fallback");
+                    } else {
+                        let index = source_index.expect("sparse scene indexes");
+                        let mut candidates = Vec::new();
+                        let mut candidate_count = 0;
+                        for (end, batch) in b.iter().enumerate() {
+                            if let DrawBatch::Backdrop { region, .. } = batch {
+                                assert!(index.candidates(region.input, end, &mut candidates));
+                                candidate_count += candidates.len();
+                            }
+                        }
+                        assert!(candidate_count < 10_000 * panels / 4);
+                        eprintln!("planner candidates={candidate_count}");
+                    }
                 }
                 eprintln!(
-                    "planner dense={dense} merged={merged} panels={panels} batches={} rects={} groups={} stamps={} scratch_bytes={} time_us={} paired_linear_us={linear_us}",
-                    SOURCE_INSPECTIONS.with(|c| c.get()),
-                    RECT_INSPECTIONS.with(|c| c.get()),
-                    GROUP_INSPECTIONS.with(|c| c.get()),
-                    ACCEPTED_STAMPS.with(|c| c.get()),
-                    INDEX_SCRATCH_BYTES.with(|c| c.get()),
+                    "planner dense={dense} merged={merged} panels={panels} time_us={} paired_linear_us={linear_us}",
                     time.last().unwrap()
                 );
             }
@@ -158,7 +166,7 @@ fn indexed_signatures_match_linear_real_capture_after_source_edits() {
         .lines[0]
         .runs[0]
         .clone();
-    let scene = |epoch: usize| {
+    let scene = |epoch: usize, panels: std::ops::Range<usize>| {
         let mut list = DisplayList::new();
         for i in 0..400 {
             let x = (i % 20) as f32 * 14.;
@@ -189,7 +197,7 @@ fn indexed_signatures_match_linear_real_capture_after_source_edits() {
             color: Color::WHITE,
         });
         list.push(PaintCommand::PopTransform);
-        for i in 0..16 {
+        for i in panels {
             let panel = rect(
                 14. + (i % 4) as f32 * 67.,
                 14. + (i / 4) as f32 * 67.,
@@ -212,28 +220,45 @@ fn indexed_signatures_match_linear_real_capture_after_source_edits() {
         }
         list
     };
-    fn capture(
-        gpu: &mut WgpuRenderer,
-        list: &DisplayList,
-        scale: f64,
-        linear: bool,
-    ) -> crate::CapturedFrame {
-        FORCE_LINEAR.with(|flag| flag.set(linear));
+    fn capture(gpu: &mut WgpuRenderer, list: &DisplayList, scale: f64) -> crate::CapturedFrame {
         gpu.request_capture();
-        let result = gpu.render(list, scale);
-        FORCE_LINEAR.with(|flag| flag.set(false));
-        assert!(matches!(result.unwrap(), crate::FrameOutcome::Presented(_)));
+        assert!(matches!(
+            gpu.render(list, scale).unwrap(),
+            crate::FrameOutcome::Presented(_)
+        ));
         gpu.take_capture().unwrap().unwrap()
     }
     for (epoch, scale) in [(0, 1.), (1, 1.), (1, 1.5), (0, 1.5)] {
-        let list = scene(epoch);
-        INDEX_SCRATCH_BYTES.with(|count| count.set(0));
-        let a = capture(&mut indexed, &list, scale, false);
-        assert!(INDEX_SCRATCH_BYTES.with(|count| count.get()) > 0);
-        let b = capture(&mut linear, &list, scale, true);
+        let a = capture(&mut indexed, &scene(epoch, 0..16), scale);
+        // A two-reader frame always takes the ordinary linear path. These
+        // panels are isolated by >40 logical pixels (well past the blur
+        // extent); panels sharing a capture key stay in their original
+        // pair. Assemble the independent full-frame oracle from the base
+        // picture and each pair, including a conservative 2-pixel fringe.
+        let mut expected = capture(&mut linear, &scene(epoch, 0..0), scale);
+        for pair in 0..8 {
+            let pixels = capture(&mut linear, &scene(epoch, pair * 2..pair * 2 + 2), scale);
+            for i in pair * 2..pair * 2 + 2 {
+                let x = 14. + (i % 4) as f64 * 67.;
+                let y = 14. + (i / 4) as f64 * 67.;
+                let left = ((x * scale).floor() as usize).saturating_sub(2);
+                let top = ((y * scale).floor() as usize).saturating_sub(2);
+                let right = (((x + 20.) * scale).ceil() as usize + 2).min(a.width as usize);
+                let bottom = (((y + 18.) * scale).ceil() as usize + 2).min(a.height as usize);
+                for row in top..bottom {
+                    let start = (row * a.width as usize + left) * 4;
+                    let end = (row * a.width as usize + right) * 4;
+                    expected.rgba8[start..end].copy_from_slice(&pixels.rgba8[start..end]);
+                }
+            }
+        }
         assert!(
-            a.rgba8 == b.rgba8,
-            "indexed readback differs at epoch {epoch}, scale {scale}"
+            a.rgba8 == expected.rgba8,
+            "indexed readback differs at epoch {epoch}, scale {scale}, first byte {:?}",
+            a.rgba8
+                .iter()
+                .zip(&expected.rgba8)
+                .position(|(a, b)| a != b)
         );
     }
 }

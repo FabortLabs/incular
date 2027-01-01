@@ -1960,8 +1960,9 @@ impl WidgetTree {
                     // Flutter `LongPressDraggable` and the delayed reorder
                     // listener use a `DelayedMultiDragGestureRecognizer`: one
                     // recognizer that starts the drag after the delay.
-                    if let Some(delay) =
-                        drag_source.as_ref().and_then(|source| source.start_delay())
+                    if let Some(delay) = drag_source
+                        .as_ref()
+                        .and_then(|source| source.start_delay(kind))
                     {
                         recognizer.set_delayed_drag(Some(delay));
                     }
@@ -2953,7 +2954,7 @@ impl WidgetTree {
         // Transfer its bracket directly instead of reporting an idle
         // interval and letting release physics replace the request.
         if !cancelled
-            && !self.environment.reduced_motion
+            && !self.environment.animations_disabled()
             && let Some((request, completion)) = bracket.controller.take_tracked_drive()
         {
             finish_header(&mut header);
@@ -3085,7 +3086,7 @@ impl WidgetTree {
         }
         activity.release_drag_contact();
         if !cancelled
-            && !self.environment.reduced_motion
+            && !self.environment.animations_disabled()
             && let Some((request, completion)) = controller.take_tracked_drive()
         {
             self.start_driven_scroll(controller, request, completion);
@@ -3316,6 +3317,34 @@ impl WidgetTree {
         true
     }
 
+    /// Carries a running drive over a correction its own viewport applied
+    /// while it laid out (Flutter's `correctBy`, which keeps the activity).
+    /// `before` is the offset and revision the layout started from: a drive
+    /// that expected anything else had already lost the position. An
+    /// application's own simulation has absolute positions, which a
+    /// correction outdates, so it still ends.
+    pub(super) fn rebase_scroll_drives(
+        &mut self,
+        controller: &ScrollController,
+        before: incular_scroll::OwnedDrive,
+    ) {
+        for driver in &mut self.input.scroll_flings {
+            let follows = match driver.simulation {
+                ScrollTickerMotion::BuiltIn(_) => true,
+                ScrollTickerMotion::Custom { steers, .. } => steers,
+            };
+            if follows
+                && driver.controller == *controller
+                && driver.activity.is_current()
+                && driver.expected_offset == before.offset
+                && driver.expected_revision == before.revision
+            {
+                driver.expected_offset = controller.offset();
+                driver.expected_revision = controller.revision();
+            }
+        }
+    }
+
     fn refresh_local_ballistics(&mut self, now: Instant) {
         let stopped: Vec<_> = self
             .input
@@ -3344,8 +3373,8 @@ impl WidgetTree {
     /// listener takeover leaves the driver stale, so it drops silently
     /// with the newer activity intact. A same-value listener jump is a
     /// no-op command and disturbs nothing.
-    pub fn pump_scroll_flings(&mut self, now: Instant, reduced_motion: bool) -> bool {
-        self.start_scroll_animations(reduced_motion);
+    pub fn pump_scroll_flings(&mut self, now: Instant, animations_disabled: bool) -> bool {
+        self.start_scroll_animations(animations_disabled);
         if self.input.scroll_flings.is_empty() {
             return false;
         }
@@ -3355,7 +3384,7 @@ impl WidgetTree {
         let drivers = std::mem::take(&mut self.input.scroll_flings);
         let mut moved = 0u64;
         for mut driver in drivers {
-            if reduced_motion {
+            if animations_disabled {
                 driver.activity.finish();
                 continue;
             }
@@ -3422,6 +3451,7 @@ impl WidgetTree {
                     metrics: driver.controller.metrics(),
                     position,
                     velocity,
+                    finished: naturally_done,
                 });
                 if !driver.activity.is_current() {
                     continue;
@@ -3620,7 +3650,7 @@ impl WidgetTree {
     /// animation on the same controller and is pumped like a fling, so a
     /// pointer going down holds it and a jump interrupts it. The motion
     /// starts on the next frame, as an `AnimationController` ticker does.
-    fn start_scroll_animations(&mut self, reduced_motion: bool) {
+    fn start_scroll_animations(&mut self, animations_disabled: bool) {
         let controllers: Vec<ScrollController> = self
             .scroll_attachments
             .values()
@@ -3639,7 +3669,7 @@ impl WidgetTree {
                 let Some(simulation) = controller.take_pending_settle() else {
                     continue;
                 };
-                if reduced_motion {
+                if animations_disabled {
                     let target = if idle_snap {
                         simulation.final_x()
                     } else {
@@ -3676,9 +3706,16 @@ impl WidgetTree {
             let Some((request, completion)) = controller.take_tracked_drive() else {
                 continue;
             };
-            if reduced_motion {
+            if animations_disabled {
                 // Keep the existing Start, but land and close without a ticker.
                 self.hold_scroll_flings(&controller);
+                if let incular_scroll::ScrollDriveRequest::Simulation {
+                    land: Some(land), ..
+                } = request
+                {
+                    land();
+                    continue;
+                }
                 let activity = controller.start_owned_driven_activity();
                 if let incular_scroll::ScrollDriveRequest::Offset(request) = request {
                     controller.jump_to_position(request.target);
@@ -3725,10 +3762,12 @@ impl WidgetTree {
             incular_scroll::ScrollDriveRequest::Simulation {
                 simulation,
                 move_to,
+                land,
             } => (
                 ScrollTickerMotion::Custom {
                     simulation,
                     move_to,
+                    steers: land.is_some(),
                 },
                 true,
             ),
@@ -4866,6 +4905,7 @@ impl WidgetTree {
             for (_, target) in &active.entered {
                 target.update(active.session, position.feedback_origin);
             }
+            self.report_drag_positions(key, position.hit_point);
             return;
         }
         active.target = None;
@@ -4885,7 +4925,29 @@ impl WidgetTree {
         for (_, target) in &active.entered {
             target.update(active.session, position.feedback_origin);
         }
+        self.report_drag_positions(key, position.hit_point);
     }
+
+    /// Tells the entered targets that ask for it where the pointer is in
+    /// their own coordinates.
+    fn report_drag_positions(&self, key: GestureArenaKey, point: Offset) {
+        let Some(active) = self.input.active_drags.get(&key) else {
+            return;
+        };
+        for (element, target) in &active.entered {
+            if !target.wants_position() {
+                continue;
+            }
+            let (Ok(local), Some(size)) = (
+                self.element_global_to_local(*element, point, None),
+                self.element_layout_size(*element),
+            ) else {
+                continue;
+            };
+            target.moved(active.session, local, size);
+        }
+    }
+
     fn finish_drag(&mut self, key: GestureArenaKey, cancelled: bool) {
         let Some(active) = self.input.active_drags.remove(&key) else {
             return;
@@ -5594,7 +5656,7 @@ impl WidgetTree {
             if self.animation_muted(element) {
                 continue;
             }
-            delegate.set_reduced_motion(self.environment.reduced_motion);
+            delegate.set_reduced_motion(self.environment.animations_disabled());
             if delegate.tick(now) {
                 changed = true;
                 self.diagnostics.animation_ticks += 1;
@@ -6070,15 +6132,15 @@ impl WidgetTree {
                     }
                 }
                 RenderKind::SliverViewport { ref config } => {
-                    // Push the retained reduced-motion policy before ticking
-                    // so snap decisions observe the current value, including
+                    // Push whether animations are disabled before ticking so
+                    // snap decisions observe the current value, including
                     // delegates and render slivers built after the last
                     // environment change. The delegate stamps snap-capable
                     // descendants itself and skips unchanged values, so this
                     // stays one cheap call per viewport per frame.
                     config
                         .delegate
-                        .set_reduced_motion(self.environment.reduced_motion);
+                        .set_reduced_motion(self.environment.animations_disabled());
                     if ticking!() && config.delegate.tick(now) {
                         changed = true;
                         self.diagnostics.animation_ticks += 1;
@@ -6099,6 +6161,7 @@ impl WidgetTree {
                         self.diagnostics.compositor_only_updates += 1;
                         self.diagnostics.scroll_offset_updates += 1;
                         self.sync_scroll_overlay(_render);
+                        Self::settle_item_slivers(config, false);
                         let has_overlay_children = self
                             .element_for_render(_render)
                             .and_then(|element| self.elements.get(element.0))
