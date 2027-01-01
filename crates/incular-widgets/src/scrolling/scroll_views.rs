@@ -1634,15 +1634,38 @@ impl GridView {
     /// independently of the aspect ratio, including on `count` and `extent`.
     #[must_use]
     pub fn main_axis_extent(mut self, extent: f32) -> Self {
-        let delegate = match self.strategy.as_mut() {
+        self.active_delegate().set_main_axis_extent(extent);
+        self
+    }
+
+    /// Sets the same gap between rows and between columns.
+    #[must_use]
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        let delegate = self.active_delegate();
+        *delegate = delegate
+            .clone()
+            .main_axis_spacing(spacing)
+            .cross_axis_spacing(spacing);
+        self
+    }
+
+    /// Sets the width of a cell divided by its height, 1 by default.
+    #[must_use]
+    pub fn child_aspect_ratio(mut self, ratio: f32) -> Self {
+        let delegate = self.active_delegate();
+        *delegate = delegate.clone().child_aspect_ratio(ratio);
+        self
+    }
+
+    /// The delegate that lays the cells out, whichever constructor made it.
+    fn active_delegate(&mut self) -> &mut SliverGridDelegate {
+        match self.strategy.as_mut() {
             Some(
                 GridViewStrategy::Count { delegate, .. }
                 | GridViewStrategy::Builder { delegate, .. },
             ) => delegate,
             None => &mut self.grid_delegate,
-        };
-        delegate.set_main_axis_extent(extent);
-        self
+        }
     }
 
     /// Creates a lazily virtualized grid with a row-major builder and a

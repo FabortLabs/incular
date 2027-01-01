@@ -1712,6 +1712,8 @@ mod selectable_text_shortcuts;
 mod semantic_action_dispatch;
 #[path = "semantic_set_text_user_edit.rs"]
 mod semantic_set_text_user_edit;
+#[path = "shortcut_keyboard_layouts.rs"]
+mod shortcut_keyboard_layouts;
 #[path = "simulation.rs"]
 mod simulation;
 #[path = "stack_over_scroll_hits.rs"]
@@ -1755,6 +1757,8 @@ mod window_control;
 mod flutter350_service_extensions;
 #[path = "flutter350_widget_inspector_service.rs"]
 mod flutter350_widget_inspector_service;
+#[path = "latest_tasks.rs"]
+mod latest_tasks;
 #[path = "link_routes.rs"]
 mod link_routes;
 #[path = "nested_reactivity.rs"]

@@ -440,6 +440,8 @@ pub struct Runtime {
     directional_focus_history: Option<DirectionalFocusHistory>,
     primary_focus_changes: incular_core::reactivity::DependencySource,
     parked_focus: Option<ParkedFocus>,
+    /// The open modals, each with what had the focus when it took it.
+    modal_focus_returns: Vec<(ElementId, ElementId)>,
     // Explicit view-entry focus is distinct from OS chrome activation and
     // application suspend/resume, which have separate retention contracts.
     view_parked_focus: Option<ParkedFocus>,
@@ -886,6 +888,7 @@ impl Runtime {
             directional_focus_history: None,
             primary_focus_changes: incular_core::reactivity::DependencySource::default(),
             parked_focus: None,
+            modal_focus_returns: Vec::new(),
             view_parked_focus: None,
             pending_view_entry: None,
             keyboard_traversal_left_view: false,
@@ -1069,6 +1072,8 @@ impl Runtime {
                 | WindowLifecycle::Closed
         ) {
             self.retire_focused_password_echo();
+            // Keys let go of in another window are not reported here.
+            self.keyboard_modifiers = incular_core::Modifiers::empty();
         }
         if matches!(
             lifecycle,
@@ -4038,6 +4043,7 @@ impl Runtime {
         metadata_rich: bool,
         measured_delta: bool,
     ) -> Option<EventTarget> {
+        let raw_event = raw_event.with_modifiers(raw_event.modifiers | self.keyboard_modifiers);
         self.cancel_stale_navigation_presses();
         if self.navigation_suppresses(raw_event) {
             return None;
@@ -5064,6 +5070,15 @@ impl Runtime {
             }
             return;
         }
+        if let Some((modal, opener)) = next.zip(self.focused)
+            && self.tree.modal_scope_at(modal).is_some()
+            && self
+                .modal_focus_returns
+                .iter()
+                .all(|&(known, _)| known != modal)
+        {
+            self.modal_focus_returns.push((modal, opener));
+        }
         let in_next_focus_chain = |owner| {
             next.is_some_and(|leaf| {
                 self.tree
@@ -5403,6 +5418,9 @@ impl Runtime {
         {
             return;
         }
+        let focus_unmounted = self
+            .focused
+            .is_some_and(|focused| !self.tree.element_exists(focused));
         if self.primary_focus_node_replaced() {
             self.adopt_external_focus_change();
         }
@@ -5412,9 +5430,35 @@ impl Runtime {
             let fallback = self.tree.focus_fallback_after_exclusion(focused);
             self.set_focus(fallback);
         }
+        self.return_focus_from_closed_modals(focus_unmounted);
         self.tree.sync_hosted_focus_chain(self.focused);
         self.sync_focused_selection_lease();
         self.reconcile_button_tenure();
+    }
+
+    /// Gives the focus that went with a closed dialog or sheet back to what
+    /// had it before, unless the app has already put it on another control.
+    fn return_focus_from_closed_modals(&mut self, focus_unmounted: bool) {
+        let mut opener = None;
+        while let Some(&(modal, before)) = self.modal_focus_returns.last()
+            && !self.tree.element_exists(modal)
+        {
+            self.modal_focus_returns.pop();
+            opener = Some(before);
+        }
+        // Without a focused control, the fallback is a scope or nothing.
+        let vacant = self.focused.is_none_or(|focused| {
+            self.tree
+                .focus_node_at(focused)
+                .is_some_and(|node| node.scope_owner().is_some())
+        });
+        if focus_unmounted
+            && vacant
+            && let Some(opener) = opener
+            && self.tree.element_exists(opener)
+        {
+            self.set_focus_with_external_selection(Some(opener), false);
+        }
     }
 
     fn reconcile_button_tenure(&mut self) {
@@ -6642,12 +6686,8 @@ impl Runtime {
             |key| {
                 focused_editor
                     && key.state.is_down()
-                    && (crate::text_shortcuts::resolve(
-                        platform,
-                        key.code,
-                        key.modifiers | held_locks,
-                    )
-                    .is_some()
+                    && (crate::text_shortcuts::resolve(platform, key, key.modifiers | held_locks)
+                        .is_some()
                         || (self.browser_text_input
                             && crate::text_shortcuts::delegates_to_web_editor(
                                 platform,
@@ -6823,7 +6863,7 @@ impl Runtime {
             return result == KeyEventResult::Handled;
         }
         let intent =
-            crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
+            crate::text_shortcuts::resolve(self.text_shortcut_platform, &event, lock_modes);
         if !browser_owns_editing_chord
             && let Some(focused) = self.focused.filter(|id| !self.tree.is_text_field(*id))
             && let Some(undo @ (TextIntent::Undo | TextIntent::Redo)) = intent
@@ -8034,9 +8074,9 @@ impl Runtime {
         // press deadline. Admit it before stepping scroll drivers so this
         // frame, not the next refresh, supplies its first timestamp.
         let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
-        let reduced_motion = self.environment.borrow().reduced_motion;
-        let fling_live = self.tree.pump_scroll_flings(now, reduced_motion)
-            | self.pump_editable_scroll_fling(now, reduced_motion);
+        let animations_disabled = self.environment.borrow().animations_disabled();
+        let fling_live = self.tree.pump_scroll_flings(now, animations_disabled)
+            | self.pump_editable_scroll_fling(now, animations_disabled);
         let selection_scroll_move = if warm_up {
             None
         } else {
@@ -8183,7 +8223,18 @@ impl Runtime {
                     .and_then(|focused| self.tree.focus_node_at(focused))
                     .and_then(|node| node.scope_owner())
                     .is_some_and(|scope| scope.focused_child().is_none()));
-        if let Some(next) = self.tree.finish_mounted_autofocus(replaces_detached_focus) {
+        // A modal that has just taken the focus passes it to its own
+        // autofocus, never to a page that mounted in the same frame.
+        let opened_modal = self.focused.filter(|&focused| {
+            focused_at_start != Some(focused) && self.tree.is_unfocused_modal_scope(focused)
+        });
+        if let Some(modal) = opened_modal {
+            self.tree.keep_mounted_autofocus_in(modal);
+        }
+        if let Some(next) = self
+            .tree
+            .finish_mounted_autofocus(replaces_detached_focus || opened_modal.is_some())
+        {
             self.set_focus_with_external_selection(Some(next), false);
         }
         if let Some(next) = self.tree.finish_updated_autofocus(self.focused) {

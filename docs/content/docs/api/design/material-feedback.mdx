@@ -40,7 +40,13 @@ fn main() {
 }
 ```
 
-`show_dialog` returns a [`DialogHandle`](/docs/api/design/material-feedback) (`open`/`close`/`dismiss`);
+Show a dialog with a `Signal<bool>`: `open.dialog(page, || AlertDialog::new()..)`
+puts it over the window while the signal is true. See
+[Short forms](/docs/api/extensions/short-forms).
+
+`show_dialog` takes a bare `Dialog` and returns a closed
+[`DialogHandle`](/docs/api/design/material-feedback): put `handle.present(page)` in the tree, then
+call `open`, `close` or `dismiss`.
 `SnackBar::text` with [`SnackBarAction`](/docs/api/design/material-feedback), [`Tooltip`](/docs/api/design/material-feedback) trigger modes and delays,
 and `stroke_width` share the same builder shapes.
 

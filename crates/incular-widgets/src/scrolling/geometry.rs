@@ -452,8 +452,8 @@ pub trait RenderSliver {
         false
     }
 
-    /// Receives the ambient reduced-motion policy. The owning viewport pushes
-    /// it before ticking; wrappers forward it to their inner sliver. The
+    /// Receives whether the environment disables animations. The owning viewport
+    /// pushes it before ticking; wrappers forward it to their inner sliver. The
     /// default ignores it so slivers without motion policy keep existing
     /// behavior exactly.
     fn set_reduced_motion(&mut self, _reduced: bool) {}
@@ -704,7 +704,7 @@ pub(crate) trait SliverViewportDelegate {
         false
     }
 
-    /// Pushes the ambient reduced-motion policy toward snap-capable
+    /// Pushes whether the environment disables animations toward snap-capable
     /// descendants. The default ignores it; sequence delegates override it to
     /// reach headers nested behind transparent wrappers.
     fn set_reduced_motion(&self, _reduced: bool) {}

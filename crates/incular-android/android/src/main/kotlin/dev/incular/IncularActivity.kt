@@ -3,7 +3,6 @@ package dev.incular
 import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -80,7 +79,7 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        System.loadLibrary(libraryName())
+        System.loadLibrary(IncularNative.libraryName(this, componentName))
         surfaceView = IncularInputView(this)
         systemBars = SystemBars(this, surfaceView)
         textServices = TextServices(this)
@@ -266,11 +265,6 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null
         super.onDestroy()
-    }
-
-    private fun libraryName(): String {
-        val info = packageManager.getActivityInfo(componentName, PackageManager.GET_META_DATA)
-        return info.metaData?.getString("dev.incular.lib_name") ?: "incular_app"
     }
 
     private val density: Float get() = resources.displayMetrics.density

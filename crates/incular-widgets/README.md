@@ -115,6 +115,9 @@ needs a domain-specific error type. Both provide the small
 `Image` uses decoded intrinsic dimensions for layout and supports explicit
 width/height plus `Fill`, `Contain`, `Cover`, `None`, and `ScaleDown` fits.
 It stores a shared asset handle, not bytes or GPU resources.
+`Svg` shows an SVG picture from `incular-svg` as paint commands. It prepares
+curves at the next half power of two above the size on screen, so that a
+picture that is resized keeps its meshes most of the time.
 Owns declarative built-in `Widget` descriptions and the persistent
 `WidgetTree`. Elements and render objects reside in separate generational
 arenas. Updating an element reconciles only its direct children: matching
@@ -692,3 +695,5 @@ the trait.
 
 `RawImage` accepts `debug_image_label` and `opacity_animation`. The label is
 diagnostic only; animated alpha does not replace or resize the decoded source.
+
+Custom painters can import `CanvasTextExt` to record a styled span with `draw_text` or reuse a laid-out paragraph with `draw_text_painter`.

@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Custom painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.
+
 - `ItemScrollController` scrolls lists and grids to an item whose height nobody
   knows yet: `items.jump_to(500)`, `items.animate_to(ItemTarget::centered(500),
   ..)`, or `ItemScrollController::starting_at(500)` to open there without

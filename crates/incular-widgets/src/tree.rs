@@ -1814,6 +1814,7 @@ pub struct ScrollbarDragDiagnostics {
     pub thumb_top: f32,
     pub scroll_offset: f32,
 }
+#[derive(Clone)]
 struct SemanticBuild {
     element: ElementId,
     role: SemanticRole,

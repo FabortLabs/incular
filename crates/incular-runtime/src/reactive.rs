@@ -128,6 +128,20 @@ pub(super) fn running_builder() -> Option<RunningBuilder> {
     building_element().map(RunningBuilder::Element)
 }
 
+/// Where a builder that runs now starts the work it owns.
+pub(crate) fn current_task_owner() -> Option<(
+    ReactiveRootId,
+    super::tasks::RuntimeSpawner,
+    super::tasks::TaskScope,
+)> {
+    let binding = current_binding()?;
+    Some((
+        binding.root,
+        binding.spawner.clone(),
+        binding.owner_scope.clone(),
+    ))
+}
+
 fn current_element() -> Option<ElementId> {
     super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().and_then(|scope| scope.element))
 }

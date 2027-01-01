@@ -59,3 +59,6 @@ whose program is gone; another app keeps its own.
 it is, so at its start it writes its name and a COM class under
 `HKEY_CURRENT_USER\Software\Classes`. Windows calls that class for a click, and
 starts the app for it.
+
+`incular::background` runs tasks while the app is open. `GetSystemPowerStatus`
+says whether the computer is on mains power.

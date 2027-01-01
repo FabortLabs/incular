@@ -16,8 +16,23 @@ fn pixel(image: &CapturedFrame, x: usize, y: usize) -> [u8; 4] {
     image.rgba8[pixel..pixel + 4].try_into().unwrap()
 }
 
+/// `None`, with a note, when this machine has no GPU adapter.
+fn headless() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("Shader warm-up test skipped: {error}");
+            None
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    }
+}
+
 #[test]
 fn renderer_initialization_runs_the_custom_async_warm_up_and_captures_real_pixels() {
+    if headless().is_none() {
+        return;
+    }
     let stages = Rc::new(RefCell::new(Vec::new()));
     let sampled = Rc::new(RefCell::new(None));
     let warm = ShaderWarmUp::new_async({
@@ -89,7 +104,9 @@ fn renderer_initialization_runs_the_custom_async_warm_up_and_captures_real_pixel
 
 #[test]
 fn bare_renderer_runs_no_warm_up_until_one_is_explicitly_requested() {
-    let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).unwrap();
+    let Some(mut renderer) = headless() else {
+        return;
+    };
     let cold = renderer.counters();
     assert_eq!(cold.frames, 0);
     assert_eq!(cold.draw_calls, 0);

@@ -4,7 +4,9 @@
 
 use incular_config::{Constraints, EdgeInsets, TextDirection};
 use incular_core::{Offset, PointerDeviceKind, PointerPhase, Rect, Size};
-use incular_platform::{PlatformViewCommand, PlatformViewPointerEvent};
+use incular_platform::{
+    PlatformEvent, PlatformOperationErrorKind, PlatformViewCommand, PlatformViewPointerEvent,
+};
 use incular_runtime::Runtime;
 use incular_widgets::{Padding, PlatformViewController, PlatformViewSurface, SizedBox, Widget};
 
@@ -2448,4 +2450,47 @@ fn an_embedded_view_reuses_the_painted_rect_for_live_reclip() {
     runtime.run_frame(constraints()).unwrap();
     assert!(runtime.take_platform_view_commands().is_empty());
     assert_eq!(calls.get(), prior_calls + 1);
+}
+
+/// The answer Windows and Linux give: the app hears of it once, and no frame
+/// asks the host for the view again.
+#[test]
+fn a_view_the_host_cannot_show_fails_once_and_is_not_asked_for_again() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let view = PlatformViewController::new("map", Vec::new(), TextDirection::Ltr);
+    let mut runtime = Runtime::new(padded(&view, 10.)).unwrap();
+    let failures = Rc::new(RefCell::new(Vec::new()));
+    runtime.observe_platform_view_creation_error({
+        let failures = failures.clone();
+        move |report| failures.borrow_mut().push(report.clone())
+    });
+    let refuse = |runtime: &mut Runtime| {
+        let commands = runtime.take_platform_view_commands();
+        for event in commands
+            .iter()
+            .filter_map(|command| command.unsupported_on("Linux"))
+        {
+            let _ = runtime.handle_platform_event(PlatformEvent::PlatformView(event));
+        }
+        commands.len()
+    };
+    runtime.run_frame(constraints()).unwrap();
+    assert!(refuse(&mut runtime) > 0);
+    assert!(view.has_creation_failed());
+    assert_eq!(
+        view.creation_error().map(|error| error.kind()),
+        Some(PlatformOperationErrorKind::Unsupported)
+    );
+
+    let root = runtime.tree().root().expect("root");
+    for padding in [10., 20., 30.] {
+        runtime
+            .schedule_update(root, padded(&view, padding))
+            .unwrap();
+        runtime.run_frame(constraints()).unwrap();
+        assert_eq!(refuse(&mut runtime), 0);
+    }
+    assert_eq!(failures.borrow().len(), 1);
+    assert_eq!(failures.borrow()[0].id, view.id());
 }

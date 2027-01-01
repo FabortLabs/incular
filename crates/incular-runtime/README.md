@@ -56,6 +56,10 @@ result uninterested and the UI bridge discards it. Shutdown aborts tracked work
 and calls Tokio's bounded `shutdown_timeout` policy rather than waiting
 indefinitely for blocking jobs.
 
+`LatestTasks` runs replaceable work, such as previews while the user types:
+new work for a key replaces what the key asked for before, a few jobs run at a
+time and the others wait their turn, and only the newest result arrives.
+
 `RuntimeEnvironment` is the normalized logical environment snapshot: viewport,
 physical size, DPI, brightness, text scale, logical insets, locale/direction,
 motion, and input capability. `BuildContext` records typed field reads so an
@@ -231,6 +235,14 @@ the focus node; the latter two exist once a control asks for them. Asynchronous
 checks run in a scope that ends with the form. The first builder that reads the
 form gives it the application to run them in, and work from before then waits.
 Changes to a form never subscribe the effect that makes them.
+
+## Translated texts
+
+`Translations` keeps the languages of one `translations!` on the UI thread.
+`Translations::of` resolves the locale around a builder and subscribes it to
+that. A language that is not in the program loads from the asset bundle when it
+is first wanted, and the previous one shows until then. A failure is tried again
+after ten seconds, or with `Translations::load`.
 
 ## Derived values and asynchronous reactive work
 

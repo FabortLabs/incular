@@ -1,15 +1,10 @@
 error[E0308]: mismatched types
  --> $WORKSPACE/crates/incular-wgpu/tests/ui/detached_surface_handles.rs
   |
-  |     drop(WgpuRenderer::new(
-  |          ----------------- arguments to this function are incorrect
-  |         handles,
-  |         ^^^^^^^ expected `WindowSurfaceTarget`, found `RawWindowHandles`
+  | const NEW: fn(RawWindowHandles, PhysicalSize, TransparencyMode, Color) = WgpuRenderer::new;
+  |            -----------------------------------------------------------   ^^^^^^^^^^^^^^^^^ expected fn pointer, found fn item
+  |            |
+  |            expected because of the type of the constant
   |
-note: associated function defined here
- --> $WORKSPACE/crates/incular-wgpu/src/renderer/state.rs
-  |
-  | impl WgpuRenderer {
-...
-  |     pub async fn new(
-  |                  ^^^
+  = note: expected fn pointer `fn(RawWindowHandles, PhysicalSize, TransparencyMode, Color) -> ()`
+                found fn item `fn(WindowSurfaceTarget, PhysicalSize, TransparencyMode, Color) -> impl Future<Output = std::result::Result<WgpuRenderer, RendererError>> {WgpuRenderer::new}`
