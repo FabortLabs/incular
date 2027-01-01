@@ -34,3 +34,26 @@ logging/telemetry (panics never unwind to the native loop).
 
 Related: [`Testing`](/docs/api/platform/testing),
 [`MediaQuery`](/docs/api/environment/media-query).
+
+### One application-level error hook
+
+`Application::on_error` owns a callback for the application's lifetime,
+including on Android and the browser where the run wrapper may return before
+a frame has been drawn. For example:
+
+```rust
+use incular::prelude::*;
+use incular::foundation::FlutterError;
+
+let app = Application::new(|_| SizedBox::shrink().into())?
+    .on_error(FlutterError::present_error);
+```
+
+Use `Application::with_error_handler(handler, || Application::new(...))`
+to handle reports during construction as well. This is a UI-thread recovery
+hook, not Rust's process-wide panic hook. Ordinary fallible API results are
+still returned to their callers. Recoverable callback failures, unhandled
+framework reports, and native host rendering failures are dispatched once
+at their respective recovery boundaries; typed observers still receive
+their notifications. A callback can forward via `FlutterError::present_error`
+without re-entering the hook.

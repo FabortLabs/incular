@@ -398,3 +398,15 @@ count mounted layouts, application-owned caches or codec workspaces.
 Root-bundle strings and opaque structured values have no reliable size;
 the host still clears them on a warning. Device caches have a separate
 budget owned by `SharedGpuContext`.
+
+### Application error reporting
+
+Use `Application::on_error` to collect recoverable framework errors for the
+lifetime of the UI-thread host, including after the Android/web run wrapper
+returns. `Application::with_error_handler` covers constructor-time reports.
+The latest installed live application hook handles reports; dropping it removes
+it and restores the next live hook. Without an app hook, existing scoped
+FlutterError handlers and presenters work as before. Ordinary returned Results
+and uncaught process panics are not automatically reported. Typed local
+observers remain available; the app callback is invoked once at the recovery
+boundary, not at panic initiation.

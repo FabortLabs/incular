@@ -1797,12 +1797,21 @@ impl Runtime {
         work: tasks::UiWork,
     ) {
         let mut failures = Vec::new();
+        let mut panic_message = None;
         match work {
             tasks::UiWork::Dispatch { callback, .. } => {
                 if scheduler.borrow().accepting()
-                    && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(self)))
-                        .is_err()
+                    && let Err(payload) =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(self)))
                 {
+                    panic_message = Some(
+                        payload
+                            .downcast_ref::<String>()
+                            .map(String::as_str)
+                            .or_else(|| payload.downcast_ref::<&str>().copied())
+                            .unwrap_or("non-string runtime dispatch panic")
+                            .to_owned(),
+                    );
                     failures.push(TaskFailure::Panicked);
                 }
             }
@@ -1835,7 +1844,18 @@ impl Runtime {
             }
         }
         for failure in failures {
-            if self.error_observers.is_empty() {
+            let reported = incular_core::ApplicationErrorHook::dispatch(
+                &incular_core::FlutterErrorDetails::new(
+                    panic_message
+                        .take()
+                        .unwrap_or_else(|| format!("{failure:?}")),
+                )
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while delivering asynchronous runtime work",
+                )),
+            );
+            if !reported && self.error_observers.is_empty() {
                 // Flutter's default FlutterError.onError (presentError) reports
                 // the error instead of dropping it; registered observers replace
                 // that default.
@@ -2274,8 +2294,15 @@ impl Runtime {
     }
 
     fn report_editor_clipboard_error(&self, report: EditorClipboardError) {
-        if self.editor_clipboard_error_observers.is_empty() {
-            tracing::error!(operation = ?report.operation, error = %report.error, "{}", report.operation.context());
+        let reported = incular_core::ApplicationErrorHook::dispatch(
+            &incular_core::FlutterErrorDetails::new(report.error.to_string())
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while accessing the editor clipboard",
+                )),
+        );
+        if !reported && self.editor_clipboard_error_observers.is_empty() {
+            framework_fallback_error!(operation = ?report.operation, error = %report.error, "{}", report.operation.context());
         }
         for observer in &self.editor_clipboard_error_observers {
             observer(&report);
@@ -6170,10 +6197,17 @@ impl Runtime {
     }
 
     fn report_raw_keyboard_error(&self, error: crate::RawKeyboardListenerError) {
+        let reported = incular_core::ApplicationErrorHook::dispatch(
+            &incular_core::FlutterErrorDetails::new(error.message())
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while invoking a raw keyboard listener",
+                )),
+        );
         if let Some(handler) = &self.raw_keyboard_error_handler {
             handler(error);
-        } else {
-            tracing::error!(message = %error.message(), "raw keyboard listener failed");
+        } else if !reported {
+            framework_fallback_error!(message = %error.message(), "raw keyboard listener failed");
         }
     }
 
@@ -6421,19 +6455,26 @@ impl Runtime {
             .hardware_key_handlers
             .dispatch_with_origin(event, origin);
         for failure in hardware.failures {
-            if let Some(handler) = &self.hardware_key_error_handler {
-                handler(HardwareKeyHandlerError {
-                    event: event.clone(),
-                    payload: failure,
-                });
-                continue;
-            }
             let message = failure
                 .downcast_ref::<&str>()
                 .copied()
                 .or_else(|| failure.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("non-string hardware key handler panic");
-            tracing::error!(?event, %message, "hardware key handler failed");
+            let reported = incular_core::ApplicationErrorHook::dispatch(
+                &incular_core::FlutterErrorDetails::new(message)
+                    .library("runtime")
+                    .context(incular_core::ErrorDescription::new(
+                        "while invoking a hardware key handler",
+                    )),
+            );
+            if let Some(handler) = &self.hardware_key_error_handler {
+                handler(HardwareKeyHandlerError {
+                    event: event.clone(),
+                    payload: failure,
+                });
+            } else if !reported {
+                framework_fallback_error!(?event, %message, "hardware key handler failed");
+            }
         }
         hardware.handled
     }
@@ -6470,15 +6511,22 @@ impl Runtime {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(&message))) {
             Ok(handled) => handled,
             Err(payload) => {
+                let detail = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("non-string key message handler panic");
+                let reported = incular_core::ApplicationErrorHook::dispatch(
+                    &incular_core::FlutterErrorDetails::new(detail)
+                        .library("runtime")
+                        .context(incular_core::ErrorDescription::new(
+                            "while invoking a key message handler",
+                        )),
+                );
                 if let Some(report) = &self.key_message_error_handler {
                     report(KeyMessageHandlerError { message, payload });
-                } else {
-                    let detail = payload
-                        .downcast_ref::<&str>()
-                        .copied()
-                        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                        .unwrap_or("non-string key message handler panic");
-                    tracing::error!(?message, %detail, "key message handler failed");
+                } else if !reported {
+                    framework_fallback_error!(?message, %detail, "key message handler failed");
                 }
                 false
             }
@@ -7320,8 +7368,15 @@ impl Runtime {
     }
 
     fn report_editing_callback_error(&self, error: incular_widgets::TextEditingCallbackError) {
-        if self.editing_error_observers.is_empty() {
-            tracing::error!(callback = ?error.callback, message = %error.message, "editable text callback failed");
+        let reported = incular_core::ApplicationErrorHook::dispatch(
+            &incular_core::FlutterErrorDetails::new(error.message.clone())
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while invoking an editable text callback",
+                )),
+        );
+        if !reported && self.editing_error_observers.is_empty() {
+            framework_fallback_error!(callback = ?error.callback, message = %error.message, "editable text callback failed");
         }
         for observer in &self.editing_error_observers {
             observer(&error);
@@ -8524,8 +8579,19 @@ impl Runtime {
                 let context = record.controller.framework_creation_failure_context();
                 self.platform_view_commands
                     .retain(|command| command.id() != id);
-                if context.is_none() && self.platform_view_creation_error_observers.is_empty() {
-                    tracing::error!(?id, error = %report.error, "platform view creation failed");
+                let reported = context.is_none()
+                    && incular_core::ApplicationErrorHook::dispatch(
+                        &incular_core::FlutterErrorDetails::new(report.error.to_string())
+                            .library("runtime")
+                            .context(incular_core::ErrorDescription::new(
+                                "while creating a platform view",
+                            )),
+                    );
+                if context.is_none()
+                    && !reported
+                    && self.platform_view_creation_error_observers.is_empty()
+                {
+                    framework_fallback_error!(?id, error = %report.error, "platform view creation failed");
                 }
                 for observer in &self.platform_view_creation_error_observers {
                     observer(&report);
@@ -8574,8 +8640,15 @@ impl Runtime {
                 else {
                     return;
                 };
-                if self.platform_view_focus_error_observers.is_empty() {
-                    tracing::error!(?id, ?operation, %error, "{context}");
+                let reported = incular_core::ApplicationErrorHook::dispatch(
+                    &incular_core::FlutterErrorDetails::new(error.to_string())
+                        .library("runtime")
+                        .context(incular_core::ErrorDescription::new(
+                            "while changing platform view focus",
+                        )),
+                );
+                if !reported && self.platform_view_focus_error_observers.is_empty() {
+                    framework_fallback_error!(?id, ?operation, %error, "{context}");
                 }
                 let report = PlatformViewFocusError {
                     id,

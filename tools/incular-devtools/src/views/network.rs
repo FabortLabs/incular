@@ -1,5 +1,4 @@
-//! Transport: the local DevTools WebSocket requests, laid out like a network
-//! panel (method filter, status filter, duration waterfall, request details).
+//! Network panel: application HTTP and local DevTools transport, kept separate.
 
 use super::icons::IconName;
 use super::shared::{
@@ -216,6 +215,7 @@ pub(crate) fn build_network(
     filter: Signal<TransportFilter>,
     query: TextEditingController,
     selected: Signal<Option<u64>>,
+    bridge: crate::transport::ClientBridge,
 ) -> Widget {
     let chosen = selected.get();
     let active_filter = filter.get();
@@ -322,14 +322,39 @@ pub(crate) fn build_network(
     let field: Widget = TextField::new(query)
         .size(Size::new(0., 20.))
         .style(search_input_style())
-        .placeholder("Filter by method…")
+        .placeholder("Filter by method or HTTP origin…")
         .on_changed(move |_| refresh(&search_tick))
         .into();
+    let (app_total, app_pending, app_errors) = shared
+        .lock()
+        .map(|state| {
+            use incular_devtools_protocol::http_activity::HttpPhase;
+            (
+                state.http_activity.entries().count(),
+                state
+                    .http_activity
+                    .entries()
+                    .filter(|row| row.phase == HttpPhase::Pending)
+                    .count(),
+                state
+                    .http_activity
+                    .entries()
+                    .filter(|row| row.failed())
+                    .count(),
+            )
+        })
+        .unwrap_or_default();
     let filters = tab_list(
         [
-            (TransportFilter::All, format!("All {total}")),
-            (TransportFilter::Pending, format!("Pending {pending}")),
-            (TransportFilter::Failed, format!("Failed {errors}")),
+            (TransportFilter::All, format!("All {}", total + app_total)),
+            (
+                TransportFilter::Pending,
+                format!("Pending {}", pending + app_pending),
+            ),
+            (
+                TransportFilter::Failed,
+                format!("Failed {}", errors + app_errors),
+            ),
         ]
         .map(|(option, label)| {
             let filter = filter.clone();
@@ -360,6 +385,7 @@ pub(crate) fn build_network(
                     move || {
                         if let Ok(mut state) = clear_shared.lock() {
                             state.activity.clear_completed();
+                            state.http_activity.clear_completed();
                         }
                         refresh(&clear_tick);
                     },
@@ -425,15 +451,56 @@ pub(crate) fn build_network(
         .into(),
         None => table,
     };
+    let application = super::http_activity::build_http_activity(&shared, active_filter, &needle);
+    let (connected, capture_state) = shared
+        .lock()
+        .map(|state| {
+            (
+                state.connected && state.target_protocol.is_some_and(|version| version >= 6),
+                state.app_capture_enabled,
+            )
+        })
+        .unwrap_or_default();
+    let capture_button = button(
+        match capture_state {
+            Some(true) => "Pause application capture",
+            Some(false) => "Resume application capture",
+            None => "Check application capture",
+        },
+        None,
+        Variant::Secondary,
+        connected,
+        move || {
+            let parameters = capture_state
+                .map(|enabled| [("enabled".into(), (!enabled).to_string())].into())
+                .unwrap_or_default();
+            bridge.send_or_report(
+                incular_devtools_protocol::RequestMethod::CallServiceExtension {
+                    name: incular_devtools_protocol::http_activity::APP_DIAGNOSTICS_CAPTURE.into(),
+                    parameters,
+                },
+            );
+        },
+    );
     column([
-        stats.into(),
-        gap(1., 14.),
         toolbar,
+        gap(1., 10.),
+        wide_row([
+            line_text("App HTTP and tracing capture", 12., text_muted()),
+            spacer(),
+            capture_button,
+        ]),
+        gap(1., 14.),
+        application,
+        gap(1., 14.),
+        line_text("DevTools WebSocket transport", 14., text_primary()),
+        gap(1., 10.),
+        stats.into(),
         gap(1., 14.),
         body,
         gap(1., 12.),
         line_text(
-            "This is the DevTools WebSocket transport. Application HTTP requests need their own instrumentation.",
+            "Local DevTools WebSocket transport only; application HTTP observations appear above.",
             11.,
             text_muted(),
         ),

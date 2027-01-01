@@ -60,6 +60,7 @@ pub(crate) struct ServeArgs {
     pub session_cleanup_pending: Arc<AtomicBool>,
     pub stopped: Arc<AtomicBool>,
     pub stopped_notify: Arc<tokio::sync::Notify>,
+    pub diagnostics: Arc<crate::app_diagnostics::CaptureControl>,
 }
 
 struct SessionState {
@@ -73,6 +74,7 @@ struct SessionState {
     shutdown: Arc<AtomicBool>,
     shutdown_notify: Arc<tokio::sync::Notify>,
     session_cleanup_pending: Arc<AtomicBool>,
+    diagnostics: Arc<crate::app_diagnostics::CaptureControl>,
 }
 
 struct StopCompletion {
@@ -150,6 +152,7 @@ pub(crate) async fn serve(args: ServeArgs) {
         session_cleanup_pending,
         stopped,
         stopped_notify,
+        diagnostics,
     } = args;
     let _completion = StopCompletion {
         stopped,
@@ -173,6 +176,7 @@ pub(crate) async fn serve(args: ServeArgs) {
         shutdown: shutdown.clone(),
         shutdown_notify: shutdown_notify.clone(),
         session_cleanup_pending,
+        diagnostics,
     });
     let takeover = Arc::new(tokio::sync::Notify::new());
     let mut active: Option<SessionFuture> = None;
@@ -442,6 +446,24 @@ where
                                     .await;
                                     continue;
                                 };
+                                // This extension controls the transport-side capture,
+                                // not retained UI state. The client is authenticated; no
+                                // UI command or window wake is needed.
+                                if let incular_devtools_protocol::RequestMethod::CallServiceExtension { name, parameters } = &body
+                                    && name == incular_devtools_protocol::http_activity::APP_DIAGNOSTICS_CAPTURE
+                                {
+                                    let enabled = match (parameters.len(), parameters.get("enabled").map(String::as_str)) {
+                                        (0, None) => Some(state.diagnostics.enabled()),
+                                        (1, Some("true")) => Some(state.diagnostics.set_enabled(true)),
+                                        (1, Some("false")) => Some(state.diagnostics.set_enabled(false)),
+                                        _ => None,
+                                    };
+                                    let payload = enabled.map(|enabled| ResponsePayload::ServiceExtension {
+                                        json: format!("{{\"enabled\":{enabled}}}"),
+                                    }).ok_or(ErrorCode::InvalidRequest);
+                                    send_message(&mut sink, &Message::Response { request_id, payload }).await?;
+                                    continue;
+                                }
                                 let kind = request_kind(&body);
                                 let (sender, receiver) = tokio::sync::oneshot::channel();
                                 let command = commands::UiCommand {

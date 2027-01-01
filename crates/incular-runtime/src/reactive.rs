@@ -1242,9 +1242,12 @@ impl Effect {
     pub fn mount(&self) -> bool {
         let Some(binding) = current_binding() else {
             if cfg!(debug_assertions) && !self.inner.reported.replace(true) {
-                incular_core::console_error!(
-                    "Incular error: the effect created at {} was mounted outside a build and does not run. Mount it in the closure of `Application::new` or in a `Builder`; the item builder of a list runs during layout, so wrap the item in a `Builder`.",
-                    self.inner.created
+                incular_core::FlutterError::report_unhandled(
+                    "incular-runtime",
+                    format!(
+                        "Incular error: the effect created at {} was mounted outside a build and does not run. Mount it in the closure of `Application::new` or in a `Builder`; the item builder of a list runs during layout, so wrap the item in a `Builder`.",
+                        self.inner.created
+                    ),
                 );
             }
             return false;

@@ -7,6 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod automation;
+pub mod http_activity;
+
 /// Oldest wire protocol that remains compatible with this implementation.
 /// Protocol 2 only adds typed property-edit requests, so protocol 1 clients
 /// can continue to inspect a protocol 2 target.

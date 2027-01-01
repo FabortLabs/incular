@@ -51,6 +51,8 @@ mod custom_layout;
 #[doc(hidden)]
 pub mod devtools;
 #[cfg(feature = "devtools")]
+mod devtools_automation;
+#[cfg(feature = "devtools")]
 pub(crate) mod devtools_edit;
 #[cfg(feature = "devtools")]
 pub(crate) mod devtools_props;

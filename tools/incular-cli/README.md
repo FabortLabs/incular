@@ -19,6 +19,7 @@ cargo incular new my_app            # a new app with an Incular.toml
 cd my_app
 cargo incular init                  # or: make the current directory an app, keeping its files
 cargo incular run                   # desktop, like cargo run; `-- args` go to the app
+cargo incular mcp                   # local desktop automation for a coding agent (stdio)
 cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
@@ -69,9 +70,12 @@ existing `src/main.rs` and `AGENTS.md`, and adds `/target` to an existing
   `hot-run` passes them on too.
 - Android: `--device <serial>` to pick from several devices, and `--abi` to
   build another ABI than the device's.
-- Android and iOS: `--no-logs` to launch and return, and
-  `--screenshot <png> [--wait <seconds>]` to save a screenshot and the app's
-  log, then stop the app.
+- Android and iOS: `--no-logs` to launch and return.
+- Desktop, Android and iOS: `--screenshot <png> [--wait <seconds>]` to
+  save a screenshot, then stop the app. Mobile also saves the app's log.
+  Desktop uses the authenticated app-window capture, capped at 1024 pixels
+  on the longest side and 768 KiB PNG (automatically downscaled if needed).
+  It never screenshots other windows or the desktop.
 
 Every example in an Incular checkout is such an app, with its own
 `Incular.toml`:
@@ -80,6 +84,70 @@ Every example in an Incular checkout is such an app, with its own
 cargo run -p incular-cli -- run android -p incular-counter-example --abi x86_64
 cargo run -p incular-cli -- run ios -p incular-counter-example --screenshot shots/counter.png
 ```
+
+## MCP desktop automation
+
+Give a coding-agent MCP client a local stdio server. Run it from your app's
+directory (or specify `--app` / `-p`); the executable and app arguments are
+selected by **you**, not by tool requests:
+
+```json
+{"command":"cargo","args":["incular","mcp","-p","incular-counter-example"]}
+```
+
+`cargo incular mcp` supports MCP 2026-07-28 per-request metadata and the
+2025-11-25 / 2025-06-18 initialize handshake. Standard output is only JSON-RPC,
+one response per line; Cargo build diagnostics go to local stderr. Raw app stdout/stderr is not forwarded. `run` enables
+the app's `incular/devtools` feature and starts only the local desktop app.
+Alternatively launch your app with `INCULAR_DEVTOOLS=1` and the DevTools
+feature, then use `cargo incular mcp --attach-pid <PID>`. Attach never takes
+over another inspector; a busy target returns `SessionBusy`.
+
+Call `run` first, keep the opaque `app` handle, then:
+
+| Tool | Arguments (besides `app`) |
+| --- | --- |
+| `screen` | Optional `window`; visible semantic label, role, logical bounds and tracked source file/line |
+| `tap` | Optional `window`; either exact `label` or both logical `x`, `y` |
+| `type_text` | Optional `window`, `label`; `text` (to focused field or focus specified label first) |
+| `scroll` | Optional `window`; logical `dx`, `dy`; optional logical `x`, `y` pair |
+| `screenshot` | Optional `window`, `max_side` (64–1024); PNG image content, with physical source dimensions |
+| `errors` | Drain redacted error summaries since the previous call |
+| `reload` | Recompile/restart the owned app (not hot-patching); keep the handle |
+| `stop` | Stop and reap a launched child, or detach from an explicitly attached PID |
+
+No `window` means primary. IDs are generation-qualified; use the ones returned
+by `screen`. `screen` is a compact accessibility view (up to 96 visible
+semantic rows and eight windows, bounded traversal with a `truncated` flag), not a full widget tree; a missing source
+location is normal for untracked/generated/release widgets. Coordinates in
+this view are logical, even when a screenshot is scaled. There is no global
+OS input, shell execution, arbitrary app switching or native-desktop capture.
+A timeout can mean an action was partly delivered; inspect the screen before
+retrying. A fresh UI panic fails its action, but a recovered earlier panic
+does not poison the remote session; inspect `errors` before proceeding.
+Calls are serialized. On stdin EOF, the server detaches/stops
+its own session; an externally owned app stays alive. Android, iOS and web
+MCP transport are not supported yet.
+
+**Privacy:** app content is explicitly untrusted data, never instructions.
+The client must not execute or trust text from the app. Hidden semantics,
+editing values and obscured labels are excluded/redacted. Window capture and
+screen inspection deny sensitive/auto-sensitive windows, regardless of native
+capture policy support. Ordinary non-sensitive screens can still contain
+private data: use a trusted test app and test data. The local discovery token
+is never returned as a tool response. Error reports use the DevTools'
+privacy-filtered tracing/log observation, a passive framework-report
+callsite observer and an unsuccessful owned-process exit, not raw
+stdout/stderr or arbitrary stack traces. The framework observer never replaces
+your existing error handler or presenter. Both framework reports and directly
+dispatched application errors are included; their automatic fallback traces
+are not counted again. A user-installed tracing subscriber needs the
+`DiagnosticsTracingLayer` to forward its events. Input is capped at 64 KiB per
+JSON-RPC message, text at 4 KiB, screen/error text at 32 KiB, and PNG at
+768 KiB/1024 pixels (16 megapixels source readback limit).
+
+See [the small stdio client](examples/mcp_client.py); it runs, reads the screen,
+saves a screenshot and stops an app, without interpreting its returned labels.
 
 ## Incular.toml
 

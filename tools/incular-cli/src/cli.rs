@@ -56,6 +56,8 @@ pub enum Command {
     /// Build and start the app, like `cargo run`, on this computer, a device,
     /// an emulator or a simulator.
     Run(RunArgs),
+    /// Serve app-local desktop automation over MCP stdio.
+    Mcp(McpArgs),
     /// Build and start the app on this computer and patch code edits into it
     /// while it runs, under `dx serve --hot-patch`.
     HotRun(HotRunArgs),
@@ -269,8 +271,7 @@ pub struct RunArgs {
     /// Android and iOS: start the app and return, without showing its log.
     #[arg(long, conflicts_with = "screenshot")]
     pub no_logs: bool,
-    /// Android and iOS: save a screenshot, and the app's log beside it, then
-    /// stop the app.
+    /// Save an app screenshot and stop the app. Mobile also saves its log.
     #[arg(long, value_name = "PNG")]
     pub screenshot: Option<PathBuf>,
     /// Seconds to wait before --screenshot.
@@ -282,6 +283,21 @@ pub struct RunArgs {
     )]
     pub wait: u64,
     /// Desktop: arguments for the app, after `--`.
+    #[arg(last = true, value_name = "ARGS")]
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct McpArgs {
+    #[arg(value_enum, default_value_t = Platform::Desktop)]
+    pub platform: Platform,
+    #[command(flatten)]
+    pub app: AppArgs,
+    /// Attach only to this explicitly selected, DevTools-enabled local PID.
+    /// Stop detaches instead of killing an attached process; reload is unavailable.
+    #[arg(long)]
+    pub attach_pid: Option<u32>,
+    /// Fixed arguments for the app, after `--`.
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
 }

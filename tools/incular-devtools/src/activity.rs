@@ -92,3 +92,65 @@ impl ActivityLog {
             .retain(|entry| entry.status == RequestStatus::Pending);
     }
 }
+
+/// Application HTTP requests, distinct from the DevTools transport itself.
+#[derive(Default)]
+pub struct HttpActivityLog {
+    entries: VecDeque<incular_devtools_protocol::http_activity::HttpActivity>,
+}
+
+impl HttpActivityLog {
+    pub const CAPACITY: usize = 256;
+
+    /// Applies a bounded, validated service event. Completions are complete
+    /// snapshots and still work if the pending packet was dropped.
+    pub fn apply_json(&mut self, json: &str) -> bool {
+        use incular_devtools_protocol::http_activity::{
+            HttpActivity, HttpPhase, MAX_HTTP_ACTIVITY_JSON,
+        };
+        if json.len() > MAX_HTTP_ACTIVITY_JSON {
+            return false;
+        }
+        let Ok(event) = serde_json::from_str::<HttpActivity>(json) else {
+            return false;
+        };
+        if !event.valid() {
+            return false;
+        }
+        if let Some(existing) = self.entries.iter_mut().find(|row| row.id == event.id) {
+            if existing.phase != HttpPhase::Pending {
+                return false;
+            }
+            *existing = event;
+        } else {
+            if self.entries.len() == Self::CAPACITY {
+                self.entries.pop_front();
+            }
+            self.entries.push_back(event);
+        }
+        true
+    }
+
+    pub fn entries(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &incular_devtools_protocol::http_activity::HttpActivity>
+    {
+        self.entries.iter()
+    }
+
+    pub fn clear_completed(&mut self) {
+        use incular_devtools_protocol::http_activity::HttpPhase;
+        self.entries.retain(|row| row.phase == HttpPhase::Pending);
+    }
+
+    /// Remove rows whose completion can no longer be observed after capture
+    /// pauses; this does not imply that the application's request was aborted.
+    pub fn clear_pending(&mut self) {
+        use incular_devtools_protocol::http_activity::HttpPhase;
+        self.entries.retain(|row| row.phase != HttpPhase::Pending);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}

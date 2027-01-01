@@ -19,6 +19,8 @@ mod debug_transform;
 pub mod diagnostic_property;
 pub mod diagnostic_tree;
 mod documentation_annotations;
+#[cfg(feature = "error-diagnostics")]
+pub mod error_diagnostics;
 pub mod fast_hash;
 mod float_color;
 mod flutter_version;
@@ -26,6 +28,7 @@ mod framework_errors;
 mod geometry;
 mod hardware_keyboard;
 pub mod hot_reload;
+pub mod http_diagnostics;
 mod id;
 /// Platform-neutral input event values and the standardized keyboard
 /// vocabulary. `Key` remains the logical keyboard key inside this module;
@@ -82,6 +85,7 @@ pub use diagnostic_tree::{
 pub use documentation_annotations::{Category, DocumentationIcon, Summary};
 pub use float_color::{ColorSpace, FloatColor};
 pub use flutter_version::FlutterVersion;
+pub use framework_errors::ApplicationErrorHook;
 pub use framework_errors::{
     ErrorDescription, ErrorDiagnostic, FlutterError, FlutterErrorConsole, FlutterErrorDetails,
     FlutterErrorHandler, FlutterStructuredErrorReporter, MalformedFlutterError,

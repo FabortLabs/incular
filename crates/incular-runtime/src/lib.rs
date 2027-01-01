@@ -1,5 +1,16 @@
 //! Controlled BUILD → LAYOUT → PAINT coordination and local reactive state.
 
+// #349's specialized callback paths dispatch the application error before
+// their fallback trace. Keep the normal log, but don't count that same
+// framework report a second time in the DevTools error history.
+macro_rules! framework_fallback_error {
+    ($($tokens:tt)*) => {{
+        #[cfg(feature = "devtools")]
+        let _guard = incular_core::error_diagnostics::suppress_duplicate_trace();
+        tracing::error!($($tokens)*);
+    }};
+}
+
 mod app_log;
 mod application;
 mod application_activations;
@@ -12,6 +23,7 @@ mod device_work;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;
 mod environment;
+mod picture_capture;
 pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
 pub use executor::sleep;
@@ -263,3 +275,8 @@ pub fn scheduler_counters() -> SchedulerCounters {
         frames_skipped: scheduler_counters::load(&scheduler_counters::FRAMES_SKIPPED),
     }
 }
+
+#[cfg(feature = "devtools")]
+pub use incular_core::error_diagnostics;
+/// HTTP observation support shared with app transport adapters.
+pub use incular_core::http_diagnostics;
