@@ -14,7 +14,7 @@ struct PortalSemanticTarget {
 impl WidgetTree {
     pub(super) fn graft_semantic_traversal(
         &self,
-        builds: &mut Vec<Collected>,
+        builds: &mut Builds,
         edges: &mut Edges,
         detached: &mut Vec<SemanticNodeId>,
         invalid_parent: &mut Option<(ElementId, ElementId)>,
@@ -103,8 +103,8 @@ impl WidgetTree {
                 while ancestor != TOP_LEVEL {
                     if ancestor as usize == child {
                         invalid_parent.get_or_insert((
-                            builds[*target as usize].element(),
-                            builds[child].element(),
+                            element_at(builds, *target as usize),
+                            element_at(builds, child),
                         ));
                         *target = DETACHED;
                         break;
@@ -131,7 +131,7 @@ impl WidgetTree {
             if index == TOP_LEVEL {
                 None
             } else {
-                Some(builds[index as usize].element())
+                Some(element_at(builds, index as usize))
             }
         };
         if !browser {
@@ -181,12 +181,7 @@ impl WidgetTree {
             };
             true
         });
-        let mut index = 0;
-        builds.retain(|_| {
-            let keep = attached[index];
-            index += 1;
-            keep
-        });
+        builds.retain(|index| attached[index]);
         hit_orders
     }
 
@@ -253,7 +248,7 @@ impl WidgetTree {
 
     fn write_portal_aria_ownership(
         &self,
-        builds: &mut [Collected],
+        builds: &mut Builds,
         targets: &FastHashMap<ElementId, PortalSemanticTarget>,
         by_element: &FastHashMap<ElementId, u32>,
     ) {
@@ -273,7 +268,7 @@ impl WidgetTree {
             }) {
                 continue;
             }
-            let Some(Collected::Full(parent)) = builds.get_mut(target as usize) else {
+            let Some(parent) = builds.full_mut(target as usize) else {
                 continue;
             };
             let parent_link = parent.state.traversal_links.get_or_insert_with(|| {
@@ -293,7 +288,7 @@ impl WidgetTree {
                     ))
                 })
                 .clone();
-            let Some(Collected::Full(child)) = builds.get_mut(by_element[&child] as usize) else {
+            let Some(child) = builds.full_mut(by_element[&child] as usize) else {
                 continue;
             };
             let child_link = child.state.traversal_links.get_or_insert_with(|| {
@@ -330,6 +325,10 @@ impl WidgetTree {
             mapped.compact_sort_by_key(|&(sequence, _)| sequence);
         }
     }
+}
+
+fn element_at(builds: &Builds, index: usize) -> ElementId {
+    builds.get(index).expect("a member was collected").element()
 }
 
 /// Each member has at most one traversal parent. Walk links iteratively,

@@ -781,6 +781,21 @@ impl WgpuRenderer {
         scale_factor: f64,
         budget: PrefetchBudget<'_>,
     ) -> Result<FrameOutcome, RendererError> {
+        // Only a run loop empties a thread's autorelease pool by itself, and
+        // the compositor thread has none: what Metal and Core Animation
+        // autorelease in a frame would stay until the app ends.
+        #[cfg(target_vendor = "apple")]
+        return objc2::rc::autoreleasepool(|_| self.render_frame(list, scale_factor, budget));
+        #[cfg(not(target_vendor = "apple"))]
+        self.render_frame(list, scale_factor, budget)
+    }
+
+    fn render_frame(
+        &mut self,
+        list: &DisplayList,
+        scale_factor: f64,
+        budget: PrefetchBudget<'_>,
+    ) -> Result<FrameOutcome, RendererError> {
         if self.shared.inner.gpu.is_lost() {
             // Recording on it would only collect validation errors.
             return Err(RendererError::DeviceLost);

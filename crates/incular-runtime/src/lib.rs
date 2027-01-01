@@ -12,6 +12,7 @@ mod device_work;
 #[cfg(feature = "devtools")]
 mod devtools_inspection;
 mod environment;
+mod picture_capture;
 pub use debug_view_paint::DebugViewPaintSubscription;
 mod executor;
 pub use executor::sleep;
@@ -34,6 +35,7 @@ mod focus_keys;
 mod frame;
 mod global_shortcuts;
 mod image_playback;
+mod latest_tasks;
 mod preferences;
 mod profile_overlay;
 mod profiling;
@@ -54,6 +56,7 @@ mod semantics_activation;
 mod semantics_inspection;
 mod semantics_publication;
 mod service_extensions;
+mod signal_widgets;
 mod simulation;
 mod store;
 mod system_assets;
@@ -63,6 +66,7 @@ mod ui_cache;
 pub use incular_animation::frame_request_count;
 pub use store::{Store, StoreState};
 pub use system_assets::SystemEventSubscription;
+pub use translations::{TranslationContext, Translations};
 #[doc(hidden)]
 pub use typed_form::{ErrorSource, FormControl, FormLink};
 pub use typed_form::{Field, ShowErrors, TextValue, TypedForm, TypedFormState};
@@ -71,6 +75,7 @@ mod tasks;
 mod text_shortcuts;
 mod timing_callbacks;
 mod transient_presentation;
+mod translations;
 mod undo;
 mod window_commands;
 mod window_environment_observers;
@@ -159,6 +164,7 @@ pub use incular_widgets::MouseCursor;
 pub use incular_widgets::RawKeyboardListenerError;
 pub use incular_widgets::internal::PointerHitTest;
 pub use incular_widgets::{TextEditingCallback, TextEditingCallbackError};
+pub use latest_tasks::{LatestTasks, LatestTasksError};
 pub use preferences::{Preferences, PreferencesError};
 pub use profiling::{
     AccessibilitySnapshot, BudgetStatistics, FrameHistory, FrameRecord, FrameStatistics,
@@ -263,3 +269,6 @@ pub fn scheduler_counters() -> SchedulerCounters {
         frames_skipped: scheduler_counters::load(&scheduler_counters::FRAMES_SKIPPED),
     }
 }
+
+/// HTTP observation support shared with app transport adapters.
+pub use incular_core::http_diagnostics;

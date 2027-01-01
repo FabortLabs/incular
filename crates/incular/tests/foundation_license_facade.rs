@@ -3,7 +3,6 @@
 #[test]
 fn neutral_licenses_do_not_shadow_the_existing_material_prelude() {
     use incular::material_prelude::*;
-    use incular::prelude::*;
 
     let existing: LicenseEntry = LicenseEntry::with_line_breaks(["test-material"], "Legacy");
     LicenseRegistry::reset();

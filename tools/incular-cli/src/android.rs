@@ -4,15 +4,15 @@
 //! with `adb`, launches it and shows its log.
 
 use crate::{
-    Attach,
+    Attach, assets,
     config::{Abi, AndroidSigning, AppConfig, FILE_NAME, NetworkConfig},
     links::Links,
     process,
     project::{AndroidPlugins, AndroidService, Profile, Project},
 };
 use anyhow::{Context, Result, bail};
+use incular_assets::AssetManifestFormat;
 use std::{
-    borrow::Cow,
     collections::BTreeSet,
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -124,17 +124,17 @@ pub fn ndk_dir(sdk: &Path) -> Option<PathBuf> {
     {
         return Some(PathBuf::from(ndk));
     }
-    newest_version_dir(&sdk.join("ndk"))
+    newest_version_dir(&sdk.join("ndk"), |_| true)
 }
 
 /// The subdirectory with the highest dotted version number. Version
 /// directories sort numerically only segment by segment.
-fn newest_version_dir(parent: &Path) -> Option<PathBuf> {
+pub(crate) fn newest_version_dir(parent: &Path, usable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     std::fs::read_dir(parent)
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.is_dir() && usable(path))
         .max_by_key(|path| {
             path.file_name().and_then(|name| name.to_str()).map(|name| {
                 name.split('.')
@@ -164,6 +164,7 @@ pub fn build(
     package: PackageKind,
 ) -> Result<PathBuf> {
     let config = &project.config.android;
+    let files = assets::collect(project)?;
     let signing = config
         .signing
         .as_ref()
@@ -178,6 +179,8 @@ pub fn build(
         process::copy_if_changed(&library, &jni_libs.join(abi.name()).join(LIBRARY))?;
     }
     remove_other_abis(&jni_libs, abis)?;
+    let packaged = gradle_project.join("app").join("assets");
+    assets::package(&files, &packaged, &[AssetManifestFormat::Binary])?;
     let graph = project.build_graph(abis[0].triple(), features)?;
     if graph.version("incular-android").is_none() {
         bail!(
@@ -283,7 +286,10 @@ impl Signing {
     /// Reads `signing`'s variables and checks that its keystore, beside
     /// `Incular.toml` in `dir`, and the password exist.
     fn resolve(signing: &AndroidSigning, dir: &Path) -> Result<Self> {
-        let keystore = dir.join(&*expand_variable(&signing.keystore)?);
+        let keystore = dir.join(&*process::expand_variable(
+            &signing.keystore,
+            "android.signing",
+        )?);
         if !keystore.is_file() {
             bail!(
                 "android.signing: there is no keystore {}; make one with `keytool -genkeypair \
@@ -296,19 +302,9 @@ impl Signing {
         }
         Ok(Self {
             keystore,
-            alias: expand_variable(&signing.alias)?.into_owned(),
+            alias: process::expand_variable(&signing.alias, "android.signing")?.into_owned(),
         })
     }
-}
-
-/// `value`, or the environment variable it names as `$NAME`.
-fn expand_variable(value: &str) -> Result<Cow<'_, str>> {
-    let Some(name) = value.strip_prefix('$') else {
-        return Ok(value.into());
-    };
-    std::env::var(name)
-        .map(Cow::Owned)
-        .with_context(|| format!("android.signing: cannot read the environment variable {name}"))
 }
 
 /// Adds the packages of the Kotlin and Java files under `dir`.
@@ -448,7 +444,7 @@ fn cmake_env(command: &mut Command, sdk: &Path, min_sdk: u32) {
         return;
     }
     let exe = std::env::consts::EXE_SUFFIX;
-    let Some(bin) = newest_version_dir(&sdk.join("cmake"))
+    let Some(bin) = newest_version_dir(&sdk.join("cmake"), |_| true)
         .map(|version| version.join("bin"))
         .filter(|bin| bin.join(format!("ninja{exe}")).is_file())
     else {
@@ -660,6 +656,7 @@ android {{
     }}
     sourceSets.getByName("main") {{
         java.srcDirs({sources})
+        assets.srcDirs("assets")
         jniLibs.srcDirs("jniLibs")
     }}
 {source_sets}{signing_config}    buildTypes.getByName("release") {{
@@ -667,6 +664,13 @@ android {{
         isShrinkResources = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "incular-rules.pro"{app_rules})
         signingConfig = signingConfigs.getByName("{signing_name}")
+    }}
+    androidResources {{
+        // The app maps its fonts from the package.
+        noCompress += listOf("ttf", "otf", "ttc", "otc")
+        // The default without the rules that drop files other platforms ship:
+        // `_*`, `*.scc`, `CVS` and `*~`.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:.*:!thumbs.db:!picasa.ini"
     }}
     compileOptions {{
         sourceCompatibility = JavaVersion.VERSION_17

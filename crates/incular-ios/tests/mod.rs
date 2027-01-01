@@ -8,5 +8,7 @@ mod accessibility;
 mod hardware_keys;
 #[path = "keyboard_inset.rs"]
 mod keyboard_inset;
+#[path = "pointer_shape.rs"]
+mod pointer_shape;
 #[path = "spelling.rs"]
 mod spelling;

@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod http_activity;
+
 /// Oldest wire protocol that remains compatible with this implementation.
 /// Protocol 2 only adds typed property-edit requests, so protocol 1 clients
 /// can continue to inspect a protocol 2 target.
@@ -730,8 +732,9 @@ pub struct ResourceCounts {
 #[serde(default)]
 pub struct ProcessMemory {
     /// Memory committed to this process alone (Windows private bytes, Linux
-    /// anonymous resident plus swap). On integrated GPUs this includes
-    /// textures, which live in system RAM.
+    /// anonymous resident plus swap, the physical footprint on macOS and
+    /// iOS). On integrated GPUs this includes textures, which live in system
+    /// RAM.
     pub private_bytes: u64,
     /// Physical memory currently mapped (working set / RSS).
     pub resident_bytes: u64,

@@ -135,62 +135,7 @@ fn path(data: &'static str) -> Arc<Path> {
     PATHS.with_borrow_mut(|paths| {
         paths
             .entry(data)
-            .or_insert_with(|| Arc::new(parse(data)))
+            .or_insert_with(|| Arc::new(Path::from_svg(data).expect("icon path data")))
             .clone()
     })
-}
-
-/// Parses the absolute SVG path commands the icons use: `M L H V C A Z`,
-/// each with its letter and with spaces between the numbers.
-fn parse(data: &str) -> Path {
-    let mut path = PathBuilder::default();
-    let mut tokens = data.split_ascii_whitespace().peekable();
-    let mut at = Offset::ZERO;
-    while let Some(token) = tokens.next() {
-        let (command, first) = token.split_at(1);
-        let rest = std::iter::from_fn(|| tokens.next_if(|t| !t.starts_with(char::is_alphabetic)));
-        let mut numbers = std::iter::once(first)
-            .chain(rest)
-            .map(|number| number.parse::<f32>().expect("icon coordinate"));
-        let mut next = || numbers.next().expect("complete icon command");
-        match command {
-            "M" => {
-                at = Offset::new(next(), next());
-                path.move_to(at);
-            }
-            "L" => {
-                at = Offset::new(next(), next());
-                path.line_to(at);
-            }
-            "H" => {
-                at.x = next();
-                path.line_to(at);
-            }
-            "V" => {
-                at.y = next();
-                path.line_to(at);
-            }
-            "C" => {
-                let first = Offset::new(next(), next());
-                let second = Offset::new(next(), next());
-                at = Offset::new(next(), next());
-                path.cubic_to(first, second, at);
-            }
-            "A" => {
-                let options = ArcToPointOptions {
-                    radius: Offset::new(next(), next()),
-                    rotation_degrees: next(),
-                    large_arc: next() != 0.0,
-                    clockwise: next() != 0.0,
-                };
-                at = Offset::new(next(), next());
-                path.arc_to_point(at, options);
-            }
-            "Z" => {
-                path.close();
-            }
-            other => panic!("unsupported icon command {other:?}"),
-        }
-    }
-    path.build()
 }

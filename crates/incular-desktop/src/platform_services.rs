@@ -6,9 +6,11 @@ use incular_platform::{
     PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
     SystemEnvironmentPreferences, WindowKind,
     device::{DeviceError, DeviceReply},
+    haptics,
     links::{self, Capabilities, DeclaredLinks},
     notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
+    screen,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
@@ -130,6 +132,26 @@ pub trait DesktopPlatformServices {
         let capabilities =
             Capabilities::new(CapabilitySupport::Unsupported, CapabilitySupport::Supported);
         links::install_host(capabilities, |_, reply| {
+            reply.send(Err(DeviceError::Unsupported));
+        });
+    }
+
+    /// Installs what answers `incular_platform::screen`, before the first
+    /// window opens.
+    fn install_screen(&self) {
+        let capabilities = screen::Capabilities::new(CapabilitySupport::Unsupported);
+        screen::install_host(
+            capabilities,
+            |reply| reply.send(Err(DeviceError::Unsupported)),
+            || {},
+        );
+    }
+
+    /// Installs what answers `incular_platform::haptics`, before the first
+    /// window opens. Windows and Linux have no such feedback for apps.
+    fn install_haptics(&self) {
+        let capabilities = haptics::Capabilities::new(CapabilitySupport::Unsupported);
+        haptics::install_host(capabilities, |_, reply| {
             reply.send(Err(DeviceError::Unsupported));
         });
     }
@@ -288,6 +310,11 @@ pub trait DesktopPlatformServices {
     #[cfg(target_arch = "wasm32")]
     fn window_render_settled(&self, _window: &Window) {}
 
+    /// An application window could not open: the browser gave it no surface or
+    /// no renderer. The error is in the page's console already.
+    #[cfg(target_arch = "wasm32")]
+    fn window_failed(&self) {}
+
     /// The application changed a window's title.
     fn window_title_changed(&self, _window: &Window, _title: &str) {}
 
@@ -326,7 +353,7 @@ pub trait DesktopPlatformServices {
     /// channel) for `window`: creates, places, forwards pointers to or
     /// disposes a native view. A WGPU surface cannot composite native views
     /// into its own output, so a host that supports them places them above
-    /// it. The default drops every command and the view's area stays empty.
+    /// it. The default drops every command.
     fn apply_platform_view_command(
         &self,
         _window: &Window,
@@ -336,13 +363,26 @@ pub trait DesktopPlatformServices {
 
     /// Applies a platform view command, optionally returning a synchronous
     /// host acknowledgement. Existing adapters can keep the one-way hook.
+    ///
+    /// The default of a host whose [`Self::platform_view_compositing`] is
+    /// [`incular_platform::PlatformViewCompositing::Unsupported`] refuses
+    /// every creation, so the app learns why the view's area stays empty.
     fn apply_platform_view_command_with_reply(
         &self,
         window: &Window,
         command: &incular_platform::PlatformViewCommand,
     ) -> Option<incular_platform::PlatformViewHostEvent> {
         self.apply_platform_view_command(window, command);
-        None
+        match self.platform_view_compositing() {
+            incular_platform::PlatformViewCompositing::Unsupported => {
+                command.unsupported_on(match std::env::consts::OS {
+                    "windows" => "Windows",
+                    "linux" => "Linux",
+                    other => other,
+                })
+            }
+            incular_platform::PlatformViewCompositing::AboveSurface => None,
+        }
     }
 
     /// Text input that arrived outside Winit, in order, for the windows it
