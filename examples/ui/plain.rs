@@ -53,7 +53,7 @@ const DARK: Plain = Plain {
 };
 
 impl Plain {
-    pub fn new(cx: &BuildContext) -> Self {
+    pub fn new(cx: &AppContext) -> Self {
         let colors = match brightness(cx) {
             Brightness::Light => LIGHT,
             Brightness::Dark => DARK,
@@ -154,7 +154,7 @@ impl Plain {
 }
 
 /// The brightness the system asks for, unless `INCULAR_EXAMPLE_THEME` names one.
-pub fn brightness(cx: &BuildContext) -> Brightness {
+pub fn brightness(cx: &AppContext) -> Brightness {
     match std::env::var(THEME_ENV).as_deref() {
         Ok("dark") => Brightness::Dark,
         Ok("light") => Brightness::Light,

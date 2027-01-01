@@ -119,6 +119,7 @@ impl Application {
     /// still used by mounted widgets remain valid.
     pub fn handle_memory_pressure(&self) {
         root_asset_bundle().clear();
+        incular_image::NetworkImageLoader::release_shared_memory();
         self.pressure_ui_cache();
         self.memory_pressure_observers.notify(());
     }

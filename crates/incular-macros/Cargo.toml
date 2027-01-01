@@ -27,9 +27,13 @@ proc-macro = true
 doctest = false
 
 [dependencies]
+incular-messages = { workspace = true }
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
 syn = "2.0.119"
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

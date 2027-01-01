@@ -154,7 +154,7 @@ fn run_options_parse() {
 #[test]
 fn options_of_another_platform_are_refused_before_any_build() {
     for (arguments, message) in [
-        (&["run", "--screenshot", "a.png"][..], "--screenshot"),
+        (&["run", "--no-logs"][..], "--no-logs"),
         (&["run", "web", "--no-logs"], "--no-logs"),
         (&["run", "web", "--", "x"], "desktop"),
         (&["run", "web", "--device", "x"], "Android"),
@@ -212,6 +212,29 @@ fn new_app_files_are_valid() {
 
     let manifest: toml::Table = toml::from_str(text("Cargo.toml")).unwrap();
     assert_eq!(manifest["package"]["name"].as_str(), Some("weather_app"));
+    assert_eq!(
+        manifest["lints"]["clippy"]["disallowed_methods"].as_str(),
+        Some("warn")
+    );
+    let clippy: toml::Table = toml::from_str(text("clippy.toml")).unwrap();
+    let rules = clippy["disallowed-methods"].as_array().unwrap();
+    for method in [
+        "std::time::Instant::now",
+        "std::thread::sleep",
+        "std::thread::spawn",
+    ] {
+        let rule = rules
+            .iter()
+            .find(|r| r["path"].as_str() == Some(method))
+            .unwrap();
+        assert!(!rule["reason"].as_str().unwrap().is_empty());
+    }
+    assert!(
+        !rules
+            .iter()
+            .any(|r| r["path"].as_str() == Some("incular::time::now"))
+    );
+
     let incular = &manifest["dependencies"]["incular"];
     assert_eq!(incular["version"].as_str(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(incular["default-features"].as_bool(), Some(false));
@@ -354,14 +377,34 @@ fn init_creates_an_app_around_the_files_there() {
     );
     assert_eq!(
         std::fs::read_to_string(app.join(".gitignore")).unwrap(),
-        "*.log\n/target\n"
+        "*.log\n/target\n*.key\n"
     );
     assert_eq!(
         std::fs::read_to_string(app.join("AGENTS.md")).unwrap(),
         "Ours.\n"
     );
+    assert!(app.join("clippy.toml").is_file());
     // A second init would overwrite the config.
     assert!(init(&app).unwrap_err().to_string().contains("already has"));
+}
+
+#[test]
+fn init_preserves_both_existing_clippy_config_spellings() {
+    for filename in ["clippy.toml", ".clippy.toml"] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("notes");
+        std::fs::create_dir_all(&app).unwrap();
+        let existing = "# User-specific lints\ndisallowed-methods = []\n";
+        std::fs::write(app.join(filename), existing).unwrap();
+        init(&app).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(app.join(filename)).unwrap(),
+            existing
+        );
+        if filename == ".clippy.toml" {
+            assert!(!app.join("clippy.toml").exists());
+        }
+    }
 }
 
 #[test]
@@ -370,6 +413,7 @@ fn init_adds_only_the_config_to_an_existing_package() {
     let manifest = "[package]\nname = \"shop\"\nversion = \"0.2.0\"\n";
     std::fs::write(dir.path().join("Cargo.toml"), manifest).unwrap();
     init(dir.path()).unwrap();
+    assert!(!dir.path().join("clippy.toml").exists());
     assert_eq!(
         std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap(),
         manifest
