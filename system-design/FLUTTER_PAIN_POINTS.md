@@ -22,9 +22,10 @@ is a recommendation: impact first, then how well it fits what exists.
    returns or at an interval, saving the cache to disk, and queries in DevTools.
 3. **Local storage.** `shared_preferences`, `path_provider`, secure storage and
    a database are four plugins in Flutter. **Built:** `Preferences`, a `Store`
-   that loads before the first frame and saves the fields that change. Still
-   missing: a keychain-backed `Secrets`, a database, and seeing changes from
-   another tab or process while running.
+   that loads before the first frame and saves the fields that change, and
+   `Secrets`, small values in each system's own store, which says that a browser
+   has none. Still missing: a database, and seeing changes from another tab or
+   process while running.
 4. **Pixel tests that agree everywhere.** Flutter goldens differ per system, so
    teams run them on one machine in CI. Done: `incular::testing` renders
    offscreen with bundled fonts, a software adapter and a clock the test moves.
@@ -40,15 +41,22 @@ is a recommendation: impact first, then how well it fits what exists.
    cells on screen, over the two-dimensional viewport. Still open: moving
    columns by dragging, several separate ranges, pasting, rows of different
    heights and grouped rows.
-7. **A tree view** with virtual rows, keyboard navigation and drag and drop.
-   DevTools already contains a private one to start from.
-8. **Dockable panes and tabs that tear off** into windows. Satellite windows,
-   parents and cross-window placement now exist; Flutter cannot do this without
-   native code.
+7. **A tree view**, done: `TreeView` in `incular-controls` has virtual rows,
+   lazy branches, range selection, the usual keys and drag and drop, also
+   between trees. DevTools still uses its own private one.
+8. **Dockable panes and tabs that tear off** into windows, done: `DockArea` in
+   `incular-controls`, with a layout that saves as text. Flutter cannot do this
+   without native code. Dragging a window's tab back does not work on Wayland,
+   which hides window positions.
 9. **Installers and updates.** Flutter stops at a folder of files on desktop.
-   `cargo incular` builds and runs apps; add `package` for signed MSIX, DMG,
-   AppImage and Flatpak files, then an updater with rollback.
-10. **Printing and PDF.** Replay the same paint commands into a PDF.
+   `cargo incular package` makes signed MSIX, DMG, AppImage and Flatpak files,
+   and `incular::updates` lets the app update itself from a signed feed and go
+   back when a version fails.
+10. **Printing and PDF.** Flutter needs packages with a widget set of their
+    own. **Built:** `incular::pdf` writes ordinary widgets to a file through
+    the same paint commands, and `incular::printing` opens each system's print
+    window. Still missing: clickable links, a structure for screen readers, and
+    a layout that follows the paper chosen in the print window.
 
 ## Everyday friction
 
@@ -63,7 +71,9 @@ is a recommendation: impact first, then how well it fits what exists.
     Still missing: transitions between the pages, a result from a pushed page,
     and tabs that each keep a stack.
 14. **Translations checked at compile time.** Missing keys and wrong arguments
-    should not compile, and one language should load at a time.
+    should not compile, and one language should load at a time. `translations!`
+    does both, and checks plural cases, for the texts of an application. The
+    texts that Material widgets bring along are still English.
 15. **Embedded native views.** Web views and maps are Flutter's slowest and most
     fragile area. Android, iOS, macOS and browsers place them above everything
     else today; [MOBILE.md](MOBILE.md) section 16.1 describes how to draw over

@@ -10,9 +10,11 @@ OTHER_CHECKS = {
     ".config/nextest.toml",
     ".github/workflows/benchmarks.yml",
     ".github/workflows/build.yml",
+    ".github/workflows/package.yml",
     "scripts/bench.py",
     "scripts/test_bench.py",
     "scripts/check_linux_tests.py",
+    "scripts/check-package.py",
     "scripts/fetch-test-fixtures.py",
     "scripts/tests/test_check_linux_tests.py",
 }

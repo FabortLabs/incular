@@ -11,9 +11,9 @@ use incular_config::{Axis, Clip, Constraints, EdgeInsets, WidgetDefaults};
 use incular_core::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet};
 use incular_core::{DragStartBehavior, Rect, Size};
 use incular_scroll::{
-    MeasuredExtentIndex, ScrollController, ScrollNotification, ScrollNotificationSubscription,
-    ScrollNotificationType, ScrollPhysics, SliverConstraints, SliverGeometry,
-    SliverGrowthDirection,
+    ItemScrollController, MeasuredExtentIndex, ScrollController, ScrollNotification,
+    ScrollNotificationSubscription, ScrollNotificationType, ScrollPhysics, SliverConstraints,
+    SliverGeometry, SliverGrowthDirection,
 };
 use typed_builder::TypedBuilder;
 
@@ -122,8 +122,10 @@ const DEFAULT_SLIVER_CACHE_EXTENT: f32 = WidgetDefaults::DEFAULT.sliver_cache_ex
 mod child_delegates;
 mod ensure_visible;
 mod geometry;
+mod item_scroll;
 mod layout;
 mod lazy_builders;
+mod masonry;
 use lazy_builders::LazyBoxBuilder;
 pub use lazy_builders::ScrollItemBuilderResult;
 mod notifications;
@@ -183,6 +185,9 @@ use child_delegates::{lazy_delegate_builder, lazy_grid_key_lookup};
 pub use ensure_visible::{
     EnsureVisible, RevealedOffset, ScrollPositionAlignmentPolicy, ShowOnScreen,
 };
+pub use item_scroll::IndexedSliver;
+#[doc(hidden)]
+pub use item_scroll::{ItemSliver, ItemSliverPlace, SliverItemExtents, SliverItems};
 pub use notifications::*;
 pub use reorderable::{
     ReorderableDelayedDragStartListener, ReorderableDragStartListener, ReorderableList,

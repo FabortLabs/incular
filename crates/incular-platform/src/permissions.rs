@@ -34,6 +34,8 @@ pub enum Permission {
     /// the status is always [`PermissionStatus::NotRequired`] where there is
     /// such a check; an iPhone asks at the first use of Face ID.
     Biometrics,
+    /// Finding and connecting to Bluetooth devices.
+    Bluetooth,
 }
 
 impl fmt::Display for Permission {
@@ -46,6 +48,7 @@ impl fmt::Display for Permission {
             Self::ScreenCapture => "screen capture",
             Self::Clipboard => "clipboard",
             Self::Biometrics => "biometrics",
+            Self::Bluetooth => "Bluetooth",
         })
     }
 }

@@ -509,6 +509,59 @@ impl RuntimeSpawner {
             .spawn_blocking_in(scope, work, complete)
     }
 
+    /// [`Self::spawn_into_in`] with a call for the case that `complete` never
+    /// runs. `ended` may run while the scheduler is borrowed: it must not start
+    /// work in a cancelled scope.
+    pub(crate) fn spawn_tracked<F, T>(
+        &self,
+        scope: &TaskScope,
+        future: F,
+        complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
+        ended: impl FnOnce() + 'static,
+    ) -> TaskHandle
+    where
+        F: std::future::Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        self.scheduler
+            .upgrade()
+            .expect("runtime spawner outlived runtime")
+            .borrow_mut()
+            .spawn_impl(
+                scope,
+                future,
+                |outcome, runtime| run_completion(complete, outcome, runtime),
+                ended,
+            )
+    }
+
+    /// [`Self::spawn_tracked`] for blocking work, which gets its own handle to
+    /// see whether it was cancelled.
+    pub(crate) fn spawn_blocking_tracked<T: Send + 'static>(
+        &self,
+        scope: &TaskScope,
+        work: impl FnOnce(&TaskHandle) -> T + Send + 'static,
+        complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) + 'static,
+        ended: impl FnOnce() + 'static,
+    ) -> TaskHandle {
+        let scheduler = self
+            .scheduler
+            .upgrade()
+            .expect("runtime spawner outlived runtime");
+        let mut scheduler = scheduler.borrow_mut();
+        scheduler.diagnostics.blocking_jobs_spawned += 1;
+        scheduler.register(
+            scope,
+            true,
+            |executor, handle, done| {
+                let handle = handle.clone();
+                executor.spawn_blocking(move || work(&handle), done)
+            },
+            |outcome, runtime| run_completion(complete, outcome, runtime),
+            ended,
+        )
+    }
+
     #[must_use]
     pub fn scope(&self) -> TaskScope {
         self.application_scope.child()
@@ -620,6 +673,21 @@ impl RuntimeBridge {
             self.wakes.fetch_add(1, Ordering::Relaxed);
             wake.wake();
         }
+    }
+}
+
+/// Hands a result to application code, whose panic counts as the task's own.
+fn run_completion<T>(
+    complete: impl FnOnce(Result<T, TaskFailure>, &mut Runtime),
+    outcome: Result<T, TaskFailure>,
+    runtime: &mut Runtime,
+) -> Option<TaskFailure> {
+    let failure = outcome.as_ref().err().cloned();
+    let callback = panic::catch_unwind(AssertUnwindSafe(|| complete(outcome, runtime)));
+    if callback.is_err() {
+        Some(TaskFailure::Panicked)
+    } else {
+        failure
     }
 }
 
@@ -813,15 +881,7 @@ impl TaskScheduler {
         self.spawn_impl(
             scope,
             future,
-            move |outcome, runtime| {
-                let failure = outcome.as_ref().err().cloned();
-                let callback = panic::catch_unwind(AssertUnwindSafe(|| complete(outcome, runtime)));
-                if callback.is_err() {
-                    Some(TaskFailure::Panicked)
-                } else {
-                    failure
-                }
-            },
+            |outcome, runtime| run_completion(complete, outcome, runtime),
             discard,
         )
     }
@@ -851,16 +911,8 @@ impl TaskScheduler {
         self.register(
             scope,
             true,
-            |executor, complete| executor.spawn_blocking(work, complete),
-            move |outcome, runtime| {
-                let failure = outcome.as_ref().err().cloned();
-                let callback = panic::catch_unwind(AssertUnwindSafe(|| complete(outcome, runtime)));
-                if callback.is_err() {
-                    Some(TaskFailure::Panicked)
-                } else {
-                    failure
-                }
-            },
+            |executor, _, complete| executor.spawn_blocking(work, complete),
+            |outcome, runtime| run_completion(complete, outcome, runtime),
             || {},
         )
     }
@@ -879,7 +931,7 @@ impl TaskScheduler {
         self.register(
             scope,
             false,
-            |executor, complete| executor.spawn(future, complete),
+            |executor, _, complete| executor.spawn(future, complete),
             finish,
             discard,
         )
@@ -892,7 +944,7 @@ impl TaskScheduler {
         &mut self,
         scope: &TaskScope,
         blocking: bool,
-        start: impl FnOnce(&Executor, Completion<T>) -> AbortHandle,
+        start: impl FnOnce(&Executor, &TaskHandle, Completion<T>) -> AbortHandle,
         finish: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) -> Option<TaskFailure> + 'static,
         discard: impl FnOnce() + 'static,
     ) -> TaskHandle
@@ -917,6 +969,7 @@ impl TaskScheduler {
         let bridge = self.bridge.clone();
         let abort = start(
             &self.executor,
+            &task_handle,
             Box::new(move |outcome| {
                 *result_for_completion.lock().expect("task result mutex") = Some(outcome);
                 bridge.enqueue(RuntimeMessage::TaskCompleted(complete_id));

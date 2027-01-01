@@ -110,6 +110,8 @@ pub struct ScrollDriveSample {
     pub position: f32,
     /// The simulation's current velocity in logical pixels per second.
     pub velocity: f32,
+    /// Whether the simulation is done, so this is its last sample.
+    pub finished: bool,
 }
 
 /// How a driven scroll should apply the proposed position.
@@ -132,6 +134,9 @@ pub enum ScrollDriveRequest {
     Simulation {
         simulation: Box<dyn incular_animation::Simulation>,
         move_to: Option<ScrollDriveMoveCallback>,
+        /// Goes straight to the destination under reduced motion, for a
+        /// drive whose destination is known.
+        land: Option<Box<dyn FnOnce()>>,
     },
 }
 

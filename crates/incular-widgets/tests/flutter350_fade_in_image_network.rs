@@ -68,11 +68,11 @@ fn build_network() -> (
 }
 
 fn make_fade(loader: &NetworkImageLoader, asset: bool) -> FadeInImage {
-    let request = NetworkImageRequest::new(URL);
+    loader.clone().make_shared();
     if asset {
-        FadeInImage::asset_network(loader, request, "image.png")
+        FadeInImage::asset_network("image.png", URL)
     } else {
-        FadeInImage::memory_network(loader, request, PNG)
+        FadeInImage::memory_network(PNG, URL)
     }
 }
 
