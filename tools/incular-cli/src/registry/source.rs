@@ -43,7 +43,7 @@ impl Location {
 }
 
 /// Whether the authority at the start of `rest` is a loopback address.
-fn is_this_computer(rest: &str) -> bool {
+pub fn is_this_computer(rest: &str) -> bool {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = match authority.strip_prefix('[') {
         Some(ipv6) => ipv6.split(']').next().unwrap_or_default(),

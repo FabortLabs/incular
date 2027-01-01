@@ -64,12 +64,12 @@ cargo incular hot-run -p incular-hot-reload-example
   patch build.
 - Keep root builders in a stable position. Adding or removing closures *above*
   a root builder in the same function can change which closure a patch maps to;
-  moving the UI into a named `fn(&mut BuildContext) -> Widget` avoids this.
+  moving the UI into a named `fn(&mut AppContext) -> Widget` avoids this.
 
 ```rust
 use incular::prelude::*;
 
-fn app(_cx: &mut BuildContext) -> Widget {
+fn app(_cx: &mut AppContext) -> Widget {
     Text::new("Edit me while the app runs").into()
 }
 

@@ -320,10 +320,17 @@ pub struct GpuCounters {
     /// Rasterized filter pixels in the two separable convolution passes.
     pub blur_horizontal_texels: u64,
     pub blur_vertical_texels: u64,
+    /// Rasterized box-downsample pixels in a separable Gaussian chain.
+    pub blur_downsample_texels: u64,
+    /// Rasterized pixels in separable morphology passes, per axis.
+    pub morphology_horizontal_texels: u64,
+    pub morphology_vertical_texels: u64,
     /// Rasterized pixels in pointwise color filter passes.
     pub color_filter_texels: u64,
     /// Pixels of blur results written (the blurred region, not the target).
     pub blur_output_texels: u64,
+    /// Fullscreen-quad draw calls in blur/resample filter passes.
+    pub filter_raster_draws: u64,
     /// Recordings of effect passes; a blur records all its passes in one.
     /// They go into the frame's command encoder and reach the queue with
     /// its other passes, counted by [`Self::queue_submissions`].
@@ -497,7 +504,8 @@ pub enum RendererError {
     AdapterNameNotFound(String),
     #[error("unable to acquire GPU device: {0}")]
     Device(wgpu::RequestDeviceError),
-    /// A bounded native driver initialization workaround failed.
+    /// The driver refused to configure the first surface, or a bounded
+    /// workaround for one that needs help failed.
     #[error("GPU driver initialization failed: {0}")]
     DriverInitialization(String),
     #[error("unable to create GPU surface: {0}")]

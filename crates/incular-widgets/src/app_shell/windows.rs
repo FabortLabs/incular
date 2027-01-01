@@ -38,6 +38,7 @@ type Destroyed = Box<dyn FnOnce()>;
 #[derive(Default)]
 pub struct WindowDelegate {
     close_requested: Option<CloseRequested>,
+    closing: Option<Destroyed>,
     destroyed: Option<Destroyed>,
 }
 
@@ -56,6 +57,14 @@ impl WindowDelegate {
         self
     }
 
+    /// Runs right before the window goes, however it closes, while
+    /// [`WindowController`] still tells its size and place.
+    #[must_use]
+    pub fn on_closing(mut self, callback: impl FnOnce() + 'static) -> Self {
+        self.closing = Some(Box::new(callback));
+        self
+    }
+
     /// Runs once the window is gone, however it closed.
     #[must_use]
     pub fn on_destroyed(mut self, callback: impl FnOnce() + 'static) -> Self {
@@ -66,13 +75,18 @@ impl WindowDelegate {
     #[doc(hidden)]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.close_requested.is_none() && self.destroyed.is_none()
+        self.close_requested.is_none() && self.closing.is_none() && self.destroyed.is_none()
     }
 
     /// Whether the window may close.
     #[doc(hidden)]
     pub fn close_requested(&mut self) -> bool {
         self.close_requested.as_mut().is_none_or(|ask| ask())
+    }
+
+    #[doc(hidden)]
+    pub fn take_closing(&mut self) -> Option<Box<dyn FnOnce()>> {
+        self.closing.take()
     }
 
     #[doc(hidden)]
@@ -116,6 +130,9 @@ pub trait WindowHost: 'static {
 
     /// A window's top-left corner in its parent's client area.
     fn offset_from_parent(&self, window: WindowId) -> Option<Offset>;
+
+    /// The top-left corner of a window's client area in its parent's.
+    fn client_offset_from_parent(&self, window: WindowId) -> Option<Offset>;
 }
 
 /// Opens top-level windows from inside a widget tree.
@@ -242,6 +259,10 @@ impl WindowHost for NoWindows {
     fn offset_from_parent(&self, _window: WindowId) -> Option<Offset> {
         None
     }
+
+    fn client_offset_from_parent(&self, _window: WindowId) -> Option<Offset> {
+        None
+    }
 }
 
 impl PartialEq for WindowRegistry {
@@ -314,6 +335,13 @@ impl WindowController {
     #[must_use]
     pub fn offset_from_parent(&self) -> Option<Offset> {
         self.host.offset_from_parent(self.id)
+    }
+
+    /// The same for the window's client area, inside its decorations. Add it
+    /// to a position in this window to get the position in the parent.
+    #[must_use]
+    pub fn client_offset_from_parent(&self) -> Option<Offset> {
+        self.host.client_offset_from_parent(self.id)
     }
 
     /// Replaces the window's delegate.

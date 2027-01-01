@@ -6,9 +6,12 @@
 //! macOS table (reused for iOS) uses Option for words, Command for lines and
 //! documents, and adds Emacs-style Control bindings. Activators match their
 //! modifiers exactly, so a chord not listed here edits nothing.
+//!
+//! A letter in a chord is the letter the key types, not the key's position:
+//! undo is on the key that types Z on a German keyboard too.
 
 use incular_config::TargetPlatform;
-use incular_core::{Code, KeyboardEvent, KeyboardKey, Modifiers, NamedKey};
+use incular_core::{Code, KeyboardEvent, KeyboardKey, Modifiers, NamedKey, shortcut_letter};
 
 /// The platform whose `DefaultTextEditingShortcuts` table applies to text
 /// fields (Flutter's `defaultTargetPlatform`).
@@ -37,6 +40,28 @@ impl TextShortcutPlatform {
             TargetPlatform::Linux => Self::Linux,
             TargetPlatform::MacOs => Self::MacOs,
             TargetPlatform::Windows => Self::Windows,
+        }
+    }
+
+    /// The modifiers that make Backspace and Delete take a whole word, for
+    /// hosts that turn a system's "delete word" into a key press.
+    #[must_use]
+    pub const fn delete_word_modifiers(self) -> Modifiers {
+        if self.is_apple() {
+            Modifiers::ALT
+        } else {
+            Modifiers::CONTROL
+        }
+    }
+
+    /// The modifiers that make Backspace and Delete take everything up to
+    /// the edge of the line.
+    #[must_use]
+    pub const fn delete_line_modifiers(self) -> Modifiers {
+        if self.is_apple() {
+            Modifiers::META
+        } else {
+            Modifiers::ALT
         }
     }
 
@@ -116,12 +141,14 @@ pub(crate) enum TextIntent {
     DoNothing,
 }
 
-/// Resolves a key chord to its text-editing intent on `platform`.
+/// Resolves a key chord to its text-editing intent on `platform`. `modifiers`
+/// are those of the event and the lock modes that are on.
 pub(crate) fn resolve(
     platform: TextShortcutPlatform,
-    code: Code,
+    event: &KeyboardEvent,
     modifiers: Modifiers,
 ) -> Option<TextIntent> {
+    let code = event.code;
     let chord = Chord {
         ctrl: modifiers.ctrl(),
         alt: modifiers.alt(),
@@ -129,6 +156,9 @@ pub(crate) fn resolve(
         meta: modifiers.meta(),
         num_lock: modifiers.contains(Modifiers::NUM_LOCK),
     };
+    if let Some(letter) = chord_letter(event) {
+        return letter_chord(platform, letter, chord);
+    }
     if platform.is_apple() {
         return mac(code, chord);
     }
@@ -227,15 +257,12 @@ pub(crate) fn delegates_to_web_editor(
             c.only(true, false, false, false) || c.only(false, false, true, false)
         }
         KeyboardKey::Character(character) if character == " " => c.plain(),
-        KeyboardKey::Character(character) if character.eq_ignore_ascii_case("z") => {
-            c.ctrl && !c.alt && !c.meta
-        }
-        KeyboardKey::Character(character) if !c.alt && !c.shift && mods == 1 => {
-            ["a", "c", "v", "x"]
-                .iter()
-                .any(|key| character.eq_ignore_ascii_case(key))
-        }
-        _ => false,
+        KeyboardKey::Character(_) => match chord_letter(event) {
+            Some('z') => c.ctrl && !c.alt && !c.meta,
+            Some('a' | 'c' | 'v' | 'x') => !c.alt && !c.shift && mods == 1,
+            _ => false,
+        },
+        KeyboardKey::Named(_) => false,
     }
 }
 
@@ -257,6 +284,63 @@ impl Chord {
 
     fn plain(self) -> bool {
         self.only(false, false, false, false)
+    }
+}
+
+/// The letter that a chord with the key of `event` names.
+fn chord_letter(event: &KeyboardEvent) -> Option<char> {
+    shortcut_letter(&event.key, event.code).or_else(|| {
+        // Hosts report the key with Shift applied, and Shift+Z types `~` on an
+        // Arabic keyboard and `(` on a Thai one, which would lose them redo.
+        // The Latin keyboards with a symbol there are the Dvorak ones.
+        let KeyboardKey::Character(typed) = &event.key else {
+            return None;
+        };
+        let symbol = event.code == Code::KeyZ
+            && event.modifiers.shift()
+            && !typed.chars().any(char::is_alphanumeric)
+            && !matches!(typed.as_str(), ":" | "\"");
+        symbol.then_some('z')
+    })
+}
+
+/// The chords of `_clipboardShortcuts` and `_macShortcuts` that name a letter.
+fn letter_chord(platform: TextShortcutPlatform, letter: char, c: Chord) -> Option<TextIntent> {
+    use TextIntent::*;
+    let apple = platform.is_apple();
+    if c.only(!apple, false, false, apple) {
+        return match letter {
+            'x' => Some(Cut),
+            'c' => Some(Copy),
+            'v' => Some(Paste),
+            'a' => Some(SelectAll),
+            'z' => Some(Undo),
+            _ => None,
+        };
+    }
+    if c.only(!apple, false, true, apple) {
+        return (letter == 'z').then_some(Redo);
+    }
+    if !apple || !c.only(true, false, false, false) {
+        return None;
+    }
+    // Emacs-style bindings.
+    match letter {
+        'e' | 'a' => Some(ExtendToLineBreak {
+            forward: letter == 'e',
+            collapse: true,
+            continues_at_wrap: false,
+        }),
+        'f' | 'b' => Some(ExtendByCharacter {
+            forward: letter == 'f',
+            collapse: true,
+        }),
+        'n' | 'p' => Some(ExtendVerticallyToAdjacentLine {
+            forward: letter == 'n',
+            collapse: true,
+        }),
+        't' => Some(TransposeCharacters),
+        _ => None,
     }
 }
 
@@ -317,20 +401,14 @@ fn common(code: Code, c: Chord) -> Option<TextIntent> {
     }
 }
 
-/// `_clipboardShortcuts`.
+/// `_clipboardShortcuts`, without the chords that name a letter.
 fn clipboard(code: Code, c: Chord) -> Option<TextIntent> {
     use TextIntent::*;
     let ctrl_only = c.only(true, false, false, false);
     match code {
-        Code::KeyX if ctrl_only => Some(Cut),
-        Code::KeyC if ctrl_only => Some(Copy),
-        Code::KeyV if ctrl_only => Some(Paste),
         Code::Delete if c.only(false, false, true, false) => Some(Cut),
         Code::Insert if ctrl_only => Some(Copy),
         Code::Insert if c.only(false, false, true, false) => Some(Paste),
-        Code::KeyA if ctrl_only => Some(SelectAll),
-        Code::KeyZ if ctrl_only => Some(Undo),
-        Code::KeyZ if c.only(true, false, true, false) => Some(Redo),
         // These keys go to the IME when a field is focused.
         Code::Space | Code::Enter if c.plain() => Some(DoNothing),
         _ => None,
@@ -422,7 +500,8 @@ fn linux(code: Code, c: Chord) -> Option<TextIntent> {
     }
 }
 
-/// `_macShortcuts` (also `_iOSShortcuts`).
+/// `_macShortcuts` (also `_iOSShortcuts`), without the chords that name a
+/// letter.
 fn mac(code: Code, c: Chord) -> Option<TextIntent> {
     use TextIntent::*;
     let collapse = !c.shift;
@@ -500,40 +579,6 @@ fn mac(code: Code, c: Chord) -> Option<TextIntent> {
                 ScrollPage { forward }
             })
         }
-        Code::KeyX if c.only(false, false, false, true) => Some(Cut),
-        Code::KeyC if c.only(false, false, false, true) => Some(Copy),
-        Code::KeyV if c.only(false, false, false, true) => Some(Paste),
-        Code::KeyA if c.only(false, false, false, true) => Some(SelectAll),
-        Code::KeyZ if c.only(false, false, false, true) => Some(Undo),
-        Code::KeyZ if c.only(false, false, true, true) => Some(Redo),
-        // Emacs-style bindings.
-        Code::KeyE if c.only(true, false, false, false) => Some(ExtendToLineBreak {
-            forward: true,
-            collapse: true,
-            continues_at_wrap: false,
-        }),
-        Code::KeyA if c.only(true, false, false, false) => Some(ExtendToLineBreak {
-            forward: false,
-            collapse: true,
-            continues_at_wrap: false,
-        }),
-        Code::KeyF if c.only(true, false, false, false) => Some(ExtendByCharacter {
-            forward: true,
-            collapse: true,
-        }),
-        Code::KeyB if c.only(true, false, false, false) => Some(ExtendByCharacter {
-            forward: false,
-            collapse: true,
-        }),
-        Code::KeyN if c.only(true, false, false, false) => Some(ExtendVerticallyToAdjacentLine {
-            forward: true,
-            collapse: true,
-        }),
-        Code::KeyP if c.only(true, false, false, false) => Some(ExtendVerticallyToAdjacentLine {
-            forward: false,
-            collapse: true,
-        }),
-        Code::KeyT if c.only(true, false, false, false) => Some(TransposeCharacters),
         Code::Space | Code::Enter if c.plain() => Some(DoNothing),
         _ => None,
     }

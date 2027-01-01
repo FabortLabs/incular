@@ -389,6 +389,13 @@ impl InputDecoration {
     pub fn error_text(self, value: impl Into<String>) -> Self {
         self.error(value)
     }
+
+    /// Shows the error a validation found, or none.
+    #[must_use]
+    pub fn maybe_error(mut self, value: Option<impl Into<String>>) -> Self {
+        self.error_text = value.map(Into::into);
+        self
+    }
     #[must_use]
     pub fn counter(mut self, value: impl Into<String>) -> Self {
         self.counter_text = Some(value.into());
