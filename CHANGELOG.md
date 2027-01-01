@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Cold tessellation of many independent path contours skips whole-contour
+  winding probes that cannot affect the sample, with the identical mesh
+  and a linear fallback for small or overlapping geometry. The opt-in
+  experimental hard-edge path raster also emits sparse winding spans
+  directly through existing rectangles instead of a dense GPU mask or mesh.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
