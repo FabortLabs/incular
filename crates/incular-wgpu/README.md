@@ -436,6 +436,23 @@ additionally retained in the device-owned shared gradient cache (budgeted,
 LRU-evicted across windows, generations distinguishing re-uploads), with the
 same per-frame use reporting and idle reclamation.
 
+## Retained layer images
+
+An immutable layer-image recording which paints exactly one opaque
+pixel-aligned solid rectangle over every physical source texel can retain
+one texel instead of its full raster. Equal colors share a bounded,
+format-specific weak cache of up to 64 entries on the renderer; uncommon
+colors beyond that bound use an individual one-texel raster. Weak entries
+never own a GPU allocation by themselves. The composite still uses the
+recording's original dimensions, coordinates, sampling, clip and opacity.
+Nonintegral source edges, padding, other paints, slots, nonidentity
+transforms, sRGB attachments and unsupported sizes keep the full raster
+and its normal validation. Explicit capture/readback always creates the
+requested-size owned image. Memory diagnostics count shared texels once;
+pressure and idle cleanup release dead recordings. The
+`tests/uniform_layer_images.rs` workload compares the retained image with
+a forced full raster and measures one, fifty and five hundred recordings.
+
 ## Non-rectangular clips
 
 `ClipRect` stays a logical scissor intersection. `ClipRRect` and `ClipPath`

@@ -232,7 +232,9 @@ impl WgpuRenderer {
         self.idle_trim_at = None;
         let released =
             self.batch_scratch.as_mut().map_or(0, |s| s.trim_idle()) + self.uploads.trim_idle();
-        self.trim_window_scratch() + self.trim_gpu_instances() + released
+        self.trim_window_scratch()
+            .saturating_add(self.trim_gpu_instances())
+            .saturating_add(released)
     }
 
     /// Also used by active-frame budget settlement. Keep GPU streams out
@@ -240,6 +242,14 @@ impl WgpuRenderer {
     /// and shrinking it as the visible working set changes.
     fn trim_window_scratch(&mut self) -> usize {
         self.image_tables.clear();
+        let (_, before_images) = self.retained_layer_image_usage();
+        self.retained_layer_images
+            .retain(|_, image| image.is_live());
+        self.uniform_layer_images
+            .retain(|_, image| image.strong_count() != 0);
+        let (_, after_images) = self.retained_layer_image_usage();
+        let released_images =
+            usize::try_from(before_images.saturating_sub(after_images)).unwrap_or(usize::MAX);
         self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
         self.picture_batches.trim(last_frame);
@@ -315,7 +325,7 @@ impl WgpuRenderer {
             self.retained_view_bytes(),
             std::sync::atomic::Ordering::Relaxed,
         );
-        released
+        released.saturating_add(released_images)
     }
 }
 
@@ -370,6 +380,7 @@ impl WgpuRenderer {
         self.picture_batches = Default::default();
         self.glyph_prefetch = Default::default();
         self.retained_layer_images = Default::default();
+        self.uniform_layer_images = Default::default();
         self.counters.image_texture_evictions += self.image_cache.len() as u64;
         self.counters.gradient_resource_evictions += self.gradient_cache.len() as u64;
         self.graph = Default::default();
@@ -558,6 +569,7 @@ impl WgpuRenderer {
         }
         if bytes > limit {
             self.retained_layer_images.clear();
+            self.uniform_layer_images.clear();
             bytes = self.retained_view_bytes();
         }
         if bytes > limit {

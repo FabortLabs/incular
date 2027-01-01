@@ -188,3 +188,188 @@ fn one_fill_and_full_texture_reference_match_pixels() {
         );
     }
 }
+
+#[test]
+fn shared_texel_is_charged_once_and_released_after_recordings_drop() {
+    let Some(mut gpu) = renderer() else { return };
+    let color = Color::rgba(20, 144, 237, 255);
+    let (outer, sources) = grid(50, 256., color);
+    let cold = gpu.counters();
+    let expected = gpu.capture_layer_image(&outer).unwrap();
+    let c = gpu.counters();
+    assert_eq!(layer_usage(&gpu), (1, 4));
+    assert_eq!(gpu.owned_layer_image_count(), 1);
+    assert_eq!(
+        c.offscreen_color_texture_creations - cold.offscreen_color_texture_creations,
+        2
+    );
+    assert_eq!(c.queue_submissions - cold.queue_submissions, 1);
+    assert_pixels(&expected, &gpu.capture_layer_image(&outer).unwrap());
+    assert_eq!(layer_usage(&gpu), (1, 4));
+    drop(outer);
+    drop(sources);
+    gpu.trim_idle();
+    assert_eq!(layer_usage(&gpu), (0, 0));
+    assert_eq!(gpu.owned_layer_image_count(), 0);
+    // An explicit caller-owned full capture is not reduced or evicted.
+    let src = solid(32., 24., 1., color, false);
+    let image = gpu.submit_layer_image(&src).unwrap();
+    assert_eq!(image.physical_size(), (32, 24));
+    let context = gpu.shared_context();
+    context.trim_memory_pressure([&mut gpu]);
+    assert!(
+        image
+            .read_rgba8()
+            .unwrap()
+            .rgba8
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&p| p == [20, 144, 237, 255])
+    );
+}
+
+#[test]
+fn unique_colors_and_shared_cache_limit_keep_bytes_and_pixels_exact() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut list = DisplayList::new();
+    let mut sources = Vec::new();
+    for i in 0..70 {
+        let color = Color::rgba(i as u8, 200, 100, 255);
+        let image = solid(64., 64., 1., color, false);
+        list.push(PaintCommand::LayerImage {
+            image: image.clone(),
+            destination: rect(i as f32, 0., 1., 1.),
+        });
+        sources.push(image);
+    }
+    // The first color reuses the same texel; an uncommon color beyond
+    // the sharing cap gets a tiny unshared resource, never a big texture.
+    for i in [0, 69] {
+        let image = solid(64., 64., 1., Color::rgba(i as u8, 200, 100, 255), false);
+        list.push(PaintCommand::LayerImage {
+            image: image.clone(),
+            destination: rect((if i == 0 { 70 } else { 71 }) as f32, 0., 1., 1.),
+        });
+        sources.push(image);
+    }
+    let outer = scene(list, rect(0., 0., 72., 1.), 1.);
+    let a = gpu.capture_layer_image(&outer).unwrap();
+    for (i, pixel) in a.rgba8.as_chunks::<4>().0.iter().enumerate() {
+        assert_eq!(
+            *pixel,
+            [
+                if i == 70 {
+                    0
+                } else if i == 71 {
+                    69
+                } else {
+                    i as u8
+                },
+                200,
+                100,
+                255
+            ]
+        );
+    }
+    assert_eq!(layer_usage(&gpu), (71, 71 * 4));
+    let context = gpu.shared_context();
+    context.trim_memory_pressure([&mut gpu]);
+    assert_eq!(layer_usage(&gpu), (0, 0));
+    assert_pixels(&a, &gpu.capture_layer_image(&outer).unwrap());
+    assert_eq!(layer_usage(&gpu), (71, 71 * 4));
+}
+
+fn opacity_image(image: Arc<LayerImageScene>, alpha: f32) -> LayerImageScene {
+    let bounds = rect(0., 0., 80., 60.);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let mut back = DisplayList::new();
+    back.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::rgba(91, 12, 70, 151),
+    });
+    let back = tree.create_picture(back, bounds);
+    let opacity = tree.create_opacity(alpha);
+    let area = rect(8.25, 9.75, 43.5, 31.5);
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::PushClip {
+        rect: rect(10., 8., 41., 32.),
+    });
+    list.push(PaintCommand::LayerImage {
+        image,
+        destination: area,
+    });
+    list.push(PaintCommand::PopClip);
+    let picture = tree.create_picture(list, area);
+    tree.set_children(opacity, vec![picture]);
+    tree.set_children(root, vec![back, opacity]);
+    tree.set_root(root);
+    tree.record_offset_layer_for_image(root, bounds, 1.5)
+        .unwrap()
+}
+
+#[test]
+fn opacity_rounding_and_clipped_fractional_destination_are_exact() {
+    let Some(mut gpu) = renderer() else { return };
+    for color in [
+        Color::rgba(1, 127, 255, 255),
+        Color::rgba(13, 70, 96, 255),
+        Color::rgba(251, 199, 5, 255),
+        Color::WHITE,
+    ] {
+        let single = solid(40., 32., 1.5, color, false);
+        let full = solid(40., 32., 1.5, color, true);
+        for alpha in [1. / 255., 0.3, 127. / 255., 128. / 255., 0.95] {
+            assert_pixels(
+                &gpu.capture_layer_image(&opacity_image(single.clone(), alpha))
+                    .unwrap(),
+                &gpu.capture_layer_image(&opacity_image(full.clone(), alpha))
+                    .unwrap(),
+            );
+        }
+    }
+}
+
+#[test]
+fn translucent_partial_cropped_or_fractional_sources_keep_full_rasters() {
+    let Some(mut gpu) = renderer() else { return };
+    let bounds = rect(0., 0., 32., 16.);
+    let opaque = Color::rgba(25, 120, 194, 255);
+    let mut partial = DisplayList::new();
+    partial.push(PaintCommand::Rect {
+        rect: rect(0., 0., 30., 15.),
+        color: opaque,
+    });
+    let mut clip = DisplayList::new();
+    clip.push(PaintCommand::PushClip {
+        rect: rect(2., 1., 28., 14.),
+    });
+    clip.push(PaintCommand::Rect {
+        rect: bounds,
+        color: opaque,
+    });
+    clip.push(PaintCommand::PopClip);
+    let mut crop = DisplayList::new();
+    crop.push(PaintCommand::Rect {
+        rect: bounds,
+        color: opaque,
+    });
+    for src in [
+        solid(32., 16., 1., Color::rgba(25, 120, 194, 128), false),
+        solid(15.25, 11.25, 1.5, opaque, false),
+        Arc::new(scene(partial, bounds, 1.)),
+        Arc::new(scene(clip, bounds, 1.)),
+        Arc::new(scene(crop, rect(1., 1., 32., 16.), 1.)),
+    ] {
+        let (w, h) = src.physical_size();
+        let outer = placed(src.clone(), Transform::IDENTITY, 1.);
+        let a = gpu.capture_layer_image(&outer).unwrap();
+        assert_eq!(layer_usage(&gpu), (1, u64::from(w) * u64::from(h) * 4));
+        assert_pixels(&a, &gpu.capture_layer_image(&outer).unwrap());
+        drop(outer);
+        drop(src);
+        gpu.trim_idle();
+        assert_eq!(layer_usage(&gpu), (0, 0));
+    }
+}

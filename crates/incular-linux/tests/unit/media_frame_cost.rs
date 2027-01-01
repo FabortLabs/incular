@@ -50,6 +50,10 @@ fn sample(gst: &'static Gst, w: u32, h: u32, pixel: [u8; 4], short: bool) -> Fra
     if short {
         bytes.truncate(4);
     }
+    sample_bytes(gst, w, h, &bytes)
+}
+
+fn sample_bytes(gst: &'static Gst, w: u32, h: u32, bytes: &[u8]) -> Frame {
     // SAFETY: system GStreamer C ABI, initialized by Gst::get. GstSample
     // takes references to the supplied caps and buffer; release the
     // constructor's references after sample_new. Frame owns the sample.
@@ -101,7 +105,7 @@ fn sample(gst: &'static Gst, w: u32, h: u32, pixel: [u8; 4], short: bool) -> Fra
 }
 
 fn publish(frames: &Frames, frame: Frame) {
-    frames.lock().newest = Some(frame);
+    drop(frames.lock().publish(frame));
 }
 
 fn capture(gpu: &mut WgpuRenderer, texture: &ExternalTexture, sizes: &[f32]) -> Vec<u8> {
@@ -174,4 +178,132 @@ fn decoded_sample_size_cost() {
             start.elapsed().as_micros()
         );
     }
+}
+
+#[test]
+fn one_sample_is_uploaded_once_until_publication_seek_or_device_changes() {
+    let Some(gst) = gst() else { return };
+    let Some(mut gpu) = renderer() else { return };
+    let Some(other) = renderer() else { return };
+    let context = gpu.shared_context();
+    let other_context = other.shared_context();
+    let device = context.gpu();
+    let device2 = other_context.gpu();
+    let frames = Frames::default();
+    let a = PhysicalSize::new(31, 21);
+    let b = PhysicalSize::new(90, 56);
+    reset();
+    assert!(frames.texture(device, a).is_none());
+    assert_eq!(counts(), (0, 0, 0));
+    let rgba = [43, 128, 190, 255];
+    publish(&frames, sample(gst, 3, 2, rgba, false));
+    let first = frames.texture(device, a).unwrap();
+    assert_eq!(
+        first.texture(),
+        frames.texture(device, b).unwrap().texture()
+    );
+    assert_eq!(counts(), (1, 1, 24));
+    // New sample, identical pixels and unspecified/equal timestamp.
+    publish(&frames, sample(gst, 3, 2, rgba, false));
+    assert_eq!(
+        first.texture(),
+        frames.texture(device, b).unwrap().texture()
+    );
+    assert_eq!(counts(), (2, 2, 48));
+    // A successful flush invalidates the last upload, without dropping
+    // the visible sample until the decoder gives us another.
+    frames.lock().invalidate_upload();
+    assert!(frames.texture(device, a).is_some());
+    assert_eq!(counts(), (3, 3, 72));
+    frames.release(device2);
+    assert!(frames.texture(device, a).is_some());
+    assert_eq!(counts(), (3, 3, 72));
+    frames.release(device);
+    assert!(frames.texture(device, b).is_some());
+    assert_eq!(counts(), (4, 4, 96));
+    assert_eq!(frames.texture(device2, a).unwrap().gpu(), device2);
+    assert_eq!(counts(), (5, 5, 120));
+    assert_eq!(frames.texture(device, b).unwrap().gpu(), device);
+    assert_eq!(counts(), (6, 6, 144));
+    // Same current sample in two different sized views; no new map/upload.
+    let ext = external_texture(frames.clone());
+    let pixels = capture(&mut gpu, &ext, &[31., 48.]);
+    assert_eq!(pixels[0..4], rgba);
+    assert_eq!(pixels[96 * 4..97 * 4], rgba);
+    assert_eq!(counts(), (6, 6, 144));
+    // A fresh resize/format of the decoded sample needs a new allocation.
+    publish(&frames, sample(gst, 5, 3, [5, 9, 203, 255], false));
+    ext.advance();
+    let pixels = capture(&mut gpu, &ext, &[31., 48.]);
+    assert_eq!(pixels[0..4], [5, 9, 203, 255]);
+    assert_eq!(pixels[96 * 4..97 * 4], [5, 9, 203, 255]);
+    assert_eq!(counts(), (7, 7, 204));
+    assert_eq!(frames.texture(device, a).unwrap().texture().size().width, 5);
+}
+
+#[test]
+fn failed_map_and_upload_retry_and_logical_device_loss() {
+    let Some(gst) = gst() else { return };
+    let Some(gpu) = renderer() else { return };
+    let Some(other) = renderer() else { return };
+    let context = gpu.shared_context();
+    let device = context.gpu();
+    let other_context = other.shared_context();
+    let device2 = other_context.gpu();
+    let frames = Frames::default();
+    let size = PhysicalSize::new(7, 9);
+    publish(&frames, sample(gst, 3, 2, [10, 20, 30, 255], true));
+    reset();
+    assert!(frames.texture(device, size).is_none());
+    assert!(frames.texture(device, size).is_none());
+    assert_eq!(counts(), (2, 0, 0));
+    publish(&frames, sample(gst, 3, 2, [30, 40, 50, 255], false));
+    // Actual GstSample is successfully mapped, but simulate the host
+    // rejecting the upload. The same generation must retry with WGPU.
+    let fail = frames.lock().resolve_texture(device, |_, _, _, _| {
+        Err(GpuTextureError::Rejected("injected test rejection".into()))
+    });
+    assert!(fail.is_none());
+    assert_eq!(counts(), (3, 0, 0));
+    assert!(frames.texture(device, size).is_some());
+    assert_eq!(counts(), (4, 1, 24));
+    device.lose();
+    assert!(frames.texture(device, size).is_none());
+    assert_eq!(counts(), (4, 1, 24));
+    assert!(frames.texture(device2, size).is_some());
+    assert_eq!(counts(), (5, 2, 48));
+}
+
+#[test]
+fn odd_width_rgba_stride_and_orientation_remain_exact() {
+    let Some(gst) = gst() else { return };
+    let Some(mut gpu) = renderer() else { return };
+    let colors = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [240, 120, 25, 255],
+        [90, 30, 200, 255],
+        [70, 180, 100, 255],
+    ];
+    let frames = Frames::default();
+    publish(&frames, sample_bytes(gst, 3, 2, colors.as_flattened()));
+    let ext = external_texture(frames);
+    let mut canvas = Canvas::default();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(3., 2.));
+    canvas.external_texture(ext.latest(), bounds, ImageSampling::Nearest);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let picture = tree.create_picture(canvas.finish(), bounds);
+    tree.set_children(root, vec![picture]);
+    tree.set_root(root);
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    reset();
+    let a = gpu.capture_layer_image(&scene).unwrap();
+    assert_eq!(a.rgba8, colors.as_flattened());
+    assert_eq!(counts(), (1, 1, 24));
+    assert_eq!(a.rgba8, gpu.capture_layer_image(&scene).unwrap().rgba8);
+    assert_eq!(counts(), (1, 1, 24));
 }
