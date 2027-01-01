@@ -685,3 +685,5 @@ the trait.
 
 `RawImage` accepts `debug_image_label` and `opacity_animation`. The label is
 diagnostic only; animated alpha does not replace or resize the decoded source.
+
+Custom painters can import `CanvasTextExt` to record a styled span with `draw_text` or reuse a laid-out paragraph with `draw_text_painter`.
