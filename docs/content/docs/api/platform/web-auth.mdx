@@ -100,8 +100,10 @@ an ordinary application-link route.
 Android may terminate the app while the browser tab is open. The original
 future cannot survive a process restart. The shell retains only the expected
 redirect/state and expiration in private, no-backup storage; it consumes matching
-callback intents before normal link routing. It does not persist the returned
-authorization code. On a cold-start callback, take it once with
+callback intents before normal link routing and atomically marks a matching
+transaction consumed before handing its code to the app. It does not persist
+the returned authorization code; if the process dies during that handoff,
+start a new authorization rather than replaying the code. On a cold-start callback, take it once with
 `web_auth::take_resumed(redirect, expected_state)`. Recover the expected state
 and PKCE verifier from app-owned secure transaction storage, independently
 verify the state and expiration, then perform the same library exchange.

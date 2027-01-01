@@ -126,8 +126,19 @@ internal object WebAuth {
         // current intent (rotation/recents can replay it).
         intent.data = null
         intent.action = null
-        if (exactRoute && saved.state.isNotEmpty() && address.length <= MAX && IncularNative.nativeWebAuthResult(address, saved.redirect, saved.state)) {
-            cancel(activity, saved.state)
+        val exactlyOneState = runCatching {
+            uri.getQueryParameters("state").singleOrNull() == saved.state
+        }.getOrDefault(false)
+        if (exactRoute && saved.state.isNotEmpty() && address.length <= MAX &&
+            uri.userInfo == null && uri.fragment == null && exactlyOneState) {
+            // Claim the persisted transaction BEFORE exposing the credential
+            // to Rust. Process death during handoff must not replay the code.
+            // A storage failure leaves the request unanswered (fail closed).
+            if (save(activity, saved.copy(state = ""))) {
+                val accepted = IncularNative.nativeWebAuthResult(address, saved.redirect, saved.state)
+                cancel(activity, saved.state)
+                if (!accepted) IncularNative.nativeWebAuthCancelled(saved.state)
+            }
         }
         return true
     }
