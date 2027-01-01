@@ -13,6 +13,7 @@
 mod accessibility;
 mod background;
 mod clipboard;
+mod content_protection;
 mod controller;
 mod environment;
 mod feedback;
@@ -33,6 +34,7 @@ mod view;
 use crate::accessibility::ElementChanges;
 use block2::RcBlock;
 use controller::IncularViewController;
+use incular_config::ContentSensitivity;
 use incular_core::time::Instant;
 use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, SystemChromeCommand};
 use incular_platform::{
@@ -418,6 +420,8 @@ fn start_engine(mtm: MainThreadMarker) {
     engine.set_live_text_input_handler(|_client| push_effect(Effect::LiveText));
     keyboard::observe(target);
     environment::observe(target);
+    content_protection::observe();
+    engine.set_content_sensitivity(ContentSensitivity::NotSensitive);
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(IosShell {
             engine,

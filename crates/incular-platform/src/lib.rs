@@ -126,7 +126,9 @@ pub use channel_buffer_control::FlutterChannelControlError;
 pub use clipboard_channel::{ClipboardChannelError, FlutterClipboardCodec};
 pub use content_sensitivity::{
     ContentSensitivityBackend, ContentSensitivityCapability, ContentSensitivityNoOpReason,
-    ContentSensitivityOutcome, MemoryContentSensitivityBackend, NoopContentSensitivityBackend,
+    ContentSensitivityOutcome, HidingContentSensitivityBackend, MemoryContentSensitivityBackend,
+    NoopContentSensitivityBackend, WINDOW_SHARING_CHANGED, is_app_hidden_from_own_capture,
+    set_app_hidden_from_own_capture,
 };
 pub use data_transfer::{
     Clipboard, ClipboardCapabilities, ClipboardError, ClipboardTextReadCompletion,

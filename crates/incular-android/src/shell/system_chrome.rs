@@ -65,7 +65,7 @@ pub(super) fn apply(command: SystemChromeCommand) {
     }
 }
 
-/// The view's own setting; `None` before Android 15, which has none.
+/// What the view and its window have now; `None` without an activity.
 pub(super) fn content_sensitivity() -> Option<ContentSensitivity> {
     match java::call_int(c"contentSensitivity", c"()I", &[])? {
         0 => Some(ContentSensitivity::AutoSensitive),

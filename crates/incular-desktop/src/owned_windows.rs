@@ -128,6 +128,12 @@ fn moved_text_input(command: TextInputCommand, delta: Offset) -> TextInputComman
     }
 }
 
+impl Ownership {
+    pub(crate) const fn parent(&self) -> Option<NativeWindowId> {
+        self.parent
+    }
+}
+
 impl DesktopHost {
     pub(crate) fn native_window(&self, id: WindowId) -> Option<&Window> {
         let native = self.native_ids.get(&id)?;
@@ -169,7 +175,8 @@ impl DesktopHost {
             state.ownership.parent = parent;
         }
         self.remember_satellite_offset(id);
-        attached.and(self.style_if_dialog(id))
+        let protected = self.settle_content_protection(native_id);
+        attached.and(self.style_if_dialog(id)).and(protected)
     }
 
     /// Gives a dialog the look its parent and its decorations call for.

@@ -9,6 +9,8 @@ mod background;
 #[cfg(target_os = "macos")]
 mod clipboard;
 #[cfg(target_os = "macos")]
+mod content_protection;
+#[cfg(target_os = "macos")]
 mod environment;
 #[cfg(target_os = "macos")]
 mod links;
@@ -53,6 +55,13 @@ struct MacosDesktopPlatformServices {
 impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
     fn application_shell(&self) -> &dyn incular_desktop::DesktopApplicationShellServices {
         self
+    }
+
+    fn content_sensitivity_backend(
+        &self,
+        window: &std::sync::Arc<winit::window::Window>,
+    ) -> Box<dyn incular_platform::ContentSensitivityBackend> {
+        content_protection::backend(window)
     }
 
     fn window_system_alert(

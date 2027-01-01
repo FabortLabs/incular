@@ -2,9 +2,9 @@ use incular_config::TransientRole;
 use incular_host::PresentGate;
 use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
-    NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
-    PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
-    SystemEnvironmentPreferences, WindowKind,
+    ContentSensitivityBackend, NativePointerSample, NativeWindowSystem,
+    NoopContentSensitivityBackend, PhysicalScreenRect, PlatformCapabilities, PlatformLifecycle,
+    PlatformOperationResult, SemanticsAnnouncement, SystemEnvironmentPreferences, WindowKind,
     device::{DeviceError, DeviceReply},
     links::{self, Capabilities, DeclaredLinks},
     notifications::{self, DeclaredApp, Notification, NotificationHost},
@@ -252,6 +252,15 @@ pub trait DesktopPlatformServices {
     }
 
     fn unregister_platform_menu_window(&self, _system: NativeWindowSystem, _window: &Window) {}
+
+    /// What keeps this native window out of screenshots and recordings. Unless
+    /// overridden, nothing does.
+    fn content_sensitivity_backend(
+        &self,
+        _window: &Arc<Window>,
+    ) -> Box<dyn ContentSensitivityBackend> {
+        Box::new(NoopContentSensitivityBackend)
+    }
 
     /// Returns the operating system's alert for this native window, if supported.
     /// This callback runs on the UI thread. Click and Tick are not desktop sounds.
