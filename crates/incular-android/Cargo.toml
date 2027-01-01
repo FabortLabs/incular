@@ -30,6 +30,9 @@ path = "src/lib.rs"
 platform-verifier = ["dep:rustls-platform-verifier"]
 # Plays videos and sounds with Media3's ExoPlayer, which
 # `cargo incular build android` then adds to the app.
+# Google Play's review prompt behind `incular_platform::store_review`, with
+# Play's library for it.
+store-review = []
 media = ["dep:incular-widgets", "ndk/api-level-26", "ndk/media"]
 
 [dependencies]
@@ -42,6 +45,7 @@ incular-runtime = { workspace = true }
 incular-widgets = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
+incular-assets = { workspace = true }
 incular-wgpu = { workspace = true }
 jni = { workspace = true }
 jni-sys = { workspace = true }
@@ -75,3 +79,7 @@ dependencies = [
     "androidx.media3:media3-exoplayer-hls:1.11.2",
     "androidx.media3:media3-exoplayer-smoothstreaming:1.11.2",
 ]
+
+[package.metadata.incular.plugin.android.features.store-review]
+sources = ["android/src/store-review/kotlin"]
+dependencies = ["com.google.android.play:review:2.0.2"]

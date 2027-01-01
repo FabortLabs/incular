@@ -38,7 +38,7 @@ with `#[path = "../ui/mod.rs"] mod ui;`. Copy `ui/` along with an example to
 start your own app from it. `widget_basics`, `flutter_widgets_gallery`,
 `workbench` and `core_defaults` also build without Material and take the same
 look from [`ui/plain.rs`](ui/plain.rs). `studio`, `issue_tracker`, `controls_gallery`,
-`data_grid`, `counter`, `hot_reload` and `snake` bring their own colors. None of this
+`charts`, `counter`, `data_grid`, `hot_reload` and `snake` bring their own colors. None of this
 changes framework defaults.
 
 The examples follow the system's light or dark mode. Set
@@ -58,6 +58,12 @@ The API-focused examples demonstrate both construction styles:
   `Container::builder()` and explicit defaults.
 - `widget_basics` shows a generic `Container` child containing `Text`, a
   feature-gated Controls button, and a feature-gated Material action surface.
+- `charts` shows line, area, bar and scatter charts; two of them share a
+  controller, and one draws a million points.
+- `app_icon` shows a number on the app's icon, opens the links of its shortcuts,
+  and asks the store for its review prompt.
+- `private_screen` hides its window from screenshots and recordings while it
+  shows a card number.
 - `counter` builds its button from Material, from Incular's own controls, or
   from a plain gesture detector, depending on the enabled features.
 
@@ -73,13 +79,33 @@ The newer visual integration galleries are:
   images, paths, gradients, and a retained `CustomPaint` boundary.
 - `data_grid` — a hundred thousand orders in a `DataGrid`, with sorting,
   resizing, a frozen column, range selection and editing in place.
+- `svg` — SVG files at several sizes, in the colors of the app, and with
+  gradients, a clip and a mask.
+- `list_jump` — a hundred thousand messages of different heights. An
+  `ItemScrollController` goes to any of them and shows which are on screen.
+- `masonry` — ten thousand notes of different lengths in a `GridView` with
+  `.masonry()`, whose columns follow the width of the window.
+- `markdown` — an answer in Markdown that streams in piece by piece, with a
+  background of its own behind code.
 - `external_texture` — a wgpu render pass on the renderer's own device, and YUV
   frames from CPU memory, shown by `Texture` widgets that can be frozen. It
   turns on `dx12`, so that the Windows renderer uses wgpu.
 - `camera` — the device's camera on every system: preview, photos, zoom and the
   light. It asks for the camera when it is turned on.
+- `codec` — a drawn film and a tone through every codec of the system and back,
+  with what came of it. It needs no permission.
+- `location` — where the device is and how exact that is, and how far it goes on a
+  walk, on every system.
 - `screen_capture` — a live view of what the user chooses to capture, screenshots,
   and a button for each display where the app may name one.
+- `updater` — looks for a new version, shows the download, restarts into it
+  and can go back. Only an installed package has something to update.
+- `sound_lab` — records from the microphone, plays the recording,
+  and makes a tone whose pitch a slider changes while it sounds.
+- `share` — a link, and a drawing that is only in memory, for the system's share
+  sheet.
+- `network` — how the device is connected, and a query that loads again by itself
+  when the network is back.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
 - `background` — a task that runs every 15 minutes, on phones also after the app
@@ -87,6 +113,8 @@ The newer visual integration galleries are:
 - `notifications` — a tea timer whose notification comes now or in ten seconds,
   with a button, on every system. Run it with `cargo incular run`: macOS shows
   notifications only of an app bundle.
+- `screen_and_haptics` — keeps the screen on until you let it turn off, and plays
+  each haptic effect, which takes a phone or a Mac's trackpad.
 - `responsive_layout` — constraints, insets, alignment, wrapping, fractional
   sizing, aspect-ratio sizing, and tables. Resize the native window to inspect
   the resulting layout.
@@ -97,6 +125,8 @@ The newer visual integration galleries are:
 
 Additional visual subsystem exercises:
 
+- `dock`: a small editor whose panes dock. Drag tabs to reorder, split and
+  tear off into windows, and save and restore the layout as text.
 - `gesture_gallery`: retained tap/pan input with touchscreen multi-pointer
   scale feedback.
 - `interaction_complete`: nested horizontal/vertical gesture-arena claims,
@@ -118,6 +148,9 @@ Additional visual feature demos:
   and constraint-driven LayoutBuilder output.
 - `cargo run -p incular-slivers-example` — a pinned `SliverAppBar`, a
   second persistent header, and lazy sliver grid content.
+- `cargo run -p incular-tree-view-example` — two trees that exchange files by
+  dragging or with Alt and the arrow keys, a folder that loads when it opens,
+  and 100,000 rows.
 - `cargo run -p incular-scrolling-complete-example` — nested wheel boundary
   transfer, variable-height lazy rows, and the composable scroll-policy API.
 - `cargo run -p incular-async-runtime-example` — Tokio timers,
@@ -131,15 +164,17 @@ Additional visual feature demos:
   scale, locale/direction, and runtime-resolved SafeArea padding.
 - `cargo run -p incular-undecorated-window-example` — a borderless native
   window created by setting `WindowOptions::decorations` to `false`.
-- `cargo run -p incular-localization-example` — ICU4X parent-locale
-  fallback, catalog selection, script directionality, and localized number/date
-  formatting.
+- `cargo run -p incular-localization-example` — texts from
+  `translations!` with plurals, ICU4X parent-locale fallback, script
+  directionality, and localized number/date formatting.
 - `cargo run -p incular-multi-window-example` — one application with
   independently retained native windows sharing a Signal, Tokio runtime, and
   GPU device; the inspector shows its own logical metrics and DPI.
 - `cargo run -p incular-routes-example` — an enum of routes with checked paths,
   an `AppRouter` for their pages, a side bar that follows it, and a page for
   broken links. In a browser the route is in the address.
+- `cargo run -p incular-secrets-example` — a login token in the system's own
+  store for secrets, there again after a restart, and a check of that store.
 - `cargo run -p incular-restoration-example` — opt-in, versioned session
   restoration for a counter, editor selection, scroll position, navigator
   stack, and a stable auxiliary inspector window. It prints the development

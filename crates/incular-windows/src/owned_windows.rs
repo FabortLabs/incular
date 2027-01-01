@@ -35,7 +35,7 @@ const TOOL_WINDOW: usize = 2;
 /// a window without one, though nothing draws it there.
 const DECORATED: usize = 4;
 
-fn hwnd(window: &Window) -> Option<HWND> {
+pub(crate) fn hwnd(window: &Window) -> Option<HWND> {
     match incular_desktop::winit_adapter::raw_window_handles(window).window {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
         _ => None,

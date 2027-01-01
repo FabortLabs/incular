@@ -1,0 +1,11 @@
+greeting = "مرحبًا بعودتك، {name}"
+
+# Arabic has six plural forms.
+cart = """
+{count, plural, \
+  zero {سلتك فارغة} \
+  one {منتج واحد في سلتك} \
+  two {منتجان في سلتك} \
+  few {# منتجات في سلتك} \
+  many {# منتجًا في سلتك} \
+  other {# منتج في سلتك}}"""

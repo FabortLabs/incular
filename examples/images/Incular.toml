@@ -4,6 +4,10 @@
 name = "Images"
 id = "dev.incular.examples.images"
 
+# Everything in `assets/` ships with the app; fonts also need a family name.
+[fonts]
+Poster = "assets/fonts/Inter-Bold.ttf"
+
 [build]
 # Android and iOS builds: the embedders and the Material widgets.
 mobile-features = ["mobile", "material"]

@@ -159,7 +159,7 @@ impl Drop for PageLock {
 }
 
 /// `navigator.onLine`, which pages and workers have.
-fn is_online() -> bool {
+pub(crate) fn is_online() -> bool {
     let navigator = js_sys::Reflect::get(&js_sys::global(), &"navigator".into());
     navigator
         .and_then(|navigator| js_sys::Reflect::get(&navigator, &"onLine".into()))

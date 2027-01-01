@@ -1,0 +1,111 @@
+---
+title: Browser sign-in
+description: Open an external browser for OAuth or OpenID Connect and receive a validated redirect.
+---
+
+Use `incular::web_auth::open(url, redirect)` to sign in through the user's browser.
+It returns `Outcome::Redirect(Url)` or `Outcome::Cancelled`. It never embeds a
+web view and does not acquire, exchange or store tokens for you.
+
+Use a fresh random OAuth state for each attempt. The framework requires one
+nonempty printable-ASCII `state` query parameter (at most 1024 bytes) in the authorization URL and exactly one
+matching state in the returned URL. The app must still verify state using its
+OAuth library. The registered redirect must not contain a query or fragment.
+Only the precise scheme, host, port, and path are accepted, without credentials
+or a fragment. Authorization addresses must be HTTPS (HTTP loopback is allowed
+for local development).
+
+The call begins immediately; keep the returned future while the user signs in.
+Calling `cancel()` on it yields `Cancelled`; dropping it cancels and releases
+the resources. Closing a supported browser dialog or waiting five minutes
+also cancels. Only one session may be active, otherwise `DeviceError::Busy`.
+Do not log the address, callback, authorization code, state or PKCE verifier.
+
+## OAuth2 with PKCE
+
+Add `oauth2 = { version = "5", default-features = false, features = ["timing-resistant-secret-traits"] }` to your app's dependencies. OAuth2 v5 configures its secure random source on web too. Use your
+provider's authorization and token endpoints, client ID and registered redirect.
+
+```rust
+use incular::{device::DeviceError, web_auth};
+use oauth2::{
+    AuthUrl, AuthorizationCode, ClientId, CsrfToken, PkceCodeChallenge,
+    PkceCodeVerifier, RedirectUrl, TokenUrl, basic::BasicClient,
+};
+
+fn sign_in(
+    authorization_endpoint: AuthUrl,
+    token_endpoint: TokenUrl,
+    client_id: ClientId,
+    redirect_uri: RedirectUrl,
+) -> impl std::future::Future<Output = Result<Option<(AuthorizationCode, PkceCodeVerifier)>, DeviceError>> {
+    let client = BasicClient::new(client_id)
+        .set_auth_uri(authorization_endpoint)
+        .set_token_uri(token_endpoint)
+        .set_redirect_uri(redirect_uri.clone());
+
+    let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+    let (authorize, expected_state) = client
+        .authorize_url(CsrfToken::new_random)
+        .set_pkce_challenge(challenge)
+        .url();
+
+    // On web this must run directly in a click/key handler, before the first
+    // await. On Android persist the original state and verifier securely
+    // before launch if you want to resume after a process restart.
+    let authorization = web_auth::open(authorize.as_str(), redirect_uri.as_str());
+
+    async move {
+        let web_auth::Outcome::Redirect(callback) = authorization.await?
+        else {
+            return Ok(None);
+        };
+
+        let state = callback.query_pairs().find(|(key, _)| key == "state")
+            .map(|(_, value)| CsrfToken::new(value.into_owned()));
+        if state.as_ref() != Some(&expected_state) {
+            return Ok(None);
+        }
+        if callback.query_pairs().any(|(key, _)| key == "error") {
+            return Ok(None);
+        }
+        let mut codes = callback.query_pairs().filter(|(key, _)| key == "code");
+        let Some((_, code)) = codes.next() else { return Ok(None); };
+        if code.is_empty() || codes.next().is_some() {
+            return Ok(None);
+        }
+
+        // Exchange using the library: client.exchange_code(code)
+        // .set_pkce_verifier(verifier).request_async(&http_client).
+        // Keep the verifier secret, and enforce OIDC issuer/nonce checks if used.
+        Ok(Some((AuthorizationCode::new(code.into_owned()), verifier)))
+    }
+}
+```
+
+## Platform redirects
+
+| Platform | Redirect and browser |
+| --- | --- |
+| Windows and Linux | `http://127.0.0.1:PORT/callback` with an explicit available nonzero port (not port 80). The listener binds only IPv4 loopback before opening the default browser. An occupied port returns `Unavailable`; a listener still closing from cancellation returns `Busy`. Linux can reuse the same port immediately after a successful callback. On Windows choose another available port if the OS still holds the old address. The app cannot observe whether a separate browser tab closes, so provide a Cancel button or wait for timeout. |
+| iOS and macOS | `ASWebAuthenticationSession`; use a dedicated registered custom scheme. HTTPS callback support on iOS 17.4/macOS 14.4 and newer uses the system's HTTPS callback API; older systems return `Unsupported` for HTTPS. Requires a presenting app window. |
+| Android | Custom Tab protocol (the browser may use its ordinary tab if it does not implement Custom Tabs). Declare a dedicated callback scheme or verified HTTPS app link under `[links]` in `Incular.toml`. A return without a callback cancels. Cancelling the transaction cannot force an external browser Activity to close. |
+| Web | Same-origin callback path, in a popup opened from a click/key event. Host a small inert callback page at that path; do not log query strings, load third-party resources, or send credentials to another origin. The authorization page cannot control its opener. A blocked popup returns `NeedsUserGesture`; if a provider's cross-origin opener policy severs the popup reference, the session cancels. A full-page redirect is not implemented by this API. |
+
+Use dedicated authentication callback paths/schemes; do not use the callback as
+an ordinary application-link route.
+
+### Android process restart
+
+Android may terminate the app while the browser tab is open. The original
+future cannot survive a process restart. The shell retains only the expected
+redirect/state and expiration in private, no-backup storage; it consumes matching
+callback intents before normal link routing and atomically marks a matching
+transaction consumed before handing its code to the app. It does not persist
+the returned authorization code; if the process dies during that handoff,
+start a new authorization rather than replaying the code. On a cold-start callback, take it once with
+`web_auth::take_resumed(redirect, expected_state)`. Recover the expected state
+and PKCE verifier from app-owned secure transaction storage, independently
+verify the state and expiration, then perform the same library exchange.
+A wrong state or route returns no callback. Cancelled/expired attempts and
+duplicate callbacks for the pending route do not complete a new session.
