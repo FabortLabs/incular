@@ -365,23 +365,25 @@ pub fn spawn(
         payload_bytes: telemetry_payload_bytes_for_handle,
     };
     let diagnostics = Arc::new(app_diagnostics::CaptureControl::new(&telemetry));
-    runtime.spawn(session::serve(session::ServeArgs {
-        token: token_for_thread,
-        listener: std_listener_for_thread,
-        command_sender,
-        command_payload_bytes,
-        response_payload_bytes,
-        command_wake: wake,
-        wake_pending,
-        telemetry_receiver,
-        dropped,
-        shutdown: shutdown_for_thread,
-        shutdown_notify: shutdown_notify_for_thread,
-        session_cleanup_pending: session_cleanup_for_thread,
-        stopped: stopped_for_thread,
-        stopped_notify: stopped_notify_for_thread,
-        diagnostics: diagnostics.clone(),
-    }));
+    runtime.spawn(app_diagnostics::without_trace_capture(session::serve(
+        session::ServeArgs {
+            token: token_for_thread,
+            listener: std_listener_for_thread,
+            command_sender,
+            command_payload_bytes,
+            response_payload_bytes,
+            command_wake: wake,
+            wake_pending,
+            telemetry_receiver,
+            dropped,
+            shutdown: shutdown_for_thread,
+            shutdown_notify: shutdown_notify_for_thread,
+            session_cleanup_pending: session_cleanup_for_thread,
+            stopped: stopped_for_thread,
+            stopped_notify: stopped_notify_for_thread,
+            diagnostics: diagnostics.clone(),
+        },
+    )));
     Ok(AgentHandle {
         telemetry,
         diagnostics,

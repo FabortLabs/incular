@@ -17,6 +17,15 @@ static TRACE_ENABLED: AtomicBool = AtomicBool::new(false);
 static TRACE_SINK: Mutex<Option<(u64, TelemetryQueue)>> = Mutex::new(None);
 static NEXT_TRACE: AtomicU64 = AtomicU64::new(1);
 
+// The WebSocket transport itself can emit dependency tracing (for example
+// while sending a log packet). Suppress that task's events, not the user's
+// other tasks, to prevent telemetry feeding back into itself.
+tokio::task_local! { static TRANSPORT_TASK: (); }
+
+pub(crate) async fn without_trace_capture<T>(future: impl std::future::Future<Output = T>) -> T {
+    TRANSPORT_TASK.scope((), future).await
+}
+
 /// A composable layer for applications that already install their own tracing
 /// subscriber. Add it once to that subscriber before starting Incular.
 /// Without a live DevTools capture it emits nothing.
@@ -25,7 +34,7 @@ pub struct DiagnosticsTracingLayer;
 
 impl<S: Subscriber> Layer<S> for DiagnosticsTracingLayer {
     fn on_event(&self, event: &Event<'_>, _cx: Context<'_, S>) {
-        if !TRACE_ENABLED.load(Ordering::Acquire) {
+        if !TRACE_ENABLED.load(Ordering::Acquire) || TRANSPORT_TASK.try_with(|_| ()).is_ok() {
             return;
         }
         // Release the lock before serialization/admission; never block a
@@ -255,3 +264,7 @@ impl CaptureControl {
         self.set_enabled(false);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/app_diagnostics.rs"]
+mod tests;
