@@ -1,0 +1,77 @@
+---
+title: Haptics
+description: Short vibrations that go with what happens on the screen.
+icon: Vibrate
+---
+
+`incular::haptics::play` plays one effect. Widgets play the ones that belong to them,
+such as for a long press or a moving selection handle. This is for your app's own
+moments: a timer ends, a value snaps into place, a payment fails.
+
+```rust
+use incular::haptics::{self, Haptic};
+use incular::prelude::*;
+
+fn main() {
+    let app = Application::new(|_context| {
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new("Save")).on_tap(|| {
+                drop(haptics::play(Haptic::SuccessNotification));
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Dropping the answer, as here, is fine: an effect should never be the only sign of
+something, because many users turn them off.
+
+| `Haptic` | For |
+| --- | --- |
+| `SelectionClick` | A value that changes while the finger moves |
+| `LightImpact`, `MediumImpact`, `HeavyImpact` | Something that lands or snaps |
+| `SuccessNotification`, `WarningNotification`, `ErrorNotification` | How a task ended |
+| `Vibrate` | The system's plain vibration |
+
+## What each system does
+
+`haptics::capabilities().play` tells whether the device can play them, and where it
+can't, `play` answers `Unsupported`.
+
+- **Android** plays the system's own effects, which need no permission. The answer is
+  `Unavailable` when the user turned them off. The three notification effects need
+  Android 11.
+- **iOS** plays them on iPhones. It never tells whether the user turned them off.
+- **macOS** has three light effects for Force Touch trackpads, which play while a
+  finger is on the trackpad. It doesn't tell whether there is one.
+- **Browsers** based on Chromium vibrate on phones and tablets, and answer
+  `NeedsUserGesture` before the user first touched the page. They can't set the
+  strength, so stronger effects are longer. Safari and Firefox have none.
+- **Windows and Linux** have none.
+
+## Testing
+
+```rust
+use incular::haptics::{self, Haptic, HapticRequest};
+use std::sync::mpsc;
+
+pub fn save() {
+    drop(haptics::play(Haptic::SuccessNotification));
+}
+
+#[test]
+fn saving_can_be_felt() {
+    let (sender, played) = mpsc::channel();
+    let _haptics = haptics::fake(move |request| {
+        if let HapticRequest::Play { haptic, .. } = request {
+            sender.send(haptic).unwrap();
+        }
+    });
+    save();
+    assert_eq!(played.try_recv(), Ok(Haptic::SuccessNotification));
+}
+```

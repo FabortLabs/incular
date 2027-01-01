@@ -16,9 +16,9 @@ use incular_assets::{
 };
 
 use crate::{
-    BundleImageCacheStatus, ImageConfiguration, ImageError, ImageHandle, ImageLoadCallback,
-    ImageProvider, ImageResizeOptions, ImageSource, ImageStream, finite_positive_or_one,
-    shared_bundle_image_cache,
+    BundleImageCacheStatus, FileImageWorker, ImageConfiguration, ImageError, ImageHandle,
+    ImageLoadCallback, ImageProvider, ImageResizeOptions, ImageSource, ImageStream,
+    finite_positive_or_one, shared_bundle_image_cache,
 };
 
 /// A shared bundle with identity-based equality. Two distinct bundles can
@@ -117,12 +117,13 @@ impl AssetBundleImageKey {
         let requested = name.clone();
         bundle.0.load_async(
             &requested,
-            Box::new(move |outcome| {
-                done(
-                    outcome
-                        .map_err(ImageError::from)
-                        .and_then(|bytes| decode_asset(&bytes, name, scale, resize)),
-                );
+            // On the UI thread, a large picture would hold back frames.
+            Box::new(move |outcome| match outcome {
+                Ok(bytes) => {
+                    let decode = move || decode_asset(&bytes, name, scale, resize);
+                    FileImageWorker::submit(decode, done);
+                }
+                Err(error) => done(Err(error.into())),
             }),
         );
     }
@@ -303,9 +304,22 @@ impl AssetImage {
             || (self.path.clone(), 1.0),
             |ratio| self.file_variant(ratio),
         );
-        let mut handle = ImageHandle::file_variant(&path, resize)?;
+        let mut handle = ImageHandle::file_variant(&path, resize)
+            .map_err(|error| self.without_app_files(&path, error))?;
         handle.set_decoded_scale(scale);
         Ok(handle)
+    }
+
+    /// Adds to the error for a missing file why an app may lack its files.
+    fn without_app_files(&self, path: &Path, error: ImageError) -> ImageError {
+        if self.path.is_absolute() || path.exists() {
+            return error;
+        }
+        ImageError::Io(format!(
+            "there is no {}: the app was started without the files it ships with. Start it with \
+             `cargo run`, or with what `cargo incular build` made",
+            path.display()
+        ))
     }
 
     fn bundled_load(
