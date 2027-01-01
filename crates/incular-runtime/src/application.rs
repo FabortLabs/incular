@@ -264,7 +264,8 @@ impl Application {
     /// Installs the app's recoverable error hook on its UI thread. It remains
     /// active while the application is owned by the host (including Android
     /// and web after run returns), and is released when the application drops.
-    /// Replacing it releases the old hook. Typed failure observers remain active.
+    /// Replacing it releases the old hook. Scoped FlutterError handlers take
+    /// precedence for framework reports. Typed failure observers remain active.
     /// Errors returned before this call are still ordinary Rust Results.
     #[must_use]
     pub fn on_error(
@@ -3715,6 +3716,19 @@ impl Application {
         self.fail_simulation_window(window_id);
         self.fail_native_requests_for_window(window_id, PlatformOperationError::stale_resource());
         self.fail_file_dialog_requests_for_window(window_id, FileDialogError::ParentClosed);
+        let slot = self
+            .registry
+            .borrow()
+            .shared(window_id)
+            .map(|shared| shared.delegate.clone());
+        if let Some(slot) = slot {
+            let mut delegate = slot.take();
+            let closing = delegate.take_closing();
+            slot.replace(delegate);
+            if let Some(closing) = closing {
+                closing();
+            }
+        }
         let record = self.registry.borrow_mut().close(window_id);
         let Some(mut record) = record else {
             self.registry.borrow_mut().stale_window_commands += 1;

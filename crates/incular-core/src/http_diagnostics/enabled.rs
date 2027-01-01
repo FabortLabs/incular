@@ -1,4 +1,4 @@
-use super::{HttpObservation, HttpPhase, HttpScope};
+use super::{HttpObservation, HttpPhase, HttpScope, LocalHttpRoute};
 use crate::time::Instant;
 use std::sync::{
     Arc, Mutex, Weak,
@@ -9,9 +9,12 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static OBSERVER: Mutex<Option<Weak<Observer>>> = Mutex::new(None);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+type Deliver = dyn Fn(HttpObservation, Option<&LocalHttpRoute>) + Send + Sync;
+
 pub(super) struct Observer {
     active: AtomicBool,
-    deliver: Box<dyn Fn(HttpObservation) + Send + Sync>,
+    local: bool,
+    deliver: Box<Deliver>,
 }
 
 impl Observer {
@@ -27,16 +30,20 @@ impl Observer {
         }
     }
 
-    fn emit(&self, event: HttpObservation) {
+    fn emit(&self, event: HttpObservation, route: Option<&LocalHttpRoute>) {
         if self.active.load(Ordering::Acquire) && !std::thread::panicking() {
-            (self.deliver)(event);
+            (self.deliver)(event, route);
         }
     }
 }
 
-pub(super) fn install(deliver: impl Fn(HttpObservation) + Send + Sync + 'static) -> Arc<Observer> {
+pub(super) fn install(
+    local: bool,
+    deliver: impl Fn(HttpObservation, Option<&LocalHttpRoute>) + Send + Sync + 'static,
+) -> Arc<Observer> {
     let observer = Arc::new(Observer {
         active: AtomicBool::new(true),
+        local,
         deliver: Box::new(deliver),
     });
     let mut slot = OBSERVER
@@ -113,6 +120,51 @@ fn safe_origin(url: &str) -> String {
     format!("{scheme}://{}", host.to_ascii_lowercase())
 }
 
+// Parse only bounded, unambiguous absolute HTTP URLs. Keep the raw escaped
+// spelling (never percent-decode), split before copying, and omit details for
+// malformed input. A query component without '=' is still a name per URL
+// query conventions. Do not reconstruct a URL containing values.
+fn local_route(url: &str, origin: &str) -> Option<LocalHttpRoute> {
+    if origin.starts_with('<')
+        || url.len() > 16 * 1024
+        || url
+            .bytes()
+            .any(|b| b.is_ascii_control() || b == b' ' || b == b'\\')
+    {
+        return None;
+    }
+    let (_, rest) = url.split_once("://")?;
+    let suffix = &rest[rest.find(['/', '?', '#']).unwrap_or(rest.len())..];
+    let (before_fragment, _) = suffix.split_once('#').unwrap_or((suffix, ""));
+    let (path, query) = before_fragment
+        .split_once('?')
+        .unwrap_or((before_fragment, ""));
+    let path = if path.is_empty() { "/" } else { path };
+    // ASCII URL characters only. Reject ambiguous delimiters and control
+    // sequences rather than normalizing them into display strings.
+    if !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
+        return None;
+    }
+    let path = path.chars().take(512).collect();
+    let query_names = query
+        .split('&')
+        .filter_map(|component| {
+            let name = component
+                .split_once('=')
+                .map_or(component, |(name, _)| name);
+            (!name.is_empty()
+                && name.len() <= 32
+                && name.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || matches!(b, b'-' | b'_' | b'.' | b'~' | b'%' | b'+' | b'[' | b']')
+                }))
+            .then(|| name.to_owned())
+        })
+        .take(16)
+        .collect();
+    Some(LocalHttpRoute { path, query_names })
+}
+
 fn headers<'a>(event: &mut HttpObservation, names: impl IntoIterator<Item = &'a str>) {
     for name in names {
         if name.eq_ignore_ascii_case("authorization") {
@@ -132,6 +184,7 @@ fn headers<'a>(event: &mut HttpObservation, names: impl IntoIterator<Item = &'a 
 pub(super) struct Trace {
     observer: Arc<Observer>,
     event: Option<HttpObservation>,
+    route: Option<LocalHttpRoute>,
     start: Instant,
 }
 
@@ -163,12 +216,17 @@ pub(super) fn begin<'a>(
         received_bytes: None,
         elapsed_us: None,
     };
+    let route = observer
+        .local
+        .then(|| local_route(url, &event.origin))
+        .flatten();
     headers(&mut event, names);
     let start = Instant::now();
-    observer.emit(event.clone());
+    observer.emit(event.clone(), route.as_ref());
     Some(Trace {
         observer,
         event: Some(event),
+        route,
         start,
     })
 }
@@ -196,7 +254,7 @@ impl Trace {
                     .try_into()
                     .unwrap_or(u64::MAX),
             );
-            self.observer.emit(event);
+            self.observer.emit(event, self.route.as_ref());
         }
     }
     pub(super) fn finish(mut self, completed: bool) {

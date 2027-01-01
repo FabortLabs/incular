@@ -1,8 +1,9 @@
 //! Opt-in, body-free HTTP diagnostics shared by HTTP adapters on every host.
 //!
 //! Instrument only actual requests, not cache hits or unrelated OS traffic.
-//! The observer receives a safe origin (never URL credentials, path, query,
-//! fragment), known HTTP methods and sensitive header presence; no raw values.
+//! The default observer receives a safe origin, known HTTP methods and
+//! sensitive header presence; no raw values. A separate explicitly local
+//! developer observer can request bounded path and query names.
 use serde::{Deserialize, Serialize};
 
 /// Lifecycle of one instrumented HTTP request.
@@ -43,6 +44,15 @@ pub struct HttpObservation {
     pub status: Option<u16>,
     pub received_bytes: Option<u64>,
     pub elapsed_us: Option<u64>,
+}
+
+/// Optional local developer route information. Paths and query *names* may
+/// themselves contain private data; do not feed this to automated diagnostics,
+/// a model or a shared report. Values, credentials and fragments are omitted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalHttpRoute {
+    pub path: String,
+    pub query_names: Vec<String>,
 }
 
 /// Support for observing diagnostics through the desktop DevTools transport.
@@ -88,7 +98,7 @@ impl HttpObserver {
         #[cfg(feature = "http-diagnostics")]
         {
             Some(Self {
-                inner: enabled::install(observer),
+                inner: enabled::install(false, move |event, _| observer(event)),
             })
         }
         #[cfg(not(feature = "http-diagnostics"))]
@@ -97,6 +107,25 @@ impl HttpObserver {
             None
         }
     }
+    /// Install an explicitly local developer observer. Only use this for
+    /// authenticated local debugging. Like `install`, replaces the previous
+    /// observer; the regular observation remains origin-only.
+    pub fn install_local(
+        observer: impl Fn(HttpObservation, Option<&LocalHttpRoute>) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        #[cfg(feature = "http-diagnostics")]
+        {
+            Some(Self {
+                inner: enabled::install(true, observer),
+            })
+        }
+        #[cfg(not(feature = "http-diagnostics"))]
+        {
+            let _ = observer;
+            None
+        }
+    }
+
     /// Immediately disable this observer (safe to call more than once).
     pub fn stop(&self) {
         #[cfg(feature = "http-diagnostics")]

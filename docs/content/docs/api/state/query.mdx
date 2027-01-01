@@ -57,7 +57,7 @@ a key, because its order varies.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `.stale_after(age)` | 30 s | Older data loads again when a new builder watches it or the user returns to the app |
+| `.stale_after(age)` | 30 s | Older data loads again when a new builder watches it, the user returns to the app or the [network](/docs/api/platform/network) is back |
 | `.keep_for(time)` | 5 min | How long unused data stays, at least |
 | `.retries(count)` | 3 | How often a failed load is tried again |
 | `.retry_delay(delay)` | 1 s | The first wait; it doubles up to 30 s |
@@ -67,7 +67,7 @@ a key, because its order varies.
 Data stays on screen while it loads again and if that fails. If the new data is
 equal, nothing rebuilds. A failure does not make data fresh: it is tried again
 when a new builder watches the data or the user returns to the app, though not
-within `retry_delay`. For one query that needs another, watch the second one
+within `retry_delay`, and when the device is connected to a network again. For one query that needs another, watch the second one
 inside `if let`: `watch` may be called in conditions and loops.
 
 ## Read, refresh and change

@@ -55,6 +55,8 @@ mod prelude {
 
 #[cfg(not(incular_d3d11))]
 mod affine_oval;
+#[cfg(not(incular_d3d11))]
+mod backend_turns;
 mod batch_vecs;
 mod batching;
 mod bind_layouts;
@@ -79,6 +81,8 @@ mod glyph_position;
 mod glyph_rasterizer;
 mod glyph_uploads;
 mod glyphs;
+#[cfg(target_os = "linux")]
+mod gpu_preload;
 #[cfg(not(incular_d3d11))]
 mod hard_curve;
 mod image_pages;
@@ -119,6 +123,8 @@ pub use glyphs::{
     GlyphAtlasMemory, GlyphCacheKey, GlyphInstanceKey, GlyphPrefetch, GlyphRasterDebug,
     GlyphRasterRequest, GlyphSizeClass, RasterizedGlyph, RendererGlyphPages, coverage_histogram,
 };
+#[cfg(target_os = "linux")]
+pub use gpu_preload::GpuPreload;
 pub use memory_report::{GpuAllocatorSummary, GpuMemoryEntry, live_decoded_images};
 pub use present_gate::PresentGate;
 mod picture_capture;

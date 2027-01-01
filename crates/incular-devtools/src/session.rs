@@ -269,6 +269,9 @@ async fn run_session_owned(
     takeover: Arc<tokio::sync::Notify>,
 ) -> SessionState {
     let _ = run_session(websocket, &mut state, &takeover).await;
+    // A disconnected or superseded UI must not leave local-detail capture
+    // enabled for the next authenticated (possibly automation) client.
+    state.diagnostics.set_local(false);
     state
 }
 
@@ -393,6 +396,7 @@ where
     .await?;
 
     // ---- Main loop ----
+    let mut local_details = false;
     let mut last_dropped = state.dropped.load(Ordering::Relaxed);
     let mut outstanding = std::collections::HashSet::new();
     let mut completions = FuturesUnordered::new();
@@ -446,6 +450,22 @@ where
                                     .await;
                                     continue;
                                 };
+                                // Only the native developer UI negotiates this
+                                // extension. Strict and older peers receive no
+                                // route or app message, including after takeover.
+                                if let incular_devtools_protocol::RequestMethod::CallServiceExtension { name, parameters } = &body
+                                    && name == incular_devtools_protocol::http_activity::LOCAL_DIAGNOSTICS
+                                {
+                                    let payload = if parameters.is_empty() {
+                                        local_details = true;
+                                        state.diagnostics.set_local(true);
+                                        Ok(ResponsePayload::ServiceExtension { json: "{\"local\":true}".into() })
+                                    } else {
+                                        Err(ErrorCode::InvalidRequest)
+                                    };
+                                    send_message(&mut sink, &Message::Response { request_id, payload }).await?;
+                                    continue;
+                                }
                                 // This extension controls the transport-side capture,
                                 // not retained UI state. The client is authenticated; no
                                 // UI command or window wake is needed.
@@ -542,6 +562,14 @@ where
             }
             event = state.telemetry_receiver.recv() => {
                 let Some(event) = event else { break };
+                if !local_details && matches!(
+                    &event.event,
+                    TargetEvent::ServiceEvent { kind, .. }
+                        if kind == incular_devtools_protocol::http_activity::LOCAL_HTTP_ACTIVITY_EVENT
+                            || kind == incular_devtools_protocol::http_activity::LOCAL_TRACING_EVENT
+                ) {
+                    continue;
+                }
                 let dropped_total = state.dropped.load(Ordering::Relaxed);
                 if dropped_total > last_dropped {
                     send_message(&mut sink, &Message::Event(TargetEvent::DroppedTelemetry {

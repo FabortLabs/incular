@@ -52,9 +52,13 @@ mod java;
 mod links;
 #[cfg(feature = "media")]
 mod media;
+mod network;
 mod notifications;
+mod package_files;
 mod permissions;
 mod platform_views;
+mod screen;
+mod share;
 mod system_chrome;
 mod text_input;
 mod text_services;
@@ -451,6 +455,8 @@ extern "system" fn native_create(
         // SAFETY: JNI passes a valid env and a local `Context` reference;
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
+        // SAFETY: as above.
+        unsafe { package_files::install(env, context) };
     });
     let reattached = SHELL.with(|shell| {
         let mut shell = shell.borrow_mut();
@@ -525,6 +531,10 @@ extern "system" fn native_create(
     clipboard::install();
     files::install();
     links::install();
+    screen::install();
+    feedback::install_haptics();
+    share::install();
+    network::install();
     notifications::install();
     background::install();
     let mut engine = MobileEngine::new(application, wake);
@@ -872,6 +882,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             c"nativeClipboardChanged",
             c"()V",
             clipboard::native_changed as *mut c_void,
+        ),
+        method(
+            c"nativeNetworkChanged",
+            c"(ZIZ)V",
+            network::native_changed as *mut c_void,
         ),
         method(
             c"nativeActivityResult",

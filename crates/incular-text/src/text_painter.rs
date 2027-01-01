@@ -648,6 +648,8 @@ struct UnpaintedMarkerCaret {
 }
 
 struct MeasuredText {
+    // Measurement-only clients never retain a second span tree.
+    paint_styles: OnceLock<Box<(TextStyle, Vec<crate::StyledTextRun>)>>,
     min: f32,
     max: f32,
     engine_id: u64,
@@ -1004,6 +1006,24 @@ impl TextPainter {
         self.measure(engine, min_width, max_width, true)
     }
 
+    fn resolve_styles(&self, text: &TextSpan) -> (TextStyle, Vec<crate::StyledTextRun>) {
+        let localized_default = self
+            .locale
+            .as_ref()
+            .map(|locale| self.default_style.clone().locale(locale.to_string()));
+        let inherited = localized_default.as_ref().unwrap_or(&self.default_style);
+        let base = text
+            .style
+            .as_ref()
+            .map_or_else(|| inherited.clone(), |style| inherited.merge(style))
+            .scaled(self.scaler);
+        let mut runs = text.flatten(inherited);
+        for run in &mut runs {
+            run.style = run.style.scaled(self.scaler);
+        }
+        (base, runs)
+    }
+
     fn measure(
         &mut self,
         engine: &mut TextEngine,
@@ -1030,20 +1050,7 @@ impl TextPainter {
         if reusable.is_some_and(|last| last.min == min_width && last.max == max_width) {
             return Ok(());
         }
-        let localized_default = self
-            .locale
-            .as_ref()
-            .map(|locale| self.default_style.clone().locale(locale.to_string()));
-        let inherited = localized_default.as_ref().unwrap_or(&self.default_style);
-        let base = text
-            .style
-            .as_ref()
-            .map_or_else(|| inherited.clone(), |style| inherited.merge(style))
-            .scaled(self.scaler);
-        let mut runs = text.flatten(inherited);
-        for run in &mut runs {
-            run.style = run.style.scaled(self.scaler);
-        }
+        let (base, runs) = self.resolve_styles(text);
         let mut placeholders = text.placeholders();
         for (placeholder, dimensions) in placeholders.iter_mut().zip(&self.placeholder_dimensions) {
             placeholder.size = dimensions.size;
@@ -1206,6 +1213,7 @@ impl TextPainter {
             self.first_invalidation = None;
         }
         self.measured = Some(MeasuredText {
+            paint_styles: OnceLock::new(),
             min: min_width,
             max: max_width,
             engine_id,
@@ -1291,6 +1299,28 @@ impl TextPainter {
             draw(layout, offset);
         }
         Ok(())
+    }
+
+    /// Visits paint operations together with the resolved, scaled styles of
+    /// this measurement. The paint-style cache is filled on first paint and
+    /// reused until relayout. Diagnostic boxes and alignment offsets are preserved.
+    pub fn paint_styled_operations(
+        &self,
+        origin: Offset,
+        mut draw: impl FnMut(TextPainterPaint<'_>, &TextStyle, &[crate::StyledTextRun]),
+    ) -> Result<(), TextPainterError> {
+        self.paint_operations(origin, |operation| {
+            // paint_operations emits only for a successfully measured span.
+            let measured = self
+                .measured
+                .as_ref()
+                .expect("paint requires measured text");
+            let text = self.text.as_ref().expect("measured text has a span");
+            let styles = measured
+                .paint_styles
+                .get_or_init(|| Box::new(self.resolve_styles(text)));
+            draw(operation, &styles.0, &styles.1);
+        })
     }
 
     /// Visits diagnostic box outlines, when enabled, and then the paragraph.

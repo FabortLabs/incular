@@ -322,7 +322,7 @@ pub(crate) fn build_network(
     let field: Widget = TextField::new(query)
         .size(Size::new(0., 20.))
         .style(search_input_style())
-        .placeholder("Filter by method or HTTP origin…")
+        .placeholder("Filter by method, origin or local path…")
         .on_changed(move |_| refresh(&search_tick))
         .into();
     let (app_total, app_pending, app_errors) = shared

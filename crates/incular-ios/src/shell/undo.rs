@@ -4,7 +4,7 @@
 //! `NSUndoManager` offers what is registered with it, so one stand-in action
 //! each is registered for undo and redo, and running it asks the app.
 
-use super::{IncularTarget, TARGET, controller, text_input, with_shell};
+use super::{IncularTarget, TARGET, controller, defer, text_input};
 use block2::RcBlock;
 use incular_platform::{PlatformEvent, UndoDirection, UndoManagerCommand};
 use objc2::{msg_send, rc::Retained, runtime::AnyObject};
@@ -62,7 +62,9 @@ fn register(
             register(&manager, target, opposite, true);
         }
         if asks {
-            with_shell(|shell| {
+            // The app answers at once with its new undo state, which may
+            // register nothing until the manager is done with this one.
+            defer(|shell| {
                 shell.engine.platform_event(PlatformEvent::Undo(direction));
             });
         }
