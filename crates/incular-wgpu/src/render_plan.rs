@@ -1086,6 +1086,16 @@ impl BatchBounds {
         self.prior = Some(self.prior.map_or(rect, |old| union_bounds(old, rect)));
     }
 
+    // A hard-rectangle batch has only static geometry. Include every
+    // preceding row in the proof, not just the most recent row.
+    fn inside_scissor(&self, scissor: [f32; 4]) -> bool {
+        self.slot == Some(0)
+            && inside_hard_scissor(self.row, scissor)
+            && self
+                .prior
+                .is_none_or(|prior| inside_hard_scissor(prior, scissor))
+    }
+
     fn clear_of(&self, bounds: [f32; 4], pad: f32, slot: u32) -> bool {
         self.slot == Some(slot)
             && !bounds_within(bounds, self.row, pad)
@@ -1093,6 +1103,58 @@ impl BatchBounds {
                 .prior
                 .is_none_or(|prior| !bounds_within(bounds, prior, pad))
     }
+}
+
+// One full device-pixel guard handles vertex/scale rounding and proves no
+// sample can have been rejected by the old scissor. The target's own
+// clipping still applies; neither soft nor stencil clips qualify.
+fn inside_hard_scissor(bounds: [f32; 4], scissor: [f32; 4]) -> bool {
+    bounds.iter().chain(&scissor).all(|v| v.is_finite())
+        && bounds[0] < bounds[2]
+        && bounds[1] < bounds[3]
+        && bounds[0] >= scissor[0] + 1.
+        && bounds[1] >= scissor[1] + 1.
+        && bounds[2] <= scissor[2] - 1.
+        && bounds[3] <= scissor[3] - 1.
+}
+
+fn hard_scissor(rect: Rect, scale: f32) -> [f32; 4] {
+    let [l, t, r, b] = rect_device_bounds(rect, scale);
+    [l.floor(), t.floor(), r.ceil(), b.ceil()]
+}
+
+fn common_hard_clip(
+    old: ClipState,
+    next: ClipState,
+    old_bounds: &BatchBounds,
+    next_bounds: [f32; 4],
+    scale: f32,
+) -> Option<ClipState> {
+    let (
+        ClipState::Rect(ClipRect { rect: a, soft: 0 }),
+        ClipState::Rect(ClipRect { rect: b, soft: 0 }),
+    ) = (old, next)
+    else {
+        return None;
+    };
+    if !old_bounds.inside_scissor(hard_scissor(a, scale))
+        || !inside_hard_scissor(next_bounds, hard_scissor(b, scale))
+    {
+        return None;
+    }
+    let left = a.origin.x.min(b.origin.x);
+    let top = a.origin.y.min(b.origin.y);
+    let right = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
+    let bottom = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
+    let common = Rect::from_origin_size(
+        Offset::new(left, top),
+        Size::maybe_new(right - left, bottom - top)?,
+    );
+    // Recheck the chosen scissor after f32 union arithmetic. It must
+    // contain all the original samples, not merely both logical origins.
+    let scissor = hard_scissor(common, scale);
+    (old_bounds.inside_scissor(scissor) && inside_hard_scissor(next_bounds, scissor))
+        .then_some(ClipState::Rect(ClipRect::hard(common)))
 }
 
 /// Appends a pixel-aligned rectangle (logical `instance.rect`, `scale`
@@ -1106,6 +1168,21 @@ pub(crate) fn append_rectangle(
     scale: f32,
 ) {
     let device = rect_device_bounds(instance.rect, scale);
+    // Only consecutive otherwise compatible rectangles qualify; never
+    // reorder across intervening draws when the clip is widened.
+    if let Some(DrawBatch::Rectangles {
+        clip: old,
+        instances,
+        bounds,
+    }) = batches.last_mut()
+        && *old != clip
+        && let Some(common) = common_hard_clip(*old, clip, bounds, device, scale)
+    {
+        *old = common;
+        bounds.add(device, 0);
+        instances.push(instance);
+        return;
+    }
     let joined = joined_batch(
         batches,
         device,

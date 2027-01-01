@@ -77,6 +77,7 @@ fn adjacent_hard_scissor_cells() {
             let elapsed = t.elapsed();
             let e = gpu.counters();
             same(&a, &capture(&mut fresh, &reference, scale));
+            assert_eq!(e.draw_breakdown.rectangles - b.draw_breakdown.rectangles, 1);
             eprintln!(
                 "scissors n={n} dpr={scale} draws={} rects={} upload={} wall_ms={:.3}",
                 e.draw_breakdown.rectangles - b.draw_breakdown.rectangles,
@@ -105,6 +106,10 @@ fn adjacent_hard_scissor_cells() {
         &capture(&mut fresh, &reference, 1.),
     );
     let e = gpu.counters();
+    assert_eq!(
+        e.draw_breakdown.rectangles - b.draw_breakdown.rectangles,
+        100
+    );
     eprintln!(
         "clipped negative draws={}",
         e.draw_breakdown.rectangles - b.draw_breakdown.rectangles
@@ -112,6 +117,7 @@ fn adjacent_hard_scissor_cells() {
 }
 
 #[test]
+#[ignore = "explicit GPU work measurement; run with --include-ignored"]
 fn covering_fill_work() {
     let Some(mut gpu) = renderer(1920, 1080) else {
         return;
@@ -148,6 +154,10 @@ fn covering_fill_work() {
             let elapsed = t.elapsed();
             let e = gpu.counters();
             same(&a, &capture(&mut fresh, &reference, scale));
+            assert_eq!(
+                e.rectangle_instances - b.rectangle_instances,
+                if color.alpha == 255 { 1 } else { 2 }
+            );
             eprintln!(
                 "fill {w}x{h} dpr={scale} alpha={} rects={} draws={} upload={} wall_ms={:.3}",
                 color.alpha,
@@ -224,6 +234,9 @@ fn cold_invisible_layer_images_and_reveal() {
     let elapsed = t.elapsed();
     let e = gpu.counters();
     same(&a, &capture(&mut fresh, &DisplayList::new(), 1.));
+    assert_eq!(gpu.owned_layer_image_count(), 0);
+    assert_eq!(e.queue_submissions - b.queue_submissions, 1);
+    assert_eq!(e.draw_calls - b.draw_calls, 0);
     eprintln!(
         "hidden unique=100 owned={} submits={} draws={} wall_ms={:.3}",
         gpu.owned_layer_image_count(),
@@ -242,6 +255,7 @@ fn cold_invisible_layer_images_and_reveal() {
         &capture(&mut gpu, &reveal, 1.),
         &capture(&mut fresh, &expected, 1.),
     );
+    assert_eq!(gpu.owned_layer_image_count(), 1);
     eprintln!("one revealed owned={}", gpu.owned_layer_image_count());
     let mut visible = DisplayList::new();
     let mut oracle = DisplayList::new();
@@ -257,6 +271,7 @@ fn cold_invisible_layer_images_and_reveal() {
     let a = capture(&mut gpu, &visible, 1.);
     let e = gpu.counters();
     same(&a, &capture(&mut fresh, &oracle, 1.));
+    assert_eq!(gpu.owned_layer_image_count(), 100);
     eprintln!(
         "visible owned={} submits={} draws={}",
         gpu.owned_layer_image_count(),
@@ -266,6 +281,7 @@ fn cold_invisible_layer_images_and_reveal() {
 }
 
 #[test]
+#[ignore = "explicit GPU work measurement; run with --include-ignored"]
 fn occluded_picture_baseline() {
     let Some(mut gpu) = renderer(512, 512) else {
         return;
@@ -329,6 +345,7 @@ fn occluded_picture_baseline() {
 }
 
 #[test]
+#[ignore = "explicit GPU work measurement; run with --include-ignored"]
 fn crossed_batches_baseline() {
     let Some(mut gpu) = renderer(512, 512) else {
         return;
@@ -365,4 +382,307 @@ fn crossed_batches_baseline() {
             e.draw_breakdown.rounded_rects - b.draw_breakdown.rounded_rects
         );
     }
+}
+
+#[test]
+fn clear_fold_singleton_draw_and_fallbacks() {
+    let Some(mut gpu) = renderer(256, 192) else {
+        return;
+    };
+    let mut fresh = renderer(256, 192).unwrap();
+    let full = rect(0., 0., 256., 192.);
+    let background = Color::rgba(47, 91, 183, 255);
+    for (area, clip, backdrop, expect_fold) in [
+        (full, false, false, true),
+        (rect(0., 0., 255., 192.), false, false, false),
+        (rect(0.25, 0., 256., 192.), false, false, false),
+        (full, true, false, false),
+        (full, false, true, false),
+    ] {
+        let mut list = DisplayList::new();
+        let mut oracle = DisplayList::new();
+        if clip {
+            list.push(PaintCommand::PushClip { rect: full });
+        }
+        fill(&mut list, area, background);
+        if clip {
+            list.push(PaintCommand::PopClip);
+        }
+        oracle.push(PaintCommand::PushClip { rect: full });
+        fill(&mut oracle, area, background);
+        oracle.push(PaintCommand::PopClip);
+        for l in [&mut list, &mut oracle] {
+            if backdrop {
+                let panel = rect(20., 20., 55., 55.);
+                l.push(PaintCommand::PushClip { rect: panel });
+                l.push(PaintCommand::PushBackdropFilter {
+                    layer: incular_rendering::LayerId::canvas_group(971),
+                    effect: Arc::new(incular_rendering::GaussianBlur::uniform(3.).into()),
+                    blend_mode: incular_rendering::BlendMode::SrcOver,
+                    enabled: true,
+                    stage: None,
+                    backdrop_key: None,
+                    generation: 0,
+                    bounds: panel,
+                });
+                l.push(PaintCommand::PopEffect);
+                l.push(PaintCommand::PopClip);
+            }
+            l.push(PaintCommand::RRect {
+                rrect: RRect::new(
+                    rect(20., 20., 22., 22.),
+                    incular_rendering::CornerRadii::uniform(4.),
+                ),
+                brush: incular_rendering::Brush::Solid(Color::rgba(12, 190, 40, 145)),
+            });
+        }
+        let b = gpu.counters();
+        let a = capture(&mut gpu, &list, 1.);
+        let e = gpu.counters();
+        same(&a, &capture(&mut fresh, &oracle, 1.));
+        if expect_fold {
+            assert_eq!(e.draw_breakdown.rectangles - b.draw_breakdown.rectangles, 0);
+            assert_eq!(e.rectangle_instances - b.rectangle_instances, 0);
+        } else if area == full {
+            assert!(
+                e.draw_breakdown.rectangles > b.draw_breakdown.rectangles,
+                "destination/clip fallback should retain fill"
+            );
+        }
+    }
+    // No draw at all is needed for a fill-only direct frame, but its
+    // attachment must still present the requested opaque bytes.
+    let mut solid = DisplayList::new();
+    fill(&mut solid, full, background);
+    let before = gpu.counters();
+    let pixels = capture(&mut gpu, &solid, 1.);
+    let after = gpu.counters();
+    assert_eq!(after.draw_calls - before.draw_calls, 0);
+    assert!(
+        pixels
+            .rgba8
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [47, 91, 183, 255])
+    );
+    // Resize changes the grid; an old covering fill no longer fills it.
+    gpu.resize(PhysicalSize::new(257, 192));
+    fresh.resize(PhysicalSize::new(257, 192));
+    let mut list = DisplayList::new();
+    fill(&mut list, full, background);
+    let b = gpu.counters();
+    let a = capture(&mut gpu, &list, 1.);
+    let e = gpu.counters();
+    assert_eq!(e.rectangle_instances - b.rectangle_instances, 1);
+    same(&a, &capture(&mut fresh, &list, 1.));
+}
+
+#[test]
+fn nested_hidden_recordings_keep_explicit_validation_and_uncertain_fallbacks() {
+    let Some(mut gpu) = renderer(128, 128) else {
+        return;
+    };
+    let source = recording(
+        [PaintCommand::Rect {
+            rect: rect(0., 0., 16., 16.),
+            color: Color::rgba(20, 100, 200, 255),
+        }],
+        rect(0., 0., 16., 16.),
+        1.,
+    );
+    let capture_bounds = rect(0., 0., 64., 64.);
+    let hidden = recording(
+        [
+            PaintCommand::LayerImage {
+                image: source.clone(),
+                destination: rect(100., 0., 16., 16.),
+            },
+            PaintCommand::LayerImage {
+                image: source.clone(),
+                destination: rect(0., 0., 0., 16.),
+            },
+        ],
+        capture_bounds,
+        1.,
+    );
+    let captured = gpu.capture_layer_image(&hidden).unwrap();
+    assert!(captured.rgba8.iter().all(|v| *v == 0));
+    assert_eq!(gpu.owned_layer_image_count(), 0);
+    let mixed = recording(
+        [
+            PaintCommand::LayerImage {
+                image: source.clone(),
+                destination: rect(100., 0., 16., 16.),
+            },
+            PaintCommand::LayerImage {
+                image: source.clone(),
+                destination: rect(2., 4., 16., 16.),
+            },
+        ],
+        capture_bounds,
+        1.,
+    );
+    let expected = recording(
+        [PaintCommand::Rect {
+            rect: rect(2., 4., 16., 16.),
+            color: Color::rgba(20, 100, 200, 255),
+        }],
+        capture_bounds,
+        1.,
+    );
+    same(
+        &gpu.capture_layer_image(&mixed).unwrap(),
+        &gpu.capture_layer_image(&expected).unwrap(),
+    );
+    assert_eq!(gpu.owned_layer_image_count(), 1);
+    let invalid = recording(
+        [PaintCommand::Rect {
+            rect: rect(0., 0., 1., 1.),
+            color: Color::WHITE,
+        }],
+        rect(0., 0., 100_000., 1.),
+        1.,
+    );
+    let mut bad = DisplayList::new();
+    bad.push(PaintCommand::LayerImage {
+        image: invalid.clone(),
+        destination: rect(0., 0., 0., 16.),
+    });
+    let hidden_error = gpu.render(&bad, 1.).unwrap_err().to_string();
+    let mut bad_visible = DisplayList::new();
+    bad_visible.push(PaintCommand::LayerImage {
+        image: invalid,
+        destination: rect(0., 0., 16., 16.),
+    });
+    let visible_error = gpu.render(&bad_visible, 1.).unwrap_err().to_string();
+    assert_eq!(hidden_error, visible_error);
+    assert!(hidden_error.contains("100000") || hidden_error.contains("100,000"));
+    // Rotation is deliberately conservative: a later/unknown mapping or
+    // filter cannot be proved invisible by the simple root-grid prepass.
+    let uncertain = recording(
+        [PaintCommand::Rect {
+            rect: rect(0., 0., 16., 16.),
+            color: Color::rgba(255, 0, 0, 255),
+        }],
+        rect(0., 0., 16., 16.),
+        1.,
+    );
+    let count = gpu.owned_layer_image_count();
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::PushTransform {
+        transform: Transform::rotation(0.25),
+    });
+    list.push(PaintCommand::LayerImage {
+        image: uncertain,
+        destination: rect(1000., 1000., 16., 16.),
+    });
+    list.push(PaintCommand::PopTransform);
+    let _: CapturedFrame = capture(&mut gpu, &list, 1.);
+    assert_eq!(gpu.owned_layer_image_count(), count + 1);
+}
+
+#[test]
+fn layer_image_effect_halo_and_moving_slots_are_not_culled_by_root_grid() {
+    let Some(mut gpu) = renderer(128, 128) else {
+        return;
+    };
+    let mut fresh = renderer(128, 128).unwrap();
+    let color = Color::rgba(170, 47, 99, 255);
+    let source = recording(
+        [PaintCommand::Rect {
+            rect: rect(0., 0., 16., 16.),
+            color,
+        }],
+        rect(0., 0., 16., 16.),
+        1.,
+    );
+    let dst = rect(129., 40., 16., 16.);
+    let bounds = rect(120., 28., 50., 50.);
+    let mut actual = DisplayList::new();
+    let mut oracle = DisplayList::new();
+    for l in [&mut actual, &mut oracle] {
+        l.push(PaintCommand::PushBlur {
+            layer: incular_rendering::LayerId::canvas_group(777),
+            blur: incular_rendering::GaussianBlur::uniform(5.),
+            profile: incular_rendering::BlurProfile::Gaussian,
+            tile_mode: incular_rendering::TileMode::Decal,
+            sample_bounds: None,
+            placement: None,
+            generation: 1,
+            bounds,
+        });
+    }
+    actual.push(PaintCommand::LayerImage {
+        image: source.clone(),
+        destination: dst,
+    });
+    fill(&mut oracle, dst, color);
+    actual.push(PaintCommand::PopEffect);
+    oracle.push(PaintCommand::PopEffect);
+    let a = capture(&mut gpu, &actual, 1.);
+    same(&a, &capture(&mut fresh, &oracle, 1.));
+    assert_eq!(gpu.owned_layer_image_count(), 1);
+    assert!(
+        a.rgba8.as_chunks::<4>().0.iter().any(|p| p[3] > 0),
+        "blur halo must reach target"
+    );
+    let mut tree = LayerTree::new();
+    let mut picture = DisplayList::new();
+    picture.push(PaintCommand::LayerImage {
+        image: source.clone(),
+        destination: rect(0., 0., 16., 16.),
+    });
+    let leaf = tree.create_picture(picture, rect(0., 0., 16., 16.));
+    let pan = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(pan, vec![leaf]);
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![pan]);
+    tree.set_root(root);
+    let mut saw_slots = false;
+    for x in [200., 220., 12.] {
+        tree.update_transform(pan, Transform::translation(Offset::new(x, 8.)));
+        let scene = tree.flatten();
+        saw_slots |= scene.slot_table().is_some();
+        let mut reference = DisplayList::new();
+        fill(&mut reference, rect(x, 8., 16., 16.), color);
+        same(
+            &capture(&mut gpu, &scene, 1.),
+            &capture(&mut fresh, &reference, 1.),
+        );
+    }
+    assert!(saw_slots, "exercise an actual published slot table");
+}
+
+#[test]
+fn layer_image_fractional_target_edge_keeps_the_last_visible_pixel() {
+    let Some(mut gpu) = renderer(64, 64) else {
+        return;
+    };
+    let color = Color::rgba(81, 147, 211, 255);
+    let source = recording(
+        [PaintCommand::Rect {
+            rect: rect(0., 0., 16., 16.),
+            color,
+        }],
+        rect(0., 0., 16., 16.),
+        1.,
+    );
+    let scene = |x| {
+        let mut l = DisplayList::new();
+        l.push(PaintCommand::LayerImage {
+            image: source.clone(),
+            destination: rect(x, 5., 1., 10.),
+        });
+        l
+    };
+    // At DPR 1.5, the last pixel center is 63.5. A start at
+    // 63.6 is invisible; 63.3 must admit the same recording now.
+    let hidden = capture(&mut gpu, &scene(42.4), 1.5);
+    assert!(hidden.rgba8.iter().all(|v| *v == 0));
+    assert_eq!(gpu.owned_layer_image_count(), 0);
+    let visible = capture(&mut gpu, &scene(42.2), 1.5);
+    assert_eq!(gpu.owned_layer_image_count(), 1);
+    let i = (10 * 64 + 63) * 4;
+    assert_eq!(&visible.rgba8[i..i + 4], &[81, 147, 211, 255]);
 }
