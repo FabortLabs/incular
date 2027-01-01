@@ -1,0 +1,9 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "List Jump"
+id = "dev.incular.examples.list_jump"
+
+[build]
+# Android and iOS builds: the embedders and the Incular controls.
+mobile-features = ["mobile", "controls"]

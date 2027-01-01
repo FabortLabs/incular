@@ -45,6 +45,7 @@ incular-runtime = { workspace = true }
 incular-widgets = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
+incular-assets = { workspace = true }
 incular-wgpu = { workspace = true }
 jni = { workspace = true }
 jni-sys = { workspace = true }

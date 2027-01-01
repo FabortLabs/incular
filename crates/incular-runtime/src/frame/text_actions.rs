@@ -1188,8 +1188,7 @@ impl Runtime {
             ExtendToNextWordBoundaryOrCaretLocation, ExtendVerticallyToAdjacentLine,
             ExtendVerticallyToAdjacentPage, SelectAll,
         };
-        let Some(intent) = resolve(self.text_shortcut_platform, event.code, effective_modifiers)
-        else {
+        let Some(intent) = resolve(self.text_shortcut_platform, event, effective_modifiers) else {
             return false;
         };
         if let Some(handled) = self.run_selectable_region_keyboard_intent(label, intent) {

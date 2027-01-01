@@ -46,6 +46,7 @@ bitflags::bitflags! {
         const VIEW_INSETS = 1 << 6;
         const LOCALE = 1 << 7;
         const DIRECTION = 1 << 8;
+        /// Reduced motion or disabled animations.
         const REDUCED_MOTION = 1 << 9;
         const INPUT = 1 << 10;
         const WINDOW_FOCUS = 1 << 11;
@@ -94,7 +95,9 @@ pub(crate) fn environment_change_mask(
     if previous.text_direction != next.text_direction {
         mask |= EnvironmentFields::DIRECTION;
     }
-    if previous.reduced_motion != next.reduced_motion {
+    if previous.reduced_motion != next.reduced_motion
+        || previous.animations_disabled() != next.animations_disabled()
+    {
         mask |= EnvironmentFields::REDUCED_MOTION;
     }
     if previous.input != next.input {
@@ -470,8 +473,11 @@ fn reactive_mutation_in_build() -> bool {
             RunningBuilder::Element(id) => format!("element {id:?}"),
         };
         tracing::error!(owner = %owner, "reactive state was mutated while building");
-        incular_core::console_error!(
-            "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
+        incular_core::FlutterError::report_unhandled(
+            "incular-runtime",
+            format!(
+                "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
+            ),
         );
     }
     true
@@ -556,10 +562,19 @@ impl<T> Dependency for SignalInner<T> {
 ///     alias.set(short);
 /// }
 /// ```
-#[derive(Clone)]
 pub struct Signal<T> {
     inner: Rc<SignalInner<T>>,
 }
+
+/// Another handle to the same value, which itself need not be `Clone`.
+impl<T> Clone for Signal<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
 #[cfg(feature = "devtools")]
 type DevSummarizer<T> = Box<dyn Fn(&T) -> String>;
 

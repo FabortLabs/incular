@@ -18,8 +18,6 @@ mod background;
 #[cfg(target_arch = "wasm32")]
 mod badge;
 #[cfg(target_arch = "wasm32")]
-mod base_path;
-#[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom_view_placement;
@@ -32,6 +30,8 @@ mod files;
 mod fonts;
 #[cfg(target_arch = "wasm32")]
 mod gpu_context;
+#[cfg(target_arch = "wasm32")]
+mod haptics;
 mod history;
 mod html_element_view;
 #[cfg(target_arch = "wasm32")]
@@ -39,15 +39,23 @@ mod links;
 #[cfg(all(feature = "media", target_arch = "wasm32"))]
 mod media;
 #[cfg(target_arch = "wasm32")]
+mod network;
+#[cfg(target_arch = "wasm32")]
 mod notifications;
+#[cfg(target_arch = "wasm32")]
+mod package_files;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
 mod permissions;
 #[cfg(target_arch = "wasm32")]
+mod screen;
+#[cfg(target_arch = "wasm32")]
 mod segmentation;
 #[cfg(target_arch = "wasm32")]
 mod semantics;
+#[cfg(target_arch = "wasm32")]
+mod share;
 #[cfg(target_arch = "wasm32")]
 mod text_input;
 
@@ -103,6 +111,11 @@ pub fn run_application(application: incular_runtime::Application) -> Result<(), 
 ///
 /// In a service worker, which has no page, nothing is drawn: the browser
 /// started the application for its background tasks.
+///
+/// A page with the app's files names their directory:
+/// `<meta name="incular-assets" content="incular_assets/">`. The application
+/// then starts once its fonts and preloaded files have arrived, after this
+/// function returned, so a failure to start is logged to the console instead.
 pub fn run_application_in(
     application: incular_runtime::Application,
     canvas: CanvasTarget,
@@ -126,15 +139,26 @@ pub fn run_application_in(
                     std::rc::Rc::new(BrowserRouteInformationProvider::new())
                 });
             }
-            Ok(incular_desktop::run_application_with_services(
-                application,
-                services,
-            )?)
+            let run = move || {
+                Ok(incular_desktop::run_application_with_services(
+                    application,
+                    services,
+                )?)
+            };
+            let Some(directory) = package_files::directory() else {
+                register_default_font();
+                return run();
+            };
+            wasm_bindgen_futures::spawn_local(async move {
+                package_files::load(directory).await;
+                if let Err(error) = run() {
+                    report_failed_start(&error);
+                }
+            });
+            Ok(())
         });
-        // `main` usually returns the error, and nothing prints it in a page.
         if let Err(error) = &started {
-            incular_core::console_error!("Incular could not start: {error}");
-            dispatch_window_event(START_FAILED_EVENT);
+            report_failed_start(error);
         }
         started
     }
@@ -145,6 +169,14 @@ pub fn run_application_in(
     }
 }
 
+/// Says in the console and to the page why the app is not there. `main` usually
+/// returns the error, and nothing prints it in a page.
+#[cfg(target_arch = "wasm32")]
+fn report_failed_start(error: &RunError) {
+    incular_core::console_error!("Incular could not start: {error}");
+    dispatch_window_event(START_FAILED_EVENT);
+}
+
 /// Runs a standalone retained runtime in a canvas that fills the page.
 pub fn run_window(
     runtime: incular_runtime::Runtime,
@@ -153,6 +185,7 @@ pub fn run_window(
     #[cfg(target_arch = "wasm32")]
     {
         let services = WebPlatformServices::new(resolve_canvas(CanvasTarget::Page)?, false);
+        register_default_font();
         incular_desktop::run_window_with_services(runtime, on_action, services)?;
         Ok(())
     }
@@ -236,12 +269,21 @@ fn resolve_canvas(target: CanvasTarget) -> Result<Option<web_sys::HtmlCanvasElem
     Ok(Some(canvas))
 }
 
+/// The family of the font this crate brings.
+#[cfg(target_arch = "wasm32")]
+const DEFAULT_FONT_FAMILY: &str = if cfg!(feature = "default-font") {
+    "Inter"
+} else {
+    ""
+};
+
 /// Registers the bundled Inter faces with every text engine on this thread.
 /// Engines pick them up at their next layout, so text measured before launch
 /// is re-laid out with them.
-#[cfg(all(target_arch = "wasm32", feature = "default-font"))]
+#[cfg(target_arch = "wasm32")]
 fn register_default_font() {
-    incular_text::register_application_font(incular_assets::INTER);
+    #[cfg(feature = "default-font")]
+    incular_text::register_default_font(DEFAULT_FONT_FAMILY, incular_assets::INTER);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -262,8 +304,6 @@ struct WebPlatformServices {
 #[cfg(target_arch = "wasm32")]
 impl WebPlatformServices {
     fn new(canvas: Option<web_sys::HtmlCanvasElement>, page_owned: bool) -> Self {
-        #[cfg(feature = "default-font")]
-        register_default_font();
         page_events::install();
         fonts::install();
         segmentation::install();
@@ -479,6 +519,22 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_haptics(&self) {
+        haptics::install();
+    }
+
+    fn install_share(&self) {
+        share::install();
+    }
+
+    fn install_network(&self) {
+        network::install();
     }
 
     fn install_icon_services(&self, _application: &incular_runtime::Application) {

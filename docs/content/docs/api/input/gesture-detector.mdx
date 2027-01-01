@@ -156,7 +156,10 @@ fn main() {
 Cross-window transfer and lazy-list reordering are intentionally out of scope
 for the local contract. [`DismissDirection`](/docs/api/input/gesture-detector): `Horizontal` / `Vertical` — the
 axis a [`Dismissible`](/docs/api/input/gesture-detector) may claim. [`LongPressDraggable`](/docs/api/input/gesture-detector) starts drags after a
-long-press instead of immediately.
+long-press instead of immediately. `Draggable::touch_start_delay(duration)` does so for
+touch alone, so that a list still scrolls under a finger while the mouse drags at
+once. `DragTarget::on_move` reports where the payload is over the target, with
+the target's size, for a target with zones.
 
 Related: [`Focus`](/docs/api/input/focus).
 

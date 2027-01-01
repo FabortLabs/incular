@@ -1,0 +1,72 @@
+[package]
+name = "incular-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Microphone recording and generated sound for Incular"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-audio"
+keywords = ["audio", "microphone", "synth", "incular"]
+categories = ["multimedia::audio"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+incular-platform = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-android = { workspace = true }
+jni = { workspace = true }
+ndk = { workspace = true, features = ["audio"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "macos"))'.dependencies]
+objc2-core-foundation = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = { workspace = true }
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSDictionary", "NSError", "NSValue"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-av-foundation = { workspace = true, features = ["AVCaptureDevice"] }
+objc2-foundation = { workspace = true, features = ["NSArray"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Devices_FunctionDiscovery", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+    "AudioContext", "AudioContextOptions", "AudioContextState", "AudioDestinationNode", "AudioNode",
+    "AudioWorklet", "AudioWorkletNode", "AudioWorkletNodeOptions", "BaseAudioContext", "Blob",
+    "BlobPropertyBag", "DomException", "MediaDeviceInfo", "MediaDeviceKind", "MediaDevices",
+    "MediaStream", "MediaStreamAudioSourceNode", "MediaStreamConstraints", "MediaStreamTrack", "MediaTrackSettings",
+    "MessageEvent", "MessagePort", "Navigator", "Url", "Window",
+] }
+
+[package.metadata.docs.rs]
+all-features = true
+default-target = "x86_64-unknown-linux-gnu"
+targets = ["aarch64-apple-darwin", "aarch64-linux-android", "x86_64-pc-windows-msvc"]
