@@ -63,6 +63,7 @@ ignored = [
     "incular-layout",
     "incular-linux",
     "incular-macos",
+    "incular-markdown",
     "incular-material",
     "incular-material-icons",
     "incular-mobile",
@@ -155,7 +156,7 @@ incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] 
 [build-dependencies]
 
 [dev-dependencies]
-incular = { workspace = true, features = ["camera", "runner", "testing"] }
+incular = { workspace = true, features = ["camera", "markdown", "runner", "testing"] }
 incular-accessibility = { workspace = true }
 incular-android = { workspace = true }
 incular-animation = { workspace = true }
@@ -173,6 +174,7 @@ incular-ios = { workspace = true }
 incular-layout = { workspace = true }
 incular-linux = { workspace = true, features = ["media", "tray"] }
 incular-macos = { workspace = true }
+incular-markdown = { workspace = true }
 incular-material = { workspace = true }
 incular-material-icons = { workspace = true }
 incular-mobile = { workspace = true }

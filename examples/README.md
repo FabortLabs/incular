@@ -72,6 +72,8 @@ The newer visual integration galleries are:
   images, paths, gradients, and a retained `CustomPaint` boundary.
 - `data_grid` — a hundred thousand orders in a `DataGrid`, with sorting,
   resizing, a frozen column, range selection and editing in place.
+- `markdown` — an answer in Markdown that streams in piece by piece, with a
+  background of its own behind code.
 - `external_texture` — a wgpu render pass on the renderer's own device, and YUV
   frames from CPU memory, shown by `Texture` widgets that can be frozen. It
   turns on `dx12`, so that the Windows renderer uses wgpu.

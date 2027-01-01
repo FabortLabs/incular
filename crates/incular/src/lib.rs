@@ -53,6 +53,11 @@ pub use incular_biometrics as biometrics;
 #[doc(inline)]
 pub use incular_camera as camera;
 
+/// Markdown as widgets, cheap to extend while the text streams in.
+#[cfg(feature = "markdown")]
+#[doc(inline)]
+pub use incular_markdown as markdown;
+
 /// Video frames, on the GPU or in memory, and the widget that shows them.
 #[cfg(feature = "video")]
 #[doc(inline)]

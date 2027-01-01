@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- New crate `incular-markdown`, as `incular::markdown` with the feature
+  `markdown`. `Markdown::new(text)` shows CommonMark with tables, task lists and
+  strikethrough, unstyled and selectable. A text that grows, or a
+  `MarkdownDocument` that gets `push`ed to, parses and builds only its last
+  block again. HTML stays text, images load nothing, and only `http`, `https`
+  and `mailto` links open.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
