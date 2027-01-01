@@ -339,7 +339,7 @@ fn review_new(simulation: &Simulation, directory: &Path) -> Result<(), Box<dyn s
     )?;
     settle(simulation, 400)?;
     capture(simulation, directory, "layers-selected")?;
-    simulation.click("Transport")?;
+    simulation.click("Network")?;
     capture(simulation, directory, "transport-new")?;
     Ok(())
 }
@@ -411,7 +411,7 @@ fn review_theme_pass(
     capture(simulation, directory, &name("memory"))?;
     simulation.click("Console")?;
     capture(simulation, directory, &name("console"))?;
-    simulation.click("Transport")?;
+    simulation.click("Network")?;
     capture(simulation, directory, &name("transport"))?;
     simulation.click("Application")?;
     capture(simulation, directory, &name("application"))?;
@@ -544,7 +544,7 @@ fn review(simulation: &Simulation, directory: &Path) -> Result<(), Box<dyn std::
             .move_to(Offset::new(divider - 70., 500.))?;
         simulation.mouse().up(Offset::new(divider - 70., 500.))?;
         capture(simulation, directory, "inspector-resized")?;
-        simulation.click("Transport")?;
+        simulation.click("Network")?;
         capture(simulation, directory, "inspector-request-log")?;
         simulation.click("Export report")?;
         capture(simulation, directory, "inspector-report")?;
@@ -595,7 +595,7 @@ fn review(simulation: &Simulation, directory: &Path) -> Result<(), Box<dyn std::
     simulation.click("Resume live")?;
     simulation.click("Errors")?;
     capture(simulation, directory, "console-filtered")?;
-    simulation.click("Transport")?;
+    simulation.click("Network")?;
     capture(simulation, directory, "transport")?;
     simulation.click("Show failures only")?;
     capture(simulation, directory, "transport-filtered")?;
@@ -958,7 +958,7 @@ fn review_stress(
         "Layers",
         "Memory",
         "Console",
-        "Transport",
+        "Network",
         "Application",
     ];
     for round in 0..3 {

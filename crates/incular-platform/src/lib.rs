@@ -16,6 +16,7 @@ mod application_shell;
 pub mod autofill;
 mod back_gesture;
 pub mod background;
+pub mod badge;
 mod browser_context_menu;
 #[cfg(target_arch = "wasm32")]
 mod browser_tab_handoff;
@@ -58,6 +59,7 @@ mod flutter_text_input_style;
 mod flutter_text_selection_actions;
 mod handwriting;
 mod haptic_feedback;
+pub mod haptics;
 mod keyboard_inserted_content;
 pub use android_text_input::{flutter_android_autofill_hint, flutter_android_input_type};
 pub use flutter_text_input_config::FlutterTextInputConfiguration;
@@ -73,18 +75,23 @@ pub use flutter_text_input_style::{
 pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
 pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
 mod android_view_motion;
+pub mod icon_shortcuts;
 pub mod links;
 pub mod message_codecs;
+pub mod network;
 pub mod notifications;
 mod operation;
 pub mod permissions;
 mod platform_view;
 mod pointer;
 mod process_text;
+pub mod screen;
 mod scribe;
 mod semantics_messages;
 mod sensitive_content_service;
+pub mod share;
 mod spell_check;
+pub mod store_review;
 mod system_chrome;
 mod system_context_menu;
 mod system_environment;
@@ -252,7 +259,7 @@ pub use system_context_menu::{
 };
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
-    canonicalize_system_locales,
+    canonicalize_system_locales, system_text_scale,
 };
 pub use system_navigator::{RouteInformationUpdate, SystemNavigator};
 pub use system_sound::{SystemSound, SystemSoundType};

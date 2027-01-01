@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Vibrator
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.SoundEffectConstants
@@ -26,6 +27,17 @@ import android.view.inputmethod.InputMethodManager
 internal object IncularNative {
     /** The view the soft keyboard edits, while an activity shows one. */
     internal var input: IncularInputView? = null
+        set(view) {
+            field = view
+            keepScreenOn()
+        }
+    /** A video with a picture plays. */
+    internal var videoKeepsScreenOn = false
+        set(on) {
+            field = on
+            keepScreenOn()
+        }
+    private var appKeepsScreenOn = false
     /** The activity that owns the system bars, while one is shown. */
     internal var activity: IncularActivity? = null
     /** The surface Rust draws into, which may outlive its activity for a moment. */
@@ -156,6 +168,8 @@ internal object IncularNative {
     @JvmStatic fun openAppSettings(): Boolean = activity?.let(Permissions::openSettings) ?: false
 
     /** Opens [address] in another app; false when none takes it or no activity is there to ask. */
+    @JvmStatic fun setIconShortcuts(lines: String): Boolean = context?.let { IconShortcuts.set(it, lines) } ?: false
+
     @JvmStatic fun openLink(address: String): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address))
             // Only what apps offer to links from anywhere, as browsers do.
@@ -322,20 +336,35 @@ internal object IncularNative {
         activity?.window?.decorView?.playSoundEffect(SoundEffectConstants.CLICK)
     }
 
-    /** Ordinals are defined by the Rust JNI bridge, not by the SDK constants. */
-    @JvmStatic fun performFrameworkHaptic(kind: Int) {
+    @JvmStatic fun setAppKeepsScreenOn(on: Boolean) {
+        appKeepsScreenOn = on
+        keepScreenOn()
+    }
+
+    /** The view may be a new one, such as after the activity was made again. */
+    private fun keepScreenOn() {
+        input?.keepScreenOn = appKeepsScreenOn || videoKeepsScreenOn
+    }
+
+    @JvmStatic fun hasVibrator(): Boolean = context?.getSystemService(Vibrator::class.java)?.hasVibrator() == true
+
+    /**
+     * Ordinals are defined by the Rust JNI bridge, not by the SDK constants. Returns whether
+     * Android plays the effect: not while the user has haptics turned off.
+     */
+    @JvmStatic fun performFrameworkHaptic(kind: Int): Boolean {
         val effect = when (kind) {
             0 -> HapticFeedbackConstants.LONG_PRESS
             1 -> HapticFeedbackConstants.VIRTUAL_KEY
             2 -> HapticFeedbackConstants.KEYBOARD_TAP
             3 -> HapticFeedbackConstants.CONTEXT_CLICK
             4 -> HapticFeedbackConstants.CLOCK_TICK
-            5 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else return
-            6 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.KEYBOARD_TAP else return
-            7 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else return
-            else -> return
+            5 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else return false
+            6 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.KEYBOARD_TAP else return false
+            7 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else return false
+            else -> return false
         }
-        activity?.window?.decorView?.performHapticFeedback(effect)
+        return activity?.window?.decorView?.performHapticFeedback(effect) == true
     }
 
     @JvmStatic fun setSystemUiOverlayStyle(statusIcons: Int, navIcons: Int, statusColor: Int, navColor: Int, flags: Int) {
@@ -417,4 +446,7 @@ internal object IncularNative {
 
     /** The clipboard has new contents; see [SystemClipboard.watch]. */
     @JvmStatic external fun nativeClipboardChanged()
+
+    /** The device uses another network, or none; see [NetworkWatcher]. */
+    @JvmStatic external fun nativeNetworkChanged(isOnline: Boolean, kind: Int, isMetered: Boolean)
 }

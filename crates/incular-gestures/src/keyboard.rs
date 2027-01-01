@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 
 use incular_core::{
     Code, HardwareKeyboardState, KeyboardEvent, KeyboardKey, LogicalKeyboardKey, Modifiers,
+    shortcut_letter,
 };
 
 use crate::details::{FocusKeyHandlerOwner, GestureCallbacks};
@@ -1898,11 +1899,32 @@ pub enum LockState {
     Unlocked,
 }
 
+/// Whether `event` comes from the key that a shortcut calls `trigger`. A letter
+/// stands for its key, as Flutter's `LogicalKeyboardKey.keyS` does: Caps Lock
+/// makes no difference, and a keyboard for another script has the key where a
+/// US keyboard has it (see [`shortcut_letter`]).
+fn is_shortcut_key(trigger: &KeyboardKey, event: &KeyboardEvent) -> bool {
+    if *trigger == event.key {
+        return true;
+    }
+    let KeyboardKey::Character(trigger) = trigger else {
+        return false;
+    };
+    let &[letter @ (b'a'..=b'z' | b'A'..=b'Z')] = trigger.as_bytes() else {
+        return false;
+    };
+    shortcut_letter(&event.key, event.code) == Some(char::from(letter.to_ascii_lowercase()))
+}
+
 /// A logical single-key shortcut with the modifier state required by the
 /// shortcut. This is the retained equivalent of Flutter's
 /// `SingleActivator`: the four shortcut modifiers are matched independently,
 /// while unrelated non-modifier keys do not affect a match. Num Lock is
 /// ignored unless the activator requests a particular state.
+///
+/// A trigger that is one of the letters A to Z names the key, in either case:
+/// `s` with Control and Shift is Ctrl+Shift+S, with Caps Lock on or off. On a
+/// keyboard without Latin letters it is the key in the position of S.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SingleActivator {
     pub trigger: KeyboardKey,
@@ -1966,7 +1988,7 @@ impl SingleActivator {
         lock_matches
             && event.state.is_down()
             && (self.include_repeats || !event.repeat)
-            && event.key == self.trigger
+            && is_shortcut_key(&self.trigger, event)
             && shortcut_modifiers(event.modifiers) == self.modifiers
     }
 }
@@ -2212,7 +2234,9 @@ impl ShortcutActivator {
                 key.code == event.code && key.modifiers == event.modifiers && trigger.matches(event)
             }
             Self::Logical { key, trigger } => {
-                key.key == event.key && key.modifiers == event.modifiers && trigger.matches(event)
+                is_shortcut_key(&key.key, event)
+                    && key.modifiers == event.modifiers
+                    && trigger.matches(event)
             }
             Self::PlatformLogical { key, modifiers } => {
                 event.state.is_down()
@@ -2374,7 +2398,8 @@ fn shortcut_modifiers(modifiers: Modifiers) -> Modifiers {
     modifiers & (Modifiers::ALT | Modifiers::CONTROL | Modifiers::META | Modifiers::SHIFT)
 }
 
-/// A keyboard shortcut matched against the event's logical key value.
+/// A keyboard shortcut matched against the event's logical key value. A letter
+/// names its key as in [`SingleActivator`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LogicalShortcutKey {
     pub key: KeyboardKey,
@@ -2431,6 +2456,26 @@ struct ShortcutScope<C: CommandId> {
     physical: HashMap<ShortcutKey, Vec<ShortcutRegistration<C>>>,
     logical: HashMap<LogicalShortcutKey, Vec<ShortcutRegistration<C>>>,
     activators: Vec<(ShortcutActivator, Intent<C>)>,
+}
+
+impl<C: CommandId> ShortcutScope<C> {
+    /// The bindings of the key that `event` comes from: those of the exact key
+    /// value first, then those of the letter it stands for.
+    fn logical_registrations(&self, event: &KeyboardEvent) -> Option<&[ShortcutRegistration<C>]> {
+        if self.logical.is_empty() {
+            return None;
+        }
+        let bound = |key| {
+            let key = LogicalShortcutKey::new(key, event.modifiers);
+            self.logical.get(&key).map(Vec::as_slice)
+        };
+        bound(event.key.clone()).or_else(|| {
+            let letter = shortcut_letter(&event.key, event.code)?;
+            [letter, letter.to_ascii_uppercase()]
+                .into_iter()
+                .find_map(|letter| bound(KeyboardKey::Character(letter.to_string())))
+        })
+    }
 }
 
 /// A small typed shortcut map that centralizes keyboard dispatch.
@@ -2678,16 +2723,19 @@ impl<C: CommandId> Shortcuts<C> {
         keyboard: Option<&HardwareKeyboardState>,
     ) -> bool {
         let physical = ShortcutKey::new(event.code, event.modifiers);
-        let logical = LogicalShortcutKey::new(event.key.clone(), event.modifiers);
         for scope in self.scopes.iter().rev() {
             if scope.physical.get(&physical).is_some_and(|registrations| {
                 Self::dispatch_registrations(registrations, &event, actions)
-            }) || scope.logical.get(&logical).is_some_and(|registrations| {
-                Self::dispatch_registrations(registrations, &event, actions)
-            }) || actions.is_some_and(|actions| {
-                Self::find_activator(scope, &event, keyboard, RawKeyDelivery::Absent)
-                    .is_some_and(|intent| actions.invoke_intent(intent))
-            }) {
+            }) || scope
+                .logical_registrations(&event)
+                .is_some_and(|registrations| {
+                    Self::dispatch_registrations(registrations, &event, actions)
+                })
+                || actions.is_some_and(|actions| {
+                    Self::find_activator(scope, &event, keyboard, RawKeyDelivery::Absent)
+                        .is_some_and(|intent| actions.invoke_intent(intent))
+                })
+            {
                 return true;
             }
         }
@@ -2701,7 +2749,6 @@ impl<C: CommandId> Shortcuts<C> {
         raw: RawKeyDelivery<'_>,
     ) -> Option<ShortcutMatch> {
         let physical = ShortcutKey::new(event.code, event.modifiers);
-        let logical = LogicalShortcutKey::new(event.key.clone(), event.modifiers);
         for scope in self.scopes.iter().rev() {
             if let Some(registration) = scope.physical.get(&physical).and_then(|registrations| {
                 registrations
@@ -2710,11 +2757,15 @@ impl<C: CommandId> Shortcuts<C> {
             }) {
                 return Some(Self::erase_binding(&registration.binding));
             }
-            if let Some(registration) = scope.logical.get(&logical).and_then(|registrations| {
-                registrations
-                    .iter()
-                    .find(|registration| registration.trigger.matches(event))
-            }) {
+            if let Some(registration) =
+                scope
+                    .logical_registrations(event)
+                    .and_then(|registrations| {
+                        registrations
+                            .iter()
+                            .find(|registration| registration.trigger.matches(event))
+                    })
+            {
                 return Some(Self::erase_binding(&registration.binding));
             }
             if let Some(intent) = Self::find_activator(scope, event, keyboard, raw) {

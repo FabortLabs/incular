@@ -12,7 +12,9 @@ one command builds the app and makes what people install:
 cargo incular package
 ```
 
-It prints the path of each file it made, in `target/incular/<binary>/package`.
+It prints the path of each file it made, in `target/incular/<binary>/package`, such
+as `Notes-1.2.0-x86_64.msix`. A higher `build` than 1 is in the name too:
+`Notes-1.2.0-build6-x86_64.msix`.
 Each system makes its own formats, so use a CI job for each:
 
 | System | Formats | Tools |
@@ -47,6 +49,9 @@ The name, id and version come from `[app]`, and what the app may use from
 [`[permissions]` and `[links]`](/docs/api/platform/declarations). `category` is
 a [main category](https://specifications.freedesktop.org/menu/latest/category-registry.html)
 of Linux menus; macOS gets the nearest of its own.
+
+The [files and fonts](/docs/api/content/app-files) in `assets/` come along, in
+the installer and in updates.
 
 An installed app knows its links on every system. An AppImage is the
 exception: nothing installs it, so its links work only on desktops with a tool
@@ -114,3 +119,9 @@ An AppImage uses the system's libraries, so it runs on distributions as old as
 the one that built it. The tool says which glibc it needs; build on an older
 distribution to reach more. A Flatpak is built with this computer's compiler
 and libraries too, so its runtime must have that glibc as well.
+
+## Updates
+
+With `[updates]` in `Incular.toml`, every package but the Flatpak can
+[update itself](/docs/api/platform/updates). `cargo incular release sign` offers
+the packages to installed copies.
