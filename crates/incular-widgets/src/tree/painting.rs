@@ -4565,9 +4565,17 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
             PaintCommand::FillPath { path, .. }
             | PaintCommand::HardEdgePath {
                 path, stroke: None, ..
+            }
+            | PaintCommand::FilteredPath {
+                path, stroke: None, ..
             } => path.tight_bounds(),
             PaintCommand::StrokePath { path, stroke, .. }
             | PaintCommand::HardEdgePath {
+                path,
+                stroke: Some(stroke),
+                ..
+            }
+            | PaintCommand::FilteredPath {
                 path,
                 stroke: Some(stroke),
                 ..

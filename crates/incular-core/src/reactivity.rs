@@ -7,7 +7,7 @@ use crate::IdGenerator;
 use crate::context::{Consumer, TrackerInner};
 use std::{
     any::Any,
-    cell::{BorrowError, Cell, Ref, RefCell, RefMut},
+    cell::{BorrowError, Cell, OnceCell, Ref, RefCell, RefMut},
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::{Rc, Weak},
@@ -468,13 +468,15 @@ impl Drop for TrackingGuard {
 /// This is backend infrastructure, not another application signal API.
 pub struct ReactiveCell<T> {
     value: RefCell<T>,
-    source: DependencySource,
+    /// Made for the first observer, as most cells of a large store never get
+    /// one.
+    source: OnceCell<DependencySource>,
 }
 impl<T> ReactiveCell<T> {
     pub fn new(value: T) -> Self {
         Self {
             value: RefCell::new(value),
-            source: DependencySource::default(),
+            source: OnceCell::new(),
         }
     }
     pub fn borrow(&self) -> Ref<'_, T> {
@@ -492,6 +494,18 @@ impl<T> ReactiveCell<T> {
         self.value.borrow_mut()
     }
     pub fn source(&self) -> &DependencySource {
-        &self.source
+        self.source.get_or_init(DependencySource::default)
+    }
+    /// [`DependencySource::notify`], if anything asked for the source yet.
+    pub fn notify(&self) {
+        if let Some(source) = self.source.get() {
+            source.notify();
+        }
+    }
+    /// The live observers, as [`DependencySource::subscriber_count`].
+    pub fn subscriber_count(&self) -> usize {
+        self.source
+            .get()
+            .map_or(0, DependencySource::subscriber_count)
     }
 }

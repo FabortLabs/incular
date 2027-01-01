@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 480 200">
+  <title>Hills and a lake in the evening</title>
+  <style>
+    .far { fill: #54709c }
+    .near { fill: #1d3354 }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#3f5fa8"/>
+      <stop offset=".7" stop-color="#f6b48f"/>
+      <stop offset="1" stop-color="#ffe1b0"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff3cf"/>
+      <stop offset="1" stop-color="#fff3cf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="mirror" maskUnits="userSpaceOnUse" x="0" y="140" width="480" height="60">
+      <rect y="140" width="480" height="60" fill="url(#fade)"/>
+    </mask>
+    <clipPath id="land"><path d="M0 0h480v140H0z"/></clipPath>
+    <g id="view">
+      <path fill="url(#sky)" d="M0 0h480v141H0z"/>
+      <circle cx="330" cy="78" r="60" fill="url(#glow)"/>
+      <circle cx="330" cy="78" r="20" fill="#fff6dc"/>
+      <path class="far" d="M0 104c50-34 86-40 130-12s84 24 128-6 96-34 140-8 60 20 82 8v80H0z"/>
+      <path class="near" d="M0 128c40-20 90-24 140-4s120 12 170 0 110-26 170-4v60H0z"/>
+    </g>
+    <path id="bird" fill="none" stroke="#1d3354" stroke-width="2" stroke-linecap="round" d="M0 0q5-6 10 0q5-6 10 0"/>
+  </defs>
+  <path fill="#24406b" d="M0 140h480v60H0z"/>
+  <g clip-path="url(#land)"><use href="#view"/></g>
+  <g mask="url(#mirror)"><use xlink:href="#view" transform="matrix(1 0 0 -1 0 280)"/></g>
+  <use href="#bird" x="120" y="42"/>
+  <use href="#bird" transform="translate(156 56) scale(.7)"/>
+  <use href="#bird" transform="translate(98 60) scale(.6)"/>
+</svg>

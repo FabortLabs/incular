@@ -9,12 +9,13 @@ use incular_platform::{
     permissions::{Permission, PermissionStatus},
 };
 
-const ALL: [Permission; 5] = [
+const ALL: [Permission; 6] = [
     Permission::Camera,
     Permission::Microphone,
     Permission::Location,
     Permission::Notifications,
     Permission::Bluetooth,
+    Permission::Motion,
 ];
 
 #[test]
@@ -39,6 +40,7 @@ fn an_undeclared_permission_says_what_to_add() {
         "ACCESS_COARSE_LOCATION",
         "POST_NOTIFICATIONS",
         "bluetooth",
+        "motion",
     ]) {
         let error = permission_status(permission, 0).unwrap_err();
         assert!(matches!(error, DeviceError::NotDeclared { .. }));

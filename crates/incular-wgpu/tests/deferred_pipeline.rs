@@ -46,17 +46,29 @@ fn pipeline(device: &wgpu::Device, shader: &str) -> wgpu::RenderPipeline {
     })
 }
 
-#[test]
-fn first_use_is_shared_and_validation_failures_are_cached_without_panicking() {
+/// `None`, with a note, when this machine has no GPU adapter.
+fn device() -> Option<wgpu::Device> {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("headless adapter");
+    let adapter = match pollster::block_on(instance.request_adapter(&Default::default())) {
+        Ok(adapter) => adapter,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("Deferred pipeline test skipped: {error}");
+            return None;
+        }
+        Err(error) => panic!("Required GPU adapter unavailable: {error}"),
+    };
     let (device, _) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         memory_hints: wgpu::MemoryHints::MemoryUsage,
         ..Default::default()
     }))
     .expect("headless device");
+    Some(device)
+}
+
+#[test]
+fn first_use_is_shared_and_validation_failures_are_cached_without_panicking() {
+    let Some(device) = device() else { return };
     let creations = Arc::new(AtomicUsize::new(0));
     let count = creations.clone();
     let pipeline_device = device.clone();
@@ -124,12 +136,7 @@ fn first_use_is_shared_and_validation_failures_are_cached_without_panicking() {
 
 #[test]
 fn warming_builds_both_stencil_forms_off_thread_once() {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("headless adapter");
-    let (device, _) =
-        pollster::block_on(adapter.request_device(&Default::default())).expect("headless device");
+    let Some(device) = device() else { return };
     let creations = Arc::new(AtomicUsize::new(0));
     let count = creations.clone();
     let pipeline_device = device.clone();
@@ -155,10 +162,7 @@ fn warming_builds_both_stencil_forms_off_thread_once() {
 
 #[test]
 fn visible_work_joins_only_its_own_prediction_and_never_waits_for_the_worker_slot() {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, _) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let Some(device) = device() else { return };
     let gate = Arc::new(deferred_pipeline::Prediction::default());
     let (started, entered) = std::sync::mpsc::channel();
     let (release, resume) = std::sync::mpsc::channel();
