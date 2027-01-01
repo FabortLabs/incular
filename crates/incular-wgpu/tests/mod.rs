@@ -116,6 +116,8 @@ mod glyph_position;
 mod glyph_prefetch;
 #[path = "glyph_uploads.rs"]
 mod glyph_uploads;
+#[path = "gradient_path_cost.rs"]
+mod gradient_path_cost;
 #[path = "hairline_destination_readback.rs"]
 mod hairline_destination_readback;
 #[path = "headless_window_frames.rs"]
@@ -198,5 +200,3 @@ mod unsupported_effects;
 mod variable_glyphs;
 #[path = "webgl_shaders.rs"]
 mod webgl_shaders;
-#[path = "gradient_path_cost.rs"]
-mod gradient_path_cost;
