@@ -657,6 +657,7 @@ impl WgpuRenderer {
                             origin,
                             filter,
                             device_from_local,
+                            update.filter(|_| stages.len() == 1),
                         )?,
                         BackdropStage::Color(filter) => {
                             let local = update.filter(|u| {

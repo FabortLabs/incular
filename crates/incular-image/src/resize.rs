@@ -457,11 +457,25 @@ fn filter_row(
             }
             sum[3] += alpha;
         }
-        pixel[3] = sum[3].round() as u8;
+        pixel[3] = round_byte(sum[3]);
         if pixel[3] != 0 {
             for channel in 0..3 {
-                pixel[channel] = (sum[channel] / sum[3]).round() as u8;
+                pixel[channel] = round_byte(sum[channel] / sum[3]);
             }
         }
     }
+}
+
+/// `value.round() as u8` for values from 0 to 255.5. `f32::round` is a function
+/// call on WebAssembly and on x86-64 without SSE4.1.
+#[inline]
+fn round_byte(value: f32) -> u8 {
+    // From 2^23 on every `f32` is an integer, so the sum rounds to one, ties
+    // to even, and holds it in its low mantissa bits.
+    const INTEGERS: f32 = 8_388_608.0;
+    let nearest = value + INTEGERS;
+    // `round` takes ties up. The difference is exact, and is one half only
+    // where a tie went down to the even integer.
+    let tie = value - (nearest - INTEGERS) == 0.5;
+    (nearest.to_bits() + u32::from(tie)) as u8
 }

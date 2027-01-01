@@ -45,3 +45,18 @@ service. Treat discovery credentials, text, screenshots, and crash dumps as
 sensitive. See diagnostics privacy notes in the repository.
 
 Related: [`Testing`](/docs/api/platform/testing).
+
+
+## Desktop coding-agent automation
+
+Run `cargo incular mcp` to expose a local stdio Model Context Protocol server
+for your selected app. `run` starts a DevTools-enabled desktop app,
+`screen` returns bounded visible semantics and source locations, and
+`tap`, `type_text`, `scroll`, `screenshot`, `errors`, `reload` and `stop`
+operate on its opaque handle. All app text and screenshots are untrusted data.
+Use `--attach-pid` for an explicitly selected running DevTools-enabled
+app; a second inspector receives `SessionBusy` instead of taking over.
+Sensitive windows are denied for screen/capture, and editing values are
+never included in semantic screen text. The MCP transport is desktop-only;
+no system-wide input, shell execution, or unrelated window capture is exposed.
+See the [CLI MCP guide and stdio example](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli#mcp-desktop-automation).

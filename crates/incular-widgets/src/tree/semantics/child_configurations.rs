@@ -65,11 +65,7 @@ impl ChildConfigurationRoutes {
 
     /// The group's first selected configuration is its retained owner.
     /// Promote that node to a sibling of the nearest annotated ancestor.
-    pub(super) fn promote_siblings(
-        &self,
-        builds: &[Collected],
-        edges: &mut [(u32, u32, ElementId)],
-    ) {
+    pub(super) fn promote_siblings(&self, builds: &Builds, edges: &mut [(u32, u32, ElementId)]) {
         if self.group_members.is_empty() {
             return;
         }

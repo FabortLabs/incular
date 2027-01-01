@@ -2,7 +2,7 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::resources::NativeGpuSurface;
-use crate::surface::configure_surface;
+use crate::surface::{configure_new_surface, configure_surface};
 use incular_core::fast_hash::FastHashMap;
 use std::collections::HashSet;
 #[cfg(feature = "gpu-profiling")]
@@ -76,7 +76,10 @@ pub struct WgpuRenderer {
     pub(super) erase_alpha_path_pipeline: DeferredPipeline,
     pub(super) dst_atop_rgb_path_pipeline: DeferredPipeline,
     pub(super) add_alpha_path_pipeline: DeferredPipeline,
-    pub(super) covered_path_blend_pipelines: [DeferredPipeline; 4],
+    pub(super) src_out_rgb_path_pipeline: DeferredPipeline,
+    pub(super) src_out_alpha_path_pipeline: DeferredPipeline,
+    pub(super) covered_path_blend_pipelines:
+        [DeferredPipeline; crate::pipelines::COVERED_PATH_BLEND_MODES.len()],
     pub(super) convex_path_pipeline: DeferredPipeline,
     pub(super) composite_pipeline: DeferredPipeline,
     pub(super) straight_alpha_present_pipeline: DeferredPipeline,
@@ -345,9 +348,7 @@ impl WgpuRenderer {
             background_color,
         );
         if !size.is_zero() {
-            configure_surface(&surface, &device, &config);
-            #[cfg(incular_d3d11)]
-            surface.check_configuration()?;
+            configure_new_surface(&surface, &device, &config)?;
         }
         // Device-level resources (layouts, samplers, unit quad, gradient LUT,
         // and deferred pipelines) are shared by all windows on a target format.
@@ -569,6 +570,8 @@ impl WgpuRenderer {
             erase_alpha_path_pipeline: pipelines.erase_alpha_path_pipeline.clone(),
             dst_atop_rgb_path_pipeline: pipelines.dst_atop_rgb_path_pipeline.clone(),
             add_alpha_path_pipeline: pipelines.add_alpha_path_pipeline.clone(),
+            src_out_rgb_path_pipeline: pipelines.src_out_rgb_path_pipeline.clone(),
+            src_out_alpha_path_pipeline: pipelines.src_out_alpha_path_pipeline.clone(),
             covered_path_blend_pipelines: pipelines.covered_path_blend_pipelines.clone(),
             convex_path_pipeline: pipelines.convex_path_pipeline.clone(),
             composite_pipeline: pipelines.composite_pipeline.clone(),

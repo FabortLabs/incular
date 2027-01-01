@@ -7,6 +7,9 @@
 use super::*;
 use std::collections::VecDeque;
 
+#[path = "tile_spans.rs"]
+mod tile_spans;
+
 const TILE: u32 = 8;
 const MAX_PIXELS: u64 = 256 * 1024;
 const MAX_REFS: usize = 64 * 1024;
@@ -44,7 +47,7 @@ impl Key {
         .then_some([px as i32, py as i32])
     }
 
-    fn bins(&self, path: &Path) -> Option<Bins> {
+    fn edges(&self, path: &Path) -> Option<([i32; 4], Vec<tile_spans::Edge>)> {
         let mut edges = Vec::new();
         let mut left = i32::MAX;
         let mut right = i32::MIN;
@@ -96,6 +99,11 @@ impl Key {
         if left >= right || top >= bottom || edges.len() < 16 {
             return None;
         }
+        Some(([left, top, right, bottom], edges))
+    }
+
+    fn bins(&self, rect: [i32; 4], edges: Vec<tile_spans::Edge>) -> Option<Bins> {
+        let [left, top, right, bottom] = rect;
         let width = (right - left) as u32;
         let height = (bottom - top) as u32;
         let cols = width.div_ceil(TILE);
@@ -284,7 +292,12 @@ impl WgpuRenderer {
             if self.tiles.admissions >= MAX_MASKS {
                 return None;
             }
-            let bins = key.bins(path)?;
+            let (rect, edges) = key.edges(path)?;
+            if let Some(batch) = tile_spans::batch(rect, &edges, rule, color, placement.scale, clip)
+            {
+                return Some(batch);
+            }
+            let bins = key.bins(rect, edges)?;
             let mask = self.compute_mask(&bins)?;
             self.tiles.admissions += 1;
             self.tiles.masks.push_back((key, mask.clone()));
