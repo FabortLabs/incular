@@ -55,6 +55,8 @@ mod incular_ios;
 mod incular_layout;
 #[path = "../../incular-linux/tests/mod.rs"]
 mod incular_linux;
+#[path = "../../incular-location/tests/mod.rs"]
+mod incular_location;
 #[path = "../../incular-macos/tests/mod.rs"]
 mod incular_macos;
 #[path = "../../incular-material/tests/mod.rs"]

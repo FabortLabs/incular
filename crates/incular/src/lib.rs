@@ -43,6 +43,11 @@ pub use incular_platform::{
     background, clipboard, device, files, links, notifications, permissions,
 };
 
+/// Where the device is, once or as it moves.
+#[cfg(feature = "location")]
+#[doc(inline)]
+pub use incular_location as location;
+
 /// Checks the user by fingerprint or face.
 #[cfg(feature = "biometrics")]
 #[doc(inline)]

@@ -101,6 +101,9 @@ media = ["incular-android?/media", "incular-ios?/media", "incular-linux?/media",
 # Checks the user by fingerprint or face (`incular::biometrics`). Android wants
 # `USE_BIOMETRIC` in the manifest for it, and iOS a reason in `Info.plist`.
 biometrics = ["dep:incular-platform", "dep:incular-biometrics"]
+# Finds out where the device is (`incular::location`). The app declares the
+# `location` permission under [permissions] in Incular.toml.
+location = ["dep:incular-platform", "dep:incular-location", "permission-location"]
 # Shows video frames that an app makes itself (`incular::video`).
 video = ["dep:incular-video"]
 # The device's cameras (`incular::camera`), whose frames `video` shows. Android
@@ -129,6 +132,7 @@ incular-semantics = { workspace = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
 incular-biometrics = { workspace = true, optional = true }
+incular-location = { workspace = true, optional = true }
 incular-image = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }

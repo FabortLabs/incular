@@ -77,6 +77,8 @@ The newer visual integration galleries are:
   turns on `dx12`, so that the Windows renderer uses wgpu.
 - `camera` — the device's camera on every system: preview, photos, zoom and the
   light. It asks for the camera when it is turned on.
+- `location` — where the device is and how exact that is, and how far it goes on a
+  walk, on every system.
 - `screen_capture` — a live view of what the user chooses to capture, screenshots,
   and a button for each display where the app may name one.
 - `video` — a network video in the system's player on Android, iOS and macOS,

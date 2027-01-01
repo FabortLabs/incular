@@ -12,6 +12,7 @@
     "device-apis",
     "permissions",
     "biometrics",
+    "location",
     "files",
     "links",
     "notifications",
