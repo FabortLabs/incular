@@ -127,6 +127,9 @@ struct Metadata {
     packages: Vec<Package>,
     workspace_members: Vec<String>,
     target_directory: PathBuf,
+    /// Where Cargo keeps what it makes on the way, when that is elsewhere.
+    build_directory: Option<PathBuf>,
+    workspace_root: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,6 +245,8 @@ struct Dependency {
     #[serde(default)]
     features: Vec<String>,
     kind: Option<String>,
+    /// The directory of a local crate.
+    path: Option<PathBuf>,
 }
 
 impl Dependency {
@@ -274,7 +279,8 @@ impl Project {
         let explicit = raw.is_some();
         let config_file = explicit.then(|| dir.join(FILE_NAME));
         let config = AppConfig::resolve(
-            raw.unwrap_or_default(),
+            raw.unwrap_or_default()
+                .with_build_variables(|name| std::env::var(name).ok())?,
             Defaults {
                 target: target.name(),
                 version: &package.version,
@@ -313,6 +319,15 @@ impl Project {
             cargo_flags: selection.cargo_flags.clone(),
             metadata,
         })
+    }
+
+    /// Enable the app-local DevTools target, including aliased dependencies.
+    pub(crate) fn automation_feature(&self) -> Result<String> {
+        let name = self
+            .incular_name
+            .as_deref()
+            .context("the selected app has no Incular dependency")?;
+        Ok(format!("{name}/devtools"))
     }
 
     /// The Cargo features of `incular` that hold Apple's code for the declared
@@ -392,6 +407,42 @@ impl Project {
         Ok(BuildGraph { packages })
     }
 
+    /// The directories of the app and of the local crates it depends on,
+    /// directly or through another one.
+    #[must_use]
+    pub fn local_crates(&self) -> BTreeSet<PathBuf> {
+        let mut found = BTreeSet::new();
+        let mut next = vec![self.dir.clone()];
+        while let Some(directory) = next.pop() {
+            let package = self
+                .metadata
+                .packages
+                .iter()
+                .find(|package| package.manifest_path.parent() == Some(&directory));
+            if found.insert(directory)
+                && let Some(package) = package
+            {
+                next.extend(
+                    package
+                        .dependencies
+                        .iter()
+                        .filter(|dependency| dependency.kind.as_deref() != Some("dev"))
+                        .filter_map(|dependency| dependency.path.clone()),
+                );
+            }
+        }
+        found
+    }
+
+    /// The Cargo features of web builds; see [`AppConfig::web_features`].
+    #[must_use]
+    pub fn web_features(&self) -> Vec<String> {
+        self.config
+            .web_features(self.metadata.packages.iter().any(|package| {
+                package.manifest_path == self.manifest && package.features.contains_key("web")
+            }))
+    }
+
     /// The resolved version of a package in the dependency graph.
     #[must_use]
     pub fn dependency_version(&self, name: &str) -> Option<&str> {
@@ -425,6 +476,25 @@ impl Project {
             .any(|flag| ["--offline", "--frozen"].contains(flag))
     }
 
+    /// The directory of the workspace's `Cargo.toml` and `Cargo.lock`.
+    #[must_use]
+    pub fn workspace_root(&self) -> &Path {
+        &self.metadata.workspace_root
+    }
+
+    /// Where Cargo keeps the libraries it links into `program`, a file it made
+    /// under the target directory.
+    #[must_use]
+    pub fn libraries_of(&self, program: &Path) -> Option<PathBuf> {
+        let mut dir = program.parent()?;
+        if dir.file_name().is_some_and(|name| name == "examples") {
+            dir = dir.parent()?;
+        }
+        let dir = dir.strip_prefix(&self.target_dir).ok()?;
+        let root = self.metadata.build_directory.as_ref();
+        Some(root.unwrap_or(&self.target_dir).join(dir))
+    }
+
     /// `cargo add` for this app's package; the crates come after it.
     #[must_use]
     pub fn cargo_add(&self) -> Command {
@@ -447,6 +517,7 @@ impl Project {
             .arg(subcommand)
             .arg("--manifest-path")
             .arg(&self.manifest)
+            .envs(self.config.build_variables())
             .args(self.target.cargo_args())
             .args(&self.cargo_flags)
             .current_dir(&self.dir);
@@ -512,7 +583,7 @@ pub fn target_directory(dir: &Path, cargo_flags: &[&str]) -> Result<PathBuf> {
 
 /// The `cargo` that started us, so `cargo +nightly incular` stays on
 /// nightly.
-fn cargo_program() -> std::ffi::OsString {
+pub(crate) fn cargo_program() -> std::ffi::OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 

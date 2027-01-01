@@ -3,6 +3,8 @@
 #[cfg(target_os = "linux")]
 mod application_shell;
 #[cfg(target_os = "linux")]
+mod badge;
+#[cfg(target_os = "linux")]
 mod clipboard;
 #[cfg(target_os = "linux")]
 mod environment;
@@ -11,9 +13,13 @@ mod links;
 #[cfg(all(feature = "media", target_os = "linux"))]
 mod media;
 #[cfg(target_os = "linux")]
+mod network;
+#[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "linux")]
 mod owned_windows;
+#[cfg(target_os = "linux")]
+mod screen;
 
 #[doc(hidden)]
 pub mod power;
@@ -85,6 +91,20 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
         incular_platform::web_auth::install_host(incular_platform::web_auth::loopback::open);
+    }
+
+    fn install_screen(&self) {
+        screen::install();
+    }
+
+    fn install_network(&self) {
+        network::install();
+    }
+
+    fn install_icon_services(&self, application: &incular_runtime::Application) {
+        badge::install(application.declared_id());
+        incular_platform::icon_shortcuts::install_unsupported();
+        incular_platform::store_review::install_unsupported();
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
@@ -262,6 +282,8 @@ impl incular_desktop::DesktopApplicationShellServices for LinuxDesktopPlatformSe
         system: incular_platform::NativeWindowSystem,
         capabilities: &mut incular_platform::PlatformCapabilities,
     ) {
+        // The shell names the window system here, before it starts the watch.
+        self.environment.set_window_system(system);
         self.application_shell
             .refine_capabilities(system, capabilities);
     }

@@ -1,12 +1,12 @@
-//! `cargo incular devices`: where `cargo incular run android` and
-//! `run ios` can start an app.
+//! `cargo incular devices`: where `cargo incular run android`, `run ios` and
+//! `run web` can start an app.
 
-use crate::{android, config::Abi, process};
+use crate::{android, config::Abi, process, web};
 use anyhow::Result;
 use std::process::Command;
 
-/// Prints the Android devices and emulators `adb` sees and the booted iOS
-/// simulators.
+/// Prints the Android devices and emulators `adb` sees, the booted iOS
+/// simulators and the browser.
 pub fn list() -> Result<()> {
     println!("Android (run android --device <serial>)");
     match android::Sdk::find() {
@@ -42,6 +42,11 @@ pub fn list() -> Result<()> {
                 println!("  {serial}  {model}  {abi}");
             }
         }
+    }
+    println!("\nWeb (run web opens the app in your browser)");
+    match web::browser::chrome() {
+        Some(chrome) => println!("  {} takes the pictures of --screenshot", chrome.display()),
+        None => println!("  no Chrome or Edge found, which --screenshot needs"),
     }
     println!("\niOS simulators (run ios starts the app on the booted one)");
     if !cfg!(target_os = "macos") {

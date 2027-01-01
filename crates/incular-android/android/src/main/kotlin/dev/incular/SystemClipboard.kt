@@ -264,7 +264,7 @@ internal object SystemClipboard {
     }
 
     /** A link needs no copy of a large file and, unlike a table in memory, outlives the process. */
-    private fun link(directory: File, index: Int, source: File): File {
+    fun link(directory: File, index: Int, source: File): File {
         if (!source.isFile) throw FileNotFoundException("$source is not a file")
         // Two of them may have the same name.
         val link = File(File(directory, index.toString()).apply { mkdirs() }, source.name)
@@ -282,7 +282,7 @@ internal object SystemClipboard {
         return root
     }
 
-    private fun newDirectory(parent: File): File =
+    fun newDirectory(parent: File): File =
         File(parent, UUID.randomUUID().toString()).apply { mkdirs() }
 
     /** When the clip the app last heard of was copied; null while nobody listens. */

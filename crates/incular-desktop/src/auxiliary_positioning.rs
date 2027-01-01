@@ -1,7 +1,7 @@
 //! Places a window against its parent with Flutter's positioner rules.
 
 use super::DesktopHost;
-use crate::owned_windows::{client_origin, frame};
+use crate::owned_windows::{client_origin, frame, satellite_origin};
 use incular_core::{Offset, Rect, Size};
 use incular_platform::{
     CapabilitySupport, NativeWindowSystem, PhysicalScreenPosition, PhysicalScreenRect,
@@ -34,7 +34,7 @@ pub struct AuxiliaryWindowGeometry {
     pub child_outer: PhysicalSize,
     /// The auxiliary window's client size.
     pub child_inner: PhysicalSize,
-    /// The usable area of the owner's monitor.
+    /// The usable area of the monitor the window goes on.
     pub work_area: PhysicalScreenRect,
 }
 
@@ -86,6 +86,8 @@ pub fn plan_auxiliary_window(
         }
         None => (rect(owner_frame), rect(owner_frame)),
     };
+    // Attaching to the anchor itself keeps the point where it is.
+    let parent = if placement.detached { anchor } else { parent };
     let output = rect(work_area);
     let mut positioner = placement.positioner;
     positioner.offset = Offset::new(
@@ -158,7 +160,20 @@ impl DesktopHost {
             return None;
         }
         let owner_origin = client_origin(owner)?;
-        let monitor = owner.current_monitor()?;
+        let detached = placement
+            .anchor
+            .filter(|_| placement.detached)
+            .and_then(|anchor| satellite_origin(owner_origin, anchor.origin, owner.scale_factor()))
+            .and_then(|point| {
+                owner.available_monitors().find(|monitor| {
+                    let (origin, size) = (monitor.position(), monitor.size());
+                    let within = |point: i32, origin: i32, extent: u32| {
+                        (0..i64::from(extent)).contains(&(i64::from(point) - i64::from(origin)))
+                    };
+                    within(point.x, origin.x, size.width) && within(point.y, origin.y, size.height)
+                })
+            });
+        let monitor = detached.or_else(|| owner.current_monitor())?;
         let monitor_origin = monitor.position();
         let monitor_size = monitor.size();
         let work_area = self
