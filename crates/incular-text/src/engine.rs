@@ -1111,6 +1111,9 @@ thread_local! {
     // The platform fonts of the revision kept beside them.
     static SYSTEM_FONTS: std::cell::RefCell<Option<(u64, SystemFonts)>> =
         const { std::cell::RefCell::new(None) };
+    // The files of the same revision's fonts that something still uses.
+    static SYSTEM_FONT_FILES: std::cell::RefCell<Option<(u64, parley::fontique::SourceCache)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Whether engines that [`TextEngine::new`] makes on the calling (UI) thread
@@ -1200,6 +1203,27 @@ fn system_font_collection() -> parley::fontique::Collection {
     })
 }
 
+/// The platform's font files that this thread's engines have open, as of its
+/// current discovery revision.
+///
+/// It only knows the files that an engine, a layout or a renderer still
+/// holds, so it keeps none open. With a list of its own, each engine mapped
+/// the same files again. So did one engine: Fontique lets go of a font that
+/// the last 128 paragraphs did not use, while the engine's font handle held
+/// on to the file, and the next paragraph in that font opened it once more.
+///
+/// A font notice starts another list, because a file may have changed.
+fn system_font_files() -> parley::fontique::SourceCache {
+    let revision = SYSTEM_FONT_REVISION.get();
+    SYSTEM_FONT_FILES.with_borrow_mut(|files| {
+        let current = files.take().filter(|(opened_at, _)| *opened_at == revision);
+        let (_, files) = files.insert(
+            current.unwrap_or_else(|| (revision, parley::fontique::SourceCache::new_shared())),
+        );
+        files.clone()
+    })
+}
+
 /// The fonts of an engine, which wait for the platform's until one is needed.
 fn font_context(context: &mut Option<FontContext>, system_fonts: bool) -> &mut FontContext {
     use parley::fontique::{Collection, CollectionOptions};
@@ -1213,7 +1237,11 @@ fn font_context(context: &mut Option<FontContext>, system_fonts: bool) -> &mut F
                 ..Default::default()
             })
         },
-        source_cache: Default::default(),
+        source_cache: if system_fonts {
+            system_font_files()
+        } else {
+            Default::default()
+        },
     })
 }
 
