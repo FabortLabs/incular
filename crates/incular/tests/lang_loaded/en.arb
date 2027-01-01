@@ -1,0 +1,1 @@
+{"@@locale":"en","hello":"Hello","helloTo":"Hello, {name}","@helloTo":{"description":"Greets someone."},"left":"{count, plural, one {# left} other {# left}}"}

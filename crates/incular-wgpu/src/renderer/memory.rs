@@ -337,6 +337,37 @@ impl SharedGpuContext {
             .prediction
             .pause
             .store(60, std::sync::atomic::Ordering::Relaxed);
+        self.trim_caches(renderers, true)
+    }
+
+    /// Drops the regenerable caches of windows that cannot be seen, and those
+    /// of the device when `renderers` are all it has: the same resources as
+    /// [`Self::trim_memory_pressure`], but the system is not short of memory,
+    /// so cache budgets and preparation of coming frames stay as they are.
+    /// Pass each hidden renderer, with compositor access excluded for the
+    /// call. Surfaces stay configured, so the window system keeps the last
+    /// picture until the next frame rebuilds what it draws.
+    ///
+    /// Returns whether the device caches were also trimmed: not while a
+    /// window outside `renderers` can still draw from them.
+    pub fn trim_hidden<'a>(
+        &self,
+        renderers: impl IntoIterator<Item = &'a mut WgpuRenderer>,
+    ) -> bool {
+        let trimmed = self.trim_caches(renderers, false);
+        // A hidden window submits nothing, and WGPU lets go of what finished
+        // frames used only on a submission or a poll: without this one, most
+        // image textures would stay until the window is seen again.
+        #[cfg(not(incular_d3d11))]
+        let _ = self.inner.device.poll(wgpu::PollType::Poll);
+        trimmed
+    }
+
+    fn trim_caches<'a>(
+        &self,
+        renderers: impl IntoIterator<Item = &'a mut WgpuRenderer>,
+        pressure: bool,
+    ) -> bool {
         let mut trimmed = 0;
         for renderer in renderers {
             if Arc::ptr_eq(&renderer.renderer_ticket, &self.inner.renderer_tickets)
@@ -354,7 +385,9 @@ impl SharedGpuContext {
             return false;
         }
         resources.trim_for_pressure();
-        resources.pressure_budget();
+        if pressure {
+            resources.pressure_budget();
+        }
         true
     }
 }

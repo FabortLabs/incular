@@ -1,0 +1,139 @@
+---
+title: Files & Fonts
+description: Ship pictures, fonts and data with an app on every platform.
+icon: FolderOpen
+---
+
+Everything in the app's `assets/` directory ships with it, on Android, iOS,
+Windows, macOS, Linux and the web. There is no list to keep. A file's key is
+its path beside `Incular.toml`:
+
+```rust
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = Application::new(|_cx| {
+        Directionality::new(
+            TextDirection::Ltr,
+            ProviderImage::new(AssetImage::new("assets/logo.png")),
+        )
+        .into()
+    })?;
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+`cargo run` reads the files where they are and finds exactly what a package
+would have. A missing file, or a name in the wrong case, already fails there
+and says why.
+
+`asset!("assets/logo.png")` is the same text, checked while the app compiles:
+
+```text
+error: there is no "lgoo.png" in assets; did you mean "assets/logo.png"?
+```
+
+## Pictures for dense screens
+
+Put larger versions in directories named after the pixel ratio. The app loads
+the one closest to the screen's.
+
+```text
+assets/logo.png        96 x 96
+assets/2.0x/logo.png   192 x 192
+assets/3.0x/logo.png   288 x 288
+```
+
+## Fonts
+
+Name a family and its files in `Incular.toml`. Weights and styles come from the
+fonts themselves.
+
+```toml
+[fonts]
+Inter = "assets/fonts/Inter.ttf"
+"Brand Sans" = ["assets/fonts/Brand-Regular.otf", "assets/fonts/Brand-Bold.otf"]
+```
+
+Every text engine has them from the first frame:
+`TextStyle::new().font_family("Brand Sans")`. TrueType and OpenType files and
+collections work (`.ttf`, `.otf`, `.ttc`, `.otc`).
+
+Your family replaces an installed one of that name, and the Inter that Incular
+brings for browsers. A browser has no fonts of its own: text without a family
+uses that Inter there or, without the `default-font` feature, the first family
+under `[fonts]`.
+
+## Other files
+
+`root_asset_bundle()` reads any file by its key.
+
+```rust
+use incular::assets::root_asset_bundle;
+
+fn main() {
+    match root_asset_bundle().load_string("assets/words.txt", false) {
+        Ok(words) => println!("{} words", words.lines().count()),
+        Err(error) => eprintln!("{error}"),
+    }
+}
+```
+
+A web page can't wait for a download, so there `load` and `load_string` work
+only for files listed under `preload`. `load_typed_async::<Arc<str>>(key).await`
+works everywhere without that.
+
+## Choosing files
+
+```toml
+[assets]
+include = ["assets", "data/*.json"]   # instead of everything in assets/
+exclude = ["assets/**/*.psd"]
+preload = ["data"]                    # on the web, loaded before the app starts
+```
+
+A path to a directory takes everything in it. `*` and `?` stand for characters
+of one name and `**` for any number of directories. Hidden files never ship.
+A pattern that matches nothing is an error, and so are names that some platform
+can't store: two that differ only in case, those Windows keeps for devices such
+as `con.txt`, and `.gz` files, which Android unpacks and renames.
+
+`cargo incular assets` lists what ships, with sizes. `asset!` checks only that
+the file exists when the source is compiled; for one that doesn't ship, the app
+says so when it asks for it.
+
+## Where they go
+
+| Build | Files |
+| --- | --- |
+| `cargo incular build` | A directory in `target/incular` with the program and `incular_assets/`; keep them together |
+| `cargo incular build android` | In the APK or app bundle; fonts are mapped from it, not copied |
+| `cargo incular build ios` | In the `.app` bundle |
+| `cargo incular build web` | In the site, in a directory named after their contents, so that a browser never mixes two versions |
+| `cargo incular package` | In the [installer](/docs/api/platform/packaging) and the app it installs |
+
+A program that Cargo built has no files when it is started without Cargo, as
+`./target/release/app`. Start it with `cargo run`, or start the copy that
+`cargo incular build` makes.
+
+An installer you make yourself can also put `incular_assets/` in
+`Contents/Resources` of a macOS app bundle, or in `share/<program>` beside a
+Linux `bin`. For a page you make without `cargo incular build web`, copy the
+files next to it and name their directory:
+
+```text
+cargo incular assets --out dist
+```
+
+```html
+<meta name="incular-assets" content="incular_assets/">
+```
+
+A web app starts when the files under `preload` and its fonts are there. For
+fonts it waits three seconds at most, and uses a family that takes longer once
+it has arrived. The other files load when the app asks for them. `cargo incular
+hot-run web` reloads the page when a file changes or a new one appears.
+
+Related: [Image providers](/docs/api/content/image-providers),
+[Fonts](/docs/api/content/fonts), [Web](/docs/api/platform/web).
