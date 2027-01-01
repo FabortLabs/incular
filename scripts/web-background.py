@@ -10,7 +10,6 @@ Background Sync). A test cannot wait for either, so DevTools sends the events.
 """
 import argparse
 import importlib.util
-import sys
 from pathlib import Path
 
 
@@ -90,10 +89,12 @@ def main():
             chrome.call("ServiceWorker.stopAllWorkers", session=session)
             evaluate(chrome, session, RECORD % "record.due = 0;")
             chrome.call(f"ServiceWorker.{event}", {**worker, **more}, session=session)
-            record = lambda: evaluate(chrome, session, RECORD % "")
-            wait(f"{event} does not run the task", lambda: record()["due"] > 0)
-            if record()["failures"]:
-                sys.exit(f"{event}: the task failed: {record()}")
+            # During a run, the record counts it as one that failed.
+            def has_run():
+                record = evaluate(chrome, session, RECORD % "")
+                return record["due"] > 0 and record["failures"] == 0
+
+            wait(f"{event} does not run the task to its end", has_run)
             print(f"{event} runs the task without a page.")
 
         page = Page(chrome, f"{origin}/index.html")
