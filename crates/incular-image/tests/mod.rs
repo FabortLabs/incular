@@ -10,6 +10,8 @@ mod asset_variants;
 mod cache_policy;
 #[path = "defaults.rs"]
 mod defaults;
+#[path = "encoded_reader.rs"]
+mod encoded_reader;
 #[path = "flutter350_allocation_publishers.rs"]
 mod flutter350_allocation_publishers;
 #[path = "flutter350_asset_image_keys.rs"]
