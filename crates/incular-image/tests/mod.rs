@@ -54,5 +54,7 @@ mod image_stream;
 mod orientation;
 #[path = "public_api.rs"]
 mod public_api;
+#[path = "resize_kernel.rs"]
+mod resize_kernel;
 #[path = "thumbnail.rs"]
 mod thumbnail;

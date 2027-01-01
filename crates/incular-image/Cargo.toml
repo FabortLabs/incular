@@ -56,7 +56,12 @@ gif = ["image/gif", "dep:gif"]
 tokio = { version = "1.53", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
+criterion = { workspace = true }
 image = { workspace = true, features = ["jpeg", "webp", "gif"] }
+
+[[bench]]
+name = "resize"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true
