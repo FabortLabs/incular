@@ -3,7 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     fmt,
-    rc::Rc,
+    rc::{Rc, Weak},
     thread::LocalKey,
 };
 
@@ -14,9 +14,14 @@ use crate::{
 
 /// A callback for errors the framework reports.
 pub type FlutterErrorHandler = Rc<dyn Fn(&FlutterErrorDetails)>;
+type WeakErrorHandler = Weak<dyn Fn(&FlutterErrorDetails)>;
 type ErrorHandlerSlot = LocalKey<RefCell<Option<FlutterErrorHandler>>>;
 
 thread_local! {
+    static APPLICATION_ERROR_HANDLERS: RefCell<Vec<WeakErrorHandler>> = const {
+        RefCell::new(Vec::new())
+    };
+    static REPORTING_APPLICATION_ERROR: Cell<bool> = const { Cell::new(false) };
     static FRAMEWORK_ERROR_HANDLER: RefCell<Option<FlutterErrorHandler>> = const {
         RefCell::new(None)
     };
@@ -26,6 +31,79 @@ thread_local! {
     static FRAMEWORK_ERROR_CONSOLE: RefCell<FlutterErrorConsole> = const {
         RefCell::new(FlutterErrorConsole::new())
     };
+}
+
+/// An application-owned UI-thread error sink. Dropping it releases the
+/// callback; newer live applications take precedence over older ones.
+#[doc(hidden)]
+pub struct ApplicationErrorHook(FlutterErrorHandler);
+
+impl ApplicationErrorHook {
+    pub fn new(handler: impl Fn(&FlutterErrorDetails) + 'static) -> Self {
+        let callback: FlutterErrorHandler = Rc::new(handler);
+        APPLICATION_ERROR_HANDLERS.with(|hooks| {
+            let mut hooks = hooks.borrow_mut();
+            hooks.retain(|hook| hook.strong_count() != 0);
+            hooks.push(Rc::downgrade(&callback));
+        });
+        Self(callback)
+    }
+
+    /// Dispatches only to an application hook; indicates whether one handled
+    /// the error. Used by paths with existing specialized notification APIs.
+    pub fn dispatch(details: &FlutterErrorDetails) -> bool {
+        let callback = APPLICATION_ERROR_HANDLERS.with(|hooks| {
+            let mut hooks = hooks.borrow_mut();
+            hooks.retain(|hook| hook.strong_count() != 0);
+            hooks.last().and_then(Weak::upgrade)
+        });
+        let Some(callback) = callback else {
+            return false;
+        };
+        REPORTING_APPLICATION_ERROR.with(|reporting| {
+            if reporting.replace(true) {
+                return false;
+            }
+            struct Reset<'a>(&'a Cell<bool>);
+            impl Drop for Reset<'_> {
+                fn drop(&mut self) {
+                    self.0.set(false);
+                }
+            }
+            let _reset = Reset(reporting);
+            if let Err(payload) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(details)))
+            {
+                let message = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .unwrap_or("non-string application error hook panic");
+                // A failing error hook must not recursively report to itself,
+                // or rethrow into a second unrelated framework catch boundary.
+                FlutterError::present_error(
+                    &FlutterErrorDetails::new(message)
+                        .library("foundation library")
+                        .context(ErrorDescription::new(
+                            "while reporting an application error",
+                        )),
+                );
+            }
+            true
+        })
+    }
+}
+
+impl Drop for ApplicationErrorHook {
+    fn drop(&mut self) {
+        APPLICATION_ERROR_HANDLERS
+            .try_with(|hooks| {
+                hooks
+                    .borrow_mut()
+                    .retain(|hook| !Weak::ptr_eq(hook, &Rc::downgrade(&self.0)));
+            })
+            .ok();
+    }
 }
 
 struct RestoreFlutterErrorHandler {
@@ -148,12 +226,22 @@ impl FlutterError {
     /// Dispatches a recoverable framework error on the current UI thread.
     /// Without a scoped handler it goes to [Self::present_error].
     pub fn report_error(details: &FlutterErrorDetails) {
+        if ApplicationErrorHook::dispatch(details) {
+            return;
+        }
         let handler = FRAMEWORK_ERROR_HANDLER.with(|active| active.borrow().clone());
         if let Some(handler) = handler {
             handler(details);
         } else {
             Self::present_error(details);
         }
+    }
+
+    /// Reports an unhandled failure at a recovered host/callback boundary.
+    /// Do not use for errors returned to an API caller for handling.
+    #[doc(hidden)]
+    pub fn report_unhandled(library: &str, message: impl Into<String>) {
+        Self::report_error(&FlutterErrorDetails::new(message).library(library));
     }
 
     /// Presents a report without re-entering the error handler. A custom

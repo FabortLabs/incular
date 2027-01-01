@@ -14,6 +14,8 @@ mod app_lifecycle;
 mod app_log;
 #[path = "application_activation.rs"]
 mod application_activation;
+#[path = "application_error_hook.rs"]
+mod application_error_hook;
 #[path = "application_shell.rs"]
 mod application_shell;
 #[path = "build_time_writes.rs"]

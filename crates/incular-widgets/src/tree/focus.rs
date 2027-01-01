@@ -3691,7 +3691,10 @@ impl WidgetTree {
         delivery: incular_gestures::RawKeyDelivery<'_>,
     ) {
         self.notify_raw_keyboard_observers_with_report(focused, event, delivery, |error| {
-            incular_core::console_error!("raw keyboard listener failed: {}", error.message());
+            incular_core::FlutterError::report_unhandled(
+                "incular-widgets",
+                format!("raw keyboard listener failed: {}", error.message()),
+            );
         });
     }
 

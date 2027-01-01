@@ -1044,7 +1044,10 @@ impl DesktopHost {
         let window = match target.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {
-                incular_core::console_error!("Incular window error: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular window error: {error}"),
+                );
                 let _ = self.application.close_window(id);
                 return;
             }
@@ -1127,7 +1130,10 @@ impl DesktopHost {
                 renderer
             }
             Err(error) => {
-                incular_core::console_error!("Incular renderer initialization failed: {error}");
+                incular_core::FlutterError::report_unhandled(
+                    "incular-desktop",
+                    format!("Incular renderer initialization failed: {error}"),
+                );
                 self.track_native_window_drop(window.id());
                 let _ = self.application.close_window(id);
                 return;
@@ -1990,7 +1996,10 @@ impl DesktopHost {
                     state.last_frame_error.replace(summary.clone()) == Some(summary)
                 });
                 if !repeated {
-                    incular_core::console_error!("Incular runtime error: {message}");
+                    incular_core::FlutterError::report_unhandled(
+                        "incular-desktop",
+                        format!("Incular runtime error: {message}"),
+                    );
                     #[cfg(feature = "devtools")]
                     let _ = self.devtools_state.push_frame(
                         incular_devtools_protocol::TargetEvent::Log {
