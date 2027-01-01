@@ -2273,6 +2273,15 @@ impl Application {
     pub fn handle_app_lifecycle(&mut self, state: AppLifecycleState) {
         // Someone using the application proves that the computer is awake.
         self.asleep &= state != AppLifecycleState::Resumed;
+        // Publish the actual host state, not intermediate Flutter transition
+        // states, so device services cannot briefly restart on the way to hidden.
+        incular_platform::device::visibility::set_app_visible(
+            !self.asleep
+                && matches!(
+                    state,
+                    AppLifecycleState::Resumed | AppLifecycleState::Inactive
+                ),
+        );
         let mut resumed = false;
         for step in state.path_from(self.app_lifecycle.state()) {
             resumed |= step == AppLifecycleState::Resumed;
@@ -2308,6 +2317,13 @@ impl Application {
     /// is in use with [`Self::handle_app_lifecycle`]; waking returns to that.
     pub fn handle_application_lifecycle(&mut self, lifecycle: PlatformLifecycle) {
         self.asleep = lifecycle == PlatformLifecycle::Suspended;
+        let visible = matches!(
+            self.app_lifecycle.state(),
+            Some(AppLifecycleState::Resumed | AppLifecycleState::Inactive)
+        );
+        incular_platform::device::visibility::set_app_visible(
+            !self.asleep && lifecycle != PlatformLifecycle::Stopping && visible,
+        );
         let current = self.app_lifecycle.state().and_then(platform_lifecycle);
         self.enter_platform_lifecycle(match (lifecycle, current) {
             (PlatformLifecycle::Resumed, Some(current)) => current,
@@ -4659,6 +4675,7 @@ impl Application {
     }
 
     pub fn shutdown(&mut self) {
+        incular_platform::device::visibility::set_app_visible(false);
         crate::preferences::flush_all();
         self.flush_restoration_before_shutdown();
         self.application_shell.stop();
