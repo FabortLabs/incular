@@ -467,6 +467,7 @@ impl DetachedSemantics {
                 state.heading_level.unwrap_or(0)
             ));
         }
+        append_optional(&mut result, "level", state.level, false);
         append_optional(&mut result, "minValue", state.numeric_min, hidden);
         append_optional(&mut result, "maxValue", state.numeric_max, hidden);
         result

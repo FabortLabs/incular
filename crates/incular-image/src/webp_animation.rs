@@ -1,13 +1,14 @@
-use std::{
-    io::{self, BufRead, Cursor, Read, Seek, SeekFrom},
-    num::NonZeroUsize,
-    sync::Arc,
-    time::Duration,
-};
+use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 
 use image_webp::{DecodingError, LoopCount, WebPDecoder};
 
-use crate::{DecodedImageFrame, ImageError, ImageHandle, ImageInfo, MAX_DECODE_OUTPUT_BYTES};
+use crate::{
+    DecodedImageFrame, ImageError, ImageHandle, ImageInfo, MAX_DECODE_OUTPUT_BYTES,
+    encoded_reader::EncodedReader,
+};
+
+/// The extended still-WebP header, the longest one put in front of a frame.
+const MAX_HEADER: usize = 30;
 
 /// Sequential, renderer-neutral decoder for a compressed WebP animation.
 /// Keeps compressed bytes and a compositing canvas, not all decoded frames.
@@ -61,7 +62,7 @@ impl AnimatedWebpDecoder {
     /// Reads animation metadata without decoding pixels. Returns `None`
     /// for a valid, still WebP instead of creating a playback decoder.
     pub fn from_bytes(bytes: Arc<[u8]>) -> Result<Option<Self>, ImageError> {
-        let decoder = WebPDecoder::new(Cursor::new(bytes.as_ref()))
+        let decoder = WebPDecoder::new(EncodedReader::new(&bytes))
             .map_err(|error| decode_error(error, 0, 0))?;
         let (width, height) = decoder.dimensions();
         ImageHandle::check_decode_policy(width, height)?;
@@ -138,7 +139,8 @@ impl AnimatedWebpDecoder {
     /// `repetition_count`.
     pub fn decode_next(&mut self) -> Result<DecodedImageFrame, ImageError> {
         let frame = &self.frames[self.next_index];
-        let mut decoder = WebPDecoder::new(frame.riff(&self.bytes)?)
+        let mut header = [0; MAX_HEADER];
+        let mut decoder = WebPDecoder::new(frame.riff(&self.bytes, &mut header)?)
             .map_err(|error| decode_error(error, frame.width, frame.height))?;
         if decoder.dimensions() != (frame.width, frame.height) {
             return Err(malformed());
@@ -235,7 +237,13 @@ fn compose_over(dst: &mut [u8], src: &[u8]) {
 }
 
 impl FrameChunk {
-    fn riff<'a>(&self, bytes: &'a [u8]) -> Result<FrameRiff<'a>, ImageError> {
+    /// Borrows the frame as a still WebP behind the header written to `header`,
+    /// so the codec can seek without copying the compressed subimage.
+    fn riff<'a>(
+        &self,
+        bytes: &'a [u8],
+        header: &'a mut [u8; MAX_HEADER],
+    ) -> Result<EncodedReader<'a>, ImageError> {
         let data = &bytes[self.start..self.end];
         // A lossless VP8L subimage declares its own alpha. Lossy ALPH+VP8
         // needs an extended header because its separate alpha plane is
@@ -243,7 +251,6 @@ impl FrameChunk {
         let alpha = data.starts_with(b"ALPH");
         let prefix = if alpha { 30 } else { 12 };
         let riff_size = u32::try_from(data.len() + prefix - 8).map_err(|_| malformed())?;
-        let mut header = [0; 30];
         header[..4].copy_from_slice(b"RIFF");
         header[4..8].copy_from_slice(&riff_size.to_le_bytes());
         header[8..12].copy_from_slice(b"WEBP");
@@ -254,62 +261,6 @@ impl FrameChunk {
             header[24..27].copy_from_slice(&(self.width - 1).to_le_bytes()[..3]);
             header[27..30].copy_from_slice(&(self.height - 1).to_le_bytes()[..3]);
         }
-        Ok(FrameRiff {
-            header,
-            prefix,
-            data,
-            position: 0,
-        })
-    }
-}
-
-/// A small synthetic still-WebP header plus the original frame's borrowed
-/// bytes. The codec can seek without copying the compressed subimage.
-struct FrameRiff<'a> {
-    header: [u8; 30],
-    prefix: usize,
-    data: &'a [u8],
-    position: u64,
-}
-
-impl BufRead for FrameRiff<'_> {
-    fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        if self.position < self.prefix as u64 {
-            Ok(&self.header[self.position as usize..self.prefix])
-        } else {
-            let offset = self.position - self.prefix as u64;
-            Ok(if offset < self.data.len() as u64 {
-                &self.data[offset as usize..]
-            } else {
-                &[]
-            })
-        }
-    }
-
-    fn consume(&mut self, amount: usize) {
-        self.position += amount as u64;
-    }
-}
-
-impl Read for FrameRiff<'_> {
-    fn read(&mut self, destination: &mut [u8]) -> io::Result<usize> {
-        let source = self.fill_buf()?;
-        let count = source.len().min(destination.len());
-        destination[..count].copy_from_slice(&source[..count]);
-        self.consume(count);
-        Ok(count)
-    }
-}
-
-impl Seek for FrameRiff<'_> {
-    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
-        let end = self.prefix as u64 + self.data.len() as u64;
-        let position = match from {
-            SeekFrom::Start(position) => Some(position),
-            SeekFrom::End(offset) => end.checked_add_signed(offset),
-            SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
-        };
-        self.position = position.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-        Ok(self.position)
+        Ok(EncodedReader::with_header(&header[..prefix], data))
     }
 }

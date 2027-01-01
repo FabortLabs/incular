@@ -140,7 +140,9 @@ Android's manifest and Apple's `Info.plist`. Without it a call answers
   Put `[profile.dev.package."*"]` with `opt-level = 3` into `Cargo.toml` if that
   bothers you.
 - **Browsers** tell the names of cameras only after the user has allowed one.
-- Recording a video is not possible yet.
+- To record a video, plug `camera.frames()` into
+  [`codec::encode_video`](/docs/api/platform/codecs#making-a-video), which gives
+  an H.264 stream. There is no writer for MP4 files yet.
 
 ## Testing
 

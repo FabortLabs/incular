@@ -36,6 +36,9 @@ pub enum Permission {
     Biometrics,
     /// Finding and connecting to Bluetooth devices.
     Bluetooth,
+    /// Motion/activity recognition, notably the Android step counter. iOS asks
+    /// at first use of protected motion data.
+    Motion,
 }
 
 impl fmt::Display for Permission {
@@ -49,6 +52,7 @@ impl fmt::Display for Permission {
             Self::Clipboard => "clipboard",
             Self::Biometrics => "biometrics",
             Self::Bluetooth => "Bluetooth",
+            Self::Motion => "motion and activity recognition",
         })
     }
 }

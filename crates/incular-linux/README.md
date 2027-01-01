@@ -20,6 +20,10 @@ transient hosting unsupported with stable Winit 0.30: Incular will not emulate
 `xdg_popup` with a coordinate-positioned top-level window, so the semantic
 transient remains in the owning overlay until a real xdg-positioner path exists.
 
+Reduced motion, contrast and the text size (GNOME's `text-scaling-factor`) come
+from the settings portal, also while the application runs. On X11 the desktop
+puts the text size into `Xft.dpi`, so there it scales the whole window instead.
+
 Linux adapter for Incular's shared desktop shell.
 
 `incular-desktop` owns the common Winit event loop, WGPU surface/renderer
@@ -42,6 +46,11 @@ remain retryable. This does not change GStreamer's format negotiation,
 stride assumptions or hardware-decoder support.
 
 `links::open` asks the desktop portal, and `xdg-open` where there is none.
+`incular::network` asks NetworkManager, and the portal where the app cannot reach
+it.
+
+`incular::badge` sends the signal of Ubuntu's old launcher, which KDE and Ubuntu's
+dock hear. It needs the app's id from `cargo incular`.
 
 `incular::notifications` talks to `org.freedesktop.Notifications` on the session
 bus. That service keeps none for later, and reports taps only while the app runs.

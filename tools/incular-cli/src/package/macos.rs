@@ -125,6 +125,7 @@ fn write_bundle(packager: &Packager<'_>, app: &Path) -> Result<()> {
     let config = packager.config;
     desktop::write_bundle(
         app,
+        &packager.files,
         packager.name,
         &packager.executable,
         info_plist(config, packager.name),

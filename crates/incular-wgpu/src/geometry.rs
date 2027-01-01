@@ -3,6 +3,9 @@ use incular_core::fast_hash::FastHashMap;
 use kurbo::{BezPath, Circle, Point, Shape};
 use std::{borrow::Cow, cell::Cell};
 
+mod contour_index;
+use contour_index::ContourIndex;
+
 /// Flattening tolerance for path outlines, in path units.
 const FLATTEN_TOLERANCE: f64 = 0.05;
 /// Keep one additional mesh tier rather than minting a mesh for every scale.
@@ -198,18 +201,31 @@ fn tessellate_outline(
     }
     let resolve_boundary = boundary != AABoundary::DirectHairline;
     let compare_two_sides = resolve_boundary && contours.len() > 1;
+    let use_index = compare_two_sides;
+    #[cfg(test)]
+    let use_index = use_index && !contour_winding_cost::FORCE_LINEAR.get();
+    let index = use_index.then(|| ContourIndex::new(&contours)).flatten();
+    #[cfg(test)]
+    contour_winding_cost::SCRATCH_BYTES.set(index.as_ref().map_or(0, ContourIndex::scratch_bytes));
     let needs_resolved_boundary = Cell::new(false);
     let miters: Vec<Vec<[f32; 2]>> = contours
         .iter()
         .map(|contour| {
-            let (sign, is_internal) =
-                contour_orientation(contour, &contours, even_odd, compare_two_sides);
+            let (sign, is_internal) = contour_orientation(
+                contour,
+                &contours,
+                index.as_ref(),
+                even_odd,
+                compare_two_sides,
+            );
             if is_internal {
                 needs_resolved_boundary.set(true);
             }
             contour_miters(contour, sign)
         })
         .collect();
+    // The hierarchy has no further use during Lyon or GPU mesh allocation.
+    drop(index);
 
     // Interior: the flattened outline, each endpoint carrying its miter so
     // the vertex stage can pull the interior half a pixel inside the edge.
@@ -627,6 +643,7 @@ fn flatten_contours(outline: &BezPath, tolerance: f64) -> Vec<Vec<Point>> {
 fn contour_orientation(
     contour: &[Point],
     contours: &[Vec<Point>],
+    index: Option<&ContourIndex>,
     even_odd: bool,
     compare_two_sides: bool,
 ) -> (f64, bool) {
@@ -644,7 +661,7 @@ fn contour_orientation(
     let displacement = left * (length * 1e-3).clamp(1e-5, 1e-2);
     let midpoint = start.midpoint(end);
     let filled = |point| {
-        let winding = winding_number(point, contours);
+        let winding = winding_number(point, contours, index);
         if even_odd {
             winding % 2 != 0
         } else {
@@ -656,10 +673,12 @@ fn contour_orientation(
     (if left_filled { 1. } else { -1. }, is_internal)
 }
 
-fn winding_number(point: Point, contours: &[Vec<Point>]) -> i32 {
+fn winding_number(point: Point, contours: &[Vec<Point>], index: Option<&ContourIndex>) -> i32 {
     let mut winding = 0;
-    for contour in contours {
+    let mut crossing = |contour: &[Point]| {
         let count = contour.len();
+        #[cfg(test)]
+        contour_winding_cost::EDGE_TESTS.set(contour_winding_cost::EDGE_TESTS.get() + count);
         for index in 0..count {
             let (a, b) = (contour[index], contour[(index + 1) % count]);
             let side = (b - a).cross(point - a);
@@ -670,6 +689,13 @@ fn winding_number(point: Point, contours: &[Vec<Point>]) -> i32 {
             } else if b.y <= point.y && side < 0. {
                 winding -= 1;
             }
+        }
+    };
+    if let Some(index) = index {
+        index.visit(point, |i| crossing(&contours[i]));
+    } else {
+        for contour in contours {
+            crossing(contour);
         }
     }
     winding
@@ -686,3 +712,7 @@ fn contour_miters(contour: &[Point], sign: f64) -> Vec<[f32; 2]> {
         .map(|index| fringe_miter(normal((index + count - 1) % count), normal(index)))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/contour_winding_cost.rs"]
+mod contour_winding_cost;
