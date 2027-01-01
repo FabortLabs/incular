@@ -37,6 +37,8 @@ cargo incular add button dialog     # copy components into src/ui
 cargo incular diff                  # how your components differ from the registry's
 cargo incular update                # update the components you haven't changed
 cargo incular package               # an installer: MSIX, DMG, AppImage or Flatpak
+cargo incular release keygen        # the key that signs the app's updates, once
+cargo incular release sign FILE…    # the signed feed that offers packages to installed copies
 cargo incular clean                 # remove the app's generated projects and installers; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
@@ -458,11 +460,37 @@ the format, and `[updates]`. It is beside the executable, and in
 `Contents/Resources` on macOS. [The docs](../../docs/content/docs/api/platform/packaging.mdx)
 have more on certificates and stores.
 
+### Updates
+
+An app with the `updater` feature of `incular` updates itself from a signed
+feed; see [Updates](../../docs/content/docs/api/platform/updates.mdx).
+`release keygen` makes the private key, in a new file that only you may read (on
+Windows, whoever may read its directory), and prints `[updates]` with the public
+one. It refuses a place from which Git would take the key along. `release sign` takes packages from any
+system and writes `updates.json`:
+
+```sh
+INCULAR_UPDATE_KEY=incular-update.key cargo incular release sign \
+  Notes-1.2.0-x86_64.AppImage Notes-1.2.0-aarch64.app.tar.gz \
+  --feed updates.json --url-base https://example.com/downloads --notes "Faster search."
+```
+
+- `INCULAR_UPDATE_KEY` holds the key itself or the path of its file. Two with a
+  comma between them sign for a change of keys.
+- `--feed` is the feed as it is now. Its earlier releases stay, up to ten, and
+  so do this version's files for other systems.
+- `--withdraw 1.2.0` takes a release out of `--feed`, with or without new files.
+  Copies refuse a feed from before the newest one they have seen.
+- `-o` names the new feed [default: `updates.json`]. Upload the packages first.
+
+The command uploads nothing. It refuses a key that is not in `public-keys`, and
+files that are not of the version and build in `Incular.toml`, going by their names.
+
 ## Contract
 
 | Contract | Status |
 | --- | --- |
 | Ownership | Developer tool that creates, builds, runs, tests, screenshots and packages Incular apps on desktop, Android, iOS and the web from an `Incular.toml`, and copies registry components into them. |
 | API class | application; the library target exists for the tool's tests and is not a supported API. |
-| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; no framework crates. |
+| Dependencies | `clap`, `anyhow`, `serde`, `serde_json` for `cargo metadata`, `toml` for `Incular.toml`; `ureq`, `sha2`, `semver`, `similar` and `thiserror` for the registry; `image` for icons; `base64` for the keys in `[updates]`; of Incular only `incular-package`, the form of what packages and feeds hold. |
 | Support | Desktop runs and installers, Android APKs and signed app bundles, iOS simulator runs, and web sites with a local server; signing for iPhones and App Store packaging are not yet supported. |

@@ -67,6 +67,11 @@ pub use incular_screen_capture as screen_capture;
 #[doc(inline)]
 pub use incular_video as video;
 
+/// Lets an installed desktop app update itself.
+#[cfg(feature = "updater")]
+#[doc(inline)]
+pub use incular_updater as updates;
+
 /// Public scrolling policies and notifications.
 ///
 /// Retained extent indexes, scrollbar geometry, and viewport configuration

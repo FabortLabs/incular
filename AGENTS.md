@@ -104,6 +104,7 @@ plans and audits are input, not authority.
 - `incular-material-icons`: The Material icon set: the outlines and names of Flutter's `Icons`.
 - `incular-mobile`: Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.
 - `incular-navigation`: Application route stacks, routing, restoration and route composition.
+- `incular-package`: What a package says about itself, and the signed feed of updates, shared by `cargo incular` and the updater.
 - `incular-platform`: Portable native IDs, events, capabilities, commands, metrics and errors.
 - `incular-rendering`: Renderer-neutral commands, paths, canvas and retained compositor layers.
 - `incular-runtime`: Application lifecycle, scheduling, reactive dispatch, tasks and frame coordination.
@@ -115,6 +116,7 @@ plans and audits are input, not authority.
 - `incular-text`: Font selection, shaping, metrics, text layout and editing values.
 - `incular-video`: Video frames of cameras, screens and decoders, and the widget that shows them.
 - `incular-wgpu`: Owned native surfaces, GPU resources and execution of rendering commands through WGPU or native Windows D3D11.
+- `incular-updater`: Self-update of installed desktop apps, with a way back when a version fails.
 - `incular-web`: Browser entry and page services over the shared desktop host.
 - `incular-widgets`: Neutral widget composition and retained build/layout/paint/input/semantics.
 - `incular-windows`: Windows desktop entry and native services over the shared desktop host.

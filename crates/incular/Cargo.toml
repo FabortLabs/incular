@@ -110,6 +110,8 @@ camera = ["video", "permission-camera", "dep:incular-camera"]
 # Captures the screen and takes screenshots (`incular::screen_capture`), as
 # frames that `video` shows.
 screen-capture = ["video", "dep:incular-screen-capture"]
+# Lets the desktop app update itself from a signed feed (`incular::updates`).
+updater = ["dep:incular-updater"]
 # What an app on iOS and macOS may ask the user for (`incular::permissions`).
 # Apple refuses apps that contain the code for one of these without its text in
 # `Info.plist`, so each is opt-in. Other platforms need no feature.
@@ -135,6 +137,7 @@ incular-assets = { workspace = true }
 incular-biometrics = { workspace = true, optional = true }
 incular-bluetooth = { workspace = true, optional = true }
 incular-image = { workspace = true }
+incular-updater = { workspace = true, optional = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true, optional = true }
