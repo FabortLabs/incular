@@ -62,6 +62,7 @@ async fn obey(command: &str) {
 }
 
 fn main() {
+    std::panic::set_hook(Box::new(|panic| log(&panic.to_string())));
     log(&format!("{:?}", updates::start()));
     let version = updates::current_version().unwrap_or_default();
     if Path::new(TALK).join(format!("crash-{version}")).exists() {
@@ -75,10 +76,16 @@ fn main() {
     let app = Application::new(|_| SizedBox::shrink().into()).unwrap();
     app.tokio_handle().spawn(async {
         let path = Path::new(TALK).join("command");
+        let turn = fs::File::create(Path::new(TALK).join("turn")).unwrap();
         loop {
-            // A rename puts the whole command there.
-            if let Ok(command) = fs::read_to_string(&path) {
+            // A rename puts the whole command there, and one copy takes it.
+            turn.lock().unwrap();
+            let command = fs::read_to_string(&path);
+            if command.is_ok() {
                 fs::remove_file(&path).unwrap();
+            }
+            turn.unlock().unwrap();
+            if let Ok(command) = command {
                 obey(&command).await;
             }
             incular::runtime::sleep(Duration::from_millis(100)).await;
