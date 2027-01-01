@@ -6,6 +6,8 @@
 mod character_rects;
 #[path = "delayed_frame_wake.rs"]
 mod delayed_frame_wake;
+#[path = "device_losses.rs"]
+mod device_losses;
 #[path = "engine.rs"]
 mod engine;
 #[path = "environment.rs"]

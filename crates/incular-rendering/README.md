@@ -17,6 +17,8 @@ and cubic bounds plus winding queries, while `incular-wgpu` translates those
 same elements directly to Lyon for tessellation. `incular_core::Transform`
 uses Kurbo affine composition/inversion while retaining Incular's `f32`
 `Offset` and `Rect` values at the public layout boundary.
+`Path::from_svg` reads SVG path data, and `Path::dashed` and `Path::stroked`
+derive the pieces and the area of a stroke.
 
 Backends such as `incular-wgpu` consume these values and remain responsible for
 physical DPI conversion, resource allocation, and submission. The public facade

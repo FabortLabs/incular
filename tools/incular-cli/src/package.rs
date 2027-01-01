@@ -2,7 +2,7 @@
 //! its own system, with that system's tools: MSIX on Windows, a DMG on macOS,
 //! AppImage and Flatpak on Linux.
 //!
-//! Every package holds [`INFO_FILE`], by which the app knows what it was
+//! Every package holds [`PackageInfo`], by which the app knows what it was
 //! installed from and where its updates are.
 
 pub mod config;
@@ -13,6 +13,7 @@ pub mod program;
 pub mod windows;
 
 use crate::{
+    assets,
     cli::PackageArgs,
     config::AppConfig,
     desktop, process,
@@ -21,15 +22,12 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use icons::Icon;
-use serde::Serialize;
+use incular_assets::{AppFiles, AssetManifestFormat};
+use incular_package::{PackageFormat, PackageInfo};
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
 };
-
-/// The file in every package that tells the running app about it. It is beside
-/// the executable, and in `Contents/Resources` on macOS.
-pub const INFO_FILE: &str = "incular-package.json";
 
 /// What to make.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,14 +71,14 @@ impl Format {
         }
     }
 
-    /// What [`INFO_FILE`] calls it. A DMG only carries the app, which has no
+    /// What [`PackageInfo::FILE_NAME`] calls it. A DMG only carries the app, which has no
     /// more to do with it once it is copied out.
-    const fn installed_as(self) -> &'static str {
+    const fn installed_as(self) -> PackageFormat {
         match self {
-            Self::Msix => "msix",
-            Self::Dmg => "app",
-            Self::AppImage => "appimage",
-            Self::Flatpak => "flatpak",
+            Self::Msix => PackageFormat::Msix,
+            Self::Dmg => PackageFormat::App,
+            Self::AppImage => PackageFormat::AppImage,
+            Self::Flatpak => PackageFormat::Flatpak,
         }
     }
 }
@@ -101,34 +99,23 @@ impl FromStr for Format {
             "ios" | "ipa" => "`cargo incular build ios --device --release` makes the app; sign it \
                  with your provisioning profile in Xcode, which uploads it to the App Store"
                 .into(),
-            "web" => "a web app needs no installer: put the page and its wasm on a web host, and \
-                 people get the newest version whenever they load it"
+            "web" => "a web app needs no installer: put what `cargo incular build web --dist` \
+                 makes on a web host, and people get the newest version whenever they load it"
                 .into(),
             _ => "the formats are msix, dmg, appimage and flatpak".into(),
         })
     }
 }
 
-/// [`INFO_FILE`]'s contents.
-#[derive(Debug, Serialize)]
-struct Info<'a> {
-    id: &'a str,
-    version: &'a str,
-    build: u32,
-    format: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    updates: Option<&'a Updates>,
-}
-
-/// [`INFO_FILE`] for an app in `format`.
+/// [`PackageInfo::FILE_NAME`]'s contents for an app in `format`.
 #[must_use]
 pub fn info_json(config: &AppConfig, format: Format) -> String {
-    let info = Info {
-        id: &config.id,
-        version: &config.version,
+    let info = PackageInfo {
+        id: config.id.clone(),
+        version: config.version.clone(),
         build: config.build,
         format: format.installed_as(),
-        updates: config.updates.as_ref(),
+        updates: config.updates.as_ref().map(Updates::source),
     };
     serde_json::to_string_pretty(&info).expect("strings and numbers are JSON") + "\n"
 }
@@ -142,6 +129,7 @@ struct Packager<'a> {
     executable: PathBuf,
     /// The processor it is for, as Rust names it.
     arch: &'static str,
+    files: AppFiles,
     icon: Icon,
     /// Where the packages go. Each format works in a directory below it.
     dir: PathBuf,
@@ -172,6 +160,16 @@ impl Packager<'_> {
             }
             _ => Ok(path),
         }
+    }
+}
+
+/// What tells one release from another in a file name: `1.2.0`, or
+/// `1.2.0-build6` once `app.build` is raised.
+#[must_use]
+pub fn release_label(config: &AppConfig) -> String {
+    match config.build {
+        1 => config.version.clone(),
+        build => format!("{}-build{build}", config.version),
     }
 }
 
@@ -221,9 +219,10 @@ pub fn output_name(config: &AppConfig, arch: &str) -> String {
     let words = config
         .name
         .split(|character: char| !character.is_alphanumeric());
+    let release = release_label(config);
     let words: Vec<_> = words
         .filter(|word| !word.is_empty())
-        .chain([config.version.as_str(), arch])
+        .chain([release.as_str(), arch])
         .collect();
     words.join("-")
 }
@@ -259,6 +258,7 @@ pub fn run(args: &PackageArgs) -> Result<()> {
     let project = Project::find(&args.which.selection())?;
     let config = &project.config;
     // Before the build, which takes longer than finding a mistake here.
+    let files = assets::collect(&project)?;
     let icon = Icon::load(config, &project.dir)?;
     let profile = if args.dist {
         Profile::Dist
@@ -281,6 +281,7 @@ pub fn run(args: &PackageArgs) -> Result<()> {
         dir: project.generated_dir("package"),
         project: &project,
         config,
+        files,
         icon,
     };
     for format in formats {
@@ -297,9 +298,12 @@ pub fn run(args: &PackageArgs) -> Result<()> {
     Ok(())
 }
 
-/// Copies the executable, and [`INFO_FILE`] beside it.
+/// Copies the executable, and the app's files and [`PackageInfo::FILE_NAME`]
+/// beside it.
 fn install_executable(packager: &Packager<'_>, format: Format, path: &Path) -> Result<()> {
     process::copy_if_changed(&packager.executable, path)?;
+    let directory = path.parent().context("the app has no directory")?;
+    assets::package(&packager.files, directory, &[AssetManifestFormat::Binary])?;
     let info = info_json(packager.config, format);
-    process::write_if_changed(&path.with_file_name(INFO_FILE), info)
+    process::write_if_changed(&path.with_file_name(PackageInfo::FILE_NAME), info)
 }

@@ -106,6 +106,11 @@ impl FileHandle {
         self.with_shared_guard(Arc::new(guard))
     }
 
+    /// Whether the file may go away with the last clone of this.
+    pub(crate) fn is_temporary(&self) -> bool {
+        self.guard.is_some()
+    }
+
     pub(super) fn with_shared_guard(mut self, guard: Guard) -> Self {
         self.guard = Some(guard);
         self

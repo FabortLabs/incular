@@ -291,6 +291,18 @@ fn wrong_permissions_and_links_name_the_key() {
         ("[links]\nschemes = [\"1a\"]", "links.schemes"),
         ("[links]\nschemes = [\"https\"]", "links.domains"),
         ("[links]\nschemes = [\"a\", \"a\"]", "listed twice"),
+        (
+            "[[shortcuts]]\ntitle = \"New\"\nlink = \"notes://new\"",
+            "links.schemes",
+        ),
+        (
+            "[links]\nschemes = [\"notes\"]\n[[shortcuts]]\ntitle = \" \"\nlink = \"notes://new\"",
+            "shortcuts.title",
+        ),
+        (
+            "[links]\nschemes = [\"notes\"]\n[[shortcuts]]\ntitle = \"New\"\nlink = \"notes://a b\"",
+            "%20",
+        ),
         ("[links]\ndomains = [\"https://a.com\"]", "links.domains"),
         ("[links]\ndomains = [\"a.com/path\"]", "links.domains"),
         ("[links]\ndomains = [\"a.*.com\"]", "links.domains"),

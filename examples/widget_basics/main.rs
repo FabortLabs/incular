@@ -37,7 +37,7 @@ fn main() {
 
 /// The accent of the page for the buttons that come from the controls.
 #[cfg(feature = "controls")]
-fn controls(cx: &BuildContext) -> incular::controls::ControlTheme {
+fn controls(cx: &AppContext) -> incular::controls::ControlTheme {
     use incular::controls::ControlTheme;
     let look = Plain::new(cx);
     let mut theme = match plain::brightness(cx) {
