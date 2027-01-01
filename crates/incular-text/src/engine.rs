@@ -156,6 +156,18 @@ impl TextLine {
         spans
     }
 
+    /// [`Self::selection_spans`] into a buffer, visiting only the clusters
+    /// that `order`, the one this line's clusters are in, leaves in question.
+    pub(crate) fn selection_spans_into(
+        &self,
+        order: ClusterOrder,
+        range: Range<usize>,
+        spans: &mut Vec<(f32, f32)>,
+    ) {
+        let clusters = order.overlapping(&self.clusters, range.start, range.end);
+        self.collect_selection_spans(clusters, range, spans);
+    }
+
     fn collect_selection_spans(
         &self,
         clusters: &[TextClusterSpan],
@@ -3587,8 +3599,8 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
 // A highlighted line can have thousands of background ranges. Check
 // the order of both edges once so each range only visits the clusters
 // that can contribute to it. Never reorder clusters for selection.
-#[derive(Clone, Copy)]
-enum ClusterOrder {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ClusterOrder {
     Forward,
     Reverse,
     Visual,
@@ -3596,7 +3608,7 @@ enum ClusterOrder {
 }
 
 impl ClusterOrder {
-    fn of(clusters: &[TextClusterSpan]) -> Self {
+    pub(crate) fn of(clusters: &[TextClusterSpan]) -> Self {
         let before =
             |a: &TextClusterSpan, b: &TextClusterSpan| a.start <= b.start && a.end() <= b.end();
         if clusters.len() < 32 {

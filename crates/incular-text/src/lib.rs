@@ -71,4 +71,4 @@ pub use engine::{
     set_missing_characters_listener, set_system_fonts_enabled, take_missing_characters,
 };
 mod geometry;
-pub use geometry::{TextGeometry, TextLineRef, TextLines};
+pub use geometry::{LineSelectionReader, TextGeometry, TextLineRef, TextLines};
