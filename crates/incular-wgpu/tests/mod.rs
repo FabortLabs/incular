@@ -198,3 +198,5 @@ mod unsupported_effects;
 mod variable_glyphs;
 #[path = "webgl_shaders.rs"]
 mod webgl_shaders;
+#[path = "gradient_path_cost.rs"]
+mod gradient_path_cost;

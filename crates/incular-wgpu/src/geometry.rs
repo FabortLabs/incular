@@ -660,6 +660,8 @@ fn winding_number(point: Point, contours: &[Vec<Point>]) -> i32 {
     let mut winding = 0;
     for contour in contours {
         let count = contour.len();
+        #[cfg(test)]
+        contour_winding_cost::EDGE_TESTS.set(contour_winding_cost::EDGE_TESTS.get() + count);
         for index in 0..count {
             let (a, b) = (contour[index], contour[(index + 1) % count]);
             let side = (b - a).cross(point - a);
@@ -686,3 +688,7 @@ fn contour_miters(contour: &[Point], sign: f64) -> Vec<[f32; 2]> {
         .map(|index| fringe_miter(normal((index + count - 1) % count), normal(index)))
         .collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/contour_winding_cost.rs"]
+mod contour_winding_cost;
