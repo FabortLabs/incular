@@ -79,6 +79,8 @@ impl WgpuRenderer {
         push("Retained image mipmaps", mip_bytes, mip_count);
         #[cfg(not(incular_d3d11))]
         push("Compute tile masks", self.tiles.bytes, self.tiles.count());
+        let (image_count, image_bytes) = self.retained_layer_image_usage();
+        push("Retained layer images", image_bytes, image_count);
         push(
             "Retained layer groups",
             self.offscreen_cache
@@ -230,7 +232,9 @@ impl WgpuRenderer {
         self.idle_trim_at = None;
         let released =
             self.batch_scratch.as_mut().map_or(0, |s| s.trim_idle()) + self.uploads.trim_idle();
-        self.trim_window_scratch() + self.trim_gpu_instances() + released
+        self.trim_window_scratch()
+            .saturating_add(self.trim_gpu_instances())
+            .saturating_add(released)
     }
 
     /// Also used by active-frame budget settlement. Keep GPU streams out
@@ -238,6 +242,14 @@ impl WgpuRenderer {
     /// and shrinking it as the visible working set changes.
     fn trim_window_scratch(&mut self) -> usize {
         self.image_tables.clear();
+        let (_, before_images) = self.retained_layer_image_usage();
+        self.retained_layer_images
+            .retain(|_, image| image.is_live());
+        self.uniform_layer_images
+            .retain(|_, image| image.strong_count() != 0);
+        let (_, after_images) = self.retained_layer_image_usage();
+        let released_images =
+            usize::try_from(before_images.saturating_sub(after_images)).unwrap_or(usize::MAX);
         self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
         self.picture_batches.trim(last_frame);
@@ -313,7 +325,7 @@ impl WgpuRenderer {
             self.retained_view_bytes(),
             std::sync::atomic::Ordering::Relaxed,
         );
-        released
+        released.saturating_add(released_images)
     }
 }
 
@@ -337,6 +349,37 @@ impl SharedGpuContext {
             .prediction
             .pause
             .store(60, std::sync::atomic::Ordering::Relaxed);
+        self.trim_caches(renderers, true)
+    }
+
+    /// Drops the regenerable caches of windows that cannot be seen, and those
+    /// of the device when `renderers` are all it has: the same resources as
+    /// [`Self::trim_memory_pressure`], but the system is not short of memory,
+    /// so cache budgets and preparation of coming frames stay as they are.
+    /// Pass each hidden renderer, with compositor access excluded for the
+    /// call. Surfaces stay configured, so the window system keeps the last
+    /// picture until the next frame rebuilds what it draws.
+    ///
+    /// Returns whether the device caches were also trimmed: not while a
+    /// window outside `renderers` can still draw from them.
+    pub fn trim_hidden<'a>(
+        &self,
+        renderers: impl IntoIterator<Item = &'a mut WgpuRenderer>,
+    ) -> bool {
+        let trimmed = self.trim_caches(renderers, false);
+        // A hidden window submits nothing, and WGPU lets go of what finished
+        // frames used only on a submission or a poll: without this one, most
+        // image textures would stay until the window is seen again.
+        #[cfg(not(incular_d3d11))]
+        let _ = self.inner.device.poll(wgpu::PollType::Poll);
+        trimmed
+    }
+
+    fn trim_caches<'a>(
+        &self,
+        renderers: impl IntoIterator<Item = &'a mut WgpuRenderer>,
+        pressure: bool,
+    ) -> bool {
         let mut trimmed = 0;
         for renderer in renderers {
             if Arc::ptr_eq(&renderer.renderer_ticket, &self.inner.renderer_tickets)
@@ -354,7 +397,9 @@ impl SharedGpuContext {
             return false;
         }
         resources.trim_for_pressure();
-        resources.pressure_budget();
+        if pressure {
+            resources.pressure_budget();
+        }
         true
     }
 }
@@ -368,6 +413,7 @@ impl WgpuRenderer {
         self.picture_batches = Default::default();
         self.glyph_prefetch = Default::default();
         self.retained_layer_images = Default::default();
+        self.uniform_layer_images = Default::default();
         self.counters.image_texture_evictions += self.image_cache.len() as u64;
         self.counters.gradient_resource_evictions += self.gradient_cache.len() as u64;
         self.graph = Default::default();
@@ -440,11 +486,7 @@ impl WgpuRenderer {
     }
 
     fn retained_view_bytes(&self) -> u64 {
-        let layers = self
-            .retained_layer_images
-            .values()
-            .map(|entry| entry.raster.target.bytes() as u64)
-            .sum::<u64>();
+        let (_, layers) = self.retained_layer_image_usage();
         #[cfg(not(incular_d3d11))]
         let layers = layers + self.tiles.bytes;
         let backdrop = self
@@ -560,6 +602,7 @@ impl WgpuRenderer {
         }
         if bytes > limit {
             self.retained_layer_images.clear();
+            self.uniform_layer_images.clear();
             bytes = self.retained_view_bytes();
         }
         if bytes > limit {

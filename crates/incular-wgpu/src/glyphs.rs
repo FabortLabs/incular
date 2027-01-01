@@ -168,6 +168,35 @@ impl<V> GlyphInstanceMap<V> {
             !remove
         });
     }
+
+    /// Both maps are walked once in their existing iteration order. Write
+    /// retired keys directly into the existing drain and track only their
+    /// victim ranks for a subsequent stable, page-major permutation.
+    fn retire_ranked(
+        &mut self,
+        victim_rank: impl Fn(&V) -> Option<usize>,
+        retired: &mut Vec<GlyphInstanceKey>,
+        ranks: &mut Vec<usize>,
+    ) {
+        self.default_instances.retain(|&key, value| {
+            if let Some(rank) = victim_rank(value) {
+                retired.push(key.into());
+                ranks.push(rank);
+                false
+            } else {
+                true
+            }
+        });
+        self.varied_instances.retain(|key, value| {
+            if let Some(rank) = victim_rank(value) {
+                retired.push(key.clone());
+                ranks.push(rank);
+                false
+            } else {
+                true
+            }
+        });
+    }
 }
 
 /// Physical-pixel class used to select and explain raster behavior.  These
@@ -477,6 +506,8 @@ pub struct GlyphAtlas {
     /// identities; kept as an explicit buffer (rather than returned from
     /// allocation) so the allocation signature stays total.
     retired_keys: Vec<GlyphInstanceKey>,
+    #[cfg(test)]
+    trim_probe: TrimProbe,
 }
 impl Default for GlyphAtlas {
     fn default() -> Self {
@@ -518,6 +549,8 @@ impl GlyphAtlas {
             tick: 0,
             eviction_revision: 0,
             retired_keys: Vec::new(),
+            #[cfg(test)]
+            trim_probe: TrimProbe::default(),
         }
     }
 
@@ -870,18 +903,23 @@ impl GlyphAtlas {
     }
 
     /// Whether a prefetched glyph could be placed without evicting: a live
-    /// page slot is free under the budget, or the newest normal page still
-    /// has rows left.
+    /// page slot is free under the budget, or any normal page can fit the
+    /// smallest non-empty padded mask. The allocator still verifies the
+    /// real dimensions after rasterization.
     fn prefetch_room(&self) -> bool {
+        const MIN: u16 = 1 + 2 * ATLAS_PADDING;
         self.live_page_count() < self.max_pages()
-            || self
-                .pages
-                .iter()
-                .rposition(|page| page.resident && page.class == GlyphAtlasClass::Normal)
-                .is_some_and(|index| {
-                    let page = &self.pages[index];
-                    page.side == 0 || page.next_y.saturating_add(page.row_height) < page.side
-                })
+            || self.pages.iter().rev().any(|page| {
+                page.resident
+                    && page.class == GlyphAtlasClass::Normal
+                    && (page.side == 0
+                        || (page.next_x + MIN <= page.side && page.next_y + MIN <= page.side)
+                        || page
+                            .next_y
+                            .saturating_add(page.row_height)
+                            .saturating_add(MIN)
+                            <= page.side)
+            })
     }
 
     /// [`Self::lookup_or_rasterize_at`] with the raster request already
@@ -1180,9 +1218,10 @@ impl GlyphAtlas {
         Some(entry)
     }
 
-    /// Fits into the most recent normal page with space, exactly as before
-    /// budgeting existed. Appending to a live page never disturbs placed
-    /// content, so protection applies to eviction only, never to placement.
+    /// Prefer the same newest normal page as before. Only when it cannot
+    /// fit, probe earlier resident normal pages in reverse index order.
+    /// Appending to a live page never disturbs placed content, so protection
+    /// applies to eviction only, never to placement. No scratch or repacking.
     fn place_normal(
         &mut self,
         width: u16,
@@ -1192,33 +1231,56 @@ impl GlyphAtlas {
         bearing_x: i16,
         bearing_y: i16,
     ) -> Option<AtlasEntry> {
-        let page_index = self
+        let newest = self
             .pages
             .iter()
             .rposition(|page| page.resident && page.class == GlyphAtlasClass::Normal)?;
-        if self.pages[page_index].side == 0 {
-            self.pages[page_index].side = self.normal_side(page_index, stored_width, stored_height);
-        }
-        let page = &mut self.pages[page_index];
-        // Do not discard space from the current shelf on a failed placement.
-        if stored_width > page.side {
+        let mut place = |index| {
+            self.place_normal_on(
+                index,
+                [width, height],
+                [stored_width, stored_height],
+                [bearing_x, bearing_y],
+            )
+        };
+        place(newest).or_else(|| (0..newest).rev().find_map(place))
+    }
+
+    fn place_normal_on(
+        &mut self,
+        index: usize,
+        [width, height]: [u16; 2],
+        [stored_width, stored_height]: [u16; 2],
+        [bearing_x, bearing_y]: [i16; 2],
+    ) -> Option<AtlasEntry> {
+        let slot = u16::try_from(index).ok()?;
+        let page = &self.pages[index];
+        if !page.resident || page.class != GlyphAtlasClass::Normal {
             return None;
         }
-        let (x, y, row_height) = if page.next_x + stored_width > page.side {
+        let side = if page.side == 0 {
+            self.normal_side(index, stored_width, stored_height)
+        } else {
+            page.side
+        };
+        if stored_width > side {
+            return None;
+        }
+        // Do not discard space or change the sentinel on a failed probe.
+        let (x, y, row_height) = if page.next_x + stored_width > side {
             (0, page.next_y.saturating_add(page.row_height), 0)
         } else {
             (page.next_x, page.next_y, page.row_height)
         };
-        if y + stored_height > page.side {
+        if y + stored_height > side {
             return None;
         }
-        page.next_x = x;
-        page.next_y = y;
-        page.row_height = row_height;
+        let page = &mut self.pages[index];
+        page.side = side;
         let entry = AtlasEntry {
-            page: page_index.try_into().ok()?,
-            x: page.next_x + ATLAS_PADDING,
-            y: page.next_y + ATLAS_PADDING,
+            page: slot,
+            x: x + ATLAS_PADDING,
+            y: y + ATLAS_PADDING,
             width,
             height,
             atlas_class: GlyphAtlasClass::Normal,
@@ -1226,8 +1288,9 @@ impl GlyphAtlas {
             bearing_y,
             generation: page.generation,
         };
-        page.next_x += stored_width;
-        page.row_height = page.row_height.max(stored_height);
+        page.next_x = x + stored_width;
+        page.next_y = y;
+        page.row_height = row_height.max(stored_height);
         page.content_area += u32::from(width) * u32::from(height);
         page.allocated_area += u32::from(stored_width) * u32::from(stored_height);
         Some(entry)
@@ -1320,31 +1383,119 @@ impl GlyphAtlas {
     }
 
     /// Retire least-recently-used unprotected pages. Retired slots go
-    /// vacant in place; fully protected excess stays pending.
+    /// vacant in place; fully protected excess stays pending. Do no work
+    /// at the steady budget, and keep the allocation-free single-victim
+    /// path. A multi-victim trim sorts the eligible slots once, then sweeps
+    /// both glyph maps once instead of once per selected page.
     fn trim_pages(&mut self, limit: usize, protected: &std::collections::HashSet<u16>) {
         self.over_budget = false;
-        while self.live_page_count() > limit {
-            let victim = self
-                .pages
-                .iter()
-                .enumerate()
-                .filter(|(index, page)| {
-                    page.resident
-                        && match u16::try_from(*index) {
-                            // Slots beyond u16 can never be named by a
-                            // placement, so they are always eligible.
-                            Err(_) => true,
-                            Ok(slot) => !protected.contains(&slot),
-                        }
-                })
-                .min_by(|a, b| a.1.last_use.cmp(&b.1.last_use).then_with(|| a.0.cmp(&b.0)))
-                .map(|(index, _)| index);
-            let Some(victim) = victim else {
-                self.over_budget = true;
-                break;
-            };
-            self.retire_page(victim);
+        let live = self.live_page_count();
+        let excess = live.saturating_sub(limit);
+        if excess == 0 {
+            return;
         }
+        if excess == 1 {
+            if let Some(victim) = self.eligible_victims(protected).min().map(|(_, i)| i) {
+                self.retire_page(victim);
+            } else {
+                self.over_budget = true;
+            }
+            return;
+        }
+        let mut victims: Vec<_> = self.eligible_victims(protected).collect();
+        victims.sort_unstable();
+        victims.truncate(excess);
+        self.over_budget = victims.len() < excess;
+        match victims.as_slice() {
+            [] => return,
+            &[(_, victim)] => {
+                self.retire_page(victim);
+                return;
+            }
+            _ => {}
+        }
+        // Page slots are already an index-stable table. A transient dense
+        // rank lookup avoids an extra hash/probe for each glyph. Append the
+        // retired identities directly to the existing drain; only a word
+        // per retired key is needed to restore the old page-major order.
+        let mut rank = vec![usize::MAX; self.pages.len()];
+        for (i, &(_, slot)) in victims.iter().enumerate() {
+            rank[slot] = i;
+        }
+        let start = self.retired_keys.len();
+        // Pressure often retires every page (or all but a protected one).
+        // Reserve at most one word per live key then, rather than growing
+        // past the table's entry count. Partial trims grow on demand.
+        let mut ranks = if victims.len() >= live.saturating_sub(1) {
+            Vec::with_capacity(self.entries.len())
+        } else {
+            Vec::new()
+        };
+        #[cfg(test)]
+        self.record_trim_sweep();
+        self.entries.retire_ranked(
+            |entry| {
+                rank.get(usize::from(entry.page))
+                    .copied()
+                    .filter(|&i| i != usize::MAX)
+            },
+            &mut self.retired_keys,
+            &mut ranks,
+        );
+        // Stable counting permutation, default then varied iteration order
+        // within each LRU victim. No duplicate key buffer or comparison sort.
+        let mut offsets = vec![0; victims.len()];
+        for &i in &ranks {
+            offsets[i] += 1;
+        }
+        let mut next = 0;
+        for count in &mut offsets {
+            let end = next + *count;
+            *count = next;
+            next = end;
+        }
+        for i in &mut ranks {
+            let dest = offsets[*i];
+            offsets[*i] += 1;
+            *i = dest;
+        }
+        let keys = &mut self.retired_keys[start..];
+        for i in 0..ranks.len() {
+            while ranks[i] != i {
+                let dest = ranks[i];
+                keys.swap(i, dest);
+                ranks.swap(i, dest);
+            }
+        }
+        #[cfg(test)]
+        {
+            self.trim_probe.scratch_bytes = self.trim_probe.scratch_bytes.max(
+                victims.capacity() * std::mem::size_of::<(u64, usize)>()
+                    + rank.capacity() * std::mem::size_of::<usize>()
+                    + ranks.capacity() * std::mem::size_of::<usize>()
+                    + offsets.capacity() * std::mem::size_of::<usize>(),
+            );
+        }
+        for (_, slot) in victims {
+            self.record_page_eviction();
+            self.vacate_page(slot);
+        }
+    }
+
+    fn eligible_victims<'a>(
+        &'a self,
+        protected: &'a std::collections::HashSet<u16>,
+    ) -> impl Iterator<Item = (u64, usize)> + 'a {
+        self.pages
+            .iter()
+            .enumerate()
+            .filter(|(index, page)| {
+                page.resident
+                    && u16::try_from(*index)
+                        .ok()
+                        .is_none_or(|slot| !protected.contains(&slot))
+            })
+            .map(|(index, page)| (page.last_use, index))
     }
 
     /// Drops one slot's placements for the retired-keys drain, reporting
@@ -1352,10 +1503,16 @@ impl GlyphAtlas {
     /// maintenance. Shared by in-place eviction reuse and vacancy
     /// retirement; the caller sets the slot's resulting state.
     fn drop_page_placements(&mut self, index: usize) {
+        #[cfg(test)]
+        self.record_trim_sweep();
         self.entries.retire_where(
             |entry| usize::from(entry.page) == index,
             &mut self.retired_keys,
         );
+        self.record_page_eviction();
+    }
+
+    fn record_page_eviction(&mut self) {
         self.eviction_revision = self
             .eviction_revision
             .checked_add(1)
@@ -1371,6 +1528,10 @@ impl GlyphAtlas {
     /// renderer bindings re-resolve or reclaim through host maintenance.
     fn retire_page(&mut self, index: usize) {
         self.drop_page_placements(index);
+        self.vacate_page(index);
+    }
+
+    fn vacate_page(&mut self, index: usize) {
         if let Some(page) = self.pages.get_mut(index) {
             page.generation = page
                 .generation
@@ -1426,21 +1587,7 @@ impl GlyphAtlas {
     /// Returns `None` — a counted pressure skip, never a loop — when every
     /// page is protected or the budget admits no pages at all.
     fn evict_victim(&mut self, protected: &std::collections::HashSet<u16>) -> Option<usize> {
-        let victim = self
-            .pages
-            .iter()
-            .enumerate()
-            .filter(|(index, page)| {
-                page.resident
-                    && match u16::try_from(*index) {
-                        // Slots beyond u16 can never be named by a placement, so
-                        // they are always eligible.
-                        Err(_) => true,
-                        Ok(slot) => !protected.contains(&slot),
-                    }
-            })
-            .min_by(|a, b| a.1.last_use.cmp(&b.1.last_use).then_with(|| a.0.cmp(&b.0)))
-            .map(|(index, _)| index)?;
+        let victim = self.eligible_victims(protected).min()?.1;
         self.drop_page_placements(victim);
         if let Some(page) = self.pages.get_mut(victim) {
             page.generation = page
@@ -1580,3 +1727,27 @@ impl<T> RendererGlyphPages<T> {
 #[cfg(test)]
 #[path = "../tests/unit/compact_page.rs"]
 mod tests;
+
+#[cfg(test)]
+#[derive(Default, Debug, Clone, Copy)]
+struct TrimProbe {
+    sweeps: u64,
+    live_visits: u64,
+    capacity_sum: u64,
+    scratch_bytes: usize,
+}
+
+#[cfg(test)]
+impl GlyphAtlas {
+    fn record_trim_sweep(&mut self) {
+        self.trim_probe.sweeps += 1;
+        self.trim_probe.live_visits += self.entries.len() as u64;
+        self.trim_probe.capacity_sum += (self.entries.default_instances.capacity()
+            + self.entries.varied_instances.capacity())
+            as u64;
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/glyph_atlas_cost.rs"]
+mod atlas_cost_tests;

@@ -22,7 +22,7 @@ use crate::tasks::{
     TaskScope, UiDispatcher,
 };
 use crate::text_shortcuts::{TextIntent, TextShortcutPlatform};
-use crate::undo::{UndoHistoryController, UndoHistoryState};
+use crate::undo::{UndoGroups, UndoHistoryController, UndoHistoryState};
 use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
 use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfiguration};
@@ -440,6 +440,8 @@ pub struct Runtime {
     directional_focus_history: Option<DirectionalFocusHistory>,
     primary_focus_changes: incular_core::reactivity::DependencySource,
     parked_focus: Option<ParkedFocus>,
+    /// The open modals, each with what had the focus when it took it.
+    modal_focus_returns: Vec<(ElementId, ElementId)>,
     // Explicit view-entry focus is distinct from OS chrome activation and
     // application suspend/resume, which have separate retention contracts.
     view_parked_focus: Option<ParkedFocus>,
@@ -502,7 +504,7 @@ pub struct Runtime {
     /// [`Self::key_press_handled`].
     key_press_handled: bool,
     pub(crate) text_histories: FastHashMap<ElementId, UndoHistoryController>,
-    text_history_time: Option<Instant>,
+    undo_groups: Rc<UndoGroups>,
     text_history_epoch: Option<(u64, u64)>,
     pub(crate) text_input_commands: VecDeque<TextInputCommand>,
     mounted_system_context_menu: Option<Box<text_gestures::MountedSystemContextMenu>>,
@@ -886,6 +888,7 @@ impl Runtime {
             directional_focus_history: None,
             primary_focus_changes: incular_core::reactivity::DependencySource::default(),
             parked_focus: None,
+            modal_focus_returns: Vec::new(),
             view_parked_focus: None,
             pending_view_entry: None,
             keyboard_traversal_left_view: false,
@@ -932,7 +935,7 @@ impl Runtime {
             browser_text_input: cfg!(target_arch = "wasm32"),
             key_press_handled: false,
             text_histories: FastHashMap::default(),
-            text_history_time: None,
+            undo_groups: Rc::default(),
             text_history_epoch: None,
             text_input_commands: VecDeque::new(),
             mounted_system_context_menu: None,
@@ -1069,6 +1072,8 @@ impl Runtime {
                 | WindowLifecycle::Closed
         ) {
             self.retire_focused_password_echo();
+            // Keys let go of in another window are not reported here.
+            self.keyboard_modifiers = incular_core::Modifiers::empty();
         }
         if matches!(
             lifecycle,
@@ -1797,12 +1802,21 @@ impl Runtime {
         work: tasks::UiWork,
     ) {
         let mut failures = Vec::new();
+        let mut panic_message = None;
         match work {
             tasks::UiWork::Dispatch { callback, .. } => {
                 if scheduler.borrow().accepting()
-                    && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(self)))
-                        .is_err()
+                    && let Err(payload) =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(self)))
                 {
+                    panic_message = Some(
+                        payload
+                            .downcast_ref::<String>()
+                            .map(String::as_str)
+                            .or_else(|| payload.downcast_ref::<&str>().copied())
+                            .unwrap_or("non-string runtime dispatch panic")
+                            .to_owned(),
+                    );
                     failures.push(TaskFailure::Panicked);
                 }
             }
@@ -1835,7 +1849,18 @@ impl Runtime {
             }
         }
         for failure in failures {
-            if self.error_observers.is_empty() {
+            let reported = incular_core::ApplicationErrorHook::dispatch(
+                &incular_core::FlutterErrorDetails::new(
+                    panic_message
+                        .take()
+                        .unwrap_or_else(|| format!("{failure:?}")),
+                )
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while delivering asynchronous runtime work",
+                )),
+            );
+            if !reported && self.error_observers.is_empty() {
                 // Flutter's default FlutterError.onError (presentError) reports
                 // the error instead of dropping it; registered observers replace
                 // that default.
@@ -2274,8 +2299,15 @@ impl Runtime {
     }
 
     fn report_editor_clipboard_error(&self, report: EditorClipboardError) {
-        if self.editor_clipboard_error_observers.is_empty() {
-            tracing::error!(operation = ?report.operation, error = %report.error, "{}", report.operation.context());
+        let reported = incular_core::ApplicationErrorHook::dispatch(
+            &incular_core::FlutterErrorDetails::new(report.error.to_string())
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while accessing the editor clipboard",
+                )),
+        );
+        if !reported && self.editor_clipboard_error_observers.is_empty() {
+            framework_fallback_error!(operation = ?report.operation, error = %report.error, "{}", report.operation.context());
         }
         for observer in &self.editor_clipboard_error_observers {
             observer(&report);
@@ -3233,6 +3265,13 @@ impl Runtime {
         if !self.tree.element_exists(id) {
             return Err(TreeError::MissingElement(id));
         }
+        #[cfg(debug_assertions)]
+        if self.builders.contains_key(&id) {
+            self.reactive
+                .borrow_mut()
+                .build_warnings
+                .forget_registered(id);
+        }
         self.builders.insert(id, Box::new(builder));
         Ok(())
     }
@@ -3243,6 +3282,8 @@ impl Runtime {
     ) {
         let initial_dependencies = std::mem::take(&mut *initial_dependencies.borrow_mut());
         let queue = self.reactive.clone();
+        #[cfg(debug_assertions)]
+        queue.borrow_mut().build_warnings.bind_root(id);
         let root = queue.borrow().root;
         let queue_weak = Rc::downgrade(&queue);
         let signals = initial_dependencies.signals;
@@ -3260,6 +3301,9 @@ impl Runtime {
         }
         // A memo only the first build held ends here. It hands what it read
         // to the root, as it would at the end of a later build.
+        #[cfg(debug_assertions)]
+        let _build_scope = BuildScopeGuard::enter_cleanup(self.builder_scope(id));
+        #[cfg(not(debug_assertions))]
         let _build_scope = BuildScopeGuard::enter(self.builder_scope(id));
         drop(signals);
     }
@@ -3369,9 +3413,9 @@ impl Runtime {
         if !self.flutter_lifecycle_allows_frames() {
             return None;
         }
-        self.text_histories
-            .values()
-            .filter_map(UndoHistoryController::next_deadline)
+        self.undo_groups
+            .next_deadline()
+            .into_iter()
             .chain(self.touch_resampling.deadline)
             .chain(self.cursor_blink_deadline)
             .chain(self.scrollbar_fade_deadline)
@@ -3615,7 +3659,7 @@ impl Runtime {
                     delta: event.scroll_delta,
                 };
                 self.tree.set_diagnostic_input_trigger(None, &diagnostic);
-                self.advance_text_history_clock(event.time);
+                self.undo_groups.advance_to(event.time);
                 self.frame_requested |= self.tree.scroll_signal_with_keyboard(
                     event,
                     &self.hardware_keyboard,
@@ -3628,7 +3672,7 @@ impl Runtime {
             }
             ConvertedPointerKind::PanZoom { event, pan_delta } => {
                 let traced_at = Instant::now();
-                self.advance_text_history_clock(event.time);
+                self.undo_groups.advance_to(event.time);
                 let window = self.gesture_window();
                 let target =
                     self.tree
@@ -3640,7 +3684,7 @@ impl Runtime {
             }
             ConvertedPointerKind::Scale { event, scale } => {
                 let started = Instant::now();
-                self.advance_text_history_clock(event.time);
+                self.undo_groups.advance_to(event.time);
                 self.frame_requested |= self.tree.scale_signal_at(event, scale);
                 self.pending_event_processing_us = self
                     .pending_event_processing_us
@@ -3740,7 +3784,7 @@ impl Runtime {
 
     pub(crate) fn handle_input_timed(&mut self, event: InputEvent) -> Option<EventTarget> {
         let started = incular_core::time::Instant::now();
-        self.advance_text_history_clock(self.input_now());
+        self.undo_groups.advance_to(self.input_now());
         let target = self.handle_input_inner(event);
         self.dispatch_semantics_debugger_actions();
         self.settle_drag_keyboard_dismissal();
@@ -4038,6 +4082,7 @@ impl Runtime {
         metadata_rich: bool,
         measured_delta: bool,
     ) -> Option<EventTarget> {
+        let raw_event = raw_event.with_modifiers(raw_event.modifiers | self.keyboard_modifiers);
         self.cancel_stale_navigation_presses();
         if self.navigation_suppresses(raw_event) {
             return None;
@@ -5064,6 +5109,15 @@ impl Runtime {
             }
             return;
         }
+        if let Some((modal, opener)) = next.zip(self.focused)
+            && self.tree.modal_scope_at(modal).is_some()
+            && self
+                .modal_focus_returns
+                .iter()
+                .all(|&(known, _)| known != modal)
+        {
+            self.modal_focus_returns.push((modal, opener));
+        }
         let in_next_focus_chain = |owner| {
             next.is_some_and(|leaf| {
                 self.tree
@@ -5403,6 +5457,9 @@ impl Runtime {
         {
             return;
         }
+        let focus_unmounted = self
+            .focused
+            .is_some_and(|focused| !self.tree.element_exists(focused));
         if self.primary_focus_node_replaced() {
             self.adopt_external_focus_change();
         }
@@ -5412,9 +5469,35 @@ impl Runtime {
             let fallback = self.tree.focus_fallback_after_exclusion(focused);
             self.set_focus(fallback);
         }
+        self.return_focus_from_closed_modals(focus_unmounted);
         self.tree.sync_hosted_focus_chain(self.focused);
         self.sync_focused_selection_lease();
         self.reconcile_button_tenure();
+    }
+
+    /// Gives the focus that went with a closed dialog or sheet back to what
+    /// had it before, unless the app has already put it on another control.
+    fn return_focus_from_closed_modals(&mut self, focus_unmounted: bool) {
+        let mut opener = None;
+        while let Some(&(modal, before)) = self.modal_focus_returns.last()
+            && !self.tree.element_exists(modal)
+        {
+            self.modal_focus_returns.pop();
+            opener = Some(before);
+        }
+        // Without a focused control, the fallback is a scope or nothing.
+        let vacant = self.focused.is_none_or(|focused| {
+            self.tree
+                .focus_node_at(focused)
+                .is_some_and(|node| node.scope_owner().is_some())
+        });
+        if focus_unmounted
+            && vacant
+            && let Some(opener) = opener
+            && self.tree.element_exists(opener)
+        {
+            self.set_focus_with_external_selection(Some(opener), false);
+        }
     }
 
     fn reconcile_button_tenure(&mut self) {
@@ -5447,41 +5530,30 @@ impl Runtime {
         }
     }
 
-    fn advance_text_history_clock(&mut self, now: Instant) {
-        let now = self.text_history_time.map_or(now, |last| last.max(now));
-        self.text_history_time = Some(now);
-        for history in self.text_histories.values() {
-            history.advance_to(now);
-        }
-    }
-
     fn sync_mounted_text_histories(&mut self) {
         let epoch = self.tree.text_field_history_epoch();
         if self.text_history_epoch == Some(epoch) {
             return;
         }
         self.text_history_epoch = Some(epoch);
-        let clock = self.text_history_time.unwrap_or_else(|| self.input_now());
-        let android = self.text_history_keeps_composing_edits;
-        for field in self.tree.text_field_elements() {
-            Self::mounted_text_history(&self.tree, &mut self.text_histories, field, clock, android);
+        let clock = self.undo_groups.now().unwrap_or_else(|| self.input_now());
+        let fields: Vec<_> = self.tree.text_field_elements().collect();
+        for field in fields {
+            self.mount_text_history(field, clock);
         }
     }
 
     fn ensure_text_history(&mut self, field: ElementId) -> Option<UndoHistoryController> {
-        let clock = self.text_history_time.unwrap_or_else(|| self.input_now());
-        let android = self.text_history_keeps_composing_edits;
-        Self::mounted_text_history(&self.tree, &mut self.text_histories, field, clock, android)
-            .cloned()
+        let clock = self.undo_groups.now().unwrap_or_else(|| self.input_now());
+        self.mount_text_history(field, clock).cloned()
     }
 
-    fn mounted_text_history<'histories>(
-        tree: &WidgetTree,
-        histories: &'histories mut FastHashMap<ElementId, UndoHistoryController>,
+    fn mount_text_history(
+        &mut self,
         field: ElementId,
         clock: Instant,
-        android: bool,
-    ) -> Option<&'histories UndoHistoryController> {
+    ) -> Option<&UndoHistoryController> {
+        let (tree, histories) = (&self.tree, &mut self.text_histories);
         let editor = tree.text_controller(field)?;
         let replace = histories
             .get(&field)
@@ -5489,7 +5561,12 @@ impl Runtime {
         if replace {
             histories.insert(
                 field,
-                UndoHistoryController::new_flutter(editor, clock, android),
+                UndoHistoryController::new_flutter(
+                    editor,
+                    &self.undo_groups,
+                    clock,
+                    self.text_history_keeps_composing_edits,
+                ),
             );
         }
         let history = histories.get(&field)?;
@@ -6170,10 +6247,17 @@ impl Runtime {
     }
 
     fn report_raw_keyboard_error(&self, error: crate::RawKeyboardListenerError) {
+        let reported = incular_core::ApplicationErrorHook::dispatch(
+            &incular_core::FlutterErrorDetails::new(error.message())
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while invoking a raw keyboard listener",
+                )),
+        );
         if let Some(handler) = &self.raw_keyboard_error_handler {
             handler(error);
-        } else {
-            tracing::error!(message = %error.message(), "raw keyboard listener failed");
+        } else if !reported {
+            framework_fallback_error!(message = %error.message(), "raw keyboard listener failed");
         }
     }
 
@@ -6421,19 +6505,26 @@ impl Runtime {
             .hardware_key_handlers
             .dispatch_with_origin(event, origin);
         for failure in hardware.failures {
-            if let Some(handler) = &self.hardware_key_error_handler {
-                handler(HardwareKeyHandlerError {
-                    event: event.clone(),
-                    payload: failure,
-                });
-                continue;
-            }
             let message = failure
                 .downcast_ref::<&str>()
                 .copied()
                 .or_else(|| failure.downcast_ref::<String>().map(String::as_str))
                 .unwrap_or("non-string hardware key handler panic");
-            tracing::error!(?event, %message, "hardware key handler failed");
+            let reported = incular_core::ApplicationErrorHook::dispatch(
+                &incular_core::FlutterErrorDetails::new(message)
+                    .library("runtime")
+                    .context(incular_core::ErrorDescription::new(
+                        "while invoking a hardware key handler",
+                    )),
+            );
+            if let Some(handler) = &self.hardware_key_error_handler {
+                handler(HardwareKeyHandlerError {
+                    event: event.clone(),
+                    payload: failure,
+                });
+            } else if !reported {
+                framework_fallback_error!(?event, %message, "hardware key handler failed");
+            }
         }
         hardware.handled
     }
@@ -6470,15 +6561,22 @@ impl Runtime {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(&message))) {
             Ok(handled) => handled,
             Err(payload) => {
+                let detail = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("non-string key message handler panic");
+                let reported = incular_core::ApplicationErrorHook::dispatch(
+                    &incular_core::FlutterErrorDetails::new(detail)
+                        .library("runtime")
+                        .context(incular_core::ErrorDescription::new(
+                            "while invoking a key message handler",
+                        )),
+                );
                 if let Some(report) = &self.key_message_error_handler {
                     report(KeyMessageHandlerError { message, payload });
-                } else {
-                    let detail = payload
-                        .downcast_ref::<&str>()
-                        .copied()
-                        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                        .unwrap_or("non-string key message handler panic");
-                    tracing::error!(?message, %detail, "key message handler failed");
+                } else if !reported {
+                    framework_fallback_error!(?message, %detail, "key message handler failed");
                 }
                 false
             }
@@ -6642,12 +6740,8 @@ impl Runtime {
             |key| {
                 focused_editor
                     && key.state.is_down()
-                    && (crate::text_shortcuts::resolve(
-                        platform,
-                        key.code,
-                        key.modifiers | held_locks,
-                    )
-                    .is_some()
+                    && (crate::text_shortcuts::resolve(platform, key, key.modifiers | held_locks)
+                        .is_some()
                         || (self.browser_text_input
                             && crate::text_shortcuts::delegates_to_web_editor(
                                 platform,
@@ -6823,7 +6917,7 @@ impl Runtime {
             return result == KeyEventResult::Handled;
         }
         let intent =
-            crate::text_shortcuts::resolve(self.text_shortcut_platform, event.code, lock_modes);
+            crate::text_shortcuts::resolve(self.text_shortcut_platform, &event, lock_modes);
         if !browser_owns_editing_chord
             && let Some(focused) = self.focused.filter(|id| !self.tree.is_text_field(*id))
             && let Some(undo @ (TextIntent::Undo | TextIntent::Redo)) = intent
@@ -6972,7 +7066,7 @@ impl Runtime {
     /// resolved before dispatch, even when no frame has been drawn.
     pub fn handle_platform_undo(&mut self, direction: UndoDirection) -> bool {
         self.adopt_external_focus_change();
-        self.advance_text_history_clock(self.input_now());
+        self.undo_groups.advance_to(self.input_now());
         let Some(field) = self.focused else {
             return false;
         };
@@ -7320,8 +7414,15 @@ impl Runtime {
     }
 
     fn report_editing_callback_error(&self, error: incular_widgets::TextEditingCallbackError) {
-        if self.editing_error_observers.is_empty() {
-            tracing::error!(callback = ?error.callback, message = %error.message, "editable text callback failed");
+        let reported = incular_core::ApplicationErrorHook::dispatch(
+            &incular_core::FlutterErrorDetails::new(error.message.clone())
+                .library("runtime")
+                .context(incular_core::ErrorDescription::new(
+                    "while invoking an editable text callback",
+                )),
+        );
+        if !reported && self.editing_error_observers.is_empty() {
+            framework_fallback_error!(callback = ?error.callback, message = %error.message, "editable text callback failed");
         }
         for observer in &self.editing_error_observers {
             observer(&error);
@@ -7374,7 +7475,7 @@ impl Runtime {
                     self.frame_requested |= overridden == KeyEventResult::Handled;
                     return;
                 }
-                self.advance_text_history_clock(self.input_now());
+                self.undo_groups.advance_to(self.input_now());
                 let Some(controller) = self.tree.text_controller(field) else {
                     return;
                 };
@@ -8007,7 +8108,7 @@ impl Runtime {
         // Writes made during the previous build invalidate their dependents
         // now, so they rebuild in this frame.
         crate::environment::flush_deferred_invalidations();
-        self.advance_text_history_clock(now);
+        self.undo_groups.advance_to(now);
         self.sync_mounted_text_histories();
         if !warm_up {
             self.tree.set_scroll_drag_frame_time(now);
@@ -8034,9 +8135,9 @@ impl Runtime {
         // press deadline. Admit it before stepping scroll drivers so this
         // frame, not the next refresh, supplies its first timestamp.
         let scrollbar_press_live = self.tree.pump_explicit_scrollbar_track_press(now);
-        let reduced_motion = self.environment.borrow().reduced_motion;
-        let fling_live = self.tree.pump_scroll_flings(now, reduced_motion)
-            | self.pump_editable_scroll_fling(now, reduced_motion);
+        let animations_disabled = self.environment.borrow().animations_disabled();
+        let fling_live = self.tree.pump_scroll_flings(now, animations_disabled)
+            | self.pump_editable_scroll_fling(now, animations_disabled);
         let selection_scroll_move = if warm_up {
             None
         } else {
@@ -8183,7 +8284,18 @@ impl Runtime {
                     .and_then(|focused| self.tree.focus_node_at(focused))
                     .and_then(|node| node.scope_owner())
                     .is_some_and(|scope| scope.focused_child().is_none()));
-        if let Some(next) = self.tree.finish_mounted_autofocus(replaces_detached_focus) {
+        // A modal that has just taken the focus passes it to its own
+        // autofocus, never to a page that mounted in the same frame.
+        let opened_modal = self.focused.filter(|&focused| {
+            focused_at_start != Some(focused) && self.tree.is_unfocused_modal_scope(focused)
+        });
+        if let Some(modal) = opened_modal {
+            self.tree.keep_mounted_autofocus_in(modal);
+        }
+        if let Some(next) = self
+            .tree
+            .finish_mounted_autofocus(replaces_detached_focus || opened_modal.is_some())
+        {
             self.set_focus_with_external_selection(Some(next), false);
         }
         if let Some(next) = self.tree.finish_updated_autofocus(self.focused) {
@@ -8524,8 +8636,19 @@ impl Runtime {
                 let context = record.controller.framework_creation_failure_context();
                 self.platform_view_commands
                     .retain(|command| command.id() != id);
-                if context.is_none() && self.platform_view_creation_error_observers.is_empty() {
-                    tracing::error!(?id, error = %report.error, "platform view creation failed");
+                let reported = context.is_none()
+                    && incular_core::ApplicationErrorHook::dispatch(
+                        &incular_core::FlutterErrorDetails::new(report.error.to_string())
+                            .library("runtime")
+                            .context(incular_core::ErrorDescription::new(
+                                "while creating a platform view",
+                            )),
+                    );
+                if context.is_none()
+                    && !reported
+                    && self.platform_view_creation_error_observers.is_empty()
+                {
+                    framework_fallback_error!(?id, error = %report.error, "platform view creation failed");
                 }
                 for observer in &self.platform_view_creation_error_observers {
                     observer(&report);
@@ -8574,8 +8697,15 @@ impl Runtime {
                 else {
                     return;
                 };
-                if self.platform_view_focus_error_observers.is_empty() {
-                    tracing::error!(?id, ?operation, %error, "{context}");
+                let reported = incular_core::ApplicationErrorHook::dispatch(
+                    &incular_core::FlutterErrorDetails::new(error.to_string())
+                        .library("runtime")
+                        .context(incular_core::ErrorDescription::new(
+                            "while changing platform view focus",
+                        )),
+                );
+                if !reported && self.platform_view_focus_error_observers.is_empty() {
+                    framework_fallback_error!(?id, ?operation, %error, "{context}");
                 }
                 let report = PlatformViewFocusError {
                     id,

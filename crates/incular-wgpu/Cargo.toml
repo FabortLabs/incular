@@ -51,6 +51,8 @@ incular-config = { workspace = true }
 incular-core = { workspace = true }
 incular-assets = { workspace = true }
 incular-image = { workspace = true }
+png = "0.18.1"
+futures-channel = { workspace = true }
 incular-rendering = { workspace = true }
 incular-platform = { workspace = true }
 thiserror = { workspace = true }
@@ -73,6 +75,7 @@ miniz_oxide = { version = "0.9", default-features = false, features = ["with-all
 # Renderer handles then keep their native `Send + Sync` contract.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
+wasm-bindgen-futures = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "HtmlImageElement", "HtmlMediaElement", "HtmlVideoElement", "VideoFrame", "Window"] }

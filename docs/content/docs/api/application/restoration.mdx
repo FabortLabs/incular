@@ -92,6 +92,9 @@ The first build then waits for the first frame, because only then does the phone
 tell how the last session ended. Without it the state is back after every
 restart.
 
+In a browser, `file_backed` keeps the state in web storage. Each tab restores
+its own state when it reloads. A new tab starts with the latest state of any tab.
+
 Saves debounce (250 ms), write atomically (temp + rename; failures never clobber
 good files), retry 3x with 500 ms linear backoff.
 
