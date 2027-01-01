@@ -1664,7 +1664,7 @@ where
     #[must_use]
     pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
-            signal: Signal::new(default),
+            signal: Signal::new_framework(default),
             registration: RestorableSlot::shared(RestorableBinding::Active(
                 RestorableRegistration {
                     key,
@@ -1687,7 +1687,7 @@ where
 
     fn from_scoped_value(scope: RestorationScope, key: RestorationKey, initial: T) -> Self {
         Self {
-            signal: Signal::new(initial),
+            signal: Signal::new_framework(initial),
             registration: RestorableSlot::shared(RestorableBinding::Active(
                 RestorableRegistration {
                     key,

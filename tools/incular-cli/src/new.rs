@@ -89,6 +89,7 @@ impl NewApp {
             (config::FILE_NAME, self.incular_toml()),
             ("src/main.rs", MAIN_RS.to_owned()),
             (AGENTS_FILE, AGENTS_MD.to_owned()),
+            (CLIPPY_FILE, CLIPPY_TOML.to_owned()),
             (".gitignore", "/target\n".to_owned()),
         ])
     }
@@ -142,6 +143,10 @@ mobile = ["incular/mobile"]
 web = ["incular/web"]
 # Live code patching while `cargo incular run` serves a debug desktop build.
 hot-reload = ["incular/hot-reload"]
+
+[lints.clippy]
+# The generated clippy.toml explains risky UI-thread/browser calls.
+disallowed_methods = "warn"
 
 # `cargo incular build --dist`: optimized for size, slower to compile.
 [profile.dist]
@@ -296,7 +301,7 @@ pub fn create(args: &NewArgs) -> Result<()> {
 /// Makes `args.path` an app. With a `Cargo.toml` there, only an
 /// `Incular.toml` is added and the manifest is left as it is; what it
 /// still needs is printed. Without one, the counter app is created around
-/// any `src/main.rs`, `AGENTS.md` and `.gitignore` already there.
+/// any `src/main.rs`, `AGENTS.md`, Clippy configuration and `.gitignore` already there.
 pub fn init(args: &InitArgs) -> Result<()> {
     let dir = &args.path;
     if dir.join(config::FILE_NAME).exists() {
@@ -348,7 +353,8 @@ pub fn init(args: &InitArgs) -> Result<()> {
     for (path, contents) in app.files()? {
         let file = dir.join(path);
         match path {
-            "src/main.rs" | AGENTS_FILE if file.exists() => kept.push(path),
+            "src/main.rs" | AGENTS_FILE | CLIPPY_FILE if file.exists() => kept.push(path),
+            CLIPPY_FILE if dir.join(".clippy.toml").exists() => kept.push(".clippy.toml"),
             ".gitignore" if file.exists() => {
                 let text = std::fs::read_to_string(&file)
                     .with_context(|| format!("cannot read {}", file.display()))?;
@@ -505,6 +511,9 @@ const AGENTS_FILE: &str = "AGENTS.md";
 /// Agents load it into every session, so keep it short. The facade's
 /// `agents_guide` test runs its Rust example.
 const AGENTS_MD: &str = include_str!("templates/AGENTS.md");
+
+const CLIPPY_FILE: &str = "clippy.toml";
+const CLIPPY_TOML: &str = include_str!("templates/clippy.toml");
 
 const MAIN_RS: &str = r#"use incular::controls_prelude::PrimaryButton;
 use incular::prelude::*;

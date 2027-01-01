@@ -140,6 +140,8 @@ pub use crate::selection::*;
 pub use crate::text_selection_handles::TextSelectionHandleEndpoint;
 #[doc(hidden)]
 pub use crate::transient::TransientPlacementOverride;
+#[cfg(debug_assertions)]
+pub use crate::tree::building_epoch;
 pub use crate::tree::{
     ActionId, AnimationRetargetBridge, Blend, Blur, BlurController, BoxFit, BuildContext,
     ButtonInk, ButtonSpec, ButtonState, ColorFilterController, ColorFiltered, DecoratedBox,

@@ -27,6 +27,8 @@ pub use flutter_navigation::{
     FlutterNavigationTask, FlutterRouteMessageError, FlutterRouteObservers,
     FlutterRouteSubscription,
 };
+#[cfg(debug_assertions)]
+mod build_warnings;
 mod first_frame;
 mod flutter_restoration_binding;
 mod flutter_text_input;

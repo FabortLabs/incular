@@ -121,10 +121,18 @@ callbacks.
 ## Portable code
 
 - Use `incular::time::{Instant, SystemTime}`, which are `std::time` on native
-  targets. `std::time::Instant::now` panics on `wasm32-unknown-unknown`.
+  targets. Use `incular::time::now()` for UI time so tests can control it.
+  `std::time::Instant::now` panics on `wasm32-unknown-unknown`.
 - Use `incular::runtime::sleep` in spawned tasks instead of a Tokio timer.
 - Do not block or spawn threads. The page has one thread, and a blocked UI
   thread never receives its reply.
+
+Apps from `cargo incular new` have a Clippy configuration whose
+`disallowed_methods` warnings explain the portable alternatives. Rust resolves
+`incular::time::Instant` to the same type as `std::time::Instant` on native
+systems, so explicitly allow the lint at a real measurement using the portable
+`incular::time::Instant::now()` alias. For frame time use
+`incular::time::now()` instead.
 
 ## In the page
 

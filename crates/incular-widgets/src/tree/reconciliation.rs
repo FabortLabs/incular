@@ -4322,6 +4322,9 @@ impl WidgetTree {
             }
             #[cfg(debug_assertions)]
             let _active_target = self.build_invalidation.enter(element_id);
+            #[cfg(debug_assertions)]
+            let _building = super::context::BuildingElement::enter_builder(context, element_id);
+            #[cfg(not(debug_assertions))]
             let _building = super::context::BuildingElement::enter(context, element_id);
             let context = BuildContext::for_layout_builder(context, self, element_id);
             let context = if layout_gesture_replacement_allowed {

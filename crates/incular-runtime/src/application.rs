@@ -382,7 +382,7 @@ impl Application {
         let awaits_launch = restoration_config
             .as_ref()
             .filter(|config| config.forgets_when_closed())
-            .map(|_| crate::Signal::new(true));
+            .map(|_| crate::Signal::new_framework(true));
         let waiting = awaits_launch.clone();
         let build = move |cx: &mut BuildContext| match &waiting {
             Some(waiting) if waiting.get() => incular_widgets::SizedBox::shrink().into(),
