@@ -52,6 +52,10 @@ what opens them (`links::install_host`). Incoming ones arrive through
 `links::deliver` and to the outermost mounted router; a host never does so
 itself. `DeclaredLinks` finds the link in a command line on Windows and Linux.
 
+`network` tells how the device is connected. Shells install what starts to watch the
+system (`network::install_host`) and call `network::report` for each change, also
+for the same status; the module waits until it settles.
+
 `notifications` shows notifications through a `NotificationHost`. It checks what
 the app passes, asks for the permission and makes one call after the other, so a
 host only shows and cancels. A host keeps `Notification::response` with each

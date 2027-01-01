@@ -75,6 +75,7 @@ pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedCon
 mod android_view_motion;
 pub mod links;
 pub mod message_codecs;
+pub mod network;
 pub mod notifications;
 mod operation;
 pub mod permissions;

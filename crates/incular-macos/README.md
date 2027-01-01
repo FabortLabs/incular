@@ -35,6 +35,8 @@ text; settings open at the page of the permission.
 
 `links::open` goes through `NSWorkspace`.
 
+`incular::network` shares its code with iOS (`incular_host::install_network`).
+
 `incular::notifications` needs `permission-notifications` and an app bundle. It
 shares its code with iOS (`incular_host::install_notifications`).
 

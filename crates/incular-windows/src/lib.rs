@@ -14,6 +14,8 @@ mod links;
 #[cfg(all(feature = "media", target_os = "windows"))]
 mod media;
 #[cfg(target_os = "windows")]
+mod network;
+#[cfg(target_os = "windows")]
 mod notifications;
 #[cfg(target_os = "windows")]
 mod owned_windows;
@@ -133,6 +135,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_links(&self, declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install(declared);
+    }
+
+    fn install_network(&self) {
+        network::install();
     }
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {

@@ -121,6 +121,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         links::install();
     }
 
+    fn install_network(&self) {
+        incular_host::install_network();
+    }
+
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
         incular_host::install_notifications();
     }

@@ -100,7 +100,7 @@ The same rules hold for every API, so knowing one is knowing all:
 | Kind | Home | Which |
 | --- | --- | --- |
 | Shared types: `DeviceError`, `DeviceFuture`, `DeviceEvents` | `incular-platform`, module `device` | — |
-| Services tied to the event loop, launch or activity | contract in `incular-platform`, native half in each shell crate | permissions, clipboard, links, notifications, files |
+| Services tied to the event loop, launch or activity | contract in `incular-platform`, native half in each shell crate | permissions, clipboard, links, network, notifications, files |
 | Hardware with large dependencies | a crate of its own, behind a facade feature | `incular-biometrics`, `incular-bluetooth`, `incular-camera`, `incular-screen-capture`, `incular-codec` |
 | Background work | contract in `incular-platform`, entry points in the mobile shells | background |
 
@@ -313,7 +313,8 @@ The rest of its list, and what to do with it:
 | Audio and video playback, menus, global shortcuts, dialogs, locale | Incular has them. Audio recording is on the roadmap. |
 | Haptics | Exists on phones. Patterns, and `navigator.vibrate`, are a small later addition. |
 | Location, sensors, share sheet, secure storage | Worth doing next, to the same rules. Secure storage pairs with biometrics. |
-| System state (network, battery, heat), speech, contacts, calendar, NFC, passkeys | Later, on demand. |
+| Network state | `incular::network`. Queries resume with it. |
+| System state (battery, heat), speech, contacts, calendar, NFC, passkeys | Later, on demand. |
 | Store purchases, wallet, health, one-time codes, translation, vision, desktop automation | Out of scope for now: tied to one vendor or a narrow need. |
 
 ## 8. Order of work

@@ -404,6 +404,7 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    incular_host::install_network();
     incular_host::install_notifications();
     background::install();
     incular_platform::notifications::install_opener(|link| {

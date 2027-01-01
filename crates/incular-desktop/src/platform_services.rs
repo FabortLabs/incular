@@ -7,6 +7,7 @@ use incular_platform::{
     SystemEnvironmentPreferences, WindowKind,
     device::{DeviceError, DeviceReply},
     links::{self, Capabilities, DeclaredLinks},
+    network,
     notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
 };
@@ -132,6 +133,15 @@ pub trait DesktopPlatformServices {
         links::install_host(capabilities, |_, reply| {
             reply.send(Err(DeviceError::Unsupported));
         });
+    }
+
+    /// Installs what answers `incular_platform::network`, before the first
+    /// window opens.
+    fn install_network(&self) {
+        network::install_host(
+            network::Capabilities::new(CapabilitySupport::Unsupported),
+            || Err(DeviceError::Unsupported),
+        );
     }
 
     /// Adjusts attributes for an application window before it is created,

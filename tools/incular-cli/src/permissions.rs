@@ -257,6 +257,8 @@ impl Permissions {
             merge(&mut manifest, name, max_sdk);
         };
         declare("INTERNET", None);
+        // To tell whether there is a network. The user is asked for neither.
+        declare("ACCESS_NETWORK_STATE", None);
         if self.camera.is_some() {
             declare("CAMERA", None);
         }

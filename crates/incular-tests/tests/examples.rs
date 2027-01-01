@@ -59,6 +59,8 @@ mod material_workbench;
 mod multi_window;
 #[path = "../../../examples/navigation_showcase/tests/example_tests.rs"]
 mod navigation_showcase;
+#[path = "../../../examples/network/tests/example_tests.rs"]
+mod network;
 #[path = "../../../examples/notifications/tests/example_tests.rs"]
 mod notifications;
 #[path = "../../../examples/opacity/tests/example_tests.rs"]
