@@ -182,6 +182,8 @@ def macos_certificate():
     if keychain.exists():
         run("security", "delete-keychain", keychain)
     run("security", "create-keychain", "-p", PASSWORD, keychain)
+    # It would lock itself after five minutes, while the app is still built.
+    run("security", "set-keychain-settings", keychain)
     run("security", "unlock-keychain", "-p", PASSWORD, keychain)
     run("security", "import", bundle, "-k", keychain, "-P", PASSWORD, "-T", "/usr/bin/codesign")
     run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", PASSWORD,
