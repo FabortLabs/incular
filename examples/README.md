@@ -79,6 +79,8 @@ The newer visual integration galleries are:
   light. It asks for the camera when it is turned on.
 - `screen_capture` — a live view of what the user chooses to capture, screenshots,
   and a button for each display where the app may name one.
+- `share` — a link, and a drawing that is only in memory, for the system's share
+  sheet.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
 - `background` — a task that runs every 15 minutes, on phones also after the app

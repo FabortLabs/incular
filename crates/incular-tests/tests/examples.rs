@@ -83,6 +83,8 @@ mod scroll;
 mod scrolling_complete;
 #[path = "../../../examples/semantics_gallery/tests/example_tests.rs"]
 mod semantics_gallery;
+#[path = "../../../examples/share/tests/example_tests.rs"]
+mod share;
 #[path = "../../../examples/simulation/tests/example_tests.rs"]
 mod simulation;
 #[path = "../../../examples/slivers/tests/example_tests.rs"]

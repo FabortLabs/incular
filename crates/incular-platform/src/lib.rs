@@ -84,6 +84,7 @@ mod process_text;
 mod scribe;
 mod semantics_messages;
 mod sensitive_content_service;
+pub mod share;
 mod spell_check;
 mod system_chrome;
 mod system_context_menu;

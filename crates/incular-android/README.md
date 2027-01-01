@@ -75,6 +75,8 @@ Android platform integration for Incular.
   (`SystemClipboard`, on a background thread). Images and files cross between
   apps as `content:` addresses: `ClipboardProvider` serves what the app copied,
   and what it pastes is copied into its cache directory.
+- `incular::share` opens the chooser (`ShareSheet`). `ClipboardProvider` serves the
+  files too, without a copy of those that have a path.
 - Password managers see each field of the focused `AutofillGroup` as a virtual
   view (`AutofillFields`), fill them together and offer to save them.
 - The status and navigation bar icons and colours follow `SystemUiOverlayStyle`:

@@ -3243,6 +3243,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-share-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-simulation-example"
 version = "0.1.6"
 dependencies = [
@@ -3609,6 +3616,7 @@ dependencies = [
  "sys-locale",
  "tracing",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-sys 0.52.0",
  "winit",

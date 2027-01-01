@@ -9,6 +9,7 @@ use incular_platform::{
     links::{self, Capabilities, DeclaredLinks},
     notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
+    share,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
@@ -132,6 +133,16 @@ pub trait DesktopPlatformServices {
         links::install_host(capabilities, |_, reply| {
             reply.send(Err(DeviceError::Unsupported));
         });
+    }
+
+    /// Installs what answers `incular_platform::share`, before the first window
+    /// opens.
+    fn install_share(&self) {
+        let unsupported = CapabilitySupport::Unsupported;
+        share::install_host(
+            share::Capabilities::new(unsupported, unsupported),
+            |_, reply| reply.send(Err(DeviceError::Unsupported)),
+        );
     }
 
     /// Adjusts attributes for an application window before it is created,

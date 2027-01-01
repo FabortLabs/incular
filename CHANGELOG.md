@@ -72,6 +72,9 @@ a version and date when publishing.
   `GpuTexture::with_yuv_color` sets matrix and range.
 - **Breaking (`incular-wgpu`):** `DmaBuf` has a list of `planes`. Move `fd`,
   `stride` and `offset` into one `DmaBufPlane`.
+- `incular::share` opens the system's share sheet with text, a link and files on
+  Android, iOS, macOS, Windows and the web. Linux has none and answers
+  `Unsupported`.
 - `incular::links` opens addresses in other apps and reports the links that
   open yours, on Android, iOS, Windows, macOS, Linux and the web. The outermost
   `Router` follows incoming links by itself;
