@@ -147,7 +147,8 @@ on the browser target.
   `FontFallback::Disabled` turns fetching off. Fonts registered with
   `incular::text::register_application_font(bytes)` fill the generic families
   (`sans-serif`, `monospace`, ...) and act as fallback for each other. Disable
-  `default-font` to ship only your own fonts.
+  `default-font` to ship only your own fonts; with the `incular` crate that is
+  the feature `web-minimal` in place of `web`.
 - Word selection and word-wise caret movement use the browser's
   `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
   own dictionaries are left out of browser builds.
