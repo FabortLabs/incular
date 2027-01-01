@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[cfg(feature = "devtools")]
+mod picture_owners;
+
 use crate::environment::{ContentSensitivity, ContentSensitivityDelivery, SensitiveContentHost};
 use crate::platform_widgets::PlatformMenuRetainedMarker;
 use crate::transient::{
@@ -4387,28 +4390,22 @@ impl WidgetTree {
         &self,
         pictures: &[incular_rendering::LayerId],
     ) -> Vec<Option<incular_devtools_protocol::DevWidgetId>> {
-        let mut owners = vec![None; pictures.len()];
-        let mut found = vec![false; pictures.len()];
-        let mut left = pictures.len();
-        for (raw, render) in self.renders.iter() {
-            if left == 0 {
-                break;
-            }
-            let layers = &render.object.layers;
-            for (index, picture) in pictures.iter().enumerate() {
-                if !found[index]
-                    && (layers.picture == Some(*picture)
-                        || layers.foreground_picture == Some(*picture))
-                {
-                    found[index] = true;
-                    left -= 1;
-                    owners[index] = self
-                        .element_for_render(RenderObjectId(raw))
-                        .and_then(|element| self.devtools_id_for_element(element));
-                }
-            }
-        }
-        owners
+        picture_owners::collect(
+            pictures,
+            self.renders.iter().map(|(raw, render)| {
+                let layers = &render.object.layers;
+                (
+                    layers.picture,
+                    layers.foreground_picture,
+                    RenderObjectId(raw),
+                )
+            }),
+            |render| {
+                self.element_for_render(render)
+                    .and_then(|element| self.devtools_id_for_element(element))
+            },
+            || {},
+        )
     }
     pub fn release_edit_subscriptions(&mut self) {
         for (_, element) in self.elements.iter_mut() {
