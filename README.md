@@ -221,6 +221,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular package` | Makes an installer for this system: MSIX, DMG, AppImage or Flatpak; see [Installers](docs/content/docs/api/platform/packaging.mdx) |
 | `cargo incular devices` | Lists connected Android devices, booted iOS simulators and the browser |
 | `cargo incular release` | Makes the key and the signed feed with which installed apps [update themselves](docs/content/docs/api/platform/updates.mdx) |
+| `cargo incular size` | Says what makes the built app big, by section, crate, function and file, and compares two builds; see [App size](docs/content/docs/api/platform/app-size.mdx) |
 | `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
 | `cargo incular search` | Lists the components in [Incular UI](#components-and-icons); `view <name>` prints one |
 | `cargo incular icons house` | Finds icons in Incular UI; without words, lists the icon libraries |
@@ -274,6 +275,7 @@ Run `cargo incular doctor` to see what is missing. In short:
 
 - **Reactive interfaces:** `Signal`, `Store`, `Preferences`, `Query`, `Memo`, `Effect`, and `Action` for local, shared, saved and server state, derived values, side effects, and asynchronous operations.
 - **Typed forms:** `#[derive(TypedForm)]` for typed values and errors, checks that wait on a server, unsaved changes, and focus on the first error.
+- **Translations:** `translations!` turns one file of texts per language into typed methods. Missing texts, wrong arguments and missing plural cases do not compile.
 - **Rich desktop UI:** flexible layout, text and text editing, images, scrolling lists, forms, and custom canvas painting.
 - **Interactive experiences:** pointer gestures, keyboard input, focus management, transitions, and animation.
 - **Accessible applications:** platform-neutral semantics projected into native accessibility systems.

@@ -91,6 +91,7 @@ impl NewApp {
             (AGENTS_FILE, AGENTS_MD.to_owned()),
             // `cargo incular release keygen` writes a key.
             (".gitignore", "/target\n*.key\n".to_owned()),
+            (CLIPPY_FILE, CLIPPY_TOML.to_owned()),
         ])
     }
 
@@ -143,6 +144,10 @@ mobile = ["incular/mobile"]
 web = ["incular/web"]
 # Live code patching while `cargo incular run` serves a debug desktop build.
 hot-reload = ["incular/hot-reload"]
+
+[lints.clippy]
+# The generated clippy.toml explains risky UI-thread/browser calls.
+disallowed_methods = "warn"
 
 # `cargo incular build --dist`: optimized for size, slower to compile.
 [profile.dist]
@@ -297,7 +302,7 @@ pub fn create(args: &NewArgs) -> Result<()> {
 /// Makes `args.path` an app. With a `Cargo.toml` there, only an
 /// `Incular.toml` is added and the manifest is left as it is; what it
 /// still needs is printed. Without one, the counter app is created around
-/// any `src/main.rs`, `AGENTS.md` and `.gitignore` already there.
+/// any `src/main.rs`, `AGENTS.md`, Clippy configuration and `.gitignore` already there.
 pub fn init(args: &InitArgs) -> Result<()> {
     let dir = &args.path;
     if dir.join(config::FILE_NAME).exists() {
@@ -349,7 +354,8 @@ pub fn init(args: &InitArgs) -> Result<()> {
     for (path, contents) in app.files()? {
         let file = dir.join(path);
         match path {
-            "src/main.rs" | AGENTS_FILE if file.exists() => kept.push(path),
+            "src/main.rs" | AGENTS_FILE | CLIPPY_FILE if file.exists() => kept.push(path),
+            CLIPPY_FILE if dir.join(".clippy.toml").exists() => kept.push(".clippy.toml"),
             ".gitignore" if file.exists() => {
                 let text = std::fs::read_to_string(&file)
                     .with_context(|| format!("cannot read {}", file.display()))?;
@@ -507,8 +513,13 @@ const AGENTS_FILE: &str = "AGENTS.md";
 /// `agents_guide` test runs its Rust example.
 const AGENTS_MD: &str = include_str!("templates/AGENTS.md");
 
-const MAIN_RS: &str = r#"use incular::controls_prelude::PrimaryButton;
-use incular::prelude::*;
+/// What `cargo incular api` prints.
+pub(crate) const API_MD: &str = include_str!("templates/API.md");
+
+const CLIPPY_FILE: &str = "clippy.toml";
+const CLIPPY_TOML: &str = include_str!("templates/clippy.toml");
+
+const MAIN_RS: &str = r#"use incular::material_prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // State lives outside the build closure and survives every rebuild and
@@ -516,29 +527,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let count = Signal::new(0_u32);
 
     let app = Application::new(move |_cx| {
-        let increment = count.clone();
-        let rows: Vec<Widget> = vec![
-            // Reading the signal subscribes this build to it.
-            Text::new(format!("Clicked {} times", count.get())).into(),
-            PrimaryButton::builder()
-                .label("Click me")
-                .on_click(move || increment.update(|n| *n += 1))
-                .build()
-                .into(),
-        ];
-        Directionality::new(
-            TextDirection::Ltr,
-            Container::builder()
-                .alignment(Alignment::CENTER)
-                .child(
-                    Column::builder()
-                        .main_axis_size(MainAxisSize::Min)
-                        .spacing(12.0)
-                        .children(rows)
-                        .build(),
-                )
-                .build(),
-        )
+        MaterialApp::new(Scaffold::new(
+            Column::new(widgets![
+                // Only this text rebuilds when the signal changes.
+                count.watch(|n| Text::new(format!("Clicked {n} times"))),
+                FilledButton::new("Click me").on_pressed(count.update_with(|n| *n += 1)),
+            ])
+            .main_min()
+            .spacing(12.0)
+            .centered(),
+        ))
         .into()
     })?;
 

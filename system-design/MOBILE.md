@@ -14,7 +14,7 @@ which, and the crate READMEs describe the code as it is.
 | Accessibility (§9) | TalkBack and VoiceOver | |
 | Native code (§11, §16) | Kotlin sources and Maven artifacts of apps and plugin crates, platform views above the surface, external textures, video and audio (`media` feature) | Swift sources of plugins, first-party plugin crates, composited platform views |
 | Permissions (§12) | Raw `[android] permissions` and `[ios] info` entries | Portable `[permissions]` and the runtime request API |
-| `Incular.toml` (§14) | The keys §14.2 lists as read today | `[permissions]`, `[links]`, `[privacy]`, `[assets]`, `[strings]`, icons and splash screens |
+| `Incular.toml` (§14) | The keys §14.2 lists as read today | `[permissions]`, `[links]`, `[privacy]`, `[strings]`, icons and splash screens |
 | Tooling (§15) | `new`, `init`, `run`, `build`, `devices`, `info`, `clean`, `doctor`; signed APKs and app bundles; ad hoc signed iOS bundles | Signing for iPhones, App Store packages, `logs`, `eject` |
 | Background work (§13.7) | `[background]`, scheduled tasks that start the app without a view, work that goes on after the user left | Alarms, other kinds of foreground services |
 
@@ -256,8 +256,9 @@ Requirements that come from the platforms:
 
 - Android: `Choreographer.FrameCallback` in Kotlin forwards
   `frameTimeNanos` to Rust (works on every supported API level; avoids the
-  `AChoreographer` API-level split). High refresh rate via
-  `Surface.setFrameRate` / `Display.Mode` preference when the app opts in.
+  `AChoreographer` API-level split). Planned: a high refresh rate via
+  `Surface.setFrameRate` / `Display.Mode` preference when the app opts in; today
+  the system picks the rate.
 - iOS: `CADisplayLink` with `preferredFrameRateRange` up to the display max.
   ProMotion above 60 Hz on iPhone requires
   `CADisableMinimumFrameDurationOnPhone = true` in `Info.plist`; the CLI sets
@@ -291,7 +292,8 @@ Requirements that come from the platforms:
   (EGL) when Vulkan is missing, below 1.1, or on a driver denylist kept in
   `incular-wgpu/driver_workarounds.rs`. Pre-rotation: query the surface
   transform and render rotated rather than letting the compositor rotate,
-  which costs a full-screen pass on many GPUs.
+  which costs a full-screen pass on many GPUs. The driver denylist is planned:
+  `driver_workarounds.rs` only handles one AMD desktop GPU so far.
 - **iOS:** WGPU Metal on the view's `CAMetalLayer`. Track `contentsScale`
   from the trait collection; resize drawable size in `layoutSubviews`.
 - **Transparent and translucent views:** `TextureView` (Android) and
@@ -491,18 +493,16 @@ native side:
 
 ## 10. Assets, fonts and files
 
-- **Asset bundling.** `Incular.toml` lists asset globs (§14.2). The CLI copies
-  them into `assets/` of the APK/AAB and into the app bundle's resources on
-  iOS, preserving relative paths.
-- **Asset access.** Android assets are not files: a new `AndroidAssetBundle`
-  (implementing the existing `AssetBundle` trait) reads through
-  `AAssetManager`, mapping uncompressed assets with `AAsset_getBuffer` to
-  avoid copies (the CLI tells AAPT2 not to compress font and image
-  extensions). On iOS the existing `DirectoryAssetBundle` over
-  `Bundle.main.resourcePath` works unchanged.
-- `std::fs` paths used today (`incular-assets/bundle.rs`,
-  `incular-image`) must go through the bundle abstraction on mobile; reading
-  relative paths from the current directory is a bug there.
+- **Asset bundling.** `Incular.toml` lists the files (§14.2), by default all of
+  `assets/`. The CLI copies them, with a manifest of resolution variants and a
+  list of fonts, into a directory named `incular_assets`: under `assets/` of the
+  APK or AAB and in the app bundle on iOS.
+- **Asset access.** `incular_assets::app_asset_bundle` is the app's files on
+  every platform. Android assets are not files: `incular-android` reads them
+  through `AAssetManager` and maps fonts with `AAsset_getBuffer`, which the CLI
+  stores uncompressed. On iOS they are files beside the executable.
+- Reading relative paths from the current directory is a bug on mobile.
+  `AssetImage` does so only in a program that ships no files.
 - **System fonts.** Android: enumerate `/system/fonts` and read the platform
   fallback chain from `ASystemFontIterator` (API 29+) or `fonts.xml` (26–28).
   iOS: system fonts (SF Pro, the CJK and emoji fonts) are not readable as
@@ -602,6 +602,8 @@ activity result) and `DeviceEvents` for many, both from
 > `plugin.android.features.<name>` for a Cargo feature of the crate. They are
 > compiled into the app's module, and R8 keeps every class in their packages.
 > The Android shell and its `video` feature ship their Kotlin this way.
+> The other keys above, `plugin.ios` among them, are planned: they are ignored,
+> and a plugin gets no Gradle module or SPM target of its own.
 
 ### 11.3 First-party plugin set
 
@@ -913,7 +915,8 @@ my_app/
 ### 14.2 `Incular.toml` schema (initial)
 
 `cargo incular` reads a first subset today: `[app]` `name`, `id`, `version`
-and `build`; `[build]` `bin` and `mobile-features`; `[network]` `cleartext`
+and `build`; `[build]` `bin` and `mobile-features`; `[assets]` `include`,
+`exclude` and `preload`; `[fonts]`; `[network]` `cleartext`
 and `cleartext-domains`; `[permissions]` (§12.2); `[links]` `schemes` and
 `domains`; `[android]` `min-sdk`, `abis`, `permissions`,
 `sources`, `dependencies` and `signing`; `[ios]` `deployment-target` and
@@ -954,6 +957,9 @@ encryption = false             # ITSAppUsesNonExemptEncryption
 [links]                         # §13.4
 [network]                       # §13.5
 [privacy]                       # §13.6
+[fonts]
+Inter = "assets/fonts/Inter.ttf"
+
 [assets]
 include = ["assets/**"]
 exclude = ["assets/**/*.psd"]

@@ -94,7 +94,10 @@ continue to grow with demand. This is a driver-dependent hint, not a memory cap.
 WGPU backend selection honors `WGPU_BACKEND` (for example `vulkan`, `dx12`, or `gl`).
 Without an explicit override, Windows tries DX12 first to avoid loading unused
 graphics backends, retrying the broader set if DX12 cannot meet the surface
-contract or finds only a CPU adapter. The device reserves 8,192 live non-sampler
+contract or finds only a CPU adapter. Android uses Vulkan alone. A host whose
+renderer fails to start, or keeps losing its device, calls
+`SharedGpuContext::give_up_backend`, and OpenGL ES has the next turn. After it
+failed as well, Vulkan is tried again. The device reserves 8,192 live non-sampler
 bindings instead of WGPU's million-entry default DX12 heap. This shared-device
 capacity is finite; exceptionally large applications can set
 `INCULAR_GPU_MAX_NON_SAMPLER_BINDINGS=65536` (or another positive `u32` value)
@@ -423,6 +426,13 @@ cycles through 256, 32 and zero new meshes per capture.
 Path fill and stroke are implemented through Lyon and the GPU path pipeline;
 quadratic and cubic verbs, fill rules, caps, joins, and miter limits are passed
 to Lyon. The current edge treatment is Lyon tessellation without MSAA.
+For compound paths with many independent contours, a transient bounded
+contour index narrows the longest-edge winding probes before tessellation.
+Only complete closed contours proven to contribute zero are skipped; the
+scalar crossing calculation and resulting mesh remain unchanged. Small,
+numerically difficult and heavily overlapping contour sets use the original
+linear scan. The index is released after the winding probes, before Lyon
+allocates the mesh; it is not cached on the path.
 
 Normalized gradient stops are cached as retained 256-sample `Rgba8Unorm` 1D
 lookup textures (implemented as `256×1` textures), keyed by stops identity
@@ -776,7 +786,7 @@ can outlive shared admission until completion or generation reclamation.
 
 Set `INCULAR_EXPERIMENTAL_TILE_RASTER=1` before creating the renderer, or
 call `WgpuRenderer::set_experimental_tile_raster(true)` on a native wgpu
-renderer, to try GPU coverage for dense hard-edge paths. It is off by
+renderer, to try alternate coverage for hard-edge paths. It is off by
 default. A useful workload is a single `Canvas::draw_path` containing many
 pixel-aligned contours, such as a barcode or a rectilinear diagram, with
 `Paint::anti_alias(false)` and an opaque solid fill.
@@ -792,9 +802,23 @@ with the path tessellation and upload counters. This trades CPU mesh work
 for binning, an additional compute pass and mask storage; it is not a
 general speedup.
 
-Small, sparse or over-budget shapes, nonintegral vertices, non-axis-aligned
+For sparse rectilinear contours, the same switch first tries a bounded
+CPU sweep of signed vertical-edge events. It merges identical adjacent
+horizontal winding runs into disjoint pixel rectangles and draws them
+through the existing hard-rectangle stream. This needs neither a GPU mask
+nor a tessellated mesh. It is admitted only for a sparse, bounded result
+(at most 512 spans, at most a quarter of the bounding pixels covered, and
+a small instance stream), an ordinary hard scissor and exact integral
+device edges. The sweep retains no resource cache; ordinary dense tile
+masks and the mesh fallback remain available. See
+`tests/gradient_path_cost.rs` for a small island/comb workload and
+pixel-exact comparison against the unchanged mesh renderer, including
+winding rules, reflection, DPI and clip-left carry.
+
+Dense or complex span rejections keep the previous tile-mask selection;
+small or over-budget tile shapes, nonintegral vertices, non-axis-aligned
 transforms, active transform slots, soft clips, gradients, curves, strokes
-and antialiased paths keep their existing renderer. Browsers, the native
+and antialiased paths keep the existing fallback. Browsers, the native
 D3D11 backend and devices without the required compute or texture support
 also use the existing renderer.
 

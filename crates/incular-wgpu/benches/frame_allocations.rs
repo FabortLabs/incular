@@ -2,7 +2,8 @@
 //! list of rows whose colours change every frame, so each frame lowers,
 //! packs and uploads every row (the scenes of `list_rows`). Build, layout,
 //! paint and frame submission must not allocate in the steady state; this
-//! counts what a lowered frame still allocates. Prints `metric=value` pairs
+//! counts what a lowered frame still allocates. The frames of a window being
+//! resized count the pictures lowered again too. Prints `metric=value` pairs
 //! that `scripts/bench.py` records.
 //!
 //! Only the rendering thread counts: the renderer compiles its pipelines on
@@ -162,6 +163,66 @@ fn main() {
         println!("{metric}={}", (CALLS.load(Relaxed) - before) / FRAMES);
     }
     external_texture_frames(&mut gpu);
+    resized_frames(&mut gpu, &run);
+}
+
+/// Frames of a window that grows and shrinks by a pixel, as while its edge
+/// is dragged. Its rows, a recording each, stay as they are.
+fn resized_frames(gpu: &mut WgpuRenderer, run: &Arc<GlyphRun>) {
+    let mut tree = LayerTree::new();
+    let row = Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH, ROW));
+    let rows: Vec<_> = (0..ROWS)
+        .map(|index| {
+            let mut list = DisplayList::new();
+            list.push(PaintCommand::RRect {
+                rrect: RRect::uniform(row, 6.),
+                brush: Brush::Solid(Color::rgba(40, (index * 7 % 251) as u8, 230, 255)),
+            });
+            list.push(PaintCommand::PushTransform {
+                transform: Transform::translation(Offset::new(24., 4.)),
+            });
+            list.push(PaintCommand::GlyphRun {
+                run: Arc::clone(run),
+                color: Color::BLACK,
+            });
+            list.push(PaintCommand::PopTransform);
+            let picture = tree.create_picture(list, row);
+            let place =
+                tree.create_transform(Transform::translation(Offset::new(0., ROW * index as f32)));
+            tree.set_children(place, vec![picture]);
+            place
+        })
+        .collect();
+    let clip = tree.create_clip_rect(row);
+    tree.set_children(clip, rows);
+    tree.set_root(clip);
+    let mut frame = |step: usize| {
+        let width = WIDTH as u32 + step.min(2 * FRAMES - step) as u32;
+        let height = (ROW * ROWS as f32) as u32;
+        gpu.resize(PhysicalSize::new(width, height));
+        tree.update_clip(
+            clip,
+            Rect::from_origin_size(Offset::ZERO, Size::new(width as f32, height as f32)),
+        );
+        let scene = tree.flatten();
+        let reused = gpu.counters().pictures_reused;
+        let before = CALLS.load(Relaxed);
+        std::hint::black_box(gpu.render(&scene, 1.).expect("resized frame"));
+        let calls = CALLS.load(Relaxed) - before;
+        let reused = gpu.counters().pictures_reused - reused;
+        (calls, ROWS - reused as usize)
+    };
+    for step in 0..FRAMES {
+        frame(step);
+    }
+    let (mut calls, mut misses) = (0, 0);
+    for step in FRAMES..2 * FRAMES {
+        let (frame_calls, frame_misses) = frame(step);
+        calls += frame_calls;
+        misses += frame_misses;
+    }
+    println!("resized_list_frame_allocations={}", calls / FRAMES);
+    println!("resized_list_picture_misses={}", misses / FRAMES);
 }
 
 /// Frames of a texture its producer keeps and announces every time.

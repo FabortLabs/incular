@@ -474,10 +474,14 @@ impl WgpuRenderer {
             incular_painting::PathCoverageBlend::Clear => 2,
             incular_painting::PathCoverageBlend::DestinationOver
             | incular_painting::PathCoverageBlend::SourceAtop
-            | incular_painting::PathCoverageBlend::Xor => 3,
+            | incular_painting::PathCoverageBlend::Xor
+            | incular_painting::PathCoverageBlend::Plus
+            | incular_painting::PathCoverageBlend::Screen => 3,
             incular_painting::PathCoverageBlend::Source => 5,
-            incular_painting::PathCoverageBlend::SourceIn => 6,
+            incular_painting::PathCoverageBlend::SourceIn
+            | incular_painting::PathCoverageBlend::SourceOut => 6,
             incular_painting::PathCoverageBlend::DestinationAtop => 8,
+            incular_painting::PathCoverageBlend::Modulate => 9,
             _ => 0,
         };
         let params = GpuColorMatrixParams {
@@ -553,6 +557,24 @@ impl WgpuRenderer {
                     return;
                 };
                 append(source_filter);
+                append(retain);
+            }
+            Blend::SourceOut => {
+                // RGB first, for the same reason. The alpha to leave,
+                // coverage * As * (1 - Ad) + (1 - coverage) * Ad, takes two
+                // blends: the first gives the ratio of its parts at Ad = 0
+                // and Ad = 1, the second, as for SrcIn, scales it.
+                let (mut ratio, mut alpha) = (params, params);
+                ratio.stage[3] = 10;
+                alpha.stage[3] = 7;
+                let (Some(ratio), Some(retain)) = (
+                    extra_filter(ratio, Blend::SourceOut, true),
+                    extra_filter(alpha, Blend::SourceIn, true),
+                ) else {
+                    return;
+                };
+                append(source_filter);
+                append(ratio);
                 append(retain);
             }
             Blend::DestinationAtop => {
