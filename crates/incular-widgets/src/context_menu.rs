@@ -370,6 +370,24 @@ impl ContextMenuButtonType {
     }
 }
 
+impl ContextMenuButtonType {
+    /// The catalog keys of this button's label: Flutter's resource name, which
+    /// [`WidgetsLocalizations`](crate::WidgetsLocalizations) also reads, and
+    /// the older `widgets.` form.
+    pub(crate) const fn message_keys(self) -> Option<[&'static str; 2]> {
+        Some(match self {
+            Self::Cut => ["cutButtonLabel", "widgets.cut_button_label"],
+            Self::Copy => ["copyButtonLabel", "widgets.copy_button_label"],
+            Self::Paste => ["pasteButtonLabel", "widgets.paste_button_label"],
+            Self::SelectAll => ["selectAllButtonLabel", "widgets.select_all_button_label"],
+            Self::LookUp => ["lookUpButtonLabel", "widgets.look_up_button_label"],
+            Self::SearchWeb => ["searchWebButtonLabel", "widgets.search_web_button_label"],
+            Self::Share => ["shareButtonLabel", "widgets.share_button_label"],
+            Self::Delete | Self::LiveTextInput | Self::Custom => return None,
+        })
+    }
+}
+
 /// One button of a context menu (Flutter's `ContextMenuButtonItem`).
 #[derive(Clone, Default)]
 pub struct ContextMenuButtonItem {

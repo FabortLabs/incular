@@ -128,6 +128,20 @@ pub(super) fn running_builder() -> Option<RunningBuilder> {
     building_element().map(RunningBuilder::Element)
 }
 
+/// Where a builder that runs now starts the work it owns.
+pub(crate) fn current_task_owner() -> Option<(
+    ReactiveRootId,
+    super::tasks::RuntimeSpawner,
+    super::tasks::TaskScope,
+)> {
+    let binding = current_binding()?;
+    Some((
+        binding.root,
+        binding.spawner.clone(),
+        binding.owner_scope.clone(),
+    ))
+}
+
 fn current_element() -> Option<ElementId> {
     super::BUILD_SCOPE.with(|scope| scope.borrow().as_ref().and_then(|scope| scope.element))
 }
@@ -1242,9 +1256,12 @@ impl Effect {
     pub fn mount(&self) -> bool {
         let Some(binding) = current_binding() else {
             if cfg!(debug_assertions) && !self.inner.reported.replace(true) {
-                incular_core::console_error!(
-                    "Incular error: the effect created at {} was mounted outside a build and does not run. Mount it in the closure of `Application::new` or in a `Builder`; the item builder of a list runs during layout, so wrap the item in a `Builder`.",
-                    self.inner.created
+                incular_core::FlutterError::report_unhandled(
+                    "incular-runtime",
+                    format!(
+                        "Incular error: the effect created at {} was mounted outside a build and does not run. Mount it in the closure of `Application::new` or in a `Builder`; the item builder of a list runs during layout, so wrap the item in a `Builder`.",
+                        self.inner.created
+                    ),
                 );
             }
             return false;

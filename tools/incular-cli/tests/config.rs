@@ -8,6 +8,7 @@ use incular_cli::{
 const DEFAULTS: Defaults<'static> = Defaults {
     target: "my-app",
     version: "0.3.0",
+    description: None,
     has_mobile_feature: true,
 };
 
@@ -193,6 +194,43 @@ fn the_component_directory_is_a_rust_module() {
     assert!(message.contains("registry.dir"), "{message}");
     let message = error("[app]\nid = \"a.b\"\n[registry]\ntoken = \"x\"\n");
     assert!(message.contains("token"), "{message}");
+}
+
+#[test]
+fn web_builds_take_the_mobile_features_unless_they_have_their_own() {
+    let id = "[app]\nid = \"a.b\"\n";
+    let shared = resolve(&format!(
+        "{id}[build]\nmobile-features = [\"mobile\", \"material\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(shared.web_features(true), ["web", "material"]);
+    // The build then says which feature the package lacks.
+    assert_eq!(shared.web_features(false), ["material"]);
+    let own = resolve(&format!("{id}[build]\nweb-features = [\"site\"]\n")).unwrap();
+    assert_eq!(own.web_features(true), ["site"]);
+    assert!(error(&format!("{id}[build]\nweb-features = [\"a b\"]\n")).contains("web-features"));
+}
+
+#[test]
+fn web_base_is_a_folder_of_the_site() {
+    let base = |base: &str| format!("[app]\nid = \"a.b\"\n[web]\nbase = \"{base}\"\n");
+    for valid in ["/", "/shop/", "/a/b-1.0/"] {
+        let config = resolve(&base(valid)).unwrap();
+        assert_eq!(config.web.base.as_deref(), Some(valid));
+    }
+    for invalid in [
+        "",
+        "shop",
+        "/shop",
+        "shop/",
+        "//",
+        "/a//b/",
+        "/../",
+        "/a b/",
+        "https://x/",
+    ] {
+        assert!(error(&base(invalid)).contains("web.base"), "{invalid}");
+    }
 }
 
 #[test]

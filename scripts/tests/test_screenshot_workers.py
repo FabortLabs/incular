@@ -51,6 +51,26 @@ class ScreenshotWorkers(unittest.TestCase):
             launch.assert_called_once()
             launch.return_value.kill.assert_called_once()
 
+    def test_linux_waits_for_the_window_of_a_slow_first_start(self):
+        for opens, status in ((True, 0), (False, 2)):
+            with (
+                self.subTest(opens=opens),
+                TemporaryDirectory() as out,
+                patch.object(screenshots.subprocess, "Popen") as launch,
+                patch.object(screenshots.time, "sleep") as sleep,
+                patch.object(screenshots, "capture_window") as capture,
+                patch.object(screenshots, "linux_colors", return_value=42),
+                redirect_stdout(io.StringIO()),
+            ):
+                launch.return_value.poll.return_value = None
+                capture.side_effect = [(False, "")] * 2 + [(opens, "")] * 9
+                path = Path(out) / "counter"
+                self.assertEqual(screenshots.run_desktop(
+                    "linux", path, path.with_suffix(".png"), path.with_suffix(".log"), 10, ":99"
+                ), status)
+                self.assertEqual(sleep.call_count, 3 if opens else 11)
+                launch.return_value.kill.assert_called_once()
+
     def test_an_early_exit_while_waiting_for_the_first_frame_still_fails(self):
         with (
             TemporaryDirectory() as out,
