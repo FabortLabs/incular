@@ -118,6 +118,13 @@ a version and date when publishing.
   opaque, pixel-aligned retained lists. Off by default; unsupported scenes
   and backends keep full redraw.
 
+- Web: browser trackpad wheels now carry their device kind, fractional
+  position/distance, and discrete pinch scale. Two-finger scrolling pans
+  `InteractiveViewer` by default; pinch zooms at the pointer, while real
+  Control+wheel stays a scroll signal. Browser momentum is not replayed.
+  Hosts can use the shared `PointerScrollEvent`; legacy wheel input stays
+  supported.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

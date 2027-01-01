@@ -62,6 +62,10 @@ mod share;
 mod text_input;
 #[cfg(target_arch = "wasm32")]
 mod web_auth;
+#[cfg(target_arch = "wasm32")]
+mod wheel;
+#[cfg(target_arch = "wasm32")]
+mod wheel_sample;
 
 pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};
 pub use history::{BrowserRouteInformationProvider, UrlStrategy};
@@ -309,6 +313,7 @@ struct WebPlatformServices {
 impl WebPlatformServices {
     fn new(canvas: Option<web_sys::HtmlCanvasElement>, page_owned: bool) -> Self {
         page_events::install();
+        wheel::install();
         fonts::install();
         segmentation::install();
         text_input::install();
@@ -403,6 +408,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_keyboard_traversal(&self, window: &std::sync::Arc<winit::window::Window>) {
         page_events::install_tab_gate(window);
+        wheel::install_window(window);
     }
 
     fn release_keyboard_traversal(&self, window: &winit::window::Window) {
@@ -480,6 +486,7 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
         self.dom_views.remove_window(window.id());
         page_events::remove_tab_gate(window.id());
+        wheel::remove_window(window.id());
         semantics::unregister(window.id());
         // Winit leaves a closed window's canvas, and its last frame, in the
         // document.
@@ -569,6 +576,12 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         &self,
     ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
         text_input::take_events()
+    }
+
+    fn take_pointer_scroll_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_core::PointerScrollEvent)> {
+        wheel::take_events()
     }
 
     fn publish_semantics(

@@ -2207,7 +2207,40 @@ impl DesktopHost {
         }
     }
 
+    fn drain_platform_scroll_input(&mut self) {
+        for (native_id, scroll) in self.platform_services.take_pointer_scroll_events() {
+            let Some(id) = self.windows.get(&native_id).map(|state| state.surface.id()) else {
+                continue;
+            };
+            self.note_window_input(
+                native_id,
+                if scroll.kind == incular_core::PointerDeviceKind::Trackpad {
+                    InputKind::Trackpad
+                } else {
+                    InputKind::Mouse
+                },
+            );
+            let event = PlatformEvent::Input(incular_core::InputEvent::PointerScroll(scroll));
+            #[cfg(feature = "devtools")]
+            if self.devtools_state.inspect_platform_input(
+                &self.application,
+                id,
+                scroll.position,
+                false,
+                std::iter::once(&event),
+            ) {
+                if let Some(state) = self.windows.get(&native_id) {
+                    state.window.request_redraw();
+                }
+                continue;
+            }
+            self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
+            self.request_frame_if_needed(id);
+        }
+    }
+
     fn drain_platform_text_input(&mut self) {
+        self.drain_platform_scroll_input();
         let routed = self.platform_services.take_routed_text_input_events();
         let legacy = self
             .platform_services
@@ -2945,6 +2978,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         native_id: NativeWindowId,
         event: WindowEvent,
     ) {
+        // Route already-captured browser wheels before a subsequent native
+        // key event can change modifier state.
+        self.drain_platform_scroll_input();
         if matches!(event, WindowEvent::Destroyed)
             && self.pending_native_destructions.remove(&native_id)
         {

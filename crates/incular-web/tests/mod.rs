@@ -10,3 +10,5 @@ mod child_order;
 mod native_html_view;
 #[path = "page_services.rs"]
 mod page_services;
+#[path = "wheel_events.rs"]
+mod wheel_events;

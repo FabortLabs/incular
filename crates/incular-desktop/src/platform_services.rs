@@ -440,6 +440,16 @@ pub trait DesktopPlatformServices {
         Vec::new()
     }
 
+    /// Discrete scroll/scale signals captured outside Winit. The facade
+    /// prevents duplicate Winit delivery and wakes the host when it enqueues
+    /// samples. Native adapters without such metadata retain their usual
+    /// Winit wheel events.
+    fn take_pointer_scroll_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_core::PointerScrollEvent)> {
+        Vec::new()
+    }
+
     /// Receives a window's semantics while the services present them
     /// (after [`DesktopSemanticsEvent::Enable`]). Platforms without an
     /// AccessKit adapter, such as a browser page, render these themselves.

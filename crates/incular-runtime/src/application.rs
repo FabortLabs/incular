@@ -157,6 +157,7 @@ fn is_pointer_packet(event: &PlatformEvent) -> bool {
                 | InputEvent::TrackpadGesture(_)
                 | InputEvent::Scroll { .. }
                 | InputEvent::ScrollAt { .. }
+                | InputEvent::PointerScroll(_)
         ),
         PlatformEvent::HoverDevice(_) => true,
         _ => false,

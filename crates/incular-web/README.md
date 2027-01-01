@@ -68,6 +68,36 @@ requires the web and displays an error in that widget's slot. Browser
 factory registration and raw DOM element callbacks are available only
 on the browser target.
 
+## Trackpad scrolling and pinching
+
+Under `InteractiveViewer`, two-finger trackpad scrolling pans by default;
+a mouse wheel zooms, and a true browser pinch zooms at the pointer. A real
+held Control key is distinguished from the synthetic Control flag on pinch
+wheel events. Scroll events stay discrete, including browser-delivered
+momentum: Incular does not generate a second gesture or fling.
+
+The browser adapter uses [Flutter 3.50's wheel-delta handling](https://github.com/flutter/flutter/blob/ab2912035e160d9cad6306df307576da6128ebdb/engine/src/flutter/lib/web_ui/lib/src/engine/pointer_binding.dart#L680-L833), including
+legacy wheelDelta where supplied, line/page-unit conversion and device-pixel
+ratio. Firefox does not expose sufficient legacy wheel metadata, so its
+ordinary wheels retain mouse behavior; a reported pinch still scales.
+Only the application's canvas is intercepted; existing canvas
+prevent-default and native host behavior are unchanged. Native adapters can
+supply `PointerScrollEvent` when their platform exposes the source.
+
+For example, an unthemed interactive canvas can opt out of scroll-to-zoom
+for trackpads (the default), while still allowing wheel zoom and pinch:
+
+```rust
+use incular::prelude::*;
+
+fn image_canvas() -> Widget {
+    InteractiveViewer::new(Widget::box_(Size::new(240., 240.), Color::rgba(36, 150, 90, 255)))
+        .boundary_margin(EdgeInsets::all(200.))
+        .trackpad_scroll_causes_scale(false)
+        .into()
+}
+```
+
 ## Page integration
 
 - `run_application` (and `incular::run`) draws the first window into a canvas

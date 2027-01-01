@@ -230,6 +230,7 @@ pub mod prelude {
     // Canvas text recording is an extension so rendering stays independent of shaping.
     pub use incular_widgets::CanvasTextExt;
 
+    pub use incular_core::PointerScrollEvent;
     // Motion: the extension traits and the functions every app reaches for.
     pub use incular_animation::{
         AnimationController, AnimationStatus, BoundedFrictionSimulation, ClampedSimulation, Curve,

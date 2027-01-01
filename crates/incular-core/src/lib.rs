@@ -105,9 +105,9 @@ pub use input::{
     ImeEvent, InputEvent, Key as KeyboardKey, KeyState, KeyboardEvent, Location,
     LogicalKeyboardKey, Modifiers, NamedKey, NormalizedPressure, PRIMARY_POINTER_BUTTON,
     PhysicalKeyboardKey, PointerContactMetadata, PointerDeviceKind, PointerPanZoomEvent,
-    PointerPanZoomPhase, PointerPhase, PointerSampleMetadata, SECONDARY_POINTER_BUTTON,
-    StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON, TrackpadGesture,
-    TrackpadGestureKind, TrackpadGesturePhase, WindowResizeDirection,
+    PointerPanZoomPhase, PointerPhase, PointerSampleMetadata, PointerScrollEvent,
+    SECONDARY_POINTER_BUTTON, StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON,
+    TrackpadGesture, TrackpadGestureKind, TrackpadGesturePhase, WindowResizeDirection,
     additional_pointer_button_mask, shortcut_letter,
 };
 pub use key::{
