@@ -5,6 +5,34 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Custom painters can draw styled paragraphs with `CanvasTextExt::draw_text` or reuse a laid-out `TextPainter` with `draw_text_painter`.
+
+- `ItemScrollController` scrolls lists and grids to an item whose height nobody
+  knows yet: `items.jump_to(500)`, `items.animate_to(ItemTarget::centered(500),
+  ..)`, or `ItemScrollController::starting_at(500)` to open there without
+  building the rows before it. `visible_items()` and
+  `on_visible_items_changed` report what is on screen. Pass it to
+  `.item_controller(&items)` on `ListView`, `GridView`, `SliverList`,
+  `SliverGrid` and the lists with known extents.
+- A fling or an `animate_to` no longer stops when a sliver corrects the scroll
+  offset during layout.
+- `ScrollDriveSample` has a new field, `finished`, for its last sample.
+- `Application::on_error` retains a UI-thread error callback for the lifetime of the application, including after non-blocking mobile and web startup.
+
+- `.masonry()` on a `GridView` or `SliverGrid` gives each tile its own height
+  and puts it in the column that ends first. It builds only the tiles near the
+  viewport, also after a jump. `.masonry_extents(|index, width| ..)` does the
+  same for tiles of known height, such as photos, without measuring them.
+- Capture a keyed painted repaint boundary or display list with `PictureCapture`, and asynchronously encode its straight-alpha pixels as PNG on native and web hosts.
+
+- New crate `incular-markdown`, as `incular::markdown` with the feature
+  `markdown`. `Markdown::new(text)` shows CommonMark with tables, task lists and
+  strikethrough, unstyled and selectable. A text that grows, or a
+  `MarkdownDocument` that gets `push`ed to, parses and builds only its last
+  block again. HTML stays text, images load nothing, and only `http`, `https`
+  and `mailto` links open.
+- DevTools shows instrumented application HTTP separately from its WebSocket traffic. The authenticated local UI displays bounded paths, query names and app-written tracing messages; automation and diagnostic reports retain the stricter projection. HTTP bodies, URL userinfo/query values/fragments and header values are omitted. Tracing capture uses an app-installed DiagnosticsTracingLayer or explicit subscriber opt-in, never an implicit global subscriber.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools
@@ -72,6 +100,9 @@ a version and date when publishing.
   `GpuTexture::with_yuv_color` sets matrix and range.
 - **Breaking (`incular-wgpu`):** `DmaBuf` has a list of `planes`. Move `fd`,
   `stride` and `offset` into one `DmaBufPlane`.
+- `incular::screen::keep_on()` keeps the screen on until its result is dropped,
+  and `incular::haptics::play(..)` plays a haptic effect, on every system that
+  can. The others answer `Unsupported`.
 - New crate `incular-location`, as `incular::location` with the feature
   `location`. `current()` tells where the device is and `positions()` goes on as
   it moves, on Android, iOS, Windows, macOS, Linux and the web. Both ask the user

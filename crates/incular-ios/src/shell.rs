@@ -14,6 +14,7 @@ mod accessibility;
 mod background;
 mod clipboard;
 mod controller;
+mod cursor;
 mod environment;
 mod feedback;
 mod files;
@@ -24,13 +25,14 @@ mod permissions;
 mod platform_views;
 mod pointers;
 mod scene;
+mod screen;
 mod selection;
 mod spelling;
 mod text_input;
 mod undo;
 mod view;
 
-use crate::accessibility::ElementChanges;
+use crate::{accessibility::ElementChanges, pointer_shape::PointerShape};
 use block2::RcBlock;
 use controller::IncularViewController;
 use incular_core::time::Instant;
@@ -99,6 +101,11 @@ impl IosShell {
         );
         effects.extend(
             engine
+                .take_mouse_cursor()
+                .map(|cursor| Effect::Cursor(cursor.into())),
+        );
+        effects.extend(
+            engine
                 .take_system_chrome_commands()
                 .into_iter()
                 .map(Effect::Chrome),
@@ -136,6 +143,7 @@ enum Effect {
     Undo(UndoManagerCommand),
     Feedback(MobileFeedback),
     OverlayStyle(SystemUiOverlayStyle),
+    Cursor(PointerShape),
     Chrome(SystemChromeCommand),
     Selection(TextSelectionActionRequest),
     TextMenu(SystemContextMenuRequest),
@@ -161,6 +169,7 @@ impl Effect {
                     controller.set_overlay_style(style);
                 }
             }
+            Self::Cursor(shape) => cursor::show(shape),
             Self::Chrome(command) => {
                 if let Some(controller) = controller() {
                     controller.apply(command);
@@ -180,7 +189,7 @@ impl Effect {
 thread_local! {
     static PENDING: RefCell<Option<Application>> = const { RefCell::new(None) };
     static SHELL: RefCell<Option<IosShell>> = const { RefCell::new(None) };
-    /// The view controller of the scene the application is shown in.
+    /// The view controller of the scene the application is or was shown in.
     static CONTROLLER: RefCell<Option<Retained<IncularViewController>>> =
         const { RefCell::new(None) };
     static EFFECTS: RefCell<VecDeque<Effect>> = const { RefCell::new(VecDeque::new()) };
@@ -260,9 +269,10 @@ fn push_effect(effect: Effect) {
 }
 
 /// Applies the queued effects in order. An effect that runs the engine again
-/// queues its effects behind the others.
+/// queues its effects behind the others. What the app asks before the first
+/// scene connects, such as its orientations, waits for that scene.
 fn apply_effects() {
-    if APPLYING.replace(true) {
+    if controller().is_none() || APPLYING.replace(true) {
         return;
     }
     while let Some(effect) = EFFECTS.with_borrow_mut(VecDeque::pop_front) {
@@ -404,6 +414,8 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    screen::install();
+    feedback::install_haptics(mtm);
     incular_host::install_notifications();
     background::install();
     incular_platform::notifications::install_opener(|link| {

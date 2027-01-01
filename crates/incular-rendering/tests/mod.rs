@@ -8,6 +8,8 @@ mod backdrop_key;
 mod backdrop_plan;
 #[path = "bounds_memo_pages.rs"]
 mod bounds_memo_pages;
+#[path = "canvas_blend_modes.rs"]
+mod canvas_blend_modes;
 #[path = "canvas_vertices.rs"]
 mod canvas_vertices;
 #[path = "color_filter_mode.rs"]
@@ -84,6 +86,8 @@ mod gradient_tiling;
 mod list_culling;
 #[path = "path_boolean.rs"]
 mod path_boolean;
+#[path = "path_data.rs"]
+mod path_data;
 #[path = "path_shapes.rs"]
 mod path_shapes;
 #[path = "prefetch_pictures.rs"]
