@@ -79,6 +79,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `media` | The system's player behind `VideoPlayerController` and `AudioPlayer`: Media3 on Android (0.9 MB of the APK), AVPlayer on iOS and macOS, `MediaPlayer` on Windows, GStreamer on Linux (loaded when used) and `<video>` on the web | No |
 | `biometrics` | `incular::biometrics`: checks the user by fingerprint or face, on the web through passkeys. | No |
 | `bluetooth` | `incular::bluetooth`: finds and talks to Bluetooth Low Energy devices, on the web in browsers based on Chromium. | No |
+| `sensors` | `incular::sensors`: foreground motion, heading, pressure and step streams where hardware supports them. | No |
 | `video` | `incular::video`: shows video frames of your own, and lets you read those of a camera. | No |
 | `camera` | `incular::camera`: the device's cameras, with preview, photos and frames. Enables `video` and `permission-camera`. | No |
 | `screen-capture` | `incular::screen_capture`: captures the screen, as a stream of frames or a screenshot. Enables `video`. | No |

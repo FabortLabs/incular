@@ -10,7 +10,7 @@ license.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/incular-sensors"
 categories = ["gui"]
-include = ["src/**", "android/**", "README.md", "LICENSE"]
+include = ["src/**", "android/**", "examples/**", "README.md", "LICENSE"]
 autotests = false
 
 [lints]

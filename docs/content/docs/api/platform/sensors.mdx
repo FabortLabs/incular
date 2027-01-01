@@ -22,7 +22,7 @@ async fn next_motion(readings: &mut SensorStream) {
 ```
 
 Keep the subscription in your app's task or state, and drop it when no longer
-needed. One subscription per sensor kind; share its values with other widgets.
+needed. One subscription per sensor kind (another returns `Busy`); share its values with other widgets.
 A slow reader receives the latest reading, and `lost()` counts overwritten
 ones. Nonfinite measurements and invalid pressures/headings are discarded.
 
@@ -59,8 +59,8 @@ returns `Unsupported` or a temporary `Unavailable`.
 | Steps | hardware step counter | CMPedometer | WinRT Pedometer | Unsupported |
 
 No measurements are invented for unsupported devices; Linux and macOS return
-Unsupported. The web fails a visible subscription without any valid readings
-rather than emitting a zero substitute.
+Unsupported. The web returns `Unsupported` after five visible seconds without any valid
+readings, rather than emitting a zero substitute.
 
 ## Units and axes
 
