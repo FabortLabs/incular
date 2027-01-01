@@ -1168,6 +1168,8 @@ mod linked_layers;
 mod logo_and_size_notifier;
 #[path = "magnifier.rs"]
 mod magnifier;
+#[path = "masonry.rs"]
+mod masonry;
 #[path = "media_query_flags.rs"]
 mod media_query_flags;
 #[path = "meta_data.rs"]

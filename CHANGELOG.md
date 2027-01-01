@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `.masonry()` on a `GridView` or `SliverGrid` gives each tile its own height
+  and puts it in the column that ends first. It builds only the tiles near the
+  viewport, also after a jump. `.masonry_extents(|index, width| ..)` does the
+  same for tiles of known height, such as photos, without measuring them.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

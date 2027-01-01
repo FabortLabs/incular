@@ -155,7 +155,7 @@ pub(super) fn fill_viewport_extent(available: f32, fallback: f32) -> f32 {
     }
 }
 
-fn set_cached_keep_alive(
+pub(super) fn set_cached_keep_alive(
     widgets: &mut FastHashMap<usize, Widget>,
     index: usize,
     source: SliverKeepAliveSource,
@@ -187,7 +187,7 @@ fn set_cached_keep_alive(
 
 /// Separates the live cache range from explicitly retained children. The
 /// ordinary case allocates no parking buffer.
-fn retain_fixed_cache(
+pub(super) fn retain_fixed_cache(
     widgets: &mut FastHashMap<usize, Widget>,
     range: &std::ops::Range<usize>,
     count: usize,
@@ -207,7 +207,7 @@ fn retain_fixed_cache(
     parked
 }
 
-fn fixed_cache_slots(
+pub(super) fn fixed_cache_slots(
     range: std::ops::Range<usize>,
     parked: &[usize],
 ) -> impl Iterator<Item = (usize, SliverChildPlacement)> + '_ {
@@ -5862,7 +5862,7 @@ fn adopt_natural_header_state(
 /// always comes from the new widget. If the static list can resolve keys,
 /// remap a parked child by key instead of pinning it to its prior index.
 /// Unrelated off-cache widgets are never built.
-fn transfer_keep_alives(
+pub(super) fn transfer_keep_alives(
     retained: &FastHashMap<usize, Widget>,
     fresh: &mut FastHashMap<usize, Widget>,
     count: usize,
@@ -6094,6 +6094,17 @@ fn adopt_indexed_keep_alives(
             fresh.find_child_index.as_ref(),
             probes,
         );
+        return true;
+    }
+    if let (Some(fresh), Some(retained)) = (
+        fresh
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<super::masonry::MasonryRenderSliver>()),
+        retained
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<super::masonry::MasonryRenderSliver>()),
+    ) {
+        fresh.adopt(retained, probes);
         return true;
     }
     false

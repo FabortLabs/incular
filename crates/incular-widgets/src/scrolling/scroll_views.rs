@@ -1,3 +1,4 @@
+use super::masonry::{Masonry, MasonryRenderSliver};
 use super::*;
 use incular_core::finite_non_negative;
 use std::rc::Weak;
@@ -1465,6 +1466,8 @@ pub struct GridView {
     strategy: Option<GridViewStrategy>,
     #[builder(default, setter(skip))]
     find_child_index: Option<FindChildIndex>,
+    #[builder(default, setter(skip))]
+    masonry: Option<Masonry>,
     #[builder(default)]
     grid_delegate: SliverGridDelegate,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_direction)]
@@ -1536,6 +1539,7 @@ impl GridView {
             children: crate::util::widgets(children),
             strategy: None,
             find_child_index: None,
+            masonry: None,
             grid_delegate,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
@@ -1622,6 +1626,31 @@ impl GridView {
         self
     }
 
+    /// Gives each tile its natural height instead of one height per row: the
+    /// next tile goes to the column that ends first, like photos on a pin
+    /// board. The grid delegate still sets the columns and the spacing, and
+    /// its tile size is the estimate for tiles nobody has seen yet.
+    ///
+    /// Only tiles near the viewport are built. After a jump over tiles that
+    /// were never measured, those at the start of the grid may change columns
+    /// once when they come into view. [`masonry_extents`](Self::masonry_extents)
+    /// avoids that.
+    #[must_use]
+    pub fn masonry(mut self) -> Self {
+        self.masonry = Some(Masonry::default());
+        self
+    }
+
+    /// A [`masonry`](Self::masonry) grid whose tile heights are known before
+    /// they are built, as for photos: `extent` returns the height of a tile
+    /// from its index and width. Tiles get exactly that height and nothing is
+    /// measured. In a horizontal grid, the two change places.
+    #[must_use]
+    pub fn masonry_extents(mut self, extent: impl Fn(usize, f32) -> f32 + 'static) -> Self {
+        self.masonry = Some(Masonry::with_extents(extent));
+        self
+    }
+
     /// Creates a lazily virtualized grid with a row-major builder and a
     /// Flutter-style sliver grid delegate. Optional children end the grid
     /// at the first missing item.
@@ -1656,6 +1685,7 @@ impl GridView {
                 custom_delegate: false,
             }),
             find_child_index: None,
+            masonry: None,
             grid_delegate: SliverGridDelegate::default(),
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
@@ -1978,51 +2008,64 @@ fn grid_view_widget(value: GridView) -> Widget {
             ..
         })
     );
-    let mut grid = match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
-        delegate: value.grid_delegate,
-        children: value.children,
-    }) {
-        GridViewStrategy::Count { delegate, children } => {
-            let children = Rc::new(children);
-            let explicit_children = children.clone();
-            let mut sliver = GridRenderSliver::from_builder(
-                children.len(),
-                delegate,
-                LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
-                    .with_automatic_keep_alive(automatic)
-                    .with_repaint_boundaries(repaint_boundaries)
-                    .with_automatic_semantic_indexes(semantic_indexes),
-                value.scroll_direction,
-            );
-            sliver.explicit_children = Some(explicit_children);
-            sliver
-        }
-        GridViewStrategy::Builder {
-            item_count,
-            unbounded,
-            delegate,
-            builder,
-            custom_delegate,
-        } => {
-            let mut sliver = GridRenderSliver::from_builder(
+    let (item_count, unbounded, delegate, builder, explicit_children) =
+        match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
+            delegate: value.grid_delegate,
+            children: value.children,
+        }) {
+            GridViewStrategy::Count { delegate, children } => {
+                let children = Rc::new(children);
+                let explicit_children = children.clone();
+                (
+                    children.len(),
+                    false,
+                    delegate,
+                    LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
+                        .with_automatic_keep_alive(automatic)
+                        .with_repaint_boundaries(repaint_boundaries)
+                        .with_automatic_semantic_indexes(semantic_indexes),
+                    Some(explicit_children),
+                )
+            }
+            GridViewStrategy::Builder {
                 item_count,
+                unbounded,
+                delegate,
+                builder,
+                custom_delegate,
+            } => (
+                item_count,
+                unbounded,
                 delegate,
                 builder
                     .with_automatic_keep_alive(automatic)
                     .with_repaint_boundaries(repaint_boundaries && !custom_delegate)
                     .with_automatic_semantic_indexes(semantic_indexes || custom_delegate),
-                value.scroll_direction,
-            );
-            sliver.open_end_lower_bound = unbounded.then_some(0);
-            sliver
-        }
-    };
-    grid.layout_keyed_tiles = value.find_child_index.is_some();
-    grid.find_child_index = value.find_child_index.map(|index| ListIndexLookup {
+                None,
+            ),
+        };
+    let find_child_index = value.find_child_index.map(|index| ListIndexLookup {
         index,
         include_active: true,
     });
-    let mut sliver: Box<dyn RenderSliver> = Box::new(grid);
+    let mut sliver: Box<dyn RenderSliver> = if let Some(masonry) = value.masonry {
+        Box::new(MasonryRenderSliver::new(
+            item_count,
+            unbounded,
+            delegate,
+            masonry,
+            builder,
+            find_child_index,
+        ))
+    } else {
+        let mut grid =
+            GridRenderSliver::from_builder(item_count, delegate, builder, value.scroll_direction);
+        grid.explicit_children = explicit_children;
+        grid.open_end_lower_bound = unbounded.then_some(0);
+        grid.layout_keyed_tiles = find_child_index.is_some();
+        grid.find_child_index = find_child_index;
+        Box::new(grid)
+    };
 
     if let Some(padding) = value.padding {
         sliver = Box::new(PaddingRenderSliver {

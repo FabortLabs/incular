@@ -124,6 +124,7 @@ mod ensure_visible;
 mod geometry;
 mod layout;
 mod lazy_builders;
+mod masonry;
 use lazy_builders::LazyBoxBuilder;
 pub use lazy_builders::ScrollItemBuilderResult;
 mod notifications;
