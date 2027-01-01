@@ -224,6 +224,19 @@ app's ID and name, which
 [notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
 Every desktop build gets the ID as `INCULAR_APP_ID`.
 
+### Shortcuts
+
+```toml
+[[shortcuts]]
+title = "New note"
+link = "notes://new"           # its scheme is one of [links] schemes
+```
+
+Actions behind the app's icon. Android gets them as static shortcuts, iOS in
+`Info.plist`, and Linux as actions of the desktop entry. On Windows and macOS the
+app shows them itself: the tool sets `INCULAR_SHORTCUTS` for the build.
+[The docs](../../docs/content/docs/api/platform/app-icon.mdx) have more.
+
 ### Background work
 
 ```toml

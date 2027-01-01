@@ -6,6 +6,7 @@ use incular_cli::{
     desktop,
     ios::{self, Destination},
     project::{AndroidPlugin, AndroidService, Profile},
+    shortcuts,
 };
 use std::{
     collections::BTreeSet,
@@ -598,6 +599,68 @@ fn links_reach_apple_and_linux() {
         "{entry}"
     );
     assert!(entry.contains("\nMimeType=x-scheme-handler/notes;x-scheme-handler/notes-beta;\n"));
+}
+
+const SHORTCUTS: &str = "[[shortcuts]]\ntitle = \"New \\\"note\\\" & more\"\nlink = \"notes://new?a=1&b=100%25\"\n\
+                         [[shortcuts]]\ntitle = \"@home's\"\nlink = \"notes-beta:home\"\n";
+
+#[test]
+fn shortcuts_reach_every_system() {
+    let config = config(&format!("{APP}{LINKS}{SHORTCUTS}"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    let activity =
+        "android:name=\"android.app.shortcuts\" android:resource=\"@xml/incular_shortcuts\"";
+    assert!(file(&files, MANIFEST).contains(activity));
+    let list = file(&files, "app/src/main/res/xml/incular_shortcuts.xml");
+    assert!(
+        list.contains("android:data=\"notes://new?a=1&amp;b=100%25\" />"),
+        "{list}"
+    );
+    assert!(list.contains("android:targetPackage=\"com.example.app\""));
+    let strings = file(&files, "app/src/main/res/values/incular_shortcuts.xml");
+    assert!(
+        strings.contains(">&quot;New \\&quot;note\\&quot; &amp; more&quot;</string>"),
+        "{strings}"
+    );
+    assert!(
+        strings.contains(">&quot;@home\\&apos;s&quot;</string>"),
+        "{strings}"
+    );
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(plist.contains(
+        "<key>UIApplicationShortcutItemType</key><string>notes-beta:home</string>\
+         <key>UIApplicationShortcutItemTitle</key><string>@home&apos;s</string></dict></array>"
+    ));
+    let entry = desktop::desktop_entry(&config, Path::new("/a b"), "a");
+    assert!(entry.contains("\nActions=shortcut0;shortcut1;\n"));
+    assert!(
+        entry.ends_with(
+            "\n[Desktop Action shortcut0]\nName=New \"note\" & more\n\
+             Exec=\"/a b\" \"notes://new?a=1&b=100%%25\"\n\
+             \n[Desktop Action shortcut1]\nName=@home's\nExec=\"/a b\" \"notes-beta:home\"\n"
+        ),
+        "{entry}"
+    );
+    assert_eq!(
+        shortcuts::shortcuts_variable(&config).as_deref(),
+        Some("notes://new?a=1&b=100%25 New \"note\" & more\nnotes-beta:home @home's")
+    );
+}
+
+#[test]
+fn an_app_without_shortcuts_gets_none() {
+    let config = config(&format!("{APP}{LINKS}"));
+    let files = gradle(&config, &BTreeSet::new()).files();
+    assert!(!file(&files, MANIFEST).contains("shortcuts"));
+    assert!(
+        !files
+            .iter()
+            .any(|(path, _)| path.ends_with("incular_shortcuts.xml"))
+    );
+    let plist = ios::info_plist(&config, "demo", Destination::Device);
+    assert!(!plist.contains("UIApplicationShortcutItem"));
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("Action"));
+    assert_eq!(shortcuts::shortcuts_variable(&config), None);
 }
 
 /// macOS's own tools accept the bundle, and the system starts it.

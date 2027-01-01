@@ -17,6 +17,7 @@ mod controller;
 mod environment;
 mod feedback;
 mod files;
+mod icon;
 mod keyboard;
 mod launch;
 mod links;
@@ -405,6 +406,7 @@ fn start_engine(mtm: MainThreadMarker) {
     clipboard::install();
     files::install();
     links::install();
+    icon::install();
     incular_host::install_notifications();
     background::install();
     incular_platform::notifications::install_opener(|link| {

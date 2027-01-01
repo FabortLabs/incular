@@ -47,6 +47,8 @@ Android platform integration for Incular.
 - A link arrives as the `VIEW` intent of the activity and goes to the router and
   `incular::links`. `links::open` starts only activities that accept links from a
   browser (`BROWSABLE`).
+- `incular::icon_shortcuts` are dynamic shortcuts (`IconShortcuts`) that view a link. With the
+  `store-review` feature, `incular::store_review` asks Google Play (`StoreReview`).
 - `Notifications.kt` shows notifications. Alarms wake its receiver for later
   ones, in a process that need not have the native library, and it sets them
   again after a restart. A tap starts the activity with a token that only the

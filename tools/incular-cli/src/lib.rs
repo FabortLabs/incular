@@ -49,6 +49,7 @@ pub mod process;
 pub mod project;
 pub mod registry;
 pub mod releases;
+pub mod shortcuts;
 pub mod test;
 pub mod updates;
 pub mod web;
@@ -261,6 +262,8 @@ fn info(args: &InfoArgs) -> Result<()> {
         .map(|scheme| format!("{scheme}:"))
         .chain(config.links.domains.iter().cloned())
         .collect();
+    let shortcuts = config.shortcuts.iter();
+    let shortcuts: Vec<_> = shortcuts.map(|shortcut| shortcut.title.as_str()).collect();
     let rows = [
         (
             "Package",
@@ -281,6 +284,7 @@ fn info(args: &InfoArgs) -> Result<()> {
         ("Hot reload", hot_reload),
         ("Permissions", list_or_none(&config.permissions.names())),
         ("Links", list_or_none(&links)),
+        ("Shortcuts", list_or_none(&shortcuts)),
         ("Background", list_or_none(&config.background.names())),
         (
             "Android",

@@ -11,6 +11,8 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod environment;
 #[cfg(target_os = "macos")]
+mod icon;
+#[cfg(target_os = "macos")]
 mod links;
 #[cfg(target_os = "macos")]
 pub mod native_views;
@@ -119,6 +121,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn install_links(&self, _declared: Option<&incular_platform::links::DeclaredLinks>) {
         links::install();
+    }
+
+    fn install_icon_services(&self, application: &incular_runtime::Application) {
+        icon::install(application.declared_icon_shortcuts());
     }
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {

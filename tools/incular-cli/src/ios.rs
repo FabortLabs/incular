@@ -8,6 +8,7 @@ use crate::{
     permissions::{Location, Precision},
     plist, process,
     project::{Profile, Project},
+    shortcuts,
 };
 use anyhow::{Context, Result, bail};
 use std::{
@@ -154,6 +155,7 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
                 .to_owned(),
         ),
     ]);
+    generated.extend(shortcuts::ios_entry(&config.shortcuts));
     generated.extend(config.background.ios_entries(&config.ios_bundle_id()));
     let approximate = |location: &Location| location.precision == Precision::Approximate;
     if config

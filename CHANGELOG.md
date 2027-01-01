@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `[[shortcuts]]` in `Incular.toml` are actions behind the app's icon on
+  Android, iOS, macOS, Windows and Linux, and `incular::icon_shortcuts::set`
+  changes them while the app runs. Each opens one of the app's links.
+  `incular::badge::set` shows a number on the icon, and
+  `incular::store_review::request` asks the app's store for its review prompt;
+  on Android that takes the `store-review` feature.
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

@@ -1,0 +1,120 @@
+---
+title: App Icon
+description: Shortcuts behind the app's icon, a number on it, and the store's review prompt.
+icon: AppWindow
+---
+
+Three small APIs for what belongs to the app itself and not to one of its
+windows. Like the other [device APIs](/docs/api/platform/device-apis), they work
+from any thread and answer `Unsupported` where a system can't do it.
+
+| | Android | iOS | macOS | Windows | Linux | Web |
+| --- | --- | --- | --- | --- | --- | --- |
+| Shortcuts in `Incular.toml` | Yes | Yes | While it runs | Once it ran | Installed apps | No |
+| `icon_shortcuts::set` | Yes | Yes | While it runs | Yes | No | No |
+| `badge::set` | No | With notifications allowed | Yes | While it runs | KDE, Ubuntu | Installed apps |
+| `store_review::request` | Google Play | App Store | App Store | Microsoft Store | No | No |
+
+## Shortcuts
+
+A long press on the icon shows them, or a right click in the taskbar or the
+Dock. Each opens one of the app's [links](/docs/api/platform/links), so there is
+nothing new to handle: a `Router` goes to the link's route, and
+`links::incoming()` reports it.
+
+Declare those that never change in `Incular.toml`, with a scheme of `[links]`:
+
+```toml
+[links]
+schemes = ["notes"]
+
+[[shortcuts]]
+title = "New note"
+link = "notes://new"
+
+[[shortcuts]]
+title = "Search"
+link = "notes://search"
+```
+
+Phones and Linux have these from the moment the app is installed. Browsers take
+only addresses of the site itself as shortcuts, in a web app manifest, and no
+links with a scheme. An app can bring such a manifest in `platform/web`.
+
+Add others while the app runs, such as what the user opened last:
+
+```rust
+use incular::{
+    device::DeviceError,
+    icon_shortcuts::{self, Shortcut},
+};
+
+pub async fn show_recent(titles: &[(u32, String)]) -> Result<(), DeviceError> {
+    icon_shortcuts::set(
+        titles
+            .iter()
+            .map(|(id, title)| Shortcut::new(title, format!("notes://open/{id}"))),
+    )
+    .await
+}
+```
+
+They come after the declared ones, in place of those from the last call. Call it
+at each start: phones and Windows keep the list, macOS does not. Most systems
+show about four in all. Linux and browsers take no list from a running app.
+
+## A number on the icon
+
+```rust
+use incular::badge;
+
+pub fn unread_changed(unread: u32) {
+    drop(badge::set(unread));
+}
+```
+
+0 takes it away.
+
+- **iOS** shows it only when the user allows notifications, and answers
+  `PermissionDenied` otherwise. Declare `notifications` under
+  [`[permissions]`](/docs/api/platform/declarations) and ask for it first.
+- **Windows** lays it over the taskbar buttons of the open windows, as `9+` above
+  9. It takes the place of a
+  [taskbar overlay icon](/docs/api/platform/shortcuts-tray).
+- **Linux** desktops don't tell whether they show it, so `badge::capabilities()`
+  says `Unknown`. KDE and Ubuntu do for an app that is installed from its
+  [package](/docs/api/platform/packaging).
+- **Browsers** show it for a site that the user installed as an app.
+- **Android** answers `Unsupported`. Its launchers count the app's notifications
+  by themselves, each in its own way.
+
+## Asking for a review
+
+```rust
+use incular::store_review;
+
+pub fn finished_third_project() {
+    drop(store_review::request());
+}
+```
+
+`Ok` means that the store was asked. No store says whether it showed the prompt,
+or what the user did, and each shows it to one person only a few times a year.
+So ask after the user has finished something, go on whatever the answer is, and
+put no button for it in the app: it would often do nothing. Apple and Google
+refuse apps that ask for a good rating first.
+
+Google Play's prompt comes with a library, so it is behind a feature:
+
+```toml
+[dependencies]
+incular = { version = "0.1", features = ["store-review"] }
+```
+
+It shows only in an app that Play installed; use
+its internal test track to
+[try it](https://developer.android.com/guide/playcore/in-app-review). In the same way, Windows needs the app's package from the
+Microsoft Store.
+
+In tests, `icon_shortcuts::fake`, `badge::fake` and `store_review::fake` answer
+in place of the system.

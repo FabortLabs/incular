@@ -4,15 +4,17 @@ use incular_platform::{
     AppLifecycleState, ApplicationActivation, ApplicationShellError, CapabilitySupport,
     NativePointerSample, NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities,
     PlatformLifecycle, PlatformOperationResult, SemanticsAnnouncement,
-    SystemEnvironmentPreferences, WindowKind,
+    SystemEnvironmentPreferences, WindowKind, badge,
     device::{DeviceError, DeviceReply},
+    icon_shortcuts,
     links::{self, Capabilities, DeclaredLinks},
     notifications::{self, DeclaredApp, Notification, NotificationHost},
     permissions::{PermissionRequest, PermissionStatus, install_host},
+    store_review,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use incular_runtime::TokioHandle;
-use incular_runtime::{NativeApplicationShellRequest, UiDispatcher};
+use incular_runtime::{Application, NativeApplicationShellRequest, UiDispatcher};
 use incular_widgets::{NoopPlatformMenuDelegate, PlatformMenuDelegate};
 use std::{rc::Rc, sync::Arc};
 use winit::{
@@ -132,6 +134,14 @@ pub trait DesktopPlatformServices {
         links::install_host(capabilities, |_, reply| {
             reply.send(Err(DeviceError::Unsupported));
         });
+    }
+
+    /// Installs what answers `incular_platform`'s `icon_shortcuts`, `badge` and
+    /// `store_review`, before the first window opens.
+    fn install_icon_services(&self, _application: &Application) {
+        icon_shortcuts::install_unsupported();
+        badge::install_unsupported();
+        store_review::install_unsupported();
     }
 
     /// Adjusts attributes for an application window before it is created,

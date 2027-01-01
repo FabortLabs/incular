@@ -8,7 +8,7 @@
 
 use crate::{
     background::Background, links::Links, package::config::PackageConfig, permissions::Permissions,
-    updates::Updates,
+    shortcuts::Shortcut, updates::Updates,
 };
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
@@ -139,6 +139,7 @@ pub struct RawConfig {
     network: NetworkConfig,
     permissions: Permissions,
     links: Links,
+    shortcuts: Vec<Shortcut>,
     background: Background,
     android: RawAndroid,
     ios: RawIos,
@@ -268,6 +269,8 @@ pub struct AppConfig {
     pub network: NetworkConfig,
     pub permissions: Permissions,
     pub links: Links,
+    /// The actions behind the app's icon.
+    pub shortcuts: Vec<Shortcut>,
     pub background: Background,
     pub android: AndroidConfig,
     pub ios: IosConfig,
@@ -328,6 +331,7 @@ impl AppConfig {
             network,
             permissions,
             links,
+            shortcuts,
             background,
             android,
             ios,
@@ -366,6 +370,7 @@ impl AppConfig {
             network,
             permissions,
             links,
+            shortcuts,
             background,
             android: AndroidConfig {
                 min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
@@ -449,6 +454,7 @@ impl AppConfig {
         }
         self.permissions.validate()?;
         self.links.validate()?;
+        crate::shortcuts::validate(&self.shortcuts, &self.links)?;
         self.package.validate()?;
         self.updates.as_ref().map_or(Ok(()), Updates::validate)?;
         check_app_id(&self.id)?;

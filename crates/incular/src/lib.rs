@@ -44,7 +44,8 @@ pub use incular_widgets::widget_previews;
 ))]
 #[doc(inline)]
 pub use incular_platform::{
-    background, clipboard, device, files, links, notifications, permissions,
+    background, badge, clipboard, device, files, icon_shortcuts, links, notifications, permissions,
+    store_review,
 };
 
 /// Checks the user by fingerprint or face.
@@ -671,6 +672,14 @@ const DECLARED_LINKS: Option<&str> = option_env!("INCULAR_LINKS");
 ))]
 const DECLARED_APP: Option<&str> = option_env!("INCULAR_APP");
 
+/// `[[shortcuts]]`, which these systems get from the app itself; set like the
+/// others.
+#[cfg(all(
+    feature = "desktop-host",
+    any(target_os = "macos", target_os = "windows")
+))]
+const DECLARED_SHORTCUTS: Option<&str> = option_env!("INCULAR_SHORTCUTS");
+
 /// The app's id, under which its background tasks are kept; set like the
 /// others.
 #[cfg(all(
@@ -694,6 +703,9 @@ pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_
     application.declare_links(DECLARED_LINKS.and_then(links::DeclaredLinks::parse));
     application.declare_id(DECLARED_ID);
     application.declare_app(DECLARED_APP.and_then(notifications::DeclaredApp::parse));
+    application.declare_icon_shortcuts(
+        DECLARED_SHORTCUTS.map_or_else(Vec::new, icon_shortcuts::Item::parse_declared),
+    );
     incular_windows::run_application(application)
 }
 /// Runs the native macOS event loop on the calling main thread.
@@ -701,6 +713,9 @@ pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_
 #[cfg(all(feature = "desktop-host", target_os = "macos"))]
 pub fn run(mut application: incular_runtime::Application) -> Result<(), incular_macos::RunError> {
     application.declare_id(DECLARED_ID);
+    application.declare_icon_shortcuts(
+        DECLARED_SHORTCUTS.map_or_else(Vec::new, icon_shortcuts::Item::parse_declared),
+    );
     incular_macos::run_application(application)
 }
 

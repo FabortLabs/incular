@@ -35,6 +35,9 @@ text; settings open at the page of the permission.
 
 `links::open` goes through `NSWorkspace`.
 
+`incular::icon_shortcuts` are in the Dock menu, which the application delegate
+makes each time it opens. `incular::badge` labels the Dock tile.
+
 `incular::notifications` needs `permission-notifications` and an app bundle. It
 shares its code with iOS (`incular_host::install_notifications`).
 

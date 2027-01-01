@@ -156,6 +156,8 @@ internal object IncularNative {
     @JvmStatic fun openAppSettings(): Boolean = activity?.let(Permissions::openSettings) ?: false
 
     /** Opens [address] in another app; false when none takes it or no activity is there to ask. */
+    @JvmStatic fun setIconShortcuts(lines: String): Boolean = context?.let { IconShortcuts.set(it, lines) } ?: false
+
     @JvmStatic fun openLink(address: String): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(address))
             // Only what apps offer to links from anywhere, as browsers do.

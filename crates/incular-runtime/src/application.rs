@@ -54,6 +54,7 @@ use incular_core::{
     ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, KeyboardEvent, Offset,
     RestorationKey,
 };
+use incular_platform::icon_shortcuts;
 use incular_platform::links::{self, DeclaredLinks};
 use incular_platform::notifications::DeclaredApp;
 use incular_platform::{
@@ -212,6 +213,7 @@ pub struct Application {
     single_instance_policy: Option<SingleInstancePolicy>,
     declared_links: Option<DeclaredLinks>,
     declared_app: Option<DeclaredApp>,
+    declared_icon_shortcuts: Vec<icon_shortcuts::Item>,
     declared_id: Option<&'static str>,
     link_routing: Cell<bool>,
     display_catalog: Arc<RwLock<DisplayCatalog>>,
@@ -531,6 +533,7 @@ impl Application {
             single_instance_policy: None,
             declared_links: None,
             declared_app: None,
+            declared_icon_shortcuts: Vec::new(),
             declared_id: None,
             link_routing: Cell::new(true),
             display_catalog,
@@ -860,6 +863,19 @@ impl Application {
     #[must_use]
     pub const fn declared_app(&self) -> Option<&DeclaredApp> {
         self.declared_app.as_ref()
+    }
+
+    /// Tells which shortcuts the app declares, for Windows and macOS, where the
+    /// app itself shows them.
+    #[doc(hidden)]
+    pub fn declare_icon_shortcuts(&mut self, shortcuts: Vec<icon_shortcuts::Item>) {
+        self.declared_icon_shortcuts = shortcuts;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn declared_icon_shortcuts(&self) -> &[icon_shortcuts::Item] {
+        &self.declared_icon_shortcuts
     }
 
     /// Tells the app's id, under which desktops keep its data.
