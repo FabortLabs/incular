@@ -160,6 +160,7 @@ pub struct WgpuRenderer {
     pub(super) presentation_target: Option<OffscreenTarget>,
     pub(super) retained_layer_images:
         incular_core::fast_hash::FastHashMap<usize, super::layer_images::RetainedLayerImage>,
+    pub(super) uniform_layer_images: super::layer_images::UniformLayerRasterCache,
     pub(super) offscreen_cache:
         incular_core::fast_hash::FastHashMap<incular_painting::LayerId, OffscreenCacheEntry>,
     pub(super) effect_cache:
@@ -643,6 +644,7 @@ impl WgpuRenderer {
             destination_targets: None,
             presentation_target: None,
             retained_layer_images: Default::default(),
+            uniform_layer_images: Default::default(),
             offscreen_cache: Default::default(),
             effect_cache: Default::default(),
             #[cfg(not(incular_d3d11))]

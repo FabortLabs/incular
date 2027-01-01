@@ -34,6 +34,13 @@ desktop implementation.
 The `media` feature plays videos and sounds with GStreamer. It is loaded when the
 first one opens: building needs no headers, and an application starts without it.
 
+The software video producer uploads the newest decoded RGBA sample only
+once per live GPU allocation, even when several widgets or a resizing
+window draw it at different sizes. A new publication, flushing seek,
+device change or matching-device release invalidates that upload; failures
+remain retryable. This does not change GStreamer's format negotiation,
+stride assumptions or hardware-decoder support.
+
 `links::open` asks the desktop portal, and `xdg-open` where there is none.
 
 `incular::notifications` talks to `org.freedesktop.Notifications` on the session

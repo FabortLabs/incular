@@ -280,7 +280,7 @@ impl WgpuRenderer {
         Ok(self.owned_layer_image(target))
     }
 
-    fn owned_layer_image(&self, target: OffscreenTarget) -> LayerGpuImage {
+    pub(super) fn owned_layer_image(&self, target: OffscreenTarget) -> LayerGpuImage {
         self.owned_layer_images.fetch_add(1, Ordering::Relaxed);
         LayerGpuImage {
             target,

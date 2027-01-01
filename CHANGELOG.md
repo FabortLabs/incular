@@ -5,6 +5,13 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Retained recordings of one exact full opaque rectangle share a tiny
+  same-format GPU raster instead of allocating full source textures;
+  explicit captures still have their requested dimensions.
+- Linux video avoids remapping and uploading the same decoded sample
+  again when several views or a paused window draw it at different sizes.
+  New samples, seeks, failed uploads, device changes and release stay fresh.
+
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor
   paints it. Signals and inherited values read below still update it. DevTools

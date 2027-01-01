@@ -24,7 +24,7 @@ use incular_host::{MediaEventSender, MediaFile, MediaLink, upload_frame};
 use incular_platform::PhysicalSize;
 use incular_runtime::UiDispatcher;
 use incular_wgpu::{
-    GpuDevice, GpuTexture, GpuTextureSource, external_texture, wgpu::TextureFormat,
+    GpuDevice, GpuTexture, GpuTextureError, GpuTextureSource, external_texture, wgpu::TextureFormat,
 };
 use incular_widgets::{
     DurationRange, MediaError, MediaEvent, MediaEvents, MediaKind, MediaPlayerBackend,
@@ -306,7 +306,7 @@ impl Pipeline {
     fn seek(&self, position: Duration, speed: f32) -> bool {
         let position = i64::try_from(position.as_nanos()).unwrap_or(i64::MAX);
         // SAFETY: a live element.
-        unsafe {
+        let moved = unsafe {
             (self.gst.gst_element_seek)(
                 self.playbin,
                 speed.into(),
@@ -317,7 +317,15 @@ impl Pipeline {
                 gst::SEEK_TYPE_NONE,
                 -1,
             ) != 0
+        };
+        if moved {
+            // A flushing seek invalidates freshness even while the previous
+            // sample remains visible until the next preroll. Do not discard
+            // a frame that arrived concurrently with the seek.
+            // SAFETY: the Shared lives until this pipeline stops.
+            unsafe { &*self.shared }.frames.lock().invalidate_upload();
         }
+        moved
     }
 
     fn position(&self) -> Option<Duration> {
@@ -601,16 +609,11 @@ impl Shared {
     fn show(&self, pull: impl FnOnce(&'static Gst) -> *mut c_void) -> c_int {
         let Ok(gst) = Gst::get() else { return 0 };
         if let Some(frame) = Frame::new(gst, pull(gst)) {
-            #[expect(clippy::cast_precision_loss, reason = "sizes are small")]
-            let size = Size::new(frame.width as f32, frame.height as f32);
-            let mut frames = self.frames.lock();
-            let old = frames.newest.replace(frame);
-            let resized = std::mem::replace(&mut frames.size, size) != size;
-            drop(frames);
+            let (old, resized) = self.frames.lock().publish(frame);
             drop(old);
             // The first size arrives here before the video is ready, whose
             // event has it too.
-            if resized {
+            if let Some(size) = resized {
                 self.events.send(MediaEvent::Resized(size));
             }
             self.events.send(MediaEvent::Frame);
@@ -678,6 +681,29 @@ struct FrameState {
     newest: Option<Frame>,
     size: Size,
     texture: Option<GpuTexture>,
+    // Publication, not timestamp or pixel identity: even equal-looking
+    // samples can be new decoder buffers.
+    generation: u64,
+    uploaded_generation: Option<u64>,
+}
+
+impl FrameState {
+    fn publish(&mut self, frame: Frame) -> (Option<Frame>, Option<Size>) {
+        #[expect(clippy::cast_precision_loss, reason = "sizes are small")]
+        let size = Size::new(frame.width as f32, frame.height as f32);
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .expect("video sample generations exhausted");
+        let old = self.newest.replace(frame);
+        (
+            old,
+            (std::mem::replace(&mut self.size, size) != size).then_some(size),
+        )
+    }
+    fn invalidate_upload(&mut self) {
+        self.uploaded_generation = None;
+    }
 }
 
 impl Frames {
@@ -686,33 +712,89 @@ impl Frames {
     }
 }
 
-impl GpuTextureSource for Frames {
-    fn texture(&self, gpu: &GpuDevice, _size: PhysicalSize) -> Option<GpuTexture> {
-        let mut state = self.lock();
-        let kept = state.texture.take().filter(|old| old.gpu() == gpu);
-        let Some(frame) = &state.newest else {
-            state.texture = kept;
-            return state.texture.clone();
+impl FrameState {
+    fn resolve_texture(
+        &mut self,
+        gpu: &GpuDevice,
+        upload: impl FnOnce(
+            &GpuDevice,
+            Option<GpuTexture>,
+            (u32, u32),
+            &[u8],
+        ) -> Result<GpuTexture, GpuTextureError>,
+    ) -> Option<GpuTexture> {
+        if gpu.is_lost() {
+            if self
+                .texture
+                .as_ref()
+                .is_some_and(|texture| texture.gpu() == gpu)
+            {
+                self.texture = None;
+                self.invalidate_upload();
+            }
+            return None;
+        }
+        if self.uploaded_generation == Some(self.generation)
+            && let Some(texture) = self.texture.as_ref().filter(|texture| texture.gpu() == gpu)
+        {
+            return Some(texture.clone());
+        }
+        let kept = self.texture.take().filter(|old| old.gpu() == gpu);
+        self.invalidate_upload();
+        let Some(frame) = &self.newest else {
+            self.texture = kept;
+            return self.texture.clone();
         };
+        #[cfg(test)]
+        frame_cost::MAPS.set(frame_cost::MAPS.get() + 1);
         let uploaded = frame.read(|pixels| {
-            upload_frame(
-                gpu,
-                kept,
-                (frame.width, frame.height),
-                TextureFormat::Rgba8Unorm,
-                frame.width * 4,
-                pixels,
-            )
+            let uploaded = upload(gpu, kept, (frame.width, frame.height), pixels);
+            #[cfg(test)]
+            if uploaded.is_ok() {
+                frame_cost::UPLOAD_BYTES.set(frame_cost::UPLOAD_BYTES.get() + pixels.len());
+                frame_cost::UPLOADS.set(frame_cost::UPLOADS.get() + 1);
+            }
+            uploaded
         });
         match uploaded {
-            Some(Ok(texture)) => state.texture = Some(texture),
+            Some(Ok(texture)) => {
+                self.texture = Some(texture);
+                self.uploaded_generation = Some(self.generation);
+            }
             Some(Err(error)) => tracing::warn!("cannot show a video frame: {error}"),
             None => tracing::warn!("cannot read a video frame"),
         }
-        state.texture.clone()
-    }
-
-    fn release(&self, _gpu: &GpuDevice) {
-        self.lock().texture = None;
+        self.texture.clone()
     }
 }
+
+impl GpuTextureSource for Frames {
+    fn texture(&self, gpu: &GpuDevice, _size: PhysicalSize) -> Option<GpuTexture> {
+        self.lock().resolve_texture(gpu, |gpu, kept, size, pixels| {
+            upload_frame(
+                gpu,
+                kept,
+                size,
+                TextureFormat::Rgba8Unorm,
+                size.0 * 4,
+                pixels,
+            )
+        })
+    }
+
+    fn release(&self, gpu: &GpuDevice) {
+        let mut state = self.lock();
+        if state
+            .texture
+            .as_ref()
+            .is_some_and(|texture| texture.gpu() == gpu)
+        {
+            state.texture = None;
+            state.invalidate_upload();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/media_frame_cost.rs"]
+mod frame_cost;
