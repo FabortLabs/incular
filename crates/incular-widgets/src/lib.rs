@@ -419,10 +419,10 @@ pub use incular_rendering::{
 };
 pub use incular_rendering::{SelectionResult, SelectionUtils};
 pub use incular_scroll::{
-    ClampingScrollPhysics, FixedExtentSliverMetrics, PageMetrics, PageMetricsUpdate,
-    ScrollAnimation, ScrollAnimationCompletion, ScrollController, ScrollControllerError,
-    ScrollDragDetails, ScrollDriveMove, ScrollDriveSample, ScrollMetrics,
-    ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
+    ClampingScrollPhysics, FixedExtentSliverMetrics, ItemPosition, ItemScrollController,
+    ItemTarget, PageMetrics, PageMetricsUpdate, ScrollAnimation, ScrollAnimationCompletion,
+    ScrollController, ScrollControllerError, ScrollDragDetails, ScrollDriveMove, ScrollDriveSample,
+    ScrollMetrics, ScrollMetricsNotification, ScrollNotification, ScrollNotificationContext,
     ScrollNotificationSubscription, ScrollNotificationType, ScrollPhysics,
     ScrollViewKeyboardDismissBehavior, SliverConstraints, SliverGrowthDirection,
     SliverLayoutDimensions, SliverUserScrollDirection, TrackingScrollController, ViewportOffset,
@@ -560,8 +560,8 @@ pub use scrolling::SliverPaddingExtents;
 pub use scrolling::{ClipOverlapBehavior, SliverClipRRect, SliverClipRect};
 pub use scrolling::{
     CustomScrollView, DecoratedSliver, EdgeDragScrollError, EdgeDragViewport,
-    EdgeDraggingAutoScroller, EnsureVisible, FloatingHeaderSnapMode, GridView, KeyedSliver,
-    ListBody, ListView, NestedScrollView, NotificationListener,
+    EdgeDraggingAutoScroller, EnsureVisible, FloatingHeaderSnapMode, GridView, IndexedSliver,
+    KeyedSliver, ListBody, ListView, NestedScrollView, NotificationListener,
     OverScrollHeaderStretchConfiguration, PageController, PageControllerError, PageReadError,
     PageView, PersistentHeaderBuilder, PersistentHeaderLayoutSettings,
     PersistentHeaderShowOnScreenConfiguration, PinnedHeaderSliver, ReorderItemProxyDecorator,

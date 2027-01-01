@@ -436,6 +436,13 @@ lazy vocabulary for large indexed data. Their retained `SliverViewport`
 implementation builds only the visible range plus a bounded cache and never
 expands `0..item_count` into Widget values.
 
+An `ItemScrollController` scrolls these lists and grids to an item by index and
+reports the items on screen. An indexed render sliver describes its rows
+through `SliverItemExtents`; `ItemRenderSliver` wraps it, and the viewport
+places the requested item between its measuring sweeps. The rows before the
+target keep estimated extents until they scroll into view, and take their real
+place without moving what is on screen.
+
 The fixed path computes content extent as checked/saturating
 `item_count * item_extent`, then derives an exclusive range with direct
 division: `floor((offset-cache)/extent)..ceil((offset+viewport+cache)/extent)`.

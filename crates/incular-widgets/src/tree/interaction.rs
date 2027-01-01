@@ -3316,6 +3316,34 @@ impl WidgetTree {
         true
     }
 
+    /// Carries a running drive over a correction its own viewport applied
+    /// while it laid out (Flutter's `correctBy`, which keeps the activity).
+    /// `before` is the offset and revision the layout started from: a drive
+    /// that expected anything else had already lost the position. An
+    /// application's own simulation has absolute positions, which a
+    /// correction outdates, so it still ends.
+    pub(super) fn rebase_scroll_drives(
+        &mut self,
+        controller: &ScrollController,
+        before: incular_scroll::OwnedDrive,
+    ) {
+        for driver in &mut self.input.scroll_flings {
+            let follows = match driver.simulation {
+                ScrollTickerMotion::BuiltIn(_) => true,
+                ScrollTickerMotion::Custom { steers, .. } => steers,
+            };
+            if follows
+                && driver.controller == *controller
+                && driver.activity.is_current()
+                && driver.expected_offset == before.offset
+                && driver.expected_revision == before.revision
+            {
+                driver.expected_offset = controller.offset();
+                driver.expected_revision = controller.revision();
+            }
+        }
+    }
+
     fn refresh_local_ballistics(&mut self, now: Instant) {
         let stopped: Vec<_> = self
             .input
@@ -3422,6 +3450,7 @@ impl WidgetTree {
                     metrics: driver.controller.metrics(),
                     position,
                     velocity,
+                    finished: naturally_done,
                 });
                 if !driver.activity.is_current() {
                     continue;
@@ -3679,6 +3708,13 @@ impl WidgetTree {
             if reduced_motion {
                 // Keep the existing Start, but land and close without a ticker.
                 self.hold_scroll_flings(&controller);
+                if let incular_scroll::ScrollDriveRequest::Simulation {
+                    land: Some(land), ..
+                } = request
+                {
+                    land();
+                    continue;
+                }
                 let activity = controller.start_owned_driven_activity();
                 if let incular_scroll::ScrollDriveRequest::Offset(request) = request {
                     controller.jump_to_position(request.target);
@@ -3725,10 +3761,12 @@ impl WidgetTree {
             incular_scroll::ScrollDriveRequest::Simulation {
                 simulation,
                 move_to,
+                land,
             } => (
                 ScrollTickerMotion::Custom {
                     simulation,
                     move_to,
+                    steers: land.is_some(),
                 },
                 true,
             ),
@@ -6099,6 +6137,7 @@ impl WidgetTree {
                         self.diagnostics.compositor_only_updates += 1;
                         self.diagnostics.scroll_offset_updates += 1;
                         self.sync_scroll_overlay(_render);
+                        Self::settle_item_slivers(config, false);
                         let has_overlay_children = self
                             .element_for_render(_render)
                             .and_then(|element| self.elements.get(element.0))

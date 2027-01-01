@@ -2918,6 +2918,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-list-jump-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-localization-example"
 version = "0.1.6"
 dependencies = [

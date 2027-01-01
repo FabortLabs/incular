@@ -565,6 +565,8 @@ pub struct ListView {
     add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
+    #[builder(default, setter(transform = |items: &ItemScrollController| Some(items.clone())))]
+    item_controller: Option<ItemScrollController>,
     #[builder(default, setter(strip_option))]
     primary: Option<bool>,
     #[builder(default, setter(strip_option))]
@@ -644,6 +646,7 @@ impl ListView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -691,6 +694,7 @@ impl ListView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -765,6 +769,7 @@ impl ListView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -836,6 +841,14 @@ impl ListView {
     #[must_use]
     pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
         self.add_repaint_boundaries = enabled;
+        self
+    }
+
+    /// Lets `items` scroll to an item by its index, start at one, and report
+    /// the items on screen. Works beside [`controller`](Self::controller).
+    #[must_use]
+    pub fn item_controller(mut self, items: &ItemScrollController) -> Self {
+        self.item_controller = Some(items.clone());
         self
     }
 
@@ -1284,6 +1297,13 @@ fn list_view_widget(value: ListView) -> Widget {
         ),
     };
 
+    if let Some(items) = value.item_controller {
+        sliver = super::item_scroll::ItemRenderSliver::wrap(
+            items,
+            if separated { 2 } else { 1 },
+            sliver,
+        );
+    }
     let implicit_media_padding = value.padding.is_none();
     sliver = Box::new(PaddingRenderSliver {
         inner: RefCell::new(sliver),
@@ -1481,6 +1501,8 @@ pub struct GridView {
     add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
+    #[builder(default, setter(transform = |items: &ItemScrollController| Some(items.clone())))]
+    item_controller: Option<ItemScrollController>,
     #[builder(default, setter(strip_option))]
     primary: Option<bool>,
     #[builder(default, setter(strip_option))]
@@ -1544,6 +1566,7 @@ impl GridView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -1664,6 +1687,7 @@ impl GridView {
             add_semantic_indexes: true,
             add_repaint_boundaries: false,
             controller: None,
+            item_controller: None,
             primary: None,
             padding: None,
             cache_extent: None,
@@ -1709,6 +1733,14 @@ impl GridView {
         callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
     ) -> Self {
         self.find_child_index = Some(Rc::new(callback));
+        self
+    }
+
+    /// Lets `items` scroll to an item by its index, start at one, and report
+    /// the items on screen. Works beside [`controller`](Self::controller).
+    #[must_use]
+    pub fn item_controller(mut self, items: &ItemScrollController) -> Self {
+        self.item_controller = Some(items.clone());
         self
     }
 
@@ -2023,6 +2055,9 @@ fn grid_view_widget(value: GridView) -> Widget {
         include_active: true,
     });
     let mut sliver: Box<dyn RenderSliver> = Box::new(grid);
+    if let Some(items) = value.item_controller {
+        sliver = super::item_scroll::ItemRenderSliver::wrap(items, 1, sliver);
+    }
 
     if let Some(padding) = value.padding {
         sliver = Box::new(PaddingRenderSliver {
