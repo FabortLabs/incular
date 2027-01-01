@@ -14,6 +14,8 @@
 #[cfg(target_arch = "wasm32")]
 mod announcements;
 #[cfg(target_arch = "wasm32")]
+mod background;
+#[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom_view_placement;
@@ -89,12 +91,23 @@ pub fn run_application(application: incular_runtime::Application) -> Result<(), 
 
 /// Runs an application whose first window draws into `canvas`. Later
 /// windows keep their logical size in canvases floating over the page.
+///
+/// In a service worker, which has no page, nothing is drawn: the browser
+/// started the application for its background tasks.
 pub fn run_application_in(
     application: incular_runtime::Application,
     canvas: CanvasTarget,
 ) -> Result<(), RunError> {
     #[cfg(target_arch = "wasm32")]
     {
+        if background::is_in_worker() {
+            application.install_background_work();
+            incular_platform::device::install_ui_thread(|work| work());
+            permissions::install_in_worker();
+            notifications::install_in_worker();
+            background::install_in_worker();
+            return Ok(());
+        }
         let page_owned = matches!(canvas, CanvasTarget::Element(_));
         let services = WebPlatformServices::new(resolve_canvas(canvas)?, page_owned);
         // An app inside someone else's page leaves its address alone.
@@ -442,6 +455,10 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
         notifications::install();
+    }
+
+    fn install_background(&self, _id: Option<&str>) {
+        background::install();
     }
 
     fn apply_text_input_command(

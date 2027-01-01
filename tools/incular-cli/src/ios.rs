@@ -154,6 +154,7 @@ pub fn info_plist(config: &AppConfig, executable: &str, destination: Destination
                 .to_owned(),
         ),
     ]);
+    generated.extend(config.background.ios_entries(&config.ios_bundle_id()));
     let approximate = |location: &Location| location.precision == Precision::Approximate;
     if config
         .permissions

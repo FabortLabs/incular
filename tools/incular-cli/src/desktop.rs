@@ -176,9 +176,11 @@ fn cargo(project: &Project, subcommand: &str) -> Command {
     command
 }
 
-/// Tells `incular` what Windows and Linux learn from the app itself. It reads
-/// this while it is compiled.
+/// Tells `incular` what desktops learn from the app itself. It reads this while
+/// it is compiled.
 fn declare(command: &mut Command, config: &AppConfig) {
+    // Background tasks are kept under it.
+    command.env("INCULAR_APP_ID", &config.id);
     if let Some(app) = app_variable(config) {
         command.env("INCULAR_APP", app);
     }

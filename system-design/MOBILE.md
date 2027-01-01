@@ -16,7 +16,7 @@ which, and the crate READMEs describe the code as it is.
 | Permissions (§12) | Raw `[android] permissions` and `[ios] info` entries | Portable `[permissions]` and the runtime request API |
 | `Incular.toml` (§14) | The keys §14.2 lists as read today | `[permissions]`, `[links]`, `[privacy]`, `[assets]`, `[strings]`, icons and splash screens |
 | Tooling (§15) | `new`, `init`, `run`, `build`, `devices`, `info`, `clean`, `doctor`; signed APKs and app bundles; ad hoc signed iOS bundles | Signing for iPhones, App Store packages, `logs`, `eject` |
-| Background work (§13.7) | | All of it |
+| Background work (§13.7) | `[background]`, scheduled tasks that start the app without a view, work that goes on after the user left | Alarms, other kinds of foreground services |
 
 When a phase lands, move the parts it settles into
 [ARCHITECTURE.md](ARCHITECTURE.md), `specs/architecture.json` and the crate
@@ -670,7 +670,7 @@ in-app purchases come later and need extra store-side setup.
 > Still open: `[strings]`, the privacy manifest, permissions that plugins
 > require, and the names of §12.4 left out (`reminders`, `push`,
 > `nearby-wifi`, `health`, `nfc`, `tracking`, `foreground-service`,
-> `background-tasks`, `exact-alarms`).
+> `exact-alarms`).
 
 One portable declaration in `Incular.toml`, keyed by capability rather than by
 platform constant:
@@ -769,7 +769,7 @@ Implemented for camera, microphone, location in use and notifications as
 | `internet` | `INTERNET`, `ACCESS_NETWORK_STATE` | — | — (ATS applies, §13.5) | **Always on.** Flutter adds `INTERNET` only to debug manifests and release builds silently lose network; we add it unless `internet = false`. |
 | `vibrate` | `VIBRATE` | — | — | Added automatically when haptics are used |
 | `foreground-service` (kind) | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_<TYPE>` (API 34+) and `<service android:foregroundServiceType>` | — | `UIBackgroundModes` (`audio`, `location`, …) | Phase 4 |
-| `background-tasks` | WorkManager dependency | — | `UIBackgroundModes: fetch, processing`, `BGTaskSchedulerPermittedIdentifiers` | Phase 4 |
+| `background-tasks`, as `[background] tasks` | `RECEIVE_BOOT_COMPLETED`, `ACCESS_NETWORK_STATE` and the `<service>` of a `JobScheduler` job | — | `UIBackgroundModes: fetch, processing`, `BGTaskSchedulerPermittedIdentifiers` | Done |
 | `exact-alarms` | `SCHEDULE_EXACT_ALARM` or `USE_EXACT_ALARM` | Special (Settings) | — | Play policy |
 
 ## 13. Everything else in the manifest and `Info.plist`
@@ -876,10 +876,14 @@ domains = ["example.com", "*.example.com"]           # verified https links
 
 ### 13.7 Background execution, alarms, services
 
-Background modes, foreground services, WorkManager and `BGTaskScheduler`
-are phase 4. They need an engine that runs Rust without a view (headless
-engine) and a policy for how much of the runtime starts. The `Incular.toml`
-keys are reserved (`[background]`) so the schema does not change later.
+`incular::background` runs tasks on a schedule and finishes what the user began;
+`[background]` declares both. `JobScheduler` and `BGTaskScheduler` start the app
+for a task. The shell then runs `main` and starts the engine as always, but no
+view connects to it, so no window opens and nothing is built or drawn until the
+user opens the app. `JobScheduler` needs no library, unlike WorkManager.
+
+Still open: alarms, and foreground services of other kinds than `dataSync`, such
+as for music and navigation.
 
 ## 14. Project layout and configuration
 

@@ -1,8 +1,8 @@
 //! The application and scene delegates.
 
 use super::{
-    CONTROLLER, controller::IncularViewController, environment, launch, links, view::IncularView,
-    with_shell,
+    CONTROLLER, background, controller::IncularViewController, environment, launch, links,
+    view::IncularView, with_shell,
 };
 use incular_platform::AppLifecycleState;
 use objc2::{
@@ -170,6 +170,7 @@ define_class!(
             // The clock's format changes without a notification.
             environment::refresh();
             lifecycle(AppLifecycleState::Inactive);
+            background::enter_foreground();
         }
 
         #[unsafe(method(sceneDidEnterBackground:))]

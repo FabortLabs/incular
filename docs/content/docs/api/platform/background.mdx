@@ -1,0 +1,200 @@
+---
+title: Background Work
+description: Run tasks on a schedule, also after the app has closed, and finish what the user began after they leave.
+icon: Moon
+---
+
+`incular::background` runs tasks at times the system picks, and keeps the app
+going for work the user began, with the same calls on Android, iOS, Windows,
+macOS, Linux and the web.
+
+| Call | Answer |
+| --- | --- |
+| `register(name, task)` | Says what a task does; call it before `incular::run` |
+| `schedule(Schedule::new(name))` | Runs it once, or again and again |
+| `cancel(name)` | Ends its schedule |
+| `run_now(name)` | Runs it at once |
+| `finish(title, work)` | Does something to its end, also when the user leaves |
+| `capabilities()` | What this system can do |
+
+Phones have to know in `Incular.toml` what the app does. Desktops and browsers
+need none of it:
+
+```toml
+[background]
+tasks = true     # scheduled tasks start the app after it has ended
+finish = true    # `finish` goes on after the user left
+```
+
+## Tasks
+
+```rust
+use incular::background::{self, Schedule};
+use incular::device::DeviceError;
+use incular::prelude::*;
+use std::time::Duration;
+
+async fn sync() -> Result<(), DeviceError> {
+    println!("syncing");
+    Ok(())
+}
+
+fn main() {
+    background::register("sync", |_task| sync());
+    drop(background::schedule(
+        Schedule::new("sync")
+            .every(Duration::from_hours(6))
+            .needs_network(),
+    ));
+    let app = Application::new(|_context| {
+        Directionality::new(TextDirection::Ltr, Text::new("Always up to date")).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+Both calls come before `run`, because a phone may start the app only for the
+task, without a window. Schedule at every start: the same schedule again changes
+nothing, and another one with the same name takes its place. A task that the app
+no longer registers is forgotten.
+
+| Option of `Schedule` | Effect |
+| --- | --- |
+| `every(interval)` | Again and again. Without it, the task runs once |
+| `after(delay)` | Not before then; otherwise the first run comes after one interval, or at once |
+| `needs_network()` | Only while there is a network |
+| `needs_charging()` | Only while the device is on a charger |
+
+Times are the earliest ones. Phones wait for a moment that suits them, sometimes
+for hours, and iOS never starts an app twice within about 15 minutes.
+
+A task that returns an error runs again after 30 seconds, then after a minute,
+and so on up to five hours, but never later than its next turn. `task.failures`
+counts them. A system that needs its time back drops the task's future, which
+counts as an error too, and so does an app that ends or crashes during the run.
+So save as you go, and make sure that a task which starts over does no harm.
+
+A task never runs twice at the same time, not even in two copies of the app.
+`run_now` waits for a run that goes on already, so a "Sync now" button needs no
+check. Scheduling a one-time task while it runs makes it run once more after
+that, so nothing is missed.
+
+To show news in the app, hand it to the UI thread with
+`device::post_to_ui_thread`. To tell a user who isn't there, show a
+[notification](/docs/api/platform/notifications).
+
+## Finishing what the user began
+
+```rust
+use incular::background;
+use incular::device::{DeviceError, DeviceFuture};
+
+async fn upload(photo: &str) -> Result<(), DeviceError> {
+    println!("uploading {photo}");
+    Ok(())
+}
+
+pub fn upload_all(photos: Vec<String>) -> DeviceFuture<()> {
+    background::finish("Uploading photos", move |work| async move {
+        for (index, photo) in photos.iter().enumerate() {
+            work.message(format!("{} of {}", index + 1, photos.len()));
+            upload(photo).await?;
+            work.progress((index + 1) as f32 / photos.len() as f32);
+        }
+        Ok(())
+    })
+}
+```
+
+Call it while the user is in the app. Phones show the title, the message and the
+progress, Android 13 and later only if the user allows
+[notifications](/docs/api/platform/notifications). Without `finish = true` the
+work runs too, but it may stand still once the user leaves. The answer is what the work returns, or `Stopped` when the user or the
+system stopped it, which drops its future.
+
+## What each system does
+
+| | Android | iOS | Windows, macOS, Linux | Web |
+| --- | --- | --- | --- | --- |
+| Tasks while the app is open | Yes | Yes | Yes | Yes |
+| Tasks after it has closed | Yes | Yes | No | Chromium, with a worker file |
+| `needs_network` | Yes | Yes | Yes | Yes |
+| `needs_charging` | Yes | Yes | Yes | No |
+| `finish` after the user left | Yes | iOS 26 | Yes | While the page is open |
+
+A task whose time passed while the app was closed runs when it opens again. What
+a system can't do answers `Unsupported`, so ask `capabilities()`.
+
+- **Android** runs tasks as jobs of its `JobScheduler`, also after a restart, but
+  not after the user force-stopped the app. Each has about ten minutes. `finish`
+  runs in a foreground service with a notification, for which Google Play wants
+  an explanation in its console.
+- **iOS** gives a task half a minute, or some minutes if it needs a network or a
+  charger. It learns from how the user uses the app and may not run tasks of one
+  that they swiped away. Before iOS 26, `finish` has about half a minute after
+  the user leaves.
+- **Desktops** keep schedules under the app's ID, which `cargo incular` tells
+  the app while it builds it. With plain `cargo`, set `INCULAR_APP_ID` for the
+  build. Otherwise the schedules last until the app ends, and it says so.
+- **Browsers** run tasks while a page of the app is open, in one of them if there
+  are several.
+
+### A web app that is closed
+
+Chromium can start a service worker when the network returns, and now and then
+for an app that the user installed. Put this file beside the page, with the name
+of your own script:
+
+```js title="incular-worker.js"
+import init from "./app.js";
+self.incular = init;
+```
+
+and name it in the page's `<head>`:
+
+```html
+<meta name="incular-worker" content="incular-worker.js" />
+```
+
+The worker then runs `main` and the tasks, without a window: `incular::run`
+returns at once. It shares no memory with the page, so keep what a task finds
+where both can read it, such as on your server or in IndexedDB. Safari and
+Firefox start no worker for this.
+
+A directory can have only one worker. If the app has one already, such as for
+offline use, add the two lines to its file and name that in the `<meta>`. It has
+to be a module, and takes over from its last version at once
+(`skipWaiting()`).
+
+## Testing
+
+Test what a task does by calling it. A fake shows what the app asks for:
+
+```rust
+use incular::background::{self, BackgroundRequest, Schedule};
+use std::{sync::mpsc, time::Duration};
+
+pub fn keep_in_sync() {
+    let daily = Schedule::new("sync").every(Duration::from_hours(24));
+    drop(background::schedule(daily));
+}
+
+#[test]
+fn the_app_syncs_every_day() {
+    let (sender, scheduled) = mpsc::channel();
+    let _background = background::fake(move |request| {
+        if let BackgroundRequest::Schedule { schedule, reply } = request {
+            sender.send(schedule).unwrap();
+            reply.send(Ok(()));
+        }
+    });
+    keep_in_sync();
+    let daily = Some(Duration::from_hours(24));
+    assert_eq!(scheduled.recv().unwrap().every, daily);
+}
+```
+
+To try a schedule on an Android device, have the system run it at once with
+`adb shell cmd jobscheduler run -f <app id> <job id>`; `adb shell dumpsys
+jobscheduler <app id>` lists the jobs.

@@ -106,6 +106,14 @@ on the browser target.
   `HtmlElementView::new("registered-type")`. The factory gets the view ID
   and optional JSON creation parameters. Use a fresh, detached element
   per mounted view; a duplicate registration keeps the prior factory.
+- Background tasks (`incular::background`) run while a page is open. Chromium
+  also runs them after it was closed, once the network returns or, for an
+  installed app, now and then, if the page names a worker file of the app's:
+  `<meta name="incular-worker" content="incular-worker.js">`. Next to the
+  page, that file holds `import init from "./app.js"; self.incular = init;`
+  with the name of your generated module. The app's `main` then runs in a
+  service worker, without `window` or `document`, and `run` returns without
+  drawing.
 - Browser history: give a `Router` a `BrowserRouteInformationProvider`. The
   router starts at the route in the URL, its navigations add history entries,
   and the back and forward buttons deliver the entry they reach. Routes live in
@@ -182,7 +190,8 @@ failing on console errors, a missing context, no presented frame or a blank
 screenshot. `--examples`, `--backends`, `--profile` and `--software`
 (SwiftShader, for machines without a GPU) narrow or adapt the run. The
 `Screenshots` workflow runs the WebGL2 pass on every push.
-`scripts/web-notifications.py` then tries the `notifications` example's service worker. Firefox and Safari are not covered by it.
+`scripts/web-notifications.py` then tries the `notifications` example's service worker,
+and `scripts/web-background.py` the `background` example's. Firefox and Safari are not covered by it.
 
 ## Updating bundled Inter
 

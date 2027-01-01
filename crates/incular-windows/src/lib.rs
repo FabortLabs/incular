@@ -24,6 +24,8 @@ mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
+mod power;
+#[cfg(target_os = "windows")]
 mod resize;
 #[cfg(target_os = "windows")]
 mod system_listener;
@@ -135,6 +137,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn install_notifications(&self, app: Option<&incular_platform::notifications::DeclaredApp>) {
         notifications::install(app);
+    }
+
+    fn install_background(&self, id: Option<&str>) {
+        incular_desktop::install_background_host(id, Some(power::is_charging));
     }
 
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {

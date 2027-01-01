@@ -5,6 +5,8 @@ mod activation;
 #[cfg(target_os = "macos")]
 mod application_shell;
 #[cfg(target_os = "macos")]
+mod background;
+#[cfg(target_os = "macos")]
 mod clipboard;
 #[cfg(target_os = "macos")]
 mod environment;
@@ -121,6 +123,10 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn install_notifications(&self, _app: Option<&incular_platform::notifications::DeclaredApp>) {
         incular_host::install_notifications();
+    }
+
+    fn install_background(&self, id: Option<&str>) {
+        background::install(id);
     }
 
     fn take_exit_request(&self, ask: bool) -> bool {

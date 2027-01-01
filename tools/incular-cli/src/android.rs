@@ -252,6 +252,12 @@ pub fn build(
             reviewed.join(" and ")
         );
     }
+    if package == PackageKind::Bundle && project.config.background.finish {
+        eprintln!(
+            "note: Google Play asks in its console what the app does in its foreground service, \
+             which `finish` under [background] declares"
+        );
+    }
     Ok(gradle_project
         .join("app")
         .join("build")
@@ -529,6 +535,7 @@ fn gradle_files(project: &GradleProject<'_>) -> Vec<(PathBuf, String)> {
     let link_filters = link_filters(&config.links);
     let notifies = config.permissions.notifications.is_some();
     let receiver = if notifies { NOTIFICATION_RECEIVER } else { "" };
+    let services = config.background.android_services();
     let label = process::xml_escape(&config.name);
     let kotlin_path = |path: &Path| process::kotlin_string(&process::portable(path));
     let mut source_sets = String::new();
@@ -695,7 +702,7 @@ android {{
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 {link_filters}        </activity>
-{receiver}        <!-- Images and files that the app copied, for the app they are pasted into. -->
+{receiver}{services}        <!-- Images and files that the app copied, for the app they are pasted into. -->
         <provider
             android:name="dev.incular.ClipboardProvider"
             android:authorities="${{applicationId}}.incular.clipboard"
@@ -729,7 +736,9 @@ android {{
 fn uses_permissions(config: &AppConfig) -> String {
     let mut xml = String::new();
     // Writing to a `String` can't fail.
-    for (name, permission) in config.permissions.android(&config.android.permissions) {
+    let mut extra = config.android.permissions.clone();
+    extra.extend(config.background.android_permissions());
+    for (name, permission) in config.permissions.android(&extra) {
         let _ = write!(
             xml,
             "    <uses-permission android:name=\"{}\"",

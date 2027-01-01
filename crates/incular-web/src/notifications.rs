@@ -64,6 +64,18 @@ pub(crate) fn install() {
     respond.forget();
 }
 
+/// For the service worker that runs background tasks. Its notifications open
+/// the page, which hears of the responses.
+pub(crate) fn install_in_worker() {
+    let supported = CapabilitySupport::Supported;
+    install_host(
+        Capabilities::new(supported)
+            .actions(CapabilitySupport::from_supported(has_actions()))
+            .schedule(CapabilitySupport::Unsupported),
+        WebNotifications,
+    );
+}
+
 struct WebNotifications;
 
 impl NotificationHost for WebNotifications {

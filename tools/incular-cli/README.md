@@ -113,6 +113,10 @@ info = {}                      # Info.plist entries, e.g. { UIFileSharingEnabled
 schemes = []                   # e.g. "notes", for notes://today
 domains = []                   # e.g. "example.com" or "*.example.com"
 
+[background]                   # see below
+tasks = false
+finish = false
+
 [network]
 cleartext = false              # plain HTTP to any host
 cleartext-domains = []         # plain HTTP to these hosts and their subdomains
@@ -195,6 +199,25 @@ and opens others.
 With `notifications` under `[permissions]`, it also sets `INCULAR_APP` to the
 app's ID and name, which
 [notifications](../../docs/content/docs/api/platform/notifications.mdx) show there.
+Every desktop build gets the ID as `INCULAR_APP_ID`.
+
+### Background work
+
+```toml
+[background]
+tasks = true                   # scheduled tasks start the app after it has ended
+finish = true                  # what the user began goes on after they leave
+```
+
+These declare what
+[`incular::background`](../../docs/content/docs/api/platform/background.mdx) uses
+on phones. The user is asked for neither, but Android shows the progress of
+`finish` only to those who allow `notifications`.
+
+- **Android** gets the services and their permissions. Google Play asks in its
+  console what an app with `finish` does in its foreground service.
+- **iOS** gets the background modes and the identifiers of the tasks.
+- **Desktops and browsers** have nothing to declare.
 
 ### Plain HTTP
 

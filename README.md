@@ -252,9 +252,12 @@ notifications = {}
 [links]
 schemes = ["hello"]            # hello://anything opens the app
 domains = ["example.com"]      # so do its https addresses, on Android and iOS
+
+[background]
+tasks = true                   # scheduled tasks run after the app has closed, on Android and iOS
 ```
 
-`[permissions]` and `[links]` write the Android manifest, `Info.plist` and desktop entry for you; see [Permissions and Links](docs/content/docs/api/platform/declarations.mdx). `[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
+`[permissions]`, `[links]` and `[background]` write the Android manifest, `Info.plist` and desktop entry for you; see [Permissions and Links](docs/content/docs/api/platform/declarations.mdx). `[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
 
 ### Android and iOS setup
 

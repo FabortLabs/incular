@@ -29,6 +29,7 @@
 //! §14 and §15 for the design.
 
 pub mod android;
+pub mod background;
 pub mod cli;
 pub mod config;
 pub mod desktop;
@@ -241,6 +242,7 @@ fn info(args: &InfoArgs) -> Result<()> {
         ("Hot reload", hot_reload),
         ("Permissions", list_or_none(&config.permissions.names())),
         ("Links", list_or_none(&links)),
+        ("Background", list_or_none(&config.background.names())),
         (
             "Android",
             format!(

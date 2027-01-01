@@ -79,6 +79,8 @@ The newer visual integration galleries are:
   light. It asks for the camera when it is turned on.
 - `video` — a network video in the system's player on Android, iOS and macOS,
   with a seek bar and a full screen that Android's Back leaves first.
+- `background` — a task that runs every 15 minutes, on phones also after the app
+  has closed, and an upload that goes on when the user turns to another app.
 - `notifications` — a tea timer whose notification comes now or in ten seconds,
   with a button, on every system. Run it with `cargo incular run`: macOS shows
   notifications only of an app bundle.

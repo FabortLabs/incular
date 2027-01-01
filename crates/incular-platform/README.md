@@ -58,6 +58,13 @@ host only shows and cancels. A host keeps `Notification::response` with each
 notification and hands it to `notifications::deliver` for a tap; the shell's
 `install_opener` then brings the app to the front and follows the link.
 
+`background` keeps the schedules of an app's tasks and runs them, in one place
+for every system. A `BackgroundHost` only stores a record for each task, says
+whether there is a network and a charger, and has the system start the app when
+a task is due. With `Clock::App` the scheduler starts tasks itself while the app
+runs; with `Clock::System` the host calls `run_task` or `run_due`. `finish`
+gives the host a `Work` to keep the app going for and to show.
+
 ## Files
 
 `files` has the pickers and the app's own folders. A `FileHandle` is a path, an
