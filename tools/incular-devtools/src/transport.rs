@@ -1354,8 +1354,32 @@ async fn apply_message<S>(
                 state.tree_resync_pending = false;
             }
         }
-        // This UI reads typed state instead; other tools use the events.
-        Message::Event(TargetEvent::ServiceEvent { .. }) => {}
+        Message::Response {
+            payload: Ok(ResponsePayload::ServiceExtension { json }),
+            ..
+        } if matches!(request.as_ref(), Some(RequestMethod::CallServiceExtension { name, .. })
+            if name == incular_devtools_protocol::http_activity::APP_DIAGNOSTICS_CAPTURE) =>
+        {
+            if json.len() <= 64
+                && let Ok(value) = serde_json::from_str::<serde_json::Value>(&json)
+                && let Some(enabled) = value.get("enabled").and_then(serde_json::Value::as_bool)
+                && let Ok(mut state) = model.lock()
+            {
+                state.app_capture_enabled = Some(enabled);
+                if !enabled {
+                    state.http_activity.clear_pending();
+                }
+            }
+        }
+        Message::Event(TargetEvent::ServiceEvent { kind, json }) => {
+            if kind == incular_devtools_protocol::http_activity::HTTP_ACTIVITY_EVENT
+                && let Ok(mut state) = model.lock()
+                && state.app_capture_enabled != Some(false)
+                && state.http_activity.apply_json(&json)
+            {
+                state.app_capture_enabled = Some(true);
+            }
+        }
         Message::Event(TargetEvent::InspectModeEnded { window }) => {
             if let Ok(mut state) = model.lock()
                 && state.active_window == Some(window)

@@ -26,6 +26,7 @@ mod framework_errors;
 mod geometry;
 mod hardware_keyboard;
 pub mod hot_reload;
+pub mod http_diagnostics;
 mod id;
 /// Platform-neutral input event values and the standardized keyboard
 /// vocabulary. `Key` remains the logical keyboard key inside this module;

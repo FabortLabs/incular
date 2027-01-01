@@ -2610,6 +2610,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "toml",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "windows-sys 0.52.0",
 ]
@@ -2638,11 +2640,13 @@ dependencies = [
  "futures-util",
  "image",
  "incular",
+ "incular-devtools",
  "incular-devtools-protocol",
  "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "tracing",
  "windows-sys 0.52.0",
 ]
 
