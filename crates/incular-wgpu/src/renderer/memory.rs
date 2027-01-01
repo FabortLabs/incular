@@ -52,6 +52,12 @@ impl WgpuRenderer {
                 images,
             );
         }
+        #[cfg(not(incular_d3d11))]
+        push(
+            "Scroll viewport history",
+            self.scroll_reuse.bytes() as u64,
+            1,
+        );
         if self.window_gpu.stencil.is_some() {
             push(
                 "Window clip stencil",
@@ -251,6 +257,10 @@ impl WgpuRenderer {
             self.slots.key = None;
             self.slots.batches.clear();
             released += self.tiles.clear();
+        }
+        #[cfg(not(incular_d3d11))]
+        {
+            released += self.scroll_reuse.invalidate();
         }
         released += self.trim_instance_staging(None);
         #[cfg(not(incular_d3d11))]
@@ -470,7 +480,12 @@ impl WgpuRenderer {
                 * SHARED_GRADIENT_TEXEL_BYTES
         });
         let (_, texels) = self.offscreen_stencils.usage();
+        #[cfg(not(incular_d3d11))]
+        let scroll = self.scroll_reuse.bytes() as u64;
+        #[cfg(incular_d3d11)]
+        let scroll = 0;
         layers
+            + scroll
             + backdrop
             + buffers
             + bypass

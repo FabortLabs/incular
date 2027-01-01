@@ -835,3 +835,56 @@ native opacity precision and desktop color processing can also affect edge
 pixels. The clock shares the original slot start and end, including delay and
 late submissions. Captures always evaluate a fresh portable slot sample and
 do not promise to reproduce interpolation in a desktop screenshot.
+
+### Experimental scroll-pixel reuse
+
+Set `INCULAR_EXPERIMENTAL_SCROLL_REUSE=1` before starting an app, or use the
+low-level renderer opt-in:
+
+```rust,ignore
+let supported = renderer.set_experimental_scroll_reuse(true);
+// A false result means the normal full-redraw path remains active.
+```
+
+The default is full redraw. This first experiment only enables native
+Vulkan with an RGBA8/BGRA8 UNORM surface that supports both texture copy
+directions and does not require a separate straight-alpha presentation pass.
+Other backends (including WebGL, WebGPU and native D3D11) use full redraw.
+
+It can reuse previous viewport pixels only for an unchanged retained
+recording/lowering and exactly one static translation slot, a hard,
+pixel-aligned viewport clip, integral device movement and solid
+pixel-aligned square fills or snapped glyphs with opaque ink. Fixed
+rectangles must precede the moving content and either miss the viewport
+or uniformly cover it with an opaque color. The rest of the window
+continues to redraw. Fractional motion/edges, rotated/scaled placement,
+nested clips, opacity groups, nonuniform static content, overlays,
+images, destination reads, effects, and running animations use the
+ordinary renderer. Changed content, scene/texture generation, resized or
+lost surfaces, origin changes and trim/pressure discard prior validity.
+
+An eligible frame clears the new target and redraws the newly exposed
+strip(s); it copies the overlap from a distinct history texture, then
+copies the fully initialized viewport back into that texture. The second
+strip of diagonal movement needs an extra load pass. The history is
+bounded to 8 MiB of nominal RGBA texels and is released on idle trim or
+memory pressure, on disabling the experiment, and after failed/skipped
+frames. No assumption is made about persistence of swapchain contents.
+Capture reads the completed frame after the copies.
+
+Compare `GpuCounters::scroll_reused_frames`, `scroll_reused_pixels`,
+`scroll_redrawn_pixels`, `scroll_copy_bytes`, `scroll_extra_passes` and
+`slot_instances_skipped`; the pixel counters describe the viewport's
+regions, not actual fragment shader invocation counts. The memory report
+lists the history texture separately. This trades texture copy bandwidth
+and retained memory against drawing the overlap again, and is not a
+general speedup or a hardware latency promise.
+
+The focused renderer fixture is `incular_wgpu::scroll_reuse` in the shared
+test binary:
+
+```sh
+cargo test --locked -j1 -p incular-tests --features vulkan --test suite -- incular_wgpu::scroll_reuse --test-threads=1
+# Optional paired warmed list numbers, not a correctness threshold:
+cargo test --locked -j1 -p incular-tests --features vulkan --test suite -- incular_wgpu::scroll_reuse::warmed_list_scroll_cost --ignored --nocapture --test-threads=1
+```

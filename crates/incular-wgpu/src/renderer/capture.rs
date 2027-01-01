@@ -153,6 +153,8 @@ impl WgpuRenderer {
     /// platform may have discarded the window's pixels (an expose on an
     /// uncomposited X11 display, a window restored from occlusion).
     pub fn forget_presented_scene(&mut self) {
+        #[cfg(not(incular_d3d11))]
+        self.scroll_reuse.invalidate();
         self.presented_scene = None;
     }
 

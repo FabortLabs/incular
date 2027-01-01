@@ -285,6 +285,16 @@ pub struct GpuCounters {
     /// Instances left undrawn at either end of a batch because the slot
     /// table kept them outside the batch's clip this frame.
     pub slot_instances_skipped: u64,
+    /// Direct frame encodings that copied proven prior viewport pixels.
+    pub scroll_reused_frames: u64,
+    /// Viewport pixels copied from history instead of redrawn.
+    pub scroll_reused_pixels: u64,
+    /// Viewport pixels admitted by the redraw strips (not shader invocations).
+    pub scroll_redrawn_pixels: u64,
+    /// Texture-copy payload including seeding and refreshing history (4 B/texel).
+    pub scroll_copy_bytes: u64,
+    /// Additional direct pass for the second, disjoint diagonal strip.
+    pub scroll_extra_passes: u64,
     /// Compute dispatches selecting snapped glyphs without a CPU scan.
     pub glyph_compaction_dispatches: u64,
     /// GPU-authored indirect commands (including zero-instance blocks).
