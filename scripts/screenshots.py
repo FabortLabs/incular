@@ -326,7 +326,10 @@ def run_desktop(
 ) -> int:
     """Runs a desktop example and captures its window; returns non-zero
     when the example exited early or showed no window."""
-    env = {**os.environ, "DISPLAY": display} if display else None
+    # `cargo run` sets it too: the app finds its files through it.
+    env = {**os.environ, "CARGO_MANIFEST_DIR": str(ROOT / "examples" / binary.stem)}
+    if display:
+        env["DISPLAY"] = display
     screenshot.unlink(missing_ok=True)
     with log.open("wb") as output:
         process = subprocess.Popen([binary], cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, env=env)
@@ -338,11 +341,12 @@ def run_desktop(
                 captured, windows = capture_window(platform, process.pid, screenshot, env)
             # With a cold shader cache the software renderer may still be
             # compiling after the usual wait, most of all while the other
-            # workers compile too. Give the live window up to 20s more before
-            # the existing blank-image retry launches a fresh app.
+            # workers compile too. The first app on a new machine may not even
+            # have its window yet. Give a live app up to 20s more before it
+            # fails, or the existing blank-image retry launches a fresh one.
             if platform in ("linux", "windows"):
                 for _ in range(10):
-                    if not captured or not is_blank(platform, screenshot):
+                    if not running or (captured and not is_blank(platform, screenshot)):
                         break
                     time.sleep(2)
                     running = process.poll() is None

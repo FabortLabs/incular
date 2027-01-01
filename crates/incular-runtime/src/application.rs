@@ -185,6 +185,7 @@ struct RestorationFrameBarrier {
 /// A root's environment, input/focus, semantics, compositor, frame work, and
 /// cancellation scope are window-local; assets, Signals, and Tokio are shared.
 pub struct Application {
+    error_hook: Option<incular_core::ApplicationErrorHook>,
     pub(crate) scheduler: Rc<RefCell<tasks::TaskScheduler>>,
     pub(crate) registry: Rc<RefCell<WindowRegistry>>,
     pub(crate) manager: WindowManager,
@@ -212,6 +213,7 @@ pub struct Application {
     single_instance_policy: Option<SingleInstancePolicy>,
     declared_links: Option<DeclaredLinks>,
     declared_app: Option<DeclaredApp>,
+    declared_id: Option<&'static str>,
     link_routing: Cell<bool>,
     display_catalog: Arc<RwLock<DisplayCatalog>>,
     pub(crate) simulation_receiver: mpsc::Receiver<simulation::SimulationRequest>,
@@ -259,6 +261,33 @@ impl Drop for Application {
     }
 }
 impl Application {
+    /// Installs the app's recoverable error hook on its UI thread. It remains
+    /// active while the application is owned by the host (including Android
+    /// and web after run returns), and is released when the application drops.
+    /// Replacing it releases the old hook. Scoped FlutterError handlers take
+    /// precedence for framework reports. Typed failure observers remain active.
+    /// Errors returned before this call are still ordinary Rust Results.
+    #[must_use]
+    pub fn on_error(
+        mut self,
+        handler: impl Fn(&incular_core::FlutterErrorDetails) + 'static,
+    ) -> Self {
+        self.error_hook = Some(incular_core::ApplicationErrorHook::new(handler));
+        self
+    }
+
+    /// Installs the hook before running an application constructor, then
+    /// transfers ownership to the constructed app.
+    pub fn with_error_handler<E>(
+        handler: impl Fn(&incular_core::FlutterErrorDetails) + 'static,
+        create: impl FnOnce() -> Result<Self, E>,
+    ) -> Result<Self, E> {
+        let hook = incular_core::ApplicationErrorHook::new(handler);
+        let mut app = create()?;
+        app.error_hook = Some(hook);
+        Ok(app)
+    }
+
     /// Creates an application from a retained root builder.
     ///
     /// The builder runs during construction and may run again whenever state
@@ -506,6 +535,7 @@ impl Application {
         });
         let primary_window = create(&manager)?;
         Ok(Self {
+            error_hook: None,
             scheduler,
             registry,
             manager,
@@ -530,6 +560,7 @@ impl Application {
             single_instance_policy: None,
             declared_links: None,
             declared_app: None,
+            declared_id: None,
             link_routing: Cell::new(true),
             display_catalog,
             simulation_receiver,
@@ -858,6 +889,18 @@ impl Application {
     #[must_use]
     pub const fn declared_app(&self) -> Option<&DeclaredApp> {
         self.declared_app.as_ref()
+    }
+
+    /// Tells the app's id, under which desktops keep its data.
+    #[doc(hidden)]
+    pub const fn declare_id(&mut self, id: Option<&'static str>) {
+        self.declared_id = id;
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared_id(&self) -> Option<&'static str> {
+        self.declared_id
     }
 
     /// Whether the outermost mounted `Router` follows the links that open the
@@ -3673,6 +3716,19 @@ impl Application {
         self.fail_simulation_window(window_id);
         self.fail_native_requests_for_window(window_id, PlatformOperationError::stale_resource());
         self.fail_file_dialog_requests_for_window(window_id, FileDialogError::ParentClosed);
+        let slot = self
+            .registry
+            .borrow()
+            .shared(window_id)
+            .map(|shared| shared.delegate.clone());
+        if let Some(slot) = slot {
+            let mut delegate = slot.take();
+            let closing = delegate.take_closing();
+            slot.replace(delegate);
+            if let Some(closing) = closing {
+                closing();
+            }
+        }
         let record = self.registry.borrow_mut().close(window_id);
         let Some(mut record) = record else {
             self.registry.borrow_mut().stale_window_commands += 1;

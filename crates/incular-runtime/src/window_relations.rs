@@ -7,8 +7,8 @@ use std::rc::Rc;
 use incular_config::WindowSizePolicy;
 use incular_core::{InputEvent, Offset, Size};
 use incular_platform::{
-    PlatformEvent, WindowCommand, WindowId, WindowKind, WindowOperation, WindowOptions,
-    WindowPlacement,
+    PlatformEvent, WindowCommand, WindowId, WindowKind, WindowObservedState, WindowOperation,
+    WindowOptions, WindowPlacement,
 };
 use incular_widgets::{
     Widget, WindowDelegate, WindowHost, WindowOpenError, WindowRegistry as WidgetWindowRegistry,
@@ -472,13 +472,23 @@ impl WindowHost for ApplicationWindows {
     }
 
     fn offset_from_parent(&self, window: WindowId) -> Option<Offset> {
+        self.observed(window)?.offset_from_parent
+    }
+
+    fn client_offset_from_parent(&self, window: WindowId) -> Option<Offset> {
+        self.observed(window)?.client_offset_from_parent
+    }
+}
+
+impl ApplicationWindows {
+    fn observed(&self, window: WindowId) -> Option<WindowObservedState> {
         let registry = self.0.registry.upgrade()?;
         let registry = registry.borrow();
-        registry
+        let state = registry
             .shared(window)?
             .observed_state
             .read()
-            .expect("window observed-state snapshot lock")
-            .offset_from_parent
+            .expect("window observed-state snapshot lock");
+        Some(*state)
     }
 }

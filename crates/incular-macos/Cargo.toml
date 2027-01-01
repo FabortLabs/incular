@@ -36,7 +36,7 @@ incular-host = { workspace = true }
 winit = { workspace = true }
 objc2 = { workspace = true }
 block2 = { workspace = true }
-objc2-foundation = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSProcessInfo"] }
 objc2-app-kit = { workspace = true }
 objc2-quartz-core = { workspace = true, features = ["CALayer", "objc2-core-foundation"] }
 raw-window-handle = { workspace = true }
@@ -51,6 +51,7 @@ hot-reload = ["incular-desktop/hot-reload"]
 # Plays videos and sounds with AVPlayer.
 media = ["incular-host/media"]
 # What the app may ask the user for; see `incular`'s features of these names.
+permission-bluetooth = ["incular-host/permission-bluetooth"]
 permission-camera = ["incular-host/permission-camera"]
 permission-location = ["incular-host/permission-location"]
 permission-microphone = ["incular-host/permission-microphone"]

@@ -15,6 +15,8 @@ pub mod keyboard_inset;
 #[cfg(target_os = "ios")]
 pub mod native;
 pub mod native_views;
+#[doc(hidden)]
+pub mod pointer_shape;
 #[cfg(target_os = "ios")]
 mod shell;
 #[doc(hidden)]

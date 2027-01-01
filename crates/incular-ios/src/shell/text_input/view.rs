@@ -146,23 +146,28 @@ impl TextRange {
     }
 }
 
-fn index(position: &UITextPosition) -> usize {
+// UIKit may hand on a position or range that an earlier answer left out, though
+// its headers declare the arguments of `UITextInput` as never nil. Rust forbids
+// a reference that is nil, so each is an `Option`. As in Flutter, nil counts as
+// the start of the text.
+
+fn index(position: Option<&UITextPosition>) -> usize {
     position
-        .downcast_ref::<Position>()
+        .and_then(|position| position.downcast_ref::<Position>())
         .map_or(0, |position| position.ivars().index)
 }
 
-fn affinity(position: &UITextPosition) -> UITextStorageDirection {
+fn affinity(position: Option<&UITextPosition>) -> UITextStorageDirection {
     position
-        .downcast_ref::<Position>()
+        .and_then(|position| position.downcast_ref::<Position>())
         .map_or(UITextStorageDirection::Forward, |position| {
             position.ivars().affinity
         })
 }
 
-fn range(range: &UITextRange) -> Range<usize> {
+fn range(range: Option<&UITextRange>) -> Range<usize> {
     range
-        .downcast_ref::<TextRange>()
+        .and_then(|range| range.downcast_ref::<TextRange>())
         .map_or(0..0, |range| range.ivars().clone())
 }
 
@@ -191,7 +196,7 @@ define_class!(
         #[unsafe(method_id(rangeEnclosingPosition:withGranularity:inDirection:))]
         fn range_enclosing(
             &self,
-            position: &UITextPosition,
+            position: Option<&UITextPosition>,
             granularity: UITextGranularity,
             direction: UITextDirection,
         ) -> Option<Retained<UITextRange>> {
@@ -433,6 +438,14 @@ define_class!(
             UIColor::clearColor()
         }
 
+        // Of `UITextInputTraits` since iOS 17. A debug build of `objc2` panics
+        // when a protocol lacks a method that is implemented for it, as this
+        // one does on iOS 16.
+        #[unsafe(method(inlinePredictionType))]
+        fn inline_prediction_type(&self) -> UITextInlinePredictionType {
+            self.configured(|field| traits::inline_prediction(field.traits.enable_inline_prediction))
+        }
+
         #[unsafe(method_id(forwardingTargetForSelector:))]
         fn forwarding_target(&self, selector: Sel) -> Option<Retained<AnyObject>> {
             if self.is_password() {
@@ -487,11 +500,6 @@ define_class!(
         #[unsafe(method(smartDashesType))]
         fn smart_dashes_type(&self) -> UITextSmartDashesType {
             self.configured(|field| traits::smart_dashes(field.traits.smart_dashes_type))
-        }
-
-        #[unsafe(method(inlinePredictionType))]
-        fn inline_prediction_type(&self) -> UITextInlinePredictionType {
-            self.configured(|field| traits::inline_prediction(field.traits.enable_inline_prediction))
         }
 
         #[unsafe(method(keyboardType))]
@@ -561,11 +569,11 @@ define_class!(
     unsafe impl UITextInput for InputView {
         #[unsafe(method_id(textInRange:))]
         fn text_in_range(&self, wanted: Option<&UITextRange>) -> Option<Retained<NSString>> {
-            wanted.and_then(|wanted| self.text_in(range(wanted)))
+            wanted.and_then(|wanted| self.text_in(range(Some(wanted))))
         }
 
         #[unsafe(method(replaceRange:withText:))]
-        fn replace_range(&self, replaced: &UITextRange, text: &NSString) {
+        fn replace_range(&self, replaced: Option<&UITextRange>, text: &NSString) {
             self.edit(|mirror| mirror.replace(range(replaced), &units(text)));
         }
 
@@ -578,7 +586,7 @@ define_class!(
         #[unsafe(method(setSelectedTextRange:))]
         fn set_selected_text_range(&self, selected: Option<&UITextRange>) {
             if let Some(selected) = selected {
-                self.select(range(selected));
+                self.select(range(Some(selected)));
                 self.report_pencil_selection();
             }
         }
@@ -649,8 +657,8 @@ define_class!(
         #[unsafe(method_id(textRangeFromPosition:toPosition:))]
         fn text_range(
             &self,
-            from: &UITextPosition,
-            to: &UITextPosition,
+            from: Option<&UITextPosition>,
+            to: Option<&UITextPosition>,
         ) -> Option<Retained<UITextRange>> {
             let (from, to) = (index(from), index(to));
             Some(TextRange::uikit(self.mtm(), from.min(to)..from.max(to)))
@@ -659,30 +667,29 @@ define_class!(
         #[unsafe(method_id(positionFromPosition:offset:))]
         fn position_offset(
             &self,
-            position: &UITextPosition,
+            position: Option<&UITextPosition>,
             offset: NSInteger,
         ) -> Option<Retained<UITextPosition>> {
-            let moved = self.ivars().mirror.borrow().offset(index(position), offset);
-            moved.map(|moved| Retained::into_super(Position::at(self.mtm(), moved)))
+            self.moved(index(position), offset)
         }
 
         #[unsafe(method_id(positionFromPosition:inDirection:offset:))]
         fn position_in_direction(
             &self,
-            position: &UITextPosition,
+            position: Option<&UITextPosition>,
             direction: UITextLayoutDirection,
             offset: NSInteger,
         ) -> Option<Retained<UITextPosition>> {
             // Flutter moves one character forward whatever `offset` says.
             let offset = if is_backward(direction) { -offset } else { 1 };
-            self.positionFromPosition_offset(position, offset)
+            self.moved(index(position), offset)
         }
 
         #[unsafe(method(comparePosition:toPosition:))]
         fn compare_position(
             &self,
-            position: &UITextPosition,
-            other: &UITextPosition,
+            position: Option<&UITextPosition>,
+            other: Option<&UITextPosition>,
         ) -> NSComparisonResult {
             // At one offset, the end of the text before it comes first.
             let key = |position| {
@@ -693,7 +700,11 @@ define_class!(
         }
 
         #[unsafe(method(offsetFromPosition:toPosition:))]
-        fn offset_from_position(&self, from: &UITextPosition, to: &UITextPosition) -> NSInteger {
+        fn offset_from_position(
+            &self,
+            from: Option<&UITextPosition>,
+            to: Option<&UITextPosition>,
+        ) -> NSInteger {
             index(to).cast_signed() - index(from).cast_signed()
         }
 
@@ -717,7 +728,7 @@ define_class!(
         #[unsafe(method_id(positionWithinRange:farthestInDirection:))]
         fn farthest_position(
             &self,
-            within: &UITextRange,
+            within: Option<&UITextRange>,
             direction: UITextLayoutDirection,
         ) -> Option<Retained<UITextPosition>> {
             let within = range(within);
@@ -732,7 +743,7 @@ define_class!(
         #[unsafe(method_id(characterRangeByExtendingPosition:inDirection:))]
         fn character_beside(
             &self,
-            position: &UITextPosition,
+            position: Option<&UITextPosition>,
             direction: UITextLayoutDirection,
         ) -> Option<Retained<UITextRange>> {
             let mirror = self.ivars().mirror.borrow();
@@ -748,20 +759,24 @@ define_class!(
         #[unsafe(method(baseWritingDirectionForPosition:inDirection:))]
         fn base_writing_direction(
             &self,
-            _position: &UITextPosition,
+            _position: Option<&UITextPosition>,
             _direction: UITextStorageDirection,
         ) -> NSWritingDirection {
             NSWritingDirection::Natural
         }
 
         #[unsafe(method(setBaseWritingDirection:forRange:))]
-        fn set_base_writing_direction(&self, _direction: NSWritingDirection, _range: &UITextRange) {
+        fn set_base_writing_direction(
+            &self,
+            _direction: NSWritingDirection,
+            _range: Option<&UITextRange>,
+        ) {
         }
 
         /// Where the candidate list goes, or a mark on text such as that of
         /// a correction.
         #[unsafe(method(firstRectForRange:))]
-        fn first_rect(&self, wanted: &UITextRange) -> NSRect {
+        fn first_rect(&self, wanted: Option<&UITextRange>) -> NSRect {
             let mirror = self.ivars().mirror.borrow();
             if mirror.marked().is_none() {
                 // iOS 16 gives its marks a wrong height. An iPad needs the
@@ -789,7 +804,7 @@ define_class!(
         }
 
         #[unsafe(method(caretRectForPosition:))]
-        fn caret_rect(&self, position: &UITextPosition) -> NSRect {
+        fn caret_rect(&self, position: Option<&UITextPosition>) -> NSRect {
             let mirror = self.ivars().mirror.borrow();
             let at = index(position);
             let before = at.checked_sub(1).map(|at| mirror.character_at(at).start);
@@ -802,9 +817,13 @@ define_class!(
         }
 
         #[unsafe(method_id(selectionRectsForRange:))]
-        fn selection_rects(&self, wanted: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+        fn selection_rects(
+            &self,
+            wanted: Option<&UITextRange>,
+        ) -> Retained<NSArray<UITextSelectionRect>> {
             // The Japanese keyboard asks with ranges of UIKit's own.
-            let rects = wanted.downcast_ref::<TextRange>().map(|wanted| {
+            let wanted = wanted.and_then(|wanted| wanted.downcast_ref::<TextRange>());
+            let rects = wanted.map(|wanted| {
                 let wanted = wanted.ivars().clone();
                 let has_start = wanted.start == 0;
                 let characters = self.ivars().characters.borrow();
@@ -827,7 +846,7 @@ define_class!(
         fn closest_position_within(
             &self,
             point: NSPoint,
-            within: &UITextRange,
+            within: Option<&UITextRange>,
         ) -> Option<Retained<UITextPosition>> {
             Some(self.closest(point, range(within)))
         }
@@ -851,7 +870,7 @@ define_class!(
         }
 
         #[unsafe(method(shouldChangeTextInRange:replacementText:))]
-        fn should_change_text(&self, _range: &UITextRange, text: &NSString) -> bool {
+        fn should_change_text(&self, _range: Option<&UITextRange>, text: &NSString) -> bool {
             self.ivars().mirror.borrow_mut().begin_edit();
             text.to_string() != "\n" || self.press_return()
         }
@@ -1149,6 +1168,12 @@ impl InputView {
                     .handwriting(HandwritingEvent::Placeholder { client, shown })
             });
         }
+    }
+
+    /// The position `by` characters from `position`, if the text has one.
+    fn moved(&self, position: usize, by: NSInteger) -> Option<Retained<UITextPosition>> {
+        let moved = self.ivars().mirror.borrow().offset(position, by)?;
+        Some(Retained::into_super(Position::at(self.mtm(), moved)))
     }
 
     fn closest(&self, point: NSPoint, within: Range<usize>) -> Retained<UITextPosition> {

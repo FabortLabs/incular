@@ -986,14 +986,20 @@ fn artistic_blend_rgb(mode: BlendMode, source: [f32; 3], destination: [f32; 3]) 
             BlendMode::Darken => s.min(d),
             BlendMode::Lighten => s.max(d),
             BlendMode::ColorDodge => {
-                if s >= 1. {
+                // Black stays black, even under a full source.
+                if d <= 0. {
+                    0.
+                } else if s >= 1. {
                     1.
                 } else {
                     (d / (1. - s)).min(1.)
                 }
             }
             BlendMode::ColorBurn => {
-                if s <= 0. {
+                // White stays white, even under an empty source.
+                if d >= 1. {
+                    1.
+                } else if s <= 0. {
                     0.
                 } else {
                     (1. - (1. - d) / s).max(0.)

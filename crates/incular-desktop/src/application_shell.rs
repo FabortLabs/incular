@@ -131,7 +131,8 @@ mod tray {
                 .map_err(native_failure)?;
             tray.set_tooltip(presentation.tooltip.as_deref())
                 .map_err(native_failure)?;
-            tray.set_title(presentation.title.as_deref());
+            // On macOS `None` would leave the previous title in place.
+            tray.set_title(Some(presentation.title.as_deref().unwrap_or_default()));
             tray.set_visible(presentation.visible)
                 .map_err(native_failure)
         }
