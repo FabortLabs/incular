@@ -70,6 +70,8 @@ mod detector_hover;
 mod devtools;
 #[path = "devtools_edit.rs"]
 mod devtools_edit;
+#[path = "devtools_picture_owners.rs"]
+mod devtools_picture_owners;
 #[path = "devtools_tree_variants.rs"]
 mod devtools_tree_variants;
 #[path = "devtools_trees.rs"]

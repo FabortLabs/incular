@@ -166,9 +166,17 @@ jobs:
           tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
           cargo nextest --version
       - name: Run the test suite
+        id: rust-regressions
         env:
           TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/check_linux_tests.py
+      - name: Report proposed Rust regression selection (shadow only)
+        if: ${{ !cancelled() && (steps.rust-regressions.outcome == 'success' || steps.rust-regressions.outcome == 'failure') }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/select_rust_regressions.py
       # Without a display, this test skips in the suite.
       - name: Capture a real screen
         run: xvfb-run -a -s "-screen 0 1280x720x24" cargo test-all --locked --features incular-tests/vulkan -E 'test(/^incular_screen_capture::x11/)'
