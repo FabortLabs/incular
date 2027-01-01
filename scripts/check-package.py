@@ -188,9 +188,8 @@ def macos_certificate():
         keychain, stdout=subprocess.DEVNULL)  # fmt: skip
     others = output("security", "list-keychains", "-d", "user").replace('"', "").split()
     run("security", "list-keychains", "-d", "user", "-s", keychain, *others)
-    run("sudo", "security", "authorizationdb", "write", "com.apple.trust-settings.admin", "allow")
-    run("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "codeSign",
-        "-k", "/Library/Keychains/System.keychain", certificate)  # fmt: skip
+    # It stays untrusted: signing does not need trust, and macOS 26 gives it
+    # only to someone who answers a dialog.
     return name
 
 
