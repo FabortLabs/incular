@@ -7,6 +7,9 @@
 
 #![warn(missing_docs)]
 
+pub mod app_diagnostics;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_memory;
 pub mod commands;
 pub mod discovery;
 #[cfg(feature = "preview-discovery")]
@@ -233,14 +236,24 @@ pub struct AgentHandle {
     shutdown_notify: Arc<tokio::sync::Notify>,
     stopped: Arc<std::sync::atomic::AtomicBool>,
     stopped_notify: Arc<tokio::sync::Notify>,
+    diagnostics: Arc<app_diagnostics::CaptureControl>,
     _registration: discovery::DiscoveryRegistration,
 }
 impl AgentHandle {
+    /// Enable or disable app HTTP and tracing capture without restarting the
+    /// transport. The default is on when DevTools is launched. In-flight
+    /// observations from a disabled capture are no longer forwarded (an
+    /// event already queued before the switch may still drain).
+    pub fn set_diagnostics_enabled(&self, enabled: bool) {
+        self.diagnostics.set_enabled(enabled);
+    }
+
     /// Signals the agent to stop. Discovery ownership is released on drop.
     pub fn stop(&self) {
         if !self.shutdown.swap(true, Ordering::AcqRel) {
             // Exactly one accept/session task waits on this notification.
             // Retain a permit if stop races the transition into its next await.
+            self.diagnostics.stop();
             self.shutdown_notify.notify_one();
         }
     }
@@ -348,28 +361,34 @@ pub fn spawn(
         wake: wake.clone(),
     });
 
-    runtime.spawn(session::serve(session::ServeArgs {
-        token: token_for_thread,
-        listener: std_listener_for_thread,
-        command_sender,
-        command_payload_bytes,
-        response_payload_bytes,
-        command_wake: wake,
-        wake_pending,
-        telemetry_receiver,
-        dropped,
-        shutdown: shutdown_for_thread,
-        shutdown_notify: shutdown_notify_for_thread,
-        session_cleanup_pending: session_cleanup_for_thread,
-        stopped: stopped_for_thread,
-        stopped_notify: stopped_notify_for_thread,
-    }));
-    Ok(AgentHandle {
-        telemetry: TelemetryQueue {
-            inner: telemetry_sender,
-            dropped: dropped_for_handle,
-            payload_bytes: telemetry_payload_bytes_for_handle,
+    let telemetry = TelemetryQueue {
+        inner: telemetry_sender,
+        dropped: dropped_for_handle,
+        payload_bytes: telemetry_payload_bytes_for_handle,
+    };
+    let diagnostics = Arc::new(app_diagnostics::CaptureControl::new(&telemetry));
+    runtime.spawn(app_diagnostics::without_trace_capture(session::serve(
+        session::ServeArgs {
+            token: token_for_thread,
+            listener: std_listener_for_thread,
+            command_sender,
+            command_payload_bytes,
+            response_payload_bytes,
+            command_wake: wake,
+            wake_pending,
+            telemetry_receiver,
+            dropped,
+            shutdown: shutdown_for_thread,
+            shutdown_notify: shutdown_notify_for_thread,
+            session_cleanup_pending: session_cleanup_for_thread,
+            stopped: stopped_for_thread,
+            stopped_notify: stopped_notify_for_thread,
+            diagnostics: diagnostics.clone(),
         },
+    )));
+    Ok(AgentHandle {
+        telemetry,
+        diagnostics,
         commands: command_pump,
         shutdown,
         shutdown_notify,
@@ -436,12 +455,12 @@ pub fn process_rss_mb() -> usize {
 /// Private, resident and peak resident bytes of this process, read from the
 /// operating system without sampling other processes. Heap and GPU fields
 /// stay unset: the caller fills them from its allocator and renderer.
-/// Platforms without an implementation here (macOS, the BSDs) report zeros.
+/// Platforms without an implementation here (the BSDs) report zeros.
 #[must_use]
 pub fn process_memory() -> incular_devtools_protocol::ProcessMemory {
     #[allow(unused_mut)]
     let mut memory = incular_devtools_protocol::ProcessMemory::default();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         let field = |name: &str| {
             status
@@ -454,6 +473,10 @@ pub fn process_memory() -> incular_devtools_protocol::ProcessMemory {
         memory.resident_bytes = field("VmRSS:");
         memory.peak_resident_bytes = field("VmHWM:");
         memory.private_bytes = field("RssAnon:") + field("VmSwap:");
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if let Some(measured) = apple_memory::process_memory() {
+        memory = measured;
     }
     #[cfg(windows)]
     {

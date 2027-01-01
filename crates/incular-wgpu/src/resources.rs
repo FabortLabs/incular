@@ -1277,6 +1277,35 @@ pub(crate) struct SharedGpuAtlasPage {
     pub(crate) texture: wgpu::Texture,
     pub(crate) generation: u64,
 }
+
+/// A WGPU instance, with the choice that depends on how it was configured.
+#[cfg(not(incular_d3d11))]
+pub(crate) struct GpuInstance {
+    instance: wgpu::Instance,
+    /// Whether devices of it may draw glyphs indirectly.
+    indirect: bool,
+}
+
+#[cfg(not(incular_d3d11))]
+impl GpuInstance {
+    /// Loads the graphics drivers. `adjust` changes the usual configuration.
+    pub(crate) fn new(adjust: impl FnOnce(&mut wgpu::InstanceDescriptor)) -> Self {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        // The Android emulator's host-GPU Vulkan driver (gfxstream,
+        // `vulkan.ranchu.so`) segfaults in `vkSetDebugUtilsObjectNameEXT`,
+        // which wgpu calls for every labelled object in debug builds. Labels
+        // only help native GPU debuggers, which Android rarely attaches.
+        #[cfg(target_os = "android")]
+        descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+        #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
+        crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
+        adjust(&mut descriptor);
+        let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
+        let instance = wgpu::Instance::new(descriptor);
+        Self { instance, indirect }
+    }
+}
+
 impl SharedGpuContext {
     /// Waits for the submitted work of every window, at most `timeout`.
     /// Returns whether all of it finished. The Direct3D 11 renderer cannot
@@ -1372,7 +1401,40 @@ impl SharedGpuContext {
                 result => return result,
             }
         }
-        Self::new_with_backends(target, transparency_mode, None).await
+        let backends = crate::backend_turns::current();
+        Self::new_with_backends(target, transparency_mode, backends).await
+    }
+
+    /// Has later contexts use the next backend of a system that has several
+    /// to choose from, which only Android does: OpenGL ES after Vulkan. A
+    /// host calls this once no renderer comes of the present backend, or its
+    /// device keeps getting lost.
+    ///
+    /// Returns whether there is a next one. After `false`, contexts start
+    /// with the best backend again, and the host waits before it tries.
+    /// `WGPU_BACKEND` and `WGPU_ADAPTER_NAME` keep their choice.
+    #[must_use]
+    pub fn give_up_backend() -> bool {
+        #[cfg(incular_d3d11)]
+        {
+            false
+        }
+        #[cfg(not(incular_d3d11))]
+        crate::backend_turns::give_up()
+    }
+
+    /// Like [`Self::new`], on an instance that `preload` has been creating
+    /// since before the window existed. After an error, call [`Self::new`],
+    /// which starts over without the preload.
+    #[cfg(target_os = "linux")]
+    pub async fn new_preloaded(
+        preload: crate::GpuPreload,
+        target: WindowSurfaceTarget,
+        transparency_mode: TransparencyMode,
+    ) -> Result<Self, RendererError> {
+        // A worker that failed leaves the drivers to this thread.
+        let instance = preload.finish().unwrap_or_else(|| GpuInstance::new(|_| {}));
+        Self::on_instance(instance, target, transparency_mode).await
     }
 
     #[cfg(not(incular_d3d11))]
@@ -1381,31 +1443,31 @@ impl SharedGpuContext {
         transparency_mode: TransparencyMode,
         backends: Option<wgpu::Backends>,
     ) -> Result<Self, RendererError> {
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-        // Probe the same alpha contract the animation visual will use.
-        // wgpu defaults to opaque-only HWND swapchains. Keep an explicit
-        // presentation-system override and non-opted-in windows untouched.
-        #[cfg(all(windows, feature = "dx12"))]
-        if target.native_animation
-            && transparency_mode == TransparencyMode::Transparent
-            && wgpu::Dx12SwapchainKind::from_env().is_none()
-        {
-            descriptor.backend_options.dx12.presentation_system =
-                wgpu::Dx12SwapchainKind::DxgiFromVisual;
-        }
-        // The Android emulator's host-GPU Vulkan driver (gfxstream,
-        // `vulkan.ranchu.so`) segfaults in `vkSetDebugUtilsObjectNameEXT`,
-        // which wgpu calls for every labelled object in debug builds. Labels
-        // only help native GPU debuggers, which Android rarely attaches.
-        #[cfg(target_os = "android")]
-        descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
-        #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
-        crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
-        if let Some(backends) = backends {
-            descriptor.backends = backends;
-        }
-        let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
-        let instance = wgpu::Instance::new(descriptor);
+        let instance = GpuInstance::new(|descriptor| {
+            // Probe the same alpha contract the animation visual will use.
+            // wgpu defaults to opaque-only HWND swapchains. Keep an explicit
+            // presentation-system override and non-opted-in windows untouched.
+            #[cfg(all(windows, feature = "dx12"))]
+            if target.native_animation
+                && transparency_mode == TransparencyMode::Transparent
+                && wgpu::Dx12SwapchainKind::from_env().is_none()
+            {
+                descriptor.backend_options.dx12.presentation_system =
+                    wgpu::Dx12SwapchainKind::DxgiFromVisual;
+            }
+            if let Some(backends) = backends {
+                descriptor.backends = backends;
+            }
+        });
+        Self::on_instance(instance, target, transparency_mode).await
+    }
+
+    #[cfg(not(incular_d3d11))]
+    async fn on_instance(
+        GpuInstance { instance, indirect }: GpuInstance,
+        target: WindowSurfaceTarget,
+        transparency_mode: TransparencyMode,
+    ) -> Result<Self, RendererError> {
         let surface = target
             .create_surface(&instance)
             .map_err(RendererError::Surface)?;
@@ -2332,7 +2394,7 @@ impl GlyphRunResolver<'_> {
         // (re-)register this key. Re-registration is idempotent, so the
         // stale-refresh path below neither leaks nor duplicates identities.
         resources.retire_glyph_resources();
-        let raster = raster?;
+        let mut raster = raster?;
         if !served_from_cache {
             resources
                 .registry
@@ -2344,7 +2406,7 @@ impl GlyphRunResolver<'_> {
                 ));
         }
         let fresh = raster.bitmap.is_some();
-        if let Some(bitmap) = &raster.bitmap {
+        if let Some(bitmap) = raster.bitmap.take() {
             let texture = self.context.glyph_texture_locked(
                 resources,
                 raster.entry.page,
@@ -2375,7 +2437,8 @@ impl GlyphRunResolver<'_> {
     /// Prepares the mask of `glyph` at `phase` for a later frame without
     /// drawing it (see [`crate::GlyphAtlas::prefetch_request`]), staging a
     /// fresh mask's upload. A fresh placement pins its page in `protected`,
-    /// so a later prefetch in the same pass cannot retire it.
+    /// so a later prefetch in the same pass cannot retire it. The bitmap goes
+    /// to the upload, not to the caller.
     pub(crate) fn prefetch(
         &mut self,
         glyph: u16,
@@ -2386,12 +2449,12 @@ impl GlyphRunResolver<'_> {
         if !resources.can_prefetch_glyphs() {
             return crate::GlyphPrefetch::Refused;
         }
-        let outcome =
+        let mut outcome =
             resources
                 .glyph_atlas
                 .prefetch_request(self.run, self.request, glyph, phase, protected);
         resources.retire_glyph_resources();
-        let crate::GlyphPrefetch::Rasterized(raster) = &outcome else {
+        let crate::GlyphPrefetch::Rasterized(raster) = &mut outcome else {
             return outcome;
         };
         resources
@@ -2402,7 +2465,7 @@ impl GlyphRunResolver<'_> {
                 glyph,
                 phase,
             ));
-        if let Some(bitmap) = &raster.bitmap {
+        if let Some(bitmap) = raster.bitmap.take() {
             let texture = self.context.glyph_texture_locked(
                 resources,
                 raster.entry.page,

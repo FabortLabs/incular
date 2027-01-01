@@ -1,0 +1,90 @@
+---
+title: Printing
+description: Print through the system's own print window on every platform.
+icon: Printer
+---
+
+`incular::printing` hands a PDF to the system's print window, where the user
+picks the printer, the pages and the copies. Turn on the `printing` feature of
+`incular`, and `pdf` to print [widgets](/docs/api/platform/pdf).
+
+```rust
+use incular::pdf::{Document, PageFormat};
+use incular::prelude::*;
+use incular::printing::{self, PrintOutcome};
+use incular::reactive::{Action, ActionState};
+
+fn main() {
+    let print = Action::new(|()| {
+        let page = Document::new("Shopping list")
+            .page(PageFormat::A4, Text::new("Bread, milk, eggs"))
+            .build()
+            .expect("the page has room");
+        printing::print(page)
+    });
+    let app = Application::new(move |_context| {
+        let label = match print.state() {
+            ActionState::Ready(PrintOutcome::Sent) => "Printed",
+            ActionState::Error(_) => "Could not print",
+            _ => "Print",
+        };
+        let print = print.clone();
+        Directionality::new(
+            TextDirection::Ltr,
+            GestureDetector::new(Text::new(label)).on_tap(move || {
+                // Fails only when the window is closing.
+                let _ = print.dispatch(());
+            }),
+        )
+        .into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
+A PDF from elsewhere prints with `PrintJob::new(name, bytes)`. The queue shows
+the name.
+
+| `PrintOutcome` | Meaning |
+| --- | --- |
+| `Sent` | The system took the job. The printer may still run out of paper. |
+| `Cancelled` | The user closed the window |
+| `Unknown` | The system does not say, as in every browser |
+
+Errors are a [`DeviceError`](/docs/api/platform/device-apis). `capabilities()`
+says what the platform can do, without looking for a printer.
+
+## What each system does
+
+| System | Prints through | Good to know |
+| --- | --- | --- |
+| Android | the print window, with "Save as PDF" | Closing the app's screen while it is open can answer `Unknown` |
+| iOS | AirPrint | `Unavailable` where the device can't print, `Busy` while a print window is open |
+| macOS | the print panel, attached to the app's window | A job that fails after the panel closes reads as `Cancelled` |
+| Windows | the print window, then the page's text and shapes as they are | Large pages are shrunk to the paper, small ones are not enlarged. Keep the app open until the answer. |
+| Linux | the desktop portal | `Unavailable` where the desktop has no portal that prints |
+| Web | the browser's own print window | Call it in the click handler. Phones and some browsers open the file in a new tab, where the user prints it; a blocked tab answers `NeedsUserGesture`. |
+
+The user's paper may differ from the `PageFormat`. The system then makes the page
+smaller to fit, or leaves room around it.
+
+## Testing
+
+```rust
+use incular::device::DeviceError;
+use incular::printing::{self, PrintJob, PrintOutcome};
+
+pub async fn print_label(pdf: Vec<u8>) -> Result<&'static str, DeviceError> {
+    Ok(match printing::print(PrintJob::new("Label", pdf)).await? {
+        PrintOutcome::Cancelled => "Not printed",
+        _ => "Done",
+    })
+}
+
+#[tokio::test]
+async fn closing_the_print_window_is_no_error() {
+    let _user = printing::fake(|request| request.answer(Ok(PrintOutcome::Cancelled)));
+    assert_eq!(print_label(b"%PDF-1.7".to_vec()).await, Ok("Not printed"));
+}
+```

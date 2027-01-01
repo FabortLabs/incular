@@ -30,6 +30,7 @@ icu_locale = { workspace = true }
 icu_plurals = { workspace = true }
 icu_provider = { workspace = true }
 incular-core = { workspace = true }
+incular-messages = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

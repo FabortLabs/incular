@@ -183,6 +183,7 @@ impl IncularView {
         view.listen_for_status_bar_taps(mtm);
         view.ivars().pointers.install(&view);
         super::text_input::accept_pencil(&view, mtm);
+        super::cursor::install(&view, mtm);
         view
     }
 

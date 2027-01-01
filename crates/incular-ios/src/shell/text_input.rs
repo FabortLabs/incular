@@ -314,7 +314,10 @@ pub(super) fn show_menu(request: SystemContextMenuRequest) {
                 .filter(|view| view.isFirstResponder())
                 .zip(host_view())
             else {
-                tracing::error!("the system's text menu needs a field with the keyboard");
+                incular_core::FlutterError::report_unhandled(
+                    "iOS host",
+                    "the system's text menu needs a field with the keyboard",
+                );
                 return;
             };
             view.show_menu(host.convertRect_toView(ns_rect(target), Some(&view)), items);

@@ -5,7 +5,7 @@ use incular_cli::{
     config::{AppConfig, Defaults, RawConfig},
     desktop,
     ios::{self, Destination},
-    project::{AndroidPlugin, Profile},
+    project::{AndroidPlugin, AndroidService, Profile},
 };
 use std::{
     collections::BTreeSet,
@@ -16,6 +16,7 @@ fn config(text: &str) -> AppConfig {
     let defaults = Defaults {
         target: "demo",
         version: "1.0.0",
+        description: None,
         has_mobile_feature: true,
     };
     AppConfig::resolve(RawConfig::parse(text).unwrap(), defaults, true).unwrap()
@@ -39,6 +40,8 @@ fn gradle<'a>(config: &'a AppConfig, names: &'a BTreeSet<String>) -> GradleProje
         sources: &[],
         packages: names,
         dependencies: names,
+        permissions: names,
+        services: const { &BTreeSet::new() },
         sdk: Path::new("/sdk"),
         verifier: None,
         signing: None,
@@ -110,6 +113,7 @@ fn gradle_project_uses_the_config() {
 fn gradle_project_without_the_verifier_has_no_extra_repository() {
     let files = gradle(&config(APP), &BTreeSet::new()).files();
     let app = file(&files, "app/build.gradle.kts");
+    assert!(app.contains("assets.srcDirs(\"assets\")"), "{app}");
     assert!(!app.contains("dependencies"), "{app}");
     assert!(!file(&files, "settings.gradle.kts").contains("maven {"));
 }
@@ -343,7 +347,7 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         let enabled = enabled.iter().copied().collect();
         plugin
             .parts(&enabled)
-            .flat_map(|(sources, _)| sources.to_vec())
+            .flat_map(|part| part.sources.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(sources(&["default"]), [Path::new("kotlin")]);
@@ -351,6 +355,41 @@ fn a_plugin_adds_the_parts_of_enabled_features() {
         sources(&["default", "media"]),
         [Path::new("kotlin"), Path::new("media")]
     );
+}
+
+#[test]
+fn a_plugin_brings_its_permissions_and_services() {
+    const NAME: &str = "android.permission.FOREGROUND_SERVICE";
+    let plugin: AndroidPlugin = toml::from_str(&format!(
+        "permissions = ['{NAME}']\n\
+         services = [{{ name = 'a.Capture', foreground-service-type = 'mediaProjection' }}]\n\
+         [features.sync]\nservices = [{{ name = 'a.Sync' }}]\n"
+    ))
+    .unwrap();
+    let enabled = BTreeSet::from(["sync"]);
+    let parts = || plugin.parts(&enabled);
+    let permissions: BTreeSet<String> = parts().flat_map(|part| part.permissions.clone()).collect();
+    let services: BTreeSet<AndroidService> =
+        parts().flat_map(|part| part.services.clone()).collect();
+    // The app may name the same permission.
+    let config = config(&format!("{APP}[android]\npermissions = ['{NAME}']\n"));
+    let files = GradleProject {
+        permissions: &permissions,
+        services: &services,
+        ..gradle(&config, &BTreeSet::new())
+    }
+    .files();
+    let manifest = file(&files, MANIFEST);
+    assert_eq!(permission(manifest, "FOREGROUND_SERVICE"), "");
+    let attributes = |name: &str| {
+        let start = format!("<service\n            android:name=\"{name}\"");
+        let rest = manifest.split_once(&start).expect("the service is there").1;
+        rest.split_once("/>").unwrap().0.to_owned()
+    };
+    let capture = attributes("a.Capture");
+    assert!(capture.contains("android:foregroundServiceType=\"mediaProjection\""));
+    assert!(capture.contains("android:exported=\"false\""));
+    assert!(!attributes("a.Sync").contains("foregroundServiceType"));
 }
 
 fn manifest(sections: &str) -> String {
@@ -382,7 +421,7 @@ fn an_app_that_declares_nothing_asks_for_nothing() {
     assert!(!plist.contains("UsageDescription"), "{plist}");
     assert!(!plist.contains("CFBundleURLTypes"), "{plist}");
     assert_eq!(ios::entitlements(&config), None);
-    assert_eq!(desktop::desktop_entry(&config, Path::new("/a")), None);
+    assert!(!desktop::desktop_entry(&config, Path::new("/a"), "a").contains("MimeType"));
     assert_eq!(desktop::app_variable(&config), None);
     assert!(!manifest.contains("<receiver"), "{manifest}");
 }
@@ -554,7 +593,7 @@ fn links_reach_apple_and_linux() {
         desktop::links_variable(&config).as_deref(),
         Some("com.example.app notes notes-beta")
     );
-    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a")).unwrap();
+    let entry = desktop::desktop_entry(&config, Path::new("/my apps/100%/$a"), "$a");
     assert!(
         entry.contains("\nExec=\"/my apps/100%%/\\\\$a\" %u\n"),
         "{entry}"
@@ -573,13 +612,24 @@ fn a_mac_app_bundle_is_signed_and_runs() {
     ));
     let dir = tempfile::tempdir().unwrap();
     let executable = std::env::current_exe().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(source.path().join("Incular.toml"), "").unwrap();
+    std::fs::create_dir(source.path().join("assets")).unwrap();
+    std::fs::write(source.path().join("assets/a.txt"), "a").unwrap();
+    let files = incular_assets::AppFiles::read(source.path())
+        .unwrap()
+        .unwrap();
     // Twice: the second build replaces a signed bundle.
     for _ in 0..2 {
-        let app = desktop::bundle(&config, "demo", &executable, dir.path()).unwrap();
+        let app = desktop::bundle(&config, &files, "demo", &executable, dir.path()).unwrap();
         ok(Command::new("plutil")
             .arg("-lint")
             .arg(app.join("Contents/Info.plist")));
         ok(Command::new("codesign").arg("--verify").arg(&app));
+        assert!(
+            app.join("Contents/Resources/incular_assets/assets/a.txt")
+                .is_file()
+        );
         ok(Command::new(app.join("Contents/MacOS/demo")).arg("--list"));
     }
     for (name, plist) in [
