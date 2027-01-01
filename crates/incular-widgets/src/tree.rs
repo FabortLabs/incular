@@ -2342,6 +2342,9 @@ type BoxConstraintKey = [u32; 4];
 #[derive(Default)]
 struct RenderMeasurementMemo {
     intrinsics: FastHashMap<IntrinsicExtentKey, f32>,
+    /// The smallest and largest width at any height. A table asks each of
+    /// its cells for both whenever one of them changes.
+    cell_widths: Option<[f32; 2]>,
     baseline_metrics:
         FastHashMap<(BoxConstraintKey, incular_text::TextBaseline), (Size, Option<f32>)>,
     dry_mapped_bounds: FastHashMap<BoxConstraintKey, Constraints>,
