@@ -6,6 +6,7 @@ a version and date when publishing.
 ## Unreleased
 
 - Capture a keyed painted repaint boundary or display list with `PictureCapture`, and asynchronously encode its straight-alpha pixels as PNG on native and web hosts.
+- DevTools now shows instrumented application HTTP requests separately from its WebSocket traffic and forwards redacted tracing metadata to the Console. HTTP bodies, private header values and URL secrets are never recorded.
 
 - `Keep::new(inputs, build)` leaves a subtree alone while its inputs compare
   equal: a parent that rebuilds for something else neither builds, lays out nor

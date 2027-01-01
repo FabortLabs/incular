@@ -1,5 +1,5 @@
 use crate::{
-    activity::ActivityLog,
+    activity::{ActivityLog, HttpActivityLog},
     diagnostics::{DiagnosticsHistory, INSPECTION_PROTOCOL_VERSION, TreeView},
     performance::TraceRange,
 };
@@ -260,6 +260,10 @@ pub struct InspectorModel {
     pub(crate) console_level: ConsoleLevel,
     pub(crate) console_frozen: Option<Vec<ConsoleEntry>>,
     pub(crate) activity: ActivityLog,
+    /// Redacted HTTP observations from the connected application.
+    pub http_activity: HttpActivityLog,
+    /// Most recent authenticated capture-control response; absent on old targets.
+    pub app_capture_enabled: Option<bool>,
     pub(crate) notice: Option<String>,
     pub(crate) frame_arrivals: HashMap<DevWindowId, VecDeque<Instant>>,
     pub(crate) signals: Vec<SignalSummary>,
@@ -357,6 +361,7 @@ impl InspectorModel {
         note: Option<String>,
         retry_in: Option<Duration>,
     ) {
+        let was_connected = self.connected;
         self.connection = next;
         self.connected = next == ConnectionState::Connected;
         self.retry_at = retry_in.map(|delay| Instant::now() + delay);
@@ -364,6 +369,10 @@ impl InspectorModel {
             ConnectionState::Connected => {
                 self.error = None;
                 self.last_connection_note = None;
+                if !was_connected {
+                    self.http_activity.clear();
+                    self.app_capture_enabled = None;
+                }
             }
             ConnectionState::Discovering
             | ConnectionState::Connecting
@@ -379,6 +388,8 @@ impl InspectorModel {
                     self.recording = false;
                     self.tree_resync_pending = false;
                     self.diagnostics.clear();
+                    self.http_activity.clear();
+                    self.app_capture_enabled = None;
                     self.work_counts.clear();
                     self.highlight = None;
                 }
@@ -886,6 +897,7 @@ impl InspectorModel {
             "frames": self.frames, "deep_traces": self.deep_traces,
             "memory": self.memory, "baseline": self.memory_a, "comparison": self.memory_b,
             "console": self.console, "transport": self.activity.entries().collect::<Vec<_>>(),
+            "application_http": self.http_activity.entries().collect::<Vec<_>>(),
             "selected_widget": self.details,
         })
     }

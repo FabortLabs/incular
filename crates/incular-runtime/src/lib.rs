@@ -264,3 +264,6 @@ pub fn scheduler_counters() -> SchedulerCounters {
         frames_skipped: scheduler_counters::load(&scheduler_counters::FRAMES_SKIPPED),
     }
 }
+
+/// HTTP observation support shared with app transport adapters.
+pub use incular_core::http_diagnostics;
